@@ -4,8 +4,6 @@ import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.Log
-import top.xihale.puremail.util.UserFacingErrorMapper
-import top.xihale.puremail.util.asString
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -20,6 +18,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -52,7 +51,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -83,6 +81,8 @@ import top.xihale.puremail.ui.icons.Backup
 import top.xihale.puremail.ui.icons.OpenInBrowser
 import top.xihale.puremail.ui.icons.Visibility
 import top.xihale.puremail.ui.icons.VisibilityOff
+import top.xihale.puremail.util.UserFacingErrorMapper
+import top.xihale.puremail.util.asString
 import top.xihale.puremail.util.runSuspendCatching
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -142,12 +142,13 @@ class BackupImportController internal constructor(
         if (uri == null) return
         isValidatingFile = true
         scope.launch {
-            val validation = withContext(Dispatchers.IO) {
-                val displayName = queryBackupDisplayName(context, uri)
-                BackupFileValidator.validate(displayName) {
-                    context.contentResolver.openInputStream(uri)
+            val validation =
+                withContext(Dispatchers.IO) {
+                    val displayName = queryBackupDisplayName(context, uri)
+                    BackupFileValidator.validate(displayName) {
+                        context.contentResolver.openInputStream(uri)
+                    }
                 }
-            }
             isValidatingFile = false
             when (validation) {
                 BackupFileValidationResult.Valid -> {
@@ -158,16 +159,19 @@ class BackupImportController internal constructor(
                     cachedArchive = null
                     showImportPassphraseDialog = true
                 }
+
                 is BackupFileValidationResult.InvalidExtension -> {
                     pendingImportUri = null
                     showImportPassphraseDialog = false
                     snackbarHostState.showSnackbar(resources.getString(R.string.backup_error_invalid_extension))
                 }
+
                 BackupFileValidationResult.InvalidMagicHeader -> {
                     pendingImportUri = null
                     showImportPassphraseDialog = false
                     snackbarHostState.showSnackbar(resources.getString(R.string.backup_error_invalid_magic))
                 }
+
                 BackupFileValidationResult.Unreadable -> {
                     pendingImportUri = null
                     showImportPassphraseDialog = false
@@ -191,34 +195,39 @@ class BackupImportController internal constructor(
         isDecrypting = true
         importPassphraseError = null
         scope.launch {
-            val outcome = withContext(Dispatchers.IO) {
-                runCatching {
-                    val input = context.contentResolver.openInputStream(uri)
-                        ?: throw BackupStreamOpenException(R.string.backup_error_open_selected)
-                    input.use { stream ->
-                        backupManager.decryptArchive(stream, pass)
+            val outcome =
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        val input =
+                            context.contentResolver.openInputStream(uri)
+                                ?: throw BackupStreamOpenException(R.string.backup_error_open_selected)
+                        input.use { stream ->
+                            backupManager.decryptArchive(stream, pass)
+                        }
                     }
                 }
-            }
             isDecrypting = false
-            outcome.onSuccess { archive ->
-                cachedArchive = archive
-                importPassphrase = ""
-                showImportPassphraseDialog = false
-                previewHasExistingAccounts = mailRepository.accounts.value.isNotEmpty()
-                previewState = backupManager.buildPreview(archive)
-            }.onFailure { err ->
-                cachedArchive = null
-                Log.w(TAG, "Backup decrypt preview failed: ${err.message}", err)
-                importPassphraseError = if (err is BackupStreamOpenException) {
-                    resources.getString(err.messageRes)
-                } else {
-                    UserFacingErrorMapper.map(
-                        err,
-                        fallbackRes = R.string.backup_error_decrypt_failed,
-                    ).resolve(resources)
+            outcome
+                .onSuccess { archive ->
+                    cachedArchive = archive
+                    importPassphrase = ""
+                    showImportPassphraseDialog = false
+                    previewHasExistingAccounts = mailRepository.accounts.value.isNotEmpty()
+                    previewState = backupManager.buildPreview(archive)
+                }.onFailure { err ->
+                    cachedArchive = null
+                    Log.w(TAG, "Backup decrypt preview failed: ${err.message}", err)
+                    importPassphraseError =
+                        if (err is BackupStreamOpenException) {
+                            resources.getString(err.messageRes)
+                        } else {
+                            UserFacingErrorMapper
+                                .map(
+                                    err,
+                                    fallbackRes = R.string.backup_error_decrypt_failed,
+                                ).resolve(resources)
+                        }
                 }
-            }
         }
     }
 
@@ -237,43 +246,48 @@ class BackupImportController internal constructor(
         cachedArchive = null
         isImporting = true
         scope.launch {
-            val outcome = withContext(Dispatchers.IO) {
-                runCatching {
-                    if (archive != null) {
-                        backupManager.importBackup(archive, selectedPolicy)
-                    } else {
-                        val input = context.contentResolver.openInputStream(uri)
-                            ?: throw BackupStreamOpenException(R.string.backup_error_open_file)
-                        input.use { stream ->
-                            backupManager.importBackup(stream, pass, selectedPolicy)
+            val outcome =
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        if (archive != null) {
+                            backupManager.importBackup(archive, selectedPolicy)
+                        } else {
+                            val input =
+                                context.contentResolver.openInputStream(uri)
+                                    ?: throw BackupStreamOpenException(R.string.backup_error_open_file)
+                            input.use { stream ->
+                                backupManager.importBackup(stream, pass, selectedPolicy)
+                            }
                         }
                     }
                 }
-            }
             isImporting = false
             importPassphrase = ""
             previewState = null
             previewHasExistingAccounts = false
-            outcome.onSuccess { res ->
-                importResult = res
-                val hasRestoredAccounts = mailRepository.accounts.value.isNotEmpty()
-                if (hasRestoredAccounts && res.oauthHints.isEmpty() && onRestoreCompletedWithAccounts != null) {
-                    onRestoreCompletedWithAccounts()
-                } else {
-                    snackbarHostState.showSnackbar(resources.getString(R.string.backup_restore_complete))
+            outcome
+                .onSuccess { res ->
+                    importResult = res
+                    val hasRestoredAccounts = mailRepository.accounts.value.isNotEmpty()
+                    if (hasRestoredAccounts && res.oauthHints.isEmpty() && onRestoreCompletedWithAccounts != null) {
+                        onRestoreCompletedWithAccounts()
+                    } else {
+                        snackbarHostState.showSnackbar(resources.getString(R.string.backup_restore_complete))
+                    }
+                }.onFailure { err ->
+                    Log.w(TAG, "Backup restore failed: ${err.message}", err)
+                    val message =
+                        if (err is BackupStreamOpenException) {
+                            resources.getString(err.messageRes)
+                        } else {
+                            UserFacingErrorMapper
+                                .map(
+                                    err,
+                                    fallbackRes = R.string.backup_restore_failed,
+                                ).resolve(resources)
+                        }
+                    snackbarHostState.showSnackbar(message)
                 }
-            }.onFailure { err ->
-                Log.w(TAG, "Backup restore failed: ${err.message}", err)
-                val message = if (err is BackupStreamOpenException) {
-                    resources.getString(err.messageRes)
-                } else {
-                    UserFacingErrorMapper.map(
-                        err,
-                        fallbackRes = R.string.backup_restore_failed,
-                    ).resolve(resources)
-                }
-                snackbarHostState.showSnackbar(message)
-            }
         }
     }
 
@@ -294,16 +308,20 @@ class BackupImportController internal constructor(
                     }.onFailure { err ->
                         Log.w(TAG, "Backup OAuth sign-in start failed for ${hint.email}: ${err.message}", err)
                         snackbarHostState.showSnackbar(
-                            UserFacingErrorMapper.map(
-                                err,
-                                fallbackRes = R.string.backup_oauth_start_failed,
-                                fallbackArgs = listOf(hint.email),
-                            ).resolve(resources),
+                            UserFacingErrorMapper
+                                .map(
+                                    err,
+                                    fallbackRes = R.string.backup_oauth_start_failed,
+                                    fallbackArgs = listOf(hint.email),
+                                ).resolve(resources),
                         )
                     }
                 }
             }
-            Authentication.SERVER, Authentication.PASSWORD -> onOpenAddAccount(EmailProvider.CUSTOM)
+
+            Authentication.SERVER, Authentication.PASSWORD -> {
+                onOpenAddAccount(EmailProvider.CUSTOM)
+            }
         }
     }
 
@@ -323,38 +341,41 @@ fun rememberBackupImportController(
     val context = LocalContext.current
     val resources = LocalResources.current
     val scope = rememberCoroutineScope()
-    val backupManager = remember(mailRepository, settingsRepository, secretStore) {
-        BackupManager(mailRepository, settingsRepository, secretStore)
-    }
+    val backupManager =
+        remember(mailRepository, settingsRepository, secretStore) {
+            BackupManager(mailRepository, settingsRepository, secretStore)
+        }
 
     var controllerRef by remember { mutableStateOf<BackupImportController?>(null) }
-    val openDocumentLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument(),
-    ) { uri ->
-        controllerRef?.onDocumentSelected(uri)
-    }
+    val openDocumentLauncher =
+        rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.OpenDocument(),
+        ) { uri ->
+            controllerRef?.onDocumentSelected(uri)
+        }
 
-    val controller = remember(
-        context,
-        resources,
-        scope,
-        mailRepository,
-        backupManager,
-        snackbarHostState,
-        onRestoreCompletedWithAccounts,
-        openDocumentLauncher,
-    ) {
-        BackupImportController(
-            context = context,
-            resources = resources,
-            scope = scope,
-            mailRepository = mailRepository,
-            backupManager = backupManager,
-            snackbarHostState = snackbarHostState,
-            onRestoreCompletedWithAccounts = onRestoreCompletedWithAccounts,
-            launchOpenDocument = { mimes -> openDocumentLauncher.launch(mimes) },
-        )
-    }
+    val controller =
+        remember(
+            context,
+            resources,
+            scope,
+            mailRepository,
+            backupManager,
+            snackbarHostState,
+            onRestoreCompletedWithAccounts,
+            openDocumentLauncher,
+        ) {
+            BackupImportController(
+                context = context,
+                resources = resources,
+                scope = scope,
+                mailRepository = mailRepository,
+                backupManager = backupManager,
+                snackbarHostState = snackbarHostState,
+                onRestoreCompletedWithAccounts = onRestoreCompletedWithAccounts,
+                launchOpenDocument = { mimes -> openDocumentLauncher.launch(mimes) },
+            )
+        }
     controllerRef = controller
     return controller
 }
@@ -399,11 +420,12 @@ fun BackupImportDialogs(
                         supportingText = controller.importPassphraseError?.let { err -> { Text(err) } },
                         shape = StationeryInputShape,
                         colors = stationeryTextFieldColors(),
-                        obfuscationMode = if (controller.showImportPassphrase) {
-                            TextObfuscationMode.Visible
-                        } else {
-                            TextObfuscationMode.Hidden
-                        },
+                        obfuscationMode =
+                            if (controller.showImportPassphrase) {
+                                TextObfuscationMode.Visible
+                            } else {
+                                TextObfuscationMode.Hidden
+                            },
                         trailingIcon = {
                             IconButton(
                                 onClick = {
@@ -411,25 +433,28 @@ fun BackupImportDialogs(
                                 },
                             ) {
                                 Icon(
-                                    imageVector = if (controller.showImportPassphrase) {
-                                        Icons.Rounded.VisibilityOff
-                                    } else {
-                                        Icons.Rounded.Visibility
-                                    },
-                                    contentDescription = stringResource(
+                                    imageVector =
                                         if (controller.showImportPassphrase) {
-                                            R.string.backup_hide_passphrase_cd
+                                            Icons.Rounded.VisibilityOff
                                         } else {
-                                            R.string.backup_show_passphrase_cd
+                                            Icons.Rounded.Visibility
                                         },
-                                    ),
+                                    contentDescription =
+                                        stringResource(
+                                            if (controller.showImportPassphrase) {
+                                                R.string.backup_hide_passphrase_cd
+                                            } else {
+                                                R.string.backup_show_passphrase_cd
+                                            },
+                                        ),
                                 )
                             }
                         },
-                        keyboardOptions = KeyboardOptions(
-                            keyboardType = KeyboardType.Password,
-                            imeAction = ImeAction.Done,
-                        ),
+                        keyboardOptions =
+                            KeyboardOptions(
+                                keyboardType = KeyboardType.Password,
+                                imeAction = ImeAction.Done,
+                            ),
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
@@ -466,20 +491,23 @@ fun BackupImportDialogs(
     // --- Preview & Conflict Policy Dialog ---
     val activePreview = controller.previewState
     if (activePreview != null && controller.pendingImportUri != null) {
-        val dateText = remember(activePreview.exportedAtEpochMs) {
-            SimpleDateFormat("MMM d, yyyy · HH:mm", Locale.getDefault())
-                .format(Date(activePreview.exportedAtEpochMs))
-        }
-        val accountsLine = pluralStringResource(
-            R.plurals.backup_preview_accounts_line,
-            activePreview.accountCount,
-            activePreview.accountCount,
-        )
-        val credentialsLine = if (activePreview.includesCredentials) {
-            stringResource(R.string.backup_preview_credentials_included)
-        } else {
-            stringResource(R.string.backup_preview_credentials_excluded)
-        }
+        val dateText =
+            remember(activePreview.exportedAtEpochMs) {
+                SimpleDateFormat("MMM d, yyyy · HH:mm", Locale.getDefault())
+                    .format(Date(activePreview.exportedAtEpochMs))
+            }
+        val accountsLine =
+            pluralStringResource(
+                R.plurals.backup_preview_accounts_line,
+                activePreview.accountCount,
+                activePreview.accountCount,
+            )
+        val credentialsLine =
+            if (activePreview.includesCredentials) {
+                stringResource(R.string.backup_preview_credentials_included)
+            } else {
+                stringResource(R.string.backup_preview_credentials_excluded)
+            }
 
         AlertDialog(
             onDismissRequest = controller::dismissPreviewDialog,
@@ -518,9 +546,10 @@ fun BackupImportDialogs(
                         Surface(
                             shape = StationeryInputShape,
                             color = MaterialTheme.colorScheme.surfaceContainer,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = OpenMailboxSpacing.xs),
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = OpenMailboxSpacing.xs),
                         ) {
                             Column(
                                 modifier = Modifier.padding(OpenMailboxSpacing.md),
@@ -531,29 +560,30 @@ fun BackupImportDialogs(
                                     style = MaterialTheme.typography.titleSmall,
                                 )
 
-                                val policies = listOf(
-                                    Triple(
-                                        ConflictPolicy.MERGE,
-                                        stringResource(R.string.backup_policy_merge_label),
-                                        stringResource(R.string.backup_policy_merge_desc),
-                                    ),
-                                    Triple(
-                                        ConflictPolicy.OVERWRITE,
-                                        stringResource(R.string.backup_policy_overwrite_label),
-                                        stringResource(R.string.backup_policy_overwrite_desc),
-                                    ),
-                                )
+                                val policies =
+                                    listOf(
+                                        Triple(
+                                            ConflictPolicy.MERGE,
+                                            stringResource(R.string.backup_policy_merge_label),
+                                            stringResource(R.string.backup_policy_merge_desc),
+                                        ),
+                                        Triple(
+                                            ConflictPolicy.OVERWRITE,
+                                            stringResource(R.string.backup_policy_overwrite_label),
+                                            stringResource(R.string.backup_policy_overwrite_desc),
+                                        ),
+                                    )
                                 policies.forEach { (policy, label, description) ->
                                     Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .selectable(
-                                                selected = controller.selectedPolicy == policy,
-                                                enabled = !controller.isImporting,
-                                                role = Role.RadioButton,
-                                                onClick = { controller.selectedPolicy = policy },
-                                            )
-                                            .padding(vertical = 4.dp),
+                                        modifier =
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .selectable(
+                                                    selected = controller.selectedPolicy == policy,
+                                                    enabled = !controller.isImporting,
+                                                    role = Role.RadioButton,
+                                                    onClick = { controller.selectedPolicy = policy },
+                                                ).padding(vertical = 4.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
                                         RadioButton(
@@ -619,11 +649,12 @@ fun BackupImportDialogs(
                         controller.startOAuthSignIn(hint, onOpenAddAccount)
                     },
                     onDismiss = controller::dismissResult,
-                    onContinueToInbox = if (hasExistingAccounts && onContinueToInbox != null) {
-                        onContinueToInbox
-                    } else {
-                        null
-                    },
+                    onContinueToInbox =
+                        if (hasExistingAccounts && onContinueToInbox != null) {
+                            onContinueToInbox
+                        } else {
+                            null
+                        },
                     modifier = Modifier,
                 )
             },
@@ -658,17 +689,19 @@ internal fun ImportResultSummaryContent(
         }
 
         val addedText = stringResource(R.string.backup_result_added, result.importedCount)
-        val updatedText = if (result.updatedCount > 0) {
-            stringResource(R.string.backup_result_updated, result.updatedCount)
-        } else {
-            ""
-        }
+        val updatedText =
+            if (result.updatedCount > 0) {
+                stringResource(R.string.backup_result_updated, result.updatedCount)
+            } else {
+                ""
+            }
         val skippedText = stringResource(R.string.backup_result_skipped, result.skippedCount)
-        val settingsRestoredText = if (result.settingsRestored) {
-            "\n" + stringResource(R.string.backup_result_settings_restored)
-        } else {
-            ""
-        }
+        val settingsRestoredText =
+            if (result.settingsRestored) {
+                "\n" + stringResource(R.string.backup_result_settings_restored)
+            } else {
+                ""
+            }
 
         Text(
             text = "$addedText$updatedText$skippedText$settingsRestoredText",
@@ -691,12 +724,13 @@ internal fun ImportResultSummaryContent(
                         style = MaterialTheme.typography.titleSmall,
                     )
                     result.oauthHints.forEach { hint ->
-                        val authLabel = when (hint.authentication) {
-                            Authentication.GOOGLE -> stringResource(R.string.account_auth_type_google)
-                            Authentication.MICROSOFT -> stringResource(R.string.account_auth_type_microsoft)
-                            Authentication.PASSWORD -> stringResource(R.string.account_auth_type_password)
-                            Authentication.SERVER -> stringResource(R.string.account_auth_type_server)
-                        }
+                        val authLabel =
+                            when (hint.authentication) {
+                                Authentication.GOOGLE -> stringResource(R.string.account_auth_type_google)
+                                Authentication.MICROSOFT -> stringResource(R.string.account_auth_type_microsoft)
+                                Authentication.PASSWORD -> stringResource(R.string.account_auth_type_password)
+                                Authentication.SERVER -> stringResource(R.string.account_auth_type_server)
+                            }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
@@ -742,11 +776,13 @@ internal fun ImportResultSummaryContent(
                     result.errors.forEach { restoreError ->
                         val reason = restoreError.error.toUiText().asString()
                         Text(
-                            text = "• " + stringResource(
-                                R.string.backup_restore_error_item,
-                                restoreError.email,
-                                reason,
-                            ),
+                            text =
+                                "• " +
+                                    stringResource(
+                                        R.string.backup_restore_error_item,
+                                        restoreError.email,
+                                        reason,
+                                    ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onErrorContainer,
                         )
@@ -778,24 +814,27 @@ internal fun ImportResultSummaryContent(
     }
 }
 
-internal fun queryBackupDisplayName(context: Context, uri: Uri): String? {
-    return runCatching {
-        context.contentResolver.query(
-            uri,
-            arrayOf(OpenableColumns.DISPLAY_NAME),
-            null,
-            null,
-            null,
-        )?.use { cursor ->
-            if (cursor.moveToFirst()) {
-                val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                if (idx >= 0 && !cursor.isNull(idx)) cursor.getString(idx) else null
-            } else {
-                null
+internal fun queryBackupDisplayName(
+    context: Context,
+    uri: Uri,
+): String? =
+    runCatching {
+        context.contentResolver
+            .query(
+                uri,
+                arrayOf(OpenableColumns.DISPLAY_NAME),
+                null,
+                null,
+                null,
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (idx >= 0 && !cursor.isNull(idx)) cursor.getString(idx) else null
+                } else {
+                    null
+                }
             }
-        }
     }.getOrNull()
-}
 
 private const val TAG = "BackupImportFlow"
 

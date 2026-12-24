@@ -4,4 +4,8 @@
     <issue id="NewApi">
         <ignore path="src/main/java/uniffi/mail_ffi/mail_ffi.kt" />
     </issue>
+    <!-- The Rust core cross-compiles only for arm64-v8a (the single NDK target), so x86_64 cannot be shipped. -->
+    <issue id="ChromeOsAbiSupport">
+        <ignore path="build.gradle.kts" />
+    </issue>
 </lint>

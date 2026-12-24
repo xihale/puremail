@@ -6,12 +6,12 @@ import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import androidx.core.net.toUri
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import androidx.core.net.toUri
 import top.xihale.puremail.data.UserSettings
 
 /**
@@ -49,14 +49,15 @@ fun resolveBackgroundDeliveryMode(settings: UserSettings): BackgroundDeliveryMod
  * toggle are currently granted.
  */
 fun isNotificationPermissionGranted(context: Context): Boolean {
-    val runtimeGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.POST_NOTIFICATIONS,
-        ) == PackageManager.PERMISSION_GRANTED
-    } else {
-        true
-    }
+    val runtimeGranted =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) == PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
     return runtimeGranted && NotificationManagerCompat.from(context).areNotificationsEnabled()
 }
 
@@ -72,8 +73,7 @@ fun isIgnoringBatteryOptimizations(context: Context): Boolean {
  * Returns true when running on Android 16 (API 36) or newer, which supports
  * native Live Updates (promoted ongoing notifications).
  */
-fun isPromotedNotificationsSupported(): Boolean =
-    Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA
+fun isPromotedNotificationsSupported(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA
 
 /**
  * Checks whether the system currently allows PureMail to post promoted ongoing
@@ -91,13 +91,15 @@ fun canPostPromotedNotifications(context: Context): Boolean {
  */
 fun openAppNotificationPromotionSettings(context: Context) {
     if (isPromotedNotificationsSupported()) {
-        val intent = Intent(Settings.ACTION_APP_NOTIFICATION_PROMOTION_SETTINGS).apply {
-            putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-        }
-        val launched = runCatching {
-            context.startActivity(intent)
-            true
-        }.getOrDefault(false)
+        val intent =
+            Intent(Settings.ACTION_APP_NOTIFICATION_PROMOTION_SETTINGS).apply {
+                putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+            }
+        val launched =
+            runCatching {
+                context.startActivity(intent)
+                true
+            }.getOrDefault(false)
         if (launched) return
     }
     openAppNotificationSettings(context)
@@ -107,9 +109,10 @@ fun openAppNotificationPromotionSettings(context: Context) {
  * Opens system notification settings for PureMail.
  */
 fun openAppNotificationSettings(context: Context) {
-    val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
-        putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-    }
+    val intent =
+        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+            putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+        }
     runCatching { context.startActivity(intent) }
 }
 
@@ -119,13 +122,15 @@ fun openAppNotificationSettings(context: Context) {
  */
 @SuppressLint("BatteryLife")
 fun requestIgnoreBatteryOptimizations(context: Context) {
-    val directIntent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
-        data = "package:${context.packageName}".toUri()
-    }
-    val launched = runCatching {
-        context.startActivity(directIntent)
-        true
-    }.getOrDefault(false)
+    val directIntent =
+        Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+            data = "package:${context.packageName}".toUri()
+        }
+    val launched =
+        runCatching {
+            context.startActivity(directIntent)
+            true
+        }.getOrDefault(false)
     if (!launched) {
         val fallbackIntent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
         runCatching { context.startActivity(fallbackIntent) }

@@ -31,7 +31,6 @@ import top.xihale.puremail.util.runSuspendCatching
  * - Long-press opens PureMail via `QS_TILE_PREFERENCES`.
  */
 class PureMailSyncTileService : TileService() {
-
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var refreshJob: Job? = null
     private var syncFeedbackJob: Job? = null
@@ -80,75 +79,80 @@ class PureMailSyncTileService : TileService() {
         }
 
         syncFeedbackJob?.cancel()
-        syncFeedbackJob = serviceScope.launch {
-            delay(SYNC_FEEDBACK_DURATION_MS)
-            isSyncing = false
-            refreshTileState()
-        }
+        syncFeedbackJob =
+            serviceScope.launch {
+                delay(SYNC_FEEDBACK_DURATION_MS)
+                isSyncing = false
+                refreshTileState()
+            }
     }
 
     private fun refreshTileState() {
         refreshJob?.cancel()
-        refreshJob = serviceScope.launch {
-            val app = applicationContext as? PureMailApp
-            if (app == null) {
+        refreshJob =
+            serviceScope.launch {
+                val app = applicationContext as? PureMailApp
+                if (app == null) {
+                    applyPresentation(
+                        resolveTilePresentation(
+                            isSyncing = isSyncing,
+                            isDeviceLocked = isLocked,
+                            settingsLoaded = false,
+                            appLockEnabled = true,
+                            unreadCount = 0,
+                        ),
+                    )
+                    return@launch
+                }
+
+                val container = app.container
+                val settingsLoaded =
+                    container.settingsRepository.isLoaded.value ||
+                        withTimeoutOrNull(SETTINGS_LOAD_TIMEOUT_MS) {
+                            container.settingsRepository.isLoaded.first { it }
+                        } == true
+
+                val appLockEnabled = container.settingsRepository.settings.value.appLockEnabled
+                val deviceLocked = isLocked
+
+                val unreadCount =
+                    if (!isSyncing && settingsLoaded && !appLockEnabled && !deviceLocked) {
+                        withContext(Dispatchers.IO) {
+                            runSuspendCatching {
+                                if (!container.mailRepository.isBooted.value) {
+                                    withTimeoutOrNull(BOOT_TIMEOUT_MS) {
+                                        container.mailRepository.boot(prefetchUi = false)
+                                    }
+                                }
+                                countInboxUnread(container.mailRepository.mailboxes.value)
+                            }.getOrDefault(0)
+                        }
+                    } else {
+                        0
+                    }
+
                 applyPresentation(
                     resolveTilePresentation(
                         isSyncing = isSyncing,
-                        isDeviceLocked = isLocked,
-                        settingsLoaded = false,
-                        appLockEnabled = true,
-                        unreadCount = 0,
+                        isDeviceLocked = deviceLocked,
+                        settingsLoaded = settingsLoaded,
+                        appLockEnabled = appLockEnabled,
+                        unreadCount = unreadCount,
                     ),
                 )
-                return@launch
             }
-
-            val container = app.container
-            val settingsLoaded = container.settingsRepository.isLoaded.value ||
-                withTimeoutOrNull(SETTINGS_LOAD_TIMEOUT_MS) {
-                    container.settingsRepository.isLoaded.first { it }
-                } == true
-
-            val appLockEnabled = container.settingsRepository.settings.value.appLockEnabled
-            val deviceLocked = isLocked
-
-            val unreadCount = if (!isSyncing && settingsLoaded && !appLockEnabled && !deviceLocked) {
-                withContext(Dispatchers.IO) {
-                    runSuspendCatching {
-                        if (!container.mailRepository.isBooted.value) {
-                            withTimeoutOrNull(BOOT_TIMEOUT_MS) {
-                                container.mailRepository.boot(prefetchUi = false)
-                            }
-                        }
-                        countInboxUnread(container.mailRepository.mailboxes.value)
-                    }.getOrDefault(0)
-                }
-            } else {
-                0
-            }
-
-            applyPresentation(
-                resolveTilePresentation(
-                    isSyncing = isSyncing,
-                    isDeviceLocked = deviceLocked,
-                    settingsLoaded = settingsLoaded,
-                    appLockEnabled = appLockEnabled,
-                    unreadCount = unreadCount,
-                ),
-            )
-        }
     }
 
     private fun applyPresentation(presentation: TilePresentation) {
         val tile = qsTile ?: return
         val label = getString(R.string.qs_tile_sync_label)
-        val subtitleText = when (val sub = presentation.subtitle) {
-            TileSubtitle.Syncing -> getString(R.string.qs_tile_syncing)
-            TileSubtitle.Locked -> getString(R.string.qs_tile_locked)
-            TileSubtitle.AllCaughtUp -> getString(R.string.qs_tile_all_caught_up)
-            is TileSubtitle.Unread -> resources.getQuantityString(R.plurals.qs_tile_unread_count, sub.count, sub.count)
-        }
+        val subtitleText =
+            when (val sub = presentation.subtitle) {
+                TileSubtitle.Syncing -> getString(R.string.qs_tile_syncing)
+                TileSubtitle.Locked -> getString(R.string.qs_tile_locked)
+                TileSubtitle.AllCaughtUp -> getString(R.string.qs_tile_all_caught_up)
+                is TileSubtitle.Unread -> resources.getQuantityString(R.plurals.qs_tile_unread_count, sub.count, sub.count)
+            }
 
         tile.state = presentation.state
         tile.label = label
@@ -189,9 +193,14 @@ internal data class TilePresentation(
 
 internal sealed interface TileSubtitle {
     data object Syncing : TileSubtitle
+
     data object Locked : TileSubtitle
+
     data object AllCaughtUp : TileSubtitle
-    data class Unread(val count: Int) : TileSubtitle
+
+    data class Unread(
+        val count: Int,
+    ) : TileSubtitle
 }
 
 internal fun countInboxUnread(mailboxes: List<Mailbox>): Int =

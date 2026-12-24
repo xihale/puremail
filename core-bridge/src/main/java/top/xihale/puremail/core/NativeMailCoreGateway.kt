@@ -16,10 +16,9 @@ import uniffi.mail_ffi.Address as FfiAddress
 import uniffi.mail_ffi.Attachment as FfiAttachment
 import uniffi.mail_ffi.Authentication as FfiAuthentication
 import uniffi.mail_ffi.BodyCacheStats as FfiBodyCacheStats
+import uniffi.mail_ffi.BurstBundleConfig as FfiBurstBundleConfig
 import uniffi.mail_ffi.BurstStreamSummary as FfiBurstStreamSummary
 import uniffi.mail_ffi.BypassSignals as FfiBypassSignals
-
-import uniffi.mail_ffi.BurstBundleConfig as FfiBurstBundleConfig
 import uniffi.mail_ffi.Category as FfiCategory
 import uniffi.mail_ffi.CoreEvent as FfiCoreEvent
 import uniffi.mail_ffi.DeliveryMode as FfiDeliveryMode
@@ -69,7 +68,6 @@ class NativeMailCoreGateway private constructor(
     private val core: MailCoreInterface,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : MailCoreGateway {
-
     private val _events = MutableSharedFlow<CoreEvent>(extraBufferCapacity = 128)
     override val events: SharedFlow<CoreEvent> = _events.asSharedFlow()
 
@@ -105,8 +103,7 @@ class NativeMailCoreGateway private constructor(
         }
     }
 
-    override suspend fun discover(email: String): ServerConfig =
-        withIo { core.discover(email).toDomain() }
+    override suspend fun discover(email: String): ServerConfig = withIo { core.discover(email).toDomain() }
 
     override suspend fun addAccount(
         config: AccountConfig,
@@ -129,22 +126,29 @@ class NativeMailCoreGateway private constructor(
         servers: ServerConfig,
     ): SignInRequest = withIo { core.beginServerSignIn(email, servers.toFfi()).toDomain() }
 
-    override fun beginAccountSignIn(accountId: String): SignInRequest =
-        mapErrors { core.beginAccountSignIn(accountId).toDomain() }
+    override fun beginAccountSignIn(accountId: String): SignInRequest = mapErrors { core.beginAccountSignIn(accountId).toDomain() }
 
     override suspend fun addOAuthAccount(
         callbackUrl: String,
         displayName: String,
     ): Account = withIo { core.addOauthAccount(callbackUrl, displayName).toDomain() }
 
-    override suspend fun reauthorize(accountId: String, callbackUrl: String) =
-        withIo { core.reauthorize(accountId, callbackUrl) }
+    override suspend fun reauthorize(
+        accountId: String,
+        callbackUrl: String,
+    ) = withIo { core.reauthorize(accountId, callbackUrl) }
 
-    override fun unlockAccount(accountId: String, secret: String) {
+    override fun unlockAccount(
+        accountId: String,
+        secret: String,
+    ) {
         core.unlockAccount(accountId, secret)
     }
 
-    override fun unlockSmtp(accountId: String, secret: String) {
+    override fun unlockSmtp(
+        accountId: String,
+        secret: String,
+    ) {
         core.unlockSmtp(accountId, secret)
     }
 
@@ -155,39 +159,43 @@ class NativeMailCoreGateway private constructor(
         smtpSecret: String?,
     ) = withIo { core.updateServers(accountId, servers.toFfi(), secret, smtpSecret) }
 
-    override suspend fun listAccounts(): List<Account> =
-        withIo { core.listAccounts().map { it.toDomain() } }
+    override suspend fun listAccounts(): List<Account> = withIo { core.listAccounts().map { it.toDomain() } }
 
-    override suspend fun renameAccount(accountId: String, displayName: String) =
-        withIo { core.renameAccount(accountId, displayName) }
+    override suspend fun renameAccount(
+        accountId: String,
+        displayName: String,
+    ) = withIo { core.renameAccount(accountId, displayName) }
 
-    override suspend fun setAccountColor(accountId: String, color: Long) =
-        withIo { core.setAccountColor(accountId, color.toUInt()) }
+    override suspend fun setAccountColor(
+        accountId: String,
+        color: Long,
+    ) = withIo { core.setAccountColor(accountId, color.toUInt()) }
 
-    override suspend fun removeAccount(accountId: String) =
-        withIo { core.removeAccount(accountId) }
+    override suspend fun removeAccount(accountId: String) = withIo { core.removeAccount(accountId) }
 
-    override suspend fun listMailboxes(accountId: String?): List<Mailbox> =
-        withIo { core.listMailboxes(accountId).map { it.toDomain() } }
+    override suspend fun listMailboxes(accountId: String?): List<Mailbox> = withIo { core.listMailboxes(accountId).map { it.toDomain() } }
 
     override suspend fun createMailbox(
         accountId: String,
         name: String,
         parentMailboxId: String?,
-    ): Mailbox = withIo {
-        core.createMailbox(accountId, name, parentMailboxId).toDomain()
-    }
+    ): Mailbox =
+        withIo {
+            core.createMailbox(accountId, name, parentMailboxId).toDomain()
+        }
 
     override suspend fun renameMailbox(
         mailboxId: String,
         newName: String,
-    ): Mailbox = withIo {
-        core.renameMailbox(mailboxId, newName).toDomain()
-    }
+    ): Mailbox =
+        withIo {
+            core.renameMailbox(mailboxId, newName).toDomain()
+        }
 
-    override suspend fun deleteMailbox(mailboxId: String) = withIo {
-        core.deleteMailbox(mailboxId)
-    }
+    override suspend fun deleteMailbox(mailboxId: String) =
+        withIo {
+            core.deleteMailbox(mailboxId)
+        }
 
     override suspend fun listThreads(
         scope: ThreadScope,
@@ -195,39 +203,45 @@ class NativeMailCoreGateway private constructor(
         category: Category?,
         cursor: String?,
         limit: Int,
-    ): ThreadPage = withIo {
-        core.listThreads(
-            scope = scope.toFfi(),
-            filter = filter.toFfi(),
-            category = category?.toFfi(),
-            cursor = cursor,
-            limit = limit.toUInt(),
-        ).toDomain()
-    }
+    ): ThreadPage =
+        withIo {
+            core
+                .listThreads(
+                    scope = scope.toFfi(),
+                    filter = filter.toFfi(),
+                    category = category?.toFfi(),
+                    cursor = cursor,
+                    limit = limit.toUInt(),
+                ).toDomain()
+        }
 
     override suspend fun unreadCategories(
         scope: ThreadScope,
         filter: ThreadFilter,
-    ): List<Category> = withIo {
-        core.unreadCategories(
-            scope = scope.toFfi(),
-            filter = filter.toFfi(),
-        ).map { it.toDomain() }
-    }
+    ): List<Category> =
+        withIo {
+            core
+                .unreadCategories(
+                    scope = scope.toFfi(),
+                    filter = filter.toFfi(),
+                ).map { it.toDomain() }
+        }
 
     override suspend fun listActiveBursts(
         accountId: String,
         mailboxId: String,
         windowMinutes: Int?,
         minThreads: Int?,
-    ): List<BurstStreamSummary> = withIo {
-        core.listActiveBursts(
-            accountId = accountId,
-            mailboxId = mailboxId,
-            windowMinutes = windowMinutes?.coerceAtLeast(0)?.toUInt(),
-            minThreads = minThreads?.coerceAtLeast(0)?.toUInt(),
-        ).map { it.toDomain() }
-    }
+    ): List<BurstStreamSummary> =
+        withIo {
+            core
+                .listActiveBursts(
+                    accountId = accountId,
+                    mailboxId = mailboxId,
+                    windowMinutes = windowMinutes?.coerceAtLeast(0)?.toUInt(),
+                    minThreads = minThreads?.coerceAtLeast(0)?.toUInt(),
+                ).map { it.toDomain() }
+        }
 
     override suspend fun listInboxItems(
         scope: ThreadScope,
@@ -236,16 +250,18 @@ class NativeMailCoreGateway private constructor(
         cursor: String?,
         limit: Int,
         config: BurstBundleConfig,
-    ): InboxListPage = withIo {
-        core.listInboxItems(
-            scope = scope.toFfi(),
-            filter = filter.toFfi(),
-            category = category?.toFfi(),
-            cursor = cursor,
-            limit = limit.toUInt(),
-            config = config.toFfi(),
-        ).toDomain()
-    }
+    ): InboxListPage =
+        withIo {
+            core
+                .listInboxItems(
+                    scope = scope.toFfi(),
+                    filter = filter.toFfi(),
+                    category = category?.toFfi(),
+                    cursor = cursor,
+                    limit = limit.toUInt(),
+                    config = config.toFfi(),
+                ).toDomain()
+        }
 
     override suspend fun getBurstBundle(
         accountId: String,
@@ -253,58 +269,54 @@ class NativeMailCoreGateway private constructor(
         streamKey: String,
         bundleId: String,
         config: BurstBundleConfig,
-    ): InboxListItem.BurstBundle? = withIo {
-        core.getBurstBundle(
-            accountId = accountId,
-            mailboxId = mailboxId,
-            streamKey = streamKey,
-            bundleId = bundleId,
-            config = config.toFfi(),
-        )?.toDomain() as? InboxListItem.BurstBundle
-    }
+    ): InboxListItem.BurstBundle? =
+        withIo {
+            core
+                .getBurstBundle(
+                    accountId = accountId,
+                    mailboxId = mailboxId,
+                    streamKey = streamKey,
+                    bundleId = bundleId,
+                    config = config.toFfi(),
+                )?.toDomain() as? InboxListItem.BurstBundle
+        }
 
     override suspend fun threadEmails(
         threadId: String,
         contextMailboxId: String?,
-    ): List<EmailSummary> = withIo {
-        core.threadEmails(threadId, contextMailboxId).map { it.toDomain() }
-    }
+    ): List<EmailSummary> =
+        withIo {
+            core.threadEmails(threadId, contextMailboxId).map { it.toDomain() }
+        }
 
-    override suspend fun checkNewMail(budgetMs: Int): List<NewMessage> =
-        withIo { core.checkNewMail(budgetMs.toUInt()).map { it.toDomain() } }
+    override suspend fun checkNewMail(budgetMs: Int): List<NewMessage> = withIo { core.checkNewMail(budgetMs.toUInt()).map { it.toDomain() } }
 
     override suspend fun checkNewMailForAccount(
         accountId: String,
         budgetMs: Int,
-    ): List<NewMessage> = withIo {
-        core.checkNewMailForAccount(accountId, budgetMs.toUInt()).map { it.toDomain() }
-    }
+    ): List<NewMessage> =
+        withIo {
+            core.checkNewMailForAccount(accountId, budgetMs.toUInt()).map { it.toDomain() }
+        }
 
-    override suspend fun unreadInboxEmailIds(emailIds: List<String>): List<String> =
-        withIo { core.unreadInboxEmailIds(emailIds) }
+    override suspend fun unreadInboxEmailIds(emailIds: List<String>): List<String> = withIo { core.unreadInboxEmailIds(emailIds) }
 
-    override suspend fun takeNewMail(accountId: String): List<NewMessage> =
-        withIo { core.takeNewMail(accountId).map { it.toDomain() } }
+    override suspend fun takeNewMail(accountId: String): List<NewMessage> = withIo { core.takeNewMail(accountId).map { it.toDomain() } }
 
-    override suspend fun pendingNotifications(accountId: String?): List<NewMessage> =
-        withIo { core.pendingNotifications(accountId).map { it.toDomain() } }
+    override suspend fun pendingNotifications(accountId: String?): List<NewMessage> = withIo { core.pendingNotifications(accountId).map { it.toDomain() } }
 
-    override suspend fun acknowledgeNotifications(emailIds: List<String>) =
-        withIo { core.acknowledgeNotifications(emailIds) }
+    override suspend fun acknowledgeNotifications(emailIds: List<String>) = withIo { core.acknowledgeNotifications(emailIds) }
 
     override suspend fun streamNotificationState(
         accountId: String,
         streamKey: String,
-    ): StreamNotificationState? =
-        withIo { core.streamNotificationState(accountId, streamKey)?.toDomain() }
+    ): StreamNotificationState? = withIo { core.streamNotificationState(accountId, streamKey)?.toDomain() }
 
-    override suspend fun upsertStreamNotificationState(state: StreamNotificationState) =
-        withIo { core.upsertStreamNotificationState(state.toFfi()) }
+    override suspend fun upsertStreamNotificationState(state: StreamNotificationState) = withIo { core.upsertStreamNotificationState(state.toFfi()) }
 
-    override suspend fun resolveStaleStreamSummaryIds(handledEmailIds: List<String>): List<Int> =
-        withIo { core.resolveStaleStreamSummaryIds(handledEmailIds) }
-    override suspend fun hasScheduledDigestActivity(): Boolean =
-        withIo { core.hasScheduledDigestActivity() }
+    override suspend fun resolveStaleStreamSummaryIds(handledEmailIds: List<String>): List<Int> = withIo { core.resolveStaleStreamSummaryIds(handledEmailIds) }
+
+    override suspend fun hasScheduledDigestActivity(): Boolean = withIo { core.hasScheduledDigestActivity() }
 
     override suspend fun enqueueDigestItem(
         accountId: String,
@@ -326,17 +338,13 @@ class NativeMailCoreGateway private constructor(
         )
     }
 
-    override suspend fun drainDueDigestItems(nowMs: Long): List<DigestItem> =
-        withIo { core.drainDueDigestItems(nowMs).map { it.toDomain() } }
+    override suspend fun drainDueDigestItems(nowMs: Long): List<DigestItem> = withIo { core.drainDueDigestItems(nowMs).map { it.toDomain() } }
 
-    override suspend fun body(emailId: String): RenderedBody =
-        withIo { core.body(emailId).toDomain() }
+    override suspend fun body(emailId: String): RenderedBody = withIo { core.body(emailId).toDomain() }
 
-    override suspend fun unsubscribe(emailId: String): UnsubscribeOutcome =
-        withIo { core.unsubscribe(emailId).toDomain() }
+    override suspend fun unsubscribe(emailId: String): UnsubscribeOutcome = withIo { core.unsubscribe(emailId).toDomain() }
 
-    override suspend fun readMessageFile(path: String): SavedMessage =
-        withIo { core.readMessageFile(path).toDomain() }
+    override suspend fun readMessageFile(path: String): SavedMessage = withIo { core.readMessageFile(path).toDomain() }
 
     override suspend fun saveAttachmentFromFile(
         path: String,
@@ -344,8 +352,7 @@ class NativeMailCoreGateway private constructor(
         directory: String,
     ): String = withIo { core.saveAttachmentFromFile(path, index.toUInt(), directory) }
 
-    override suspend fun readableImage(path: String): String? =
-        withIo { core.readableImage(path) }
+    override suspend fun readableImage(path: String): String? = withIo { core.readableImage(path) }
 
     override suspend fun saveAttachment(
         emailId: String,
@@ -353,71 +360,77 @@ class NativeMailCoreGateway private constructor(
         directory: String,
     ): String = withIo { core.saveAttachment(emailId, index.toUInt(), directory) }
 
-    override suspend fun saveSource(emailId: String, directory: String): String =
-        withIo { core.saveSource(emailId, directory) }
+    override suspend fun saveSource(
+        emailId: String,
+        directory: String,
+    ): String = withIo { core.saveSource(emailId, directory) }
 
-    override suspend fun bodyCacheStats(): BodyCacheStats =
-        withIo { core.bodyCacheStats().toDomain() }
+    override suspend fun bodyCacheStats(): BodyCacheStats = withIo { core.bodyCacheStats().toDomain() }
 
     override suspend fun evictBodies(
         maxBytes: Long?,
         maxAgeDays: Int?,
         preserveFlaggedAndUnread: Boolean,
-    ): Long = withIo {
-        core.evictBodies(
-            maxBytes = maxBytes?.coerceAtLeast(0L)?.toULong(),
-            maxAgeDays = maxAgeDays?.coerceAtLeast(0)?.toUInt(),
-            preserveFlaggedAndUnread = preserveFlaggedAndUnread,
-        ).toLong()
-    }
+    ): Long =
+        withIo {
+            core
+                .evictBodies(
+                    maxBytes = maxBytes?.coerceAtLeast(0L)?.toULong(),
+                    maxAgeDays = maxAgeDays?.coerceAtLeast(0)?.toUInt(),
+                    preserveFlaggedAndUnread = preserveFlaggedAndUnread,
+                ).toLong()
+        }
 
-    override suspend fun clearAllBodies(): Long =
-        withIo { core.clearAllBodies().toLong() }
+    override suspend fun clearAllBodies(): Long = withIo { core.clearAllBodies().toLong() }
 
-    override suspend fun compactDatabase(): Long =
-        withIo { core.compactDatabase().toLong() }
+    override suspend fun compactDatabase(): Long = withIo { core.compactDatabase().toLong() }
 
-    override suspend fun suggestAddresses(query: String, limit: Int): List<Address> =
-        withIo { core.suggestAddresses(query, limit.toUInt()).map { it.toDomain() } }
+    override suspend fun suggestAddresses(
+        query: String,
+        limit: Int,
+    ): List<Address> = withIo { core.suggestAddresses(query, limit.toUInt()).map { it.toDomain() } }
 
     override suspend fun search(
         query: String,
         limit: Int,
         mailboxIds: List<String>,
-    ): List<SearchHit> = withIo {
-        core.search(query, limit.toUInt(), mailboxIds).map { it.toDomain() }
-    }
+    ): List<SearchHit> =
+        withIo {
+            core.search(query, limit.toUInt(), mailboxIds).map { it.toDomain() }
+        }
 
     override suspend fun searchRemote(
         query: String,
         limit: Int,
         mailboxIds: List<String>,
-    ): RemoteSearchResult = withIo {
-        val result: FfiRemoteSearchResult = core.searchRemote(query, limit.toUInt(), mailboxIds)
-        RemoteSearchResult(
-            hits = result.hits.map { it.toDomain() },
-            fetchedCount = result.fetchedCount.toInt(),
-            failedAccounts = result.failedAccounts,
-        )
-    }
+    ): RemoteSearchResult =
+        withIo {
+            val result: FfiRemoteSearchResult = core.searchRemote(query, limit.toUInt(), mailboxIds)
+            RemoteSearchResult(
+                hits = result.hits.map { it.toDomain() },
+                fetchedCount = result.fetchedCount.toInt(),
+                failedAccounts = result.failedAccounts,
+            )
+        }
 
-    override suspend fun setSenderCategory(sender: String, category: Category) =
-        withIo { core.setSenderCategory(sender, category.toFfi()) }
+    override suspend fun setSenderCategory(
+        sender: String,
+        category: Category,
+    ) = withIo { core.setSenderCategory(sender, category.toFfi()) }
 
-    override suspend fun listStreamRules(accountId: String?): List<StreamRule> =
-        withIo { core.listStreamRules(accountId).map { it.toDomain() } }
+    override suspend fun listStreamRules(accountId: String?): List<StreamRule> = withIo { core.listStreamRules(accountId).map { it.toDomain() } }
 
     override suspend fun setStreamRule(
         accountId: String?,
         scopeKind: StreamScopeKind,
         scopeValue: String,
         deliveryMode: DeliveryMode,
-    ): StreamRule = withIo {
-        core.setStreamRule(accountId, scopeKind.toFfi(), scopeValue, deliveryMode.toFfi()).toDomain()
-    }
+    ): StreamRule =
+        withIo {
+            core.setStreamRule(accountId, scopeKind.toFfi(), scopeValue, deliveryMode.toFfi()).toDomain()
+        }
 
-    override suspend fun deleteStreamRule(ruleId: String): Boolean =
-        withIo { core.deleteStreamRule(ruleId) }
+    override suspend fun deleteStreamRule(ruleId: String): Boolean = withIo { core.deleteStreamRule(ruleId) }
 
     override suspend fun setKeywords(
         emailIds: List<String>,
@@ -427,20 +440,21 @@ class NativeMailCoreGateway private constructor(
         core.setKeywords(emailIds, add.map { it.toFfi() }, remove.map { it.toFfi() })
     }
 
-    override suspend fun setReminder(emailId: String, remindAt: Double) =
-        withIo { core.setReminder(emailId, remindAt) }
+    override suspend fun setReminder(
+        emailId: String,
+        remindAt: Double,
+    ) = withIo { core.setReminder(emailId, remindAt) }
 
-    override suspend fun clearThreadReminders(threadId: String): List<String> =
-        withIo { core.clearThreadReminders(threadId) }
+    override suspend fun clearThreadReminders(threadId: String): List<String> = withIo { core.clearThreadReminders(threadId) }
 
-    override suspend fun surfaceDueReminders(): List<String> =
-        withIo { core.surfaceDueReminders() }
+    override suspend fun surfaceDueReminders(): List<String> = withIo { core.surfaceDueReminders() }
 
-    override suspend fun threadReminder(mailboxId: String, threadId: String): ThreadReminder =
-        withIo { core.threadReminder(mailboxId, threadId).toDomain() }
+    override suspend fun threadReminder(
+        mailboxId: String,
+        threadId: String,
+    ): ThreadReminder = withIo { core.threadReminder(mailboxId, threadId).toDomain() }
 
-    override suspend fun pendingReminders(): List<String> =
-        withIo { core.pendingReminders() }
+    override suspend fun pendingReminders(): List<String> = withIo { core.pendingReminders() }
 
     override suspend fun setThreadKeywords(
         mailboxId: String,
@@ -455,80 +469,86 @@ class NativeMailCoreGateway private constructor(
         threads: List<ThreadKey>,
         add: List<Keyword>,
         remove: List<Keyword>,
-    ): List<String> = withIo {
-        core.setThreadsKeywords(
-            threads.map { it.toFfi() },
-            add.map { it.toFfi() },
-            remove.map { it.toFfi() },
-        )
-    }
+    ): List<String> =
+        withIo {
+            core.setThreadsKeywords(
+                threads.map { it.toFfi() },
+                add.map { it.toFfi() },
+                remove.map { it.toFfi() },
+            )
+        }
 
     override suspend fun moveThread(
         mailboxId: String,
         threadId: String,
         destination: Destination,
         holdMs: Int,
-    ): Relocation = withIo {
-        core.moveThread(mailboxId, threadId, destination.toFfi(), holdMs.toUInt()).toDomain()
-    }
+    ): Relocation =
+        withIo {
+            core.moveThread(mailboxId, threadId, destination.toFfi(), holdMs.toUInt()).toDomain()
+        }
 
     override suspend fun moveThreads(
         threads: List<ThreadKey>,
         destination: Destination,
         holdMs: Int,
-    ): List<ThreadRelocation> = withIo {
-        core.moveThreads(threads.map { it.toFfi() }, destination.toFfi(), holdMs.toUInt())
-            .map { it.toDomain() }
-    }
+    ): List<ThreadRelocation> =
+        withIo {
+            core
+                .moveThreads(threads.map { it.toFfi() }, destination.toFfi(), holdMs.toUInt())
+                .map { it.toDomain() }
+        }
 
     override suspend fun moveEmails(
         emailIds: List<String>,
         fromMailboxId: String,
         destination: Destination,
         holdMs: Int,
-    ): Relocation = withIo {
-        core.moveEmails(emailIds, fromMailboxId, destination.toFfi(), holdMs.toUInt()).toDomain()
-    }
+    ): Relocation =
+        withIo {
+            core.moveEmails(emailIds, fromMailboxId, destination.toFfi(), holdMs.toUInt()).toDomain()
+        }
 
     override suspend fun moveEmailsBatch(
         moves: List<EmailMove>,
         holdMs: Int,
-    ): List<Relocation> = withIo {
-        core.moveEmailsBatch(moves.map { it.toFfi() }, holdMs.toUInt()).map { it.toDomain() }
-    }
+    ): List<Relocation> =
+        withIo {
+            core.moveEmailsBatch(moves.map { it.toFfi() }, holdMs.toUInt()).map { it.toDomain() }
+        }
 
-    override suspend fun emptyMailbox(mailboxId: String) = withIo {
-        core.emptyMailbox(mailboxId)
-    }
+    override suspend fun emptyMailbox(mailboxId: String) =
+        withIo {
+            core.emptyMailbox(mailboxId)
+        }
 
     override suspend fun send(draft: Draft) = withIo { core.send(draft.toFfi()) }
 
-    override suspend fun listOutbox(accountId: String?): List<OutboxMessage> =
-        withIo { core.listOutbox(accountId).map { it.toDomain() } }
+    override suspend fun listOutbox(accountId: String?): List<OutboxMessage> = withIo { core.listOutbox(accountId).map { it.toDomain() } }
 
-    override suspend fun retryOutboxMessage(opId: String) =
-        withIo { core.retryOutboxMessage(opId) }
+    override suspend fun retryOutboxMessage(opId: String) = withIo { core.retryOutboxMessage(opId) }
 
-    override suspend fun cancelOutboxMessage(opId: String) =
-        withIo { core.cancelOutboxMessage(opId) }
+    override suspend fun cancelOutboxMessage(opId: String) = withIo { core.cancelOutboxMessage(opId) }
 
-    override suspend fun editOutboxMessage(opId: String, attachmentDirectory: String): Draft =
-        withIo { core.editOutboxMessage(opId, attachmentDirectory).toDomain() }
+    override suspend fun editOutboxMessage(
+        opId: String,
+        attachmentDirectory: String,
+    ): Draft = withIo { core.editOutboxMessage(opId, attachmentDirectory).toDomain() }
 
     override suspend fun saveDraft(draft: Draft) = withIo { core.saveDraft(draft.toFfi()) }
 
-    override suspend fun deleteDraft(accountId: String, emailId: String) =
-        withIo { core.deleteDraft(accountId, emailId) }
+    override suspend fun deleteDraft(
+        accountId: String,
+        emailId: String,
+    ) = withIo { core.deleteDraft(accountId, emailId) }
 
     override fun syncNow(accountId: String?) {
         core.syncNow(accountId)
     }
 
-    override suspend fun openMailbox(mailboxId: String) =
-        withIo { core.openMailbox(mailboxId) }
+    override suspend fun openMailbox(mailboxId: String) = withIo { core.openMailbox(mailboxId) }
 
-    override suspend fun loadOlder(mailboxId: String) =
-        withIo { core.loadOlder(mailboxId) }
+    override suspend fun loadOlder(mailboxId: String) = withIo { core.loadOlder(mailboxId) }
 
     override fun onForeground() {
         core.onForeground()
@@ -542,534 +562,627 @@ class NativeMailCoreGateway private constructor(
         core.setBackgroundWatch(enabled)
     }
 
-    private suspend fun <T> withIo(block: suspend () -> T): T = withContext(ioDispatcher) {
-        try {
-            block()
-        } catch (e: CoreException) {
-            throw e.toDomain()
+    private suspend fun <T> withIo(block: suspend () -> T): T =
+        withContext(ioDispatcher) {
+            try {
+                block()
+            } catch (e: CoreException) {
+                throw e.toDomain()
+            }
         }
+}
+
+private inline fun <T> mapErrors(block: () -> T): T =
+    try {
+        block()
+    } catch (e: CoreException) {
+        throw e.toDomain()
     }
-}
 
-private inline fun <T> mapErrors(block: () -> T): T = try {
-    block()
-} catch (e: CoreException) {
-    throw e.toDomain()
-}
+private fun CoreException.toDomain(): MailCoreException =
+    when (this) {
+        is CoreException.Network -> MailCoreException.Network(detail, this)
+        is CoreException.Auth -> MailCoreException.Auth(this)
+        is CoreException.Server -> MailCoreException.Server(detail, this)
+        is CoreException.Storage -> MailCoreException.Storage(detail, this)
+        is CoreException.NotFound -> MailCoreException.NotFound(this)
+        is CoreException.InvalidInput -> MailCoreException.InvalidInput(detail, this)
+        is CoreException.Cancelled -> MailCoreException.Cancelled(this)
+        is CoreException.AccountExists -> MailCoreException.AccountExists(this)
+    }
 
-private fun CoreException.toDomain(): MailCoreException = when (this) {
-    is CoreException.Network -> MailCoreException.Network(detail, this)
-    is CoreException.Auth -> MailCoreException.Auth(this)
-    is CoreException.Server -> MailCoreException.Server(detail, this)
-    is CoreException.Storage -> MailCoreException.Storage(detail, this)
-    is CoreException.NotFound -> MailCoreException.NotFound(this)
-    is CoreException.InvalidInput -> MailCoreException.InvalidInput(detail, this)
-    is CoreException.Cancelled -> MailCoreException.Cancelled(this)
-    is CoreException.AccountExists -> MailCoreException.AccountExists(this)
-}
+private fun FfiSecurity.toDomain(): Security =
+    when (this) {
+        FfiSecurity.TLS -> Security.TLS
+        FfiSecurity.START_TLS -> Security.START_TLS
+    }
 
-private fun FfiSecurity.toDomain(): Security = when (this) {
-    FfiSecurity.TLS -> Security.TLS
-    FfiSecurity.START_TLS -> Security.START_TLS
-}
+private fun Security.toFfi(): FfiSecurity =
+    when (this) {
+        Security.TLS -> FfiSecurity.TLS
+        Security.START_TLS -> FfiSecurity.START_TLS
+    }
 
-private fun Security.toFfi(): FfiSecurity = when (this) {
-    Security.TLS -> FfiSecurity.TLS
-    Security.START_TLS -> FfiSecurity.START_TLS
-}
+private fun FfiServerEndpoint.toDomain(): ServerEndpoint =
+    ServerEndpoint(
+        host = host,
+        port = port.toInt(),
+        security = security.toDomain(),
+    )
 
-private fun FfiServerEndpoint.toDomain(): ServerEndpoint = ServerEndpoint(
-    host = host,
-    port = port.toInt(),
-    security = security.toDomain(),
-)
+private fun ServerEndpoint.toFfi(): FfiServerEndpoint =
+    FfiServerEndpoint(
+        host = host,
+        port = port.toUShort(),
+        security = security.toFfi(),
+    )
 
-private fun ServerEndpoint.toFfi(): FfiServerEndpoint = FfiServerEndpoint(
-    host = host,
-    port = port.toUShort(),
-    security = security.toFfi(),
-)
+private fun FfiServerConfig.toDomain(): ServerConfig =
+    ServerConfig(
+        imap = imap.toDomain(),
+        smtp = smtp.toDomain(),
+        username = username,
+        smtpUsername = smtpUsername,
+    )
 
-private fun FfiServerConfig.toDomain(): ServerConfig = ServerConfig(
-    imap = imap.toDomain(),
-    smtp = smtp.toDomain(),
-    username = username,
-    smtpUsername = smtpUsername,
-)
+private fun ServerConfig.toFfi(): FfiServerConfig =
+    FfiServerConfig(
+        imap = imap.toFfi(),
+        smtp = smtp.toFfi(),
+        username = username,
+        smtpUsername = smtpUsername,
+    )
 
-private fun ServerConfig.toFfi(): FfiServerConfig = FfiServerConfig(
-    imap = imap.toFfi(),
-    smtp = smtp.toFfi(),
-    username = username,
-    smtpUsername = smtpUsername,
-)
+private fun AccountConfig.toFfi(): FfiAccountConfig =
+    FfiAccountConfig(
+        email = email,
+        displayName = displayName,
+        username = username,
+        smtpUsername = smtpUsername,
+        imap = imap.toFfi(),
+        smtp = smtp.toFfi(),
+    )
 
-private fun AccountConfig.toFfi(): FfiAccountConfig = FfiAccountConfig(
-    email = email,
-    displayName = displayName,
-    username = username,
-    smtpUsername = smtpUsername,
-    imap = imap.toFfi(),
-    smtp = smtp.toFfi(),
-)
+private fun FfiAuthentication.toDomain(): Authentication =
+    when (this) {
+        FfiAuthentication.PASSWORD -> Authentication.PASSWORD
+        FfiAuthentication.MICROSOFT -> Authentication.MICROSOFT
+        FfiAuthentication.GOOGLE -> Authentication.GOOGLE
+        FfiAuthentication.SERVER -> Authentication.SERVER
+    }
 
-private fun FfiAuthentication.toDomain(): Authentication = when (this) {
-    FfiAuthentication.PASSWORD -> Authentication.PASSWORD
-    FfiAuthentication.MICROSOFT -> Authentication.MICROSOFT
-    FfiAuthentication.GOOGLE -> Authentication.GOOGLE
-    FfiAuthentication.SERVER -> Authentication.SERVER
-}
+private fun Authentication.toFfi(): FfiAuthentication =
+    when (this) {
+        Authentication.PASSWORD -> FfiAuthentication.PASSWORD
+        Authentication.MICROSOFT -> FfiAuthentication.MICROSOFT
+        Authentication.GOOGLE -> FfiAuthentication.GOOGLE
+        Authentication.SERVER -> FfiAuthentication.SERVER
+    }
 
-private fun Authentication.toFfi(): FfiAuthentication = when (this) {
-    Authentication.PASSWORD -> FfiAuthentication.PASSWORD
-    Authentication.MICROSOFT -> FfiAuthentication.MICROSOFT
-    Authentication.GOOGLE -> FfiAuthentication.GOOGLE
-    Authentication.SERVER -> FfiAuthentication.SERVER
-}
+private fun FfiSignInRequest.toDomain(): SignInRequest =
+    SignInRequest(
+        url = url,
+        redirectUri = redirectUri,
+    )
 
-private fun FfiSignInRequest.toDomain(): SignInRequest = SignInRequest(
-    url = url,
-    redirectUri = redirectUri,
-)
+private fun FfiAccount.toDomain(): Account =
+    Account(
+        id = id,
+        email = email,
+        displayName = displayName,
+        username = username,
+        smtpUsername = smtpUsername,
+        imap = imap.toDomain(),
+        smtp = smtp.toDomain(),
+        color = color.toLong(),
+        authentication = authentication.toDomain(),
+    )
 
-private fun FfiAccount.toDomain(): Account = Account(
-    id = id,
-    email = email,
-    displayName = displayName,
-    username = username,
-    smtpUsername = smtpUsername,
-    imap = imap.toDomain(),
-    smtp = smtp.toDomain(),
-    color = color.toLong(),
-    authentication = authentication.toDomain(),
-)
+private fun FfiMailboxRole.toDomain(): MailboxRole =
+    when (this) {
+        FfiMailboxRole.INBOX -> MailboxRole.INBOX
+        FfiMailboxRole.SENT -> MailboxRole.SENT
+        FfiMailboxRole.DRAFTS -> MailboxRole.DRAFTS
+        FfiMailboxRole.TRASH -> MailboxRole.TRASH
+        FfiMailboxRole.JUNK -> MailboxRole.JUNK
+        FfiMailboxRole.ARCHIVE -> MailboxRole.ARCHIVE
+        FfiMailboxRole.ALL -> MailboxRole.ALL
+        FfiMailboxRole.FLAGGED -> MailboxRole.FLAGGED
+    }
 
-private fun FfiMailboxRole.toDomain(): MailboxRole = when (this) {
-    FfiMailboxRole.INBOX -> MailboxRole.INBOX
-    FfiMailboxRole.SENT -> MailboxRole.SENT
-    FfiMailboxRole.DRAFTS -> MailboxRole.DRAFTS
-    FfiMailboxRole.TRASH -> MailboxRole.TRASH
-    FfiMailboxRole.JUNK -> MailboxRole.JUNK
-    FfiMailboxRole.ARCHIVE -> MailboxRole.ARCHIVE
-    FfiMailboxRole.ALL -> MailboxRole.ALL
-    FfiMailboxRole.FLAGGED -> MailboxRole.FLAGGED
-}
-
-private fun FfiMailbox.toDomain(): Mailbox = Mailbox(
-    id = id,
-    accountId = accountId,
-    name = name,
-    depth = depth.toInt(),
-    parentId = parentId,
-    role = role?.toDomain(),
-    selectable = selectable,
-    totalCount = totalCount.toInt(),
-    unreadCount = unreadCount.toInt(),
-    remoteUnfetchedUnread = remoteUnfetchedUnread.toInt(),
-)
+private fun FfiMailbox.toDomain(): Mailbox =
+    Mailbox(
+        id = id,
+        accountId = accountId,
+        name = name,
+        depth = depth.toInt(),
+        parentId = parentId,
+        role = role?.toDomain(),
+        selectable = selectable,
+        totalCount = totalCount.toInt(),
+        unreadCount = unreadCount.toInt(),
+        remoteUnfetchedUnread = remoteUnfetchedUnread.toInt(),
+    )
 
 private fun FfiAddress.toDomain(): Address = Address(name = name, email = email)
 
 private fun Address.toFfi(): FfiAddress = FfiAddress(name = name, email = email)
 
-private fun FfiEmailSummary.toDomain(): EmailSummary = EmailSummary(
-    id = id,
-    accountId = accountId,
-    threadId = threadId,
-    subject = subject,
-    from = from.map { it.toDomain() },
-    to = to.map { it.toDomain() },
-    cc = cc.map { it.toDomain() },
-    replyTo = replyTo.map { it.toDomain() },
-    preview = preview,
-    receivedAt = receivedAt,
-    isSeen = isSeen,
-    isFlagged = isFlagged,
-    isAnswered = isAnswered,
-    isDraft = isDraft,
-    hasAttachment = hasAttachment,
-    originalSender = originalSender,
-    listId = listId,
-    streamKey = streamKey,
-    bypassSignals = bypassSignals.toDomain(),
-    category = category.toDomain(),
-)
-
-private fun FfiBurstStreamSummary.toDomain(): BurstStreamSummary = BurstStreamSummary(
-    accountId = accountId,
-    mailboxId = mailboxId,
-    streamKey = streamKey,
-    listId = listId,
-    threadIds = threadIds,
-    threadCount = threadCount.toInt(),
-    messageCount = messageCount.toInt(),
-    latestReceivedAt = latestReceivedAt,
-    windowStartAt = windowStartAt,
-)
-
-private fun FfiBypassSignals.toDomain(): BypassSignals = BypassSignals(
-    otpCode = otpCode,
-    securityAlert = securityAlert,
-    hasCalendar = hasCalendar,
-    humanCorrespondent = humanCorrespondent,
-    userRepliedOrStarred = userRepliedOrStarred,
-)
-
-private fun FfiSearchHit.toDomain(): SearchHit = SearchHit(
-    email = email.toDomain(),
-    mailboxId = mailboxId,
-)
-
-private fun FfiCategory.toDomain(): Category = when (this) {
-    FfiCategory.PRIMARY -> Category.PRIMARY
-    FfiCategory.TRANSACTIONS -> Category.TRANSACTIONS
-    FfiCategory.UPDATES -> Category.UPDATES
-    FfiCategory.PROMOTIONS -> Category.PROMOTIONS
-}
-
-private fun Category.toFfi(): FfiCategory = when (this) {
-    Category.PRIMARY -> FfiCategory.PRIMARY
-    Category.TRANSACTIONS -> FfiCategory.TRANSACTIONS
-    Category.UPDATES -> FfiCategory.UPDATES
-    Category.PROMOTIONS -> FfiCategory.PROMOTIONS
-}
-
-private fun FfiThreadSummary.toDomain(): ThreadSummary = ThreadSummary(
-    key = key,
-    threadId = threadId,
-    mailboxId = mailboxId,
-    accountId = accountId,
-    latest = latest.toDomain(),
-    messageCount = messageCount.toInt(),
-    unreadCount = unreadCount.toInt(),
-    isFlagged = isFlagged,
-    hasAttachment = hasAttachment,
-    attachments = attachments.map { preview ->
-        ThreadAttachmentPreview(
-            emailId = preview.emailId,
-            index = preview.index.toInt(),
-            filename = preview.filename,
-            mimeType = preview.mimeType,
-            size = preview.size,
-        )
-    },
-    lastReceivedAt = lastReceivedAt,
-    category = category.toDomain(),
-    remindAt = remindAt,
-    reminded = reminded,
-    bypassSignals = bypassSignals.toDomain(),
-)
-
-private fun FfiThreadReminder.toDomain(): ThreadReminder = ThreadReminder(
-    remindAt = remindAt,
-    reminded = reminded,
-)
-
-private fun FfiSendingSignals.toDomain(): SendingSignals = SendingSignals(
-    bulk = bulk,
-    automated = automated,
-    marketing = marketing,
-    oneClick = oneClick,
-)
-
-private fun FfiStreamNotificationState.toDomain(): StreamNotificationState = StreamNotificationState(
-    accountId = accountId,
-    streamKey = streamKey,
-    windowStartedAt = windowStartedAt,
-    lastAlertedAt = lastAlertedAt,
-    burstCount = burstCount.toInt(),
-    summaryNotificationId = summaryNotificationId,
-    recentSubjects = recentSubjects,
-    burstEmailIds = burstEmailIds,
-)
-
-private fun StreamNotificationState.toFfi(): FfiStreamNotificationState = FfiStreamNotificationState(
-    accountId = accountId,
-    streamKey = streamKey,
-    windowStartedAt = windowStartedAt,
-    lastAlertedAt = lastAlertedAt,
-    burstCount = burstCount.coerceAtLeast(0).toUInt(),
-    summaryNotificationId = summaryNotificationId,
-    recentSubjects = recentSubjects,
-    burstEmailIds = burstEmailIds,
-)
-
-private fun FfiNewMessage.toDomain(): NewMessage = NewMessage(
-    mailboxId = mailboxId,
-    email = email.toDomain(),
-    category = category.toDomain(),
-    listId = listId,
-    streamKey = streamKey,
-    bypassSignals = bypassSignals.toDomain(),
-    signals = signals.toDomain(),
-)
-
-private fun FfiDigestItem.toDomain(): DigestItem = DigestItem(
-    streamKey = streamKey,
-    enqueuedAt = enqueuedAt,
-    scheduledFor = scheduledFor,
-    message = message.toDomain(),
-)
-
-private fun FfiThreadPage.toDomain(): ThreadPage = ThreadPage(
-    threads = threads.map { it.toDomain() },
-    nextCursor = nextCursor,
-)
-
-private fun BurstBundleConfig.toFfi(): FfiBurstBundleConfig = FfiBurstBundleConfig(
-    windowMs = windowMs,
-    minThreads = minThreads.coerceAtLeast(2).toUInt(),
-    unbundledBundleIds = unbundledBundleIds,
-    instantStreamKeys = instantStreamKeys,
-)
-
-private fun FfiInboxListItem.toDomain(): InboxListItem = when (this) {
-    is FfiInboxListItem.SingleThread -> InboxListItem.SingleThread(
-        thread = thread.toDomain(),
-    )
-    is FfiInboxListItem.BurstBundle -> InboxListItem.BurstBundle(
-        bundleId = bundleId,
+private fun FfiEmailSummary.toDomain(): EmailSummary =
+    EmailSummary(
+        id = id,
+        accountId = accountId,
+        threadId = threadId,
+        subject = subject,
+        from = from.map { it.toDomain() },
+        to = to.map { it.toDomain() },
+        cc = cc.map { it.toDomain() },
+        replyTo = replyTo.map { it.toDomain() },
+        preview = preview,
+        receivedAt = receivedAt,
+        isSeen = isSeen,
+        isFlagged = isFlagged,
+        isAnswered = isAnswered,
+        isDraft = isDraft,
+        hasAttachment = hasAttachment,
+        originalSender = originalSender,
+        listId = listId,
         streamKey = streamKey,
-        streamLabel = streamLabel,
+        bypassSignals = bypassSignals.toDomain(),
+        category = category.toDomain(),
+    )
+
+private fun FfiBurstStreamSummary.toDomain(): BurstStreamSummary =
+    BurstStreamSummary(
         accountId = accountId,
         mailboxId = mailboxId,
-        windowStart = windowStart,
-        windowEnd = windowEnd,
-        unreadCount = unreadCount.toInt(),
-        totalCount = totalCount.toInt(),
-        summaryRollup = summaryRollup,
-        threads = threads.map { it.toDomain() },
+        streamKey = streamKey,
+        listId = listId,
+        threadIds = threadIds,
+        threadCount = threadCount.toInt(),
+        messageCount = messageCount.toInt(),
+        latestReceivedAt = latestReceivedAt,
+        windowStartAt = windowStartAt,
     )
-}
 
-private fun FfiInboxListPage.toDomain(): InboxListPage = InboxListPage(
-    items = items.map { it.toDomain() },
-    nextCursor = nextCursor,
-    rawThreadCount = rawThreadCount.toInt(),
-)
+private fun FfiBypassSignals.toDomain(): BypassSignals =
+    BypassSignals(
+        otpCode = otpCode,
+        securityAlert = securityAlert,
+        hasCalendar = hasCalendar,
+        humanCorrespondent = humanCorrespondent,
+        userRepliedOrStarred = userRepliedOrStarred,
+    )
 
-private fun FfiAttachment.toDomain(): Attachment = Attachment(
-    index = index.toInt(),
-    filename = filename,
-    mimeType = mimeType,
-    size = size,
-)
+private fun FfiSearchHit.toDomain(): SearchHit =
+    SearchHit(
+        email = email.toDomain(),
+        mailboxId = mailboxId,
+    )
 
-private fun FfiUnsubscribe.toDomain(): Unsubscribe = Unsubscribe(
-    httpsUrl = httpsUrl,
-    mailto = mailto,
-    oneClick = oneClick,
-)
+private fun FfiCategory.toDomain(): Category =
+    when (this) {
+        FfiCategory.PRIMARY -> Category.PRIMARY
+        FfiCategory.TRANSACTIONS -> Category.TRANSACTIONS
+        FfiCategory.UPDATES -> Category.UPDATES
+        FfiCategory.PROMOTIONS -> Category.PROMOTIONS
+    }
 
-private fun FfiUnsubscribeOutcome.toDomain(): UnsubscribeOutcome = when (this) {
-    is FfiUnsubscribeOutcome.Done -> UnsubscribeOutcome.Done
-    is FfiUnsubscribeOutcome.OpenInBrowser -> UnsubscribeOutcome.OpenInBrowser(url)
-}
+private fun Category.toFfi(): FfiCategory =
+    when (this) {
+        Category.PRIMARY -> FfiCategory.PRIMARY
+        Category.TRANSACTIONS -> FfiCategory.TRANSACTIONS
+        Category.UPDATES -> FfiCategory.UPDATES
+        Category.PROMOTIONS -> FfiCategory.PROMOTIONS
+    }
 
-private fun FfiBodyCacheStats.toDomain(): BodyCacheStats = BodyCacheStats(
-    bodyCount = bodyCount.toLong(),
-    bodyBytes = bodyBytes.toLong(),
-    emailCount = emailCount.toLong(),
-    databaseBytes = databaseBytes.toLong(),
-)
-
-private fun FfiRenderedBody.toDomain(): RenderedBody = RenderedBody(
-    html = html,
-    text = text,
-    bcc = bcc.map { it.toDomain() },
-    hasRemoteContent = hasRemoteContent,
-    attachments = attachments.map { it.toDomain() },
-    unsubscribe = unsubscribe?.toDomain(),
-    calendar = calendar,
-)
-
-private fun OutgoingAttachment.toFfi(): FfiOutgoingAttachment = FfiOutgoingAttachment(
-    path = path,
-    filename = filename,
-    mimeType = mimeType,
-)
-
-private fun Draft.toFfi(): FfiDraft = FfiDraft(
-    accountId = accountId,
-    to = to.map { it.toFfi() },
-    cc = cc.map { it.toFfi() },
-    bcc = bcc.map { it.toFfi() },
-    subject = subject,
-    bodyText = bodyText,
-    bodyHtml = bodyHtml,
-    inReplyToEmailId = inReplyToEmailId,
-    draftEmailId = draftEmailId,
-    attachments = attachments.map { it.toFfi() },
-    from = from?.toFfi(),
-    calendar = calendar,
-)
-
-private fun FfiSavedMessage.toDomain(): SavedMessage = SavedMessage(
-    subject = subject,
-    from = from.map { it.toDomain() },
-    to = to.map { it.toDomain() },
-    cc = cc.map { it.toDomain() },
-    date = date,
-    body = body.toDomain(),
-)
-
-private fun Keyword.toFfi(): FfiKeyword = when (this) {
-    Keyword.SEEN -> FfiKeyword.SEEN
-    Keyword.FLAGGED -> FfiKeyword.FLAGGED
-    Keyword.ANSWERED -> FfiKeyword.ANSWERED
-}
-
-private fun Destination.toFfi(): FfiDestination = when (this) {
-    is Destination.Mailbox -> FfiDestination.Mailbox(mailboxId)
-    Destination.Inbox -> FfiDestination.Inbox
-    Destination.Archive -> FfiDestination.Archive
-    Destination.Junk -> FfiDestination.Junk
-    Destination.Trash -> FfiDestination.Trash
-}
-
-private fun EmailMove.toFfi(): FfiEmailMove = FfiEmailMove(
-    emailIds = emailIds,
-    fromMailboxId = fromMailboxId,
-    destination = destination.toFfi(),
-)
-
-private fun FfiRelocation.toDomain(): Relocation = Relocation(
-    emailIds = emailIds,
-    targetMailboxId = targetMailboxId,
-)
-
-private fun StreamScopeKind.toFfi(): FfiStreamScopeKind = when (this) {
-    StreamScopeKind.STREAM -> FfiStreamScopeKind.STREAM
-    StreamScopeKind.SENDER -> FfiStreamScopeKind.SENDER
-    StreamScopeKind.DOMAIN -> FfiStreamScopeKind.DOMAIN
-    StreamScopeKind.CATEGORY -> FfiStreamScopeKind.CATEGORY
-}
-
-private fun FfiStreamScopeKind.toDomain(): StreamScopeKind = when (this) {
-    FfiStreamScopeKind.STREAM -> StreamScopeKind.STREAM
-    FfiStreamScopeKind.SENDER -> StreamScopeKind.SENDER
-    FfiStreamScopeKind.DOMAIN -> StreamScopeKind.DOMAIN
-    FfiStreamScopeKind.CATEGORY -> StreamScopeKind.CATEGORY
-}
-
-private fun DeliveryMode.toFfi(): FfiDeliveryMode = when (this) {
-    DeliveryMode.INSTANT -> FfiDeliveryMode.INSTANT
-    DeliveryMode.BURST_COALESCED -> FfiDeliveryMode.BURST_COALESCED
-    DeliveryMode.SCHEDULED_DIGEST -> FfiDeliveryMode.SCHEDULED_DIGEST
-    DeliveryMode.SILENT_IN_INBOX -> FfiDeliveryMode.SILENT_IN_INBOX
-}
-
-private fun FfiDeliveryMode.toDomain(): DeliveryMode = when (this) {
-    FfiDeliveryMode.INSTANT -> DeliveryMode.INSTANT
-    FfiDeliveryMode.BURST_COALESCED -> DeliveryMode.BURST_COALESCED
-    FfiDeliveryMode.SCHEDULED_DIGEST -> DeliveryMode.SCHEDULED_DIGEST
-    FfiDeliveryMode.SILENT_IN_INBOX -> DeliveryMode.SILENT_IN_INBOX
-}
-
-private fun FfiStreamRule.toDomain(): StreamRule = StreamRule(
-    id = id,
-    accountId = accountId,
-    scopeKind = scopeKind.toDomain(),
-    scopeValue = scopeValue,
-    deliveryMode = deliveryMode.toDomain(),
-    updatedAt = updatedAt,
-)
-
-private fun ThreadKey.toFfi(): FfiThreadKey = FfiThreadKey(
-    mailboxId = mailboxId,
-    threadId = threadId,
-)
-
-private fun FfiThreadRelocation.toDomain(): ThreadRelocation = ThreadRelocation(
-    mailboxId = mailboxId,
-    emailIds = emailIds,
-    targetMailboxId = targetMailboxId,
-)
-
-private fun ThreadScope.toFfi(): FfiThreadScope = when (this) {
-    ThreadScope.Unified -> FfiThreadScope.Unified
-    is ThreadScope.Mailbox -> FfiThreadScope.Mailbox(mailboxId)
-    ThreadScope.Snoozed -> FfiThreadScope.Snoozed
-}
-
-private fun ThreadFilter.toFfi(): FfiThreadFilter = FfiThreadFilter(
-    unread = unread,
-    flagged = flagged,
-    toMe = toMe,
-    ccMe = ccMe,
-    withAttachment = withAttachment,
-    since = since,
-    accountIds = accountIds,
-    keepThreadIds = keepThreadIds,
-)
-
-private fun FfiSyncErrorKind.toDomain(): SyncErrorKind = when (this) {
-    FfiSyncErrorKind.NETWORK -> SyncErrorKind.NETWORK
-    FfiSyncErrorKind.AUTH -> SyncErrorKind.AUTH
-    FfiSyncErrorKind.SERVER -> SyncErrorKind.SERVER
-}
-
-private fun FfiSyncStatus.toDomain(): SyncStatus = when (this) {
-    is FfiSyncStatus.Idle -> SyncStatus.Idle(lastSyncedAt)
-    is FfiSyncStatus.Syncing -> SyncStatus.Syncing
-    is FfiSyncStatus.Failed -> SyncStatus.Failed(kind.toDomain(), message)
-    is FfiSyncStatus.Offline -> SyncStatus.Offline
-}
-
-private fun FfiOutboxStatus.toDomain(): OutboxStatus = when (this) {
-    FfiOutboxStatus.QUEUED -> OutboxStatus.QUEUED
-    FfiOutboxStatus.SENDING -> OutboxStatus.SENDING
-    FfiOutboxStatus.FAILED -> OutboxStatus.FAILED
-}
-
-private fun FfiOutboxMessage.toDomain(): OutboxMessage = OutboxMessage(
-    id = id,
-    accountId = accountId,
-    recipients = recipients,
-    subject = subject,
-    createdAt = createdAt,
-    status = status.toDomain(),
-    attempts = attempts.toInt(),
-    lastError = lastError,
-    inFlight = inFlight,
-)
-
-private fun FfiOutgoingAttachment.toDomain(): OutgoingAttachment = OutgoingAttachment(
-    path = path,
-    filename = filename,
-    mimeType = mimeType,
-)
-
-private fun FfiDraft.toDomain(): Draft = Draft(
-    accountId = accountId,
-    to = to.map { it.toDomain() },
-    cc = cc.map { it.toDomain() },
-    bcc = bcc.map { it.toDomain() },
-    subject = subject,
-    bodyText = bodyText,
-    bodyHtml = bodyHtml,
-    inReplyToEmailId = inReplyToEmailId,
-    draftEmailId = draftEmailId,
-    attachments = attachments.map { it.toDomain() },
-    from = from?.toDomain(),
-    calendar = calendar,
-)
-
-private fun FfiCoreEvent.toDomain(): CoreEvent = when (this) {
-    is FfiCoreEvent.MailboxesChanged -> CoreEvent.MailboxesChanged(mailboxIds)
-    is FfiCoreEvent.AccountsChanged -> CoreEvent.AccountsChanged
-    is FfiCoreEvent.SyncState -> CoreEvent.SyncState(accountId, status.toDomain())
-    is FfiCoreEvent.AuthRequired -> CoreEvent.AuthRequired(accountId)
-    is FfiCoreEvent.OpFailed -> CoreEvent.OpFailed(accountId, message)
-    is FfiCoreEvent.OutboxChanged -> CoreEvent.OutboxChanged(
+private fun FfiThreadSummary.toDomain(): ThreadSummary =
+    ThreadSummary(
+        key = key,
+        threadId = threadId,
+        mailboxId = mailboxId,
         accountId = accountId,
-        failedCount = failedCount.toInt(),
-        failedOpId = failedOpId,
-        failedSubject = failedSubject,
-        failedRecipient = failedRecipient,
-        errorMessage = errorMessage,
+        latest = latest.toDomain(),
+        messageCount = messageCount.toInt(),
+        unreadCount = unreadCount.toInt(),
+        isFlagged = isFlagged,
+        hasAttachment = hasAttachment,
+        attachments =
+            attachments.map { preview ->
+                ThreadAttachmentPreview(
+                    emailId = preview.emailId,
+                    index = preview.index.toInt(),
+                    filename = preview.filename,
+                    mimeType = preview.mimeType,
+                    size = preview.size,
+                )
+            },
+        lastReceivedAt = lastReceivedAt,
+        category = category.toDomain(),
+        remindAt = remindAt,
+        reminded = reminded,
+        bypassSignals = bypassSignals.toDomain(),
     )
-    is FfiCoreEvent.SecretChanged -> CoreEvent.SecretChanged(accountId, secret)
-    is FfiCoreEvent.NewMail -> CoreEvent.NewMail(accountId)
-    is FfiCoreEvent.DraftSaved -> CoreEvent.DraftSaved(accountId, emailId)
-}
+
+private fun FfiThreadReminder.toDomain(): ThreadReminder =
+    ThreadReminder(
+        remindAt = remindAt,
+        reminded = reminded,
+    )
+
+private fun FfiSendingSignals.toDomain(): SendingSignals =
+    SendingSignals(
+        bulk = bulk,
+        automated = automated,
+        marketing = marketing,
+        oneClick = oneClick,
+    )
+
+private fun FfiStreamNotificationState.toDomain(): StreamNotificationState =
+    StreamNotificationState(
+        accountId = accountId,
+        streamKey = streamKey,
+        windowStartedAt = windowStartedAt,
+        lastAlertedAt = lastAlertedAt,
+        burstCount = burstCount.toInt(),
+        summaryNotificationId = summaryNotificationId,
+        recentSubjects = recentSubjects,
+        burstEmailIds = burstEmailIds,
+    )
+
+private fun StreamNotificationState.toFfi(): FfiStreamNotificationState =
+    FfiStreamNotificationState(
+        accountId = accountId,
+        streamKey = streamKey,
+        windowStartedAt = windowStartedAt,
+        lastAlertedAt = lastAlertedAt,
+        burstCount = burstCount.coerceAtLeast(0).toUInt(),
+        summaryNotificationId = summaryNotificationId,
+        recentSubjects = recentSubjects,
+        burstEmailIds = burstEmailIds,
+    )
+
+private fun FfiNewMessage.toDomain(): NewMessage =
+    NewMessage(
+        mailboxId = mailboxId,
+        email = email.toDomain(),
+        category = category.toDomain(),
+        listId = listId,
+        streamKey = streamKey,
+        bypassSignals = bypassSignals.toDomain(),
+        signals = signals.toDomain(),
+    )
+
+private fun FfiDigestItem.toDomain(): DigestItem =
+    DigestItem(
+        streamKey = streamKey,
+        enqueuedAt = enqueuedAt,
+        scheduledFor = scheduledFor,
+        message = message.toDomain(),
+    )
+
+private fun FfiThreadPage.toDomain(): ThreadPage =
+    ThreadPage(
+        threads = threads.map { it.toDomain() },
+        nextCursor = nextCursor,
+    )
+
+private fun BurstBundleConfig.toFfi(): FfiBurstBundleConfig =
+    FfiBurstBundleConfig(
+        windowMs = windowMs,
+        minThreads = minThreads.coerceAtLeast(2).toUInt(),
+        unbundledBundleIds = unbundledBundleIds,
+        instantStreamKeys = instantStreamKeys,
+    )
+
+private fun FfiInboxListItem.toDomain(): InboxListItem =
+    when (this) {
+        is FfiInboxListItem.SingleThread -> {
+            InboxListItem.SingleThread(
+                thread = thread.toDomain(),
+            )
+        }
+
+        is FfiInboxListItem.BurstBundle -> {
+            InboxListItem.BurstBundle(
+                bundleId = bundleId,
+                streamKey = streamKey,
+                streamLabel = streamLabel,
+                accountId = accountId,
+                mailboxId = mailboxId,
+                windowStart = windowStart,
+                windowEnd = windowEnd,
+                unreadCount = unreadCount.toInt(),
+                totalCount = totalCount.toInt(),
+                summaryRollup = summaryRollup,
+                threads = threads.map { it.toDomain() },
+            )
+        }
+    }
+
+private fun FfiInboxListPage.toDomain(): InboxListPage =
+    InboxListPage(
+        items = items.map { it.toDomain() },
+        nextCursor = nextCursor,
+        rawThreadCount = rawThreadCount.toInt(),
+    )
+
+private fun FfiAttachment.toDomain(): Attachment =
+    Attachment(
+        index = index.toInt(),
+        filename = filename,
+        mimeType = mimeType,
+        size = size,
+    )
+
+private fun FfiUnsubscribe.toDomain(): Unsubscribe =
+    Unsubscribe(
+        httpsUrl = httpsUrl,
+        mailto = mailto,
+        oneClick = oneClick,
+    )
+
+private fun FfiUnsubscribeOutcome.toDomain(): UnsubscribeOutcome =
+    when (this) {
+        is FfiUnsubscribeOutcome.Done -> UnsubscribeOutcome.Done
+        is FfiUnsubscribeOutcome.OpenInBrowser -> UnsubscribeOutcome.OpenInBrowser(url)
+    }
+
+private fun FfiBodyCacheStats.toDomain(): BodyCacheStats =
+    BodyCacheStats(
+        bodyCount = bodyCount.toLong(),
+        bodyBytes = bodyBytes.toLong(),
+        emailCount = emailCount.toLong(),
+        databaseBytes = databaseBytes.toLong(),
+    )
+
+private fun FfiRenderedBody.toDomain(): RenderedBody =
+    RenderedBody(
+        html = html,
+        text = text,
+        bcc = bcc.map { it.toDomain() },
+        hasRemoteContent = hasRemoteContent,
+        attachments = attachments.map { it.toDomain() },
+        unsubscribe = unsubscribe?.toDomain(),
+        calendar = calendar,
+    )
+
+private fun OutgoingAttachment.toFfi(): FfiOutgoingAttachment =
+    FfiOutgoingAttachment(
+        path = path,
+        filename = filename,
+        mimeType = mimeType,
+    )
+
+private fun Draft.toFfi(): FfiDraft =
+    FfiDraft(
+        accountId = accountId,
+        to = to.map { it.toFfi() },
+        cc = cc.map { it.toFfi() },
+        bcc = bcc.map { it.toFfi() },
+        subject = subject,
+        bodyText = bodyText,
+        bodyHtml = bodyHtml,
+        inReplyToEmailId = inReplyToEmailId,
+        draftEmailId = draftEmailId,
+        attachments = attachments.map { it.toFfi() },
+        from = from?.toFfi(),
+        calendar = calendar,
+    )
+
+private fun FfiSavedMessage.toDomain(): SavedMessage =
+    SavedMessage(
+        subject = subject,
+        from = from.map { it.toDomain() },
+        to = to.map { it.toDomain() },
+        cc = cc.map { it.toDomain() },
+        date = date,
+        body = body.toDomain(),
+    )
+
+private fun Keyword.toFfi(): FfiKeyword =
+    when (this) {
+        Keyword.SEEN -> FfiKeyword.SEEN
+        Keyword.FLAGGED -> FfiKeyword.FLAGGED
+        Keyword.ANSWERED -> FfiKeyword.ANSWERED
+    }
+
+private fun Destination.toFfi(): FfiDestination =
+    when (this) {
+        is Destination.Mailbox -> FfiDestination.Mailbox(mailboxId)
+        Destination.Inbox -> FfiDestination.Inbox
+        Destination.Archive -> FfiDestination.Archive
+        Destination.Junk -> FfiDestination.Junk
+        Destination.Trash -> FfiDestination.Trash
+    }
+
+private fun EmailMove.toFfi(): FfiEmailMove =
+    FfiEmailMove(
+        emailIds = emailIds,
+        fromMailboxId = fromMailboxId,
+        destination = destination.toFfi(),
+    )
+
+private fun FfiRelocation.toDomain(): Relocation =
+    Relocation(
+        emailIds = emailIds,
+        targetMailboxId = targetMailboxId,
+    )
+
+private fun StreamScopeKind.toFfi(): FfiStreamScopeKind =
+    when (this) {
+        StreamScopeKind.STREAM -> FfiStreamScopeKind.STREAM
+        StreamScopeKind.SENDER -> FfiStreamScopeKind.SENDER
+        StreamScopeKind.DOMAIN -> FfiStreamScopeKind.DOMAIN
+        StreamScopeKind.CATEGORY -> FfiStreamScopeKind.CATEGORY
+    }
+
+private fun FfiStreamScopeKind.toDomain(): StreamScopeKind =
+    when (this) {
+        FfiStreamScopeKind.STREAM -> StreamScopeKind.STREAM
+        FfiStreamScopeKind.SENDER -> StreamScopeKind.SENDER
+        FfiStreamScopeKind.DOMAIN -> StreamScopeKind.DOMAIN
+        FfiStreamScopeKind.CATEGORY -> StreamScopeKind.CATEGORY
+    }
+
+private fun DeliveryMode.toFfi(): FfiDeliveryMode =
+    when (this) {
+        DeliveryMode.INSTANT -> FfiDeliveryMode.INSTANT
+        DeliveryMode.BURST_COALESCED -> FfiDeliveryMode.BURST_COALESCED
+        DeliveryMode.SCHEDULED_DIGEST -> FfiDeliveryMode.SCHEDULED_DIGEST
+        DeliveryMode.SILENT_IN_INBOX -> FfiDeliveryMode.SILENT_IN_INBOX
+    }
+
+private fun FfiDeliveryMode.toDomain(): DeliveryMode =
+    when (this) {
+        FfiDeliveryMode.INSTANT -> DeliveryMode.INSTANT
+        FfiDeliveryMode.BURST_COALESCED -> DeliveryMode.BURST_COALESCED
+        FfiDeliveryMode.SCHEDULED_DIGEST -> DeliveryMode.SCHEDULED_DIGEST
+        FfiDeliveryMode.SILENT_IN_INBOX -> DeliveryMode.SILENT_IN_INBOX
+    }
+
+private fun FfiStreamRule.toDomain(): StreamRule =
+    StreamRule(
+        id = id,
+        accountId = accountId,
+        scopeKind = scopeKind.toDomain(),
+        scopeValue = scopeValue,
+        deliveryMode = deliveryMode.toDomain(),
+        updatedAt = updatedAt,
+    )
+
+private fun ThreadKey.toFfi(): FfiThreadKey =
+    FfiThreadKey(
+        mailboxId = mailboxId,
+        threadId = threadId,
+    )
+
+private fun FfiThreadRelocation.toDomain(): ThreadRelocation =
+    ThreadRelocation(
+        mailboxId = mailboxId,
+        emailIds = emailIds,
+        targetMailboxId = targetMailboxId,
+    )
+
+private fun ThreadScope.toFfi(): FfiThreadScope =
+    when (this) {
+        ThreadScope.Unified -> FfiThreadScope.Unified
+        is ThreadScope.Mailbox -> FfiThreadScope.Mailbox(mailboxId)
+        ThreadScope.Snoozed -> FfiThreadScope.Snoozed
+    }
+
+private fun ThreadFilter.toFfi(): FfiThreadFilter =
+    FfiThreadFilter(
+        unread = unread,
+        flagged = flagged,
+        toMe = toMe,
+        ccMe = ccMe,
+        withAttachment = withAttachment,
+        since = since,
+        accountIds = accountIds,
+        keepThreadIds = keepThreadIds,
+    )
+
+private fun FfiSyncErrorKind.toDomain(): SyncErrorKind =
+    when (this) {
+        FfiSyncErrorKind.NETWORK -> SyncErrorKind.NETWORK
+        FfiSyncErrorKind.AUTH -> SyncErrorKind.AUTH
+        FfiSyncErrorKind.SERVER -> SyncErrorKind.SERVER
+    }
+
+private fun FfiSyncStatus.toDomain(): SyncStatus =
+    when (this) {
+        is FfiSyncStatus.Idle -> SyncStatus.Idle(lastSyncedAt)
+        is FfiSyncStatus.Syncing -> SyncStatus.Syncing
+        is FfiSyncStatus.Failed -> SyncStatus.Failed(kind.toDomain(), message)
+        is FfiSyncStatus.Offline -> SyncStatus.Offline
+    }
+
+private fun FfiOutboxStatus.toDomain(): OutboxStatus =
+    when (this) {
+        FfiOutboxStatus.QUEUED -> OutboxStatus.QUEUED
+        FfiOutboxStatus.SENDING -> OutboxStatus.SENDING
+        FfiOutboxStatus.FAILED -> OutboxStatus.FAILED
+    }
+
+private fun FfiOutboxMessage.toDomain(): OutboxMessage =
+    OutboxMessage(
+        id = id,
+        accountId = accountId,
+        recipients = recipients,
+        subject = subject,
+        createdAt = createdAt,
+        status = status.toDomain(),
+        attempts = attempts.toInt(),
+        lastError = lastError,
+        inFlight = inFlight,
+    )
+
+private fun FfiOutgoingAttachment.toDomain(): OutgoingAttachment =
+    OutgoingAttachment(
+        path = path,
+        filename = filename,
+        mimeType = mimeType,
+    )
+
+private fun FfiDraft.toDomain(): Draft =
+    Draft(
+        accountId = accountId,
+        to = to.map { it.toDomain() },
+        cc = cc.map { it.toDomain() },
+        bcc = bcc.map { it.toDomain() },
+        subject = subject,
+        bodyText = bodyText,
+        bodyHtml = bodyHtml,
+        inReplyToEmailId = inReplyToEmailId,
+        draftEmailId = draftEmailId,
+        attachments = attachments.map { it.toDomain() },
+        from = from?.toDomain(),
+        calendar = calendar,
+    )
+
+private fun FfiCoreEvent.toDomain(): CoreEvent =
+    when (this) {
+        is FfiCoreEvent.MailboxesChanged -> {
+            CoreEvent.MailboxesChanged(mailboxIds)
+        }
+
+        is FfiCoreEvent.AccountsChanged -> {
+            CoreEvent.AccountsChanged
+        }
+
+        is FfiCoreEvent.SyncState -> {
+            CoreEvent.SyncState(accountId, status.toDomain())
+        }
+
+        is FfiCoreEvent.AuthRequired -> {
+            CoreEvent.AuthRequired(accountId)
+        }
+
+        is FfiCoreEvent.OpFailed -> {
+            CoreEvent.OpFailed(accountId, message)
+        }
+
+        is FfiCoreEvent.OutboxChanged -> {
+            CoreEvent.OutboxChanged(
+                accountId = accountId,
+                failedCount = failedCount.toInt(),
+                failedOpId = failedOpId,
+                failedSubject = failedSubject,
+                failedRecipient = failedRecipient,
+                errorMessage = errorMessage,
+            )
+        }
+
+        is FfiCoreEvent.SecretChanged -> {
+            CoreEvent.SecretChanged(accountId, secret)
+        }
+
+        is FfiCoreEvent.NewMail -> {
+            CoreEvent.NewMail(accountId)
+        }
+
+        is FfiCoreEvent.DraftSaved -> {
+            CoreEvent.DraftSaved(accountId, emailId)
+        }
+    }

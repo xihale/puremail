@@ -54,8 +54,9 @@ fun PureMailLogo(
 ) {
     val scheme = MaterialTheme.colorScheme
     val isLight = scheme.surface.luminance() >= 0.5f
-    val isDynamic = scheme.primary != OpenMailboxLightColorScheme.primary &&
-        scheme.primary != OpenMailboxDarkColorScheme.primary
+    val isDynamic =
+        scheme.primary != OpenMailboxLightColorScheme.primary &&
+            scheme.primary != OpenMailboxDarkColorScheme.primary
 
     val backTopColor: Color
     val backBottomColor: Color
@@ -73,6 +74,7 @@ fun PureMailLogo(
             rimTopColor = Color.White.copy(alpha = 0.72f)
             rimBottomColor = Color.White.copy(alpha = 0.28f)
         }
+
         isDynamic -> {
             backTopColor = scheme.primary.copy(alpha = if (isLight) 0.48f else 0.52f)
             backBottomColor = scheme.primary.copy(alpha = if (isLight) 0.34f else 0.36f)
@@ -81,6 +83,7 @@ fun PureMailLogo(
             rimTopColor = Color.White.copy(alpha = if (isLight) 0.65f else 0.42f)
             rimBottomColor = Color.White.copy(alpha = 0.14f)
         }
+
         else -> {
             backTopColor = GlassBlueLight.copy(alpha = if (isLight) 0.56f else 0.54f)
             backBottomColor = GlassBlueDeep.copy(alpha = if (isLight) 0.42f else 0.38f)
@@ -92,110 +95,117 @@ fun PureMailLogo(
     }
 
     Surface(
-        modifier = modifier
-            .size(size)
-            .let { base ->
-                if (contentDescription != null) {
-                    base.semantics { this.contentDescription = contentDescription }
-                } else {
-                    base
-                }
-            },
+        modifier =
+            modifier
+                .size(size)
+                .let { base ->
+                    if (contentDescription != null) {
+                        base.semantics { this.contentDescription = contentDescription }
+                    } else {
+                        base
+                    }
+                },
         shape = shape,
         color = containerColor,
         border = border,
     ) {
         Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .drawWithCache {
-                    val w = this.size.width
-                    val h = this.size.height
-                    val envW = w * 0.86f
-                    val envH = envW * 0.78f
-                    val left = (w - envW) / 2f
-                    val top = (h - envH) / 2f
-                    val right = left + envW
-                    val bottom = top + envH
-                    val cx = w / 2f
-                    val cr = envH * 0.245f
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .drawWithCache {
+                        val w = this.size.width
+                        val h = this.size.height
+                        val envW = w * 0.86f
+                        val envH = envW * 0.78f
+                        val left = (w - envW) / 2f
+                        val top = (h - envH) / 2f
+                        val right = left + envW
+                        val bottom = top + envH
+                        val cx = w / 2f
+                        val cr = envH * 0.245f
 
-                    val outerFrame = Path().apply {
-                        addRoundRect(
-                            RoundRect(
-                                rect = Rect(left = left, top = top, right = right, bottom = bottom),
-                                cornerRadius = CornerRadius(cr, cr),
-                            ),
-                        )
-                    }
+                        val outerFrame =
+                            Path().apply {
+                                addRoundRect(
+                                    RoundRect(
+                                        rect = Rect(left = left, top = top, right = right, bottom = bottom),
+                                        cornerRadius = CornerRadius(cr, cr),
+                                    ),
+                                )
+                            }
 
-                    // Soft curved overlapping lower fold matching `assets/icon.png`
-                    val sideY = top + envH * 0.19f
-                    val valleyY = top + envH * 0.525f
-                    val frontFold = Path().apply {
-                        moveTo(left - 2f, sideY)
-                        lineTo(cx - envW * 0.115f, valleyY - envH * 0.042f)
-                        quadraticTo(
-                            cx,
-                            valleyY + envH * 0.025f,
-                            cx + envW * 0.115f,
-                            valleyY - envH * 0.042f,
-                        )
-                        lineTo(right + 2f, sideY)
-                        lineTo(right + 2f, bottom + 2f)
-                        lineTo(left - 2f, bottom + 2f)
-                        close()
-                    }
+                        // Soft curved overlapping lower fold matching `assets/icon.png`
+                        val sideY = top + envH * 0.19f
+                        val valleyY = top + envH * 0.525f
+                        val frontFold =
+                            Path().apply {
+                                moveTo(left - 2f, sideY)
+                                lineTo(cx - envW * 0.115f, valleyY - envH * 0.042f)
+                                quadraticTo(
+                                    cx,
+                                    valleyY + envH * 0.025f,
+                                    cx + envW * 0.115f,
+                                    valleyY - envH * 0.042f,
+                                )
+                                lineTo(right + 2f, sideY)
+                                lineTo(right + 2f, bottom + 2f)
+                                lineTo(left - 2f, bottom + 2f)
+                                close()
+                            }
 
-                    val backBrush = Brush.verticalGradient(
-                        colors = listOf(backTopColor, backBottomColor),
-                        startY = top,
-                        endY = bottom,
-                    )
-                    val frontBrush = Brush.linearGradient(
-                        colors = listOf(frontTopColor, frontBottomColor),
-                        start = Offset(left, bottom),
-                        end = Offset(right, sideY),
-                    )
-                    val strokeW = (envW * 0.032f).coerceAtLeast(1f)
-                    val rimBrush = Brush.verticalGradient(
-                        colors = listOf(rimTopColor, rimBottomColor),
-                        startY = top,
-                        endY = bottom,
-                    )
-                    val rimStroke = Stroke(width = strokeW)
-                    val envTopLeft = Offset(left, top)
-                    val envSize = Size(envW, envH)
-                    val rimTopLeft = Offset(left + strokeW / 2f, top + strokeW / 2f)
-                    val rimSize = Size(envW - strokeW, envH - strokeW)
-                    val rimCorner = CornerRadius(cr - strokeW / 2f, cr - strokeW / 2f)
-
-                    onDrawBehind {
-                        clipPath(outerFrame) {
-                            // Translucent back glass body
-                            drawRect(
-                                brush = backBrush,
-                                topLeft = envTopLeft,
-                                size = envSize,
+                        val backBrush =
+                            Brush.verticalGradient(
+                                colors = listOf(backTopColor, backBottomColor),
+                                startY = top,
+                                endY = bottom,
                             )
+                        val frontBrush =
+                            Brush.linearGradient(
+                                colors = listOf(frontTopColor, frontBottomColor),
+                                start = Offset(left, bottom),
+                                end = Offset(right, sideY),
+                            )
+                        val strokeW = (envW * 0.032f).coerceAtLeast(1f)
+                        val rimBrush =
+                            Brush.verticalGradient(
+                                colors = listOf(rimTopColor, rimBottomColor),
+                                startY = top,
+                                endY = bottom,
+                            )
+                        val rimStroke = Stroke(width = strokeW)
+                        val envTopLeft = Offset(left, top)
+                        val envSize = Size(envW, envH)
+                        val rimTopLeft = Offset(left + strokeW / 2f, top + strokeW / 2f)
+                        val rimSize = Size(envW - strokeW, envH - strokeW)
+                        val rimCorner = CornerRadius(cr - strokeW / 2f, cr - strokeW / 2f)
 
-                            // Overlapping luminous front fold
-                            drawPath(
-                                path = frontFold,
-                                brush = frontBrush,
+                        onDrawBehind {
+                            clipPath(outerFrame) {
+                                // Translucent back glass body
+                                drawRect(
+                                    brush = backBrush,
+                                    topLeft = envTopLeft,
+                                    size = envSize,
+                                )
+
+                                // Overlapping luminous front fold
+                                drawPath(
+                                    path = frontFold,
+                                    brush = frontBrush,
+                                )
+                            }
+
+                            // Subtle frosted rim sheen along outer envelope silhouette
+                            drawRoundRect(
+                                brush = rimBrush,
+                                topLeft = rimTopLeft,
+                                size = rimSize,
+                                cornerRadius = rimCorner,
+                                style = rimStroke,
                             )
                         }
-
-                        // Subtle frosted rim sheen along outer envelope silhouette
-                        drawRoundRect(
-                            brush = rimBrush,
-                            topLeft = rimTopLeft,
-                            size = rimSize,
-                            cornerRadius = rimCorner,
-                            style = rimStroke,
-                        )
-                    }
-                },
+                    },
         )
     }
 }
@@ -217,33 +227,38 @@ fun PureMailAppIconBadge(
         shape = shape,
         color = Color.Transparent,
         shadowElevation = if (isLight) 10.dp else 0.dp,
-        border = BorderStroke(
-            width = 0.5.dp,
-            brush = Brush.verticalGradient(
-                colors = listOf(
-                    Color.White.copy(alpha = if (isLight) 0.40f else 0.26f),
-                    Color.White.copy(alpha = 0.04f),
-                ),
+        border =
+            BorderStroke(
+                width = 0.5.dp,
+                brush =
+                    Brush.verticalGradient(
+                        colors =
+                            listOf(
+                                Color.White.copy(alpha = if (isLight) 0.40f else 0.26f),
+                                Color.White.copy(alpha = 0.04f),
+                            ),
+                    ),
             ),
-        ),
     ) {
         Box(
             modifier = Modifier.fillMaxSize(),
             contentAlignment = Alignment.Center,
         ) {
             Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .drawWithCache {
-                        val bgBrush = Brush.verticalGradient(
-                            colors = listOf(IconBgTop, IconBgBottom),
-                            startY = 0f,
-                            endY = this.size.height,
-                        )
-                        onDrawBehind {
-                            drawRect(brush = bgBrush)
-                        }
-                    },
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .drawWithCache {
+                            val bgBrush =
+                                Brush.verticalGradient(
+                                    colors = listOf(IconBgTop, IconBgBottom),
+                                    startY = 0f,
+                                    endY = this.size.height,
+                                )
+                            onDrawBehind {
+                                drawRect(brush = bgBrush)
+                            }
+                        },
             )
             PureMailLogo(
                 size = size * 0.72f,

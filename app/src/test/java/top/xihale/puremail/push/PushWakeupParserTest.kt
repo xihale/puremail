@@ -6,7 +6,6 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class PushWakeupParserTest {
-
     @Test
     fun `parses valid zero-knowledge wakeup payload`() {
         val raw = """{"account_id":"acc-42","mailbox":"INBOX","uid":12345,"ts":1765900000}"""
@@ -58,7 +57,10 @@ class PushWakeupParserTest {
         cipher.updateAAD(PushWakeupParser.WAKEUP_AAD.toByteArray(Charsets.UTF_8))
         val ciphertext = cipher.doFinal(plaintext.toByteArray(Charsets.UTF_8))
 
-        val encoder = java.util.Base64.getUrlEncoder().withoutPadding()
+        val encoder =
+            java.util.Base64
+                .getUrlEncoder()
+                .withoutPadding()
         val envelopeJson =
             """{"v":1,"n":"${encoder.encodeToString(nonce)}","ct":"${encoder.encodeToString(ciphertext)}"}"""
 

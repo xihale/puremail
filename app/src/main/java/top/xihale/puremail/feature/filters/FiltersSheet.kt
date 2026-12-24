@@ -15,11 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import top.xihale.puremail.ui.icons.AttachFile
 import androidx.compose.material.icons.outlined.Check
-import top.xihale.puremail.ui.icons.MarkEmailUnread
-import top.xihale.puremail.ui.icons.PersonOutline
-import top.xihale.puremail.ui.icons.StarOutline
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -44,9 +40,16 @@ import top.xihale.puremail.data.FilterCriteria
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.theme.accountColorFromArgb
 import top.xihale.puremail.ui.components.StationeryModalBottomSheet
+import top.xihale.puremail.ui.icons.AttachFile
+import top.xihale.puremail.ui.icons.MarkEmailUnread
+import top.xihale.puremail.ui.icons.PersonOutline
+import top.xihale.puremail.ui.icons.StarOutline
 import java.util.concurrent.TimeUnit
 
-private enum class DateRangePreset(@StringRes val labelRes: Int, val days: Long?) {
+private enum class DateRangePreset(
+    @StringRes val labelRes: Int,
+    val days: Long?,
+) {
     ANY(R.string.filter_date_any, null),
     TODAY(R.string.filter_date_today, 1L),
     WEEK(R.string.filter_date_week, 7L),
@@ -73,10 +76,11 @@ fun FiltersSheet(
 
     StationeryModalBottomSheet(onDismiss = onDismiss) { dismiss ->
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = OpenMailboxSpacing.xl)
-                .padding(bottom = OpenMailboxSpacing.xl),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = OpenMailboxSpacing.xl)
+                    .padding(bottom = OpenMailboxSpacing.xl),
             verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.lg),
         ) {
             Text(
@@ -138,17 +142,18 @@ fun FiltersSheet(
                         selected = criteria.ccMe,
                         onClick = { criteria = criteria.copy(ccMe = !criteria.ccMe) },
                         label = { Text(stringResource(R.string.filter_cc_me)) },
-                        leadingIcon = if (criteria.ccMe) {
-                            {
-                                Icon(
-                                    imageVector = Icons.Outlined.Check,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(FilterChipDefaults.IconSize),
-                                )
-                            }
-                        } else {
-                            null
-                        },
+                        leadingIcon =
+                            if (criteria.ccMe) {
+                                {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Check,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(FilterChipDefaults.IconSize),
+                                    )
+                                }
+                            } else {
+                                null
+                            },
                         shape = MaterialTheme.shapes.extraSmall,
                     )
                     FilterChip(
@@ -183,9 +188,10 @@ fun FiltersSheet(
                             selected = isSelected,
                             onClick = {
                                 selectedDatePreset = preset
-                                val sinceMs = preset.days?.let { days ->
-                                    (System.currentTimeMillis() - TimeUnit.DAYS.toMillis(days)).toDouble()
-                                }
+                                val sinceMs =
+                                    preset.days?.let { days ->
+                                        (System.currentTimeMillis() - TimeUnit.DAYS.toMillis(days)).toDouble()
+                                    }
                                 criteria = criteria.copy(since = sinceMs)
                             },
                             label = { Text(stringResource(preset.labelRes)) },
@@ -219,10 +225,11 @@ fun FiltersSheet(
                                 label = { Text(account.displayName.ifBlank { account.email }) },
                                 leadingIcon = {
                                     Box(
-                                        modifier = Modifier
-                                            .size(10.dp)
-                                            .clip(CircleShape)
-                                            .background(dotColor),
+                                        modifier =
+                                            Modifier
+                                                .size(10.dp)
+                                                .clip(CircleShape)
+                                                .background(dotColor),
                                     )
                                 },
                                 shape = MaterialTheme.shapes.extraSmall,
@@ -264,9 +271,10 @@ fun FiltersSheet(
 
 private fun inferDatePreset(since: Double?): DateRangePreset {
     if (since == null) return DateRangePreset.ANY
-    val deltaDays = TimeUnit.MILLISECONDS.toDays(
-        (System.currentTimeMillis() - since.toLong()).coerceAtLeast(0L),
-    )
+    val deltaDays =
+        TimeUnit.MILLISECONDS.toDays(
+            (System.currentTimeMillis() - since.toLong()).coerceAtLeast(0L),
+        )
     return when {
         deltaDays <= 2L -> DateRangePreset.TODAY
         deltaDays <= 10L -> DateRangePreset.WEEK

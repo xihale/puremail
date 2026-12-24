@@ -1,12 +1,13 @@
 package top.xihale.puremail.ui.haptics
 
+import android.annotation.SuppressLint
 import android.os.Build
 import android.view.HapticFeedbackConstants
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
+@SuppressLint("InlinedApi")
 class PureMailHapticsTest {
-
     @Test
     fun `API 34+ uses modern tactile haptic constants`() {
         val api34 = Build.VERSION_CODES.UPSIDE_DOWN_CAKE

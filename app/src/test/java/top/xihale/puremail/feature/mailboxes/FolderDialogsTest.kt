@@ -7,7 +7,6 @@ import top.xihale.puremail.R
 import top.xihale.puremail.core.MailCoreException
 
 class FolderDialogsTest {
-
     @Test
     fun validateFolderNameInputRejectsBlankControlAndSeparatorChars() {
         assertNull(validateFolderNameInput("Receipts"))

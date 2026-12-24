@@ -30,11 +30,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.core.content.IntentCompat
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.core.content.IntentCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -64,7 +64,6 @@ import java.io.File
 import java.util.UUID
 
 class MainActivity : FragmentActivity() {
-
     private val pendingAction = MutableStateFlow<AppLaunchAction?>(null)
     private var pendingExternalUriJob: Job? = null
 
@@ -114,17 +113,20 @@ class MainActivity : FragmentActivity() {
                 when (val state = bootState) {
                     BootState.Loading -> {
                         Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(MaterialTheme.colorScheme.surface),
+                            modifier =
+                                Modifier
+                                    .fillMaxSize()
+                                    .background(MaterialTheme.colorScheme.surface),
                         )
                     }
+
                     is BootState.Failed -> {
                         StartupBootErrorScreen(
                             errorMessage = state.message,
                             onRetry = ::triggerBoot,
                         )
                     }
+
                     BootState.Ready -> {
                         PureMailNavHost(
                             mailRepository = container.mailRepository,
@@ -190,45 +192,54 @@ class MainActivity : FragmentActivity() {
         when (intent.action) {
             PureMailShortcuts.ACTION_SHORTCUT_COMPOSE -> {
                 PureMailShortcuts.reportShortcutUsed(this, PureMailShortcuts.STATIC_SHORTCUT_COMPOSE_ID)
-                pendingAction.value = AppLaunchAction.OpenCompose(
-                    ComposeInitialParams(
-                        mode = ComposeMode.NEW,
-                    ),
-                )
+                pendingAction.value =
+                    AppLaunchAction.OpenCompose(
+                        ComposeInitialParams(
+                            mode = ComposeMode.NEW,
+                        ),
+                    )
             }
+
             PureMailShortcuts.ACTION_SHORTCUT_SEARCH -> {
                 PureMailShortcuts.reportShortcutUsed(this, PureMailShortcuts.STATIC_SHORTCUT_SEARCH_ID)
                 pendingAction.value = AppLaunchAction.OpenSearch()
             }
+
             PureMailShortcuts.ACTION_SHORTCUT_INBOX -> {
                 PureMailShortcuts.reportShortcutUsed(this, PureMailShortcuts.STATIC_SHORTCUT_INBOX_ID)
                 pendingAction.value = AppLaunchAction.OpenInbox
             }
+
             NotificationHelper.ACTION_OPEN_OUTBOX -> {
                 pendingAction.value = AppLaunchAction.OpenOutbox
             }
+
             NotificationHelper.ACTION_OPEN_DIGEST -> {
                 val digestAction = parseDigestLaunchAction(intent) ?: return
                 pendingAction.value = digestAction
             }
+
             NotificationHelper.ACTION_OPEN_THREAD -> {
                 val threadId = intent.getStringExtra(NotificationHelper.EXTRA_THREAD_ID) ?: return
                 val mailboxId = intent.getStringExtra(NotificationHelper.EXTRA_MAILBOX_ID) ?: return
                 pendingAction.value = AppLaunchAction.OpenThread(threadId, mailboxId)
             }
+
             NotificationHelper.ACTION_REPLY_EMAIL -> {
                 val emailId = intent.getStringExtra(NotificationHelper.EXTRA_EMAIL_ID) ?: return
                 val threadId = intent.getStringExtra(NotificationHelper.EXTRA_THREAD_ID)
                 val mailboxId = intent.getStringExtra(NotificationHelper.EXTRA_MAILBOX_ID)
-                pendingAction.value = AppLaunchAction.OpenCompose(
-                    ComposeInitialParams(
-                        mode = ComposeMode.REPLY,
-                        replyToEmailId = emailId,
-                        threadId = threadId,
-                        mailboxId = mailboxId,
-                    ),
-                )
+                pendingAction.value =
+                    AppLaunchAction.OpenCompose(
+                        ComposeInitialParams(
+                            mode = ComposeMode.REPLY,
+                            replyToEmailId = emailId,
+                            threadId = threadId,
+                            mailboxId = mailboxId,
+                        ),
+                    )
             }
+
             Intent.ACTION_VIEW, Intent.ACTION_SENDTO -> {
                 val uri = intent.data ?: return
                 val scheme = uri.scheme?.lowercase()
@@ -236,14 +247,17 @@ class MainActivity : FragmentActivity() {
                     scheme in OAUTH_SCHEMES -> {
                         pendingAction.value = AppLaunchAction.OAuthCallback(uri.toString())
                     }
+
                     scheme == "mailto" -> {
-                        pendingAction.value = AppLaunchAction.OpenCompose(
-                            ComposeInitialParams(
-                                mode = ComposeMode.NEW,
-                                mailtoUri = uri.toString(),
-                            ),
-                        )
+                        pendingAction.value =
+                            AppLaunchAction.OpenCompose(
+                                ComposeInitialParams(
+                                    mode = ComposeMode.NEW,
+                                    mailtoUri = uri.toString(),
+                                ),
+                            )
                     }
+
                     intent.type == "message/rfc822" || uri.path?.endsWith(".eml", ignoreCase = true) == true -> {
                         if (!IncomingIntentUriValidator.isAllowedUri(this, uri)) return
                         launchAfterAppUnlock {
@@ -255,52 +269,61 @@ class MainActivity : FragmentActivity() {
                     }
                 }
             }
+
             Intent.ACTION_SEND -> {
                 handleShareIntent(intent, multiple = false)
             }
+
             Intent.ACTION_SEND_MULTIPLE -> {
                 handleShareIntent(intent, multiple = true)
             }
         }
     }
 
-    private fun handleShareIntent(intent: Intent, multiple: Boolean) {
+    private fun handleShareIntent(
+        intent: Intent,
+        multiple: Boolean,
+    ) {
         val to = intent.getStringArrayExtra(Intent.EXTRA_EMAIL)?.toList().orEmpty()
         val cc = intent.getStringArrayExtra(Intent.EXTRA_CC)?.toList().orEmpty()
         val bcc = intent.getStringArrayExtra(Intent.EXTRA_BCC)?.toList().orEmpty()
         val subject = intent.getStringExtra(Intent.EXTRA_SUBJECT).orEmpty()
         val body = intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty()
 
-        val uris: List<Uri> = if (multiple) {
-            IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
-        } else {
-            listOfNotNull(IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java))
-        }.filter { IncomingIntentUriValidator.isAllowedUri(this, it) }
+        val uris: List<Uri> =
+            if (multiple) {
+                IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
+            } else {
+                listOfNotNull(IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java))
+            }.filter { IncomingIntentUriValidator.isAllowedUri(this, it) }
 
         launchAfterAppUnlock {
-            val attachments = withContext(Dispatchers.IO) {
-                uris.mapNotNull(::copyUriToOutgoingAttachment)
-            }
-            pendingAction.value = AppLaunchAction.OpenCompose(
-                ComposeInitialParams(
-                    mode = ComposeMode.NEW,
-                    prefillTo = to,
-                    prefillCc = cc,
-                    prefillBcc = bcc,
-                    prefillSubject = subject,
-                    prefillBody = body,
-                    sharedAttachments = attachments,
-                ),
-            )
+            val attachments =
+                withContext(Dispatchers.IO) {
+                    uris.mapNotNull(::copyUriToOutgoingAttachment)
+                }
+            pendingAction.value =
+                AppLaunchAction.OpenCompose(
+                    ComposeInitialParams(
+                        mode = ComposeMode.NEW,
+                        prefillTo = to,
+                        prefillCc = cc,
+                        prefillBcc = bcc,
+                        prefillSubject = subject,
+                        prefillBody = body,
+                        sharedAttachments = attachments,
+                    ),
+                )
         }
     }
 
     private fun launchAfterAppUnlock(block: suspend () -> Unit) {
         pendingExternalUriJob?.cancel()
-        pendingExternalUriJob = lifecycleScope.launch {
-            awaitExternalIntentUnlocked()
-            block()
-        }
+        pendingExternalUriJob =
+            lifecycleScope.launch {
+                awaitExternalIntentUnlocked()
+                block()
+            }
     }
 
     private suspend fun awaitExternalIntentUnlocked() {
@@ -334,18 +357,22 @@ class MainActivity : FragmentActivity() {
         return OutgoingAttachment(path = path, filename = filename, mimeType = mimeType)
     }
 
-    private fun copyUriToTempFile(uri: Uri, fallbackName: String): String? {
+    private fun copyUriToTempFile(
+        uri: Uri,
+        fallbackName: String,
+    ): String? {
         if (!IncomingIntentUriValidator.isAllowedUri(this, uri)) return null
         val rawName = resolveDisplayName(uri) ?: fallbackName
         val safeName = File(rawName).name.takeIf { it.isNotBlank() && it != "." && it != ".." } ?: "shared_file"
         val dir = ComposeAttachmentStaging.sharedDir(this)
         val target = File(dir, "${UUID.randomUUID()}_$safeName")
-        val copied = IncomingIntentUriValidator.copyValidatedUriToTempFile(
-            context = this,
-            uri = uri,
-            target = target,
-            maxBytes = MAX_COMPOSE_ATTACHMENT_BYTES,
-        )
+        val copied =
+            IncomingIntentUriValidator.copyValidatedUriToTempFile(
+                context = this,
+                uri = uri,
+                target = target,
+                maxBytes = MAX_COMPOSE_ATTACHMENT_BYTES,
+            )
         return if (copied) target.absolutePath else null
     }
 
@@ -356,7 +383,8 @@ class MainActivity : FragmentActivity() {
                 if (cursor.moveToFirst()) {
                     val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
                     if (idx >= 0) {
-                        cursor.getString(idx)
+                        cursor
+                            .getString(idx)
                             ?.let { File(it).name }
                             ?.takeIf { it.isNotBlank() && it != "." && it != ".." }
                     } else {
@@ -370,11 +398,12 @@ class MainActivity : FragmentActivity() {
     }
 
     companion object {
-        private val OAUTH_SCHEMES = setOf(
-            "puremail",
-            "top.xihale.puremail",
-            "com.googleusercontent.apps.894628345620-n02dmit6km3lipioghk4r6unjnmr5l98",
-        )
+        private val OAUTH_SCHEMES =
+            setOf(
+                "puremail",
+                "top.xihale.puremail",
+                "com.googleusercontent.apps.894628345620-n02dmit6km3lipioghk4r6unjnmr5l98",
+            )
 
         internal fun parseDigestLaunchAction(intent: Intent): AppLaunchAction.OpenDigest? {
             if (intent.action != NotificationHelper.ACTION_OPEN_DIGEST) return null
@@ -382,9 +411,10 @@ class MainActivity : FragmentActivity() {
             val mailboxId = intent.getStringExtra(NotificationHelper.EXTRA_MAILBOX_ID).orEmpty().trim()
             val streamKey = intent.getStringExtra(NotificationHelper.EXTRA_STREAM_KEY).orEmpty().trim()
             val streamLabel = intent.getStringExtra(NotificationHelper.EXTRA_STREAM_LABEL).orEmpty().trim()
-            val threadIds = NotificationHelper.boundedThreadIds(
-                intent.getStringArrayListExtra(NotificationHelper.EXTRA_THREAD_IDS).orEmpty(),
-            )
+            val threadIds =
+                NotificationHelper.boundedThreadIds(
+                    intent.getStringArrayListExtra(NotificationHelper.EXTRA_THREAD_IDS).orEmpty(),
+                )
             if (accountId.isBlank() && mailboxId.isBlank() && threadIds.isEmpty()) return null
             val windowStart = intent.getDoubleExtra(NotificationHelper.EXTRA_WINDOW_START, 0.0)
             val windowEnd = intent.getDoubleExtra(NotificationHelper.EXTRA_WINDOW_END, windowStart)
@@ -418,9 +448,10 @@ private fun StartupBootErrorScreen(
         color = MaterialTheme.colorScheme.surface,
     ) {
         Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = OpenMailboxSpacing.xxl),
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = OpenMailboxSpacing.xxl),
             contentAlignment = Alignment.Center,
         ) {
             Column(
@@ -446,9 +477,10 @@ private fun StartupBootErrorScreen(
 
                 Text(
                     text = stringResource(R.string.startup_boot_error_title),
-                    style = MaterialTheme.typography.headlineSmall.copy(
-                        fontWeight = FontWeight.SemiBold,
-                    ),
+                    style =
+                        MaterialTheme.typography.headlineSmall.copy(
+                            fontWeight = FontWeight.SemiBold,
+                        ),
                     color = MaterialTheme.colorScheme.onSurface,
                     textAlign = TextAlign.Center,
                 )
@@ -456,9 +488,10 @@ private fun StartupBootErrorScreen(
                 Spacer(modifier = Modifier.height(OpenMailboxSpacing.sm))
 
                 Text(
-                    text = errorMessage.ifBlank {
-                        stringResource(R.string.startup_boot_error_fallback)
-                    },
+                    text =
+                        errorMessage.ifBlank {
+                            stringResource(R.string.startup_boot_error_fallback)
+                        },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
@@ -474,9 +507,10 @@ private fun StartupBootErrorScreen(
                     Icon(
                         imageVector = Icons.Rounded.Refresh,
                         contentDescription = null,
-                        modifier = Modifier
-                            .padding(end = OpenMailboxSpacing.sm)
-                            .size(20.dp),
+                        modifier =
+                            Modifier
+                                .padding(end = OpenMailboxSpacing.sm)
+                                .size(20.dp),
                     )
                     Text(text = stringResource(R.string.startup_boot_retry_action))
                 }

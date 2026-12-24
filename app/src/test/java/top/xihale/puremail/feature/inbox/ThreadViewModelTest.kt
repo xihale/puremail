@@ -1,6 +1,18 @@
 package top.xihale.puremail.feature.inbox
 
 import app.cash.turbine.test
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
 import top.xihale.puremail.R
 import top.xihale.puremail.core.Address
 import top.xihale.puremail.core.Category
@@ -23,22 +35,9 @@ import top.xihale.puremail.data.UndoManager
 import top.xihale.puremail.feature.thread.ThreadEvent
 import top.xihale.puremail.feature.thread.ThreadTriageAction
 import top.xihale.puremail.feature.thread.ThreadViewModel
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.test.advanceUntilIdle
-import kotlinx.coroutines.test.runTest
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
-import org.junit.Rule
-import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ThreadViewModelTest {
-
     @get:Rule
     val mainDispatcherRule = MainDispatcherRule()
 
@@ -48,634 +47,704 @@ class ThreadViewModelTest {
         val gateway = FakeMailCoreGateway(seedSampleData = true)
         val settings = InMemorySettingsRepository()
         val undoManager = UndoManager(scope = testScope, defaultHoldMs = 5_000L)
-        val repo = MailRepository(
-            gateway = gateway,
-            secretStore = InMemorySecretStore(),
-            settingsRepository = settings,
-            undoManager = undoManager,
-            scope = testScope,
-        )
+        val repo =
+            MailRepository(
+                gateway = gateway,
+                secretStore = InMemorySecretStore(),
+                settingsRepository = settings,
+                undoManager = undoManager,
+                scope = testScope,
+            )
         return settings to repo
     }
 
     @Test
-    fun loadsThreadEmailsAndBodiesAndAllowsRemoteImages() = runTest {
-        val (settings, repo) = createRepo(backgroundScope)
-        repo.boot()
+    fun loadsThreadEmailsAndBodiesAndAllowsRemoteImages() =
+        runTest {
+            val (settings, repo) = createRepo(backgroundScope)
+            repo.boot()
 
-        val vm = ThreadViewModel(repo, settings, threadId = "201", mailboxId = "1")
-        advanceUntilIdle()
-
-        val state = vm.uiState.value
-        assertFalse(state.isLoading)
-        assertEquals(2, state.emails.size)
-        // Only the latest message is expanded by default to avoid spawning unbounded WebViews.
-        assertEquals(setOf("102"), state.expandedEmailIds)
-        assertNotNull(state.bodies["102"])
-        assertNotNull(state.bodyMeta["102"])
-
-        // Expanding an older message on demand loads its body and precomputed metadata.
-        vm.toggleExpand("101")
-        advanceUntilIdle()
-        assertTrue("101" in vm.uiState.value.expandedEmailIds)
-        assertNotNull(vm.uiState.value.bodies["101"])
-        assertNotNull(vm.uiState.value.bodyMeta["101"])
-        assertTrue(vm.uiState.value.bodies["101"]!!.hasRemoteContent)
-
-        vm.allowRemoteImages("101")
-        assertTrue("101" in vm.uiState.value.remoteImagesAllowedIds)
-
-        vm.toggleExpand("101")
-        assertFalse("101" in vm.uiState.value.expandedEmailIds)
-    }
-
-    @Test
-    fun unsubscribeAndCalendarInviteAndReminderPersist() = runTest {
-        val (settings, repo) = createRepo(backgroundScope)
-        repo.boot()
-
-        // Thread 203 has List-Unsubscribe
-        val unsubVm = ThreadViewModel(repo, settings, threadId = "203", mailboxId = "1")
-        advanceUntilIdle()
-        unsubVm.unsubscribe("104")
-        advanceUntilIdle()
-        assertTrue("104" in unsubVm.uiState.value.unsubscribedEmailIds)
-
-        // Thread 204 has calendar invite
-        val calVm = ThreadViewModel(repo, settings, threadId = "204", mailboxId = "11")
-        advanceUntilIdle()
-        calVm.answerCalendarInvite("105", "ACCEPTED")
-        advanceUntilIdle()
-        assertEquals("ACCEPTED", settings.settings.value.inviteAnswers["105"])
-
-        val targetTime = 1_800_000_000_000.0
-        calVm.setReminder(targetTime)
-        advanceUntilIdle()
-        assertEquals(targetTime, calVm.uiState.value.reminder.remindAt)
-
-        calVm.clearReminder()
-        advanceUntilIdle()
-        assertEquals(null, calVm.uiState.value.reminder.remindAt)
-    }
-
-    @Test
-    fun bodyFailureKeepsHeadersVisibleAndRetryRecovers() = runTest {
-        val delegate = FakeMailCoreGateway(seedSampleData = true)
-        var failBody = true
-        val flakyGateway = object : MailCoreGateway by delegate {
-            override suspend fun body(emailId: String): RenderedBody {
-                if (failBody) throw RuntimeException("connect timed out")
-                return delegate.body(emailId)
-            }
-        }
-        val settings = InMemorySettingsRepository()
-        val undoManager = UndoManager(scope = backgroundScope, defaultHoldMs = 5_000L)
-        val repo = MailRepository(
-            gateway = flakyGateway,
-            secretStore = InMemorySecretStore(),
-            settingsRepository = settings,
-            undoManager = undoManager,
-            scope = backgroundScope,
-        )
-        repo.boot()
-
-        val vm = ThreadViewModel(repo, settings, threadId = "201", mailboxId = "1")
-        advanceUntilIdle()
-
-        val failedState = vm.uiState.value
-        assertFalse(failedState.isLoading)
-        assertEquals(2, failedState.emails.size)
-        assertNull(failedState.errorMessage)
-        assertNull(failedState.bodies["102"])
-        assertNull(failedState.errorMessage)
-        assertEquals(R.string.thread_error_load_body, failedState.bodyErrors["102"])
-        assertFalse("102" in failedState.loadingBodyIds)
-
-        failBody = false
-        vm.retryBody("102")
-        advanceUntilIdle()
-
-        val recoveredState = vm.uiState.value
-        assertNull(recoveredState.bodyErrors["102"])
-        assertNotNull(recoveredState.bodies["102"])
-        assertNotNull(recoveredState.bodyMeta["102"])
-    }
-
-    @Test
-    fun bodyLoadTimeoutTransitionsToErrorAndRetryRecovers() = runTest {
-        val delegate = FakeMailCoreGateway(seedSampleData = true)
-        var hangBody = true
-        val hangingGateway = object : MailCoreGateway by delegate {
-            override suspend fun body(emailId: String): RenderedBody {
-                if (hangBody) kotlinx.coroutines.delay(ThreadViewModel.BODY_LOAD_TIMEOUT_MS + 5_000L)
-                return delegate.body(emailId)
-            }
-        }
-        val settings = InMemorySettingsRepository()
-        val undoManager = UndoManager(scope = backgroundScope, defaultHoldMs = 5_000L)
-        val repo = MailRepository(
-            gateway = hangingGateway,
-            secretStore = InMemorySecretStore(),
-            settingsRepository = settings,
-            undoManager = undoManager,
-            scope = backgroundScope,
-        )
-        repo.boot()
-
-        val vm = ThreadViewModel(repo, settings, threadId = "201", mailboxId = "1")
-        advanceUntilIdle()
-
-        val failedState = vm.uiState.value
-        assertFalse(failedState.isLoading)
-        assertNull(failedState.bodies["102"])
-        assertEquals(R.string.thread_error_load_body, failedState.bodyErrors["102"])
-        assertFalse("102" in failedState.loadingBodyIds)
-
-        hangBody = false
-        vm.retryBody("102")
-        advanceUntilIdle()
-
-        val recoveredState = vm.uiState.value
-        assertNull(recoveredState.bodyErrors["102"])
-        assertNotNull(recoveredState.bodies["102"])
-    }
-
-    @Test
-    fun answerCalendarInviteSendsItipReplyAndPersistsOnSuccess() = runTest {
-        val gateway = FakeMailCoreGateway(seedSampleData = true)
-        val settings = InMemorySettingsRepository()
-        val undoManager = UndoManager(scope = backgroundScope, defaultHoldMs = 5_000L)
-        val repo = MailRepository(
-            gateway = gateway,
-            secretStore = InMemorySecretStore(),
-            settingsRepository = settings,
-            undoManager = undoManager,
-            scope = backgroundScope,
-        )
-        repo.boot()
-
-        val vm = ThreadViewModel(repo, settings, threadId = "204", mailboxId = "11")
-        advanceUntilIdle()
-
-        vm.events.test {
-            vm.answerCalendarInvite("105", "ACCEPTED")
+            val vm = ThreadViewModel(repo, settings, threadId = "201", mailboxId = "1")
             advanceUntilIdle()
 
-            assertEquals(ThreadEvent.ShowMessageRes(R.string.thread_invite_reply_sent), awaitItem())
-            cancelAndIgnoreRemainingEvents()
-        }
+            val state = vm.uiState.value
+            assertFalse(state.isLoading)
+            assertEquals(2, state.emails.size)
+            // Only the latest message is expanded by default to avoid spawning unbounded WebViews.
+            assertEquals(setOf("102"), state.expandedEmailIds)
+            assertNotNull(state.bodies["102"])
+            assertNotNull(state.bodyMeta["102"])
 
-        assertEquals("ACCEPTED", settings.settings.value.inviteAnswers["105"])
-        assertTrue(vm.uiState.value.sendingInviteAnswers.isEmpty())
-        assertEquals(1, gateway.sentDrafts.size)
-
-        val sent = gateway.sentDrafts.single()
-        assertEquals("acc-2", sent.accountId)
-        assertEquals(listOf("samir@soluce.io"), sent.to.map { it.email })
-        assertEquals("Accepted: Q4 Architecture Sync", sent.subject)
-        assertEquals("105", sent.inReplyToEmailId)
-        assertNotNull(sent.calendar)
-        assertTrue(sent.calendar!!.contains("METHOD:REPLY"))
-        assertTrue(sent.calendar!!.contains("UID:q4-arch-sync-105@soluce.io"))
-        assertTrue(sent.calendar!!.contains("PARTSTAT=ACCEPTED:mailto:alex.mercer@soluce.io"))
-    }
-
-    @Test
-    fun answerCalendarInviteFailureLeavesLocalStateUnchangedAndEmitsError() = runTest {
-        val delegate = FakeMailCoreGateway(seedSampleData = true)
-        val failingGateway = object : MailCoreGateway by delegate {
-            override suspend fun send(draft: Draft) {
-                throw RuntimeException("SMTP connection refused")
-            }
-        }
-        val settings = InMemorySettingsRepository()
-        val undoManager = UndoManager(scope = backgroundScope, defaultHoldMs = 5_000L)
-        val repo = MailRepository(
-            gateway = failingGateway,
-            secretStore = InMemorySecretStore(),
-            settingsRepository = settings,
-            undoManager = undoManager,
-            scope = backgroundScope,
-        )
-        repo.boot()
-
-        val vm = ThreadViewModel(repo, settings, threadId = "204", mailboxId = "11")
-        advanceUntilIdle()
-
-        vm.events.test {
-            vm.answerCalendarInvite("105", "DECLINED")
+            // Expanding an older message on demand loads its body and precomputed metadata.
+            vm.toggleExpand("101")
             advanceUntilIdle()
+            assertTrue("101" in vm.uiState.value.expandedEmailIds)
+            assertNotNull(vm.uiState.value.bodies["101"])
+            assertNotNull(vm.uiState.value.bodyMeta["101"])
+            assertTrue(
+                vm.uiState.value.bodies["101"]!!
+                    .hasRemoteContent,
+            )
 
-            assertEquals(ThreadEvent.ShowMessageRes(R.string.thread_invite_reply_failed), awaitItem())
-            cancelAndIgnoreRemainingEvents()
+            vm.allowRemoteImages("101")
+            assertTrue("101" in vm.uiState.value.remoteImagesAllowedIds)
+
+            vm.toggleExpand("101")
+            assertFalse("101" in vm.uiState.value.expandedEmailIds)
         }
 
-        assertNull(settings.settings.value.inviteAnswers["105"])
-        assertTrue(vm.uiState.value.sendingInviteAnswers.isEmpty())
-    }
+    @Test
+    fun unsubscribeAndCalendarInviteAndReminderPersist() =
+        runTest {
+            val (settings, repo) = createRepo(backgroundScope)
+            repo.boot()
+
+            // Thread 203 has List-Unsubscribe
+            val unsubVm = ThreadViewModel(repo, settings, threadId = "203", mailboxId = "1")
+            advanceUntilIdle()
+            unsubVm.unsubscribe("104")
+            advanceUntilIdle()
+            assertTrue("104" in unsubVm.uiState.value.unsubscribedEmailIds)
+
+            // Thread 204 has calendar invite
+            val calVm = ThreadViewModel(repo, settings, threadId = "204", mailboxId = "11")
+            advanceUntilIdle()
+            calVm.answerCalendarInvite("105", "ACCEPTED")
+            advanceUntilIdle()
+            assertEquals("ACCEPTED", settings.settings.value.inviteAnswers["105"])
+
+            val targetTime = 1_800_000_000_000.0
+            calVm.setReminder(targetTime)
+            advanceUntilIdle()
+            assertEquals(targetTime, calVm.uiState.value.reminder.remindAt)
+
+            calVm.clearReminder()
+            advanceUntilIdle()
+            assertEquals(null, calVm.uiState.value.reminder.remindAt)
+        }
 
     @Test
-    fun answerCalendarInviteMissingOrganizerDoesNotSendOrPersist() = runTest {
-        val delegate = FakeMailCoreGateway(seedSampleData = true)
-        val missingOrgGateway = object : MailCoreGateway by delegate {
-            override suspend fun body(emailId: String): RenderedBody {
-                if (emailId == "105") {
-                    return delegate.body(emailId).copy(
-                        calendar = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nSUMMARY:No Organizer\r\nEND:VEVENT\r\nEND:VCALENDAR",
-                    )
+    fun bodyFailureKeepsHeadersVisibleAndRetryRecovers() =
+        runTest {
+            val delegate = FakeMailCoreGateway(seedSampleData = true)
+            var failBody = true
+            val flakyGateway =
+                object : MailCoreGateway by delegate {
+                    override suspend fun body(emailId: String): RenderedBody {
+                        if (failBody) throw RuntimeException("connect timed out")
+                        return delegate.body(emailId)
+                    }
                 }
-                return delegate.body(emailId)
-            }
-        }
-        val settings = InMemorySettingsRepository()
-        val undoManager = UndoManager(scope = backgroundScope, defaultHoldMs = 5_000L)
-        val repo = MailRepository(
-            gateway = missingOrgGateway,
-            secretStore = InMemorySecretStore(),
-            settingsRepository = settings,
-            undoManager = undoManager,
-            scope = backgroundScope,
-        )
-        repo.boot()
+            val settings = InMemorySettingsRepository()
+            val undoManager = UndoManager(scope = backgroundScope, defaultHoldMs = 5_000L)
+            val repo =
+                MailRepository(
+                    gateway = flakyGateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settings,
+                    undoManager = undoManager,
+                    scope = backgroundScope,
+                )
+            repo.boot()
 
-        val vm = ThreadViewModel(repo, settings, threadId = "204", mailboxId = "11")
-        advanceUntilIdle()
-
-        vm.events.test {
-            vm.answerCalendarInvite("105", "ACCEPTED")
+            val vm = ThreadViewModel(repo, settings, threadId = "201", mailboxId = "1")
             advanceUntilIdle()
 
-            assertEquals(ThreadEvent.ShowMessageRes(R.string.thread_invite_missing_organizer), awaitItem())
-            cancelAndIgnoreRemainingEvents()
+            val failedState = vm.uiState.value
+            assertFalse(failedState.isLoading)
+            assertEquals(2, failedState.emails.size)
+            assertNull(failedState.errorMessage)
+            assertNull(failedState.bodies["102"])
+            assertNull(failedState.errorMessage)
+            assertEquals(R.string.thread_error_load_body, failedState.bodyErrors["102"])
+            assertFalse("102" in failedState.loadingBodyIds)
+
+            failBody = false
+            vm.retryBody("102")
+            advanceUntilIdle()
+
+            val recoveredState = vm.uiState.value
+            assertNull(recoveredState.bodyErrors["102"])
+            assertNotNull(recoveredState.bodies["102"])
+            assertNotNull(recoveredState.bodyMeta["102"])
         }
 
-        assertNull(settings.settings.value.inviteAnswers["105"])
-        assertTrue(delegate.sentDrafts.isEmpty())
-    }
-
     @Test
-    fun answerCalendarInvitePreventsDuplicateInFlightSubmissions() = runTest {
-        val delegate = FakeMailCoreGateway(seedSampleData = true)
-        val sendGate = CompletableDeferred<Unit>()
-        val gatedGateway = object : MailCoreGateway by delegate {
-            override suspend fun send(draft: Draft) {
-                sendGate.await()
-                delegate.send(draft)
-            }
-        }
-        val settings = InMemorySettingsRepository()
-        val undoManager = UndoManager(scope = backgroundScope, defaultHoldMs = 5_000L)
-        val repo = MailRepository(
-            gateway = gatedGateway,
-            secretStore = InMemorySecretStore(),
-            settingsRepository = settings,
-            undoManager = undoManager,
-            scope = backgroundScope,
-        )
-        repo.boot()
-
-        val vm = ThreadViewModel(repo, settings, threadId = "204", mailboxId = "11")
-        advanceUntilIdle()
-
-        vm.answerCalendarInvite("105", "TENTATIVE")
-        // Trigger a second tap while the first SMTP send is still in flight
-        val secondTap = launch { vm.answerCalendarInvite("105", "DECLINED") }
-        secondTap.join()
-
-        assertEquals("TENTATIVE", vm.uiState.value.sendingInviteAnswers["105"])
-        assertNull(settings.settings.value.inviteAnswers["105"])
-
-        sendGate.complete(Unit)
-        advanceUntilIdle()
-
-        assertEquals(1, delegate.sentDrafts.size)
-        assertEquals("TENTATIVE", settings.settings.value.inviteAnswers["105"])
-        assertTrue(vm.uiState.value.sendingInviteAnswers.isEmpty())
-    }
-
-    @Test
-    fun threadLoadFailureSetsErrorAndLoadThreadRetriesAndRecovers() = runTest {
-        val delegate = FakeMailCoreGateway(seedSampleData = true)
-        var failThreadLoad = true
-        val flakyGateway = object : MailCoreGateway by delegate {
-            override suspend fun threadEmails(threadId: String, contextMailboxId: String?): List<EmailSummary> {
-                if (failThreadLoad) throw RuntimeException("Database busy")
-                return delegate.threadEmails(threadId, contextMailboxId)
-            }
-        }
-        val settings = InMemorySettingsRepository()
-        val repo = MailRepository(
-            gateway = flakyGateway,
-            secretStore = InMemorySecretStore(),
-            settingsRepository = settings,
-            undoManager = UndoManager(scope = backgroundScope),
-            scope = backgroundScope,
-        )
-        repo.boot()
-
-        val vm = ThreadViewModel(repo, settings, threadId = "201", mailboxId = "1")
-        advanceUntilIdle()
-
-        assertFalse(vm.uiState.value.isLoading)
-        assertTrue(vm.uiState.value.emails.isEmpty())
-        assertNull(vm.uiState.value.errorMessage)
-        assertEquals(R.string.thread_error_load_conversation, vm.uiState.value.errorMessageRes)
-
-        failThreadLoad = false
-        vm.loadThread()
-        advanceUntilIdle()
-
-        assertFalse(vm.uiState.value.isLoading)
-        assertEquals(2, vm.uiState.value.emails.size)
-        assertNull(vm.uiState.value.errorMessage)
-        assertNull(vm.uiState.value.errorMessageRes)
-    }
-
-    @Test
-    fun bodyNetworkFailureMapsToLocalizedNetworkError() = runTest {
-        val delegate = FakeMailCoreGateway(seedSampleData = true)
-        val offlineGateway = object : MailCoreGateway by delegate {
-            override suspend fun body(emailId: String): RenderedBody {
-                throw MailCoreException.Network("connection refused")
-            }
-        }
-        val settings = InMemorySettingsRepository()
-        val undoManager = UndoManager(scope = backgroundScope, defaultHoldMs = 5_000L)
-        val repo = MailRepository(
-            gateway = offlineGateway,
-            secretStore = InMemorySecretStore(),
-            settingsRepository = settings,
-            undoManager = undoManager,
-            scope = backgroundScope,
-        )
-        repo.boot()
-
-        val vm = ThreadViewModel(repo, settings, threadId = "201", mailboxId = "1")
-        advanceUntilIdle()
-
-        assertEquals(R.string.error_network, vm.uiState.value.bodyErrors["102"])
-    }
-
-    @Test
-    fun preloadedInactivePageDoesNotMarkUnseenMessagesAsReadUntilSettled() = runTest {
-        val delegate = FakeMailCoreGateway(seedSampleData = true)
-        val seenMarkedEmailIds = mutableListOf<String>()
-        val trackingGateway = object : MailCoreGateway by delegate {
-            override suspend fun setKeywords(
-                emailIds: List<String>,
-                add: List<Keyword>,
-                remove: List<Keyword>,
-            ) {
-                if (Keyword.SEEN in add) {
-                    seenMarkedEmailIds.addAll(emailIds)
+    fun bodyLoadTimeoutTransitionsToErrorAndRetryRecovers() =
+        runTest {
+            val delegate = FakeMailCoreGateway(seedSampleData = true)
+            var hangBody = true
+            val hangingGateway =
+                object : MailCoreGateway by delegate {
+                    override suspend fun body(emailId: String): RenderedBody {
+                        if (hangBody) kotlinx.coroutines.delay(ThreadViewModel.BODY_LOAD_TIMEOUT_MS + 5_000L)
+                        return delegate.body(emailId)
+                    }
                 }
-                delegate.setKeywords(emailIds, add, remove)
-            }
+            val settings = InMemorySettingsRepository()
+            val undoManager = UndoManager(scope = backgroundScope, defaultHoldMs = 5_000L)
+            val repo =
+                MailRepository(
+                    gateway = hangingGateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settings,
+                    undoManager = undoManager,
+                    scope = backgroundScope,
+                )
+            repo.boot()
+
+            val vm = ThreadViewModel(repo, settings, threadId = "201", mailboxId = "1")
+            advanceUntilIdle()
+
+            val failedState = vm.uiState.value
+            assertFalse(failedState.isLoading)
+            assertNull(failedState.bodies["102"])
+            assertEquals(R.string.thread_error_load_body, failedState.bodyErrors["102"])
+            assertFalse("102" in failedState.loadingBodyIds)
+
+            hangBody = false
+            vm.retryBody("102")
+            advanceUntilIdle()
+
+            val recoveredState = vm.uiState.value
+            assertNull(recoveredState.bodyErrors["102"])
+            assertNotNull(recoveredState.bodies["102"])
         }
-        val settings = InMemorySettingsRepository()
-        val repo = MailRepository(
-            gateway = trackingGateway,
-            secretStore = InMemorySecretStore(),
-            settingsRepository = settings,
-            undoManager = UndoManager(scope = backgroundScope),
-            scope = backgroundScope,
-        )
-        repo.boot()
-
-        // Thread 201 has unseen email(s); preload offscreen with initiallyActive = false
-        val vm = ThreadViewModel(
-            mailRepository = repo,
-            settingsRepository = settings,
-            threadId = "201",
-            mailboxId = "1",
-            initiallyActive = false,
-        )
-        advanceUntilIdle()
-
-        assertFalse(vm.uiState.value.isLoading)
-        assertTrue(vm.uiState.value.emails.isNotEmpty())
-        assertTrue("Offscreen preloaded page must not mark unseen emails as read", seenMarkedEmailIds.isEmpty())
-
-        // Once the pager settles on this page, unseen messages are marked read
-        vm.setPageActive(true)
-        advanceUntilIdle()
-
-        assertTrue(seenMarkedEmailIds.isNotEmpty())
-        assertTrue(vm.uiState.value.emails.all { it.isSeen })
-    }
 
     @Test
-    fun triageActionsEmitActionCompletedEventsInsteadOfUnconditionalNavigateBack() = runTest {
-        val (settings, repo) = createRepo(backgroundScope)
-        repo.boot()
+    fun answerCalendarInviteSendsItipReplyAndPersistsOnSuccess() =
+        runTest {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settings = InMemorySettingsRepository()
+            val undoManager = UndoManager(scope = backgroundScope, defaultHoldMs = 5_000L)
+            val repo =
+                MailRepository(
+                    gateway = gateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settings,
+                    undoManager = undoManager,
+                    scope = backgroundScope,
+                )
+            repo.boot()
 
-        val vm = ThreadViewModel(repo, settings, threadId = "201", mailboxId = "1")
-        advanceUntilIdle()
-
-        vm.events.test {
-            vm.markUnread()
+            val vm = ThreadViewModel(repo, settings, threadId = "204", mailboxId = "11")
             advanceUntilIdle()
-            assertEquals(ThreadEvent.ActionCompleted(ThreadTriageAction.MARK_UNREAD), awaitItem())
 
-            vm.archive()
-            advanceUntilIdle()
-            assertEquals(ThreadEvent.ActionCompleted(ThreadTriageAction.ARCHIVE), awaitItem())
-
-            vm.delete()
-            advanceUntilIdle()
-            assertEquals(ThreadEvent.ActionCompleted(ThreadTriageAction.DELETE), awaitItem())
-
-            vm.moveThread(Destination.Archive)
-            advanceUntilIdle()
-            assertEquals(ThreadEvent.ActionCompleted(ThreadTriageAction.MOVE), awaitItem())
-
-            cancelAndIgnoreRemainingEvents()
-        }
-    }
-
-    @Test
-    fun exportSourceTargetsExplicitEmailIdAndDefaultsToLatestEmail() = runTest {
-        val (settings, repo) = createRepo(backgroundScope)
-        repo.boot()
-
-        val vm = ThreadViewModel(repo, settings, threadId = "201", mailboxId = "1")
-        advanceUntilIdle()
-
-        val exportDir = kotlin.io.path.createTempDirectory("puremail-export-test").toFile()
-        try {
             vm.events.test {
-                vm.exportSource(exportDir.absolutePath, emailId = "101")
-                assertEquals(
-                    ThreadEvent.ShareSourceFile("${exportDir.absolutePath}/message-101.eml"),
-                    awaitItem(),
-                )
+                vm.answerCalendarInvite("105", "ACCEPTED")
+                advanceUntilIdle()
 
-                vm.exportSource(exportDir.absolutePath)
-                assertEquals(
-                    ThreadEvent.ShareSourceFile("${exportDir.absolutePath}/message-102.eml"),
-                    awaitItem(),
-                )
+                assertEquals(ThreadEvent.ShowMessageRes(R.string.thread_invite_reply_sent), awaitItem())
                 cancelAndIgnoreRemainingEvents()
             }
-        } finally {
-            exportDir.deleteRecursively()
+
+            assertEquals("ACCEPTED", settings.settings.value.inviteAnswers["105"])
+            assertTrue(
+                vm.uiState.value.sendingInviteAnswers
+                    .isEmpty(),
+            )
+            assertEquals(1, gateway.sentDrafts.size)
+
+            val sent = gateway.sentDrafts.single()
+            assertEquals("acc-2", sent.accountId)
+            assertEquals(listOf("samir@soluce.io"), sent.to.map { it.email })
+            assertEquals("Accepted: Q4 Architecture Sync", sent.subject)
+            assertEquals("105", sent.inReplyToEmailId)
+            assertNotNull(sent.calendar)
+            assertTrue(sent.calendar!!.contains("METHOD:REPLY"))
+            assertTrue(sent.calendar!!.contains("UID:q4-arch-sync-105@soluce.io"))
+            assertTrue(sent.calendar!!.contains("PARTSTAT=ACCEPTED:mailto:alex.mercer@soluce.io"))
         }
-    }
 
     @Test
-    fun scopeValueForUsesActualThreadCategoryAndCanonicalStreamKey() = runTest {
-        val gateway = FakeMailCoreGateway(seedSampleData = true)
-        gateway.seedEmail(
-            mailboxId = "1",
-            category = top.xihale.puremail.core.Category.PROMOTIONS,
-            email = EmailSummary(
-                id = "promo-1",
-                accountId = "acc-1",
-                threadId = "thread-promo-1",
-                from = listOf(top.xihale.puremail.core.Address("Deals", "deals@shop.example.com")),
-                subject = "Weekend Sale",
-                preview = "50% off everything",
-                receivedAt = 1_700_000_500_000.0,
-                category = top.xihale.puremail.core.Category.PROMOTIONS,
-                streamKey = "list:deals.shop.example.com",
-            ),
-        )
-        val settings = InMemorySettingsRepository()
-        val repo = MailRepository(
-            gateway = gateway,
-            secretStore = InMemorySecretStore(),
-            settingsRepository = settings,
-            undoManager = UndoManager(backgroundScope),
-            scope = backgroundScope,
-        )
-        repo.boot()
+    fun answerCalendarInviteFailureLeavesLocalStateUnchangedAndEmitsError() =
+        runTest {
+            val delegate = FakeMailCoreGateway(seedSampleData = true)
+            val failingGateway =
+                object : MailCoreGateway by delegate {
+                    override suspend fun send(draft: Draft): Unit = throw RuntimeException("SMTP connection refused")
+                }
+            val settings = InMemorySettingsRepository()
+            val undoManager = UndoManager(scope = backgroundScope, defaultHoldMs = 5_000L)
+            val repo =
+                MailRepository(
+                    gateway = failingGateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settings,
+                    undoManager = undoManager,
+                    scope = backgroundScope,
+                )
+            repo.boot()
 
-        val vm = ThreadViewModel(repo, settings, threadId = "thread-promo-1", mailboxId = "1")
-        advanceUntilIdle()
+            val vm = ThreadViewModel(repo, settings, threadId = "204", mailboxId = "11")
+            advanceUntilIdle()
 
-        assertEquals(
-            "list:deals.shop.example.com",
-            vm.scopeValueFor(top.xihale.puremail.core.StreamScopeKind.STREAM),
-        )
-        assertEquals(
-            "deals@shop.example.com",
-            vm.scopeValueFor(top.xihale.puremail.core.StreamScopeKind.SENDER),
-        )
-        assertEquals(
-            "shop.example.com",
-            vm.scopeValueFor(top.xihale.puremail.core.StreamScopeKind.DOMAIN),
-        )
-        assertEquals(
-            "promotions",
-            vm.scopeValueFor(top.xihale.puremail.core.StreamScopeKind.CATEGORY),
-        )
+            vm.events.test {
+                vm.answerCalendarInvite("105", "DECLINED")
+                advanceUntilIdle()
 
-        // Updating sender category updates the category scope immediately.
-        vm.setSenderCategory(top.xihale.puremail.core.Category.UPDATES)
-        advanceUntilIdle()
-        assertEquals(
-            "updates",
-            vm.scopeValueFor(top.xihale.puremail.core.StreamScopeKind.CATEGORY),
-        )
-    }
+                assertEquals(ThreadEvent.ShowMessageRes(R.string.thread_invite_reply_failed), awaitItem())
+                cancelAndIgnoreRemainingEvents()
+            }
+
+            assertNull(settings.settings.value.inviteAnswers["105"])
+            assertTrue(
+                vm.uiState.value.sendingInviteAnswers
+                    .isEmpty(),
+            )
+        }
 
     @Test
-    fun categoryScopeValueUsesActualThreadCategoryAndUpdatesOnSetSenderCategory() = runTest {
-        val (settings, repo) = createRepo(backgroundScope)
-        repo.boot()
+    fun answerCalendarInviteMissingOrganizerDoesNotSendOrPersist() =
+        runTest {
+            val delegate = FakeMailCoreGateway(seedSampleData = true)
+            val missingOrgGateway =
+                object : MailCoreGateway by delegate {
+                    override suspend fun body(emailId: String): RenderedBody {
+                        if (emailId == "105") {
+                            return delegate.body(emailId).copy(
+                                calendar = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nSUMMARY:No Organizer\r\nEND:VEVENT\r\nEND:VCALENDAR",
+                            )
+                        }
+                        return delegate.body(emailId)
+                    }
+                }
+            val settings = InMemorySettingsRepository()
+            val undoManager = UndoManager(scope = backgroundScope, defaultHoldMs = 5_000L)
+            val repo =
+                MailRepository(
+                    gateway = missingOrgGateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settings,
+                    undoManager = undoManager,
+                    scope = backgroundScope,
+                )
+            repo.boot()
 
-        // Thread 202 is seeded as Category.TRANSACTIONS (not prefetched into Primary cache)
-        val vm = ThreadViewModel(repo, settings, threadId = "202", mailboxId = "1")
-        advanceUntilIdle()
+            val vm = ThreadViewModel(repo, settings, threadId = "204", mailboxId = "11")
+            advanceUntilIdle()
 
-        assertEquals(Category.TRANSACTIONS, vm.uiState.value.threadCategory)
-        assertEquals("transactions", vm.scopeValueFor(StreamScopeKind.CATEGORY))
+            vm.events.test {
+                vm.answerCalendarInvite("105", "ACCEPTED")
+                advanceUntilIdle()
 
-        // Re-categorizing the sender updates both uiState.threadCategory and scopeValueFor
-        vm.setSenderCategory(Category.PROMOTIONS)
-        advanceUntilIdle()
+                assertEquals(ThreadEvent.ShowMessageRes(R.string.thread_invite_missing_organizer), awaitItem())
+                cancelAndIgnoreRemainingEvents()
+            }
 
-        assertEquals(Category.PROMOTIONS, vm.uiState.value.threadCategory)
-        assertEquals("promotions", vm.scopeValueFor(StreamScopeKind.CATEGORY))
-    }
+            assertNull(settings.settings.value.inviteAnswers["105"])
+            assertTrue(delegate.sentDrafts.isEmpty())
+        }
 
     @Test
-    fun categoryScopeValueResolvesFromCachedThreadPageWithoutQueryingGateway() = runTest {
-        val delegate = FakeMailCoreGateway(seedSampleData = true)
-        var listThreadsCallsAfterPrime = 0
-        var counting = false
-        val trackingGateway = object : MailCoreGateway by delegate {
-            override suspend fun listThreads(
-                scope: ThreadScope,
-                filter: ThreadFilter,
-                category: Category?,
-                cursor: String?,
-                limit: Int,
-            ): ThreadPage {
-                if (counting) listThreadsCallsAfterPrime++
-                return delegate.listThreads(scope, filter, category, cursor, limit)
+    fun answerCalendarInvitePreventsDuplicateInFlightSubmissions() =
+        runTest {
+            val delegate = FakeMailCoreGateway(seedSampleData = true)
+            val sendGate = CompletableDeferred<Unit>()
+            val gatedGateway =
+                object : MailCoreGateway by delegate {
+                    override suspend fun send(draft: Draft) {
+                        sendGate.await()
+                        delegate.send(draft)
+                    }
+                }
+            val settings = InMemorySettingsRepository()
+            val undoManager = UndoManager(scope = backgroundScope, defaultHoldMs = 5_000L)
+            val repo =
+                MailRepository(
+                    gateway = gatedGateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settings,
+                    undoManager = undoManager,
+                    scope = backgroundScope,
+                )
+            repo.boot()
+
+            val vm = ThreadViewModel(repo, settings, threadId = "204", mailboxId = "11")
+            advanceUntilIdle()
+
+            vm.answerCalendarInvite("105", "TENTATIVE")
+            // Trigger a second tap while the first SMTP send is still in flight
+            val secondTap = launch { vm.answerCalendarInvite("105", "DECLINED") }
+            secondTap.join()
+
+            assertEquals("TENTATIVE", vm.uiState.value.sendingInviteAnswers["105"])
+            assertNull(settings.settings.value.inviteAnswers["105"])
+
+            sendGate.complete(Unit)
+            advanceUntilIdle()
+
+            assertEquals(1, delegate.sentDrafts.size)
+            assertEquals("TENTATIVE", settings.settings.value.inviteAnswers["105"])
+            assertTrue(
+                vm.uiState.value.sendingInviteAnswers
+                    .isEmpty(),
+            )
+        }
+
+    @Test
+    fun threadLoadFailureSetsErrorAndLoadThreadRetriesAndRecovers() =
+        runTest {
+            val delegate = FakeMailCoreGateway(seedSampleData = true)
+            var failThreadLoad = true
+            val flakyGateway =
+                object : MailCoreGateway by delegate {
+                    override suspend fun threadEmails(
+                        threadId: String,
+                        contextMailboxId: String?,
+                    ): List<EmailSummary> {
+                        if (failThreadLoad) throw RuntimeException("Database busy")
+                        return delegate.threadEmails(threadId, contextMailboxId)
+                    }
+                }
+            val settings = InMemorySettingsRepository()
+            val repo =
+                MailRepository(
+                    gateway = flakyGateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settings,
+                    undoManager = UndoManager(scope = backgroundScope),
+                    scope = backgroundScope,
+                )
+            repo.boot()
+
+            val vm = ThreadViewModel(repo, settings, threadId = "201", mailboxId = "1")
+            advanceUntilIdle()
+
+            assertFalse(vm.uiState.value.isLoading)
+            assertTrue(
+                vm.uiState.value.emails
+                    .isEmpty(),
+            )
+            assertNull(vm.uiState.value.errorMessage)
+            assertEquals(R.string.thread_error_load_conversation, vm.uiState.value.errorMessageRes)
+
+            failThreadLoad = false
+            vm.loadThread()
+            advanceUntilIdle()
+
+            assertFalse(vm.uiState.value.isLoading)
+            assertEquals(2, vm.uiState.value.emails.size)
+            assertNull(vm.uiState.value.errorMessage)
+            assertNull(vm.uiState.value.errorMessageRes)
+        }
+
+    @Test
+    fun bodyNetworkFailureMapsToLocalizedNetworkError() =
+        runTest {
+            val delegate = FakeMailCoreGateway(seedSampleData = true)
+            val offlineGateway =
+                object : MailCoreGateway by delegate {
+                    override suspend fun body(emailId: String): RenderedBody = throw MailCoreException.Network("connection refused")
+                }
+            val settings = InMemorySettingsRepository()
+            val undoManager = UndoManager(scope = backgroundScope, defaultHoldMs = 5_000L)
+            val repo =
+                MailRepository(
+                    gateway = offlineGateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settings,
+                    undoManager = undoManager,
+                    scope = backgroundScope,
+                )
+            repo.boot()
+
+            val vm = ThreadViewModel(repo, settings, threadId = "201", mailboxId = "1")
+            advanceUntilIdle()
+
+            assertEquals(R.string.error_network, vm.uiState.value.bodyErrors["102"])
+        }
+
+    @Test
+    fun preloadedInactivePageDoesNotMarkUnseenMessagesAsReadUntilSettled() =
+        runTest {
+            val delegate = FakeMailCoreGateway(seedSampleData = true)
+            val seenMarkedEmailIds = mutableListOf<String>()
+            val trackingGateway =
+                object : MailCoreGateway by delegate {
+                    override suspend fun setKeywords(
+                        emailIds: List<String>,
+                        add: List<Keyword>,
+                        remove: List<Keyword>,
+                    ) {
+                        if (Keyword.SEEN in add) {
+                            seenMarkedEmailIds.addAll(emailIds)
+                        }
+                        delegate.setKeywords(emailIds, add, remove)
+                    }
+                }
+            val settings = InMemorySettingsRepository()
+            val repo =
+                MailRepository(
+                    gateway = trackingGateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settings,
+                    undoManager = UndoManager(scope = backgroundScope),
+                    scope = backgroundScope,
+                )
+            repo.boot()
+
+            // Thread 201 has unseen email(s); preload offscreen with initiallyActive = false
+            val vm =
+                ThreadViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    threadId = "201",
+                    mailboxId = "1",
+                    initiallyActive = false,
+                )
+            advanceUntilIdle()
+
+            assertFalse(vm.uiState.value.isLoading)
+            assertTrue(
+                vm.uiState.value.emails
+                    .isNotEmpty(),
+            )
+            assertTrue("Offscreen preloaded page must not mark unseen emails as read", seenMarkedEmailIds.isEmpty())
+
+            // Once the pager settles on this page, unseen messages are marked read
+            vm.setPageActive(true)
+            advanceUntilIdle()
+
+            assertTrue(seenMarkedEmailIds.isNotEmpty())
+            assertTrue(
+                vm.uiState.value.emails
+                    .all { it.isSeen },
+            )
+        }
+
+    @Test
+    fun triageActionsEmitActionCompletedEventsInsteadOfUnconditionalNavigateBack() =
+        runTest {
+            val (settings, repo) = createRepo(backgroundScope)
+            repo.boot()
+
+            val vm = ThreadViewModel(repo, settings, threadId = "201", mailboxId = "1")
+            advanceUntilIdle()
+
+            vm.events.test {
+                vm.markUnread()
+                advanceUntilIdle()
+                assertEquals(ThreadEvent.ActionCompleted(ThreadTriageAction.MARK_UNREAD), awaitItem())
+
+                vm.archive()
+                advanceUntilIdle()
+                assertEquals(ThreadEvent.ActionCompleted(ThreadTriageAction.ARCHIVE), awaitItem())
+
+                vm.delete()
+                advanceUntilIdle()
+                assertEquals(ThreadEvent.ActionCompleted(ThreadTriageAction.DELETE), awaitItem())
+
+                vm.moveThread(Destination.Archive)
+                advanceUntilIdle()
+                assertEquals(ThreadEvent.ActionCompleted(ThreadTriageAction.MOVE), awaitItem())
+
+                cancelAndIgnoreRemainingEvents()
             }
         }
-        val settings = InMemorySettingsRepository()
-        val repo = MailRepository(
-            gateway = trackingGateway,
-            secretStore = InMemorySecretStore(),
-            settingsRepository = settings,
-            undoManager = UndoManager(scope = backgroundScope),
-            scope = backgroundScope,
-        )
-        repo.boot(prefetchUi = false)
-        // Prime cache with Updates threads (contains thread 203 in mailbox 1)
-        repo.listInboxItems(scope = ThreadScope.Mailbox("1"), category = Category.UPDATES, limit = 50)
-        counting = true
-
-        val vm = ThreadViewModel(repo, settings, threadId = "203", mailboxId = "1")
-        advanceUntilIdle()
-
-        assertEquals(0, listThreadsCallsAfterPrime)
-        assertEquals(Category.UPDATES, vm.uiState.value.threadCategory)
-        assertEquals("updates", vm.scopeValueFor(StreamScopeKind.CATEGORY))
-    }
 
     @Test
-    fun categoryScopeValueFallsBackToLatestEmailStreamKeyWhenThreadQueryMisses() = runTest {
-        val delegate = FakeMailCoreGateway(seedSampleData = true)
-        delegate.seedEmail(
-            email = EmailSummary(
-                id = "901",
-                accountId = "acc-1",
-                threadId = "299",
-                subject = "Order shipped",
-                from = listOf(Address("Shop", "orders@shop.example")),
-                receivedAt = 1_765_850_100_000.0,
-                streamKey = "sender:orders@shop.example|transactions|auto",
-            ),
-            mailboxId = "1",
-            category = Category.TRANSACTIONS,
-        )
-        val emptyListGateway = object : MailCoreGateway by delegate {
-            override suspend fun listThreads(
-                scope: ThreadScope,
-                filter: ThreadFilter,
-                category: Category?,
-                cursor: String?,
-                limit: Int,
-            ): ThreadPage = ThreadPage(threads = emptyList(), nextCursor = null)
+    fun exportSourceTargetsExplicitEmailIdAndDefaultsToLatestEmail() =
+        runTest {
+            val (settings, repo) = createRepo(backgroundScope)
+            repo.boot()
+
+            val vm = ThreadViewModel(repo, settings, threadId = "201", mailboxId = "1")
+            advanceUntilIdle()
+
+            val exportDir =
+                kotlin.io.path
+                    .createTempDirectory("puremail-export-test")
+                    .toFile()
+            try {
+                vm.events.test {
+                    vm.exportSource(exportDir.absolutePath, emailId = "101")
+                    assertEquals(
+                        ThreadEvent.ShareSourceFile("${exportDir.absolutePath}/message-101.eml"),
+                        awaitItem(),
+                    )
+
+                    vm.exportSource(exportDir.absolutePath)
+                    assertEquals(
+                        ThreadEvent.ShareSourceFile("${exportDir.absolutePath}/message-102.eml"),
+                        awaitItem(),
+                    )
+                    cancelAndIgnoreRemainingEvents()
+                }
+            } finally {
+                exportDir.deleteRecursively()
+            }
         }
-        val settings = InMemorySettingsRepository()
-        val repo = MailRepository(
-            gateway = emptyListGateway,
-            secretStore = InMemorySecretStore(),
-            settingsRepository = settings,
-            undoManager = UndoManager(scope = backgroundScope),
-            scope = backgroundScope,
-        )
-        repo.boot(prefetchUi = false)
 
-        val vm = ThreadViewModel(repo, settings, threadId = "299", mailboxId = "1")
-        advanceUntilIdle()
+    @Test
+    fun scopeValueForUsesActualThreadCategoryAndCanonicalStreamKey() =
+        runTest {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            gateway.seedEmail(
+                mailboxId = "1",
+                category = top.xihale.puremail.core.Category.PROMOTIONS,
+                email =
+                    EmailSummary(
+                        id = "promo-1",
+                        accountId = "acc-1",
+                        threadId = "thread-promo-1",
+                        from =
+                            listOf(
+                                top.xihale.puremail.core
+                                    .Address("Deals", "deals@shop.example.com"),
+                            ),
+                        subject = "Weekend Sale",
+                        preview = "50% off everything",
+                        receivedAt = 1_700_000_500_000.0,
+                        category = top.xihale.puremail.core.Category.PROMOTIONS,
+                        streamKey = "list:deals.shop.example.com",
+                    ),
+            )
+            val settings = InMemorySettingsRepository()
+            val repo =
+                MailRepository(
+                    gateway = gateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settings,
+                    undoManager = UndoManager(backgroundScope),
+                    scope = backgroundScope,
+                )
+            repo.boot()
 
-        assertEquals(Category.TRANSACTIONS, vm.uiState.value.threadCategory)
-        assertEquals("transactions", vm.scopeValueFor(StreamScopeKind.CATEGORY))
-    }
+            val vm = ThreadViewModel(repo, settings, threadId = "thread-promo-1", mailboxId = "1")
+            advanceUntilIdle()
+
+            assertEquals(
+                "list:deals.shop.example.com",
+                vm.scopeValueFor(top.xihale.puremail.core.StreamScopeKind.STREAM),
+            )
+            assertEquals(
+                "deals@shop.example.com",
+                vm.scopeValueFor(top.xihale.puremail.core.StreamScopeKind.SENDER),
+            )
+            assertEquals(
+                "shop.example.com",
+                vm.scopeValueFor(top.xihale.puremail.core.StreamScopeKind.DOMAIN),
+            )
+            assertEquals(
+                "promotions",
+                vm.scopeValueFor(top.xihale.puremail.core.StreamScopeKind.CATEGORY),
+            )
+
+            // Updating sender category updates the category scope immediately.
+            vm.setSenderCategory(top.xihale.puremail.core.Category.UPDATES)
+            advanceUntilIdle()
+            assertEquals(
+                "updates",
+                vm.scopeValueFor(top.xihale.puremail.core.StreamScopeKind.CATEGORY),
+            )
+        }
+
+    @Test
+    fun categoryScopeValueUsesActualThreadCategoryAndUpdatesOnSetSenderCategory() =
+        runTest {
+            val (settings, repo) = createRepo(backgroundScope)
+            repo.boot()
+
+            // Thread 202 is seeded as Category.TRANSACTIONS (not prefetched into Primary cache)
+            val vm = ThreadViewModel(repo, settings, threadId = "202", mailboxId = "1")
+            advanceUntilIdle()
+
+            assertEquals(Category.TRANSACTIONS, vm.uiState.value.threadCategory)
+            assertEquals("transactions", vm.scopeValueFor(StreamScopeKind.CATEGORY))
+
+            // Re-categorizing the sender updates both uiState.threadCategory and scopeValueFor
+            vm.setSenderCategory(Category.PROMOTIONS)
+            advanceUntilIdle()
+
+            assertEquals(Category.PROMOTIONS, vm.uiState.value.threadCategory)
+            assertEquals("promotions", vm.scopeValueFor(StreamScopeKind.CATEGORY))
+        }
+
+    @Test
+    fun categoryScopeValueResolvesFromCachedThreadPageWithoutQueryingGateway() =
+        runTest {
+            val delegate = FakeMailCoreGateway(seedSampleData = true)
+            var listThreadsCallsAfterPrime = 0
+            var counting = false
+            val trackingGateway =
+                object : MailCoreGateway by delegate {
+                    override suspend fun listThreads(
+                        scope: ThreadScope,
+                        filter: ThreadFilter,
+                        category: Category?,
+                        cursor: String?,
+                        limit: Int,
+                    ): ThreadPage {
+                        if (counting) listThreadsCallsAfterPrime++
+                        return delegate.listThreads(scope, filter, category, cursor, limit)
+                    }
+                }
+            val settings = InMemorySettingsRepository()
+            val repo =
+                MailRepository(
+                    gateway = trackingGateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settings,
+                    undoManager = UndoManager(scope = backgroundScope),
+                    scope = backgroundScope,
+                )
+            repo.boot(prefetchUi = false)
+            // Prime cache with Updates threads (contains thread 203 in mailbox 1)
+            repo.listInboxItems(scope = ThreadScope.Mailbox("1"), category = Category.UPDATES, limit = 50)
+            counting = true
+
+            val vm = ThreadViewModel(repo, settings, threadId = "203", mailboxId = "1")
+            advanceUntilIdle()
+
+            assertEquals(0, listThreadsCallsAfterPrime)
+            assertEquals(Category.UPDATES, vm.uiState.value.threadCategory)
+            assertEquals("updates", vm.scopeValueFor(StreamScopeKind.CATEGORY))
+        }
+
+    @Test
+    fun categoryScopeValueFallsBackToLatestEmailStreamKeyWhenThreadQueryMisses() =
+        runTest {
+            val delegate = FakeMailCoreGateway(seedSampleData = true)
+            delegate.seedEmail(
+                email =
+                    EmailSummary(
+                        id = "901",
+                        accountId = "acc-1",
+                        threadId = "299",
+                        subject = "Order shipped",
+                        from = listOf(Address("Shop", "orders@shop.example")),
+                        receivedAt = 1_765_850_100_000.0,
+                        streamKey = "sender:orders@shop.example|transactions|auto",
+                    ),
+                mailboxId = "1",
+                category = Category.TRANSACTIONS,
+            )
+            val emptyListGateway =
+                object : MailCoreGateway by delegate {
+                    override suspend fun listThreads(
+                        scope: ThreadScope,
+                        filter: ThreadFilter,
+                        category: Category?,
+                        cursor: String?,
+                        limit: Int,
+                    ): ThreadPage = ThreadPage(threads = emptyList(), nextCursor = null)
+                }
+            val settings = InMemorySettingsRepository()
+            val repo =
+                MailRepository(
+                    gateway = emptyListGateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settings,
+                    undoManager = UndoManager(scope = backgroundScope),
+                    scope = backgroundScope,
+                )
+            repo.boot(prefetchUi = false)
+
+            val vm = ThreadViewModel(repo, settings, threadId = "299", mailboxId = "1")
+            advanceUntilIdle()
+
+            assertEquals(Category.TRANSACTIONS, vm.uiState.value.threadCategory)
+            assertEquals("transactions", vm.scopeValueFor(StreamScopeKind.CATEGORY))
+        }
 }

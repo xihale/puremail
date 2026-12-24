@@ -3,10 +3,10 @@ package top.xihale.puremail.push
 import top.xihale.puremail.core.BurstStreamSummary
 import top.xihale.puremail.core.BypassSignals
 import top.xihale.puremail.core.Category
-import top.xihale.puremail.core.NewMessage
-import top.xihale.puremail.core.StreamNotificationState
 import top.xihale.puremail.core.DeliveryMode
 import top.xihale.puremail.core.EmailSummary
+import top.xihale.puremail.core.NewMessage
+import top.xihale.puremail.core.StreamNotificationState
 import top.xihale.puremail.core.StreamRule
 import top.xihale.puremail.core.StreamScopeKind
 import top.xihale.puremail.data.UserSettings
@@ -74,7 +74,6 @@ sealed class NotificationDecision {
  * burst coalescing, and digest routing helpers.
  */
 object NotificationPolicy {
-
     /** Disjoint notification ID bands by category. */
     val SYSTEM_SERVICE_ID_RANGE: IntRange = 1_000..1_999
     val GLOBAL_SUMMARY_ID_RANGE: IntRange = 2_000..3_999
@@ -95,41 +94,46 @@ object NotificationPolicy {
 
     const val ACCOUNT_GROUP_PREFIX: String = "puremail_acc_"
 
-    private fun allocateInBand(key: String, range: IntRange): Int {
+    private fun allocateInBand(
+        key: String,
+        range: IntRange,
+    ): Int {
         val bandSize = range.last - range.first + 1
         return range.first + ((key.hashCode() and 0x7FFFFFFF) % bandSize)
     }
 
-    private val SECURITY_ALERT_KEYWORDS = listOf(
-        "security alert",
-        "suspicious sign-in",
-        "suspicious login",
-        "new sign-in",
-        "new login",
-        "unusual sign-in",
-        "unusual activity",
-        "unauthorized access",
-        "password changed",
-        "password reset",
-        "two-factor",
-        "2fa",
-        "安全警报",
-        "异常登录",
-        "新设备登录",
-        "密码已更改",
-    )
+    private val SECURITY_ALERT_KEYWORDS =
+        listOf(
+            "security alert",
+            "suspicious sign-in",
+            "suspicious login",
+            "new sign-in",
+            "new login",
+            "unusual sign-in",
+            "unusual activity",
+            "unauthorized access",
+            "password changed",
+            "password reset",
+            "two-factor",
+            "2fa",
+            "安全警报",
+            "异常登录",
+            "新设备登录",
+            "密码已更改",
+        )
 
-    private val CALENDAR_INVITE_KEYWORDS = listOf(
-        "invitation:",
-        "updated invitation:",
-        "canceled event:",
-        "cancelled event:",
-        "calendar invite",
-        "meeting invitation",
-        "event invitation",
-        "日程邀请",
-        "会议邀请",
-    )
+    private val CALENDAR_INVITE_KEYWORDS =
+        listOf(
+            "invitation:",
+            "updated invitation:",
+            "canceled event:",
+            "cancelled event:",
+            "calendar invite",
+            "meeting invitation",
+            "event invitation",
+            "日程邀请",
+            "会议邀请",
+        )
 
     /**
      * Pure-JVM routing engine evaluating rules in strict order:
@@ -169,14 +173,15 @@ object NotificationPolicy {
         val quietNow = isSilentNow(settings, currentHour)
 
         // 2. Urgent safety escape hatch: bypass burst coalescing, digest queuing, and stream mute.
-        val urgentDecision = evaluateUrgentEscapeHatch(
-            message = message,
-            streamKey = streamKey,
-            settings = settings,
-            nowMs = nowMs,
-            quietNow = quietNow,
-            sdkInt = sdkInt,
-        )
+        val urgentDecision =
+            evaluateUrgentEscapeHatch(
+                message = message,
+                streamKey = streamKey,
+                settings = settings,
+                nowMs = nowMs,
+                quietNow = quietNow,
+                sdkInt = sdkInt,
+            )
         if (urgentDecision != null) {
             return urgentDecision
         }
@@ -187,15 +192,17 @@ object NotificationPolicy {
         // overrides take precedence over generic HUMAN_PRIMARY.
         val isAutomatedStream = message.signals.hasAnyAutomatedSignal() || !message.listId.isNullOrBlank()
         val isHumanPrimary = message.category == Category.PRIMARY && !isAutomatedStream
-        val matchedRuleMode = resolveDeliveryModeOverride(
-            accountId = message.email.accountId,
-            streamKey = canonicalKey,
-            senderEmail = senderEmailFor(message.email),
-            category = message.category,
-            rules = streamRules,
-        )
-        val effectiveMode = matchedRuleMode
-            ?: if (isAutomatedStream) DeliveryMode.BURST_COALESCED else DeliveryMode.INSTANT
+        val matchedRuleMode =
+            resolveDeliveryModeOverride(
+                accountId = message.email.accountId,
+                streamKey = canonicalKey,
+                senderEmail = senderEmailFor(message.email),
+                category = message.category,
+                rules = streamRules,
+            )
+        val effectiveMode =
+            matchedRuleMode
+                ?: if (isAutomatedStream) DeliveryMode.BURST_COALESCED else DeliveryMode.INSTANT
         when (effectiveMode) {
             DeliveryMode.SILENT_IN_INBOX -> {
                 return NotificationDecision.SuppressSilent(
@@ -203,16 +210,19 @@ object NotificationPolicy {
                     reason = "stream_silent",
                 )
             }
+
             DeliveryMode.SCHEDULED_DIGEST -> {
                 return NotificationDecision.EnqueueDigest(
                     streamKey = streamKey,
-                    scheduledForMs = nextDigestTriggerMillis(
-                        settings = settings,
-                        nowMs = nowMs,
-                        timeZone = timeZone,
-                    ),
+                    scheduledForMs =
+                        nextDigestTriggerMillis(
+                            settings = settings,
+                            nowMs = nowMs,
+                            timeZone = timeZone,
+                        ),
                 )
             }
+
             DeliveryMode.INSTANT -> {
                 return NotificationDecision.ImmediateAlert(
                     streamKey = streamKey,
@@ -220,6 +230,7 @@ object NotificationPolicy {
                     urgentReason = if (isHumanPrimary) UrgentReason.HUMAN_PRIMARY else null,
                 )
             }
+
             DeliveryMode.BURST_COALESCED -> {
                 if (isHumanPrimary) {
                     return NotificationDecision.ImmediateAlert(
@@ -235,14 +246,16 @@ object NotificationPolicy {
         // 4. Sliding burst window check across arrivals.
         val windowMs = settings.notificationBurstWindowMinutes.coerceIn(1, 120) * 60_000L
         val summaryKey = streamKey.ifEmpty { senderEmailFor(message.email) ?: message.email.threadId }
-        val summaryId = streamState?.summaryNotificationId?.takeIf { it > 0 }
-            ?: streamSummaryNotificationId(message.email.accountId, summaryKey)
+        val summaryId =
+            streamState?.summaryNotificationId?.takeIf { it > 0 }
+                ?: streamSummaryNotificationId(message.email.accountId, summaryKey)
 
-        val withinActiveWindow = streamState != null &&
-            streamState.windowStartedAt > 0L &&
-            streamState.lastAlertedAt > 0L &&
-            nowMs >= streamState.windowStartedAt &&
-            (nowMs - streamState.windowStartedAt) < windowMs
+        val withinActiveWindow =
+            streamState != null &&
+                streamState.windowStartedAt > 0L &&
+                streamState.lastAlertedAt > 0L &&
+                nowMs >= streamState.windowStartedAt &&
+                (nowMs - streamState.windowStartedAt) < windowMs
 
         return if (withinActiveWindow) {
             NotificationDecision.CoalesceSummary(
@@ -280,10 +293,11 @@ object NotificationPolicy {
         // Persisted bypass signals take first priority while preserving Live Update promotion
         // when extractors find a valid code or future event time.
         if (bypass.otpCode) {
-            val extractedOtp = VerificationCodeExtractor.extract(
-                subject = email.subject,
-                text = preview,
-            )
+            val extractedOtp =
+                VerificationCodeExtractor.extract(
+                    subject = email.subject,
+                    text = preview,
+                )
             return if (extractedOtp != null &&
                 LiveUpdatePolicy.shouldPromoteOtp(settings, extractedOtp.code, sdkInt)
             ) {
@@ -310,11 +324,12 @@ object NotificationPolicy {
         }
 
         if (bypass.hasCalendar) {
-            val extractedSchedule = ScheduleExtractor.extract(
-                subject = email.subject,
-                text = preview,
-                nowMillis = nowMs,
-            )
+            val extractedSchedule =
+                ScheduleExtractor.extract(
+                    subject = email.subject,
+                    text = preview,
+                    nowMillis = nowMs,
+                )
             return if (extractedSchedule != null &&
                 extractedSchedule.eventTimeMillis > nowMs &&
                 LiveUpdatePolicy.shouldPromoteSchedule(
@@ -346,10 +361,11 @@ object NotificationPolicy {
             )
         }
 
-        val extractedOtp = VerificationCodeExtractor.extract(
-            subject = email.subject,
-            text = preview,
-        )
+        val extractedOtp =
+            VerificationCodeExtractor.extract(
+                subject = email.subject,
+                text = preview,
+            )
         if (extractedOtp != null) {
             return if (LiveUpdatePolicy.shouldPromoteOtp(settings, extractedOtp.code, sdkInt)) {
                 NotificationDecision.PromotedLiveUpdate(
@@ -366,10 +382,11 @@ object NotificationPolicy {
             }
         }
 
-        val extractedPickup = PickupCodeExtractor.extract(
-            subject = email.subject,
-            text = preview,
-        )
+        val extractedPickup =
+            PickupCodeExtractor.extract(
+                subject = email.subject,
+                text = preview,
+            )
         if (extractedPickup != null) {
             return if (LiveUpdatePolicy.shouldPromotePickupCode(settings, extractedPickup.code, sdkInt)) {
                 NotificationDecision.PromotedLiveUpdate(
@@ -386,11 +403,12 @@ object NotificationPolicy {
             }
         }
 
-        val extractedSchedule = ScheduleExtractor.extract(
-            subject = email.subject,
-            text = preview,
-            nowMillis = nowMs,
-        )
+        val extractedSchedule =
+            ScheduleExtractor.extract(
+                subject = email.subject,
+                text = preview,
+                nowMillis = nowMs,
+            )
         if (extractedSchedule != null && extractedSchedule.eventTimeMillis > nowMs) {
             return if (LiveUpdatePolicy.shouldPromoteSchedule(
                     settings = settings,
@@ -444,14 +462,15 @@ object NotificationPolicy {
     /**
      * Deterministic notification ID keyed by `(accountId, streamKey)` for coalesced summaries.
      */
-    fun streamSummaryNotificationId(accountId: String, streamKey: String): Int =
-        notificationIdForStream("$accountId\u0000$streamKey")
+    fun streamSummaryNotificationId(
+        accountId: String,
+        streamKey: String,
+    ): Int = notificationIdForStream("$accountId\u0000$streamKey")
 
     /**
      * Deterministic per-account notification ID for scheduled digest summaries.
      */
-    fun digestNotificationId(accountId: String): Int =
-        notificationIdForStream("digest\u0000$accountId")
+    fun digestNotificationId(accountId: String): Int = notificationIdForStream("digest\u0000$accountId")
 
     /**
      * Computes the next scheduled digest trigger timestamp strictly after [nowMs].
@@ -461,16 +480,17 @@ object NotificationPolicy {
         nowMs: Long,
         timeZone: TimeZone = TimeZone.getDefault(),
     ): Long {
-        val cal = Calendar.getInstance(timeZone).apply {
-            timeInMillis = nowMs
-            set(Calendar.HOUR_OF_DAY, settings.notificationDigestHour.coerceIn(0, 23))
-            set(Calendar.MINUTE, settings.notificationDigestMinute.coerceIn(0, 59))
-            set(Calendar.SECOND, 0)
-            set(Calendar.MILLISECOND, 0)
-            if (timeInMillis <= nowMs) {
-                add(Calendar.DAY_OF_YEAR, 1)
+        val cal =
+            Calendar.getInstance(timeZone).apply {
+                timeInMillis = nowMs
+                set(Calendar.HOUR_OF_DAY, settings.notificationDigestHour.coerceIn(0, 23))
+                set(Calendar.MINUTE, settings.notificationDigestMinute.coerceIn(0, 59))
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+                if (timeInMillis <= nowMs) {
+                    add(Calendar.DAY_OF_YEAR, 1)
+                }
             }
-        }
         return cal.timeInMillis
     }
 
@@ -479,7 +499,11 @@ object NotificationPolicy {
      * Supports overnight spans such as 22..7 (22, 23, 0, 1, 2, 3, 4, 5, 6).
      * When [startHour] == [endHour], quiet hours is treated as empty and returns false.
      */
-    fun isWithinQuietHours(hour: Int, startHour: Int, endHour: Int): Boolean {
+    fun isWithinQuietHours(
+        hour: Int,
+        startHour: Int,
+        endHour: Int,
+    ): Boolean {
         val h = hour.coerceIn(0, 23)
         val start = startHour.coerceIn(0, 23)
         val end = endHour.coerceIn(0, 23)
@@ -492,7 +516,10 @@ object NotificationPolicy {
         }
     }
 
-    fun isSilentNow(settings: UserSettings, currentHour: Int): Boolean =
+    fun isSilentNow(
+        settings: UserSettings,
+        currentHour: Int,
+    ): Boolean =
         settings.notificationQuietHoursEnabled &&
             isWithinQuietHours(currentHour, settings.quietHoursStartHour, settings.quietHoursEndHour)
 
@@ -511,17 +538,20 @@ object NotificationPolicy {
     /**
      * Returns the canonical Rust-derived `StreamKey` provided over FFI, if present.
      */
-    fun canonicalStreamKey(email: EmailSummary): String? =
-        email.streamKey?.trim()?.takeIf { it.isNotEmpty() }
+    fun canonicalStreamKey(email: EmailSummary): String? = email.streamKey?.trim()?.takeIf { it.isNotEmpty() }
 
     /**
      * Returns the canonical Rust-derived `StreamKey` provided over FFI, if present.
      */
-    fun canonicalStreamKey(message: NewMessage): String? =
-        message.streamKey?.trim()?.takeIf { it.isNotEmpty() } ?: canonicalStreamKey(message.email)
+    fun canonicalStreamKey(message: NewMessage): String? = message.streamKey?.trim()?.takeIf { it.isNotEmpty() } ?: canonicalStreamKey(message.email)
 
     fun senderEmailFor(email: EmailSummary): String? =
-        email.from.firstOrNull()?.email?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+        email.from
+            .firstOrNull()
+            ?.email
+            ?.trim()
+            ?.lowercase()
+            ?.takeIf { it.isNotEmpty() }
 
     fun senderDomainFor(senderEmail: String?): String? =
         senderEmail
@@ -530,12 +560,13 @@ object NotificationPolicy {
             ?.substringAfterLast('@', "")
             ?.takeIf { it.isNotEmpty() }
 
-    fun categoryScopeValue(category: Category): String = when (category) {
-        Category.PRIMARY -> "primary"
-        Category.TRANSACTIONS -> "transactions"
-        Category.UPDATES -> "updates"
-        Category.PROMOTIONS -> "promotions"
-    }
+    fun categoryScopeValue(category: Category): String =
+        when (category) {
+            Category.PRIMARY -> "primary"
+            Category.TRANSACTIONS -> "transactions"
+            Category.UPDATES -> "updates"
+            Category.PROMOTIONS -> "promotions"
+        }
 
     /**
      * Resolves an explicit [DeliveryMode] override from [rules] in strict precedence order:
@@ -560,7 +591,10 @@ object NotificationPolicy {
         val normalizedDomain = senderDomainFor(normalizedSender)
         val normalizedCategory = categoryScopeValue(category)
 
-        fun findMatch(kind: StreamScopeKind, value: String): DeliveryMode? {
+        fun findMatch(
+            kind: StreamScopeKind,
+            value: String,
+        ): DeliveryMode? {
             var globalMatch: DeliveryMode? = null
             for (rule in rules) {
                 if (rule.scopeKind != kind || rule.scopeValue.trim().lowercase() != value) continue
@@ -599,33 +633,37 @@ object NotificationPolicy {
         senderEmail: String?,
         category: Category,
         rules: List<StreamRule>,
-    ): DeliveryMode = resolveDeliveryModeOverride(
-        accountId = accountId,
-        streamKey = streamKey,
-        senderEmail = senderEmail,
-        category = category,
-        rules = rules,
-    ) ?: DeliveryMode.INSTANT
+    ): DeliveryMode =
+        resolveDeliveryModeOverride(
+            accountId = accountId,
+            streamKey = streamKey,
+            senderEmail = senderEmail,
+            category = category,
+            rules = rules,
+        ) ?: DeliveryMode.INSTANT
 
     fun resolveDeliveryMode(
         message: NewMessage,
         rules: List<StreamRule>,
-    ): DeliveryMode = resolveDeliveryMode(
-        accountId = message.email.accountId,
-        streamKey = canonicalStreamKey(message),
-        senderEmail = senderEmailFor(message.email),
-        category = message.category,
-        rules = rules,
-    )
+    ): DeliveryMode =
+        resolveDeliveryMode(
+            accountId = message.email.accountId,
+            streamKey = canonicalStreamKey(message),
+            senderEmail = senderEmailFor(message.email),
+            category = message.category,
+            rules = rules,
+        )
 
-    fun shouldNotifyImmediately(mode: DeliveryMode): Boolean = when (mode) {
-        DeliveryMode.INSTANT,
-        DeliveryMode.BURST_COALESCED,
-        -> true
-        DeliveryMode.SCHEDULED_DIGEST,
-        DeliveryMode.SILENT_IN_INBOX,
-        -> false
-    }
+    fun shouldNotifyImmediately(mode: DeliveryMode): Boolean =
+        when (mode) {
+            DeliveryMode.INSTANT,
+            DeliveryMode.BURST_COALESCED,
+            -> true
+
+            DeliveryMode.SCHEDULED_DIGEST,
+            DeliveryMode.SILENT_IN_INBOX,
+            -> false
+        }
 
     fun shouldNotifyMessage(
         message: NewMessage,
@@ -639,53 +677,59 @@ object NotificationPolicy {
 
     fun redactedTitle(appName: String = "PureMail"): String = appName
 
-    fun redactedText(count: Int = 1): String = when {
-        count <= 1 -> "New email"
-        else -> "$count new emails"
-    }
+    fun redactedText(count: Int = 1): String =
+        when {
+            count <= 1 -> "New email"
+            else -> "$count new emails"
+        }
 
-    fun groupKeyForAccount(accountId: String, groupByAccount: Boolean): String =
-        if (groupByAccount) "$ACCOUNT_GROUP_PREFIX$accountId" else NotificationHelper.GROUP_NEW_MAIL
+    fun groupKeyForAccount(
+        accountId: String,
+        groupByAccount: Boolean,
+    ): String = if (groupByAccount) "$ACCOUNT_GROUP_PREFIX$accountId" else NotificationHelper.GROUP_NEW_MAIL
 
     fun isMailNotificationGroup(groupKey: String?): Boolean =
         groupKey != null &&
             (groupKey.startsWith(NotificationHelper.GROUP_NEW_MAIL) || groupKey.startsWith(ACCOUNT_GROUP_PREFIX))
 
-    fun summaryNotificationIdForAccount(accountId: String, groupByAccount: Boolean): Int =
+    fun summaryNotificationIdForAccount(
+        accountId: String,
+        groupByAccount: Boolean,
+    ): Int =
         if (groupByAccount) {
             allocateInBand(accountId, ACCOUNT_SUMMARY_ID_RANGE)
         } else {
             NotificationHelper.SUMMARY_NOTIFICATION_ID
         }
 
-    fun notificationIdForEmail(emailId: String): Int =
-        allocateInBand(emailId, EMAIL_ID_RANGE)
+    fun notificationIdForEmail(emailId: String): Int = allocateInBand(emailId, EMAIL_ID_RANGE)
 
-    fun notificationIdForStream(streamId: String): Int =
-        allocateInBand(streamId, STREAM_DIGEST_ID_RANGE)
+    fun notificationIdForStream(streamId: String): Int = allocateInBand(streamId, STREAM_DIGEST_ID_RANGE)
 
-    fun notificationIdForReminder(threadId: String): Int =
-        allocateInBand(threadId, REMINDER_ID_RANGE)
+    fun notificationIdForReminder(threadId: String): Int = allocateInBand(threadId, REMINDER_ID_RANGE)
 
-    fun pendingIntentRequestCode(notificationId: Int, actionSlot: Int): Int =
-        (notificationId shl 3) or (actionSlot and 0x7)
+    fun pendingIntentRequestCode(
+        notificationId: Int,
+        actionSlot: Int,
+    ): Int = (notificationId shl 3) or (actionSlot and 0x7)
 
     fun formatHour(hour: Int): String {
         val normalized = hour.coerceIn(0, 23)
         return "%02d:00".format(normalized)
     }
 
-    fun formatTime(hour: Int, minute: Int): String {
+    fun formatTime(
+        hour: Int,
+        minute: Int,
+    ): String {
         val normalizedHour = hour.coerceIn(0, 23)
         val normalizedMinute = minute.coerceIn(0, 59)
         return "%02d:%02d".format(normalizedHour, normalizedMinute)
     }
 
-    fun streamKeyFor(message: NewMessage): String? =
-        canonicalStreamKey(message)
+    fun streamKeyFor(message: NewMessage): String? = canonicalStreamKey(message)
 
-    fun listIdFor(message: NewMessage): String? =
-        message.listId ?: message.email.listId
+    fun listIdFor(message: NewMessage): String? = message.listId ?: message.email.listId
 
     fun matchingActiveBurst(
         message: NewMessage,

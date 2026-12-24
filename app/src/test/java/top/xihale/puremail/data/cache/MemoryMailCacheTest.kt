@@ -15,7 +15,6 @@ import java.io.File
 import java.nio.file.Files
 
 class MemoryMailCacheTest {
-
     @Test
     fun inboxPageCacheEvictsScopedMailboxesAndUnifiedWhenInboxChanges() {
         val cache = MemoryMailCache(maxThreadPages = 8)
@@ -58,10 +57,11 @@ class MemoryMailCacheTest {
 
     @Test
     fun bodyCacheEnforcesByteBudgetInLruOrder() {
-        val cache = MemoryMailCache(
-            maxBodies = 10,
-            maxBodyBytes = 4_000L,
-        )
+        val cache =
+            MemoryMailCache(
+                maxBodies = 10,
+                maxBodyBytes = 4_000L,
+            )
         val body1 = RenderedBody(text = "a".repeat(600)) // ~1456 bytes
         val body2 = RenderedBody(text = "b".repeat(600)) // ~1456 bytes
         val body3 = RenderedBody(text = "c".repeat(600)) // ~1456 bytes
@@ -83,17 +83,19 @@ class MemoryMailCacheTest {
         val tempRoot = Files.createTempDirectory("puremail-attach-cache-test").toFile()
         try {
             val oldDir = File(tempRoot, "1-0").apply { mkdirs() }
-            val oldFile = File(oldDir, "old.bin").apply {
-                writeBytes(ByteArray(2_000))
-                setLastModified(1_000L)
-            }
+            val oldFile =
+                File(oldDir, "old.bin").apply {
+                    writeBytes(ByteArray(2_000))
+                    setLastModified(1_000L)
+                }
             oldDir.setLastModified(1_000L)
 
             val newDir = File(tempRoot, "2-0").apply { mkdirs() }
-            val newFile = File(newDir, "new.bin").apply {
-                writeBytes(ByteArray(2_000))
-                setLastModified(9_000L)
-            }
+            val newFile =
+                File(newDir, "new.bin").apply {
+                    writeBytes(ByteArray(2_000))
+                    setLastModified(9_000L)
+                }
             newDir.setLastModified(9_000L)
 
             val freed = CacheManager.trimAttachmentCache(tempRoot, maxBytes = 2_500L)
@@ -109,29 +111,34 @@ class MemoryMailCacheTest {
     fun inboxPageCacheKeysOnBurstConfigFingerprintAndInvalidatesIndependently() {
         val cache = MemoryMailCache(maxThreadPages = 8)
         val defaultConfig = BurstBundleConfig()
-        val unbundledConfig = BurstBundleConfig(
-            unbundledBundleIds = listOf("burst:acc-1:1:list:ci.example.org"),
-        )
-        val reorderedConfig = BurstBundleConfig(
-            unbundledBundleIds = listOf("burst:acc-1:1:list:b", "burst:acc-1:1:list:a"),
-        )
-        val sameOrderInsensitive = BurstBundleConfig(
-            unbundledBundleIds = listOf("burst:acc-1:1:list:a", "burst:acc-1:1:list:b"),
-        )
+        val unbundledConfig =
+            BurstBundleConfig(
+                unbundledBundleIds = listOf("burst:acc-1:1:list:ci.example.org"),
+            )
+        val reorderedConfig =
+            BurstBundleConfig(
+                unbundledBundleIds = listOf("burst:acc-1:1:list:b", "burst:acc-1:1:list:a"),
+            )
+        val sameOrderInsensitive =
+            BurstBundleConfig(
+                unbundledBundleIds = listOf("burst:acc-1:1:list:a", "burst:acc-1:1:list:b"),
+            )
         assertEquals(reorderedConfig.cacheFingerprint(), sameOrderInsensitive.cacheFingerprint())
 
-        val keyDefault = ThreadPageCacheKey(
-            scope = ThreadScope.Unified,
-            filter = ThreadFilter(),
-            category = Category.UPDATES,
-            burstConfigFingerprint = defaultConfig.cacheFingerprint(),
-        )
-        val keyUnbundled = ThreadPageCacheKey(
-            scope = ThreadScope.Unified,
-            filter = ThreadFilter(),
-            category = Category.UPDATES,
-            burstConfigFingerprint = unbundledConfig.cacheFingerprint(),
-        )
+        val keyDefault =
+            ThreadPageCacheKey(
+                scope = ThreadScope.Unified,
+                filter = ThreadFilter(),
+                category = Category.UPDATES,
+                burstConfigFingerprint = defaultConfig.cacheFingerprint(),
+            )
+        val keyUnbundled =
+            ThreadPageCacheKey(
+                scope = ThreadScope.Unified,
+                filter = ThreadFilter(),
+                category = Category.UPDATES,
+                burstConfigFingerprint = unbundledConfig.cacheFingerprint(),
+            )
         val inboxPage = InboxListPage(items = emptyList(), nextCursor = null, rawThreadCount = 0)
         val body = RenderedBody(text = "hello")
 

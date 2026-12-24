@@ -26,8 +26,7 @@ data class SerializableAddress(
     fun toAddress(): Address = Address(name = name, email = email)
 
     companion object {
-        fun from(address: Address): SerializableAddress =
-            SerializableAddress(name = address.name, email = address.email)
+        fun from(address: Address): SerializableAddress = SerializableAddress(name = address.name, email = address.email)
     }
 }
 
@@ -37,8 +36,7 @@ data class SerializableAttachment(
     val filename: String,
     val mimeType: String,
 ) {
-    fun toOutgoingAttachment(): OutgoingAttachment =
-        OutgoingAttachment(path = path, filename = filename, mimeType = mimeType)
+    fun toOutgoingAttachment(): OutgoingAttachment = OutgoingAttachment(path = path, filename = filename, mimeType = mimeType)
 
     companion object {
         fun from(attachment: OutgoingAttachment): SerializableAttachment =
@@ -78,21 +76,22 @@ data class LocalFallbackDraft(
     val mode: String = "NEW",
     val updatedAtMs: Long,
 ) {
-    fun toCoreDraft(): Draft = buildDraftPayload(
-        accountId = accountId,
-        from = from?.toAddress(),
-        to = to.map { it.toAddress() },
-        cc = cc.map { it.toAddress() },
-        bcc = bcc.map { it.toAddress() },
-        subject = subject,
-        body = body,
-        signature = signature,
-        includeSentFromFooter = includeSentFromFooter,
-        quotedText = quotedText,
-        inReplyToEmailId = inReplyToEmailId,
-        draftEmailId = draftEmailId,
-        attachments = attachments.map { it.toOutgoingAttachment() },
-    )
+    fun toCoreDraft(): Draft =
+        buildDraftPayload(
+            accountId = accountId,
+            from = from?.toAddress(),
+            to = to.map { it.toAddress() },
+            cc = cc.map { it.toAddress() },
+            bcc = bcc.map { it.toAddress() },
+            subject = subject,
+            body = body,
+            signature = signature,
+            includeSentFromFooter = includeSentFromFooter,
+            quotedText = quotedText,
+            inReplyToEmailId = inReplyToEmailId,
+            draftEmailId = draftEmailId,
+            attachments = attachments.map { it.toOutgoingAttachment() },
+        )
 }
 
 internal fun buildDraftPayload(
@@ -111,37 +110,40 @@ internal fun buildDraftPayload(
     attachments: List<OutgoingAttachment>,
 ): Draft {
     val isRich = ComposeRichText.hasRichFormatting(body)
-    val plainCore = if (isRich) {
-        ComposeRichText.toPlainText(body.trimEnd())
-    } else {
-        body.trimEnd()
-    }
-    val fullBody = buildString {
-        append(plainCore)
-        if (signature.isNotBlank()) {
-            if (isNotEmpty()) append("\n\n")
-            append("-- \n")
-            append(signature.trim())
+    val plainCore =
+        if (isRich) {
+            ComposeRichText.toPlainText(body.trimEnd())
+        } else {
+            body.trimEnd()
         }
-        if (includeSentFromFooter) {
-            if (isNotEmpty()) append("\n\n")
-            append("Sent from PureMail")
+    val fullBody =
+        buildString {
+            append(plainCore)
+            if (signature.isNotBlank()) {
+                if (isNotEmpty()) append("\n\n")
+                append("-- \n")
+                append(signature.trim())
+            }
+            if (includeSentFromFooter) {
+                if (isNotEmpty()) append("\n\n")
+                append("Sent from PureMail")
+            }
+            if (!quotedText.isNullOrBlank()) {
+                if (isNotEmpty()) append("\n\n")
+                append(quotedText)
+            }
         }
-        if (!quotedText.isNullOrBlank()) {
-            if (isNotEmpty()) append("\n\n")
-            append(quotedText)
+    val htmlBody =
+        if (isRich) {
+            ComposeRichText.toHtml(
+                bodyMarkdown = body,
+                signature = signature,
+                includeSentFromFooter = includeSentFromFooter,
+                quotedText = quotedText,
+            )
+        } else {
+            null
         }
-    }
-    val htmlBody = if (isRich) {
-        ComposeRichText.toHtml(
-            bodyMarkdown = body,
-            signature = signature,
-            includeSentFromFooter = includeSentFromFooter,
-            quotedText = quotedText,
-        )
-    } else {
-        null
-    }
 
     return Draft(
         accountId = accountId,
@@ -162,8 +164,11 @@ interface LocalDraftFallbackStore {
     val drafts: StateFlow<List<LocalFallbackDraft>>
 
     suspend fun load(): List<LocalFallbackDraft>
+
     suspend fun upsert(draft: LocalFallbackDraft)
+
     suspend fun removeById(id: String)
+
     suspend fun removeMatching(
         localDraftId: String? = null,
         accountId: String? = null,
@@ -215,12 +220,12 @@ class FileLocalDraftFallbackStore(
     private val storageDir: File,
     private val fileName: String = DEFAULT_FILE_NAME,
 ) : LocalDraftFallbackStore {
-
     private val mutex = Mutex()
-    private val json = Json {
-        ignoreUnknownKeys = true
-        encodeDefaults = false
-    }
+    private val json =
+        Json {
+            ignoreUnknownKeys = true
+            encodeDefaults = false
+        }
     private val queueFile: File
         get() = File(storageDir, fileName)
 
@@ -230,9 +235,10 @@ class FileLocalDraftFallbackStore(
     @Volatile
     private var loadedFromDisk = false
 
-    override suspend fun load(): List<LocalFallbackDraft> = mutex.withLock {
-        loadLocked()
-    }
+    override suspend fun load(): List<LocalFallbackDraft> =
+        mutex.withLock {
+            loadLocked()
+        }
 
     override suspend fun upsert(draft: LocalFallbackDraft) {
         mutex.withLock {
@@ -268,59 +274,63 @@ class FileLocalDraftFallbackStore(
         }
     }
 
-    private suspend fun loadLocked(): List<LocalFallbackDraft> = withContext(Dispatchers.IO) {
-        val file = queueFile
-        if (!file.isFile) {
+    private suspend fun loadLocked(): List<LocalFallbackDraft> =
+        withContext(Dispatchers.IO) {
+            val file = queueFile
+            if (!file.isFile) {
+                loadedFromDisk = true
+                _drafts.value = emptyList()
+                return@withContext emptyList()
+            }
+            val parsed =
+                runCatching {
+                    val raw = file.readText(Charsets.UTF_8)
+                    if (raw.isBlank()) {
+                        emptyList()
+                    } else {
+                        json
+                            .decodeFromString<List<LocalFallbackDraft>>(raw)
+                            .sortedByDescending { it.updatedAtMs }
+                    }
+                }.onFailure { err ->
+                    Log.w(TAG, "Failed to read local draft fallback store (${err::class.simpleName})")
+                }.getOrDefault(emptyList())
             loadedFromDisk = true
-            _drafts.value = emptyList()
-            return@withContext emptyList()
+            _drafts.value = parsed
+            parsed
         }
-        val parsed = runCatching {
-            val raw = file.readText(Charsets.UTF_8)
-            if (raw.isBlank()) {
-                emptyList()
-            } else {
-                json.decodeFromString<List<LocalFallbackDraft>>(raw)
-                    .sortedByDescending { it.updatedAtMs }
-            }
-        }.onFailure { err ->
-            Log.w(TAG, "Failed to read local draft fallback store (${err::class.simpleName})")
-        }.getOrDefault(emptyList())
-        loadedFromDisk = true
-        _drafts.value = parsed
-        parsed
-    }
 
-    private suspend fun writeLocked(entries: List<LocalFallbackDraft>) = withContext(Dispatchers.IO) {
-        if (!storageDir.exists() && !storageDir.mkdirs()) {
-            throw IOException("Could not create local draft storage directory")
-        }
-        if (!storageDir.isDirectory) {
-            throw IOException("Local draft storage path is not a directory")
-        }
-        val target = queueFile
-        if (entries.isEmpty()) {
-            if (target.exists() && !target.delete()) {
-                throw IOException("Could not delete empty local draft store file")
+    private suspend fun writeLocked(entries: List<LocalFallbackDraft>) =
+        withContext(Dispatchers.IO) {
+            if (!storageDir.exists() && !storageDir.mkdirs()) {
+                throw IOException("Could not create local draft storage directory")
             }
-            return@withContext
-        }
-        val encoded = json.encodeToString(entries)
-        val tmpFile = File(storageDir, "$fileName.tmp")
-        tmpFile.outputStream().use { out ->
-            out.write(encoded.toByteArray(Charsets.UTF_8))
-            out.fd.sync()
-        }
-        if (!tmpFile.renameTo(target)) {
-            if (target.exists()) {
-                target.delete()
+            if (!storageDir.isDirectory) {
+                throw IOException("Local draft storage path is not a directory")
+            }
+            val target = queueFile
+            if (entries.isEmpty()) {
+                if (target.exists() && !target.delete()) {
+                    throw IOException("Could not delete empty local draft store file")
+                }
+                return@withContext
+            }
+            val encoded = json.encodeToString(entries)
+            val tmpFile = File(storageDir, "$fileName.tmp")
+            tmpFile.outputStream().use { out ->
+                out.write(encoded.toByteArray(Charsets.UTF_8))
+                out.fd.sync()
             }
             if (!tmpFile.renameTo(target)) {
-                tmpFile.copyTo(target, overwrite = true)
-                tmpFile.delete()
+                if (target.exists()) {
+                    target.delete()
+                }
+                if (!tmpFile.renameTo(target)) {
+                    tmpFile.copyTo(target, overwrite = true)
+                    tmpFile.delete()
+                }
             }
         }
-    }
 
     companion object {
         private const val TAG = "LocalDraftFallbackStore"
@@ -332,12 +342,15 @@ private fun mergeFallbackDraft(
     current: List<LocalFallbackDraft>,
     incoming: LocalFallbackDraft,
 ): List<LocalFallbackDraft> {
-    val filtered = current.filterNot { existing ->
-        existing.id == incoming.id ||
-            (incoming.draftEmailId != null &&
-                existing.accountId == incoming.accountId &&
-                existing.draftEmailId == incoming.draftEmailId)
-    }
+    val filtered =
+        current.filterNot { existing ->
+            existing.id == incoming.id ||
+                (
+                    incoming.draftEmailId != null &&
+                        existing.accountId == incoming.accountId &&
+                        existing.draftEmailId == incoming.draftEmailId
+                )
+        }
     return (filtered + incoming).sortedByDescending { it.updatedAtMs }
 }
 
@@ -346,10 +359,12 @@ private fun filterOutMatching(
     localDraftId: String?,
     accountId: String?,
     draftEmailId: String?,
-): List<LocalFallbackDraft> = current.filterNot { existing ->
-    val matchesId = localDraftId != null && existing.id == localDraftId
-    val matchesServerDraft = draftEmailId != null &&
-        existing.draftEmailId == draftEmailId &&
-        (accountId == null || existing.accountId == accountId)
-    matchesId || matchesServerDraft
-}
+): List<LocalFallbackDraft> =
+    current.filterNot { existing ->
+        val matchesId = localDraftId != null && existing.id == localDraftId
+        val matchesServerDraft =
+            draftEmailId != null &&
+                existing.draftEmailId == draftEmailId &&
+                (accountId == null || existing.accountId == accountId)
+        matchesId || matchesServerDraft
+    }

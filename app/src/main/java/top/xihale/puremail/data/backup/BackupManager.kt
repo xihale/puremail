@@ -1,18 +1,6 @@
 package top.xihale.puremail.data.backup
 
-import top.xihale.puremail.core.Account
 import android.util.Log
-import top.xihale.puremail.R
-import top.xihale.puremail.core.Authentication
-import top.xihale.puremail.data.MailRepository
-import top.xihale.puremail.data.SecretStore
-import top.xihale.puremail.data.SettingsRepository
-import top.xihale.puremail.data.UserSettings
-import top.xihale.puremail.data.diagnostics.DiagnosticCategory
-import top.xihale.puremail.data.diagnostics.DiagnosticLevel
-import top.xihale.puremail.data.diagnostics.DiagnosticLogStore
-import top.xihale.puremail.util.UserFacingError
-import top.xihale.puremail.util.UserFacingErrorMapper
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -23,6 +11,18 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import top.xihale.puremail.R
+import top.xihale.puremail.core.Account
+import top.xihale.puremail.core.Authentication
+import top.xihale.puremail.data.MailRepository
+import top.xihale.puremail.data.SecretStore
+import top.xihale.puremail.data.SettingsRepository
+import top.xihale.puremail.data.UserSettings
+import top.xihale.puremail.data.diagnostics.DiagnosticCategory
+import top.xihale.puremail.data.diagnostics.DiagnosticLevel
+import top.xihale.puremail.data.diagnostics.DiagnosticLogStore
+import top.xihale.puremail.util.UserFacingError
+import top.xihale.puremail.util.UserFacingErrorMapper
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.io.OutputStream
@@ -39,11 +39,11 @@ class BackupManager(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val diagnosticLogStore: DiagnosticLogStore? = null,
 ) {
-
-    private val json = Json {
-        ignoreUnknownKeys = true
-        encodeDefaults = true
-    }
+    private val json =
+        Json {
+            ignoreUnknownKeys = true
+            encodeDefaults = true
+        }
 
     /**
      * Exports current [UserSettings], accounts, and (when [includeCredentials] is true) password
@@ -75,45 +75,52 @@ class BackupManager(
         val accounts = mailRepository.accounts.value.ifEmpty { mailRepository.gateway.listAccounts() }
         val idToEmail = accounts.associate { it.id to it.email.lowercase() }
 
-        val accountBackups = withContext(ioDispatcher) {
-            accounts.map { account ->
-                val canExportPassword = includeCredentials && account.authentication == Authentication.PASSWORD
-                AccountBackup.from(
-                    account = account,
-                    password = if (canExportPassword) secretStore.getAccountSecret(account.id) else null,
-                    smtpPassword = if (canExportPassword) secretStore.getSmtpSecret(account.id) else null,
-                )
+        val accountBackups =
+            withContext(ioDispatcher) {
+                accounts.map { account ->
+                    val canExportPassword = includeCredentials && account.authentication == Authentication.PASSWORD
+                    AccountBackup.from(
+                        account = account,
+                        password = if (canExportPassword) secretStore.getAccountSecret(account.id) else null,
+                        smtpPassword = if (canExportPassword) secretStore.getSmtpSecret(account.id) else null,
+                    )
+                }
             }
-        }
 
-        val emailKeyedSignatures = currentSettings.signatures
-            .mapNotNull { (id, sig) -> idToEmail[id]?.let { email -> email to sig } }
-            .toMap()
-        val emailKeyedAccountNames = currentSettings.accountNames
-            .mapNotNull { (id, name) -> idToEmail[id]?.let { email -> email to name } }
-            .toMap()
-        val emailKeyedIdentities = currentSettings.identities
-            .mapNotNull { (id, ids) -> idToEmail[id]?.let { email -> email to ids } }
-            .toMap()
+        val emailKeyedSignatures =
+            currentSettings.signatures
+                .mapNotNull { (id, sig) -> idToEmail[id]?.let { email -> email to sig } }
+                .toMap()
+        val emailKeyedAccountNames =
+            currentSettings.accountNames
+                .mapNotNull { (id, name) -> idToEmail[id]?.let { email -> email to name } }
+                .toMap()
+        val emailKeyedIdentities =
+            currentSettings.identities
+                .mapNotNull { (id, ids) -> idToEmail[id]?.let { email -> email to ids } }
+                .toMap()
         val defaultAccountEmail = currentSettings.defaultAccountId?.let { idToEmail[it] }
-        val silencedAccountEmails = currentSettings.silencedAccountIds
-            .mapNotNull { idToEmail[it] }
-            .toSet()
-        val accountOrderEmails = currentSettings.accountOrder
-            .mapNotNull { idToEmail[it] }
+        val silencedAccountEmails =
+            currentSettings.silencedAccountIds
+                .mapNotNull { idToEmail[it] }
+                .toSet()
+        val accountOrderEmails =
+            currentSettings.accountOrder
+                .mapNotNull { idToEmail[it] }
 
-        val archive = BackupArchive(
-            schemaVersion = BackupArchive.CURRENT_SCHEMA_VERSION,
-            exportedAtEpochMs = clock(),
-            settings = currentSettings,
-            accounts = accountBackups,
-            emailKeyedSignatures = emailKeyedSignatures,
-            emailKeyedAccountNames = emailKeyedAccountNames,
-            emailKeyedIdentities = emailKeyedIdentities,
-            defaultAccountEmail = defaultAccountEmail,
-            silencedAccountEmails = silencedAccountEmails,
-            accountOrderEmails = accountOrderEmails,
-        )
+        val archive =
+            BackupArchive(
+                schemaVersion = BackupArchive.CURRENT_SCHEMA_VERSION,
+                exportedAtEpochMs = clock(),
+                settings = currentSettings,
+                accounts = accountBackups,
+                emailKeyedSignatures = emailKeyedSignatures,
+                emailKeyedAccountNames = emailKeyedAccountNames,
+                emailKeyedIdentities = emailKeyedIdentities,
+                defaultAccountEmail = defaultAccountEmail,
+                silencedAccountEmails = silencedAccountEmails,
+                accountOrderEmails = accountOrderEmails,
+            )
 
         withContext(ioDispatcher) {
             val plaintext = json.encodeToString(archive).toByteArray(Charsets.UTF_8)
@@ -182,13 +189,15 @@ class BackupManager(
      * Builds a [BackupPreview] from an already-decrypted [archive].
      */
     fun buildPreview(archive: BackupArchive): BackupPreview {
-        val oauthAccounts = archive.accounts
-            .filter { it.authentication != Authentication.PASSWORD }
-            .map { OAuthAccountHint(it.email, it.authentication, it.displayName) }
+        val oauthAccounts =
+            archive.accounts
+                .filter { it.authentication != Authentication.PASSWORD }
+                .map { OAuthAccountHint(it.email, it.authentication, it.displayName) }
         val passwordCount = archive.accounts.size - oauthAccounts.size
-        val includesCredentials = archive.accounts.any {
-            !it.password.isNullOrEmpty() || !it.smtpPassword.isNullOrEmpty()
-        }
+        val includesCredentials =
+            archive.accounts.any {
+                !it.password.isNullOrEmpty() || !it.smtpPassword.isNullOrEmpty()
+            }
 
         return BackupPreview(
             schemaVersion = archive.schemaVersion,
@@ -236,22 +245,23 @@ class BackupManager(
         inputStream: InputStream,
         passphrase: CharArray,
         conflictPolicy: ConflictPolicy,
-    ): BackupImportResult = try {
-        val result = importBackup(readArchive(inputStream, passphrase), conflictPolicy)
-        diagnosticLogStore?.record(
-            category = DiagnosticCategory.BACKUP,
-            level = if (result.errors.isEmpty()) DiagnosticLevel.DEBUG else DiagnosticLevel.WARN,
-            message = "Backup restore completed (imported=${result.importedCount}, updated=${result.updatedCount}, errors=${result.errors.size})",
-        )
-        result
-    } catch (err: Throwable) {
-        diagnosticLogStore?.record(
-            category = DiagnosticCategory.BACKUP,
-            level = DiagnosticLevel.ERROR,
-            message = "Backup restore failed: ${err.message ?: err.javaClass.simpleName}",
-        )
-        throw err
-    }
+    ): BackupImportResult =
+        try {
+            val result = importBackup(readArchive(inputStream, passphrase), conflictPolicy)
+            diagnosticLogStore?.record(
+                category = DiagnosticCategory.BACKUP,
+                level = if (result.errors.isEmpty()) DiagnosticLevel.DEBUG else DiagnosticLevel.WARN,
+                message = "Backup restore completed (imported=${result.importedCount}, updated=${result.updatedCount}, errors=${result.errors.size})",
+            )
+            result
+        } catch (err: Throwable) {
+            diagnosticLogStore?.record(
+                category = DiagnosticCategory.BACKUP,
+                level = DiagnosticLevel.ERROR,
+                message = "Backup restore failed: ${err.message ?: err.javaClass.simpleName}",
+            )
+            throw err
+        }
 
     /**
      * Restores settings and accounts from an already-decrypted [archive] using [conflictPolicy].
@@ -268,19 +278,21 @@ class BackupManager(
         val newlyImportedEmails = mutableSetOf<String>()
 
         val semaphore = Semaphore(IMPORT_CONCURRENCY)
-        val outcomes = coroutineScope {
-            archive.accounts.map { accBackup ->
-                async(ioDispatcher) {
-                    semaphore.withPermit {
-                        importSingleAccount(
-                            accBackup = accBackup,
-                            existing = existingByEmail[accBackup.email.lowercase()],
-                            conflictPolicy = conflictPolicy,
-                        )
-                    }
-                }
-            }.awaitAll()
-        }
+        val outcomes =
+            coroutineScope {
+                archive.accounts
+                    .map { accBackup ->
+                        async(ioDispatcher) {
+                            semaphore.withPermit {
+                                importSingleAccount(
+                                    accBackup = accBackup,
+                                    existing = existingByEmail[accBackup.email.lowercase()],
+                                    conflictPolicy = conflictPolicy,
+                                )
+                            }
+                        }
+                    }.awaitAll()
+            }
 
         var importedCount = 0
         var updatedCount = 0
@@ -342,6 +354,7 @@ class BackupManager(
                     ConflictPolicy.SKIP, ConflictPolicy.MERGE -> {
                         AccountImportOutcome(emailKey = emailKey, skipped = true)
                     }
+
                     ConflictPolicy.OVERWRITE -> {
                         runCatching {
                             if (existing.displayName != accBackup.displayName) {
@@ -363,13 +376,15 @@ class BackupManager(
                             onFailure = { err ->
                                 AccountImportOutcome(
                                     emailKey = emailKey,
-                                    error = BackupRestoreError(
-                                        email = accBackup.email,
-                                        error = UserFacingErrorMapper.map(
-                                            err,
-                                            fallbackRes = R.string.backup_restore_error_update,
+                                    error =
+                                        BackupRestoreError(
+                                            email = accBackup.email,
+                                            error =
+                                                UserFacingErrorMapper.map(
+                                                    err,
+                                                    fallbackRes = R.string.backup_restore_error_update,
+                                                ),
                                         ),
-                                    ),
                                 )
                             },
                         )
@@ -379,11 +394,12 @@ class BackupManager(
                 return AccountImportOutcome(
                     emailKey = emailKey,
                     oauthReauthEmail = accBackup.email,
-                    oauthHint = OAuthAccountHint(
-                        email = accBackup.email,
-                        authentication = accBackup.authentication,
-                        displayName = accBackup.displayName,
-                    ),
+                    oauthHint =
+                        OAuthAccountHint(
+                            email = accBackup.email,
+                            authentication = accBackup.authentication,
+                            displayName = accBackup.displayName,
+                        ),
                 )
             }
         }
@@ -394,6 +410,7 @@ class BackupManager(
                 ConflictPolicy.SKIP, ConflictPolicy.MERGE -> {
                     AccountImportOutcome(emailKey = emailKey, skipped = true)
                 }
+
                 ConflictPolicy.OVERWRITE -> {
                     runCatching {
                         mailRepository.updateServers(
@@ -422,13 +439,15 @@ class BackupManager(
                         onFailure = { err ->
                             AccountImportOutcome(
                                 emailKey = emailKey,
-                                error = BackupRestoreError(
-                                    email = accBackup.email,
-                                    error = UserFacingErrorMapper.map(
-                                        err,
-                                        fallbackRes = R.string.backup_restore_error_overwrite,
+                                error =
+                                    BackupRestoreError(
+                                        email = accBackup.email,
+                                        error =
+                                            UserFacingErrorMapper.map(
+                                                err,
+                                                fallbackRes = R.string.backup_restore_error_overwrite,
+                                            ),
                                     ),
-                                ),
                             )
                         },
                     )
@@ -441,20 +460,22 @@ class BackupManager(
             return AccountImportOutcome(
                 emailKey = emailKey,
                 skipped = true,
-                error = BackupRestoreError(
-                    email = accBackup.email,
-                    error = UserFacingError(R.string.backup_restore_error_missing_credentials),
-                ),
+                error =
+                    BackupRestoreError(
+                        email = accBackup.email,
+                        error = UserFacingError(R.string.backup_restore_error_missing_credentials),
+                    ),
             )
         }
         return runCatching {
-            val created = mailRepository.addAccount(
-                config = accBackup.toAccountConfig(),
-                secret = password,
-                smtpSecret = accBackup.smtpPassword,
-                refreshAfter = false,
-                syncPushRelay = false,
-            )
+            val created =
+                mailRepository.addAccount(
+                    config = accBackup.toAccountConfig(),
+                    secret = password,
+                    smtpSecret = accBackup.smtpPassword,
+                    refreshAfter = false,
+                    syncPushRelay = false,
+                )
             if (created.color != accBackup.color) {
                 mailRepository.setAccountColor(
                     accountId = created.id,
@@ -474,13 +495,15 @@ class BackupManager(
             onFailure = { err ->
                 AccountImportOutcome(
                     emailKey = emailKey,
-                    error = BackupRestoreError(
-                        email = accBackup.email,
-                        error = UserFacingErrorMapper.map(
-                            err,
-                            fallbackRes = R.string.backup_restore_error_add_account,
+                    error =
+                        BackupRestoreError(
+                            email = accBackup.email,
+                            error =
+                                UserFacingErrorMapper.map(
+                                    err,
+                                    fallbackRes = R.string.backup_restore_error_add_account,
+                                ),
                         ),
-                    ),
                 )
             },
         )
@@ -509,21 +532,26 @@ class BackupManager(
     ) {
         fun remapId(email: String?): String? = email?.lowercase()?.let { emailToAccountId[it] }
 
-        val remappedSignatures = archive.emailKeyedSignatures
-            .mapNotNull { (email, sig) -> remapId(email)?.let { id -> id to sig } }
-            .toMap()
-        val remappedAccountNames = archive.emailKeyedAccountNames
-            .mapNotNull { (email, name) -> remapId(email)?.let { id -> id to name } }
-            .toMap()
-        val remappedIdentities = archive.emailKeyedIdentities
-            .mapNotNull { (email, ids) -> remapId(email)?.let { id -> id to ids } }
-            .toMap()
+        val remappedSignatures =
+            archive.emailKeyedSignatures
+                .mapNotNull { (email, sig) -> remapId(email)?.let { id -> id to sig } }
+                .toMap()
+        val remappedAccountNames =
+            archive.emailKeyedAccountNames
+                .mapNotNull { (email, name) -> remapId(email)?.let { id -> id to name } }
+                .toMap()
+        val remappedIdentities =
+            archive.emailKeyedIdentities
+                .mapNotNull { (email, ids) -> remapId(email)?.let { id -> id to ids } }
+                .toMap()
         val remappedDefaultId = remapId(archive.defaultAccountEmail)
-        val remappedSilenced = archive.silencedAccountEmails
-            .mapNotNull { remapId(it) }
-            .toSet()
-        val remappedOrder = archive.accountOrderEmails
-            .mapNotNull { remapId(it) }
+        val remappedSilenced =
+            archive.silencedAccountEmails
+                .mapNotNull { remapId(it) }
+                .toSet()
+        val remappedOrder =
+            archive.accountOrderEmails
+                .mapNotNull { remapId(it) }
         val newAccountIds = newlyImportedEmails.mapNotNull { emailToAccountId[it] }.toSet()
 
         settingsRepository.update { current ->
@@ -541,6 +569,7 @@ class BackupManager(
                         setupGuideCompleted = current.setupGuideCompleted,
                     )
                 }
+
                 ConflictPolicy.MERGE -> {
                     val mergedOrder = (current.accountOrder + remappedOrder).distinct()
                     archive.settings.copy(
@@ -553,23 +582,27 @@ class BackupManager(
                         filterCriteria = current.filterCriteria,
                         // Device-local permission/setup choices made on this device take precedence.
                         setupGuideCompleted = current.setupGuideCompleted,
-                        notificationsEnabled = if (current.setupGuideCompleted) {
-                            current.notificationsEnabled
-                        } else {
-                            archive.settings.notificationsEnabled
-                        },
-                        backgroundSyncEnabled = if (current.setupGuideCompleted) {
-                            current.backgroundSyncEnabled
-                        } else {
-                            archive.settings.backgroundSyncEnabled
-                        },
-                        backgroundSyncIntervalMinutes = if (current.setupGuideCompleted) {
-                            current.backgroundSyncIntervalMinutes
-                        } else {
-                            archive.settings.backgroundSyncIntervalMinutes
-                        },
+                        notificationsEnabled =
+                            if (current.setupGuideCompleted) {
+                                current.notificationsEnabled
+                            } else {
+                                archive.settings.notificationsEnabled
+                            },
+                        backgroundSyncEnabled =
+                            if (current.setupGuideCompleted) {
+                                current.backgroundSyncEnabled
+                            } else {
+                                archive.settings.backgroundSyncEnabled
+                            },
+                        backgroundSyncIntervalMinutes =
+                            if (current.setupGuideCompleted) {
+                                current.backgroundSyncIntervalMinutes
+                            } else {
+                                archive.settings.backgroundSyncIntervalMinutes
+                            },
                     )
                 }
+
                 ConflictPolicy.SKIP -> {
                     val newSigs = remappedSignatures.filterKeys { it in newAccountIds && it !in current.signatures }
                     val newNames = remappedAccountNames.filterKeys { it in newAccountIds && it !in current.accountNames }
@@ -592,25 +625,29 @@ class BackupManager(
     private suspend fun readArchive(
         inputStream: InputStream,
         passphrase: CharArray,
-    ): BackupArchive = withContext(ioDispatcher) {
-        val encrypted = readBoundedBytes(inputStream, BackupCrypto.MAX_ENCRYPTED_ARCHIVE_BYTES)
-        val plaintext = BackupCrypto.decrypt(encrypted, passphrase)
-        try {
-            val archive = json.decodeFromString<BackupArchive>(String(plaintext, Charsets.UTF_8))
-            if (archive.schemaVersion > BackupArchive.CURRENT_SCHEMA_VERSION || archive.schemaVersion < 1) {
-                throw BackupCryptoException.CorruptFile("unsupported schema version ${archive.schemaVersion}")
+    ): BackupArchive =
+        withContext(ioDispatcher) {
+            val encrypted = readBoundedBytes(inputStream, BackupCrypto.MAX_ENCRYPTED_ARCHIVE_BYTES)
+            val plaintext = BackupCrypto.decrypt(encrypted, passphrase)
+            try {
+                val archive = json.decodeFromString<BackupArchive>(String(plaintext, Charsets.UTF_8))
+                if (archive.schemaVersion > BackupArchive.CURRENT_SCHEMA_VERSION || archive.schemaVersion < 1) {
+                    throw BackupCryptoException.CorruptFile("unsupported schema version ${archive.schemaVersion}")
+                }
+                archive
+            } catch (e: BackupCryptoException) {
+                throw e
+            } catch (e: Exception) {
+                throw BackupCryptoException.CorruptFile("malformed backup JSON", e)
+            } finally {
+                Arrays.fill(plaintext, 0)
             }
-            archive
-        } catch (e: BackupCryptoException) {
-            throw e
-        } catch (e: Exception) {
-            throw BackupCryptoException.CorruptFile("malformed backup JSON", e)
-        } finally {
-            Arrays.fill(plaintext, 0)
         }
-    }
 
-    private fun readBoundedBytes(inputStream: InputStream, maxBytes: Int): ByteArray {
+    private fun readBoundedBytes(
+        inputStream: InputStream,
+        maxBytes: Int,
+    ): ByteArray {
         val out = ByteArrayOutputStream()
         val buffer = ByteArray(8192)
         var total = 0

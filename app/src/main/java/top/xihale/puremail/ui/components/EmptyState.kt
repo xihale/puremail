@@ -40,17 +40,19 @@ fun EmptyState(
     onSecondaryAction: (() -> Unit)? = null,
 ) {
     Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = OpenMailboxSpacing.xl, vertical = OpenMailboxSpacing.xxl),
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .padding(horizontal = OpenMailboxSpacing.xl, vertical = OpenMailboxSpacing.xxl),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
         Box(
-            modifier = Modifier
-                .size(64.dp)
-                .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.secondaryContainer),
+            modifier =
+                Modifier
+                    .size(64.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.secondaryContainer),
             contentAlignment = Alignment.Center,
         ) {
             Icon(

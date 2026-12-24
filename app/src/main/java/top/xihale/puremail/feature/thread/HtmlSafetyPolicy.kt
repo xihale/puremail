@@ -10,7 +10,6 @@ import java.util.Locale
  * - External link scheme validation & phishing/punycode detection
  */
 object HtmlSafetyPolicy {
-
     private const val CSP_BLOCKED =
         "default-src 'none'; script-src 'none'; object-src 'none'; frame-src 'none'; " +
             "form-action 'none'; base-uri 'none'; style-src 'unsafe-inline'; " +
@@ -21,32 +20,33 @@ object HtmlSafetyPolicy {
             "form-action 'none'; base-uri 'none'; style-src 'unsafe-inline'; " +
             "img-src data: cid: https:; font-src 'none'; media-src 'none'; connect-src 'none';"
 
-    private val BLOCKED_SUBRESOURCE_EXTENSIONS = setOf(
-        ".js",
-        ".mjs",
-        ".css",
-        ".woff",
-        ".woff2",
-        ".ttf",
-        ".otf",
-        ".mp4",
-        ".webm",
-        ".mp3",
-        ".wasm",
-    )
+    private val BLOCKED_SUBRESOURCE_EXTENSIONS =
+        setOf(
+            ".js",
+            ".mjs",
+            ".css",
+            ".woff",
+            ".woff2",
+            ".ttf",
+            ".otf",
+            ".mp4",
+            ".webm",
+            ".mp3",
+            ".wasm",
+        )
 
     private val ALLOWED_EXTERNAL_SCHEMES = setOf("http", "https", "mailto")
 
-    private val BARE_DOMAIN_REGEX = Regex(
-        pattern = "^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,}(?::\\d{1,5})?(?:/.*)?$",
-        option = RegexOption.IGNORE_CASE,
-    )
+    private val BARE_DOMAIN_REGEX =
+        Regex(
+            pattern = "^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,}(?::\\d{1,5})?(?:/.*)?$",
+            option = RegexOption.IGNORE_CASE,
+        )
 
     /**
      * Builds the strict CSP meta header value for the sandboxed email WebView.
      */
-    fun buildCspHeader(allowRemoteImages: Boolean): String =
-        if (allowRemoteImages) CSP_ALLOW_REMOTE_IMAGES else CSP_BLOCKED
+    fun buildCspHeader(allowRemoteImages: Boolean): String = if (allowRemoteImages) CSP_ALLOW_REMOTE_IMAGES else CSP_BLOCKED
 
     /**
      * Firewall decision for WebView subresource requests (`shouldInterceptRequest`).
@@ -56,7 +56,10 @@ object HtmlSafetyPolicy {
      * - When [allowRemoteImages] is `true`, allows only `https://` URLs whose path does
      *   not end with a blocked non-image subresource extension.
      */
-    fun shouldAllowSubresourceRequest(url: String?, allowRemoteImages: Boolean): Boolean {
+    fun shouldAllowSubresourceRequest(
+        url: String?,
+        allowRemoteImages: Boolean,
+    ): Boolean {
         if (url.isNullOrBlank()) return false
         val trimmed = url.trim()
 
@@ -97,7 +100,10 @@ object HtmlSafetyPolicy {
      * 1. Punycode (`xn--`) host in [href] (IDN homograph attack vector).
      * 2. URL-like [displayText] whose host does not match the [href] host.
      */
-    fun isSuspiciousLink(displayText: String?, href: String): Boolean {
+    fun isSuspiciousLink(
+        displayText: String?,
+        href: String,
+    ): Boolean {
         val hrefHost = extractHost(href) ?: return false
         if (hasPunycodeLabel(hrefHost)) return true
 
@@ -108,7 +114,8 @@ object HtmlSafetyPolicy {
     }
 
     private fun hasPunycodeLabel(host: String): Boolean =
-        host.lowercase(Locale.ROOT)
+        host
+            .lowercase(Locale.ROOT)
             .split('.')
             .any { label -> label.startsWith("xn--") }
 
@@ -145,11 +152,13 @@ object HtmlSafetyPolicy {
 
         val schemeIdx = trimmed.indexOf("://")
         if (schemeIdx <= 0) return null
-        val authority = trimmed.substring(schemeIdx + 3)
-            .substringBefore('/')
-            .substringBefore('?')
-            .substringBefore('#')
-            .substringAfterLast('@')
+        val authority =
+            trimmed
+                .substring(schemeIdx + 3)
+                .substringBefore('/')
+                .substringBefore('?')
+                .substringBefore('#')
+                .substringAfterLast('@')
         val host = authority.substringBefore(':')
         return host.takeIf { it.isNotBlank() }
     }

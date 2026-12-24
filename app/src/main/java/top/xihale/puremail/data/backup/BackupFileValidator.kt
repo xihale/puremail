@@ -11,7 +11,9 @@ sealed class BackupFileValidationResult {
     data object Valid : BackupFileValidationResult()
 
     /** Display filename is available and does not end with `.ombak` (case-insensitive). */
-    data class InvalidExtension(val displayName: String) : BackupFileValidationResult()
+    data class InvalidExtension(
+        val displayName: String,
+    ) : BackupFileValidationResult()
 
     /** File header bytes do not match the `.ombak` (`OMBAK1`) magic header. */
     data object InvalidMagicHeader : BackupFileValidationResult()
@@ -29,16 +31,13 @@ sealed class BackupFileValidationResult {
  * 2. The first [BackupCrypto.MAGIC_LENGTH] bytes of the file must match the `OMBAK1` header.
  */
 object BackupFileValidator {
-
     const val BACKUP_EXTENSION = ".ombak"
     const val BACKUP_MIME_TYPE = "application/octet-stream"
 
     /**
      * Returns `true` if [displayName] ends with `.ombak` (case-insensitive).
      */
-    fun hasValidExtension(displayName: String): Boolean {
-        return displayName.trim().endsWith(BACKUP_EXTENSION, ignoreCase = true)
-    }
+    fun hasValidExtension(displayName: String): Boolean = displayName.trim().endsWith(BACKUP_EXTENSION, ignoreCase = true)
 
     /**
      * Validates [displayName] (when non-blank) and peeks the first [BackupCrypto.MAGIC_LENGTH]

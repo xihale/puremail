@@ -9,7 +9,6 @@ import top.xihale.puremail.feature.settings.resolveAppLockToggleDecision
 import top.xihale.puremail.shouldSecureWindow
 
 class AppLockManagerTest {
-
     @Test
     fun coldStartWithLockDisabledRemainsUnlocked() {
         var nowMs = 1_000L
@@ -101,10 +100,11 @@ class AppLockManagerTest {
     fun onLockedCallbackInvokedWhenTransitioningToLocked() {
         var nowMs = 1_000L
         var lockEvents = 0
-        val manager = AppLockManager(
-            clockMs = { nowMs },
-            onLocked = { lockEvents += 1 },
-        )
+        val manager =
+            AppLockManager(
+                clockMs = { nowMs },
+                onLocked = { lockEvents += 1 },
+            )
 
         // Already fail-closed locked -> lockNow() does not duplicate callback.
         manager.lockNow()

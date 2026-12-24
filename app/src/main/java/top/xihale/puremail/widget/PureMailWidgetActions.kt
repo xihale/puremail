@@ -29,7 +29,6 @@ class RefreshInboxWidgetAction : ActionCallback {
 }
 
 object PureMailWidgetIntents {
-
     fun openAppIntent(context: Context): Intent =
         Intent(context, MainActivity::class.java).apply {
             action = Intent.ACTION_MAIN
@@ -45,13 +44,14 @@ object PureMailWidgetIntents {
         context: Context,
         threadId: String,
         mailboxId: String,
-    ): Intent = Intent(NotificationHelper.ACTION_OPEN_THREAD, null, context, MainActivity::class.java).apply {
-        // Distinct data URI prevents PendingIntent collapse across rows in the same widget.
-        data = "puremail-widget://thread/${Uri.encode(mailboxId)}/${Uri.encode(threadId)}".toUri()
-        putExtra(NotificationHelper.EXTRA_THREAD_ID, threadId)
-        putExtra(NotificationHelper.EXTRA_MAILBOX_ID, mailboxId)
-        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-    }
+    ): Intent =
+        Intent(NotificationHelper.ACTION_OPEN_THREAD, null, context, MainActivity::class.java).apply {
+            // Distinct data URI prevents PendingIntent collapse across rows in the same widget.
+            data = "puremail-widget://thread/${Uri.encode(mailboxId)}/${Uri.encode(threadId)}".toUri()
+            putExtra(NotificationHelper.EXTRA_THREAD_ID, threadId)
+            putExtra(NotificationHelper.EXTRA_MAILBOX_ID, mailboxId)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        }
 
     fun openAppAction(context: Context): Action = actionStartActivity(openAppIntent(context))
 

@@ -1,5 +1,6 @@
 package top.xihale.puremail.push
 
+import android.annotation.SuppressLint
 import android.content.Intent
 import androidx.work.ListenableWorker
 import kotlinx.coroutines.CoroutineScope
@@ -27,7 +28,7 @@ import top.xihale.puremail.feature.inbox.hydrateDigestMemberThreads
 import top.xihale.puremail.navigation.buildDigestBundleId
 
 class PushReceiversAndSyncTest {
-
+    @SuppressLint("AuthLeak")
     @Test
     fun unifiedPushReceiver_validatesTokenSenderEndpointAndRegistration() {
         val randomToken = "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2"
@@ -111,11 +112,12 @@ class PushReceiversAndSyncTest {
 
     @Test
     fun bootReceiver_migratesLegacyRegistrationOnlyOnUpgradeInUnifiedPushMode() {
-        val unifiedPushSettings = UserSettings(
-            pushRelayEnabled = true,
-            pushRelayMode = PushTransportMode.UNIFIED_PUSH,
-            unifiedPushEndpoint = "https://ntfy.sh/up_legacy",
-        )
+        val unifiedPushSettings =
+            UserSettings(
+                pushRelayEnabled = true,
+                pushRelayMode = PushTransportMode.UNIFIED_PUSH,
+                unifiedPushEndpoint = "https://ntfy.sh/up_legacy",
+            )
         assertTrue(
             BootReceiver.shouldMigrateLegacyRegistrationOnUpgrade(
                 action = Intent.ACTION_MY_PACKAGE_REPLACED,
@@ -164,24 +166,26 @@ class PushReceiversAndSyncTest {
     fun unifiedPushReceiver_wakeupRateLimiterEnforcesPersistedCooldownAndBudget() {
         var now = 1_000L
         val sharedStore = UnifiedPushReceiver.InMemoryWakeupLimiterStore()
-        val limiter1 = UnifiedPushReceiver.WakeupRateLimiter(
-            minIntervalMs = 10_000L,
-            maxWakeupsPerWindow = 2,
-            windowDurationMs = 60_000L,
-            clock = { now },
-            store = sharedStore,
-        )
+        val limiter1 =
+            UnifiedPushReceiver.WakeupRateLimiter(
+                minIntervalMs = 10_000L,
+                maxWakeupsPerWindow = 2,
+                windowDurationMs = 60_000L,
+                clock = { now },
+                store = sharedStore,
+            )
 
         assertTrue(limiter1.tryAcquire())
         now += 5_000L
         // Simulate process restart with a new WakeupRateLimiter backed by the same persisted store
-        val limiterAfterRestart = UnifiedPushReceiver.WakeupRateLimiter(
-            minIntervalMs = 10_000L,
-            maxWakeupsPerWindow = 2,
-            windowDurationMs = 60_000L,
-            clock = { now },
-            store = sharedStore,
-        )
+        val limiterAfterRestart =
+            UnifiedPushReceiver.WakeupRateLimiter(
+                minIntervalMs = 10_000L,
+                maxWakeupsPerWindow = 2,
+                windowDurationMs = 60_000L,
+                clock = { now },
+                store = sharedStore,
+            )
         assertFalse(limiterAfterRestart.tryAcquire())
 
         now += 5_000L
@@ -197,61 +201,64 @@ class PushReceiversAndSyncTest {
     }
 
     @Test
-    fun persistentNotificationQueue_retainsUnackedMessagesUntilAcknowledgedAndIsolatesStreams() = runBlocking {
-        val gateway = FakeMailCoreGateway(seedSampleData = false)
-        val msg1 = NewMessage(
-            mailboxId = "mb-1",
-            category = Category.UPDATES,
-            email = EmailSummary(
-                id = "email-1",
-                threadId = "th-1",
+    fun persistentNotificationQueue_retainsUnackedMessagesUntilAcknowledgedAndIsolatesStreams() =
+        runBlocking {
+            val gateway = FakeMailCoreGateway(seedSampleData = false)
+            val msg1 =
+                NewMessage(
+                    mailboxId = "mb-1",
+                    category = Category.UPDATES,
+                    email =
+                        EmailSummary(
+                            id = "email-1",
+                            threadId = "th-1",
+                            accountId = "acc-1",
+                            from = emptyList(),
+                            to = emptyList(),
+                            cc = emptyList(),
+                            replyTo = emptyList(),
+                            subject = "First",
+                            preview = "Body 1",
+                            receivedAt = 1000.0,
+                        ),
+                    listId = "<updates.example.org>",
+                )
+            val msg2 = msg1.copy(email = msg1.email.copy(id = "email-2", subject = "Second", receivedAt = 2000.0))
+
+            gateway.seedPendingNewMail("acc-1", listOf(msg1))
+            gateway.takeNewMail("acc-1")
+            assertEquals(listOf("email-1"), gateway.pendingNotifications("acc-1").map { it.email.id })
+
+            // Simulate failed/unacknowledged notification followed by another sync arrival
+            gateway.seedPendingNewMail("acc-1", listOf(msg2))
+            gateway.takeNewMail("acc-1")
+            assertEquals(listOf("email-1", "email-2"), gateway.pendingNotifications("acc-1").map { it.email.id })
+
+            // Downgrade stream to digest and enqueue item, then verify digest scheduling activity and drain
+            gateway.setStreamRule(
                 accountId = "acc-1",
-                from = emptyList(),
-                to = emptyList(),
-                cc = emptyList(),
-                replyTo = emptyList(),
-                subject = "First",
-                preview = "Body 1",
-                receivedAt = 1000.0,
-            ),
-            listId = "<updates.example.org>",
-        )
-        val msg2 = msg1.copy(email = msg1.email.copy(id = "email-2", subject = "Second", receivedAt = 2000.0))
+                scopeKind = StreamScopeKind.STREAM,
+                scopeValue = "list:updates.example.org",
+                deliveryMode = DeliveryMode.SCHEDULED_DIGEST,
+            )
+            assertTrue(gateway.hasScheduledDigestActivity())
+            gateway.enqueueDigestItem(
+                accountId = "acc-1",
+                emailId = "email-2",
+                streamKey = "list:updates.example.org",
+                threadId = "th-1",
+                mailboxId = "mb-1",
+                category = Category.UPDATES,
+                scheduledFor = 5_000L,
+            )
+            assertTrue(gateway.drainDueDigestItems(4_999L).isEmpty())
+            val drained = gateway.drainDueDigestItems(5_000L)
+            assertEquals(listOf("email-2"), drained.map { it.message.email.id })
 
-        gateway.seedPendingNewMail("acc-1", listOf(msg1))
-        gateway.takeNewMail("acc-1")
-        assertEquals(listOf("email-1"), gateway.pendingNotifications("acc-1").map { it.email.id })
-
-        // Simulate failed/unacknowledged notification followed by another sync arrival
-        gateway.seedPendingNewMail("acc-1", listOf(msg2))
-        gateway.takeNewMail("acc-1")
-        assertEquals(listOf("email-1", "email-2"), gateway.pendingNotifications("acc-1").map { it.email.id })
-
-        // Downgrade stream to digest and enqueue item, then verify digest scheduling activity and drain
-        gateway.setStreamRule(
-            accountId = "acc-1",
-            scopeKind = StreamScopeKind.STREAM,
-            scopeValue = "list:updates.example.org",
-            deliveryMode = DeliveryMode.SCHEDULED_DIGEST,
-        )
-        assertTrue(gateway.hasScheduledDigestActivity())
-        gateway.enqueueDigestItem(
-            accountId = "acc-1",
-            emailId = "email-2",
-            streamKey = "list:updates.example.org",
-            threadId = "th-1",
-            mailboxId = "mb-1",
-            category = Category.UPDATES,
-            scheduledFor = 5_000L,
-        )
-        assertTrue(gateway.drainDueDigestItems(4_999L).isEmpty())
-        val drained = gateway.drainDueDigestItems(5_000L)
-        assertEquals(listOf("email-2"), drained.map { it.message.email.id })
-
-        // Acknowledge after delivery succeeds
-        gateway.acknowledgeNotifications(listOf("email-1", "email-2"))
-        assertTrue(gateway.pendingNotifications("acc-1").isEmpty())
-    }
+            // Acknowledge after delivery succeeds
+            gateway.acknowledgeNotifications(listOf("email-1", "email-2"))
+            assertTrue(gateway.pendingNotifications("acc-1").isEmpty())
+        }
 
     @Test
     fun resolveBackgroundDeliveryMode_respectsNotificationsRelayPushAndAutoRefresh() {
@@ -301,13 +308,14 @@ class PushReceiversAndSyncTest {
 
     @Test
     fun notificationActionReceiver_buildsStreamWorkDataForDigestAndMarkRead() {
-        val digestData = NotificationActionReceiver.buildStreamWorkData(
-            action = NotificationActionReceiver.ACTION_DIGEST_STREAM,
-            accountId = "acc-1",
-            streamKey = "stream:alerts@ci.example.com",
-            emailIds = arrayOf("e-1", "e-2"),
-            notificationId = 9001,
-        )
+        val digestData =
+            NotificationActionReceiver.buildStreamWorkData(
+                action = NotificationActionReceiver.ACTION_DIGEST_STREAM,
+                accountId = "acc-1",
+                streamKey = "stream:alerts@ci.example.com",
+                emailIds = arrayOf("e-1", "e-2"),
+                notificationId = 9001,
+            )
         assertEquals(
             NotificationActionReceiver.ACTION_DIGEST_STREAM,
             digestData.getString(NotificationActionReceiver.KEY_ACTION),
@@ -323,13 +331,14 @@ class PushReceiversAndSyncTest {
         )
         assertEquals(9001, digestData.getInt(NotificationActionReceiver.KEY_NOTIFICATION_ID, -1))
 
-        val markReadData = NotificationActionReceiver.buildStreamWorkData(
-            action = NotificationActionReceiver.ACTION_MARK_STREAM_READ,
-            accountId = "acc-1",
-            streamKey = "stream:alerts@ci.example.com",
-            emailIds = arrayOf("e-1", "e-2"),
-            notificationId = 9001,
-        )
+        val markReadData =
+            NotificationActionReceiver.buildStreamWorkData(
+                action = NotificationActionReceiver.ACTION_MARK_STREAM_READ,
+                accountId = "acc-1",
+                streamKey = "stream:alerts@ci.example.com",
+                emailIds = arrayOf("e-1", "e-2"),
+                notificationId = 9001,
+            )
         assertEquals(
             NotificationActionReceiver.ACTION_MARK_STREAM_READ,
             markReadData.getString(NotificationActionReceiver.KEY_ACTION),
@@ -337,90 +346,98 @@ class PushReceiversAndSyncTest {
     }
 
     @Test
-    fun notificationActionWorker_savesDraftAndNotifiesAfterExhaustedInlineReplyRetries() = runBlocking {
-        val draft = NotificationActionWorker.buildInlineReplyDraft(
-            accountId = "acc-1",
-            senderName = "Alice",
-            senderEmail = "alice@example.com",
-            subject = "Project update",
-            replyText = "Looks good, thanks!",
-            inReplyToEmailId = "email-42",
-        )
-        assertEquals("Re: Project update", draft.subject)
+    fun notificationActionWorker_savesDraftAndNotifiesAfterExhaustedInlineReplyRetries() =
+        runBlocking {
+            val draft =
+                NotificationActionWorker.buildInlineReplyDraft(
+                    accountId = "acc-1",
+                    senderName = "Alice",
+                    senderEmail = "alice@example.com",
+                    subject = "Project update",
+                    replyText = "Looks good, thanks!",
+                    inReplyToEmailId = "email-42",
+                )
+            assertEquals("Re: Project update", draft.subject)
 
-        val savedDrafts = mutableListOf<Draft>()
-        val notifications = mutableListOf<Triple<String, String, Boolean>>()
+            val savedDrafts = mutableListOf<Draft>()
+            val notifications = mutableListOf<Triple<String, String, Boolean>>()
 
-        // Attempts 0, 1, 2 should return Result.retry() without saving a draft or notifying.
-        for (attempt in 0 until NotificationActionWorker.MAX_RETRIES) {
-            val result = NotificationActionWorker.executeInlineReplyAttempt(
-                emailId = "email-42",
-                draft = draft,
-                recipient = "Alice",
-                runAttemptCount = attempt,
-                send = { throw IllegalStateException("SMTP unreachable") },
-                markReplied = {},
-                saveDraft = { savedDrafts += it },
-                notifyFailure = { id, rec, _, saved -> notifications += Triple(id, rec, saved) },
-            )
-            assertEquals(ListenableWorker.Result.retry(), result)
+            // Attempts 0, 1, 2 should return Result.retry() without saving a draft or notifying.
+            for (attempt in 0 until NotificationActionWorker.MAX_RETRIES) {
+                val result =
+                    NotificationActionWorker.executeInlineReplyAttempt(
+                        emailId = "email-42",
+                        draft = draft,
+                        recipient = "Alice",
+                        runAttemptCount = attempt,
+                        send = { throw IllegalStateException("SMTP unreachable") },
+                        markReplied = {},
+                        saveDraft = { savedDrafts += it },
+                        notifyFailure = { id, rec, _, saved -> notifications += Triple(id, rec, saved) },
+                    )
+                assertEquals(ListenableWorker.Result.retry(), result)
+            }
+            assertTrue(savedDrafts.isEmpty())
+            assertTrue(notifications.isEmpty())
+
+            // Final exhausted attempt persists the draft and posts failure notification with draftSaved = true.
+            val finalResult =
+                NotificationActionWorker.executeInlineReplyAttempt(
+                    emailId = "email-42",
+                    draft = draft,
+                    recipient = "Alice",
+                    runAttemptCount = NotificationActionWorker.MAX_RETRIES,
+                    send = { throw IllegalStateException("SMTP unreachable") },
+                    markReplied = {},
+                    saveDraft = { savedDrafts += it },
+                    notifyFailure = { id, rec, _, saved -> notifications += Triple(id, rec, saved) },
+                )
+            assertEquals(ListenableWorker.Result.failure(), finalResult)
+            assertEquals(listOf(draft), savedDrafts)
+            assertEquals(listOf(Triple("email-42", "Alice", true)), notifications)
         }
-        assertTrue(savedDrafts.isEmpty())
-        assertTrue(notifications.isEmpty())
-
-        // Final exhausted attempt persists the draft and posts failure notification with draftSaved = true.
-        val finalResult = NotificationActionWorker.executeInlineReplyAttempt(
-            emailId = "email-42",
-            draft = draft,
-            recipient = "Alice",
-            runAttemptCount = NotificationActionWorker.MAX_RETRIES,
-            send = { throw IllegalStateException("SMTP unreachable") },
-            markReplied = {},
-            saveDraft = { savedDrafts += it },
-            notifyFailure = { id, rec, _, saved -> notifications += Triple(id, rec, saved) },
-        )
-        assertEquals(ListenableWorker.Result.failure(), finalResult)
-        assertEquals(listOf(draft), savedDrafts)
-        assertEquals(listOf(Triple("email-42", "Alice", true)), notifications)
-    }
 
     @Test
-    fun notificationActionWorker_stillNotifiesWhenSaveDraftThrows() = runBlocking {
-        val draft = NotificationActionWorker.buildInlineReplyDraft(
-            accountId = "acc-1",
-            senderName = null,
-            senderEmail = "bob@example.com",
-            subject = "Re: Lunch",
-            replyText = "Count me in!",
-            inReplyToEmailId = "email-99",
-        )
-        val notifications = mutableListOf<Triple<String, String, Boolean>>()
+    fun notificationActionWorker_stillNotifiesWhenSaveDraftThrows() =
+        runBlocking {
+            val draft =
+                NotificationActionWorker.buildInlineReplyDraft(
+                    accountId = "acc-1",
+                    senderName = null,
+                    senderEmail = "bob@example.com",
+                    subject = "Re: Lunch",
+                    replyText = "Count me in!",
+                    inReplyToEmailId = "email-99",
+                )
+            val notifications = mutableListOf<Triple<String, String, Boolean>>()
 
-        val result = NotificationActionWorker.executeInlineReplyAttempt(
-            emailId = "email-99",
-            draft = draft,
-            recipient = "bob@example.com",
-            runAttemptCount = NotificationActionWorker.MAX_RETRIES,
-            send = { throw IllegalStateException("Network offline") },
-            markReplied = {},
-            saveDraft = { throw RuntimeException("Storage unavailable") },
-            notifyFailure = { id, rec, _, saved -> notifications += Triple(id, rec, saved) },
-        )
+            val result =
+                NotificationActionWorker.executeInlineReplyAttempt(
+                    emailId = "email-99",
+                    draft = draft,
+                    recipient = "bob@example.com",
+                    runAttemptCount = NotificationActionWorker.MAX_RETRIES,
+                    send = { throw IllegalStateException("Network offline") },
+                    markReplied = {},
+                    saveDraft = { throw RuntimeException("Storage unavailable") },
+                    notifyFailure = { id, rec, _, saved -> notifications += Triple(id, rec, saved) },
+                )
 
-        assertEquals(ListenableWorker.Result.failure(), result)
-        assertEquals(listOf(Triple("email-99", "bob@example.com", false)), notifications)
-    }
+            assertEquals(ListenableWorker.Result.failure(), result)
+            assertEquals(listOf(Triple("email-99", "bob@example.com", false)), notifications)
+        }
 
     @Test
     fun notificationActionReceiver_routesDigestStreamAndMarkStreamReadWithoutEmailId() {
-        val digestWork = NotificationActionReceiver.resolveWorkerInputData(
-            action = NotificationActionReceiver.ACTION_DIGEST_STREAM,
-            emailId = null,
-            accountId = "acc-1",
-            streamKey = "list:ci.example.com",
-            streamEmailIds = arrayOf("e-1", "e-2"),
-            notificationId = 205_001,
-        )
+        val digestWork =
+            NotificationActionReceiver.resolveWorkerInputData(
+                action = NotificationActionReceiver.ACTION_DIGEST_STREAM,
+                emailId = null,
+                accountId = "acc-1",
+                streamKey = "list:ci.example.com",
+                streamEmailIds = arrayOf("e-1", "e-2"),
+                notificationId = 205_001,
+            )
         assertTrue("Expected ACTION_DIGEST_STREAM to produce worker data without EXTRA_EMAIL_ID", digestWork != null)
         assertEquals(
             NotificationActionReceiver.ACTION_DIGEST_STREAM,
@@ -430,14 +447,15 @@ class PushReceiversAndSyncTest {
         assertEquals("list:ci.example.com", digestWork.getString(NotificationActionReceiver.KEY_STREAM_KEY))
         assertEquals(205_001, digestWork.getInt(NotificationActionReceiver.KEY_NOTIFICATION_ID, -1))
 
-        val markStreamReadWork = NotificationActionReceiver.resolveWorkerInputData(
-            action = NotificationActionReceiver.ACTION_MARK_STREAM_READ,
-            emailId = null,
-            accountId = "acc-1",
-            streamKey = "list:ci.example.com",
-            streamEmailIds = arrayOf("e-1", "e-2"),
-            notificationId = 205_001,
-        )
+        val markStreamReadWork =
+            NotificationActionReceiver.resolveWorkerInputData(
+                action = NotificationActionReceiver.ACTION_MARK_STREAM_READ,
+                emailId = null,
+                accountId = "acc-1",
+                streamKey = "list:ci.example.com",
+                streamEmailIds = arrayOf("e-1", "e-2"),
+                notificationId = 205_001,
+            )
         assertTrue(
             "Expected ACTION_MARK_STREAM_READ to produce worker data without EXTRA_EMAIL_ID",
             markStreamReadWork != null,
@@ -472,12 +490,13 @@ class PushReceiversAndSyncTest {
 
     @Test
     fun digestWorker_defersDrainWhenPermissionMissingOrQuietHoursActive() {
-        val quietSettings = UserSettings(
-            notificationsEnabled = true,
-            notificationQuietHoursEnabled = true,
-            quietHoursStartHour = 22,
-            quietHoursEndHour = 7,
-        )
+        val quietSettings =
+            UserSettings(
+                notificationsEnabled = true,
+                notificationQuietHoursEnabled = true,
+                quietHoursStartHour = 22,
+                quietHoursEndHour = 7,
+            )
         // Missing permission always defers regardless of hour
         assertTrue(DigestWorker.shouldDeferDrain(hasPermission = false, settings = quietSettings, currentHour = 10))
         // Quiet hours active defers even when permission is granted
@@ -497,37 +516,46 @@ class PushReceiversAndSyncTest {
 
     @Test
     fun digestWorker_filtersSilencedAccountsFromDeliverableDigestItems() {
-        fun sampleDigestItem(accountId: String, emailId: String, threadId: String): DigestItem = DigestItem(
-            streamKey = "list:news.example.org",
-            enqueuedAt = 500L,
-            scheduledFor = 1_000L,
-            message = NewMessage(
-                mailboxId = "mb-$accountId",
-                category = Category.UPDATES,
-                email = EmailSummary(
-                    id = emailId,
-                    threadId = threadId,
-                    accountId = accountId,
-                    from = emptyList(),
-                    to = emptyList(),
-                    cc = emptyList(),
-                    replyTo = emptyList(),
-                    subject = "Digest $emailId",
-                    preview = "Preview",
-                    receivedAt = 1_000.0,
-                ),
-            ),
-        )
+        fun sampleDigestItem(
+            accountId: String,
+            emailId: String,
+            threadId: String,
+        ): DigestItem =
+            DigestItem(
+                streamKey = "list:news.example.org",
+                enqueuedAt = 500L,
+                scheduledFor = 1_000L,
+                message =
+                    NewMessage(
+                        mailboxId = "mb-$accountId",
+                        category = Category.UPDATES,
+                        email =
+                            EmailSummary(
+                                id = emailId,
+                                threadId = threadId,
+                                accountId = accountId,
+                                from = emptyList(),
+                                to = emptyList(),
+                                cc = emptyList(),
+                                replyTo = emptyList(),
+                                subject = "Digest $emailId",
+                                preview = "Preview",
+                                receivedAt = 1_000.0,
+                            ),
+                    ),
+            )
 
-        val items = listOf(
-            sampleDigestItem("acc-active", "e-1", "t-1"),
-            sampleDigestItem("acc-muted", "e-2", "t-2"),
-            sampleDigestItem("acc-active", "e-3", "t-3"),
-        )
-        val settings = UserSettings(
-            notificationsEnabled = true,
-            silencedAccountIds = setOf("acc-muted"),
-        )
+        val items =
+            listOf(
+                sampleDigestItem("acc-active", "e-1", "t-1"),
+                sampleDigestItem("acc-muted", "e-2", "t-2"),
+                sampleDigestItem("acc-active", "e-3", "t-3"),
+            )
+        val settings =
+            UserSettings(
+                notificationsEnabled = true,
+                silencedAccountIds = setOf("acc-muted"),
+            )
 
         val deliverable = DigestWorker.filterDeliverableDigestItems(items, settings)
         assertEquals(setOf("acc-active"), deliverable.keys)
@@ -551,15 +579,16 @@ class PushReceiversAndSyncTest {
 
     @Test
     fun notificationHelper_boundedThreadIdsDeduplicatesTrimsAndCapsToLimit() {
-        val raw = buildList {
-            add("  ")
-            add("")
-            add("th-1")
-            add(" th-1 ")
-            for (i in 1..80) {
-                add("th-$i")
+        val raw =
+            buildList {
+                add("  ")
+                add("")
+                add("th-1")
+                add(" th-1 ")
+                for (i in 1..80) {
+                    add("th-$i")
+                }
             }
-        }
         val bounded = NotificationHelper.boundedThreadIds(raw)
         assertEquals(NotificationHelper.MAX_DIGEST_INTENT_THREAD_IDS, bounded.size)
         assertEquals("th-1", bounded.first())
@@ -575,41 +604,45 @@ class PushReceiversAndSyncTest {
     }
 
     @Test
-    fun digestMemberThreads_hydratesFromMailboxAndFallsBackToUnifiedOnColdStart() = runBlocking {
-        val gateway = FakeMailCoreGateway(seedSampleData = true)
-        val settings = InMemorySettingsRepository()
-        val scope = CoroutineScope(SupervisorJob())
-        val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(scope), scope)
-        repo.boot()
+    fun digestMemberThreads_hydratesFromMailboxAndFallsBackToUnifiedOnColdStart() =
+        runBlocking {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settings = InMemorySettingsRepository()
+            val scope = CoroutineScope(SupervisorJob())
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(scope), scope)
+            repo.boot()
 
-        val unified = repo.listThreads(scope = ThreadScope.Unified, limit = 50).threads
-        assertTrue(unified.size >= 2)
-        val first = unified[0]
-        val second = unified[1]
+            val unified = repo.listThreads(scope = ThreadScope.Unified, limit = 50).threads
+            assertTrue(unified.size >= 2)
+            val first = unified[0]
+            val second = unified[1]
 
-        // Hydrate using explicit mailboxId
-        val fromMailbox = hydrateDigestMemberThreads(
-            mailRepository = repo,
-            accountId = first.accountId,
-            mailboxId = first.mailboxId,
-            memberThreadIds = setOf(first.threadId),
-        )
-        assertEquals(listOf(first.threadId), fromMailbox.map { it.threadId })
+            // Hydrate using explicit mailboxId
+            val fromMailbox =
+                hydrateDigestMemberThreads(
+                    mailRepository = repo,
+                    accountId = first.accountId,
+                    mailboxId = first.mailboxId,
+                    memberThreadIds = setOf(first.threadId),
+                )
+            assertEquals(listOf(first.threadId), fromMailbox.map { it.threadId })
 
-        // Hydrate with blank mailboxId (cold-start fallback to Unified / account mailboxes)
-        val fromFallback = hydrateDigestMemberThreads(
-            mailRepository = repo,
-            accountId = "",
-            mailboxId = "",
-            memberThreadIds = setOf(first.threadId, second.threadId),
-        )
-        assertEquals(setOf(first.threadId, second.threadId), fromFallback.map { it.threadId }.toSet())
+            // Hydrate with blank mailboxId (cold-start fallback to Unified / account mailboxes)
+            val fromFallback =
+                hydrateDigestMemberThreads(
+                    mailRepository = repo,
+                    accountId = "",
+                    mailboxId = "",
+                    memberThreadIds = setOf(first.threadId, second.threadId),
+                )
+            assertEquals(setOf(first.threadId, second.threadId), fromFallback.map { it.threadId }.toSet())
 
-        val bundleId = buildDigestBundleId(
-            accountId = first.accountId,
-            streamKey = "list:news.example.org",
-            threadIds = listOf(first.threadId, second.threadId),
-        )
-        assertTrue(bundleId.startsWith("notif_digest:list:news.example.org:"))
-    }
+            val bundleId =
+                buildDigestBundleId(
+                    accountId = first.accountId,
+                    streamKey = "list:news.example.org",
+                    threadIds = listOf(first.threadId, second.threadId),
+                )
+            assertTrue(bundleId.startsWith("notif_digest:list:news.example.org:"))
+        }
 }

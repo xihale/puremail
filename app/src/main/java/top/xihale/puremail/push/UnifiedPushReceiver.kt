@@ -29,16 +29,19 @@ import java.security.MessageDigest
  * - Persisted cooldown and hourly wake-up budget surviving process restarts
  */
 class UnifiedPushReceiver : BroadcastReceiver() {
-
-    override fun onReceive(context: Context, intent: Intent) {
+    override fun onReceive(
+        context: Context,
+        intent: Intent,
+    ) {
         val action = intent.action ?: return
         val app = context.applicationContext as? PureMailApp ?: return
         val token = intent.getStringExtra(UnifiedPushConnector.EXTRA_TOKEN)
-        val senderPackage = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            sentFromPackage
-        } else {
-            null
-        }
+        val senderPackage =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                sentFromPackage
+            } else {
+                null
+            }
 
         val pending = goAsync()
         scope.launch {
@@ -62,10 +65,11 @@ class UnifiedPushReceiver : BroadcastReceiver() {
                     return@launch
                 }
 
-                val trustedSender = isValidDistributorSender(
-                    senderPackage = senderPackage,
-                    expectedDistributorPackage = settings.unifiedPushDistributorPackage,
-                )
+                val trustedSender =
+                    isValidDistributorSender(
+                        senderPackage = senderPackage,
+                        expectedDistributorPackage = settings.unifiedPushDistributorPackage,
+                    )
                 if (!trustedSender) {
                     Log.w(TAG, "Ignoring UnifiedPush broadcast ($action) from untrusted sender: $senderPackage")
                     return@launch
@@ -81,15 +85,19 @@ class UnifiedPushReceiver : BroadcastReceiver() {
                         settingsRepo.setUnifiedPushEndpoint(endpoint)
                         app.container.reconcileBackgroundSync(settingsRepo.settings.value)
                         if (settings.pushRelayEnabled && settings.pushRelayUrl.isNotBlank()) {
-                            val relayToken = app.container.secretStore.getPushRelayToken().orEmpty()
+                            val relayToken =
+                                app.container.secretStore
+                                    .getPushRelayToken()
+                                    .orEmpty()
                             val wakeupKey = app.container.secretStore.getOrCreateUnifiedPushWakeupKey()
-                            val result = PushRelayClient().registerDevice(
-                                serverUrl = settings.pushRelayUrl,
-                                token = relayToken,
-                                endpoint = endpoint,
-                                mode = settings.pushRelayMode,
-                                wakeupKey = wakeupKey,
-                            )
+                            val result =
+                                PushRelayClient().registerDevice(
+                                    serverUrl = settings.pushRelayUrl,
+                                    token = relayToken,
+                                    endpoint = endpoint,
+                                    mode = settings.pushRelayMode,
+                                    wakeupKey = wakeupKey,
+                                )
                             if (result is PushRelayResult.Failure) {
                                 Log.w(
                                     TAG,
@@ -114,8 +122,9 @@ class UnifiedPushReceiver : BroadcastReceiver() {
                         val bytes = intent.getByteArrayExtra(EXTRA_BYTES_MESSAGE)
                         val textMessage = intent.getStringExtra(EXTRA_MESSAGE)
                         val wakeupKey = app.container.secretStore.getUnifiedPushWakeupKey()
-                        val parsed = PushWakeupParser.parse(bytes, wakeupKey)
-                            ?: textMessage?.let { PushWakeupParser.parse(it, wakeupKey) }
+                        val parsed =
+                            PushWakeupParser.parse(bytes, wakeupKey)
+                                ?: textMessage?.let { PushWakeupParser.parse(it, wakeupKey) }
                         if (parsed == null) {
                             Log.w(
                                 TAG,
@@ -140,12 +149,16 @@ class UnifiedPushReceiver : BroadcastReceiver() {
                         settingsRepo.setUnifiedPushEndpoint("")
                         app.container.reconcileBackgroundSync(settingsRepo.settings.value)
                         if (settings.pushRelayUrl.isNotBlank() && prevEndpoint.isNotBlank()) {
-                            val relayToken = app.container.secretStore.getPushRelayToken().orEmpty()
-                            val result = PushRelayClient().unregisterDevice(
-                                serverUrl = settings.pushRelayUrl,
-                                token = relayToken,
-                                endpoint = prevEndpoint,
-                            )
+                            val relayToken =
+                                app.container.secretStore
+                                    .getPushRelayToken()
+                                    .orEmpty()
+                            val result =
+                                PushRelayClient().unregisterDevice(
+                                    serverUrl = settings.pushRelayUrl,
+                                    token = relayToken,
+                                    endpoint = prevEndpoint,
+                                )
                             if (result is PushRelayResult.Failure) {
                                 Log.w(
                                     TAG,
@@ -177,6 +190,7 @@ class UnifiedPushReceiver : BroadcastReceiver() {
 
     internal interface WakeupLimiterStore {
         fun load(): WakeupLimiterState
+
         fun save(state: WakeupLimiterState)
     }
 
@@ -200,14 +214,16 @@ class UnifiedPushReceiver : BroadcastReceiver() {
             context.applicationContext.getSharedPreferences(prefsName, Context.MODE_PRIVATE)
         }
 
-        override fun load(): WakeupLimiterState = WakeupLimiterState(
-            lastAcceptedAtMs = prefs.getLong(KEY_LAST_ACCEPTED_AT_MS, Long.MIN_VALUE),
-            windowStartMs = prefs.getLong(KEY_WINDOW_START_MS, Long.MIN_VALUE),
-            windowCount = prefs.getInt(KEY_WINDOW_COUNT, 0),
-        )
+        override fun load(): WakeupLimiterState =
+            WakeupLimiterState(
+                lastAcceptedAtMs = prefs.getLong(KEY_LAST_ACCEPTED_AT_MS, Long.MIN_VALUE),
+                windowStartMs = prefs.getLong(KEY_WINDOW_START_MS, Long.MIN_VALUE),
+                windowCount = prefs.getInt(KEY_WINDOW_COUNT, 0),
+            )
 
         override fun save(state: WakeupLimiterState) {
-            prefs.edit()
+            prefs
+                .edit()
                 .putLong(KEY_LAST_ACCEPTED_AT_MS, state.lastAcceptedAtMs)
                 .putLong(KEY_WINDOW_START_MS, state.windowStartMs)
                 .putInt(KEY_WINDOW_COUNT, state.windowCount)
@@ -231,37 +247,39 @@ class UnifiedPushReceiver : BroadcastReceiver() {
     ) {
         private val lock = Any()
 
-        fun tryAcquire(): Boolean = synchronized(lock) {
-            val now = clock()
-            val current = store.load()
+        fun tryAcquire(): Boolean =
+            synchronized(lock) {
+                val now = clock()
+                val current = store.load()
 
-            if (current.lastAcceptedAtMs != Long.MIN_VALUE &&
-                now >= current.lastAcceptedAtMs &&
-                now - current.lastAcceptedAtMs < minIntervalMs
-            ) {
-                return false
+                if (current.lastAcceptedAtMs != Long.MIN_VALUE &&
+                    now >= current.lastAcceptedAtMs &&
+                    now - current.lastAcceptedAtMs < minIntervalMs
+                ) {
+                    return false
+                }
+
+                val resetWindow =
+                    current.windowStartMs == Long.MIN_VALUE ||
+                        now < current.windowStartMs ||
+                        now - current.windowStartMs >= windowDurationMs
+
+                val windowStart = if (resetWindow) now else current.windowStartMs
+                val windowCount = if (resetWindow) 0 else current.windowCount
+
+                if (windowCount >= maxWakeupsPerWindow) {
+                    return false
+                }
+
+                store.save(
+                    WakeupLimiterState(
+                        lastAcceptedAtMs = now,
+                        windowStartMs = windowStart,
+                        windowCount = windowCount + 1,
+                    ),
+                )
+                true
             }
-
-            val resetWindow = current.windowStartMs == Long.MIN_VALUE ||
-                now < current.windowStartMs ||
-                now - current.windowStartMs >= windowDurationMs
-
-            val windowStart = if (resetWindow) now else current.windowStartMs
-            val windowCount = if (resetWindow) 0 else current.windowCount
-
-            if (windowCount >= maxWakeupsPerWindow) {
-                return false
-            }
-
-            store.save(
-                WakeupLimiterState(
-                    lastAcceptedAtMs = now,
-                    windowStartMs = windowStart,
-                    windowCount = windowCount + 1,
-                ),
-            )
-            true
-        }
     }
 
     companion object {
@@ -281,7 +299,9 @@ class UnifiedPushReceiver : BroadcastReceiver() {
         const val EXTRA_MESSAGE = "message"
 
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-        private val lastLegacyMigrationAtMs = java.util.concurrent.atomic.AtomicLong(0L)
+        private val lastLegacyMigrationAtMs =
+            java.util.concurrent.atomic
+                .AtomicLong(0L)
 
         @Volatile
         private var persistedRateLimiter: WakeupRateLimiter? = null
@@ -307,23 +327,26 @@ class UnifiedPushReceiver : BroadcastReceiver() {
             if (instanceToken.isBlank() || instanceToken == UnifiedPushConnector.DEFAULT_INSTANCE_TOKEN) {
                 return null
             }
-            val targetPkg = distributorPackage?.takeIf { it.isNotBlank() }
-                ?: UnifiedPushConnector.discoverDistributors(context).firstOrNull()?.packageName
-                ?: return null
+            val targetPkg =
+                distributorPackage?.takeIf { it.isNotBlank() }
+                    ?: UnifiedPushConnector.discoverDistributors(context).firstOrNull()?.packageName
+                    ?: return null
 
-            val dummyPending = PendingIntent.getBroadcast(
-                context.applicationContext,
-                0,
-                Intent("top.xihale.puremail.UNIFIEDPUSH_AUTH").setPackage(context.packageName),
-                PendingIntent.FLAG_IMMUTABLE,
-            )
+            val dummyPending =
+                PendingIntent.getBroadcast(
+                    context.applicationContext,
+                    0,
+                    Intent("top.xihale.puremail.UNIFIEDPUSH_AUTH").setPackage(context.packageName),
+                    PendingIntent.FLAG_IMMUTABLE,
+                )
 
-            val registerIntent = Intent(UnifiedPushConnector.ACTION_REGISTER).apply {
-                setPackage(targetPkg)
-                putExtra(UnifiedPushConnector.EXTRA_APPLICATION, context.packageName)
-                putExtra(UnifiedPushConnector.EXTRA_TOKEN, instanceToken)
-                putExtra(UnifiedPushConnector.EXTRA_PI, dummyPending)
-            }
+            val registerIntent =
+                Intent(UnifiedPushConnector.ACTION_REGISTER).apply {
+                    setPackage(targetPkg)
+                    putExtra(UnifiedPushConnector.EXTRA_APPLICATION, context.packageName)
+                    putExtra(UnifiedPushConnector.EXTRA_TOKEN, instanceToken)
+                    putExtra(UnifiedPushConnector.EXTRA_PI, dummyPending)
+                }
             context.applicationContext.sendBroadcast(registerIntent)
             return targetPkg
         }
@@ -338,16 +361,18 @@ class UnifiedPushReceiver : BroadcastReceiver() {
             distributorPackage: String? = null,
         ) {
             if (instanceToken.isBlank() || instanceToken == UnifiedPushConnector.DEFAULT_INSTANCE_TOKEN) return
-            val targets = if (!distributorPackage.isNullOrBlank()) {
-                listOf(distributorPackage)
-            } else {
-                UnifiedPushConnector.discoverDistributors(context).map { it.packageName }
-            }
-            for (pkg in targets) {
-                val unregisterIntent = Intent(UnifiedPushConnector.ACTION_UNREGISTER).apply {
-                    setPackage(pkg)
-                    putExtra(UnifiedPushConnector.EXTRA_TOKEN, instanceToken)
+            val targets =
+                if (!distributorPackage.isNullOrBlank()) {
+                    listOf(distributorPackage)
+                } else {
+                    UnifiedPushConnector.discoverDistributors(context).map { it.packageName }
                 }
+            for (pkg in targets) {
+                val unregisterIntent =
+                    Intent(UnifiedPushConnector.ACTION_UNREGISTER).apply {
+                        setPackage(pkg)
+                        putExtra(UnifiedPushConnector.EXTRA_TOKEN, instanceToken)
+                    }
                 context.applicationContext.sendBroadcast(unregisterIntent)
             }
         }
@@ -394,11 +419,12 @@ class UnifiedPushReceiver : BroadcastReceiver() {
             val uri = runCatching { URI(trimmed) }.getOrNull() ?: return false
             val scheme = uri.scheme?.lowercase() ?: return false
             val host = uri.host?.lowercase()?.takeIf { it.isNotBlank() } ?: return false
-            val allowedScheme = when (scheme) {
-                "https" -> true
-                "http" -> allowLocalHttp && host in LOCAL_DEV_HOSTS
-                else -> false
-            }
+            val allowedScheme =
+                when (scheme) {
+                    "https" -> true
+                    "http" -> allowLocalHttp && host in LOCAL_DEV_HOSTS
+                    else -> false
+                }
             if (!allowedScheme) return false
             if (!uri.rawUserInfo.isNullOrEmpty()) return false
             if (!uri.rawFragment.isNullOrEmpty()) return false

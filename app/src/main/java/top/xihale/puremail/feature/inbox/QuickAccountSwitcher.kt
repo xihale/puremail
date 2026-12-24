@@ -70,8 +70,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
-import kotlin.math.roundToInt
-import kotlin.math.tanh
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import top.xihale.puremail.R
@@ -79,8 +77,6 @@ import top.xihale.puremail.core.Account
 import top.xihale.puremail.core.Mailbox
 import top.xihale.puremail.core.MailboxRole
 import top.xihale.puremail.core.ThreadScope
-import top.xihale.puremail.ui.icons.AllInbox
-import top.xihale.puremail.ui.icons.ExpandMore
 import top.xihale.puremail.theme.LocalReduceMotion
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.AccountAvatar
@@ -88,7 +84,11 @@ import top.xihale.puremail.ui.components.StationeryFeaturedTileShape
 import top.xihale.puremail.ui.components.StationeryInputShape
 import top.xihale.puremail.ui.components.thingsPaperBorder
 import top.xihale.puremail.ui.haptics.PureMailHaptics
+import top.xihale.puremail.ui.icons.AllInbox
+import top.xihale.puremail.ui.icons.ExpandMore
 import top.xihale.puremail.ui.motion.PureMailMotion
+import kotlin.math.roundToInt
+import kotlin.math.tanh
 
 private val SwitcherCardShape = StationeryFeaturedTileShape
 private val SwitcherItemShape = StationeryInputShape
@@ -97,7 +97,7 @@ private val SwitcherRowGap = 4.dp
 private val SwitcherCardPadding = 8.dp
 private val SwitcherAnchorGap = 10.dp
 private val SwitcherHorizontalSlop = 64.dp
-private const val SwitcherLongPressTimeoutMs = 180L
+private const val SWITCHER_LONG_PRESS_TIMEOUT_MS = 180L
 
 @Immutable
 internal sealed interface QuickSwitchTarget {
@@ -105,7 +105,9 @@ internal sealed interface QuickSwitchTarget {
     val scope: ThreadScope
     val unreadCount: Int
 
-    data class Unified(override val unreadCount: Int) : QuickSwitchTarget {
+    data class Unified(
+        override val unreadCount: Int,
+    ) : QuickSwitchTarget {
         override val key: String = "__unified__"
         override val scope: ThreadScope = ThreadScope.Unified
     }
@@ -131,24 +133,27 @@ internal fun buildAccountSwitcherTargets(
     val accountTargets = ArrayList<QuickSwitchTarget.AccountInbox>(accounts.size)
     accounts.forEach { account ->
         val accountMailboxes = mailboxesByAccount[account.id].orEmpty()
-        val inbox = accountMailboxes.firstOrNull { it.role == MailboxRole.INBOX && it.selectable }
-            ?: accountMailboxes.firstOrNull { it.role == MailboxRole.INBOX }
-            ?: accountMailboxes.firstOrNull { it.selectable }
+        val inbox =
+            accountMailboxes.firstOrNull { it.role == MailboxRole.INBOX && it.selectable }
+                ?: accountMailboxes.firstOrNull { it.role == MailboxRole.INBOX }
+                ?: accountMailboxes.firstOrNull { it.selectable }
         if (inbox != null) {
-            accountTargets += QuickSwitchTarget.AccountInbox(
-                account = account,
-                avatarUrl = accountAvatars[account.id],
-                inboxMailboxId = inbox.id,
-                unreadCount = inbox.unreadCount,
-            )
+            accountTargets +=
+                QuickSwitchTarget.AccountInbox(
+                    account = account,
+                    avatarUrl = accountAvatars[account.id],
+                    inboxMailboxId = inbox.id,
+                    unreadCount = inbox.unreadCount,
+                )
         }
     }
     if (accountTargets.isEmpty()) return emptyList()
     if (accounts.size <= 1) return accountTargets
 
-    val unifiedUnread = mailboxes
-        .filter { it.role == MailboxRole.INBOX }
-        .sumOf { it.unreadCount }
+    val unifiedUnread =
+        mailboxes
+            .filter { it.role == MailboxRole.INBOX }
+            .sumOf { it.unreadCount }
 
     val targets = ArrayList<QuickSwitchTarget>(accountTargets.size + 1)
     targets += QuickSwitchTarget.Unified(unreadCount = unifiedUnread)
@@ -160,11 +165,12 @@ internal fun isAccountTargetSelected(
     target: QuickSwitchTarget,
     currentScope: ThreadScope,
     accountCount: Int,
-): Boolean = when {
-    target.scope == currentScope -> true
-    accountCount == 1 && target is QuickSwitchTarget.AccountInbox && currentScope is ThreadScope.Unified -> true
-    else -> false
-}
+): Boolean =
+    when {
+        target.scope == currentScope -> true
+        accountCount == 1 && target is QuickSwitchTarget.AccountInbox && currentScope is ThreadScope.Unified -> true
+        else -> false
+    }
 
 internal fun buildQuickSwitchTargets(
     accounts: List<Account>,
@@ -172,11 +178,12 @@ internal fun buildQuickSwitchTargets(
     accountAvatars: Map<String, String>,
 ): List<QuickSwitchTarget> {
     if (accounts.size <= 1) return emptyList()
-    val targets = buildAccountSwitcherTargets(
-        accounts = accounts,
-        mailboxes = mailboxes,
-        accountAvatars = accountAvatars,
-    )
+    val targets =
+        buildAccountSwitcherTargets(
+            accounts = accounts,
+            mailboxes = mailboxes,
+            accountAvatars = accountAvatars,
+        )
     return if (targets.size > 1) targets else emptyList()
 }
 
@@ -213,7 +220,10 @@ internal class QuickAccountSwitcherState {
     /**
      * Updates the pointer position and returns true when [hoveredIndex] changed.
      */
-    fun updatePointer(pointerInRoot: Offset, itemCount: Int): Boolean {
+    fun updatePointer(
+        pointerInRoot: Offset,
+        itemCount: Int,
+    ): Boolean {
         pointerPositionInRoot = pointerInRoot
         val next = hitTest(pointerInRoot, itemCount)
         if (next == hoveredIndex) return false
@@ -229,7 +239,10 @@ internal class QuickAccountSwitcherState {
         return selected
     }
 
-    private fun hitTest(point: Offset, itemCount: Int): Int? {
+    private fun hitTest(
+        point: Offset,
+        itemCount: Int,
+    ): Int? {
         if (itemCount <= 0 || cardBoundsInRoot == Rect.Zero || rowHeightPx <= 0f) return null
         val rect = cardBoundsInRoot
         if (point.x < rect.left - horizontalSlopPx || point.x > rect.right + horizontalSlopPx) {
@@ -288,23 +301,26 @@ internal fun QuickSwitchAccountAvatarButton(
         }
     }
 
-    val currentAccountLabel = when {
-        isUnifiedScope && targets.size > 1 -> stringResource(R.string.drawer_unified_inbox)
-        activeAccount != null -> activeAccount.displayName.takeIf { it.isNotBlank() } ?: activeAccount.email
-        else -> null
-    }
-    val cdText = if (currentAccountLabel != null) {
-        stringResource(R.string.inbox_cd_account_switcher_current, currentAccountLabel)
-    } else {
-        stringResource(R.string.inbox_cd_account_switcher)
-    }
+    val currentAccountLabel =
+        when {
+            isUnifiedScope && targets.size > 1 -> stringResource(R.string.drawer_unified_inbox)
+            activeAccount != null -> activeAccount.displayName.takeIf { it.isNotBlank() } ?: activeAccount.email
+            else -> null
+        }
+    val cdText =
+        if (currentAccountLabel != null) {
+            stringResource(R.string.inbox_cd_account_switcher_current, currentAccountLabel)
+        } else {
+            stringResource(R.string.inbox_cd_account_switcher)
+        }
 
-    val targetScale = when {
-        reduceMotion -> 1f
-        switcherState.isOpen -> 1.10f
-        switcherState.isPressed -> 0.92f
-        else -> 1f
-    }
+    val targetScale =
+        when {
+            reduceMotion -> 1f
+            switcherState.isOpen -> 1.10f
+            switcherState.isPressed -> 0.92f
+            else -> 1f
+        }
     val avatarScale by animateFloatAsState(
         targetValue = targetScale,
         animationSpec = PureMailMotion.fastSpatialSpec(),
@@ -318,173 +334,176 @@ internal fun QuickSwitchAccountAvatarButton(
     val avatarKey = if (isUnifiedScope) "__unified__" else (activeAccount?.id ?: "__empty__")
 
     Box(
-        modifier = modifier
-            .size(48.dp)
-            .clip(CircleShape)
-            .onGloballyPositioned { coords ->
-                switcherState.anchorBoundsInRoot = coords.boundsInRoot()
-            }
-            .semantics {
-                role = Role.Button
-                contentDescription = cdText
-                onClick {
-                    currentOnOpenMenu()
-                    true
-                }
-            }
-            .pointerInput(switcherState) {
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    down.consume()
-                    switcherState.updatePressed(true)
+        modifier =
+            modifier
+                .size(48.dp)
+                .clip(CircleShape)
+                .onGloballyPositioned { coords ->
+                    switcherState.anchorBoundsInRoot = coords.boundsInRoot()
+                }.semantics {
+                    role = Role.Button
+                    contentDescription = cdText
+                    onClick {
+                        currentOnOpenMenu()
+                        true
+                    }
+                }.pointerInput(switcherState) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        down.consume()
+                        switcherState.updatePressed(true)
 
-                    val longPressTimeoutMs = minOf(
-                        SwitcherLongPressTimeoutMs,
-                        viewConfiguration.longPressTimeoutMillis,
-                    )
-                    val touchSlop = viewConfiguration.touchSlop
-                    var cancelledByDrag = false
-                    var openedByPull = false
-                    var pointerUp = false
-                    var lastPosition = down.position
-                    var opened = false
+                        val longPressTimeoutMs =
+                            minOf(
+                                SWITCHER_LONG_PRESS_TIMEOUT_MS,
+                                viewConfiguration.longPressTimeoutMillis,
+                            )
+                        val touchSlop = viewConfiguration.touchSlop
+                        var cancelledByDrag = false
+                        var openedByPull = false
+                        var pointerUp = false
+                        var lastPosition = down.position
+                        var opened = false
 
-                    try {
-                        val quickRelease = withTimeoutOrNull(longPressTimeoutMs) {
+                        try {
+                            val quickRelease =
+                                withTimeoutOrNull(longPressTimeoutMs) {
+                                    while (true) {
+                                        val event = awaitPointerEvent()
+                                        val change = event.changes.firstOrNull { it.id == down.id }
+                                        if (change == null) {
+                                            pointerUp = true
+                                            return@withTimeoutOrNull null
+                                        }
+                                        lastPosition = change.position
+                                        if (!change.pressed) {
+                                            pointerUp = true
+                                            return@withTimeoutOrNull change
+                                        }
+                                        val delta = change.position - down.position
+                                        val isPullDown =
+                                            delta.y > touchSlop &&
+                                                delta.y >= kotlin.math.abs(delta.x) * 0.7f
+                                        if (isPullDown && currentSwitcherEnabled) {
+                                            change.consume()
+                                            openedByPull = true
+                                            return@withTimeoutOrNull null
+                                        }
+                                        if (delta.y < -touchSlop * 1.5f || kotlin.math.abs(delta.x) > touchSlop * 2f) {
+                                            cancelledByDrag = true
+                                            return@withTimeoutOrNull null
+                                        }
+                                        change.consume()
+                                    }
+                                    null
+                                }
+
+                            if (quickRelease != null) {
+                                switcherState.updatePressed(false)
+                                quickRelease.consume()
+                                currentOnOpenMenu()
+                                return@awaitEachGesture
+                            }
+
+                            if (pointerUp || cancelledByDrag || !currentSwitcherEnabled) {
+                                switcherState.updatePressed(false)
+                                return@awaitEachGesture
+                            }
+
+                            val latest = currentEvent.changes.firstOrNull { it.id == down.id }
+                            if (latest != null && !latest.pressed) {
+                                switcherState.updatePressed(false)
+                                return@awaitEachGesture
+                            }
+                            if (latest != null) {
+                                lastPosition = latest.position
+                                latest.consume()
+                            }
+
+                            currentHaptics.longPress()
+                            val initialPointerInRoot = switcherState.anchorBoundsInRoot.topLeft + lastPosition
+                            switcherState.open(initialPointerInRoot)
+                            opened = true
+                            if (openedByPull &&
+                                switcherState.updatePointer(initialPointerInRoot, currentTargets.size) &&
+                                switcherState.hoveredIndex != null
+                            ) {
+                                currentHaptics.segmentTick()
+                            }
+
                             while (true) {
                                 val event = awaitPointerEvent()
-                                val change = event.changes.firstOrNull { it.id == down.id }
-                                if (change == null) {
-                                    pointerUp = true
-                                    return@withTimeoutOrNull null
-                                }
-                                lastPosition = change.position
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
                                 if (!change.pressed) {
-                                    pointerUp = true
-                                    return@withTimeoutOrNull change
-                                }
-                                val delta = change.position - down.position
-                                val isPullDown = delta.y > touchSlop &&
-                                    delta.y >= kotlin.math.abs(delta.x) * 0.7f
-                                if (isPullDown && currentSwitcherEnabled) {
                                     change.consume()
-                                    openedByPull = true
-                                    return@withTimeoutOrNull null
-                                }
-                                if (delta.y < -touchSlop * 1.5f || kotlin.math.abs(delta.x) > touchSlop * 2f) {
-                                    cancelledByDrag = true
-                                    return@withTimeoutOrNull null
+                                    break
                                 }
                                 change.consume()
-                            }
-                            null
-                        }
-
-                        if (quickRelease != null) {
-                            switcherState.updatePressed(false)
-                            quickRelease.consume()
-                            currentOnOpenMenu()
-                            return@awaitEachGesture
-                        }
-
-                        if (pointerUp || cancelledByDrag || !currentSwitcherEnabled) {
-                            switcherState.updatePressed(false)
-                            return@awaitEachGesture
-                        }
-
-                        val latest = currentEvent.changes.firstOrNull { it.id == down.id }
-                        if (latest != null && !latest.pressed) {
-                            switcherState.updatePressed(false)
-                            return@awaitEachGesture
-                        }
-                        if (latest != null) {
-                            lastPosition = latest.position
-                            latest.consume()
-                        }
-
-                        currentHaptics.longPress()
-                        val initialPointerInRoot = switcherState.anchorBoundsInRoot.topLeft + lastPosition
-                        switcherState.open(initialPointerInRoot)
-                        opened = true
-                        if (openedByPull &&
-                            switcherState.updatePointer(initialPointerInRoot, currentTargets.size) &&
-                            switcherState.hoveredIndex != null
-                        ) {
-                            currentHaptics.segmentTick()
-                        }
-
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                            if (!change.pressed) {
-                                change.consume()
-                                break
-                            }
-                            change.consume()
-                            val pointerInRoot = switcherState.anchorBoundsInRoot.topLeft + change.position
-                            if (switcherState.updatePointer(pointerInRoot, currentTargets.size)) {
-                                if (switcherState.hoveredIndex != null) {
-                                    currentHaptics.segmentTick()
+                                val pointerInRoot = switcherState.anchorBoundsInRoot.topLeft + change.position
+                                if (switcherState.updatePointer(pointerInRoot, currentTargets.size)) {
+                                    if (switcherState.hoveredIndex != null) {
+                                        currentHaptics.segmentTick()
+                                    }
                                 }
                             }
-                        }
-                    } finally {
-                        if (opened) {
-                            val selectedIndex = switcherState.close()
-                            val list = currentTargets
-                            if (selectedIndex != null && selectedIndex in list.indices) {
-                                val chosen = list[selectedIndex]
-                                if (chosen.scope != currentScopeState) {
-                                    currentHaptics.confirm()
-                                    currentOnSelectScope(chosen.scope)
-                                } else {
-                                    currentHaptics.segmentTick()
+                        } finally {
+                            if (opened) {
+                                val selectedIndex = switcherState.close()
+                                val list = currentTargets
+                                if (selectedIndex != null && selectedIndex in list.indices) {
+                                    val chosen = list[selectedIndex]
+                                    if (chosen.scope != currentScopeState) {
+                                        currentHaptics.confirm()
+                                        currentOnSelectScope(chosen.scope)
+                                    } else {
+                                        currentHaptics.segmentTick()
+                                    }
                                 }
+                            } else {
+                                switcherState.updatePressed(false)
                             }
-                        } else {
-                            switcherState.updatePressed(false)
                         }
                     }
-                }
-            },
+                },
         contentAlignment = Alignment.Center,
     ) {
         if (switcherEnabled && !switcherState.isOpen) {
             Box(
-                modifier = Modifier
+                modifier =
+                    Modifier
+                        .size(36.dp)
+                        .graphicsLayer {
+                            scaleX = avatarScale
+                            scaleY = avatarScale
+                        }.border(
+                            width = 1.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant,
+                            shape = CircleShape,
+                        ),
+            )
+        }
+        Box(
+            modifier =
+                Modifier
+                    .size(38.dp)
+                    .graphicsLayer {
+                        scaleX = avatarScale
+                        scaleY = avatarScale
+                        alpha = ringAlpha
+                    }.border(
+                        width = 2.dp,
+                        color = MaterialTheme.colorScheme.primary,
+                        shape = CircleShape,
+                    ),
+        )
+        Box(
+            modifier =
+                Modifier
                     .size(36.dp)
                     .graphicsLayer {
                         scaleX = avatarScale
                         scaleY = avatarScale
-                    }
-                    .border(
-                        width = 1.dp,
-                        color = MaterialTheme.colorScheme.outlineVariant,
-                        shape = CircleShape,
-                    ),
-            )
-        }
-        Box(
-            modifier = Modifier
-                .size(38.dp)
-                .graphicsLayer {
-                    scaleX = avatarScale
-                    scaleY = avatarScale
-                    alpha = ringAlpha
-                }
-                .border(
-                    width = 2.dp,
-                    color = MaterialTheme.colorScheme.primary,
-                    shape = CircleShape,
-                ),
-        )
-        Box(
-            modifier = Modifier
-                .size(36.dp)
-                .graphicsLayer {
-                    scaleX = avatarScale
-                    scaleY = avatarScale
-                },
+                    },
             contentAlignment = Alignment.Center,
         ) {
             val spatial = PureMailMotion.fastSpatialSpec<Float>()
@@ -503,10 +522,11 @@ internal fun QuickSwitchAccountAvatarButton(
             ) { key ->
                 if (key == "__unified__" && currentTargets.size > 1) {
                     Box(
-                        modifier = Modifier
-                            .size(32.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primaryContainer),
+                        modifier =
+                            Modifier
+                                .size(32.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primaryContainer),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
@@ -528,16 +548,17 @@ internal fun QuickSwitchAccountAvatarButton(
             }
             if (switcherEnabled) {
                 Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .size(14.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.surfaceContainerLow)
-                        .border(
-                            width = 0.75.dp,
-                            color = MaterialTheme.colorScheme.outlineVariant,
-                            shape = CircleShape,
-                        ),
+                    modifier =
+                        Modifier
+                            .align(Alignment.BottomEnd)
+                            .size(14.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                            .border(
+                                width = 0.75.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant,
+                                shape = CircleShape,
+                            ),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
@@ -564,12 +585,13 @@ internal fun QuickAccountSwitcherOverlay(
     val isLight = MaterialTheme.colorScheme.surface.luminance() >= 0.5f
 
     Box(
-        modifier = modifier
-            .fillMaxSize()
-            .zIndex(50f)
-            .onGloballyPositioned { coords ->
-                state.containerOriginInRoot = coords.boundsInRoot().topLeft
-            },
+        modifier =
+            modifier
+                .fillMaxSize()
+                .zIndex(50f)
+                .onGloballyPositioned { coords ->
+                    state.containerOriginInRoot = coords.boundsInRoot().topLeft
+                },
     ) {
         // Soft backdrop scrim behind the floating switcher card.
         AnimatedVisibility(
@@ -578,11 +600,12 @@ internal fun QuickAccountSwitcherOverlay(
             exit = fadeOut(PureMailMotion.fastEffectsSpec()),
         ) {
             Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Color.Black.copy(alpha = if (isLight) 0.14f else 0.36f),
-                    ),
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .background(
+                            Color.Black.copy(alpha = if (isLight) 0.14f else 0.36f),
+                        ),
             )
         }
 
@@ -591,36 +614,40 @@ internal fun QuickAccountSwitcherOverlay(
         val edgeMarginPx = with(density) { OpenMailboxSpacing.lg.toPx() }
         val maxCardWidthPx = with(density) { 296.dp.toPx() }
 
-        val topOffsetPx = if (state.anchorBoundsInRoot != Rect.Zero) {
-            (state.anchorBoundsInRoot.bottom - state.containerOriginInRoot.y + anchorGapPx).roundToInt()
-        } else {
-            with(density) { 76.dp.toPx() }.roundToInt()
-        }
+        val topOffsetPx =
+            if (state.anchorBoundsInRoot != Rect.Zero) {
+                (state.anchorBoundsInRoot.bottom - state.containerOriginInRoot.y + anchorGapPx).roundToInt()
+            } else {
+                with(density) { 76.dp.toPx() }.roundToInt()
+            }
 
         // Rubber-banded micro-tether following finger overscroll while holding.
-        val rawTetherX = remember(state.isOpen, state.pointerPositionInRoot, state.cardBoundsInRoot) {
-            if (!state.isOpen || state.cardBoundsInRoot == Rect.Zero || reduceMotion) {
-                0f
-            } else {
-                val centerX = state.cardBoundsInRoot.center.x
-                val normalized = (state.pointerPositionInRoot.x - centerX) / (maxCardWidthPx * 0.8f)
-                tanh(normalized) * with(density) { 4.dp.toPx() }
-            }
-        }
-        val rawTetherY = remember(state.isOpen, state.pointerPositionInRoot, state.cardBoundsInRoot) {
-            if (!state.isOpen || state.cardBoundsInRoot == Rect.Zero || reduceMotion) {
-                0f
-            } else {
-                val rect = state.cardBoundsInRoot
-                val overscroll = when {
-                    state.pointerPositionInRoot.y < rect.top -> state.pointerPositionInRoot.y - rect.top
-                    state.pointerPositionInRoot.y > rect.bottom -> state.pointerPositionInRoot.y - rect.bottom
-                    else -> 0f
+        val rawTetherX =
+            remember(state.isOpen, state.pointerPositionInRoot, state.cardBoundsInRoot) {
+                if (!state.isOpen || state.cardBoundsInRoot == Rect.Zero || reduceMotion) {
+                    0f
+                } else {
+                    val centerX = state.cardBoundsInRoot.center.x
+                    val normalized = (state.pointerPositionInRoot.x - centerX) / (maxCardWidthPx * 0.8f)
+                    tanh(normalized) * with(density) { 4.dp.toPx() }
                 }
-                val maxPull = with(density) { 8.dp.toPx() }
-                tanh(overscroll / with(density) { 120.dp.toPx() }) * maxPull
             }
-        }
+        val rawTetherY =
+            remember(state.isOpen, state.pointerPositionInRoot, state.cardBoundsInRoot) {
+                if (!state.isOpen || state.cardBoundsInRoot == Rect.Zero || reduceMotion) {
+                    0f
+                } else {
+                    val rect = state.cardBoundsInRoot
+                    val overscroll =
+                        when {
+                            state.pointerPositionInRoot.y < rect.top -> state.pointerPositionInRoot.y - rect.top
+                            state.pointerPositionInRoot.y > rect.bottom -> state.pointerPositionInRoot.y - rect.bottom
+                            else -> 0f
+                        }
+                    val maxPull = with(density) { 8.dp.toPx() }
+                    tanh(overscroll / with(density) { 120.dp.toPx() }) * maxPull
+                }
+            }
         val tetherX by animateFloatAsState(
             targetValue = rawTetherX,
             animationSpec = PureMailMotion.fastSpatialSpec(),
@@ -637,67 +664,71 @@ internal fun QuickAccountSwitcherOverlay(
 
         AnimatedVisibility(
             visible = state.isOpen && targets.isNotEmpty(),
-            enter = if (reduceMotion) {
-                fadeIn(effects)
-            } else {
-                scaleIn(
-                    animationSpec = spatial,
-                    initialScale = 0.76f,
-                    transformOrigin = TransformOrigin(0.92f, 0f),
-                ) + slideInVertically(
-                    animationSpec = PureMailMotion.fastSpatialSpec(),
-                    initialOffsetY = { -it / 5 },
-                ) + fadeIn(effects)
-            },
-            exit = if (reduceMotion) {
-                fadeOut(effects)
-            } else {
-                scaleOut(
-                    animationSpec = spatial,
-                    targetScale = 0.88f,
-                    transformOrigin = TransformOrigin(0.92f, 0f),
-                ) + slideOutVertically(
-                    animationSpec = PureMailMotion.fastSpatialSpec(),
-                    targetOffsetY = { -it / 7 },
-                ) + fadeOut(effects)
-            },
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .offset { IntOffset(x = -edgeMarginPx.roundToInt(), y = topOffsetPx) },
+            enter =
+                if (reduceMotion) {
+                    fadeIn(effects)
+                } else {
+                    scaleIn(
+                        animationSpec = spatial,
+                        initialScale = 0.76f,
+                        transformOrigin = TransformOrigin(0.92f, 0f),
+                    ) +
+                        slideInVertically(
+                            animationSpec = PureMailMotion.fastSpatialSpec(),
+                            initialOffsetY = { -it / 5 },
+                        ) + fadeIn(effects)
+                },
+            exit =
+                if (reduceMotion) {
+                    fadeOut(effects)
+                } else {
+                    scaleOut(
+                        animationSpec = spatial,
+                        targetScale = 0.88f,
+                        transformOrigin = TransformOrigin(0.92f, 0f),
+                    ) +
+                        slideOutVertically(
+                            animationSpec = PureMailMotion.fastSpatialSpec(),
+                            targetOffsetY = { -it / 7 },
+                        ) + fadeOut(effects)
+                },
+            modifier =
+                Modifier
+                    .align(Alignment.TopEnd)
+                    .offset { IntOffset(x = -edgeMarginPx.roundToInt(), y = topOffsetPx) },
         ) {
             // Use a non-blocking Box instead of Material3 Surface because Surface installs a
             // pointerInput(Unit) {} modifier that swallows touches on the avatar while the
             // card slides upward during its exit animation.
-            val cardColor = if (isLight) {
-                MaterialTheme.colorScheme.surfaceContainerLowest
-            } else {
-                MaterialTheme.colorScheme.surfaceContainerHigh
-            }
+            val cardColor =
+                if (isLight) {
+                    MaterialTheme.colorScheme.surfaceContainerLowest
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerHigh
+                }
             val cardBorder = thingsPaperBorder()
             Box(
-                modifier = Modifier
-                    .widthIn(min = 248.dp, max = 296.dp)
-                    .graphicsLayer {
-                        translationX = tetherX
-                        translationY = tetherY
-                    }
-                    .shadow(
-                        elevation = if (isLight) 12.dp else 4.dp,
-                        shape = SwitcherCardShape,
-                        clip = false,
-                    )
-                    .clip(SwitcherCardShape)
-                    .background(cardColor)
-                    .then(
-                        if (cardBorder != null) {
-                            Modifier.border(cardBorder, SwitcherCardShape)
-                        } else {
-                            Modifier
+                modifier =
+                    Modifier
+                        .widthIn(min = 248.dp, max = 296.dp)
+                        .graphicsLayer {
+                            translationX = tetherX
+                            translationY = tetherY
+                        }.shadow(
+                            elevation = if (isLight) 12.dp else 4.dp,
+                            shape = SwitcherCardShape,
+                            clip = false,
+                        ).clip(SwitcherCardShape)
+                        .background(cardColor)
+                        .then(
+                            if (cardBorder != null) {
+                                Modifier.border(cardBorder, SwitcherCardShape)
+                            } else {
+                                Modifier
+                            },
+                        ).onGloballyPositioned { coords ->
+                            state.cardBoundsInRoot = coords.boundsInRoot()
                         },
-                    )
-                    .onGloballyPositioned { coords ->
-                        state.cardBoundsInRoot = coords.boundsInRoot()
-                    },
             ) {
                 QuickAccountSwitcherList(
                     targets = targets,
@@ -758,17 +789,17 @@ private fun QuickAccountSwitcherList(
     ) {
         // Sliding magnetic pill backdrop
         Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(SwitcherRowHeight)
-                .graphicsLayer {
-                    translationY = pillOffsetY.value
-                    alpha = pillAlpha.value
-                    scaleX = pillScale.value
-                    scaleY = pillScale.value
-                }
-                .clip(SwitcherItemShape)
-                .background(MaterialTheme.colorScheme.primaryContainer),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .height(SwitcherRowHeight)
+                    .graphicsLayer {
+                        translationY = pillOffsetY.value
+                        alpha = pillAlpha.value
+                        scaleX = pillScale.value
+                        scaleY = pillScale.value
+                    }.clip(SwitcherItemShape)
+                    .background(MaterialTheme.colorScheme.primaryContainer),
         )
 
         Column(
@@ -830,59 +861,63 @@ private fun QuickAccountSwitcherRow(
     )
 
     val titleColor by animateColorAsState(
-        targetValue = when {
-            isHovered -> MaterialTheme.colorScheme.onPrimaryContainer
-            isActive -> MaterialTheme.colorScheme.primary
-            else -> MaterialTheme.colorScheme.onSurface
-        },
+        targetValue =
+            when {
+                isHovered -> MaterialTheme.colorScheme.onPrimaryContainer
+                isActive -> MaterialTheme.colorScheme.primary
+                else -> MaterialTheme.colorScheme.onSurface
+            },
         animationSpec = PureMailMotion.fastEffectsSpec(),
         label = "quick_switch_title_color_$index",
     )
     val subtitleColor by animateColorAsState(
-        targetValue = if (isHovered) {
-            MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f)
-        } else {
-            MaterialTheme.colorScheme.onSurfaceVariant
-        },
+        targetValue =
+            if (isHovered) {
+                MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f)
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
         animationSpec = PureMailMotion.fastEffectsSpec(),
         label = "quick_switch_subtitle_color_$index",
     )
     val slideOffsetPx = with(density) { (-6).dp.toPx() }
 
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(SwitcherRowHeight)
-            .graphicsLayer {
-                scaleX = rowScale
-                scaleY = rowScale
-                alpha = if (reduceMotion) 1f else visualEnter.coerceIn(0f, 1f)
-                translationY = if (reduceMotion) 0f else (1f - visualEnter) * slideOffsetPx
-            }
-            .clip(SwitcherItemShape)
-            .padding(horizontal = OpenMailboxSpacing.md),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .height(SwitcherRowHeight)
+                .graphicsLayer {
+                    scaleX = rowScale
+                    scaleY = rowScale
+                    alpha = if (reduceMotion) 1f else visualEnter.coerceIn(0f, 1f)
+                    translationY = if (reduceMotion) 0f else (1f - visualEnter) * slideOffsetPx
+                }.clip(SwitcherItemShape)
+                .padding(horizontal = OpenMailboxSpacing.md),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
-            modifier = Modifier.graphicsLayer {
-                scaleX = iconScale
-                scaleY = iconScale
-            },
+            modifier =
+                Modifier.graphicsLayer {
+                    scaleX = iconScale
+                    scaleY = iconScale
+                },
             contentAlignment = Alignment.Center,
         ) {
             when (target) {
                 is QuickSwitchTarget.Unified -> {
                     Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(CircleShape)
-                            .background(
-                                if (isHovered) {
-                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceContainer
-                                },
-                            ),
+                        modifier =
+                            Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (isHovered) {
+                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainer
+                                    },
+                                ),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
@@ -893,6 +928,7 @@ private fun QuickAccountSwitcherRow(
                         )
                     }
                 }
+
                 is QuickSwitchTarget.AccountInbox -> {
                     AccountAvatar(
                         name = target.account.displayName,
@@ -908,16 +944,22 @@ private fun QuickAccountSwitcherRow(
         Spacer(modifier = Modifier.width(OpenMailboxSpacing.md))
 
         Column(modifier = Modifier.weight(1f)) {
-            val title = when (target) {
-                is QuickSwitchTarget.Unified -> stringResource(R.string.drawer_unified_inbox)
-                is QuickSwitchTarget.AccountInbox ->
-                    target.account.displayName.takeIf { it.isNotBlank() } ?: target.account.email
-            }
+            val title =
+                when (target) {
+                    is QuickSwitchTarget.Unified -> {
+                        stringResource(R.string.drawer_unified_inbox)
+                    }
+
+                    is QuickSwitchTarget.AccountInbox -> {
+                        target.account.displayName.takeIf { it.isNotBlank() } ?: target.account.email
+                    }
+                }
             Text(
                 text = title,
-                style = MaterialTheme.typography.titleSmall.copy(
-                    fontWeight = if (isActive || isHovered) FontWeight.SemiBold else FontWeight.Medium,
-                ),
+                style =
+                    MaterialTheme.typography.titleSmall.copy(
+                        fontWeight = if (isActive || isHovered) FontWeight.SemiBold else FontWeight.Medium,
+                    ),
                 color = titleColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -939,20 +981,22 @@ private fun QuickAccountSwitcherRow(
             Icon(
                 imageVector = Icons.Rounded.Check,
                 contentDescription = null,
-                tint = if (isHovered) {
-                    MaterialTheme.colorScheme.onPrimaryContainer
-                } else {
-                    MaterialTheme.colorScheme.primary
-                },
+                tint =
+                    if (isHovered) {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.primary
+                    },
                 modifier = Modifier.size(18.dp),
             )
         } else if (target.unreadCount > 0) {
             Text(
                 text = if (target.unreadCount > 99) "99+" else target.unreadCount.toString(),
-                style = MaterialTheme.typography.labelMedium.copy(
-                    fontWeight = FontWeight.SemiBold,
-                    fontFeatureSettings = "tnum",
-                ),
+                style =
+                    MaterialTheme.typography.labelMedium.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        fontFeatureSettings = "tnum",
+                    ),
                 color = subtitleColor,
             )
         }

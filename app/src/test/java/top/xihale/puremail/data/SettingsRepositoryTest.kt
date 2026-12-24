@@ -1,219 +1,261 @@
 package top.xihale.puremail.data
 
-import top.xihale.puremail.core.Category
-import top.xihale.puremail.ui.components.SyncBatteryWarning
-import top.xihale.puremail.ui.components.SyncIntervalOptions
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import top.xihale.puremail.core.Category
+import top.xihale.puremail.ui.components.SyncBatteryWarning
+import top.xihale.puremail.ui.components.SyncIntervalOptions
 
 class SettingsRepositoryTest {
-
     @Test
-    fun `updates theme, dynamic color, reading, swipe, and notification preferences`() = runTest {
-        val repo = InMemorySettingsRepository()
+    fun `updates theme, dynamic color, reading, swipe, and notification preferences`() =
+        runTest {
+            val repo = InMemorySettingsRepository()
 
-        assertEquals(ThemePreference.SYSTEM, repo.settings.value.themePreference)
-        assertFalse(repo.settings.value.dynamicColor)
+            assertEquals(ThemePreference.SYSTEM, repo.settings.value.themePreference)
+            assertFalse(repo.settings.value.dynamicColor)
 
-        repo.setThemePreference(ThemePreference.DARK)
-        repo.setDynamicColor(true)
-        repo.setPureDark(true)
-        repo.setLoadRemoteImages(true)
-        repo.setSwipeLeft(SwipeAction.DELETE)
-        repo.setSwipeRight(SwipeAction.FLAG)
-        repo.setAccountSilenced("acc-1", true)
-        repo.setNotificationCategories(setOf(Category.PRIMARY))
+            repo.setThemePreference(ThemePreference.DARK)
+            repo.setDynamicColor(true)
+            repo.setPureDark(true)
+            repo.setLoadRemoteImages(true)
+            repo.setSwipeLeft(SwipeAction.DELETE)
+            repo.setSwipeRight(SwipeAction.FLAG)
+            repo.setAccountSilenced("acc-1", true)
+            repo.setNotificationCategories(setOf(Category.PRIMARY))
 
-        val current = repo.settings.value
-        assertEquals(ThemePreference.DARK, current.themePreference)
-        assertTrue(current.dynamicColor)
-        assertTrue(current.pureDark)
-        assertTrue(current.loadRemoteImages)
-        assertEquals(SwipeAction.DELETE, current.swipeLeft)
-        assertEquals(SwipeAction.FLAG, current.swipeRight)
-        assertTrue("acc-1" in current.silencedAccountIds)
-        assertEquals(setOf(Category.PRIMARY), current.notificationCategories)
-    }
-
-    @Test
-    fun `signatures, collapsed sections, filters, and resetAll behave deterministically`() = runTest {
-        val repo = InMemorySettingsRepository()
-
-        repo.setSignature("acc-1", "Best,\nAlex")
-        assertEquals("Best,\nAlex", repo.settings.value.signatures["acc-1"])
-
-        repo.setSignature("acc-1", "   ")
-        assertNull(repo.settings.value.signatures["acc-1"])
-
-        repo.toggleCollapsed("acc-1")
-        assertTrue("acc-1" in repo.settings.value.collapsedIds)
-        repo.toggleCollapsed("acc-1")
-        assertFalse("acc-1" in repo.settings.value.collapsedIds)
-
-        val criteria = FilterCriteria(unread = true, withAttachment = true)
-        repo.setFilter(criteria)
-        assertTrue(repo.settings.value.filterEnabled)
-        assertTrue(repo.settings.value.filterCriteria.unread)
-        assertTrue(repo.settings.value.filterCriteria.toThreadFilter().withAttachment)
-
-        repo.clearFilter()
-        assertFalse(repo.settings.value.filterEnabled)
-        assertTrue(repo.settings.value.filterCriteria.isEmpty())
-
-        repo.setReduceMotion(true)
-        repo.resetAll()
-        assertEquals(UserSettings(), repo.settings.value)
-    }
-
-    @Test
-    fun `setup guide choices persist notification, background sync, and completion state`() = runTest {
-        val repo = InMemorySettingsRepository()
-        assertFalse(repo.settings.value.setupGuideCompleted)
-        assertTrue(repo.settings.value.backgroundSyncEnabled)
-
-        repo.applySetupGuideChoices(
-            notificationsEnabled = true,
-            backgroundSyncEnabled = false,
-            pushEnabled = false,
-        )
-        val afterUnifiedPush = repo.settings.value
-        assertTrue(afterUnifiedPush.setupGuideCompleted)
-        assertTrue(afterUnifiedPush.notificationsEnabled)
-        assertFalse(afterUnifiedPush.backgroundSyncEnabled)
-        assertFalse(afterUnifiedPush.pushEnabled)
-
-        repo.setBackgroundSyncEnabled(true)
-        assertTrue(repo.settings.value.backgroundSyncEnabled)
-
-        repo.setSetupGuideCompleted(false)
-        assertFalse(repo.settings.value.setupGuideCompleted)
-    }
-
-    @Test
-    fun `background sync interval clamps minimum 1 minute and reports battery warnings`() = runTest {
-        val repo = InMemorySettingsRepository()
-        assertEquals(30, repo.settings.value.backgroundSyncIntervalMinutes)
-
-        repo.setBackgroundSyncIntervalMinutes(0)
-        assertEquals(1, repo.settings.value.backgroundSyncIntervalMinutes)
-
-        repo.setBackgroundSyncIntervalMinutes(120)
-        assertEquals(60, repo.settings.value.backgroundSyncIntervalMinutes)
-
-        repo.applySetupGuideChoices(
-            notificationsEnabled = true,
-            backgroundSyncEnabled = true,
-            pushEnabled = false,
-            backgroundSyncIntervalMinutes = 1,
-        )
-        assertEquals(1, repo.settings.value.backgroundSyncIntervalMinutes)
-
-        assertEquals(1, SyncIntervalOptions.MIN_MINUTES)
-        assertEquals(0, SyncIntervalOptions.indexOfMinutes(1))
-        assertEquals(6, SyncIntervalOptions.indexOfMinutes(30))
-        assertEquals(8, SyncIntervalOptions.indexOfMinutes(60))
-        assertEquals(SyncBatteryWarning.HIGH, SyncIntervalOptions.batteryWarningLevel(1))
-        assertEquals(SyncBatteryWarning.HIGH, SyncIntervalOptions.batteryWarningLevel(5))
-        assertEquals(SyncBatteryWarning.MODERATE, SyncIntervalOptions.batteryWarningLevel(10))
-        assertEquals(SyncBatteryWarning.NONE, SyncIntervalOptions.batteryWarningLevel(15))
-        assertEquals(SyncBatteryWarning.NONE, SyncIntervalOptions.batteryWarningLevel(60))
-    }
-
-    @Test
-    fun `recent search history deduplicates case-insensitively caps at 12 and supports remove and clear`() = runTest {
-        val repo = InMemorySettingsRepository()
-        assertTrue(repo.settings.value.recentSearchQueries.isEmpty())
-
-        repo.recordSearchQuery("   ")
-        assertTrue(repo.settings.value.recentSearchQueries.isEmpty())
-
-        for (i in 1..14) {
-            repo.recordSearchQuery("query-$i")
+            val current = repo.settings.value
+            assertEquals(ThemePreference.DARK, current.themePreference)
+            assertTrue(current.dynamicColor)
+            assertTrue(current.pureDark)
+            assertTrue(current.loadRemoteImages)
+            assertEquals(SwipeAction.DELETE, current.swipeLeft)
+            assertEquals(SwipeAction.FLAG, current.swipeRight)
+            assertTrue("acc-1" in current.silencedAccountIds)
+            assertEquals(setOf(Category.PRIMARY), current.notificationCategories)
         }
-        assertEquals(SettingsRepository.MAX_RECENT_SEARCH_QUERIES, repo.settings.value.recentSearchQueries.size)
-        assertEquals("query-14", repo.settings.value.recentSearchQueries.first())
-        assertEquals("query-3", repo.settings.value.recentSearchQueries.last())
-
-        repo.recordSearchQuery("QUERY-5")
-        assertEquals("QUERY-5", repo.settings.value.recentSearchQueries.first())
-        assertEquals(SettingsRepository.MAX_RECENT_SEARCH_QUERIES, repo.settings.value.recentSearchQueries.size)
-        assertEquals(1, repo.settings.value.recentSearchQueries.count { it.equals("query-5", ignoreCase = true) })
-
-        repo.removeSearchQuery("QUERY-5")
-        assertFalse(repo.settings.value.recentSearchQueries.any { it.equals("query-5", ignoreCase = true) })
-
-        repo.clearSearchHistory()
-        assertTrue(repo.settings.value.recentSearchQueries.isEmpty())
-    }
 
     @Test
-    fun `auto-advance defaults to BACK_TO_LIST and persists updates`() = runTest {
-        val repo = InMemorySettingsRepository()
-        assertEquals(AutoAdvanceBehavior.BACK_TO_LIST, repo.settings.value.autoAdvance)
+    fun `signatures, collapsed sections, filters, and resetAll behave deterministically`() =
+        runTest {
+            val repo = InMemorySettingsRepository()
 
-        repo.setAutoAdvance(AutoAdvanceBehavior.OLDER)
-        assertEquals(AutoAdvanceBehavior.OLDER, repo.settings.value.autoAdvance)
+            repo.setSignature("acc-1", "Best,\nAlex")
+            assertEquals("Best,\nAlex", repo.settings.value.signatures["acc-1"])
 
-        repo.setAutoAdvance(AutoAdvanceBehavior.NEWER)
-        assertEquals(AutoAdvanceBehavior.NEWER, repo.settings.value.autoAdvance)
+            repo.setSignature("acc-1", "   ")
+            assertNull(repo.settings.value.signatures["acc-1"])
 
-        repo.setAutoAdvance(AutoAdvanceBehavior.BACK_TO_LIST)
-        assertEquals(AutoAdvanceBehavior.BACK_TO_LIST, repo.settings.value.autoAdvance)
-    }
+            repo.toggleCollapsed("acc-1")
+            assertTrue("acc-1" in repo.settings.value.collapsedIds)
+            repo.toggleCollapsed("acc-1")
+            assertFalse("acc-1" in repo.settings.value.collapsedIds)
+
+            val criteria = FilterCriteria(unread = true, withAttachment = true)
+            repo.setFilter(criteria)
+            assertTrue(repo.settings.value.filterEnabled)
+            assertTrue(repo.settings.value.filterCriteria.unread)
+            assertTrue(
+                repo.settings.value.filterCriteria
+                    .toThreadFilter()
+                    .withAttachment,
+            )
+
+            repo.clearFilter()
+            assertFalse(repo.settings.value.filterEnabled)
+            assertTrue(
+                repo.settings.value.filterCriteria
+                    .isEmpty(),
+            )
+
+            repo.setReduceMotion(true)
+            repo.resetAll()
+            assertEquals(UserSettings(), repo.settings.value)
+        }
 
     @Test
-    fun `unbundledStreams enforces TTL expiration on read and write and evicts oldest beyond cap`() = runTest {
-        var now = 1_000_000L
-        val repo = InMemorySettingsRepository(clock = { now })
+    fun `setup guide choices persist notification, background sync, and completion state`() =
+        runTest {
+            val repo = InMemorySettingsRepository()
+            assertFalse(repo.settings.value.setupGuideCompleted)
+            assertTrue(repo.settings.value.backgroundSyncEnabled)
 
-        // Unbundle stream with 10s TTL
-        repo.unbundleBurst(
-            accountId = "acc-1",
-            mailboxId = "mb-1",
-            streamKey = "list:builds.example.org",
-            ttlMs = 10_000L,
-        )
-        assertEquals(
-            listOf("burst:acc-1:mb-1:list:builds.example.org"),
-            repo.activeUnbundledStreamKeys(),
-        )
+            repo.applySetupGuideChoices(
+                notificationsEnabled = true,
+                backgroundSyncEnabled = false,
+                pushEnabled = false,
+            )
+            val afterUnifiedPush = repo.settings.value
+            assertTrue(afterUnifiedPush.setupGuideCompleted)
+            assertTrue(afterUnifiedPush.notificationsEnabled)
+            assertFalse(afterUnifiedPush.backgroundSyncEnabled)
+            assertFalse(afterUnifiedPush.pushEnabled)
 
-        // Advance past TTL: read automatically excludes expired entry
-        now += 10_001L
-        assertTrue(repo.activeUnbundledStreamKeys().isEmpty())
+            repo.setBackgroundSyncEnabled(true)
+            assertTrue(repo.settings.value.backgroundSyncEnabled)
 
-        // Write prunes expired entry and adds fresh entries up to cap + 5
-        val totalToInsert = SettingsRepository.MAX_UNBUNDLED_STREAMS + 5
-        for (i in 0 until totalToInsert) {
-            now += 1_000L
+            repo.setSetupGuideCompleted(false)
+            assertFalse(repo.settings.value.setupGuideCompleted)
+        }
+
+    @Test
+    fun `background sync interval clamps minimum 1 minute and reports battery warnings`() =
+        runTest {
+            val repo = InMemorySettingsRepository()
+            assertEquals(30, repo.settings.value.backgroundSyncIntervalMinutes)
+
+            repo.setBackgroundSyncIntervalMinutes(0)
+            assertEquals(1, repo.settings.value.backgroundSyncIntervalMinutes)
+
+            repo.setBackgroundSyncIntervalMinutes(120)
+            assertEquals(60, repo.settings.value.backgroundSyncIntervalMinutes)
+
+            repo.applySetupGuideChoices(
+                notificationsEnabled = true,
+                backgroundSyncEnabled = true,
+                pushEnabled = false,
+                backgroundSyncIntervalMinutes = 1,
+            )
+            assertEquals(1, repo.settings.value.backgroundSyncIntervalMinutes)
+
+            assertEquals(1, SyncIntervalOptions.MIN_MINUTES)
+            assertEquals(0, SyncIntervalOptions.indexOfMinutes(1))
+            assertEquals(6, SyncIntervalOptions.indexOfMinutes(30))
+            assertEquals(8, SyncIntervalOptions.indexOfMinutes(60))
+            assertEquals(SyncBatteryWarning.HIGH, SyncIntervalOptions.batteryWarningLevel(1))
+            assertEquals(SyncBatteryWarning.HIGH, SyncIntervalOptions.batteryWarningLevel(5))
+            assertEquals(SyncBatteryWarning.MODERATE, SyncIntervalOptions.batteryWarningLevel(10))
+            assertEquals(SyncBatteryWarning.NONE, SyncIntervalOptions.batteryWarningLevel(15))
+            assertEquals(SyncBatteryWarning.NONE, SyncIntervalOptions.batteryWarningLevel(60))
+        }
+
+    @Test
+    fun `recent search history deduplicates case-insensitively caps at 12 and supports remove and clear`() =
+        runTest {
+            val repo = InMemorySettingsRepository()
+            assertTrue(
+                repo.settings.value.recentSearchQueries
+                    .isEmpty(),
+            )
+
+            repo.recordSearchQuery("   ")
+            assertTrue(
+                repo.settings.value.recentSearchQueries
+                    .isEmpty(),
+            )
+
+            for (i in 1..14) {
+                repo.recordSearchQuery("query-$i")
+            }
+            assertEquals(SettingsRepository.MAX_RECENT_SEARCH_QUERIES, repo.settings.value.recentSearchQueries.size)
+            assertEquals(
+                "query-14",
+                repo.settings.value.recentSearchQueries
+                    .first(),
+            )
+            assertEquals(
+                "query-3",
+                repo.settings.value.recentSearchQueries
+                    .last(),
+            )
+
+            repo.recordSearchQuery("QUERY-5")
+            assertEquals(
+                "QUERY-5",
+                repo.settings.value.recentSearchQueries
+                    .first(),
+            )
+            assertEquals(SettingsRepository.MAX_RECENT_SEARCH_QUERIES, repo.settings.value.recentSearchQueries.size)
+            assertEquals(
+                1,
+                repo.settings.value.recentSearchQueries
+                    .count { it.equals("query-5", ignoreCase = true) },
+            )
+
+            repo.removeSearchQuery("QUERY-5")
+            assertFalse(
+                repo.settings.value.recentSearchQueries
+                    .any { it.equals("query-5", ignoreCase = true) },
+            )
+
+            repo.clearSearchHistory()
+            assertTrue(
+                repo.settings.value.recentSearchQueries
+                    .isEmpty(),
+            )
+        }
+
+    @Test
+    fun `auto-advance defaults to BACK_TO_LIST and persists updates`() =
+        runTest {
+            val repo = InMemorySettingsRepository()
+            assertEquals(AutoAdvanceBehavior.BACK_TO_LIST, repo.settings.value.autoAdvance)
+
+            repo.setAutoAdvance(AutoAdvanceBehavior.OLDER)
+            assertEquals(AutoAdvanceBehavior.OLDER, repo.settings.value.autoAdvance)
+
+            repo.setAutoAdvance(AutoAdvanceBehavior.NEWER)
+            assertEquals(AutoAdvanceBehavior.NEWER, repo.settings.value.autoAdvance)
+
+            repo.setAutoAdvance(AutoAdvanceBehavior.BACK_TO_LIST)
+            assertEquals(AutoAdvanceBehavior.BACK_TO_LIST, repo.settings.value.autoAdvance)
+        }
+
+    @Test
+    fun `unbundledStreams enforces TTL expiration on read and write and evicts oldest beyond cap`() =
+        runTest {
+            var now = 1_000_000L
+            val repo = InMemorySettingsRepository(clock = { now })
+
+            // Unbundle stream with 10s TTL
             repo.unbundleBurst(
                 accountId = "acc-1",
                 mailboxId = "mb-1",
-                streamKey = "list:stream-$i.example.org",
-                ttlMs = 600_000L,
+                streamKey = "list:builds.example.org",
+                ttlMs = 10_000L,
             )
+            assertEquals(
+                listOf("burst:acc-1:mb-1:list:builds.example.org"),
+                repo.activeUnbundledStreamKeys(),
+            )
+
+            // Advance past TTL: read automatically excludes expired entry
+            now += 10_001L
+            assertTrue(repo.activeUnbundledStreamKeys().isEmpty())
+
+            // Write prunes expired entry and adds fresh entries up to cap + 5
+            val totalToInsert = SettingsRepository.MAX_UNBUNDLED_STREAMS + 5
+            for (i in 0 until totalToInsert) {
+                now += 1_000L
+                repo.unbundleBurst(
+                    accountId = "acc-1",
+                    mailboxId = "mb-1",
+                    streamKey = "list:stream-$i.example.org",
+                    ttlMs = 600_000L,
+                )
+            }
+            val stored = repo.settings.value.unbundledStreams
+            assertEquals(SettingsRepository.MAX_UNBUNDLED_STREAMS, stored.size)
+            // Oldest 5 entries (0..4) and previously expired builds stream must be evicted
+            assertFalse("burst:acc-1:mb-1:list:builds.example.org" in stored)
+            for (i in 0 until 5) {
+                assertFalse("burst:acc-1:mb-1:list:stream-$i.example.org" in stored)
+            }
+            // Newest entry is retained
+            assertTrue("burst:acc-1:mb-1:list:stream-${totalToInsert - 1}.example.org" in stored)
         }
-        val stored = repo.settings.value.unbundledStreams
-        assertEquals(SettingsRepository.MAX_UNBUNDLED_STREAMS, stored.size)
-        // Oldest 5 entries (0..4) and previously expired builds stream must be evicted
-        assertFalse("burst:acc-1:mb-1:list:builds.example.org" in stored)
-        for (i in 0 until 5) {
-            assertFalse("burst:acc-1:mb-1:list:stream-$i.example.org" in stored)
-        }
-        // Newest entry is retained
-        assertTrue("burst:acc-1:mb-1:list:stream-${totalToInsert - 1}.example.org" in stored)
-    }
 
     @Test
     fun `legacy unbundledBundleIds JSON decodes cleanly without crashing`() {
-        val json = kotlinx.serialization.json.Json {
-            ignoreUnknownKeys = true
-            encodeDefaults = false
-        }
+        val json =
+            kotlinx.serialization.json.Json {
+                ignoreUnknownKeys = true
+                encodeDefaults = false
+            }
         val legacyJson = """{"themePreference":"DARK","unbundledBundleIds":["burst:acc:1:list:ci:1700000000"]}"""
         val decoded = json.decodeFromString<UserSettings>(legacyJson)
         assertEquals(ThemePreference.DARK, decoded.themePreference)

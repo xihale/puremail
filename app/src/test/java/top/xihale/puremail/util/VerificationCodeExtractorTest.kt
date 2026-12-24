@@ -5,59 +5,64 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class VerificationCodeExtractorTest {
-
     // ── Chinese providers ────────────────────────────────────────────────────
 
     @Test
     fun extractsTencentAndQqVerificationCodeWithExpiry() {
-        val result = VerificationCodeExtractor.extract(
-            subject = "QQ邮箱安全验证",
-            text = "【腾讯科技】您正在登录QQ，验证码为：482910，5分钟内有效，请勿泄露给他人。",
-        )
+        val result =
+            VerificationCodeExtractor.extract(
+                subject = "QQ邮箱安全验证",
+                text = "【腾讯科技】您正在登录QQ，验证码为：482910，5分钟内有效，请勿泄露给他人。",
+            )
         assertEquals(ExtractedVerificationCode(code = "482910", expiryHint = "5分钟"), result)
     }
 
     @Test
     fun extractsAliyunVerificationCode() {
-        val result = VerificationCodeExtractor.extract(
-            subject = "阿里云安全中心",
-            text = "尊敬的用户，您的邮箱验证码为 839201，有效期10分钟。",
-        )
+        val result =
+            VerificationCodeExtractor.extract(
+                subject = "阿里云安全中心",
+                text = "尊敬的用户，您的邮箱验证码为 839201，有效期10分钟。",
+            )
         assertEquals(ExtractedVerificationCode(code = "839201", expiryHint = "10分钟"), result)
     }
 
     @Test
     fun extractsBankDynamicPassword() {
-        val result = VerificationCodeExtractor.extract(
-            subject = "招商银行登录提醒",
-            text = "【招商银行】您的动态密码为619284，请勿向他人泄露。",
-        )
+        val result =
+            VerificationCodeExtractor.extract(
+                subject = "招商银行登录提醒",
+                text = "【招商银行】您的动态密码为619284，请勿向他人泄露。",
+            )
         assertEquals(ExtractedVerificationCode(code = "619284", expiryHint = null), result)
     }
 
     @Test
     fun extractsBracketedChineseCode() {
-        val result = VerificationCodeExtractor.extract(
-            text = "您本次操作的安全码【591028】，请在3分钟内完成验证。",
-        )
+        val result =
+            VerificationCodeExtractor.extract(
+                text = "您本次操作的安全码【591028】，请在3分钟内完成验证。",
+            )
         assertEquals(ExtractedVerificationCode(code = "591028", expiryHint = "3分钟"), result)
     }
 
     @Test
     fun extractsSteamChineseAlphanumericCode() {
-        val result = VerificationCodeExtractor.extract(
-            subject = "Steam 令牌登录验证码",
-            text = "您的登录验证码为：K7M9P，请在15分钟内输入。",
-        )
+        val result =
+            VerificationCodeExtractor.extract(
+                subject = "Steam 令牌登录验证码",
+                text = "您的登录验证码为：K7M9P，请在15分钟内输入。",
+            )
         assertEquals(ExtractedVerificationCode(code = "K7M9P", expiryHint = "15分钟"), result)
     }
 
     @Test
     fun extractsWhenKeywordIsInSubjectAndCodeIsOnFirstBodyLine() {
-        val result = VerificationCodeExtractor.extract(
-            subject = "登录验证码",
-            text = "\n739104\n\n有效期10分钟",
-        )
+        val result =
+            VerificationCodeExtractor.extract(
+                subject = "登录验证码",
+                text = "\n739104\n\n有效期10分钟",
+            )
         assertEquals(ExtractedVerificationCode(code = "739104", expiryHint = "10分钟"), result)
     }
 
@@ -65,58 +70,65 @@ class VerificationCodeExtractorTest {
 
     @Test
     fun extractsGitHubMultiLineVerificationCode() {
-        val result = VerificationCodeExtractor.extract(
-            subject = "[GitHub] Please verify your device",
-            text = """
-                Hey there,
+        val result =
+            VerificationCodeExtractor.extract(
+                subject = "[GitHub] Please verify your device",
+                text =
+                    """
+                    Hey there,
 
-                Please enter the following verification code to sign in:
+                    Please enter the following verification code to sign in:
 
-                482910
+                    482910
 
-                This code will expire in 15 minutes.
-            """.trimIndent(),
-        )
+                    This code will expire in 15 minutes.
+                    """.trimIndent(),
+            )
         assertEquals(ExtractedVerificationCode(code = "482910", expiryHint = "15 minutes"), result)
     }
 
     @Test
     fun extractsGoogleVerificationCodeWithGPrefix() {
-        val result = VerificationCodeExtractor.extract(
-            subject = "Google Verification Code",
-            text = "G-482910 is your Google verification code.",
-        )
+        val result =
+            VerificationCodeExtractor.extract(
+                subject = "Google Verification Code",
+                text = "G-482910 is your Google verification code.",
+            )
         assertEquals(ExtractedVerificationCode(code = "482910", expiryHint = null), result)
     }
 
     @Test
     fun extractsOpenAiCodeAndShortExpiry() {
-        val result = VerificationCodeExtractor.extract(
-            subject = "Your OpenAI code",
-            text = "Your OpenAI verification code is 928174. It expires in 10 min.",
-        )
+        val result =
+            VerificationCodeExtractor.extract(
+                subject = "Your OpenAI code",
+                text = "Your OpenAI verification code is 928174. It expires in 10 min.",
+            )
         assertEquals(ExtractedVerificationCode(code = "928174", expiryHint = "10 min"), result)
     }
 
     @Test
     fun extractsCodeBeforeKeyword() {
-        val result = VerificationCodeExtractor.extract(
-            text = "482910 is your OpenAI verification code.",
-        )
+        val result =
+            VerificationCodeExtractor.extract(
+                text = "482910 is your OpenAI verification code.",
+            )
         assertEquals(ExtractedVerificationCode(code = "482910", expiryHint = null), result)
     }
 
     @Test
     fun extractsLinearHyphenatedAndSpacedCodesNormalized() {
-        val hyphenated = VerificationCodeExtractor.extract(
-            subject = "Linear sign-in code",
-            text = "Sign-in code: 482-910",
-        )
+        val hyphenated =
+            VerificationCodeExtractor.extract(
+                subject = "Linear sign-in code",
+                text = "Sign-in code: 482-910",
+            )
         assertEquals(ExtractedVerificationCode(code = "482910", expiryHint = null), hyphenated)
 
-        val spaced = VerificationCodeExtractor.extract(
-            text = "Your one-time passcode is 482 910.",
-        )
+        val spaced =
+            VerificationCodeExtractor.extract(
+                text = "Your one-time passcode is 482 910.",
+            )
         assertEquals(ExtractedVerificationCode(code = "482910", expiryHint = null), spaced)
     }
 
@@ -131,19 +143,21 @@ class VerificationCodeExtractorTest {
 
     @Test
     fun extractsAlphanumericCode() {
-        val result = VerificationCodeExtractor.extract(
-            subject = "Your 2FA authentication code",
-            text = "Use the following security code:\n\nA7K9M2\n\nValid for 10 minutes.",
-        )
+        val result =
+            VerificationCodeExtractor.extract(
+                subject = "Your 2FA authentication code",
+                text = "Use the following security code:\n\nA7K9M2\n\nValid for 10 minutes.",
+            )
         assertEquals(ExtractedVerificationCode(code = "A7K9M2", expiryHint = "10 minutes"), result)
     }
 
     @Test
     fun extractsCodeFromSubjectAndExpiryFromBody() {
-        val result = VerificationCodeExtractor.extract(
-            subject = "[GitHub] 482910 is your verification code",
-            text = "Enter this code on GitHub. Valid for 15 minutes.",
-        )
+        val result =
+            VerificationCodeExtractor.extract(
+                subject = "[GitHub] 482910 is your verification code",
+                text = "Enter this code on GitHub. Valid for 15 minutes.",
+            )
         assertEquals(ExtractedVerificationCode(code = "482910", expiryHint = "15 minutes"), result)
     }
 
@@ -151,7 +165,8 @@ class VerificationCodeExtractorTest {
 
     @Test
     fun extractsFromHtmlOnlyBodyIgnoringStylesAndHexColors() {
-        val html = """
+        val html =
+            """
             <!DOCTYPE html>
             <html>
             <head>
@@ -168,13 +183,14 @@ class VerificationCodeExtractorTest {
                 <footer>&copy; 2026 Example Corp</footer>
             </body>
             </html>
-        """.trimIndent()
+            """.trimIndent()
 
-        val result = VerificationCodeExtractor.extract(
-            subject = "Verify your email",
-            text = null,
-            html = html,
-        )
+        val result =
+            VerificationCodeExtractor.extract(
+                subject = "Verify your email",
+                text = null,
+                html = html,
+            )
         assertEquals(ExtractedVerificationCode(code = "482910", expiryHint = "10 minutes"), result)
     }
 

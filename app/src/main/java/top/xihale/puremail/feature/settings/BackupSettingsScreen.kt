@@ -2,7 +2,6 @@ package top.xihale.puremail.feature.settings
 
 import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
-import top.xihale.puremail.util.UserFacingErrorMapper
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -19,6 +18,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -53,7 +53,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -80,6 +79,7 @@ import top.xihale.puremail.ui.icons.Key
 import top.xihale.puremail.ui.icons.Visibility
 import top.xihale.puremail.ui.icons.VisibilityOff
 import top.xihale.puremail.ui.icons.WarningAmber
+import top.xihale.puremail.util.UserFacingErrorMapper
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -102,17 +102,19 @@ fun BackupSettingsScreen(
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     val accounts by mailRepository.accounts.collectAsStateWithLifecycle()
-    val diagnosticLogStore = remember(context) {
-        (context.applicationContext as? top.xihale.puremail.PureMailApp)?.container?.diagnosticLogStore
-    }
-    val backupManager = remember(mailRepository, settingsRepository, secretStore, diagnosticLogStore) {
-        BackupManager(
-            mailRepository = mailRepository,
-            settingsRepository = settingsRepository,
-            secretStore = secretStore,
-            diagnosticLogStore = diagnosticLogStore,
-        )
-    }
+    val diagnosticLogStore =
+        remember(context) {
+            (context.applicationContext as? top.xihale.puremail.PureMailApp)?.container?.diagnosticLogStore
+        }
+    val backupManager =
+        remember(mailRepository, settingsRepository, secretStore, diagnosticLogStore) {
+            BackupManager(
+                mailRepository = mailRepository,
+                settingsRepository = settingsRepository,
+                secretStore = secretStore,
+                diagnosticLogStore = diagnosticLogStore,
+            )
+        }
 
     // Export state
     var includeCredentials by rememberSaveable { mutableStateOf(true) }
@@ -122,48 +124,55 @@ fun BackupSettingsScreen(
     var isExporting by remember { mutableStateOf(false) }
 
     // Shared import flow
-    val importController = rememberBackupImportController(
-        mailRepository = mailRepository,
-        settingsRepository = settingsRepository,
-        secretStore = secretStore,
-        snackbarHostState = snackbarHostState,
-    )
+    val importController =
+        rememberBackupImportController(
+            mailRepository = mailRepository,
+            settingsRepository = settingsRepository,
+            secretStore = secretStore,
+            snackbarHostState = snackbarHostState,
+        )
 
-    val createDocumentLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument(BackupFileValidator.BACKUP_MIME_TYPE),
-    ) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        val passphraseSnapshot = exportPassphrase
-        isExporting = true
-        scope.launch {
-            val outcome = withContext(Dispatchers.IO) {
-                runCatching {
-                    val out = context.contentResolver.openOutputStream(uri)
-                        ?: throw BackupExportOpenException()
-                    out.use { stream ->
-                        backupManager.exportBackup(stream, passphraseSnapshot, includeCredentials)
+    val createDocumentLauncher =
+        rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.CreateDocument(BackupFileValidator.BACKUP_MIME_TYPE),
+        ) { uri ->
+            if (uri == null) return@rememberLauncherForActivityResult
+            val passphraseSnapshot = exportPassphrase
+            isExporting = true
+            scope.launch {
+                val outcome =
+                    withContext(Dispatchers.IO) {
+                        runCatching {
+                            val out =
+                                context.contentResolver.openOutputStream(uri)
+                                    ?: throw BackupExportOpenException()
+                            out.use { stream ->
+                                backupManager.exportBackup(stream, passphraseSnapshot, includeCredentials)
+                            }
+                        }
                     }
-                }
-            }
-            isExporting = false
-            outcome.onSuccess {
-                exportPassphrase = ""
-                confirmPassphrase = ""
-                snackbarHostState.showSnackbar(resources.getString(R.string.backup_export_success))
-            }.onFailure { err ->
-                Log.w(BACKUP_SETTINGS_TAG, "Backup export failed: ${err.message}", err)
-                val message = if (err is BackupExportOpenException) {
-                    resources.getString(R.string.backup_error_open_dest)
-                } else {
-                    UserFacingErrorMapper.map(
-                        err,
-                        fallbackRes = R.string.backup_export_failed,
-                    ).resolve(resources)
-                }
-                snackbarHostState.showSnackbar(message)
+                isExporting = false
+                outcome
+                    .onSuccess {
+                        exportPassphrase = ""
+                        confirmPassphrase = ""
+                        snackbarHostState.showSnackbar(resources.getString(R.string.backup_export_success))
+                    }.onFailure { err ->
+                        Log.w(BACKUP_SETTINGS_TAG, "Backup export failed: ${err.message}", err)
+                        val message =
+                            if (err is BackupExportOpenException) {
+                                resources.getString(R.string.backup_error_open_dest)
+                            } else {
+                                UserFacingErrorMapper
+                                    .map(
+                                        err,
+                                        fallbackRes = R.string.backup_export_failed,
+                                    ).resolve(resources)
+                            }
+                        snackbarHostState.showSnackbar(message)
+                    }
             }
         }
-    }
 
     val passphrasesMatch = exportPassphrase.isNotEmpty() && exportPassphrase == confirmPassphrase
     val canExport = passphrasesMatch && !isExporting && !importController.isImporting
@@ -171,9 +180,10 @@ fun BackupSettingsScreen(
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
 
     Scaffold(
-        modifier = modifier
-            .fillMaxSize()
-            .nestedScroll(scrollBehavior.nestedScrollConnection),
+        modifier =
+            modifier
+                .fillMaxSize()
+                .nestedScroll(scrollBehavior.nestedScrollConnection),
         containerColor = MaterialTheme.colorScheme.surface,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
@@ -182,10 +192,11 @@ fun BackupSettingsScreen(
                 title = {
                     Text(
                         text = stringResource(R.string.settings_backup_title),
-                        style = MaterialTheme.typography.titleLarge.copy(
-                            fontWeight = FontWeight.SemiBold,
-                            letterSpacing = (-0.5).sp,
-                        ),
+                        style =
+                            MaterialTheme.typography.titleLarge.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                letterSpacing = (-0.5).sp,
+                            ),
                     )
                 },
                 navigationIcon = {
@@ -196,20 +207,22 @@ fun BackupSettingsScreen(
                         )
                     }
                 },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                ),
+                colors =
+                    TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    ),
             )
         },
     ) { innerPadding ->
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .consumeWindowInsets(innerPadding)
-                .imePadding()
-                .verticalScroll(rememberScrollState()),
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .consumeWindowInsets(innerPadding)
+                    .imePadding()
+                    .verticalScroll(rememberScrollState()),
         ) {
             // --- Export Card ---
             SectionHeader(stringResource(R.string.backup_section_export))
@@ -218,143 +231,157 @@ fun BackupSettingsScreen(
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             ) { index ->
                 when (index) {
-                    0 -> SectionItem(
-                        title = stringResource(R.string.backup_include_passwords_title),
-                        subtitle = stringResource(R.string.backup_include_passwords_subtitle),
-                        icon = Icons.Rounded.Key,
-                        trailing = {
-                            Switch(
-                                checked = includeCredentials,
-                                onCheckedChange = { includeCredentials = it },
-                                enabled = !isExporting,
-                            )
-                        },
-                    )
-                    else -> Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(OpenMailboxSpacing.lg),
-                        verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
-                    ) {
-                        Surface(
-                            shape = StationeryInputShape,
-                            color = MaterialTheme.colorScheme.tertiaryContainer,
-                            modifier = Modifier.fillMaxWidth(),
+                    0 -> {
+                        SectionItem(
+                            title = stringResource(R.string.backup_include_passwords_title),
+                            subtitle = stringResource(R.string.backup_include_passwords_subtitle),
+                            icon = Icons.Rounded.Key,
+                            trailing = {
+                                Switch(
+                                    checked = includeCredentials,
+                                    onCheckedChange = { includeCredentials = it },
+                                    enabled = !isExporting,
+                                )
+                            },
+                        )
+                    }
+
+                    else -> {
+                        Column(
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(OpenMailboxSpacing.lg),
+                            verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
                         ) {
-                            Row(
-                                modifier = Modifier.padding(OpenMailboxSpacing.md),
-                                verticalAlignment = Alignment.Top,
+                            Surface(
+                                shape = StationeryInputShape,
+                                color = MaterialTheme.colorScheme.tertiaryContainer,
+                                modifier = Modifier.fillMaxWidth(),
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.WarningAmber,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onTertiaryContainer,
-                                    modifier = Modifier.size(20.dp),
-                                )
-                                Spacer(modifier = Modifier.width(OpenMailboxSpacing.sm))
-                                Text(
-                                    text = stringResource(R.string.backup_passphrase_warning),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
-                                )
-                            }
-                        }
-
-                        StationeryTextField(
-                            value = exportPassphrase,
-                            onValueChange = { exportPassphrase = it },
-                            label = { Text(stringResource(R.string.backup_passphrase_label)) },
-                            singleLine = true,
-                            enabled = !isExporting,
-                            shape = StationeryInputShape,
-                            colors = stationeryTextFieldColors(),
-                            obfuscationMode = if (showExportPassphrase) {
-                                TextObfuscationMode.Visible
-                            } else {
-                                TextObfuscationMode.Hidden
-                            },
-                            keyboardOptions = KeyboardOptions(
-                                keyboardType = KeyboardType.Password,
-                                imeAction = ImeAction.Next,
-                            ),
-                            trailingIcon = {
-                                IconButton(onClick = { showExportPassphrase = !showExportPassphrase }) {
+                                Row(
+                                    modifier = Modifier.padding(OpenMailboxSpacing.md),
+                                    verticalAlignment = Alignment.Top,
+                                ) {
                                     Icon(
-                                        imageVector = if (showExportPassphrase) {
-                                            Icons.Rounded.VisibilityOff
-                                        } else {
-                                            Icons.Rounded.Visibility
-                                        },
-                                        contentDescription = stringResource(
-                                            if (showExportPassphrase) {
-                                                R.string.backup_hide_passphrase_cd
-                                            } else {
-                                                R.string.backup_show_passphrase_cd
-                                            },
-                                        ),
+                                        imageVector = Icons.Rounded.WarningAmber,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                        modifier = Modifier.size(20.dp),
                                     )
-                                }
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-
-                        StationeryTextField(
-                            value = confirmPassphrase,
-                            onValueChange = { confirmPassphrase = it },
-                            label = { Text(stringResource(R.string.backup_confirm_passphrase_label)) },
-                            singleLine = true,
-                            enabled = !isExporting,
-                            shape = StationeryInputShape,
-                            colors = stationeryTextFieldColors(),
-                            isError = confirmPassphrase.isNotEmpty() && exportPassphrase != confirmPassphrase,
-                            supportingText = if (confirmPassphrase.isNotEmpty() && exportPassphrase != confirmPassphrase) {
-                                { Text(stringResource(R.string.backup_passphrase_mismatch)) }
-                            } else {
-                                {
+                                    Spacer(modifier = Modifier.width(OpenMailboxSpacing.sm))
                                     Text(
-                                        pluralStringResource(R.plurals.backup_export_summary, accounts.size, accounts.size),
+                                        text = stringResource(R.string.backup_passphrase_warning),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onTertiaryContainer,
                                     )
                                 }
-                            },
-                            obfuscationMode = if (showExportPassphrase) {
-                                TextObfuscationMode.Visible
-                            } else {
-                                TextObfuscationMode.Hidden
-                            },
-                            keyboardOptions = KeyboardOptions(
-                                keyboardType = KeyboardType.Password,
-                                imeAction = ImeAction.Done,
-                            ),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
+                            }
 
-                        Button(
-                            onClick = {
-                                val dateTag = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
-                                createDocumentLauncher.launch("puremail-backup-$dateTag.ombak")
-                            },
-                            enabled = canExport,
-                            shape = CircleShape,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(52.dp),
-                        ) {
-                            if (isExporting) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(18.dp),
-                                    strokeWidth = 2.dp,
-                                    color = MaterialTheme.colorScheme.onPrimary,
-                                )
-                                Spacer(modifier = Modifier.width(OpenMailboxSpacing.sm))
-                                Text(stringResource(R.string.backup_encrypting))
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Rounded.FileUpload,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                                Spacer(modifier = Modifier.width(OpenMailboxSpacing.sm))
-                                Text(stringResource(R.string.backup_export_button))
+                            StationeryTextField(
+                                value = exportPassphrase,
+                                onValueChange = { exportPassphrase = it },
+                                label = { Text(stringResource(R.string.backup_passphrase_label)) },
+                                singleLine = true,
+                                enabled = !isExporting,
+                                shape = StationeryInputShape,
+                                colors = stationeryTextFieldColors(),
+                                obfuscationMode =
+                                    if (showExportPassphrase) {
+                                        TextObfuscationMode.Visible
+                                    } else {
+                                        TextObfuscationMode.Hidden
+                                    },
+                                keyboardOptions =
+                                    KeyboardOptions(
+                                        keyboardType = KeyboardType.Password,
+                                        imeAction = ImeAction.Next,
+                                    ),
+                                trailingIcon = {
+                                    IconButton(onClick = { showExportPassphrase = !showExportPassphrase }) {
+                                        Icon(
+                                            imageVector =
+                                                if (showExportPassphrase) {
+                                                    Icons.Rounded.VisibilityOff
+                                                } else {
+                                                    Icons.Rounded.Visibility
+                                                },
+                                            contentDescription =
+                                                stringResource(
+                                                    if (showExportPassphrase) {
+                                                        R.string.backup_hide_passphrase_cd
+                                                    } else {
+                                                        R.string.backup_show_passphrase_cd
+                                                    },
+                                                ),
+                                        )
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+
+                            StationeryTextField(
+                                value = confirmPassphrase,
+                                onValueChange = { confirmPassphrase = it },
+                                label = { Text(stringResource(R.string.backup_confirm_passphrase_label)) },
+                                singleLine = true,
+                                enabled = !isExporting,
+                                shape = StationeryInputShape,
+                                colors = stationeryTextFieldColors(),
+                                isError = confirmPassphrase.isNotEmpty() && exportPassphrase != confirmPassphrase,
+                                supportingText =
+                                    if (confirmPassphrase.isNotEmpty() && exportPassphrase != confirmPassphrase) {
+                                        { Text(stringResource(R.string.backup_passphrase_mismatch)) }
+                                    } else {
+                                        {
+                                            Text(
+                                                pluralStringResource(R.plurals.backup_export_summary, accounts.size, accounts.size),
+                                            )
+                                        }
+                                    },
+                                obfuscationMode =
+                                    if (showExportPassphrase) {
+                                        TextObfuscationMode.Visible
+                                    } else {
+                                        TextObfuscationMode.Hidden
+                                    },
+                                keyboardOptions =
+                                    KeyboardOptions(
+                                        keyboardType = KeyboardType.Password,
+                                        imeAction = ImeAction.Done,
+                                    ),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+
+                            Button(
+                                onClick = {
+                                    val dateTag = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
+                                    createDocumentLauncher.launch("puremail-backup-$dateTag.ombak")
+                                },
+                                enabled = canExport,
+                                shape = CircleShape,
+                                modifier =
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .height(52.dp),
+                            ) {
+                                if (isExporting) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.onPrimary,
+                                    )
+                                    Spacer(modifier = Modifier.width(OpenMailboxSpacing.sm))
+                                    Text(stringResource(R.string.backup_encrypting))
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Rounded.FileUpload,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(OpenMailboxSpacing.sm))
+                                    Text(stringResource(R.string.backup_export_button))
+                                }
                             }
                         }
                     }
@@ -371,11 +398,12 @@ fun BackupSettingsScreen(
                     title = stringResource(R.string.backup_import_item_title),
                     subtitle = stringResource(R.string.backup_import_item_subtitle),
                     icon = Icons.Rounded.FileDownload,
-                    onClick = if (!isExporting && !importController.isBusy) {
-                        { importController.launchPicker() }
-                    } else {
-                        null
-                    },
+                    onClick =
+                        if (!isExporting && !importController.isBusy) {
+                            { importController.launchPicker() }
+                        } else {
+                            null
+                        },
                 )
             }
 

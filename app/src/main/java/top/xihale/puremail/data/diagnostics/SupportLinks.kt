@@ -6,7 +6,6 @@ import java.net.URLEncoder
  * Pure Kotlin builders for external support URLs and clipboard environment summaries.
  */
 object SupportLinks {
-
     const val DOCS_URL: String = "https://github.com/xihale/puremail#readme"
     const val ISSUES_BASE_URL: String = "https://github.com/xihale/puremail/issues/new"
 
@@ -18,23 +17,25 @@ object SupportLinks {
         deviceManufacturer: String,
         deviceModel: String,
     ): String {
-        val device = listOf(deviceManufacturer.trim(), deviceModel.trim())
-            .filter { it.isNotEmpty() }
-            .joinToString(" ")
-            .ifEmpty { "Unknown" }
-        val body = buildString {
-            appendLine("## Describe the bug")
-            appendLine("A clear and concise description of what happened.")
-            appendLine()
-            appendLine("## Steps to reproduce")
-            appendLine("1. ")
-            appendLine("2. ")
-            appendLine()
-            appendLine("## Environment")
-            appendLine("- PureMail: v$versionName ($versionCode)")
-            appendLine("- Android: $androidRelease (API $androidSdkInt)")
-            appendLine("- Device: $device")
-        }.trimEnd()
+        val device =
+            listOf(deviceManufacturer.trim(), deviceModel.trim())
+                .filter { it.isNotEmpty() }
+                .joinToString(" ")
+                .ifEmpty { "Unknown" }
+        val body =
+            buildString {
+                appendLine("## Describe the bug")
+                appendLine("A clear and concise description of what happened.")
+                appendLine()
+                appendLine("## Steps to reproduce")
+                appendLine("1. ")
+                appendLine("2. ")
+                appendLine()
+                appendLine("## Environment")
+                appendLine("- PureMail: v$versionName ($versionCode)")
+                appendLine("- Android: $androidRelease (API $androidSdkInt)")
+                appendLine("- Device: $device")
+            }.trimEnd()
 
         val encodedBody = URLEncoder.encode(body, Charsets.UTF_8.name())
         val encodedLabels = URLEncoder.encode("bug", Charsets.UTF_8.name())
@@ -51,10 +52,11 @@ object SupportLinks {
         accountCount: Int,
         debugLoggingEnabled: Boolean,
     ): String {
-        val device = listOf(deviceManufacturer.trim(), deviceModel.trim())
-            .filter { it.isNotEmpty() }
-            .joinToString(" ")
-            .ifEmpty { "Unknown" }
+        val device =
+            listOf(deviceManufacturer.trim(), deviceModel.trim())
+                .filter { it.isNotEmpty() }
+                .joinToString(" ")
+                .ifEmpty { "Unknown" }
         return buildString {
             appendLine("PureMail v$versionName ($versionCode)")
             appendLine("Android $androidRelease (API $androidSdkInt)")

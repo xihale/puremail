@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import top.xihale.puremail.ui.icons.Fingerprint
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -40,6 +39,7 @@ import top.xihale.puremail.R
 import top.xihale.puremail.theme.LocalReduceMotion
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.PureMailSealBadge
+import top.xihale.puremail.ui.icons.Fingerprint
 
 /**
  * Minimalist Material 3 Expressive lock screen overlay rendered over the app
@@ -73,22 +73,24 @@ fun AppLockOverlay(
     }
 
     Surface(
-        modifier = modifier
-            .fillMaxSize()
-            .semantics { isTraversalGroup = true }
-            .pointerInput(Unit) {
-                awaitPointerEventScope {
-                    while (true) {
-                        awaitPointerEvent(PointerEventPass.Final).changes.forEach { it.consume() }
+        modifier =
+            modifier
+                .fillMaxSize()
+                .semantics { isTraversalGroup = true }
+                .pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            awaitPointerEvent(PointerEventPass.Final).changes.forEach { it.consume() }
+                        }
                     }
-                }
-            },
+                },
         color = MaterialTheme.colorScheme.surface,
     ) {
         Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = OpenMailboxSpacing.xxl),
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = OpenMailboxSpacing.xxl),
             contentAlignment = Alignment.Center,
         ) {
             Column(
@@ -107,9 +109,10 @@ fun AppLockOverlay(
                     Surface(
                         shape = CircleShape,
                         color = MaterialTheme.colorScheme.primaryContainer,
-                        modifier = Modifier
-                            .size(30.dp)
-                            .align(Alignment.BottomEnd),
+                        modifier =
+                            Modifier
+                                .size(30.dp)
+                                .align(Alignment.BottomEnd),
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
@@ -126,10 +129,11 @@ fun AppLockOverlay(
 
                 Text(
                     text = stringResource(R.string.security_locked_headline),
-                    style = MaterialTheme.typography.headlineSmall.copy(
-                        fontWeight = FontWeight.SemiBold,
-                        letterSpacing = (-0.5).sp,
-                    ),
+                    style =
+                        MaterialTheme.typography.headlineSmall.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = (-0.5).sp,
+                        ),
                     color = MaterialTheme.colorScheme.onSurface,
                     textAlign = TextAlign.Center,
                 )
@@ -163,9 +167,10 @@ fun AppLockOverlay(
                     Icon(
                         imageVector = Icons.Rounded.Fingerprint,
                         contentDescription = null,
-                        modifier = Modifier
-                            .padding(end = OpenMailboxSpacing.sm)
-                            .size(20.dp),
+                        modifier =
+                            Modifier
+                                .padding(end = OpenMailboxSpacing.sm)
+                                .size(20.dp),
                     )
                     Text(text = stringResource(R.string.security_unlock_button))
                 }

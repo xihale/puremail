@@ -6,33 +6,6 @@ import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
-import top.xihale.puremail.R
-import top.xihale.puremail.core.Account
-import top.xihale.puremail.core.BurstBundleConfig
-import top.xihale.puremail.core.Category
-import top.xihale.puremail.core.DeliveryMode
-import top.xihale.puremail.core.Destination
-import top.xihale.puremail.core.InboxListItem
-import top.xihale.puremail.core.InboxListPage
-import top.xihale.puremail.core.Keyword
-import top.xihale.puremail.core.Mailbox
-import top.xihale.puremail.core.MailboxRole
-import top.xihale.puremail.core.StreamScopeKind
-import top.xihale.puremail.core.SyncStatus
-import top.xihale.puremail.core.ThreadFilter
-import top.xihale.puremail.core.ThreadPage
-import top.xihale.puremail.core.ThreadScope
-import top.xihale.puremail.core.ThreadSummary
-import top.xihale.puremail.data.FilterCriteria
-import top.xihale.puremail.data.LocalFallbackDraft
-import top.xihale.puremail.data.MailRepository
-import top.xihale.puremail.data.SettingsRepository
-import top.xihale.puremail.data.SwipeAction
-import top.xihale.puremail.data.UndoEntry
-import top.xihale.puremail.data.UserSettings
-import top.xihale.puremail.data.cache.CacheManager
-import top.xihale.puremail.util.UserFacingErrorMapper
-import top.xihale.puremail.util.runSuspendCatching
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
@@ -60,31 +33,73 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import top.xihale.puremail.R
+import top.xihale.puremail.core.Account
+import top.xihale.puremail.core.BurstBundleConfig
+import top.xihale.puremail.core.Category
+import top.xihale.puremail.core.DeliveryMode
+import top.xihale.puremail.core.Destination
+import top.xihale.puremail.core.InboxListItem
+import top.xihale.puremail.core.InboxListPage
+import top.xihale.puremail.core.Keyword
+import top.xihale.puremail.core.Mailbox
+import top.xihale.puremail.core.MailboxRole
+import top.xihale.puremail.core.StreamScopeKind
+import top.xihale.puremail.core.SyncStatus
+import top.xihale.puremail.core.ThreadFilter
+import top.xihale.puremail.core.ThreadPage
+import top.xihale.puremail.core.ThreadScope
+import top.xihale.puremail.core.ThreadSummary
+import top.xihale.puremail.data.FilterCriteria
+import top.xihale.puremail.data.LocalFallbackDraft
+import top.xihale.puremail.data.MailRepository
+import top.xihale.puremail.data.SettingsRepository
+import top.xihale.puremail.data.SwipeAction
+import top.xihale.puremail.data.UndoEntry
+import top.xihale.puremail.data.UserSettings
+import top.xihale.puremail.data.cache.CacheManager
+import top.xihale.puremail.util.UserFacingErrorMapper
+import top.xihale.puremail.util.runSuspendCatching
 
 @Immutable
 sealed interface PaginationState {
     data object Idle : PaginationState
+
     data object LoadingLocalPage : PaginationState
+
     data object LoadingOlderFromServer : PaginationState
+
     data object ReachedServerEnd : PaginationState
 }
 
 @Immutable
 sealed interface MailboxSheet {
     data object Filters : MailboxSheet
+
     data object AccountSwitcher : MailboxSheet
-    data class Remind(val thread: ThreadSummary) : MailboxSheet
-    data class Move(val threads: List<ThreadSummary>) : MailboxSheet
+
+    data class Remind(
+        val thread: ThreadSummary,
+    ) : MailboxSheet
+
+    data class Move(
+        val threads: List<ThreadSummary>,
+    ) : MailboxSheet
 }
 
 @Immutable
 sealed interface InboxSyncBannerState {
     data object None : InboxSyncBannerState
-    data class AuthRequired(val accountId: String) : InboxSyncBannerState
+
+    data class AuthRequired(
+        val accountId: String,
+    ) : InboxSyncBannerState
+
     data class SyncError(
         val accountId: String,
         @param:StringRes val messageRes: Int,
     ) : InboxSyncBannerState
+
     data object Offline : InboxSyncBannerState
 }
 
@@ -109,8 +124,9 @@ data class MailboxUiState(
 ) {
     val isSelectionMode: Boolean get() = selectedThreadKeys.isNotEmpty()
     val isLoadingMore: Boolean
-        get() = pagination is PaginationState.LoadingLocalPage ||
-            pagination is PaginationState.LoadingOlderFromServer
+        get() =
+            pagination is PaginationState.LoadingLocalPage ||
+                pagination is PaginationState.LoadingOlderFromServer
     val isLoadingOlderFromServer: Boolean
         get() = pagination is PaginationState.LoadingOlderFromServer
     val hasReachedServerEnd: Boolean
@@ -125,7 +141,6 @@ class MailboxViewModel(
     private val ioDispatcher: CoroutineDispatcher = mailRepository.ioDispatcher,
     private val cacheManager: CacheManager? = null,
 ) : ViewModel() {
-
     private data class UnreadCategoriesCacheKey(
         val scope: ThreadScope,
         val filter: ThreadFilter,
@@ -153,71 +168,79 @@ class MailboxViewModel(
     val activeUndo: StateFlow<UndoEntry?> = mailRepository.undoManager.activeEntry
     val localFallbackDrafts: StateFlow<List<LocalFallbackDraft>> = mailRepository.localFallbackDrafts
 
-    val showCategories: StateFlow<Boolean> = combine(
-        _uiState.map { it.scope }.distinctUntilChanged(),
-        mailRepository.mailboxes
-            .map { list -> list.associate { it.id to it.role } }
-            .distinctUntilChanged(),
-        settingsRepository.settings.map { it.categoriesEnabled }.distinctUntilChanged(),
-    ) { scope, mailboxRoles, categoriesEnabled ->
-        if (!categoriesEnabled) return@combine false
-        when (scope) {
-            is ThreadScope.Unified -> true
-            is ThreadScope.Mailbox -> mailboxRoles[scope.mailboxId] == MailboxRole.INBOX
-            is ThreadScope.Snoozed -> false
-        }
-    }.distinctUntilChanged()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
-
-    val inboxSyncBannerState: StateFlow<InboxSyncBannerState> = combine(
-        _uiState.map { it.scope }.distinctUntilChanged(),
-        mailRepository.mailboxes
-            .map { list -> list.associate { it.id to it.accountId } }
-            .distinctUntilChanged(),
-        mailRepository.accounts
-            .map { list -> list.map { it.id } }
-            .distinctUntilChanged(),
-        mailRepository.syncStates,
-        mailRepository.authRequiredAccountIds,
-    ) { scope, mailboxAccounts, accountIds, states, authRequiredIds ->
-        val scopedAccountIds = when (scope) {
-            is ThreadScope.Mailbox -> mailboxAccounts[scope.mailboxId]?.let { listOf(it) }.orEmpty()
-            is ThreadScope.Unified, is ThreadScope.Snoozed -> {
-                if (accountIds.isNotEmpty()) {
-                    accountIds
-                } else {
-                    (authRequiredIds + states.keys).toList()
-                }
+    val showCategories: StateFlow<Boolean> =
+        combine(
+            _uiState.map { it.scope }.distinctUntilChanged(),
+            mailRepository.mailboxes
+                .map { list -> list.associate { it.id to it.role } }
+                .distinctUntilChanged(),
+            settingsRepository.settings.map { it.categoriesEnabled }.distinctUntilChanged(),
+        ) { scope, mailboxRoles, categoriesEnabled ->
+            if (!categoriesEnabled) return@combine false
+            when (scope) {
+                is ThreadScope.Unified -> true
+                is ThreadScope.Mailbox -> mailboxRoles[scope.mailboxId] == MailboxRole.INBOX
+                is ThreadScope.Snoozed -> false
             }
-        }
-        val authAccountId = scopedAccountIds.firstOrNull { it in authRequiredIds }
-        if (authAccountId != null) {
-            return@combine InboxSyncBannerState.AuthRequired(authAccountId)
-        }
-        val failedEntry = scopedAccountIds.firstNotNullOfOrNull { id ->
-            val failed = states[id] as? SyncStatus.Failed ?: return@firstNotNullOfOrNull null
-            id to UserFacingErrorMapper.mapSyncFailure(failed).messageRes
-        }
-        if (failedEntry != null) {
-            return@combine InboxSyncBannerState.SyncError(
-                accountId = failedEntry.first,
-                messageRes = failedEntry.second,
-            )
-        }
-        if (scopedAccountIds.isNotEmpty() && scopedAccountIds.all { states[it] is SyncStatus.Offline }) {
-            return@combine InboxSyncBannerState.Offline
-        }
-        InboxSyncBannerState.None
-    }.distinctUntilChanged()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), InboxSyncBannerState.None)
+        }.distinctUntilChanged()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
 
-    val hasDrawerAttention: StateFlow<Boolean> = combine(
-        mailRepository.syncStates,
-        mailRepository.authRequiredAccountIds,
-    ) { states, authRequiredIds ->
-        authRequiredIds.isNotEmpty() || states.values.any { it is SyncStatus.Failed }
-    }.distinctUntilChanged()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+    val inboxSyncBannerState: StateFlow<InboxSyncBannerState> =
+        combine(
+            _uiState.map { it.scope }.distinctUntilChanged(),
+            mailRepository.mailboxes
+                .map { list -> list.associate { it.id to it.accountId } }
+                .distinctUntilChanged(),
+            mailRepository.accounts
+                .map { list -> list.map { it.id } }
+                .distinctUntilChanged(),
+            mailRepository.syncStates,
+            mailRepository.authRequiredAccountIds,
+        ) { scope, mailboxAccounts, accountIds, states, authRequiredIds ->
+            val scopedAccountIds =
+                when (scope) {
+                    is ThreadScope.Mailbox -> {
+                        mailboxAccounts[scope.mailboxId]?.let { listOf(it) }.orEmpty()
+                    }
+
+                    is ThreadScope.Unified, is ThreadScope.Snoozed -> {
+                        if (accountIds.isNotEmpty()) {
+                            accountIds
+                        } else {
+                            (authRequiredIds + states.keys).toList()
+                        }
+                    }
+                }
+            val authAccountId = scopedAccountIds.firstOrNull { it in authRequiredIds }
+            if (authAccountId != null) {
+                return@combine InboxSyncBannerState.AuthRequired(authAccountId)
+            }
+            val failedEntry =
+                scopedAccountIds.firstNotNullOfOrNull { id ->
+                    val failed = states[id] as? SyncStatus.Failed ?: return@firstNotNullOfOrNull null
+                    id to UserFacingErrorMapper.mapSyncFailure(failed).messageRes
+                }
+            if (failedEntry != null) {
+                return@combine InboxSyncBannerState.SyncError(
+                    accountId = failedEntry.first,
+                    messageRes = failedEntry.second,
+                )
+            }
+            if (scopedAccountIds.isNotEmpty() && scopedAccountIds.all { states[it] is SyncStatus.Offline }) {
+                return@combine InboxSyncBannerState.Offline
+            }
+            InboxSyncBannerState.None
+        }.distinctUntilChanged()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), InboxSyncBannerState.None)
+
+    val hasDrawerAttention: StateFlow<Boolean> =
+        combine(
+            mailRepository.syncStates,
+            mailRepository.authRequiredAccountIds,
+        ) { states, authRequiredIds ->
+            authRequiredIds.isNotEmpty() || states.values.any { it is SyncStatus.Failed }
+        }.distinctUntilChanged()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
     private var loadJob: Job? = null
     private var unreadCategoriesJob: Job? = null
@@ -226,10 +249,11 @@ class MailboxViewModel(
     private var prefetchJob: Job? = null
     private var scopeGeneration: Long = 0L
     private var consecutiveEmptyOlderFetches: Int = 0
-    private val softReloadRequests = MutableSharedFlow<Unit>(
-        extraBufferCapacity = 1,
-        onBufferOverflow = BufferOverflow.DROP_OLDEST,
-    )
+    private val softReloadRequests =
+        MutableSharedFlow<Unit>(
+            extraBufferCapacity = 1,
+            onBufferOverflow = BufferOverflow.DROP_OLDEST,
+        )
     private var unreadCacheGeneration: Long = 0L
     private var cachedUnreadKey: UnreadCategoriesCacheKey? = null
     private var cachedUnreadCategories: Set<Category> = emptySet()
@@ -245,8 +269,7 @@ class MailboxViewModel(
                     .onEach { invalidateUnreadCategoriesCache() }
                     .map { Unit },
                 softReloadRequests,
-            )
-                .debounce(RELOAD_DEBOUNCE_MS)
+            ).debounce(RELOAD_DEBOUNCE_MS)
                 .collect {
                     if (_uiState.value.pagination !is PaginationState.LoadingOlderFromServer) {
                         loadThreads(showLoading = false)
@@ -262,8 +285,7 @@ class MailboxViewModel(
                         it.categoriesEnabled,
                         it.unbundledStreams,
                     )
-                }
-                .distinctUntilChanged()
+                }.distinctUntilChanged()
                 .drop(1)
                 .collect {
                     loadThreads(showLoading = false, resetToHead = true)
@@ -286,20 +308,22 @@ class MailboxViewModel(
         val initialFilter = currentThreadFilter()
         val initialCategory = activeCategoryOrNull()
         val initialBurstConfig = currentBurstConfig()
-        val cachedInitial = mailRepository.getCachedInboxListPage(
-            scope = initialScope,
-            filter = initialFilter,
-            category = initialCategory,
-            burstConfig = initialBurstConfig,
-        )
-        if (cachedInitial != null) {
-            val flattened = flattenDisplayItems(cachedInitial.items)
-            lastLoadedSnapshotKey = LoadedListSnapshotKey(
+        val cachedInitial =
+            mailRepository.getCachedInboxListPage(
                 scope = initialScope,
-                category = initialCategory,
                 filter = initialFilter,
+                category = initialCategory,
                 burstConfig = initialBurstConfig,
             )
+        if (cachedInitial != null) {
+            val flattened = flattenDisplayItems(cachedInitial.items)
+            lastLoadedSnapshotKey =
+                LoadedListSnapshotKey(
+                    scope = initialScope,
+                    category = initialCategory,
+                    filter = initialFilter,
+                    burstConfig = initialBurstConfig,
+                )
             lastObservedCursor = cachedInitial.nextCursor
             hasLoadedAdditionalPages = false
             _uiState.update { current ->
@@ -328,15 +352,22 @@ class MailboxViewModel(
     private fun affectsCurrentScope(changedIds: Set<String>): Boolean {
         if (changedIds.isEmpty()) return true
         return when (val scope = _uiState.value.scope) {
-            is ThreadScope.Mailbox -> scope.mailboxId in changedIds
-            is ThreadScope.Snoozed -> true
+            is ThreadScope.Mailbox -> {
+                scope.mailboxId in changedIds
+            }
+
+            is ThreadScope.Snoozed -> {
+                true
+            }
+
             is ThreadScope.Unified -> {
                 val knownMailboxes = mailboxes.value
                 if (knownMailboxes.isEmpty()) return true
-                val inboxIds = knownMailboxes
-                    .asSequence()
-                    .filter { it.role == MailboxRole.INBOX }
-                    .mapTo(HashSet()) { it.id }
+                val inboxIds =
+                    knownMailboxes
+                        .asSequence()
+                        .filter { it.role == MailboxRole.INBOX }
+                        .mapTo(HashSet()) { it.id }
                 val knownIds = knownMailboxes.mapTo(HashSet()) { it.id }
                 changedIds.any { id -> id in inboxIds || id !in knownIds }
             }
@@ -370,7 +401,11 @@ class MailboxViewModel(
         switchView(scope = current.scope, category = category, clearError = false)
     }
 
-    private fun switchView(scope: ThreadScope, category: Category, clearError: Boolean) {
+    private fun switchView(
+        scope: ThreadScope,
+        category: Category,
+        clearError: Boolean,
+    ) {
         scopeGeneration += 1L
         consecutiveEmptyOlderFetches = 0
         unreadCategoriesJob?.cancel()
@@ -383,23 +418,25 @@ class MailboxViewModel(
         prefetchJob = null
         val nextCategory = activeCategoryFor(scope, category)
         val nextFilter = currentThreadFilter()
-        val cached = mailRepository.getCachedInboxListPage(
-            scope = scope,
-            filter = nextFilter,
-            category = nextCategory,
-            burstConfig = currentBurstConfig(),
-        )
-        val cachedThreads = cached?.let { flattenDisplayItems(it.items) }
-        lastLoadedSnapshotKey = if (cached != null) {
-            LoadedListSnapshotKey(
+        val cached =
+            mailRepository.getCachedInboxListPage(
                 scope = scope,
-                category = nextCategory,
                 filter = nextFilter,
+                category = nextCategory,
                 burstConfig = currentBurstConfig(),
             )
-        } else {
-            null
-        }
+        val cachedThreads = cached?.let { flattenDisplayItems(it.items) }
+        lastLoadedSnapshotKey =
+            if (cached != null) {
+                LoadedListSnapshotKey(
+                    scope = scope,
+                    category = nextCategory,
+                    filter = nextFilter,
+                    burstConfig = currentBurstConfig(),
+                )
+            } else {
+                null
+            }
         lastObservedCursor = cached?.nextCursor
         hasLoadedAdditionalPages = false
         _uiState.update {
@@ -424,10 +461,11 @@ class MailboxViewModel(
 
     fun refresh() {
         val targetScope = _uiState.value.scope
-        val accountId = when (targetScope) {
-            is ThreadScope.Unified, is ThreadScope.Snoozed -> null
-            is ThreadScope.Mailbox -> mailboxes.value.firstOrNull { it.id == targetScope.mailboxId }?.accountId
-        }
+        val accountId =
+            when (targetScope) {
+                is ThreadScope.Unified, is ThreadScope.Snoozed -> null
+                is ThreadScope.Mailbox -> mailboxes.value.firstOrNull { it.id == targetScope.mailboxId }?.accountId
+            }
         performRefresh(accountId)
     }
 
@@ -443,83 +481,87 @@ class MailboxViewModel(
         loadMoreJob?.cancel()
         loadMoreJob = null
         refreshJob?.cancel()
-        refreshJob = viewModelScope.launch {
-            _uiState.update {
-                it.copy(
-                    isRefreshing = true,
-                    pagination = PaginationState.Idle,
-                    errorMessage = null,
-                    errorMessageRes = null,
-                )
-            }
-            val startMs = System.currentTimeMillis()
-            try {
-                val targetAccountIds = if (accountId != null) {
-                    listOf(accountId)
-                } else {
-                    accounts.value.map { it.id }
-                }
-                invalidateUnreadCategoriesCache()
-                runSuspendCatching { mailRepository.surfaceDueReminders() }
-                val syncResult = runSuspendCatching { mailRepository.syncNowOrThrow(accountId) }
-                if (syncResult.isFailure) {
-                    val err = syncResult.exceptionOrNull()
-                    val mapped = err?.let {
-                        UserFacingErrorMapper.map(it, fallbackRes = R.string.inbox_error_sync_failed)
-                    }
-                    Log.w(
-                        TAG,
-                        "Manual refresh failed: ${mapped?.diagnosticDetail ?: UserFacingErrorMapper.sanitizeDiagnostic(err?.message)}",
+        refreshJob =
+            viewModelScope.launch {
+                _uiState.update {
+                    it.copy(
+                        isRefreshing = true,
+                        pagination = PaginationState.Idle,
+                        errorMessage = null,
+                        errorMessageRes = null,
                     )
-                    if (scopeGeneration == expectedGeneration) {
-                        _uiState.update {
-                            it.copy(
-                                errorMessage = null,
-                                errorMessageRes = mapped?.messageRes ?: R.string.inbox_error_sync_failed,
-                            )
+                }
+                val startMs = System.currentTimeMillis()
+                try {
+                    val targetAccountIds =
+                        if (accountId != null) {
+                            listOf(accountId)
+                        } else {
+                            accounts.value.map { it.id }
                         }
-                    }
-                    return@launch
-                }
-                awaitSyncCycle(
-                    targetAccountIds = targetAccountIds,
-                    startTimeoutMs = REFRESH_SYNC_START_TIMEOUT_MS,
-                    finishTimeoutMs = REFRESH_SYNC_FINISH_TIMEOUT_MS,
-                    expectedGeneration = expectedGeneration,
-                )
-                if (scopeGeneration == expectedGeneration) {
-                    loadThreadsSuspend(
-                        showLoading = false,
-                        expectedGeneration = expectedGeneration,
-                        resetToHead = true,
-                    )
-                    val failedStatus = targetAccountIds
-                        .mapNotNull { id -> syncStates.value[id] as? SyncStatus.Failed }
-                        .firstOrNull()
-                    if (failedStatus != null) {
-                        val mapped = UserFacingErrorMapper.mapSyncFailure(failedStatus)
+                    invalidateUnreadCategoriesCache()
+                    runSuspendCatching { mailRepository.surfaceDueReminders() }
+                    val syncResult = runSuspendCatching { mailRepository.syncNowOrThrow(accountId) }
+                    if (syncResult.isFailure) {
+                        val err = syncResult.exceptionOrNull()
+                        val mapped =
+                            err?.let {
+                                UserFacingErrorMapper.map(it, fallbackRes = R.string.inbox_error_sync_failed)
+                            }
                         Log.w(
                             TAG,
-                            "Manual refresh sync failed (${failedStatus.kind}): ${mapped.diagnosticDetail ?: UserFacingErrorMapper.sanitizeDiagnostic(failedStatus.message)}",
+                            "Manual refresh failed: ${mapped?.diagnosticDetail ?: UserFacingErrorMapper.sanitizeDiagnostic(err?.message)}",
                         )
-                        _uiState.update {
-                            it.copy(
-                                errorMessage = null,
-                                errorMessageRes = mapped.messageRes,
+                        if (scopeGeneration == expectedGeneration) {
+                            _uiState.update {
+                                it.copy(
+                                    errorMessage = null,
+                                    errorMessageRes = mapped?.messageRes ?: R.string.inbox_error_sync_failed,
+                                )
+                            }
+                        }
+                        return@launch
+                    }
+                    awaitSyncCycle(
+                        targetAccountIds = targetAccountIds,
+                        startTimeoutMs = REFRESH_SYNC_START_TIMEOUT_MS,
+                        finishTimeoutMs = REFRESH_SYNC_FINISH_TIMEOUT_MS,
+                        expectedGeneration = expectedGeneration,
+                    )
+                    if (scopeGeneration == expectedGeneration) {
+                        loadThreadsSuspend(
+                            showLoading = false,
+                            expectedGeneration = expectedGeneration,
+                            resetToHead = true,
+                        )
+                        val failedStatus =
+                            targetAccountIds
+                                .mapNotNull { id -> syncStates.value[id] as? SyncStatus.Failed }
+                                .firstOrNull()
+                        if (failedStatus != null) {
+                            val mapped = UserFacingErrorMapper.mapSyncFailure(failedStatus)
+                            Log.w(
+                                TAG,
+                                "Manual refresh sync failed (${failedStatus.kind}): ${mapped.diagnosticDetail ?: UserFacingErrorMapper.sanitizeDiagnostic(failedStatus.message)}",
                             )
+                            _uiState.update {
+                                it.copy(
+                                    errorMessage = null,
+                                    errorMessageRes = mapped.messageRes,
+                                )
+                            }
                         }
                     }
-                }
-                val remainingMs = MIN_REFRESH_INDICATOR_MS - (System.currentTimeMillis() - startMs)
-                if (remainingMs > 0L && scopeGeneration == expectedGeneration) {
-                    delay(remainingMs)
-                }
-            } finally {
-                if (scopeGeneration == expectedGeneration) {
-                    _uiState.update { it.copy(isRefreshing = false) }
+                    val remainingMs = MIN_REFRESH_INDICATOR_MS - (System.currentTimeMillis() - startMs)
+                    if (remainingMs > 0L && scopeGeneration == expectedGeneration) {
+                        delay(remainingMs)
+                    }
+                } finally {
+                    if (scopeGeneration == expectedGeneration) {
+                        _uiState.update { it.copy(isRefreshing = false) }
+                    }
                 }
             }
-        }
     }
 
     private suspend fun awaitSyncCycle(
@@ -529,12 +571,13 @@ class MailboxViewModel(
         expectedGeneration: Long,
     ) {
         if (targetAccountIds.isEmpty()) return
-        val enteredSyncing = withTimeoutOrNull(startTimeoutMs) {
-            syncStates.first { states ->
-                targetAccountIds.any { id -> states[id] is SyncStatus.Syncing }
-            }
-            true
-        } ?: false
+        val enteredSyncing =
+            withTimeoutOrNull(startTimeoutMs) {
+                syncStates.first { states ->
+                    targetAccountIds.any { id -> states[id] is SyncStatus.Syncing }
+                }
+                true
+            } ?: false
         if (enteredSyncing && scopeGeneration == expectedGeneration) {
             withTimeoutOrNull(finishTimeoutMs) {
                 syncStates.first { states ->
@@ -564,91 +607,97 @@ class MailboxViewModel(
         val targetScope = current.scope
         val targetCategory = current.selectedCategory
         loadMoreJob?.cancel()
-        loadMoreJob = viewModelScope.launch {
-            _uiState.update { it.copy(pagination = PaginationState.LoadingLocalPage) }
-            try {
-                val filter = currentThreadFilter()
-                val category = activeCategoryOrNull()
-                val burstConfig = currentBurstConfig()
-                val result = runSuspendCatching {
-                    mailRepository.listInboxItems(
-                        scope = targetScope,
-                        filter = filter,
-                        category = category,
-                        cursor = cursor,
-                        limit = DEFAULT_PAGE_SIZE,
-                        burstConfig = burstConfig,
-                    )
-                }
-                if (scopeGeneration != expectedGeneration) return@launch
-                result.onSuccess { page ->
-                    if (page.nextCursor != null) {
-                        lastObservedCursor = page.nextCursor
-                    }
-                    _uiState.update { state ->
-                        if (scopeGeneration != expectedGeneration ||
-                            state.scope != targetScope ||
-                            state.selectedCategory != targetCategory
-                        ) {
-                            return@update state
+        loadMoreJob =
+            viewModelScope.launch {
+                _uiState.update { it.copy(pagination = PaginationState.LoadingLocalPage) }
+                try {
+                    val filter = currentThreadFilter()
+                    val category = activeCategoryOrNull()
+                    val burstConfig = currentBurstConfig()
+                    val result =
+                        runSuspendCatching {
+                            mailRepository.listInboxItems(
+                                scope = targetScope,
+                                filter = filter,
+                                category = category,
+                                cursor = cursor,
+                                limit = DEFAULT_PAGE_SIZE,
+                                burstConfig = burstConfig,
+                            )
                         }
-                        val mergedItems = mergeCursorPageItems(
-                            existingItems = state.displayItems,
-                            incomingItems = page.items,
-                            burstConfig = burstConfig,
-                        )
-                        val mergedThreads = flattenDisplayItems(mergedItems)
-                        if (mergedThreads.size > state.threads.size) {
-                            hasLoadedAdditionalPages = true
+                    if (scopeGeneration != expectedGeneration) return@launch
+                    result
+                        .onSuccess { page ->
+                            if (page.nextCursor != null) {
+                                lastObservedCursor = page.nextCursor
+                            }
+                            _uiState.update { state ->
+                                if (scopeGeneration != expectedGeneration ||
+                                    state.scope != targetScope ||
+                                    state.selectedCategory != targetCategory
+                                ) {
+                                    return@update state
+                                }
+                                val mergedItems =
+                                    mergeCursorPageItems(
+                                        existingItems = state.displayItems,
+                                        incomingItems = page.items,
+                                        burstConfig = burstConfig,
+                                    )
+                                val mergedThreads = flattenDisplayItems(mergedItems)
+                                if (mergedThreads.size > state.threads.size) {
+                                    hasLoadedAdditionalPages = true
+                                }
+                                state.copy(
+                                    displayItems = mergedItems,
+                                    threads = mergedThreads,
+                                    rawThreadCount = mergedThreads.size,
+                                    nextCursor = page.nextCursor,
+                                    pagination = PaginationState.Idle,
+                                )
+                            }
+                        }.onFailure { err ->
+                            Log.w(TAG, "Failed to load local page: ${err.message}", err)
+                            val mapped = UserFacingErrorMapper.map(err, fallbackRes = R.string.inbox_error_load_conversations)
+                            _uiState.update { state ->
+                                if (scopeGeneration != expectedGeneration) return@update state
+                                state.copy(
+                                    pagination = PaginationState.Idle,
+                                    errorMessage = null,
+                                    errorMessageRes = mapped.messageRes,
+                                )
+                            }
                         }
-                        state.copy(
-                            displayItems = mergedItems,
-                            threads = mergedThreads,
-                            rawThreadCount = mergedThreads.size,
-                            nextCursor = page.nextCursor,
-                            pagination = PaginationState.Idle,
-                        )
-                    }
-                }.onFailure { err ->
-                    Log.w(TAG, "Failed to load local page: ${err.message}", err)
-                    val mapped = UserFacingErrorMapper.map(err, fallbackRes = R.string.inbox_error_load_conversations)
-                    _uiState.update { state ->
-                        if (scopeGeneration != expectedGeneration) return@update state
-                        state.copy(
-                            pagination = PaginationState.Idle,
-                            errorMessage = null,
-                            errorMessageRes = mapped.messageRes,
-                        )
-                    }
-                }
-            } finally {
-                if (scopeGeneration == expectedGeneration) {
-                    _uiState.update { state ->
-                        if (state.pagination is PaginationState.LoadingLocalPage) {
-                            state.copy(pagination = PaginationState.Idle)
-                        } else {
-                            state
+                } finally {
+                    if (scopeGeneration == expectedGeneration) {
+                        _uiState.update { state ->
+                            if (state.pagination is PaginationState.LoadingLocalPage) {
+                                state.copy(pagination = PaginationState.Idle)
+                            } else {
+                                state
+                            }
                         }
                     }
                 }
             }
-        }
     }
 
     private fun loadOlderFromServer() {
         val current = _uiState.value
         if (current.isLoading || current.isLoadingMore) return
         val targetScope = current.scope
-        val targetMailboxes = when (targetScope) {
-            is ThreadScope.Mailbox -> mailboxes.value.filter { it.id == targetScope.mailboxId }
-            is ThreadScope.Unified -> mailboxes.value.filter { it.role == MailboxRole.INBOX }
-            is ThreadScope.Snoozed -> emptyList()
-        }
-        val targetMailboxIds = when (targetScope) {
-            is ThreadScope.Mailbox -> listOf(targetScope.mailboxId)
-            is ThreadScope.Unified -> targetMailboxes.map { it.id }
-            is ThreadScope.Snoozed -> emptyList()
-        }
+        val targetMailboxes =
+            when (targetScope) {
+                is ThreadScope.Mailbox -> mailboxes.value.filter { it.id == targetScope.mailboxId }
+                is ThreadScope.Unified -> mailboxes.value.filter { it.role == MailboxRole.INBOX }
+                is ThreadScope.Snoozed -> emptyList()
+            }
+        val targetMailboxIds =
+            when (targetScope) {
+                is ThreadScope.Mailbox -> listOf(targetScope.mailboxId)
+                is ThreadScope.Unified -> targetMailboxes.map { it.id }
+                is ThreadScope.Snoozed -> emptyList()
+            }
         if (targetMailboxIds.isEmpty()) {
             _uiState.update { it.copy(pagination = PaginationState.ReachedServerEnd) }
             return
@@ -662,177 +711,192 @@ class MailboxViewModel(
         val targetAccountIds = targetMailboxes.mapTo(HashSet()) { it.accountId }
         val beforeCount = current.rawThreadCount
         loadMoreJob?.cancel()
-        loadMoreJob = viewModelScope.launch {
-            _uiState.update { it.copy(pagination = PaginationState.LoadingOlderFromServer) }
-            try {
-                val dispatchResult = runSuspendCatching {
-                    coroutineScope {
-                        targetMailboxIds.map { mailboxId ->
-                            async { mailRepository.loadOlder(mailboxId) }
-                        }.awaitAll()
+        loadMoreJob =
+            viewModelScope.launch {
+                _uiState.update { it.copy(pagination = PaginationState.LoadingOlderFromServer) }
+                try {
+                    val dispatchResult =
+                        runSuspendCatching {
+                            coroutineScope {
+                                targetMailboxIds
+                                    .map { mailboxId ->
+                                        async { mailRepository.loadOlder(mailboxId) }
+                                    }.awaitAll()
+                            }
+                        }
+                    if (scopeGeneration != expectedGeneration) return@launch
+                    if (dispatchResult.isFailure) {
+                        val err = dispatchResult.exceptionOrNull()
+                        if (err != null) {
+                            Log.w(TAG, "Failed to load older messages: ${err.message}", err)
+                        }
+                        val mapped =
+                            err?.let {
+                                UserFacingErrorMapper.map(it, fallbackRes = R.string.inbox_error_load_conversations)
+                            }
+                        _uiState.update { state ->
+                            if (scopeGeneration != expectedGeneration) return@update state
+                            state.copy(
+                                pagination = PaginationState.ReachedServerEnd,
+                                errorMessage = null,
+                                errorMessageRes = mapped?.messageRes,
+                            )
+                        }
+                        return@launch
                     }
-                }
-                if (scopeGeneration != expectedGeneration) return@launch
-                if (dispatchResult.isFailure) {
-                    val err = dispatchResult.exceptionOrNull()
-                    if (err != null) {
-                        Log.w(TAG, "Failed to load older messages: ${err.message}", err)
-                    }
-                    val mapped = err?.let {
-                        UserFacingErrorMapper.map(it, fallbackRes = R.string.inbox_error_load_conversations)
-                    }
-                    _uiState.update { state ->
-                        if (scopeGeneration != expectedGeneration) return@update state
-                        state.copy(
-                            pagination = PaginationState.ReachedServerEnd,
-                            errorMessage = null,
-                            errorMessageRes = mapped?.messageRes,
-                        )
-                    }
-                    return@launch
-                }
 
-                // Wait briefly for the Rust sync worker to enter Syncing (or emit mailboxChanges),
-                // then wait for it to finish syncing the older time window.
-                awaitSyncCycle(
-                    targetAccountIds = targetAccountIds,
-                    startTimeoutMs = OLDER_SYNC_START_TIMEOUT_MS,
-                    finishTimeoutMs = OLDER_SYNC_FINISH_TIMEOUT_MS,
-                    expectedGeneration = expectedGeneration,
-                )
-                if (scopeGeneration != expectedGeneration) return@launch
-
-                val failedStatus = targetAccountIds
-                    .mapNotNull { id -> syncStates.value[id] as? SyncStatus.Failed }
-                    .firstOrNull()
-                if (failedStatus != null) {
-                    Log.w(TAG, "Sync failed while loading older messages (${failedStatus.kind}): ${failedStatus.message}")
-                    val mapped = UserFacingErrorMapper.mapSyncFailure(failedStatus)
-                    _uiState.update {
-                        it.copy(
-                            pagination = PaginationState.Idle,
-                            errorMessage = null,
-                            errorMessageRes = mapped.messageRes,
-                        )
-                    }
-                    return@launch
-                }
-
-                val beforeAppendState = _uiState.value
-                val targetCategory = beforeAppendState.selectedCategory
-                val tailCursor = deriveTailCursor(beforeAppendState)
-                val filter = currentThreadFilter()
-                val category = activeCategoryOrNull()
-                val burstConfig = currentBurstConfig()
-                val pageResult = runSuspendCatching {
-                    mailRepository.listInboxItems(
-                        scope = targetScope,
-                        filter = filter,
-                        category = category,
-                        cursor = tailCursor,
-                        limit = DEFAULT_PAGE_SIZE,
-                        burstConfig = burstConfig,
+                    // Wait briefly for the Rust sync worker to enter Syncing (or emit mailboxChanges),
+                    // then wait for it to finish syncing the older time window.
+                    awaitSyncCycle(
+                        targetAccountIds = targetAccountIds,
+                        startTimeoutMs = OLDER_SYNC_START_TIMEOUT_MS,
+                        finishTimeoutMs = OLDER_SYNC_FINISH_TIMEOUT_MS,
+                        expectedGeneration = expectedGeneration,
                     )
-                }
-                if (scopeGeneration != expectedGeneration) return@launch
-                var fetchFailed = false
-                pageResult.onSuccess { page ->
-                    if (page.nextCursor != null) {
-                        lastObservedCursor = page.nextCursor
-                    }
-                    _uiState.update { state ->
-                        if (scopeGeneration != expectedGeneration ||
-                            state.scope != targetScope ||
-                            state.selectedCategory != targetCategory
-                        ) {
-                            return@update state
-                        }
-                        val existingItemKeys = state.displayItems.mapTo(HashSet()) { it.listKey }
-                        val existingThreadKeys = state.threads.mapTo(HashSet()) { it.key }
-                        val appendedItems = page.items.filter { item ->
-                            item.listKey !in existingItemKeys &&
-                                item.memberThreads.none { it.key in existingThreadKeys }
-                        }
-                        val appendedThreads = flattenDisplayItems(appendedItems)
-                        if (appendedItems.isNotEmpty() && state.displayItems.isNotEmpty()) {
-                            hasLoadedAdditionalPages = true
-                        }
-                        val mergedItems = if (appendedItems.isEmpty()) {
-                            state.displayItems
-                        } else {
-                            state.displayItems + appendedItems
-                        }
-                        val mergedThreads = if (appendedThreads.isEmpty()) {
-                            state.threads
-                        } else {
-                            state.threads + appendedThreads
-                        }
-                        state.copy(
-                            displayItems = mergedItems,
-                            threads = mergedThreads,
-                            rawThreadCount = mergedThreads.size,
-                            nextCursor = page.nextCursor,
-                            errorMessage = null,
-                            errorMessageRes = null,
-                        )
-                    }
-                }.onFailure { err ->
-                    fetchFailed = true
-                    Log.w(TAG, "Failed to load newly synced older page: ${err.message}", err)
-                    val mapped = UserFacingErrorMapper.map(err, fallbackRes = R.string.inbox_error_load_conversations)
-                    _uiState.update { state ->
-                        if (scopeGeneration != expectedGeneration) return@update state
-                        state.copy(
-                            pagination = PaginationState.Idle,
-                            errorMessage = null,
-                            errorMessageRes = mapped.messageRes,
-                        )
-                    }
-                }
-                if (fetchFailed || scopeGeneration != expectedGeneration) return@launch
+                    if (scopeGeneration != expectedGeneration) return@launch
 
-                val afterState = _uiState.value
-                val grew = afterState.rawThreadCount > beforeCount || afterState.nextCursor != null
-                if (grew) {
-                    consecutiveEmptyOlderFetches = 0
-                    _uiState.update { it.copy(pagination = PaginationState.Idle) }
-                } else {
-                    consecutiveEmptyOlderFetches += 1
-                    val nextPagination = if (consecutiveEmptyOlderFetches >= MAX_EMPTY_OLDER_WINDOWS) {
-                        PaginationState.ReachedServerEnd
-                    } else {
-                        PaginationState.Idle
+                    val failedStatus =
+                        targetAccountIds
+                            .mapNotNull { id -> syncStates.value[id] as? SyncStatus.Failed }
+                            .firstOrNull()
+                    if (failedStatus != null) {
+                        Log.w(TAG, "Sync failed while loading older messages (${failedStatus.kind}): ${failedStatus.message}")
+                        val mapped = UserFacingErrorMapper.mapSyncFailure(failedStatus)
+                        _uiState.update {
+                            it.copy(
+                                pagination = PaginationState.Idle,
+                                errorMessage = null,
+                                errorMessageRes = mapped.messageRes,
+                            )
+                        }
+                        return@launch
                     }
-                    _uiState.update { it.copy(pagination = nextPagination) }
-                }
-            } finally {
-                if (scopeGeneration == expectedGeneration) {
-                    _uiState.update { state ->
-                        if (state.pagination is PaginationState.LoadingOlderFromServer) {
-                            state.copy(pagination = PaginationState.Idle)
-                        } else {
-                            state
+
+                    val beforeAppendState = _uiState.value
+                    val targetCategory = beforeAppendState.selectedCategory
+                    val tailCursor = deriveTailCursor(beforeAppendState)
+                    val filter = currentThreadFilter()
+                    val category = activeCategoryOrNull()
+                    val burstConfig = currentBurstConfig()
+                    val pageResult =
+                        runSuspendCatching {
+                            mailRepository.listInboxItems(
+                                scope = targetScope,
+                                filter = filter,
+                                category = category,
+                                cursor = tailCursor,
+                                limit = DEFAULT_PAGE_SIZE,
+                                burstConfig = burstConfig,
+                            )
+                        }
+                    if (scopeGeneration != expectedGeneration) return@launch
+                    var fetchFailed = false
+                    pageResult
+                        .onSuccess { page ->
+                            if (page.nextCursor != null) {
+                                lastObservedCursor = page.nextCursor
+                            }
+                            _uiState.update { state ->
+                                if (scopeGeneration != expectedGeneration ||
+                                    state.scope != targetScope ||
+                                    state.selectedCategory != targetCategory
+                                ) {
+                                    return@update state
+                                }
+                                val existingItemKeys = state.displayItems.mapTo(HashSet()) { it.listKey }
+                                val existingThreadKeys = state.threads.mapTo(HashSet()) { it.key }
+                                val appendedItems =
+                                    page.items.filter { item ->
+                                        item.listKey !in existingItemKeys &&
+                                            item.memberThreads.none { it.key in existingThreadKeys }
+                                    }
+                                val appendedThreads = flattenDisplayItems(appendedItems)
+                                if (appendedItems.isNotEmpty() && state.displayItems.isNotEmpty()) {
+                                    hasLoadedAdditionalPages = true
+                                }
+                                val mergedItems =
+                                    if (appendedItems.isEmpty()) {
+                                        state.displayItems
+                                    } else {
+                                        state.displayItems + appendedItems
+                                    }
+                                val mergedThreads =
+                                    if (appendedThreads.isEmpty()) {
+                                        state.threads
+                                    } else {
+                                        state.threads + appendedThreads
+                                    }
+                                state.copy(
+                                    displayItems = mergedItems,
+                                    threads = mergedThreads,
+                                    rawThreadCount = mergedThreads.size,
+                                    nextCursor = page.nextCursor,
+                                    errorMessage = null,
+                                    errorMessageRes = null,
+                                )
+                            }
+                        }.onFailure { err ->
+                            fetchFailed = true
+                            Log.w(TAG, "Failed to load newly synced older page: ${err.message}", err)
+                            val mapped = UserFacingErrorMapper.map(err, fallbackRes = R.string.inbox_error_load_conversations)
+                            _uiState.update { state ->
+                                if (scopeGeneration != expectedGeneration) return@update state
+                                state.copy(
+                                    pagination = PaginationState.Idle,
+                                    errorMessage = null,
+                                    errorMessageRes = mapped.messageRes,
+                                )
+                            }
+                        }
+                    if (fetchFailed || scopeGeneration != expectedGeneration) return@launch
+
+                    val afterState = _uiState.value
+                    val grew = afterState.rawThreadCount > beforeCount || afterState.nextCursor != null
+                    if (grew) {
+                        consecutiveEmptyOlderFetches = 0
+                        _uiState.update { it.copy(pagination = PaginationState.Idle) }
+                    } else {
+                        consecutiveEmptyOlderFetches += 1
+                        val nextPagination =
+                            if (consecutiveEmptyOlderFetches >= MAX_EMPTY_OLDER_WINDOWS) {
+                                PaginationState.ReachedServerEnd
+                            } else {
+                                PaginationState.Idle
+                            }
+                        _uiState.update { it.copy(pagination = nextPagination) }
+                    }
+                } finally {
+                    if (scopeGeneration == expectedGeneration) {
+                        _uiState.update { state ->
+                            if (state.pagination is PaginationState.LoadingOlderFromServer) {
+                                state.copy(pagination = PaginationState.Idle)
+                            } else {
+                                state
+                            }
                         }
                     }
                 }
             }
-        }
     }
 
-    fun loadThreads(showLoading: Boolean = false, resetToHead: Boolean = showLoading) {
+    fun loadThreads(
+        showLoading: Boolean = false,
+        resetToHead: Boolean = showLoading,
+    ) {
         val expectedGeneration = scopeGeneration
         if (_uiState.value.pagination !is PaginationState.LoadingOlderFromServer) {
             loadMoreJob?.cancel()
             loadMoreJob = null
         }
         loadJob?.cancel()
-        loadJob = viewModelScope.launch {
-            loadThreadsSuspend(
-                showLoading = showLoading,
-                expectedGeneration = expectedGeneration,
-                resetToHead = resetToHead,
-            )
-        }
+        loadJob =
+            viewModelScope.launch {
+                loadThreadsSuspend(
+                    showLoading = showLoading,
+                    expectedGeneration = expectedGeneration,
+                    resetToHead = resetToHead,
+                )
+            }
     }
 
     private suspend fun loadThreadsSuspend(
@@ -849,127 +913,135 @@ class MailboxViewModel(
         val filter = currentThreadFilter()
         val category = activeCategoryOrNull()
         val burstConfig = currentBurstConfig()
-        val snapshotKey = LoadedListSnapshotKey(
-            scope = targetScope,
-            category = category,
-            filter = filter,
-            burstConfig = burstConfig,
-        )
+        val snapshotKey =
+            LoadedListSnapshotKey(
+                scope = targetScope,
+                category = category,
+                filter = filter,
+                burstConfig = burstConfig,
+            )
         val shouldReset = resetToHead || lastLoadedSnapshotKey != snapshotKey
         try {
-            val result = runSuspendCatching {
-                mailRepository.listInboxItems(
-                    scope = targetScope,
-                    filter = filter,
-                    category = category,
-                    cursor = null,
-                    limit = DEFAULT_PAGE_SIZE,
-                    burstConfig = burstConfig,
-                )
-            }
+            val result =
+                runSuspendCatching {
+                    mailRepository.listInboxItems(
+                        scope = targetScope,
+                        filter = filter,
+                        category = category,
+                        cursor = null,
+                        limit = DEFAULT_PAGE_SIZE,
+                        burstConfig = burstConfig,
+                    )
+                }
             if (scopeGeneration != expectedGeneration) return
-            result.onSuccess { page ->
-                if (scopeGeneration != expectedGeneration) return
-                val headThreads = flattenDisplayItems(page.items)
-                _uiState.update { current ->
-                    if (scopeGeneration != expectedGeneration ||
-                        current.scope != targetScope ||
-                        current.selectedCategory != targetCategory
-                    ) {
-                        return@update current
-                    }
-                    val canSplice = !shouldReset &&
-                        hasLoadedAdditionalPages &&
-                        page.nextCursor != null &&
-                        headThreads.isNotEmpty() &&
-                        current.displayItems.isNotEmpty()
-                    if (!canSplice) {
+            result
+                .onSuccess { page ->
+                    if (scopeGeneration != expectedGeneration) return
+                    val headThreads = flattenDisplayItems(page.items)
+                    _uiState.update { current ->
+                        if (scopeGeneration != expectedGeneration ||
+                            current.scope != targetScope ||
+                            current.selectedCategory != targetCategory
+                        ) {
+                            return@update current
+                        }
+                        val canSplice =
+                            !shouldReset &&
+                                hasLoadedAdditionalPages &&
+                                page.nextCursor != null &&
+                                headThreads.isNotEmpty() &&
+                                current.displayItems.isNotEmpty()
+                        if (!canSplice) {
+                            lastLoadedSnapshotKey = snapshotKey
+                            lastObservedCursor = page.nextCursor
+                            hasLoadedAdditionalPages = false
+                            val validKeys = headThreads.mapTo(HashSet()) { it.key }
+                            return@update current.copy(
+                                displayItems = page.items,
+                                threads = headThreads,
+                                rawThreadCount = page.rawThreadCount,
+                                nextCursor = page.nextCursor,
+                                selectedThreadKeys = current.selectedThreadKeys.intersect(validKeys),
+                                isLoading = false,
+                                errorMessage = null,
+                                errorMessageRes = null,
+                            )
+                        }
+
+                        val headBoundaryKey = headBoundarySortKey(headThreads, targetScope)
+                        val headItemKeys = page.items.mapTo(HashSet()) { it.listKey }
+                        val headThreadKeys = headThreads.mapTo(HashSet()) { it.key }
+                        val retainedTailItems =
+                            current.displayItems.filter { item ->
+                                item.listKey !in headItemKeys &&
+                                    item.memberThreads.none { it.key in headThreadKeys } &&
+                                    isOlderThanOrAtHeadBoundary(item, targetScope, headBoundaryKey)
+                            }
+                        val mergedItems =
+                            if (retainedTailItems.isEmpty()) {
+                                page.items
+                            } else {
+                                page.items + retainedTailItems
+                            }
+                        val mergedThreads =
+                            if (retainedTailItems.isEmpty()) {
+                                headThreads
+                            } else {
+                                headThreads + flattenDisplayItems(retainedTailItems)
+                            }
+                        val mergedNextCursor =
+                            if (retainedTailItems.isEmpty()) {
+                                page.nextCursor
+                            } else {
+                                current.nextCursor
+                            }
                         lastLoadedSnapshotKey = snapshotKey
-                        lastObservedCursor = page.nextCursor
-                        hasLoadedAdditionalPages = false
-                        val validKeys = headThreads.mapTo(HashSet()) { it.key }
-                        return@update current.copy(
-                            displayItems = page.items,
-                            threads = headThreads,
-                            rawThreadCount = page.rawThreadCount,
-                            nextCursor = page.nextCursor,
+                        if (retainedTailItems.isEmpty()) {
+                            hasLoadedAdditionalPages = false
+                            lastObservedCursor = page.nextCursor
+                        }
+                        val validKeys = mergedThreads.mapTo(HashSet()) { it.key }
+                        current.copy(
+                            displayItems = mergedItems,
+                            threads = mergedThreads,
+                            rawThreadCount = mergedThreads.size,
+                            nextCursor = mergedNextCursor,
                             selectedThreadKeys = current.selectedThreadKeys.intersect(validKeys),
                             isLoading = false,
                             errorMessage = null,
                             errorMessageRes = null,
                         )
                     }
-
-                    val headBoundaryKey = headBoundarySortKey(headThreads, targetScope)
-                    val headItemKeys = page.items.mapTo(HashSet()) { it.listKey }
-                    val headThreadKeys = headThreads.mapTo(HashSet()) { it.key }
-                    val retainedTailItems = current.displayItems.filter { item ->
-                        item.listKey !in headItemKeys &&
-                            item.memberThreads.none { it.key in headThreadKeys } &&
-                            isOlderThanOrAtHeadBoundary(item, targetScope, headBoundaryKey)
-                    }
-                    val mergedItems = if (retainedTailItems.isEmpty()) {
-                        page.items
+                    if (category != null) {
+                        refreshUnreadCategoriesAsync(
+                            scope = targetScope,
+                            filter = filter,
+                            expectedGeneration = expectedGeneration,
+                        )
                     } else {
-                        page.items + retainedTailItems
-                    }
-                    val mergedThreads = if (retainedTailItems.isEmpty()) {
-                        headThreads
-                    } else {
-                        headThreads + flattenDisplayItems(retainedTailItems)
-                    }
-                    val mergedNextCursor = if (retainedTailItems.isEmpty()) {
-                        page.nextCursor
-                    } else {
-                        current.nextCursor
-                    }
-                    lastLoadedSnapshotKey = snapshotKey
-                    if (retainedTailItems.isEmpty()) {
-                        hasLoadedAdditionalPages = false
-                        lastObservedCursor = page.nextCursor
-                    }
-                    val validKeys = mergedThreads.mapTo(HashSet()) { it.key }
-                    current.copy(
-                        displayItems = mergedItems,
-                        threads = mergedThreads,
-                        rawThreadCount = mergedThreads.size,
-                        nextCursor = mergedNextCursor,
-                        selectedThreadKeys = current.selectedThreadKeys.intersect(validKeys),
-                        isLoading = false,
-                        errorMessage = null,
-                        errorMessageRes = null,
-                    )
-                }
-                if (category != null) {
-                    refreshUnreadCategoriesAsync(
-                        scope = targetScope,
-                        filter = filter,
-                        expectedGeneration = expectedGeneration,
-                    )
-                } else {
-                    unreadCategoriesJob?.cancel()
-                    unreadCategoriesJob = null
-                    _uiState.update { current ->
-                        if (scopeGeneration != expectedGeneration || current.unreadCategories.isEmpty()) {
-                            current
-                        } else {
-                            current.copy(unreadCategories = emptySet())
+                        unreadCategoriesJob?.cancel()
+                        unreadCategoriesJob = null
+                        _uiState.update { current ->
+                            if (scopeGeneration != expectedGeneration || current.unreadCategories.isEmpty()) {
+                                current
+                            } else {
+                                current.copy(unreadCategories = emptySet())
+                            }
                         }
                     }
+                    scheduleBodyPrefetch(headThreads, expectedGeneration)
+                }.onFailure { err ->
+                    Log.w(TAG, "Failed to load conversations: ${err.message}", err)
+                    val mapped = UserFacingErrorMapper.map(err, fallbackRes = R.string.inbox_error_load_conversations)
+                    _uiState.update { current ->
+                        if (scopeGeneration != expectedGeneration) return@update current
+                        current.copy(
+                            isLoading = false,
+                            errorMessage = null,
+                            errorMessageRes = mapped.messageRes,
+                        )
+                    }
                 }
-                scheduleBodyPrefetch(headThreads, expectedGeneration)
-            }.onFailure { err ->
-                Log.w(TAG, "Failed to load conversations: ${err.message}", err)
-                val mapped = UserFacingErrorMapper.map(err, fallbackRes = R.string.inbox_error_load_conversations)
-                _uiState.update { current ->
-                    if (scopeGeneration != expectedGeneration) return@update current
-                    current.copy(
-                        isLoading = false,
-                        errorMessage = null,
-                        errorMessageRes = mapped.messageRes,
-                    )
-                }
-            }
         } finally {
             if (scopeGeneration == expectedGeneration) {
                 _uiState.update { it.copy(isLoading = false) }
@@ -983,24 +1055,26 @@ class MailboxViewModel(
         expectedGeneration: Long,
     ) {
         unreadCategoriesJob?.cancel()
-        unreadCategoriesJob = viewModelScope.launch {
-            val unreadCats = runSuspendCatching {
-                computeUnreadCategories(
-                    scope = scope,
-                    filter = filter,
-                )
-            }.getOrNull() ?: return@launch
-            if (scopeGeneration != expectedGeneration) return@launch
-            _uiState.update { current ->
-                if (scopeGeneration != expectedGeneration ||
-                    current.scope != scope ||
-                    current.unreadCategories == unreadCats
-                ) {
-                    return@update current
+        unreadCategoriesJob =
+            viewModelScope.launch {
+                val unreadCats =
+                    runSuspendCatching {
+                        computeUnreadCategories(
+                            scope = scope,
+                            filter = filter,
+                        )
+                    }.getOrNull() ?: return@launch
+                if (scopeGeneration != expectedGeneration) return@launch
+                _uiState.update { current ->
+                    if (scopeGeneration != expectedGeneration ||
+                        current.scope != scope ||
+                        current.unreadCategories == unreadCats
+                    ) {
+                        return@update current
+                    }
+                    current.copy(unreadCategories = unreadCats)
                 }
-                current.copy(unreadCategories = unreadCats)
             }
-        }
     }
 
     private suspend fun computeUnreadCategories(
@@ -1009,61 +1083,80 @@ class MailboxViewModel(
     ): Set<Category> {
         if (!isInboxScope(scope)) return emptySet()
 
-        val cacheKey = UnreadCategoriesCacheKey(
-            scope = scope,
-            filter = filter,
-            unreadFingerprint = unreadFingerprintFor(scope),
-            generation = unreadCacheGeneration,
-        )
+        val cacheKey =
+            UnreadCategoriesCacheKey(
+                scope = scope,
+                filter = filter,
+                unreadFingerprint = unreadFingerprintFor(scope),
+                generation = unreadCacheGeneration,
+            )
         if (cacheKey == cachedUnreadKey) {
             return cachedUnreadCategories
         }
 
-        val result = mailRepository.unreadCategories(
-            scope = scope,
-            filter = filter,
-        )
+        val result =
+            mailRepository.unreadCategories(
+                scope = scope,
+                filter = filter,
+            )
         cachedUnreadKey = cacheKey
         cachedUnreadCategories = result
         return result
     }
 
-    private fun unreadFingerprintFor(scope: ThreadScope): List<Pair<String, Int>> = when (scope) {
-        is ThreadScope.Unified -> mailboxes.value
-            .asSequence()
-            .filter { it.role == MailboxRole.INBOX }
-            .map { it.id to it.unreadCount }
-            .toList()
-        is ThreadScope.Mailbox -> mailboxes.value
-            .firstOrNull { it.id == scope.mailboxId }
-            ?.let { listOf(it.id to it.unreadCount) }
-            ?: emptyList()
-        is ThreadScope.Snoozed -> emptyList()
-    }
+    private fun unreadFingerprintFor(scope: ThreadScope): List<Pair<String, Int>> =
+        when (scope) {
+            is ThreadScope.Unified -> {
+                mailboxes.value
+                    .asSequence()
+                    .filter { it.role == MailboxRole.INBOX }
+                    .map { it.id to it.unreadCount }
+                    .toList()
+            }
 
-    private fun isInboxScope(scope: ThreadScope): Boolean = when (scope) {
-        is ThreadScope.Unified -> true
-        is ThreadScope.Mailbox -> {
-            mailboxes.value.firstOrNull { it.id == scope.mailboxId }?.role == MailboxRole.INBOX
+            is ThreadScope.Mailbox -> {
+                mailboxes.value
+                    .firstOrNull { it.id == scope.mailboxId }
+                    ?.let { listOf(it.id to it.unreadCount) }
+                    ?: emptyList()
+            }
+
+            is ThreadScope.Snoozed -> {
+                emptyList()
+            }
         }
-        is ThreadScope.Snoozed -> false
-    }
+
+    private fun isInboxScope(scope: ThreadScope): Boolean =
+        when (scope) {
+            is ThreadScope.Unified -> {
+                true
+            }
+
+            is ThreadScope.Mailbox -> {
+                mailboxes.value.firstOrNull { it.id == scope.mailboxId }?.role == MailboxRole.INBOX
+            }
+
+            is ThreadScope.Snoozed -> {
+                false
+            }
+        }
 
     private fun currentThreadFilter() =
         if (settingsRepository.settings.value.filterEnabled) {
-            settingsRepository.settings.value.filterCriteria.toThreadFilter()
+            settingsRepository.settings.value.filterCriteria
+                .toThreadFilter()
         } else {
             ThreadFilter()
         }
 
-    private fun activeCategoryOrNull(): Category? =
-        activeCategoryFor(_uiState.value.scope, _uiState.value.selectedCategory)
+    private fun activeCategoryOrNull(): Category? = activeCategoryFor(_uiState.value.scope, _uiState.value.selectedCategory)
 
     private fun currentBurstConfig(): BurstBundleConfig {
-        val scopedAccountId = when (val scope = _uiState.value.scope) {
-            is ThreadScope.Mailbox -> mailboxes.value.firstOrNull { it.id == scope.mailboxId }?.accountId
-            is ThreadScope.Unified, is ThreadScope.Snoozed -> null
-        }
+        val scopedAccountId =
+            when (val scope = _uiState.value.scope) {
+                is ThreadScope.Mailbox -> mailboxes.value.firstOrNull { it.id == scope.mailboxId }?.accountId
+                is ThreadScope.Unified, is ThreadScope.Snoozed -> null
+            }
         return mailRepository.defaultBurstBundleConfig(scopedAccountId)
     }
 
@@ -1078,6 +1171,7 @@ class MailboxViewModel(
                 val key = (lastThread.remindAt ?: lastThread.lastReceivedAt).toLong()
                 "$key:0"
             }
+
             is ThreadScope.Unified, is ThreadScope.Mailbox -> {
                 val key = lastThread.lastReceivedAt.toLong()
                 "$key:${Long.MAX_VALUE}"
@@ -1085,7 +1179,10 @@ class MailboxViewModel(
         }
     }
 
-    private fun headBoundarySortKey(headThreads: List<ThreadSummary>, scope: ThreadScope): Double =
+    private fun headBoundarySortKey(
+        headThreads: List<ThreadSummary>,
+        scope: ThreadScope,
+    ): Double =
         when (scope) {
             is ThreadScope.Snoozed -> headThreads.maxOf { it.remindAt ?: it.lastReceivedAt }
             is ThreadScope.Unified, is ThreadScope.Mailbox -> headThreads.minOf { it.lastReceivedAt }
@@ -1096,13 +1193,19 @@ class MailboxViewModel(
         scope: ThreadScope,
         headBoundaryKey: Double,
     ): Boolean {
-        val itemKey = when (item) {
-            is InboxListItem.SingleThread -> when (scope) {
-                is ThreadScope.Snoozed -> item.thread.remindAt ?: item.thread.lastReceivedAt
-                is ThreadScope.Unified, is ThreadScope.Mailbox -> item.thread.lastReceivedAt
+        val itemKey =
+            when (item) {
+                is InboxListItem.SingleThread -> {
+                    when (scope) {
+                        is ThreadScope.Snoozed -> item.thread.remindAt ?: item.thread.lastReceivedAt
+                        is ThreadScope.Unified, is ThreadScope.Mailbox -> item.thread.lastReceivedAt
+                    }
+                }
+
+                is InboxListItem.BurstBundle -> {
+                    item.windowEnd
+                }
             }
-            is InboxListItem.BurstBundle -> item.windowEnd
-        }
         return when (scope) {
             is ThreadScope.Snoozed -> itemKey >= headBoundaryKey
             is ThreadScope.Unified, is ThreadScope.Mailbox -> itemKey <= headBoundaryKey
@@ -1120,21 +1223,31 @@ class MailboxViewModel(
                             updatedItems.add(item)
                         }
                     }
+
                     is InboxListItem.BurstBundle -> {
                         val remaining = item.threads.filter { it.key !in threadKeys }
                         when {
-                            remaining.isEmpty() -> Unit
-                            remaining.size == item.threads.size -> updatedItems.add(item)
+                            remaining.isEmpty() -> {
+                                Unit
+                            }
+
+                            remaining.size == item.threads.size -> {
+                                updatedItems.add(item)
+                            }
+
                             remaining.size < BurstBundleConfig.DEFAULT_MIN_THREADS -> {
                                 remaining.forEach { updatedItems.add(InboxListItem.SingleThread(it)) }
                             }
-                            else -> updatedItems.add(
-                                item.copy(
-                                    threads = remaining,
-                                    totalCount = remaining.size,
-                                    unreadCount = remaining.count { it.unreadCount > 0 },
-                                ),
-                            )
+
+                            else -> {
+                                updatedItems.add(
+                                    item.copy(
+                                        threads = remaining,
+                                        totalCount = remaining.size,
+                                        unreadCount = remaining.count { it.unreadCount > 0 },
+                                    ),
+                                )
+                            }
                         }
                     }
                 }
@@ -1156,32 +1269,35 @@ class MailboxViewModel(
         if (threadKeys.isEmpty()) return
         _uiState.update { current ->
             var changed = false
-            val updatedItems = current.displayItems.map { item ->
-                when (item) {
-                    is InboxListItem.SingleThread -> {
-                        if (item.thread.key in threadKeys) {
-                            changed = true
-                            InboxListItem.SingleThread(transform(item.thread))
-                        } else {
-                            item
-                        }
-                    }
-                    is InboxListItem.BurstBundle -> {
-                        if (item.threads.any { it.key in threadKeys }) {
-                            changed = true
-                            val updatedMembers = item.threads.map { member ->
-                                if (member.key in threadKeys) transform(member) else member
+            val updatedItems =
+                current.displayItems.map { item ->
+                    when (item) {
+                        is InboxListItem.SingleThread -> {
+                            if (item.thread.key in threadKeys) {
+                                changed = true
+                                InboxListItem.SingleThread(transform(item.thread))
+                            } else {
+                                item
                             }
-                            item.copy(
-                                threads = updatedMembers,
-                                unreadCount = updatedMembers.count { it.unreadCount > 0 },
-                            )
-                        } else {
-                            item
+                        }
+
+                        is InboxListItem.BurstBundle -> {
+                            if (item.threads.any { it.key in threadKeys }) {
+                                changed = true
+                                val updatedMembers =
+                                    item.threads.map { member ->
+                                        if (member.key in threadKeys) transform(member) else member
+                                    }
+                                item.copy(
+                                    threads = updatedMembers,
+                                    unreadCount = updatedMembers.count { it.unreadCount > 0 },
+                                )
+                            } else {
+                                item
+                            }
                         }
                     }
                 }
-            }
             if (!changed) return@update current
             current.copy(
                 displayItems = updatedItems,
@@ -1228,8 +1344,14 @@ class MailboxViewModel(
         flagUndoMessage: ((Boolean, Int) -> String)? = null,
     ) {
         when (action) {
-            SwipeAction.ARCHIVE -> archiveBundle(bundle, undoMessage = archiveUndoMessage)
-            SwipeAction.DELETE -> deleteBundle(bundle, undoMessage = deleteUndoMessage)
+            SwipeAction.ARCHIVE -> {
+                archiveBundle(bundle, undoMessage = archiveUndoMessage)
+            }
+
+            SwipeAction.DELETE -> {
+                deleteBundle(bundle, undoMessage = deleteUndoMessage)
+            }
+
             SwipeAction.MARK_READ -> {
                 val markRead = bundle.unreadCount > 0
                 markBundleRead(
@@ -1238,12 +1360,21 @@ class MailboxViewModel(
                     undoMessage = markReadUndoMessage?.invoke(markRead, bundle.threads.size),
                 )
             }
-            SwipeAction.FLAG -> toggleBundleFlag(
-                bundle = bundle,
-                undoMessage = flagUndoMessage,
-            )
-            SwipeAction.REMIND -> bundle.threads.firstOrNull()?.let(::openRemindSheet)
-            SwipeAction.NONE -> Unit
+
+            SwipeAction.FLAG -> {
+                toggleBundleFlag(
+                    bundle = bundle,
+                    undoMessage = flagUndoMessage,
+                )
+            }
+
+            SwipeAction.REMIND -> {
+                bundle.threads.firstOrNull()?.let(::openRemindSheet)
+            }
+
+            SwipeAction.NONE -> {
+                Unit
+            }
         }
     }
 
@@ -1262,8 +1393,7 @@ class MailboxViewModel(
             }.onSuccess {
                 removeThreadsLocally(bundle.threads.mapTo(HashSet()) { it.key })
                 requestSoftReload()
-            }
-                .onFailure { err -> reportError(err, R.string.thread_error_archive) }
+            }.onFailure { err -> reportError(err, R.string.thread_error_archive) }
         }
     }
 
@@ -1282,8 +1412,7 @@ class MailboxViewModel(
             }.onSuccess {
                 removeThreadsLocally(bundle.threads.mapTo(HashSet()) { it.key })
                 requestSoftReload()
-            }
-                .onFailure { err -> reportError(err, R.string.thread_error_delete) }
+            }.onFailure { err -> reportError(err, R.string.thread_error_delete) }
         }
     }
 
@@ -1293,12 +1422,13 @@ class MailboxViewModel(
         undoMessage: String? = null,
     ) {
         if (bundle.threads.isEmpty()) return
-        val resolvedUndoMessage = undoMessage ?: when {
-            markRead && bundle.threads.size == 1 -> "Marked as read"
-            markRead -> "${bundle.threads.size} marked as read"
-            bundle.threads.size == 1 -> "Marked as unread"
-            else -> "${bundle.threads.size} marked as unread"
-        }
+        val resolvedUndoMessage =
+            undoMessage ?: when {
+                markRead && bundle.threads.size == 1 -> "Marked as read"
+                markRead -> "${bundle.threads.size} marked as read"
+                bundle.threads.size == 1 -> "Marked as unread"
+                else -> "${bundle.threads.size} marked as unread"
+            }
         viewModelScope.launch {
             runSuspendCatching {
                 mailRepository.setThreadsKeywordsWithUndo(
@@ -1312,8 +1442,7 @@ class MailboxViewModel(
                     t.copy(unreadCount = if (markRead) 0 else maxOf(1, t.unreadCount))
                 }
                 requestSoftReload()
-            }
-                .onFailure { err -> reportError(err, R.string.error_action_failed) }
+            }.onFailure { err -> reportError(err, R.string.error_action_failed) }
         }
     }
 
@@ -1323,8 +1452,9 @@ class MailboxViewModel(
     ) {
         if (bundle.threads.isEmpty()) return
         val shouldFlag = bundle.threads.any { !it.isFlagged }
-        val resolvedUndoMessage = undoMessage?.invoke(shouldFlag, bundle.threads.size)
-            ?: if (shouldFlag) "Flagged ${bundle.threads.size}" else "Unflagged ${bundle.threads.size}"
+        val resolvedUndoMessage =
+            undoMessage?.invoke(shouldFlag, bundle.threads.size)
+                ?: if (shouldFlag) "Flagged ${bundle.threads.size}" else "Unflagged ${bundle.threads.size}"
         viewModelScope.launch {
             runSuspendCatching {
                 mailRepository.setThreadsKeywordsWithUndo(
@@ -1338,8 +1468,7 @@ class MailboxViewModel(
                     t.copy(isFlagged = shouldFlag)
                 }
                 requestSoftReload()
-            }
-                .onFailure { err -> reportError(err, R.string.thread_error_update_flag) }
+            }.onFailure { err -> reportError(err, R.string.thread_error_update_flag) }
         }
     }
 
@@ -1351,7 +1480,11 @@ class MailboxViewModel(
         )
     }
 
-    fun unbundleBurst(accountId: String, mailboxId: String, streamKey: String) {
+    fun unbundleBurst(
+        accountId: String,
+        mailboxId: String,
+        streamKey: String,
+    ) {
         viewModelScope.launch {
             settingsRepository.unbundleBurst(
                 accountId = accountId,
@@ -1413,8 +1546,7 @@ class MailboxViewModel(
             }.onSuccess {
                 removeThreadsLocally(setOf(thread.key))
                 requestSoftReload()
-            }
-                .onFailure { err -> reportError(err, R.string.thread_error_archive) }
+            }.onFailure { err -> reportError(err, R.string.thread_error_archive) }
         }
     }
 
@@ -1433,12 +1565,14 @@ class MailboxViewModel(
             }.onSuccess {
                 removeThreadsLocally(setOf(thread.key))
                 requestSoftReload()
-            }
-                .onFailure { err -> reportError(err, R.string.thread_error_delete) }
+            }.onFailure { err -> reportError(err, R.string.thread_error_delete) }
         }
     }
 
-    fun markThreadRead(thread: ThreadSummary, markRead: Boolean) {
+    fun markThreadRead(
+        thread: ThreadSummary,
+        markRead: Boolean,
+    ) {
         viewModelScope.launch {
             runSuspendCatching {
                 if (markRead) {
@@ -1458,8 +1592,7 @@ class MailboxViewModel(
                     t.copy(unreadCount = if (markRead) 0 else maxOf(1, t.unreadCount))
                 }
                 requestSoftReload()
-            }
-                .onFailure { err -> reportError(err, R.string.error_action_failed) }
+            }.onFailure { err -> reportError(err, R.string.error_action_failed) }
         }
     }
 
@@ -1484,8 +1617,7 @@ class MailboxViewModel(
                     t.copy(isFlagged = !thread.isFlagged)
                 }
                 requestSoftReload()
-            }
-                .onFailure { err -> reportError(err, R.string.thread_error_update_flag) }
+            }.onFailure { err -> reportError(err, R.string.thread_error_update_flag) }
         }
     }
 
@@ -1533,10 +1665,11 @@ class MailboxViewModel(
 
     fun emptyCurrentMailbox() {
         if (_uiState.value.isEmptyingMailbox) return
-        val mailbox = currentEmptyableMailbox() ?: run {
-            _uiState.update { it.copy(showEmptyMailboxDialog = false) }
-            return
-        }
+        val mailbox =
+            currentEmptyableMailbox() ?: run {
+                _uiState.update { it.copy(showEmptyMailboxDialog = false) }
+                return
+            }
         _uiState.update {
             it.copy(
                 showEmptyMailboxDialog = false,
@@ -1568,8 +1701,9 @@ class MailboxViewModel(
     ) {
         val selected = selectedThreads()
         if (selected.isEmpty()) return
-        val resolvedUndoMessage = undoMessage?.invoke(selected.size)
-            ?: if (selected.size == 1) "Conversation archived" else "${selected.size} archived"
+        val resolvedUndoMessage =
+            undoMessage?.invoke(selected.size)
+                ?: if (selected.size == 1) "Conversation archived" else "${selected.size} archived"
         clearSelection()
         viewModelScope.launch {
             runSuspendCatching {
@@ -1581,8 +1715,7 @@ class MailboxViewModel(
             }.onSuccess {
                 removeThreadsLocally(selected.mapTo(HashSet()) { it.key })
                 requestSoftReload()
-            }
-                .onFailure { err -> reportError(err, R.string.thread_error_archive) }
+            }.onFailure { err -> reportError(err, R.string.thread_error_archive) }
         }
     }
 
@@ -1591,8 +1724,9 @@ class MailboxViewModel(
     ) {
         val selected = selectedThreads()
         if (selected.isEmpty()) return
-        val resolvedUndoMessage = undoMessage?.invoke(selected.size)
-            ?: if (selected.size == 1) "Moved to Trash" else "${selected.size} moved to Trash"
+        val resolvedUndoMessage =
+            undoMessage?.invoke(selected.size)
+                ?: if (selected.size == 1) "Moved to Trash" else "${selected.size} moved to Trash"
         clearSelection()
         viewModelScope.launch {
             runSuspendCatching {
@@ -1604,8 +1738,7 @@ class MailboxViewModel(
             }.onSuccess {
                 removeThreadsLocally(selected.mapTo(HashSet()) { it.key })
                 requestSoftReload()
-            }
-                .onFailure { err -> reportError(err, R.string.thread_error_delete) }
+            }.onFailure { err -> reportError(err, R.string.thread_error_delete) }
         }
     }
 
@@ -1615,12 +1748,13 @@ class MailboxViewModel(
     ) {
         val selected = selectedThreads()
         if (selected.isEmpty()) return
-        val resolvedUndoMessage = undoMessage?.invoke(selected.size) ?: when {
-            markRead && selected.size == 1 -> "Marked as read"
-            markRead -> "${selected.size} marked as read"
-            selected.size == 1 -> "Marked as unread"
-            else -> "${selected.size} marked as unread"
-        }
+        val resolvedUndoMessage =
+            undoMessage?.invoke(selected.size) ?: when {
+                markRead && selected.size == 1 -> "Marked as read"
+                markRead -> "${selected.size} marked as read"
+                selected.size == 1 -> "Marked as unread"
+                else -> "${selected.size} marked as unread"
+            }
         clearSelection()
         viewModelScope.launch {
             runSuspendCatching {
@@ -1635,8 +1769,7 @@ class MailboxViewModel(
                     t.copy(unreadCount = if (markRead) 0 else maxOf(1, t.unreadCount))
                 }
                 requestSoftReload()
-            }
-                .onFailure { err -> reportError(err, R.string.error_action_failed) }
+            }.onFailure { err -> reportError(err, R.string.error_action_failed) }
         }
     }
 
@@ -1646,12 +1779,13 @@ class MailboxViewModel(
         val selected = selectedThreads()
         if (selected.isEmpty()) return
         val shouldFlag = selected.any { !it.isFlagged }
-        val resolvedUndoMessage = undoMessage?.invoke(shouldFlag, selected.size) ?: when {
-            shouldFlag && selected.size == 1 -> "Flagged"
-            shouldFlag -> "Flagged ${selected.size}"
-            selected.size == 1 -> "Unflagged"
-            else -> "Unflagged ${selected.size}"
-        }
+        val resolvedUndoMessage =
+            undoMessage?.invoke(shouldFlag, selected.size) ?: when {
+                shouldFlag && selected.size == 1 -> "Flagged"
+                shouldFlag -> "Flagged ${selected.size}"
+                selected.size == 1 -> "Unflagged"
+                else -> "Unflagged ${selected.size}"
+            }
         clearSelection()
         viewModelScope.launch {
             runSuspendCatching {
@@ -1666,8 +1800,7 @@ class MailboxViewModel(
                     t.copy(isFlagged = shouldFlag)
                 }
                 requestSoftReload()
-            }
-                .onFailure { err -> reportError(err, R.string.thread_error_update_flag) }
+            }.onFailure { err -> reportError(err, R.string.thread_error_update_flag) }
         }
     }
 
@@ -1690,8 +1823,9 @@ class MailboxViewModel(
         if (targets.isEmpty()) return
         if (destination is Destination.Mailbox) {
             val destinationMailbox = mailboxes.value.firstOrNull { it.id == destination.mailboxId }
-            val hasMismatchedAccount = destinationMailbox == null ||
-                targets.any { it.accountId != destinationMailbox.accountId }
+            val hasMismatchedAccount =
+                destinationMailbox == null ||
+                    targets.any { it.accountId != destinationMailbox.accountId }
             if (hasMismatchedAccount) {
                 _uiState.update {
                     it.copy(
@@ -1720,8 +1854,7 @@ class MailboxViewModel(
             }.onSuccess {
                 removeThreadsLocally(targets.mapTo(HashSet()) { it.key })
                 requestSoftReload()
-            }
-                .onFailure { err -> reportError(err, R.string.thread_error_move) }
+            }.onFailure { err -> reportError(err, R.string.thread_error_move) }
         }
     }
 
@@ -1729,28 +1862,31 @@ class MailboxViewModel(
         accountId: String,
         name: String,
         parentMailboxId: String? = null,
-    ): Result<Mailbox> = runSuspendCatching {
-        mailRepository.createMailbox(
-            accountId = accountId,
-            name = name,
-            parentMailboxId = parentMailboxId,
-        )
-    }
+    ): Result<Mailbox> =
+        runSuspendCatching {
+            mailRepository.createMailbox(
+                accountId = accountId,
+                name = name,
+                parentMailboxId = parentMailboxId,
+            )
+        }
 
     suspend fun renameMailbox(
         mailboxId: String,
         newName: String,
-    ): Result<Mailbox> = runSuspendCatching {
-        mailRepository.renameMailbox(
-            mailboxId = mailboxId,
-            newName = newName,
-        )
-    }
+    ): Result<Mailbox> =
+        runSuspendCatching {
+            mailRepository.renameMailbox(
+                mailboxId = mailboxId,
+                newName = newName,
+            )
+        }
 
     suspend fun deleteMailbox(mailboxId: String): Result<Unit> {
-        val result = runSuspendCatching {
-            mailRepository.deleteMailbox(mailboxId)
-        }
+        val result =
+            runSuspendCatching {
+                mailRepository.deleteMailbox(mailboxId)
+            }
         if (result.isSuccess) {
             val currentScope = _uiState.value.scope
             val remainingIds = mailboxes.value.mapTo(HashSet()) { it.id }
@@ -1772,11 +1908,12 @@ class MailboxViewModel(
         undoMessage: ((Mailbox, Int) -> String)? = null,
     ): Result<Mailbox> {
         val targets = (_uiState.value.activeSheet as? MailboxSheet.Move)?.threads.orEmpty()
-        val createdResult = createMailbox(
-            accountId = accountId,
-            name = name,
-            parentMailboxId = parentMailboxId,
-        )
+        val createdResult =
+            createMailbox(
+                accountId = accountId,
+                name = name,
+                parentMailboxId = parentMailboxId,
+            )
         val created = createdResult.getOrElse { return Result.failure(it) }
         _uiState.update { it.copy(activeSheet = null, selectedThreadKeys = emptySet()) }
         if (targets.isNotEmpty()) {
@@ -1798,8 +1935,7 @@ class MailboxViewModel(
             }.onSuccess {
                 removeThreadsLocally(targets.mapTo(HashSet()) { it.key })
                 requestSoftReload()
-            }
-                .onFailure { err -> reportError(err, R.string.thread_error_move) }
+            }.onFailure { err -> reportError(err, R.string.thread_error_move) }
         }
         return Result.success(created)
     }
@@ -1828,7 +1964,10 @@ class MailboxViewModel(
         _uiState.update { it.copy(activeSheet = MailboxSheet.Remind(thread)) }
     }
 
-    fun setReminder(remindAtEpochMillis: Double, undoMessage: String? = null) {
+    fun setReminder(
+        remindAtEpochMillis: Double,
+        undoMessage: String? = null,
+    ) {
         val target = (_uiState.value.activeSheet as? MailboxSheet.Remind)?.thread ?: return
         val previousRemindAt = target.remindAt
         _uiState.update { it.copy(activeSheet = null) }
@@ -1852,8 +1991,7 @@ class MailboxViewModel(
                     removeThreadsLocally(setOf(target.key))
                 }
                 requestSoftReload()
-            }
-                .onFailure { err -> reportError(err, R.string.thread_error_set_reminder) }
+            }.onFailure { err -> reportError(err, R.string.thread_error_set_reminder) }
         }
     }
 
@@ -1863,7 +2001,10 @@ class MailboxViewModel(
         unsnoozeThread(target)
     }
 
-    fun unsnoozeThread(thread: ThreadSummary, undoMessage: String? = null) {
+    fun unsnoozeThread(
+        thread: ThreadSummary,
+        undoMessage: String? = null,
+    ) {
         val previousRemindAt = thread.remindAt
         viewModelScope.launch {
             runSuspendCatching {
@@ -1881,12 +2022,14 @@ class MailboxViewModel(
                     removeThreadsLocally(setOf(thread.key))
                 }
                 requestSoftReload()
-            }
-                .onFailure { err -> reportError(err, R.string.thread_error_clear_reminder) }
+            }.onFailure { err -> reportError(err, R.string.thread_error_clear_reminder) }
         }
     }
 
-    private fun reportError(err: Throwable, @StringRes fallbackRes: Int) {
+    private fun reportError(
+        err: Throwable,
+        @StringRes fallbackRes: Int,
+    ) {
         val mapped = UserFacingErrorMapper.map(err, fallbackRes = fallbackRes)
         Log.w(
             TAG,
@@ -1936,26 +2079,34 @@ class MailboxViewModel(
         return _uiState.value.threads.filter { it.key in keys }
     }
 
-    private fun activeCategoryFor(scope: ThreadScope, selectedCategory: Category): Category? {
+    private fun activeCategoryFor(
+        scope: ThreadScope,
+        selectedCategory: Category,
+    ): Category? {
         if (!settingsRepository.settings.value.categoriesEnabled) return null
         return if (isInboxScope(scope)) selectedCategory else null
     }
 
-    private fun scheduleBodyPrefetch(threads: List<ThreadSummary>, expectedGeneration: Long) {
+    private fun scheduleBodyPrefetch(
+        threads: List<ThreadSummary>,
+        expectedGeneration: Long,
+    ) {
         val manager = cacheManager ?: return
         if (threads.isEmpty() || !manager.canPrefetchBodies()) return
-        val emailIds = threads
-            .asSequence()
-            .take(PREFETCH_TOP_THREADS)
-            .map { it.latest.id }
-            .filter { it.isNotBlank() }
-            .toList()
+        val emailIds =
+            threads
+                .asSequence()
+                .take(PREFETCH_TOP_THREADS)
+                .map { it.latest.id }
+                .filter { it.isNotBlank() }
+                .toList()
         if (emailIds.isEmpty()) return
         prefetchJob?.cancel()
-        prefetchJob = viewModelScope.launch {
-            if (scopeGeneration != expectedGeneration) return@launch
-            runSuspendCatching { mailRepository.prefetchBodies(emailIds) }
-        }
+        prefetchJob =
+            viewModelScope.launch {
+                if (scopeGeneration != expectedGeneration) return@launch
+                runSuspendCatching { mailRepository.prefetchBodies(emailIds) }
+            }
     }
 
     class Factory(
@@ -2022,14 +2173,20 @@ class MailboxViewModel(
                             dedupIncoming.add(item)
                         }
                     }
+
                     is InboxListItem.BurstBundle -> {
                         val uniqueThreads = item.threads.filter { existingThreadKeys.add(it.key) }
                         when {
-                            uniqueThreads.size >= minThreads -> dedupIncoming.add(
-                                rebuildBundle(item, uniqueThreads),
-                            )
-                            uniqueThreads.isNotEmpty() -> uniqueThreads.forEach {
-                                dedupIncoming.add(InboxListItem.SingleThread(it))
+                            uniqueThreads.size >= minThreads -> {
+                                dedupIncoming.add(
+                                    rebuildBundle(item, uniqueThreads),
+                                )
+                            }
+
+                            uniqueThreads.isNotEmpty() -> {
+                                uniqueThreads.forEach {
+                                    dedupIncoming.add(InboxListItem.SingleThread(it))
+                                }
                             }
                         }
                     }
@@ -2045,7 +2202,11 @@ class MailboxViewModel(
             val trailingSingles = HashMap<Triple<String, String, String>, MutableList<Int>>()
             val singleLabels = HashMap<Triple<String, String, String>, String>()
 
-            fun isStreamSuppressed(accountId: String, mailboxId: String, streamKey: String): Boolean {
+            fun isStreamSuppressed(
+                accountId: String,
+                mailboxId: String,
+                streamKey: String,
+            ): Boolean {
                 if (streamKey in instant) return true
                 val unbundleKey = BurstBundleConfig.streamUnbundleKey(accountId, mailboxId, streamKey)
                 return unbundleKey in unbundled
@@ -2061,6 +2222,7 @@ class MailboxViewModel(
                             activeBundles[groupKey] = idx
                         }
                     }
+
                     is InboxListItem.SingleThread -> {
                         val thread = item.thread
                         if (thread.lastReceivedAt - incomingMaxTs <= windowMs) {
@@ -2082,11 +2244,12 @@ class MailboxViewModel(
             ) {
                 if (remaining.isEmpty()) return
                 if (remaining.size >= minThreads) {
-                    val newBundle = rebuildBundle(
-                        template = template,
-                        threads = remaining,
-                        keepBundleId = false,
-                    )
+                    val newBundle =
+                        rebuildBundle(
+                            template = template,
+                            threads = remaining,
+                            keepBundleId = false,
+                        )
                     val newIdx = result.size
                     result.add(newBundle)
                     activeBundles[groupKey] = newIdx
@@ -2111,43 +2274,51 @@ class MailboxViewModel(
                         val existingBundleIdx = activeBundles[groupKey]
                         val existingBundle = existingBundleIdx?.let { result[it] as? InboxListItem.BurstBundle }
                         if (existingBundle != null && existingBundle.windowEnd - item.windowEnd <= windowMs) {
-                            val (fitting, remaining) = item.threads.partition {
-                                existingBundle.windowEnd - it.lastReceivedAt <= windowMs
-                            }
+                            val (fitting, remaining) =
+                                item.threads.partition {
+                                    existingBundle.windowEnd - it.lastReceivedAt <= windowMs
+                                }
                             if (fitting.isNotEmpty()) {
-                                val combined = (existingBundle.threads + fitting)
-                                    .sortedByDescending { it.lastReceivedAt }
+                                val combined =
+                                    (existingBundle.threads + fitting)
+                                        .sortedByDescending { it.lastReceivedAt }
                                 result[existingBundleIdx] = rebuildBundle(existingBundle, combined)
                                 appendRemainingThreads(item, remaining, groupKey)
                                 continue
                             }
                         }
 
-                        val singleIndices = trailingSingles[groupKey]
-                            ?.filter { it !in removedIndices }
-                            .orEmpty()
+                        val singleIndices =
+                            trailingSingles[groupKey]
+                                ?.filter { it !in removedIndices }
+                                .orEmpty()
                         if (singleIndices.isNotEmpty()) {
                             val anchorIdx = singleIndices.first()
                             val anchorThread = (result[anchorIdx] as InboxListItem.SingleThread).thread
                             if (anchorThread.lastReceivedAt - item.windowEnd <= windowMs) {
-                                val matchingSingleIndices = singleIndices.filter { idx ->
-                                    val t = (result[idx] as InboxListItem.SingleThread).thread
-                                    anchorThread.lastReceivedAt - t.lastReceivedAt <= windowMs
-                                }
-                                val (fitting, remaining) = item.threads.partition {
-                                    anchorThread.lastReceivedAt - it.lastReceivedAt <= windowMs
-                                }
-                                if (fitting.isNotEmpty()) {
-                                    val singleThreads = matchingSingleIndices.map {
-                                        (result[it] as InboxListItem.SingleThread).thread
+                                val matchingSingleIndices =
+                                    singleIndices.filter { idx ->
+                                        val t = (result[idx] as InboxListItem.SingleThread).thread
+                                        anchorThread.lastReceivedAt - t.lastReceivedAt <= windowMs
                                     }
-                                    val combined = (singleThreads + fitting)
-                                        .sortedByDescending { it.lastReceivedAt }
-                                    result[anchorIdx] = rebuildBundle(
-                                        template = item,
-                                        threads = combined,
-                                        keepBundleId = false,
-                                    )
+                                val (fitting, remaining) =
+                                    item.threads.partition {
+                                        anchorThread.lastReceivedAt - it.lastReceivedAt <= windowMs
+                                    }
+                                if (fitting.isNotEmpty()) {
+                                    val singleThreads =
+                                        matchingSingleIndices.map {
+                                            (result[it] as InboxListItem.SingleThread).thread
+                                        }
+                                    val combined =
+                                        (singleThreads + fitting)
+                                            .sortedByDescending { it.lastReceivedAt }
+                                    result[anchorIdx] =
+                                        rebuildBundle(
+                                            template = item,
+                                            threads = combined,
+                                            keepBundleId = false,
+                                        )
                                     matchingSingleIndices.drop(1).forEach { removedIndices.add(it) }
                                     trailingSingles.remove(groupKey)
                                     activeBundles[groupKey] = anchorIdx
@@ -2161,6 +2332,7 @@ class MailboxViewModel(
                         result.add(item)
                         activeBundles[groupKey] = newIdx
                     }
+
                     is InboxListItem.SingleThread -> {
                         val thread = item.thread
                         val identity = deriveEligibleStreamIdentity(thread)
@@ -2179,55 +2351,63 @@ class MailboxViewModel(
                         if (existingBundle != null &&
                             existingBundle.windowEnd - thread.lastReceivedAt <= windowMs
                         ) {
-                            val combined = (existingBundle.threads + thread)
-                                .sortedByDescending { it.lastReceivedAt }
+                            val combined =
+                                (existingBundle.threads + thread)
+                                    .sortedByDescending { it.lastReceivedAt }
                             result[existingBundleIdx] = rebuildBundle(existingBundle, combined)
                             continue
                         }
 
-                        val existingSingles = trailingSingles[groupKey]
-                            ?.filter { it !in removedIndices }
-                            .orEmpty()
-                        val matchingSingles = if (existingSingles.isNotEmpty()) {
-                            val anchorThread = (result[existingSingles.first()] as InboxListItem.SingleThread).thread
-                            if (anchorThread.lastReceivedAt - thread.lastReceivedAt <= windowMs) {
-                                existingSingles.filter { idx ->
-                                    val t = (result[idx] as InboxListItem.SingleThread).thread
-                                    anchorThread.lastReceivedAt - t.lastReceivedAt <= windowMs
+                        val existingSingles =
+                            trailingSingles[groupKey]
+                                ?.filter { it !in removedIndices }
+                                .orEmpty()
+                        val matchingSingles =
+                            if (existingSingles.isNotEmpty()) {
+                                val anchorThread = (result[existingSingles.first()] as InboxListItem.SingleThread).thread
+                                if (anchorThread.lastReceivedAt - thread.lastReceivedAt <= windowMs) {
+                                    existingSingles.filter { idx ->
+                                        val t = (result[idx] as InboxListItem.SingleThread).thread
+                                        anchorThread.lastReceivedAt - t.lastReceivedAt <= windowMs
+                                    }
+                                } else {
+                                    emptyList()
                                 }
                             } else {
                                 emptyList()
                             }
-                        } else {
-                            emptyList()
-                        }
 
                         if (matchingSingles.size + 1 >= minThreads) {
                             val anchorIdx = matchingSingles.first()
-                            val combined = (matchingSingles.map {
-                                (result[it] as InboxListItem.SingleThread).thread
-                            } + thread).sortedByDescending { it.lastReceivedAt }
+                            val combined =
+                                (
+                                    matchingSingles.map {
+                                        (result[it] as InboxListItem.SingleThread).thread
+                                    } + thread
+                                ).sortedByDescending { it.lastReceivedAt }
                             val windowStart = combined.minOf { it.lastReceivedAt }
                             val windowEnd = combined.maxOf { it.lastReceivedAt }
                             val label = singleLabels[groupKey] ?: streamLabel
-                            val unbundleKey = BurstBundleConfig.streamUnbundleKey(
-                                accountId = thread.accountId,
-                                mailboxId = thread.mailboxId,
-                                streamKey = streamKey,
-                            )
-                            result[anchorIdx] = InboxListItem.BurstBundle(
-                                bundleId = "$unbundleKey:${windowStart.toLong()}",
-                                streamKey = streamKey,
-                                streamLabel = label,
-                                accountId = thread.accountId,
-                                mailboxId = thread.mailboxId,
-                                windowStart = windowStart,
-                                windowEnd = windowEnd,
-                                unreadCount = combined.count { it.unreadCount > 0 },
-                                totalCount = combined.size,
-                                summaryRollup = buildBurstSummaryRollup(combined),
-                                threads = combined,
-                            )
+                            val unbundleKey =
+                                BurstBundleConfig.streamUnbundleKey(
+                                    accountId = thread.accountId,
+                                    mailboxId = thread.mailboxId,
+                                    streamKey = streamKey,
+                                )
+                            result[anchorIdx] =
+                                InboxListItem.BurstBundle(
+                                    bundleId = "$unbundleKey:${windowStart.toLong()}",
+                                    streamKey = streamKey,
+                                    streamLabel = label,
+                                    accountId = thread.accountId,
+                                    mailboxId = thread.mailboxId,
+                                    windowStart = windowStart,
+                                    windowEnd = windowEnd,
+                                    unreadCount = combined.count { it.unreadCount > 0 },
+                                    totalCount = combined.size,
+                                    summaryRollup = buildBurstSummaryRollup(combined),
+                                    threads = combined,
+                                )
                             matchingSingles.drop(1).forEach { removedIndices.add(it) }
                             trailingSingles.remove(groupKey)
                             activeBundles[groupKey] = anchorIdx
@@ -2245,10 +2425,11 @@ class MailboxViewModel(
             return result.filterIndexed { index, _ -> index !in removedIndices }
         }
 
-        private fun itemNewestTimestamp(item: InboxListItem): Double = when (item) {
-            is InboxListItem.SingleThread -> item.thread.lastReceivedAt
-            is InboxListItem.BurstBundle -> item.windowEnd
-        }
+        private fun itemNewestTimestamp(item: InboxListItem): Double =
+            when (item) {
+                is InboxListItem.SingleThread -> item.thread.lastReceivedAt
+                is InboxListItem.BurstBundle -> item.windowEnd
+            }
 
         private fun rebuildBundle(
             template: InboxListItem.BurstBundle,
@@ -2257,16 +2438,18 @@ class MailboxViewModel(
         ): InboxListItem.BurstBundle {
             val windowStart = threads.minOf { it.lastReceivedAt }
             val windowEnd = threads.maxOf { it.lastReceivedAt }
-            val bundleId = if (keepBundleId) {
-                template.bundleId
-            } else {
-                val prefix = BurstBundleConfig.streamUnbundleKey(
-                    accountId = template.accountId,
-                    mailboxId = template.mailboxId,
-                    streamKey = template.streamKey,
-                )
-                "$prefix:${windowStart.toLong()}"
-            }
+            val bundleId =
+                if (keepBundleId) {
+                    template.bundleId
+                } else {
+                    val prefix =
+                        BurstBundleConfig.streamUnbundleKey(
+                            accountId = template.accountId,
+                            mailboxId = template.mailboxId,
+                            streamKey = template.streamKey,
+                        )
+                    "$prefix:${windowStart.toLong()}"
+                }
             return template.copy(
                 bundleId = bundleId,
                 windowStart = windowStart,
@@ -2282,9 +2465,14 @@ class MailboxViewModel(
             val seen = HashSet<String>()
             val parts = ArrayList<String>(3)
             for (thread in threads) {
-                val candidate = thread.latest.subject?.trim()?.takeIf { it.isNotEmpty() }
-                    ?: thread.latest.preview?.trim()?.takeIf { it.isNotEmpty() }
-                    ?: continue
+                val candidate =
+                    thread.latest.subject
+                        ?.trim()
+                        ?.takeIf { it.isNotEmpty() }
+                        ?: thread.latest.preview
+                            ?.trim()
+                            ?.takeIf { it.isNotEmpty() }
+                        ?: continue
                 if (seen.add(candidate.lowercase())) {
                     parts.add(candidate)
                     if (parts.size >= 3) break
@@ -2294,17 +2482,19 @@ class MailboxViewModel(
         }
 
         private fun deriveEligibleStreamIdentity(thread: ThreadSummary): Pair<String, String>? {
-            val hasCalendarAttachment = thread.attachments.any { att ->
-                att.mimeType.equals("text/calendar", ignoreCase = true) ||
-                    att.mimeType.equals("application/ics", ignoreCase = true) ||
-                    att.filename.endsWith(".ics", ignoreCase = true)
-            }
+            val hasCalendarAttachment =
+                thread.attachments.any { att ->
+                    att.mimeType.equals("text/calendar", ignoreCase = true) ||
+                        att.mimeType.equals("application/ics", ignoreCase = true) ||
+                        att.filename.endsWith(".ics", ignoreCase = true)
+                }
             val subjLower = (thread.latest.subject.orEmpty() + " " + thread.latest.preview.orEmpty()).lowercase()
-            val isOtpOrAlert = subjLower.contains("verification code") ||
-                subjLower.contains("security alert") ||
-                subjLower.contains("one-time") ||
-                subjLower.contains("otp") ||
-                subjLower.contains("2fa")
+            val isOtpOrAlert =
+                subjLower.contains("verification code") ||
+                    subjLower.contains("security alert") ||
+                    subjLower.contains("one-time") ||
+                    subjLower.contains("otp") ||
+                    subjLower.contains("2fa")
             if (thread.category == Category.PRIMARY ||
                 thread.isFlagged ||
                 thread.remindAt != null ||
@@ -2319,20 +2509,32 @@ class MailboxViewModel(
             }
 
             val primaryFrom = thread.latest.from.firstOrNull()
-            val explicitKey = thread.latest.streamKey?.trim()?.takeIf { it.isNotEmpty() }
+            val explicitKey =
+                thread.latest.streamKey
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() }
             if (explicitKey != null) {
-                val label = primaryFrom?.name?.takeIf { it.isNotBlank() }
-                    ?: explicitKey.substringAfter(':').substringBefore('.')
+                val label =
+                    primaryFrom?.name?.takeIf { it.isNotBlank() }
+                        ?: explicitKey.substringAfter(':').substringBefore('.')
                 return explicitKey to label
             }
-            val listHeader = thread.latest.listId?.trim()?.takeIf { it.isNotEmpty() }
+            val listHeader =
+                thread.latest.listId
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() }
             if (listHeader != null) {
                 val start = listHeader.indexOf('<')
-                val id = if (start >= 0) {
-                    listHeader.substring(start + 1).substringBefore('>').trim().lowercase()
-                } else {
-                    listHeader.lowercase()
-                }
+                val id =
+                    if (start >= 0) {
+                        listHeader
+                            .substring(start + 1)
+                            .substringBefore('>')
+                            .trim()
+                            .lowercase()
+                    } else {
+                        listHeader.lowercase()
+                    }
                 val display = if (start > 0) listHeader.substring(0, start).trim().trim('"') else ""
                 val label = display.ifBlank { primaryFrom?.name?.takeIf { it.isNotBlank() } ?: id }
                 return "list:$id" to label

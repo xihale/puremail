@@ -11,13 +11,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import top.xihale.puremail.ui.icons.Animation
-import top.xihale.puremail.ui.icons.Code
 import androidx.compose.material.icons.rounded.Favorite
-import top.xihale.puremail.ui.icons.Gavel
 import androidx.compose.material.icons.rounded.Info
-import top.xihale.puremail.ui.icons.Security
-import top.xihale.puremail.ui.icons.Vibration
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -50,6 +45,11 @@ import top.xihale.puremail.ui.components.SectionHeader
 import top.xihale.puremail.ui.components.SectionItem
 import top.xihale.puremail.ui.components.SectionSwitchItem
 import top.xihale.puremail.ui.components.SettingsSubpageTopBar
+import top.xihale.puremail.ui.icons.Animation
+import top.xihale.puremail.ui.icons.Code
+import top.xihale.puremail.ui.icons.Gavel
+import top.xihale.puremail.ui.icons.Security
+import top.xihale.puremail.ui.icons.Vibration
 
 /**
  * Accessibility settings: Reduce Motion (switches `MotionScheme.expressive()` to `standard()`)
@@ -62,9 +62,10 @@ fun AccessibilitySettingsScreen(
     settingsRepository: SettingsRepository,
     onNavigateBack: () -> Unit,
     modifier: Modifier = Modifier,
-    viewModel: SettingsViewModel = viewModel(
-        factory = SettingsViewModel.factory(mailRepository, settingsRepository),
-    ),
+    viewModel: SettingsViewModel =
+        viewModel(
+            factory = SettingsViewModel.factory(mailRepository, settingsRepository),
+        ),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val settings = state.settings
@@ -72,9 +73,10 @@ fun AccessibilitySettingsScreen(
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
 
     Scaffold(
-        modifier = modifier
-            .fillMaxSize()
-            .nestedScroll(scrollBehavior.nestedScrollConnection),
+        modifier =
+            modifier
+                .fillMaxSize()
+                .nestedScroll(scrollBehavior.nestedScrollConnection),
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
             SettingsSubpageTopBar(
@@ -85,10 +87,11 @@ fun AccessibilitySettingsScreen(
         },
     ) { innerPadding ->
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .verticalScroll(rememberScrollState()),
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .verticalScroll(rememberScrollState()),
         ) {
             SectionHeader(stringResource(R.string.settings_accessibility_section_motion))
             SectionCard(
@@ -96,20 +99,25 @@ fun AccessibilitySettingsScreen(
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             ) { index ->
                 when (index) {
-                    0 -> SectionSwitchItem(
-                        title = stringResource(R.string.settings_accessibility_reduce_motion_title),
-                        subtitle = stringResource(R.string.settings_accessibility_reduce_motion_subtitle),
-                        icon = Icons.Rounded.Animation,
-                        checked = settings.reduceMotion,
-                        onCheckedChange = viewModel::setReduceMotion,
-                    )
-                    else -> SectionSwitchItem(
-                        title = stringResource(R.string.settings_accessibility_haptics_title),
-                        subtitle = stringResource(R.string.settings_accessibility_haptics_subtitle),
-                        icon = Icons.Rounded.Vibration,
-                        checked = settings.hapticsEnabled,
-                        onCheckedChange = viewModel::setHapticsEnabled,
-                    )
+                    0 -> {
+                        SectionSwitchItem(
+                            title = stringResource(R.string.settings_accessibility_reduce_motion_title),
+                            subtitle = stringResource(R.string.settings_accessibility_reduce_motion_subtitle),
+                            icon = Icons.Rounded.Animation,
+                            checked = settings.reduceMotion,
+                            onCheckedChange = viewModel::setReduceMotion,
+                        )
+                    }
+
+                    else -> {
+                        SectionSwitchItem(
+                            title = stringResource(R.string.settings_accessibility_haptics_title),
+                            subtitle = stringResource(R.string.settings_accessibility_haptics_subtitle),
+                            icon = Icons.Rounded.Vibration,
+                            checked = settings.hapticsEnabled,
+                            onCheckedChange = viewModel::setHapticsEnabled,
+                        )
+                    }
                 }
             }
 
@@ -128,20 +136,22 @@ fun AboutSettingsScreen(
     onNavigateBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val licenses = listOf(
-        stringResource(R.string.settings_about_oss_engine_name) to stringResource(R.string.settings_about_oss_engine_detail),
-        stringResource(R.string.settings_about_oss_uniffi_name) to stringResource(R.string.settings_about_oss_uniffi_detail),
-        stringResource(R.string.settings_about_oss_compose_name) to stringResource(R.string.settings_about_oss_compose_detail),
-        stringResource(R.string.settings_about_oss_androidx_name) to stringResource(R.string.settings_about_oss_compose_detail),
-        stringResource(R.string.settings_about_oss_coil_name) to stringResource(R.string.settings_about_oss_compose_detail),
-    )
+    val licenses =
+        listOf(
+            stringResource(R.string.settings_about_oss_engine_name) to stringResource(R.string.settings_about_oss_engine_detail),
+            stringResource(R.string.settings_about_oss_uniffi_name) to stringResource(R.string.settings_about_oss_uniffi_detail),
+            stringResource(R.string.settings_about_oss_compose_name) to stringResource(R.string.settings_about_oss_compose_detail),
+            stringResource(R.string.settings_about_oss_androidx_name) to stringResource(R.string.settings_about_oss_compose_detail),
+            stringResource(R.string.settings_about_oss_coil_name) to stringResource(R.string.settings_about_oss_compose_detail),
+        )
 
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
 
     Scaffold(
-        modifier = modifier
-            .fillMaxSize()
-            .nestedScroll(scrollBehavior.nestedScrollConnection),
+        modifier =
+            modifier
+                .fillMaxSize()
+                .nestedScroll(scrollBehavior.nestedScrollConnection),
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
             SettingsSubpageTopBar(
@@ -152,10 +162,11 @@ fun AboutSettingsScreen(
         },
     ) { innerPadding ->
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .verticalScroll(rememberScrollState()),
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .verticalScroll(rememberScrollState()),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Spacer(modifier = Modifier.height(OpenMailboxSpacing.lg))
@@ -169,10 +180,11 @@ fun AboutSettingsScreen(
 
             Text(
                 text = stringResource(R.string.settings_about_app_name),
-                style = MaterialTheme.typography.headlineSmall.copy(
-                    fontWeight = FontWeight.SemiBold,
-                    letterSpacing = (-0.5).sp,
-                ),
+                style =
+                    MaterialTheme.typography.headlineSmall.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = (-0.5).sp,
+                    ),
                 color = MaterialTheme.colorScheme.onSurface,
             )
             Text(
@@ -190,10 +202,11 @@ fun AboutSettingsScreen(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
-                modifier = Modifier.padding(
-                    horizontal = OpenMailboxSpacing.xl,
-                    vertical = OpenMailboxSpacing.sm,
-                ),
+                modifier =
+                    Modifier.padding(
+                        horizontal = OpenMailboxSpacing.xl,
+                        vertical = OpenMailboxSpacing.sm,
+                    ),
             )
 
             SectionHeader(stringResource(R.string.settings_about_section_license), modifier = Modifier.fillMaxWidth())
@@ -202,21 +215,29 @@ fun AboutSettingsScreen(
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             ) { index ->
                 when (index) {
-                    0 -> SectionItem(
-                        title = stringResource(R.string.settings_about_license_agpl_title),
-                        subtitle = stringResource(R.string.settings_about_license_agpl_subtitle),
-                        icon = Icons.Rounded.Gavel,
-                    )
-                    1 -> SectionItem(
-                        title = stringResource(R.string.settings_about_no_warranty_title),
-                        subtitle = stringResource(R.string.settings_about_no_warranty_subtitle),
-                        icon = Icons.Rounded.Info,
-                    )
-                    else -> SectionItem(
-                        title = stringResource(R.string.settings_about_encryption_title),
-                        subtitle = stringResource(R.string.settings_about_encryption_subtitle),
-                        icon = Icons.Rounded.Security,
-                    )
+                    0 -> {
+                        SectionItem(
+                            title = stringResource(R.string.settings_about_license_agpl_title),
+                            subtitle = stringResource(R.string.settings_about_license_agpl_subtitle),
+                            icon = Icons.Rounded.Gavel,
+                        )
+                    }
+
+                    1 -> {
+                        SectionItem(
+                            title = stringResource(R.string.settings_about_no_warranty_title),
+                            subtitle = stringResource(R.string.settings_about_no_warranty_subtitle),
+                            icon = Icons.Rounded.Info,
+                        )
+                    }
+
+                    else -> {
+                        SectionItem(
+                            title = stringResource(R.string.settings_about_encryption_title),
+                            subtitle = stringResource(R.string.settings_about_encryption_subtitle),
+                            icon = Icons.Rounded.Security,
+                        )
+                    }
                 }
             }
 
@@ -226,16 +247,21 @@ fun AboutSettingsScreen(
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             ) { index ->
                 when (index) {
-                    0 -> SectionItem(
-                        title = stringResource(R.string.settings_about_upstream_title),
-                        subtitle = stringResource(R.string.settings_about_upstream_subtitle),
-                        icon = Icons.Rounded.Favorite,
-                    )
-                    else -> SectionItem(
-                        title = stringResource(R.string.settings_about_upstream_repo_title),
-                        subtitle = "https://github.com/SoluceTechnologies/openmailbox",
-                        icon = Icons.Rounded.Code,
-                    )
+                    0 -> {
+                        SectionItem(
+                            title = stringResource(R.string.settings_about_upstream_title),
+                            subtitle = stringResource(R.string.settings_about_upstream_subtitle),
+                            icon = Icons.Rounded.Favorite,
+                        )
+                    }
+
+                    else -> {
+                        SectionItem(
+                            title = stringResource(R.string.settings_about_upstream_repo_title),
+                            subtitle = "https://github.com/SoluceTechnologies/openmailbox",
+                            icon = Icons.Rounded.Code,
+                        )
+                    }
                 }
             }
 

@@ -6,6 +6,14 @@ import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import top.xihale.puremail.R
 import top.xihale.puremail.core.Account
 import top.xihale.puremail.core.Category
@@ -26,14 +34,6 @@ import top.xihale.puremail.data.UserSettings
 import top.xihale.puremail.util.UserFacingErrorMapper
 import top.xihale.puremail.util.isValidEmailAddress
 import top.xihale.puremail.util.runSuspendCatching
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.launch
 import java.util.UUID
 
 @Immutable
@@ -54,47 +54,47 @@ class SettingsViewModel(
     private val mailRepository: MailRepository,
     private val settingsRepository: SettingsRepository,
 ) : ViewModel() {
-
-    private val _transient = MutableStateFlow(TransientState())
-    private val transient = _transient.asStateFlow()
+    private val transientState = MutableStateFlow(TransientState())
 
     val accountAvatars: StateFlow<Map<String, String>> = mailRepository.accountAvatars
 
-    val uiState: StateFlow<SettingsUiState> = combine(
+    val uiState: StateFlow<SettingsUiState> =
         combine(
-            settingsRepository.settings,
-            mailRepository.accounts,
-            mailRepository.authRequiredAccountIds,
-            mailRepository.syncStates,
-        ) { settings, accounts, authRequired, syncStates ->
-            BaseState(settings, accounts, authRequired, syncStates)
-        },
-        mailRepository.streamRules,
-        transient,
-    ) { base, streamRules, tr ->
-        SettingsUiState(
-            settings = base.settings,
-            accounts = base.accounts,
-            authRequiredAccountIds = base.authRequired,
-            syncStates = base.syncStates,
-            streamRules = streamRules,
-            isBusy = tr.isBusy,
-            statusMessageRes = tr.statusMessageRes,
-            error = tr.error,
-            errorRes = tr.errorRes,
-            pendingReauthRequest = tr.pendingReauthRequest,
+            combine(
+                settingsRepository.settings,
+                mailRepository.accounts,
+                mailRepository.authRequiredAccountIds,
+                mailRepository.syncStates,
+            ) { settings, accounts, authRequired, syncStates ->
+                BaseState(settings, accounts, authRequired, syncStates)
+            },
+            mailRepository.streamRules,
+            transientState,
+        ) { base, streamRules, tr ->
+            SettingsUiState(
+                settings = base.settings,
+                accounts = base.accounts,
+                authRequiredAccountIds = base.authRequired,
+                syncStates = base.syncStates,
+                streamRules = streamRules,
+                isBusy = tr.isBusy,
+                statusMessageRes = tr.statusMessageRes,
+                error = tr.error,
+                errorRes = tr.errorRes,
+                pendingReauthRequest = tr.pendingReauthRequest,
+            )
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue =
+                SettingsUiState(
+                    settings = settingsRepository.settings.value,
+                    accounts = mailRepository.accounts.value,
+                    authRequiredAccountIds = mailRepository.authRequiredAccountIds.value,
+                    syncStates = mailRepository.syncStates.value,
+                    streamRules = mailRepository.streamRules.value,
+                ),
         )
-    }.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5_000),
-        initialValue = SettingsUiState(
-            settings = settingsRepository.settings.value,
-            accounts = mailRepository.accounts.value,
-            authRequiredAccountIds = mailRepository.authRequiredAccountIds.value,
-            syncStates = mailRepository.syncStates.value,
-            streamRules = mailRepository.streamRules.value,
-        ),
-    )
 
     init {
         refreshStreamRules()
@@ -106,7 +106,10 @@ class SettingsViewModel(
         }
     }
 
-    fun updateStreamRuleMode(rule: StreamRule, mode: DeliveryMode) {
+    fun updateStreamRuleMode(
+        rule: StreamRule,
+        mode: DeliveryMode,
+    ) {
         viewModelScope.launch {
             runSuspendCatching {
                 mailRepository.setStreamRule(
@@ -116,11 +119,11 @@ class SettingsViewModel(
                     deliveryMode = mode,
                 )
             }.onSuccess {
-                _transient.update {
+                transientState.update {
                     it.copy(statusMessageRes = R.string.settings_notifications_cadence_updated)
                 }
             }.onFailure { err ->
-                _transient.update {
+                transientState.update {
                     it.copy(
                         error = err.message,
                         errorRes = if (err.message == null) R.string.thread_error_update_cadence else null,
@@ -135,11 +138,11 @@ class SettingsViewModel(
             runSuspendCatching {
                 mailRepository.deleteStreamRule(ruleId)
             }.onSuccess {
-                _transient.update {
+                transientState.update {
                     it.copy(statusMessageRes = R.string.settings_notifications_cadence_deleted)
                 }
             }.onFailure { err ->
-                _transient.update {
+                transientState.update {
                     it.copy(
                         error = err.message,
                         errorRes = if (err.message == null) R.string.thread_error_update_cadence else null,
@@ -225,7 +228,10 @@ class SettingsViewModel(
         }
     }
 
-    fun setAccountSilenced(accountId: String, silenced: Boolean) {
+    fun setAccountSilenced(
+        accountId: String,
+        silenced: Boolean,
+    ) {
         viewModelScope.launch { settingsRepository.setAccountSilenced(accountId, silenced) }
     }
 
@@ -264,7 +270,10 @@ class SettingsViewModel(
         viewModelScope.launch { settingsRepository.setNotificationDigestEnabled(enabled) }
     }
 
-    fun setNotificationDigestTime(hour: Int, minute: Int) {
+    fun setNotificationDigestTime(
+        hour: Int,
+        minute: Int,
+    ) {
         viewModelScope.launch { settingsRepository.setNotificationDigestTime(hour, minute) }
     }
 
@@ -338,24 +347,27 @@ class SettingsViewModel(
         viewModelScope.launch { settingsRepository.setDefaultAccountId(accountId) }
     }
 
-    fun renameAccount(accountId: String, displayName: String) {
+    fun renameAccount(
+        accountId: String,
+        displayName: String,
+    ) {
         val trimmed = displayName.trim()
-        if (trimmed.isEmpty() || _transient.value.isBusy) return
+        if (trimmed.isEmpty() || transientState.value.isBusy) return
         viewModelScope.launch {
-            _transient.update {
+            transientState.update {
                 it.copy(isBusy = true, error = null, errorRes = null, statusMessageRes = null)
             }
             runSuspendCatching {
                 mailRepository.renameAccount(accountId, trimmed)
                 settingsRepository.setAccountName(accountId, trimmed)
             }.onSuccess {
-                _transient.update {
+                transientState.update {
                     it.copy(isBusy = false, statusMessageRes = R.string.settings_status_account_name_updated)
                 }
             }.onFailure { err ->
                 Log.w(TAG, "Failed to rename account: ${err.message}", err)
                 val mapped = UserFacingErrorMapper.map(err, fallbackRes = R.string.settings_error_rename_account)
-                _transient.update {
+                transientState.update {
                     it.copy(
                         isBusy = false,
                         error = null,
@@ -366,13 +378,16 @@ class SettingsViewModel(
         }
     }
 
-    fun setAccountColor(accountId: String, argb: Long) {
+    fun setAccountColor(
+        accountId: String,
+        argb: Long,
+    ) {
         viewModelScope.launch {
             runSuspendCatching { mailRepository.setAccountColor(accountId, argb) }
                 .onFailure { err ->
                     Log.w(TAG, "Failed to update account color: ${err.message}", err)
                     val mapped = UserFacingErrorMapper.map(err, fallbackRes = R.string.settings_error_account_color)
-                    _transient.update {
+                    transientState.update {
                         it.copy(
                             error = null,
                             errorRes = mapped.messageRes,
@@ -382,24 +397,27 @@ class SettingsViewModel(
         }
     }
 
-    fun removeAccount(accountId: String, onRemoved: () -> Unit = {}) {
-        if (_transient.value.isBusy) return
+    fun removeAccount(
+        accountId: String,
+        onRemoved: () -> Unit = {},
+    ) {
+        if (transientState.value.isBusy) return
         viewModelScope.launch {
-            _transient.update { it.copy(isBusy = true, error = null, errorRes = null, statusMessageRes = null) }
+            transientState.update { it.copy(isBusy = true, error = null, errorRes = null, statusMessageRes = null) }
             runSuspendCatching {
                 mailRepository.removeAccount(accountId)
                 if (settingsRepository.settings.value.defaultAccountId == accountId) {
                     settingsRepository.setDefaultAccountId(null)
                 }
             }.onSuccess {
-                _transient.update {
+                transientState.update {
                     it.copy(isBusy = false, statusMessageRes = R.string.settings_status_account_removed)
                 }
                 onRemoved()
             }.onFailure { err ->
                 Log.w(TAG, "Failed to remove account: ${err.message}", err)
                 val mapped = UserFacingErrorMapper.map(err, fallbackRes = R.string.settings_error_remove_account)
-                _transient.update {
+                transientState.update {
                     it.copy(
                         isBusy = false,
                         error = null,
@@ -411,17 +429,16 @@ class SettingsViewModel(
     }
 
     fun beginReauthorize(accountId: String) {
-        if (_transient.value.isBusy) return
+        if (transientState.value.isBusy) return
         viewModelScope.launch {
-            _transient.update { it.copy(isBusy = true, error = null, errorRes = null) }
+            transientState.update { it.copy(isBusy = true, error = null, errorRes = null) }
             runSuspendCatching { mailRepository.beginAccountSignIn(accountId) }
                 .onSuccess { req ->
-                    _transient.update { it.copy(isBusy = false, pendingReauthRequest = req, error = null, errorRes = null) }
-                }
-                .onFailure { err ->
+                    transientState.update { it.copy(isBusy = false, pendingReauthRequest = req, error = null, errorRes = null) }
+                }.onFailure { err ->
                     Log.w(TAG, "Failed to begin reauthorization: ${err.message}", err)
                     val mapped = UserFacingErrorMapper.map(err, fallbackRes = R.string.settings_error_reauth)
-                    _transient.update {
+                    transientState.update {
                         it.copy(
                             isBusy = false,
                             error = null,
@@ -433,19 +450,22 @@ class SettingsViewModel(
     }
 
     fun consumeReauthRequest() {
-        _transient.update { it.copy(pendingReauthRequest = null) }
+        transientState.update { it.copy(pendingReauthRequest = null) }
     }
 
-    fun completeReauthorize(accountId: String, callbackUrl: String) {
-        if (_transient.value.isBusy) return
+    fun completeReauthorize(
+        accountId: String,
+        callbackUrl: String,
+    ) {
+        if (transientState.value.isBusy) return
         viewModelScope.launch {
-            _transient.update {
+            transientState.update {
                 it.copy(isBusy = true, error = null, errorRes = null, statusMessageRes = null)
             }
             runSuspendCatching {
                 mailRepository.reauthorize(accountId, callbackUrl)
             }.onSuccess {
-                _transient.update {
+                transientState.update {
                     it.copy(
                         isBusy = false,
                         error = null,
@@ -455,7 +475,7 @@ class SettingsViewModel(
             }.onFailure { err ->
                 Log.w(TAG, "Failed to complete reauthorization: ${err.message}", err)
                 val mapped = UserFacingErrorMapper.map(err, fallbackRes = R.string.settings_error_reauth)
-                _transient.update {
+                transientState.update {
                     it.copy(
                         isBusy = false,
                         error = null,
@@ -466,30 +486,41 @@ class SettingsViewModel(
         }
     }
 
-    fun setSignature(accountId: String, signature: String) {
+    fun setSignature(
+        accountId: String,
+        signature: String,
+    ) {
         viewModelScope.launch {
             settingsRepository.setSignature(accountId, signature)
-            _transient.update {
+            transientState.update {
                 it.copy(statusMessageRes = R.string.settings_status_signature_saved)
             }
         }
     }
 
-    fun addIdentity(accountId: String, name: String, email: String) {
+    fun addIdentity(
+        accountId: String,
+        name: String,
+        email: String,
+    ) {
         val cleanEmail = email.trim()
         if (!isValidEmailAddress(cleanEmail)) {
-            _transient.update { it.copy(error = null, errorRes = R.string.settings_error_invalid_alias) }
+            transientState.update { it.copy(error = null, errorRes = R.string.settings_error_invalid_alias) }
             return
         }
         viewModelScope.launch {
-            val current = settingsRepository.settings.value.identities[accountId].orEmpty()
-            val updated = current + AccountIdentity(
-                id = UUID.randomUUID().toString(),
-                name = name.trim(),
-                email = cleanEmail,
-            )
+            val current =
+                settingsRepository.settings.value.identities[accountId]
+                    .orEmpty()
+            val updated =
+                current +
+                    AccountIdentity(
+                        id = UUID.randomUUID().toString(),
+                        name = name.trim(),
+                        email = cleanEmail,
+                    )
             settingsRepository.setIdentities(accountId, updated)
-            _transient.update {
+            transientState.update {
                 it.copy(
                     statusMessageRes = R.string.settings_status_alias_added,
                     error = null,
@@ -499,9 +530,14 @@ class SettingsViewModel(
         }
     }
 
-    fun removeIdentity(accountId: String, identityId: String) {
+    fun removeIdentity(
+        accountId: String,
+        identityId: String,
+    ) {
         viewModelScope.launch {
-            val current = settingsRepository.settings.value.identities[accountId].orEmpty()
+            val current =
+                settingsRepository.settings.value.identities[accountId]
+                    .orEmpty()
             settingsRepository.setIdentities(accountId, current.filterNot { it.id == identityId })
         }
     }
@@ -512,9 +548,9 @@ class SettingsViewModel(
         secret: String? = null,
         smtpSecret: String? = null,
     ) {
-        if (_transient.value.isBusy) return
+        if (transientState.value.isBusy) return
         viewModelScope.launch {
-            _transient.update {
+            transientState.update {
                 it.copy(isBusy = true, error = null, errorRes = null, statusMessageRes = null)
             }
             runSuspendCatching {
@@ -525,13 +561,13 @@ class SettingsViewModel(
                     smtpSecret = smtpSecret?.takeIf { it.isNotEmpty() },
                 )
             }.onSuccess {
-                _transient.update {
+                transientState.update {
                     it.copy(isBusy = false, statusMessageRes = R.string.settings_status_servers_saved)
                 }
             }.onFailure { err ->
                 Log.w(TAG, "Failed to update server settings: ${err.message}", err)
                 val mapped = UserFacingErrorMapper.map(err, fallbackRes = R.string.settings_error_update_servers)
-                _transient.update {
+                transientState.update {
                     it.copy(
                         isBusy = false,
                         error = null,
@@ -543,7 +579,7 @@ class SettingsViewModel(
     }
 
     fun clearStatusAndError() {
-        _transient.update { it.copy(statusMessageRes = null, error = null, errorRes = null) }
+        transientState.update { it.copy(statusMessageRes = null, error = null, errorRes = null) }
     }
 
     private data class BaseState(
@@ -567,11 +603,10 @@ class SettingsViewModel(
         fun factory(
             mailRepository: MailRepository,
             settingsRepository: SettingsRepository,
-        ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
-            @Suppress("UNCHECKED_CAST")
-            override fun <T : ViewModel> create(modelClass: Class<T>): T {
-                return SettingsViewModel(mailRepository, settingsRepository) as T
+        ): ViewModelProvider.Factory =
+            object : ViewModelProvider.Factory {
+                @Suppress("UNCHECKED_CAST")
+                override fun <T : ViewModel> create(modelClass: Class<T>): T = SettingsViewModel(mailRepository, settingsRepository) as T
             }
-        }
     }
 }

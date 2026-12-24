@@ -1,6 +1,20 @@
 package top.xihale.puremail.data
 
 import android.content.Context
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import top.xihale.puremail.BuildConfig
 import top.xihale.puremail.core.Account
 import top.xihale.puremail.core.AccountConfig
@@ -9,8 +23,6 @@ import top.xihale.puremail.core.Authentication
 import top.xihale.puremail.core.BodyCacheStats
 import top.xihale.puremail.core.BurstStreamSummary
 import top.xihale.puremail.core.Category
-import top.xihale.puremail.data.cache.CacheManager
-import top.xihale.puremail.data.diagnostics.DiagnosticLogStore
 import top.xihale.puremail.core.CoreEvent
 import top.xihale.puremail.core.DeliveryMode
 import top.xihale.puremail.core.Destination
@@ -43,25 +55,13 @@ import top.xihale.puremail.core.ThreadRelocation
 import top.xihale.puremail.core.ThreadReminder
 import top.xihale.puremail.core.ThreadScope
 import top.xihale.puremail.core.UnsubscribeOutcome
+import top.xihale.puremail.data.cache.CacheManager
+import top.xihale.puremail.data.diagnostics.DiagnosticLogStore
 import top.xihale.puremail.push.NotificationHelper
 import top.xihale.puremail.push.NotificationRouter
 import top.xihale.puremail.push.SyncScheduler
 import top.xihale.puremail.security.AppLockManager
 import top.xihale.puremail.util.runSuspendCatching
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.Deferred
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.async
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.SharedFlow
-import kotlinx.coroutines.flow.asSharedFlow
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import java.io.File
 
 /**
@@ -84,12 +84,15 @@ interface AppContainer {
     val diagnosticLogStore: DiagnosticLogStore
 
     suspend fun setInstantPushEnabled(enabled: Boolean)
+
     suspend fun reconcileBackgroundSync(settings: UserSettings = settingsRepository.settings.value)
+
     fun trimMemoryIfInitialized(clearAll: Boolean = false)
 }
 
-class DefaultAppContainer(context: Context) : AppContainer {
-
+class DefaultAppContainer(
+    context: Context,
+) : AppContainer {
     private val appContext = context.applicationContext
 
     override val applicationScope: CoroutineScope =
@@ -223,11 +226,12 @@ class DefaultAppContainer(context: Context) : AppContainer {
     }
 
     override suspend fun reconcileBackgroundSync(settings: UserSettings) {
-        val hasDigestStreams = if (settings.notificationsEnabled && !settings.notificationDigestEnabled) {
-            runSuspendCatching { mailRepository.hasScheduledDigestActivity() }.getOrDefault(false)
-        } else {
-            false
-        }
+        val hasDigestStreams =
+            if (settings.notificationsEnabled && !settings.notificationDigestEnabled) {
+                runSuspendCatching { mailRepository.hasScheduledDigestActivity() }.getOrDefault(false)
+            } else {
+                false
+            }
         syncScheduler.reconcile(
             settings = settings,
             mailRepository = mailRepository,
@@ -257,35 +261,32 @@ internal class LazyMailCoreGateway(
     private val scope: CoroutineScope,
     private val loader: () -> MailCoreGateway,
 ) : MailCoreGateway {
-
     private val _events = MutableSharedFlow<CoreEvent>(extraBufferCapacity = 64)
     override val events: SharedFlow<CoreEvent> = _events.asSharedFlow()
 
-    private val deferred: Deferred<MailCoreGateway> = scope.async(
-        context = Dispatchers.IO,
-        start = CoroutineStart.LAZY,
-    ) {
-        val real = loader()
-        scope.launch(Dispatchers.IO, start = CoroutineStart.UNDISPATCHED) {
-            real.events.collect { event -> _events.emit(event) }
+    private val deferred: Deferred<MailCoreGateway> =
+        scope.async(
+            context = Dispatchers.IO,
+            start = CoroutineStart.LAZY,
+        ) {
+            val real = loader()
+            scope.launch(Dispatchers.IO, start = CoroutineStart.UNDISPATCHED) {
+                real.events.collect { event -> _events.emit(event) }
+            }
+            real
         }
-        real
-    }
 
     val isInitialized: Boolean
         get() = deferred.isCompleted && !deferred.isCancelled
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    private fun getCompletedOrNull(): MailCoreGateway? =
-        if (deferred.isCompleted && !deferred.isCancelled) deferred.getCompleted() else null
+    private fun getCompletedOrNull(): MailCoreGateway? = if (deferred.isCompleted && !deferred.isCancelled) deferred.getCompleted() else null
 
     private suspend fun awaitGateway(): MailCoreGateway = deferred.await()
 
-    private fun awaitBlocking(): MailCoreGateway =
-        getCompletedOrNull() ?: runBlocking(Dispatchers.IO) { deferred.await() }
+    private fun awaitBlocking(): MailCoreGateway = getCompletedOrNull() ?: runBlocking(Dispatchers.IO) { deferred.await() }
 
-    override suspend fun discover(email: String): ServerConfig =
-        awaitGateway().discover(email)
+    override suspend fun discover(email: String): ServerConfig = awaitGateway().discover(email)
 
     override suspend fun addAccount(
         config: AccountConfig,
@@ -308,8 +309,7 @@ internal class LazyMailCoreGateway(
         servers: ServerConfig,
     ): SignInRequest = awaitGateway().beginServerSignIn(email, servers)
 
-    override fun beginAccountSignIn(accountId: String): SignInRequest =
-        awaitBlocking().beginAccountSignIn(accountId)
+    override fun beginAccountSignIn(accountId: String): SignInRequest = awaitBlocking().beginAccountSignIn(accountId)
 
     override suspend fun addOAuthAccount(
         callbackUrl: String,
@@ -321,11 +321,17 @@ internal class LazyMailCoreGateway(
         callbackUrl: String,
     ) = awaitGateway().reauthorize(accountId, callbackUrl)
 
-    override fun unlockAccount(accountId: String, secret: String) {
+    override fun unlockAccount(
+        accountId: String,
+        secret: String,
+    ) {
         awaitBlocking().unlockAccount(accountId, secret)
     }
 
-    override fun unlockSmtp(accountId: String, secret: String) {
+    override fun unlockSmtp(
+        accountId: String,
+        secret: String,
+    ) {
         awaitBlocking().unlockSmtp(accountId, secret)
     }
 
@@ -336,20 +342,21 @@ internal class LazyMailCoreGateway(
         smtpSecret: String?,
     ) = awaitGateway().updateServers(accountId, servers, secret, smtpSecret)
 
-    override suspend fun listAccounts(): List<Account> =
-        awaitGateway().listAccounts()
+    override suspend fun listAccounts(): List<Account> = awaitGateway().listAccounts()
 
-    override suspend fun renameAccount(accountId: String, displayName: String) =
-        awaitGateway().renameAccount(accountId, displayName)
+    override suspend fun renameAccount(
+        accountId: String,
+        displayName: String,
+    ) = awaitGateway().renameAccount(accountId, displayName)
 
-    override suspend fun setAccountColor(accountId: String, color: Long) =
-        awaitGateway().setAccountColor(accountId, color)
+    override suspend fun setAccountColor(
+        accountId: String,
+        color: Long,
+    ) = awaitGateway().setAccountColor(accountId, color)
 
-    override suspend fun removeAccount(accountId: String) =
-        awaitGateway().removeAccount(accountId)
+    override suspend fun removeAccount(accountId: String) = awaitGateway().removeAccount(accountId)
 
-    override suspend fun listMailboxes(accountId: String?): List<Mailbox> =
-        awaitGateway().listMailboxes(accountId)
+    override suspend fun listMailboxes(accountId: String?): List<Mailbox> = awaitGateway().listMailboxes(accountId)
 
     override suspend fun createMailbox(
         accountId: String,
@@ -362,8 +369,7 @@ internal class LazyMailCoreGateway(
         newName: String,
     ): Mailbox = awaitGateway().renameMailbox(mailboxId, newName)
 
-    override suspend fun deleteMailbox(mailboxId: String) =
-        awaitGateway().deleteMailbox(mailboxId)
+    override suspend fun deleteMailbox(mailboxId: String) = awaitGateway().deleteMailbox(mailboxId)
 
     override suspend fun listThreads(
         scope: ThreadScope,
@@ -383,51 +389,44 @@ internal class LazyMailCoreGateway(
         mailboxId: String,
         windowMinutes: Int?,
         minThreads: Int?,
-    ): List<BurstStreamSummary> = awaitGateway().listActiveBursts(
-        accountId = accountId,
-        mailboxId = mailboxId,
-        windowMinutes = windowMinutes,
-        minThreads = minThreads,
-    )
+    ): List<BurstStreamSummary> =
+        awaitGateway().listActiveBursts(
+            accountId = accountId,
+            mailboxId = mailboxId,
+            windowMinutes = windowMinutes,
+            minThreads = minThreads,
+        )
 
     override suspend fun threadEmails(
         threadId: String,
         contextMailboxId: String?,
     ): List<EmailSummary> = awaitGateway().threadEmails(threadId, contextMailboxId)
 
-    override suspend fun checkNewMail(budgetMs: Int): List<NewMessage> =
-        awaitGateway().checkNewMail(budgetMs)
+    override suspend fun checkNewMail(budgetMs: Int): List<NewMessage> = awaitGateway().checkNewMail(budgetMs)
 
     override suspend fun checkNewMailForAccount(
         accountId: String,
         budgetMs: Int,
     ): List<NewMessage> = awaitGateway().checkNewMailForAccount(accountId, budgetMs)
 
-    override suspend fun unreadInboxEmailIds(emailIds: List<String>): List<String> =
-        awaitGateway().unreadInboxEmailIds(emailIds)
+    override suspend fun unreadInboxEmailIds(emailIds: List<String>): List<String> = awaitGateway().unreadInboxEmailIds(emailIds)
 
-    override suspend fun takeNewMail(accountId: String): List<NewMessage> =
-        awaitGateway().takeNewMail(accountId)
+    override suspend fun takeNewMail(accountId: String): List<NewMessage> = awaitGateway().takeNewMail(accountId)
 
-    override suspend fun pendingNotifications(accountId: String?): List<NewMessage> =
-        awaitGateway().pendingNotifications(accountId)
+    override suspend fun pendingNotifications(accountId: String?): List<NewMessage> = awaitGateway().pendingNotifications(accountId)
 
-    override suspend fun acknowledgeNotifications(emailIds: List<String>) =
-        awaitGateway().acknowledgeNotifications(emailIds)
+    override suspend fun acknowledgeNotifications(emailIds: List<String>) = awaitGateway().acknowledgeNotifications(emailIds)
 
     override suspend fun streamNotificationState(
         accountId: String,
         streamKey: String,
-    ): StreamNotificationState? =
-        awaitGateway().streamNotificationState(accountId, streamKey)
+    ): StreamNotificationState? = awaitGateway().streamNotificationState(accountId, streamKey)
 
-    override suspend fun upsertStreamNotificationState(state: StreamNotificationState) =
-        awaitGateway().upsertStreamNotificationState(state)
+    override suspend fun upsertStreamNotificationState(state: StreamNotificationState) = awaitGateway().upsertStreamNotificationState(state)
 
-    override suspend fun resolveStaleStreamSummaryIds(handledEmailIds: List<String>): List<Int> =
-        awaitGateway().resolveStaleStreamSummaryIds(handledEmailIds)
-    override suspend fun hasScheduledDigestActivity(): Boolean =
-        awaitGateway().hasScheduledDigestActivity()
+    override suspend fun resolveStaleStreamSummaryIds(handledEmailIds: List<String>): List<Int> = awaitGateway().resolveStaleStreamSummaryIds(handledEmailIds)
+
+    override suspend fun hasScheduledDigestActivity(): Boolean = awaitGateway().hasScheduledDigestActivity()
 
     override suspend fun enqueueDigestItem(
         accountId: String,
@@ -447,17 +446,13 @@ internal class LazyMailCoreGateway(
         scheduledFor = scheduledFor,
     )
 
-    override suspend fun drainDueDigestItems(nowMs: Long): List<DigestItem> =
-        awaitGateway().drainDueDigestItems(nowMs)
+    override suspend fun drainDueDigestItems(nowMs: Long): List<DigestItem> = awaitGateway().drainDueDigestItems(nowMs)
 
-    override suspend fun body(emailId: String): RenderedBody =
-        awaitGateway().body(emailId)
+    override suspend fun body(emailId: String): RenderedBody = awaitGateway().body(emailId)
 
-    override suspend fun unsubscribe(emailId: String): UnsubscribeOutcome =
-        awaitGateway().unsubscribe(emailId)
+    override suspend fun unsubscribe(emailId: String): UnsubscribeOutcome = awaitGateway().unsubscribe(emailId)
 
-    override suspend fun readMessageFile(path: String): SavedMessage =
-        awaitGateway().readMessageFile(path)
+    override suspend fun readMessageFile(path: String): SavedMessage = awaitGateway().readMessageFile(path)
 
     override suspend fun saveAttachmentFromFile(
         path: String,
@@ -465,8 +460,7 @@ internal class LazyMailCoreGateway(
         directory: String,
     ): String = awaitGateway().saveAttachmentFromFile(path, index, directory)
 
-    override suspend fun readableImage(path: String): String? =
-        awaitGateway().readableImage(path)
+    override suspend fun readableImage(path: String): String? = awaitGateway().readableImage(path)
 
     override suspend fun saveAttachment(
         emailId: String,
@@ -479,8 +473,7 @@ internal class LazyMailCoreGateway(
         directory: String,
     ): String = awaitGateway().saveSource(emailId, directory)
 
-    override suspend fun bodyCacheStats(): BodyCacheStats =
-        awaitGateway().bodyCacheStats()
+    override suspend fun bodyCacheStats(): BodyCacheStats = awaitGateway().bodyCacheStats()
 
     override suspend fun evictBodies(
         maxBytes: Long?,
@@ -488,11 +481,9 @@ internal class LazyMailCoreGateway(
         preserveFlaggedAndUnread: Boolean,
     ): Long = awaitGateway().evictBodies(maxBytes, maxAgeDays, preserveFlaggedAndUnread)
 
-    override suspend fun clearAllBodies(): Long =
-        awaitGateway().clearAllBodies()
+    override suspend fun clearAllBodies(): Long = awaitGateway().clearAllBodies()
 
-    override suspend fun compactDatabase(): Long =
-        awaitGateway().compactDatabase()
+    override suspend fun compactDatabase(): Long = awaitGateway().compactDatabase()
 
     override suspend fun suggestAddresses(
         query: String,
@@ -516,8 +507,7 @@ internal class LazyMailCoreGateway(
         category: Category,
     ) = awaitGateway().setSenderCategory(sender, category)
 
-    override suspend fun listStreamRules(accountId: String?): List<StreamRule> =
-        awaitGateway().listStreamRules(accountId)
+    override suspend fun listStreamRules(accountId: String?): List<StreamRule> = awaitGateway().listStreamRules(accountId)
 
     override suspend fun setStreamRule(
         accountId: String?,
@@ -526,8 +516,7 @@ internal class LazyMailCoreGateway(
         deliveryMode: DeliveryMode,
     ): StreamRule = awaitGateway().setStreamRule(accountId, scopeKind, scopeValue, deliveryMode)
 
-    override suspend fun deleteStreamRule(ruleId: String): Boolean =
-        awaitGateway().deleteStreamRule(ruleId)
+    override suspend fun deleteStreamRule(ruleId: String): Boolean = awaitGateway().deleteStreamRule(ruleId)
 
     override suspend fun setKeywords(
         emailIds: List<String>,
@@ -535,22 +524,21 @@ internal class LazyMailCoreGateway(
         remove: List<Keyword>,
     ) = awaitGateway().setKeywords(emailIds, add, remove)
 
-    override suspend fun setReminder(emailId: String, remindAt: Double) =
-        awaitGateway().setReminder(emailId, remindAt)
+    override suspend fun setReminder(
+        emailId: String,
+        remindAt: Double,
+    ) = awaitGateway().setReminder(emailId, remindAt)
 
-    override suspend fun clearThreadReminders(threadId: String): List<String> =
-        awaitGateway().clearThreadReminders(threadId)
+    override suspend fun clearThreadReminders(threadId: String): List<String> = awaitGateway().clearThreadReminders(threadId)
 
-    override suspend fun surfaceDueReminders(): List<String> =
-        awaitGateway().surfaceDueReminders()
+    override suspend fun surfaceDueReminders(): List<String> = awaitGateway().surfaceDueReminders()
 
     override suspend fun threadReminder(
         mailboxId: String,
         threadId: String,
     ): ThreadReminder = awaitGateway().threadReminder(mailboxId, threadId)
 
-    override suspend fun pendingReminders(): List<String> =
-        awaitGateway().pendingReminders()
+    override suspend fun pendingReminders(): List<String> = awaitGateway().pendingReminders()
 
     override suspend fun setThreadKeywords(
         mailboxId: String,
@@ -590,29 +578,27 @@ internal class LazyMailCoreGateway(
         holdMs: Int,
     ): List<Relocation> = awaitGateway().moveEmailsBatch(moves, holdMs)
 
-    override suspend fun emptyMailbox(mailboxId: String) =
-        awaitGateway().emptyMailbox(mailboxId)
+    override suspend fun emptyMailbox(mailboxId: String) = awaitGateway().emptyMailbox(mailboxId)
 
-    override suspend fun send(draft: Draft) =
-        awaitGateway().send(draft)
+    override suspend fun send(draft: Draft) = awaitGateway().send(draft)
 
-    override suspend fun listOutbox(accountId: String?): List<OutboxMessage> =
-        awaitGateway().listOutbox(accountId)
+    override suspend fun listOutbox(accountId: String?): List<OutboxMessage> = awaitGateway().listOutbox(accountId)
 
-    override suspend fun retryOutboxMessage(opId: String) =
-        awaitGateway().retryOutboxMessage(opId)
+    override suspend fun retryOutboxMessage(opId: String) = awaitGateway().retryOutboxMessage(opId)
 
-    override suspend fun cancelOutboxMessage(opId: String) =
-        awaitGateway().cancelOutboxMessage(opId)
+    override suspend fun cancelOutboxMessage(opId: String) = awaitGateway().cancelOutboxMessage(opId)
 
-    override suspend fun editOutboxMessage(opId: String, attachmentDirectory: String): Draft =
-        awaitGateway().editOutboxMessage(opId, attachmentDirectory)
+    override suspend fun editOutboxMessage(
+        opId: String,
+        attachmentDirectory: String,
+    ): Draft = awaitGateway().editOutboxMessage(opId, attachmentDirectory)
 
-    override suspend fun saveDraft(draft: Draft) =
-        awaitGateway().saveDraft(draft)
+    override suspend fun saveDraft(draft: Draft) = awaitGateway().saveDraft(draft)
 
-    override suspend fun deleteDraft(accountId: String, emailId: String) =
-        awaitGateway().deleteDraft(accountId, emailId)
+    override suspend fun deleteDraft(
+        accountId: String,
+        emailId: String,
+    ) = awaitGateway().deleteDraft(accountId, emailId)
 
     override fun syncNow(accountId: String?) {
         val gw = getCompletedOrNull()
@@ -623,11 +609,9 @@ internal class LazyMailCoreGateway(
         }
     }
 
-    override suspend fun openMailbox(mailboxId: String) =
-        awaitGateway().openMailbox(mailboxId)
+    override suspend fun openMailbox(mailboxId: String) = awaitGateway().openMailbox(mailboxId)
 
-    override suspend fun loadOlder(mailboxId: String) =
-        awaitGateway().loadOlder(mailboxId)
+    override suspend fun loadOlder(mailboxId: String) = awaitGateway().loadOlder(mailboxId)
 
     override fun onForeground() {
         val gw = getCompletedOrNull()

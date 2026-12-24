@@ -29,3 +29,10 @@ repos:
         language: system
         files: ^push-relay/.*(\.go|go\.mod|go\.sum)$
         pass_filenames: false
+      - id: kotlin-fmt
+        name: spotlessCheck (kotlin)
+        entry: bash -c './gradlew spotlessCheck || { echo "Run ./gradlew spotlessApply to format Kotlin files."; exit 1; }'
+        language: system
+        files: ^((app|core-bridge)/.*\.kts?|build\.gradle\.kts|settings\.gradle\.kts)$
+        exclude: ^core-bridge/src/main/java/uniffi/
+        pass_filenames: false

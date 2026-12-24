@@ -44,9 +44,15 @@ interface MailCoreGateway {
         callbackUrl: String,
     )
 
-    fun unlockAccount(accountId: String, secret: String)
+    fun unlockAccount(
+        accountId: String,
+        secret: String,
+    )
 
-    fun unlockSmtp(accountId: String, secret: String)
+    fun unlockSmtp(
+        accountId: String,
+        secret: String,
+    )
 
     suspend fun updateServers(
         accountId: String,
@@ -57,9 +63,15 @@ interface MailCoreGateway {
 
     suspend fun listAccounts(): List<Account>
 
-    suspend fun renameAccount(accountId: String, displayName: String)
+    suspend fun renameAccount(
+        accountId: String,
+        displayName: String,
+    )
 
-    suspend fun setAccountColor(accountId: String, color: Long)
+    suspend fun setAccountColor(
+        accountId: String,
+        color: Long,
+    )
 
     suspend fun removeAccount(accountId: String)
 
@@ -150,6 +162,7 @@ interface MailCoreGateway {
     suspend fun upsertStreamNotificationState(state: StreamNotificationState) = Unit
 
     suspend fun resolveStaleStreamSummaryIds(handledEmailIds: List<String>): List<Int> = emptyList()
+
     suspend fun hasScheduledDigestActivity(): Boolean = false
 
     suspend fun enqueueDigestItem(
@@ -240,7 +253,10 @@ interface MailCoreGateway {
         remove: List<Keyword> = emptyList(),
     )
 
-    suspend fun setReminder(emailId: String, remindAt: Double)
+    suspend fun setReminder(
+        emailId: String,
+        remindAt: Double,
+    )
 
     suspend fun clearThreadReminders(threadId: String): List<String>
 
@@ -301,12 +317,17 @@ interface MailCoreGateway {
 
     suspend fun cancelOutboxMessage(opId: String) = Unit
 
-    suspend fun editOutboxMessage(opId: String, attachmentDirectory: String): Draft =
-        throw MailCoreException.NotFound()
+    suspend fun editOutboxMessage(
+        opId: String,
+        attachmentDirectory: String,
+    ): Draft = throw MailCoreException.NotFound()
 
     suspend fun saveDraft(draft: Draft)
 
-    suspend fun deleteDraft(accountId: String, emailId: String) = Unit
+    suspend fun deleteDraft(
+        accountId: String,
+        emailId: String,
+    ) = Unit
 
     fun syncNow(accountId: String? = null)
 

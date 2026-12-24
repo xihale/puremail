@@ -31,7 +31,10 @@ data class ThreadNavQueue(
     val initialIndex: Int,
 ) {
     companion object {
-        fun single(threadId: String, mailboxId: String): ThreadNavQueue =
+        fun single(
+            threadId: String,
+            mailboxId: String,
+        ): ThreadNavQueue =
             ThreadNavQueue(
                 items = listOf(ThreadQueueItem(threadId = threadId, mailboxId = mailboxId)),
                 initialIndex = 0,
@@ -50,9 +53,10 @@ data class ThreadNavQueue(
                 deduplicated.putIfAbsent(item.key, item)
             }
             val ordered = deduplicated.values.toList()
-            val exactIndex = ordered.indexOfFirst {
-                it.threadId == selectedThreadId && it.mailboxId == selectedMailboxId
-            }
+            val exactIndex =
+                ordered.indexOfFirst {
+                    it.threadId == selectedThreadId && it.mailboxId == selectedMailboxId
+                }
             if (exactIndex >= 0) {
                 return ThreadNavQueue(items = ordered, initialIndex = exactIndex)
             }
@@ -67,6 +71,7 @@ data class ThreadNavQueue(
 
 sealed interface AutoAdvanceResolution {
     data object NavigateBack : AutoAdvanceResolution
+
     data class Advance(
         val remainingItems: List<ThreadQueueItem>,
         val targetIndex: Int,
@@ -105,6 +110,7 @@ internal fun resolveAutoAdvance(
                 AutoAdvanceResolution.NavigateBack
             }
         }
+
         AutoAdvanceBehavior.NEWER -> {
             val newerIndex = removedIndex - 1
             if (newerIndex >= 0) {
@@ -117,7 +123,10 @@ internal fun resolveAutoAdvance(
                 AutoAdvanceResolution.NavigateBack
             }
         }
-        AutoAdvanceBehavior.BACK_TO_LIST -> AutoAdvanceResolution.NavigateBack
+
+        AutoAdvanceBehavior.BACK_TO_LIST -> {
+            AutoAdvanceResolution.NavigateBack
+        }
     }
 }
 

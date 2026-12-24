@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -56,7 +57,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
@@ -121,9 +121,10 @@ fun PushRelaySettingsScreen(
     val distributors by rememberOnResumeState(context) {
         UnifiedPushConnector.discoverDistributors(context)
     }
-    val passwordAccountIds = remember(accounts) {
-        accounts.filter { it.authentication == Authentication.PASSWORD }.map { it.id }.toSet()
-    }
+    val passwordAccountIds =
+        remember(accounts) {
+            accounts.filter { it.authentication == Authentication.PASSWORD }.map { it.id }.toSet()
+        }
 
     var enabled by rememberSaveable { mutableStateOf(settings.pushRelayEnabled) }
     var serverUrl by rememberSaveable { mutableStateOf(settings.pushRelayUrl) }
@@ -177,18 +178,29 @@ fun PushRelaySettingsScreen(
         }
     }
 
-    fun formatFailure(result: PushRelayResult.Failure): String = when (result.reason) {
-        PushRelayResult.FailureReason.INVALID_URL ->
-            resources.getString(R.string.settings_push_relay_status_invalid_url)
-        PushRelayResult.FailureReason.UNAUTHORIZED ->
-            resources.getString(R.string.settings_push_relay_status_unauthorized, result.statusCode)
-        PushRelayResult.FailureReason.HTTP_ERROR ->
-            resources.getString(R.string.settings_push_relay_status_http_error, result.statusCode)
-        PushRelayResult.FailureReason.NETWORK_ERROR ->
-            resources.getString(R.string.settings_push_relay_status_network_error, result.detail)
-    }
+    fun formatFailure(result: PushRelayResult.Failure): String =
+        when (result.reason) {
+            PushRelayResult.FailureReason.INVALID_URL -> {
+                resources.getString(R.string.settings_push_relay_status_invalid_url)
+            }
 
-    suspend fun refreshHealth(url: String, tok: String) {
+            PushRelayResult.FailureReason.UNAUTHORIZED -> {
+                resources.getString(R.string.settings_push_relay_status_unauthorized, result.statusCode)
+            }
+
+            PushRelayResult.FailureReason.HTTP_ERROR -> {
+                resources.getString(R.string.settings_push_relay_status_http_error, result.statusCode)
+            }
+
+            PushRelayResult.FailureReason.NETWORK_ERROR -> {
+                resources.getString(R.string.settings_push_relay_status_network_error, result.detail)
+            }
+        }
+
+    suspend fun refreshHealth(
+        url: String,
+        tok: String,
+    ) {
         val res = relayClient.testConnection(url, tok)
         if (res is PushRelayResult.Success) {
             healthInfo = PushRelayClient.parseHealthInfo(res.body)
@@ -200,12 +212,14 @@ fun PushRelaySettingsScreen(
         tok: String,
         selectedIds: Set<String>,
     ): Pair<Boolean, String> {
-        val currentAccounts = accounts.ifEmpty {
-            withContext(Dispatchers.IO) { mailRepository.gateway.listAccounts() }
-        }
-        val payloads = withContext(Dispatchers.IO) {
-            PushRelayClient.buildAccountPayloads(currentAccounts, secretStore, selectedIds)
-        }
+        val currentAccounts =
+            accounts.ifEmpty {
+                withContext(Dispatchers.IO) { mailRepository.gateway.listAccounts() }
+            }
+        val payloads =
+            withContext(Dispatchers.IO) {
+                PushRelayClient.buildAccountPayloads(currentAccounts, secretStore, selectedIds)
+            }
         if (payloads.isEmpty()) {
             // Unchecked all accounts: explicitly clear cloud state and stop all IMAP watchers.
             val clearRes = relayClient.clearAccounts(url, tok)
@@ -214,7 +228,10 @@ fun PushRelaySettingsScreen(
                     refreshHealth(url, tok)
                     true to resources.getString(R.string.settings_push_relay_sync_no_accounts)
                 }
-                is PushRelayResult.Failure -> false to formatFailure(clearRes)
+
+                is PushRelayResult.Failure -> {
+                    false to formatFailure(clearRes)
+                }
             }
         }
         // Backend replaces the entire account list for this user, deleting any unchecked accounts.
@@ -224,7 +241,10 @@ fun PushRelaySettingsScreen(
                 refreshHealth(url, tok)
                 true to resources.getQuantityString(R.plurals.settings_push_relay_sync_success, payloads.size, payloads.size)
             }
-            is PushRelayResult.Failure -> false to formatFailure(res)
+
+            is PushRelayResult.Failure -> {
+                false to formatFailure(res)
+            }
         }
     }
 
@@ -264,9 +284,10 @@ fun PushRelaySettingsScreen(
 
         if (!enabled) {
             if (prevEndpoint.isNotBlank()) {
-                val instanceToken = withContext(Dispatchers.IO) {
-                    secretStore.getUnifiedPushInstanceToken()
-                }
+                val instanceToken =
+                    withContext(Dispatchers.IO) {
+                        secretStore.getUnifiedPushInstanceToken()
+                    }
                 if (!instanceToken.isNullOrBlank()) {
                     UnifiedPushReceiver.unregisterDistributor(
                         context = context,
@@ -287,9 +308,10 @@ fun PushRelaySettingsScreen(
                 if (distributors.isNotEmpty()) {
                     // Always re-confirm the live endpoint with the distributor so a stale saved
                     // prevEndpoint cannot overwrite the relay with the wrong topic/domain.
-                    val instanceToken = withContext(Dispatchers.IO) {
-                        secretStore.getOrCreateUnifiedPushInstanceToken()
-                    }
+                    val instanceToken =
+                        withContext(Dispatchers.IO) {
+                            secretStore.getOrCreateUnifiedPushInstanceToken()
+                        }
                     val pkg = UnifiedPushReceiver.registerDistributor(context, instanceToken)
                     if (!pkg.isNullOrBlank()) {
                         settingsRepository.setUnifiedPushDistributorPackage(pkg)
@@ -297,16 +319,18 @@ fun PushRelaySettingsScreen(
                         Log.w("PushRelaySettings", "Failed to send REGISTER to UnifiedPush distributor")
                     }
                 } else if (prevEndpoint.isNotBlank()) {
-                    val wakeupKey = withContext(Dispatchers.IO) {
-                        secretStore.getOrCreateUnifiedPushWakeupKey()
-                    }
-                    val result = relayClient.registerDevice(
-                        serverUrl = validatedCurrentUrl,
-                        token = trimmedToken,
-                        endpoint = prevEndpoint,
-                        mode = mode,
-                        wakeupKey = wakeupKey,
-                    )
+                    val wakeupKey =
+                        withContext(Dispatchers.IO) {
+                            secretStore.getOrCreateUnifiedPushWakeupKey()
+                        }
+                    val result =
+                        relayClient.registerDevice(
+                            serverUrl = validatedCurrentUrl,
+                            token = trimmedToken,
+                            endpoint = prevEndpoint,
+                            mode = mode,
+                            wakeupKey = wakeupKey,
+                        )
                     if (result is PushRelayResult.Failure) {
                         Log.w(
                             "PushRelaySettings",
@@ -316,11 +340,12 @@ fun PushRelaySettingsScreen(
                     }
                 }
             }
-            val syncOutcome = syncAccountsToRelay(
-                url = validatedCurrentUrl,
-                tok = trimmedToken,
-                selectedIds = optedInAccountIds,
-            )
+            val syncOutcome =
+                syncAccountsToRelay(
+                    url = validatedCurrentUrl,
+                    tok = trimmedToken,
+                    selectedIds = optedInAccountIds,
+                )
             isSyncing = false
             testStatus = syncOutcome
         } else {
@@ -335,15 +360,17 @@ fun PushRelaySettingsScreen(
 
         if (needsOldServerCleanup) {
             isClearing = true
-            val cleanup = relayClient.cleanupOldServer(
-                oldServerUrl = savedUrl,
-                oldToken = savedBearerToken,
-                unifiedPushEndpoint = settings.unifiedPushEndpoint,
-            )
+            val cleanup =
+                relayClient.cleanupOldServer(
+                    oldServerUrl = savedUrl,
+                    oldToken = savedBearerToken,
+                    unifiedPushEndpoint = settings.unifiedPushEndpoint,
+                )
             isClearing = false
             if (!cleanup.isSuccess) {
-                val errDetail = cleanup.failure?.let { formatFailure(it) }
-                    ?: resources.getString(R.string.settings_push_relay_status_network_error, "cleanup failed")
+                val errDetail =
+                    cleanup.failure?.let { formatFailure(it) }
+                        ?: resources.getString(R.string.settings_push_relay_status_network_error, "cleanup failed")
                 pendingCleanupFailure = savedUrl to errDetail
                 return
             }
@@ -467,22 +494,24 @@ fun PushRelaySettingsScreen(
                 Icon(
                     imageVector = if (ok) Icons.Rounded.CheckCircle else Icons.Rounded.ErrorOutline,
                     contentDescription = null,
-                    tint = if (ok) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.error
-                    },
+                    tint =
+                        if (ok) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.error
+                        },
                 )
             },
             title = {
                 Text(
-                    text = stringResource(
-                        if (ok) {
-                            R.string.settings_push_relay_result_ok_title
-                        } else {
-                            R.string.settings_push_relay_result_error_title
-                        },
-                    ),
+                    text =
+                        stringResource(
+                            if (ok) {
+                                R.string.settings_push_relay_result_ok_title
+                            } else {
+                                R.string.settings_push_relay_result_error_title
+                            },
+                        ),
                     style = MaterialTheme.typography.headlineSmall,
                 )
             },
@@ -491,12 +520,13 @@ fun PushRelaySettingsScreen(
                     Text(text = message)
                     healthInfo?.takeIf { ok && it.user.isNotBlank() }?.let { info ->
                         Text(
-                            text = stringResource(
-                                R.string.settings_push_relay_health_summary,
-                                info.user,
-                                info.registeredDevices,
-                                info.activeWatchers,
-                            ),
+                            text =
+                                stringResource(
+                                    R.string.settings_push_relay_health_summary,
+                                    info.user,
+                                    info.registeredDevices,
+                                    info.activeWatchers,
+                                ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -515,9 +545,10 @@ fun PushRelaySettingsScreen(
     }
 
     Scaffold(
-        modifier = modifier
-            .fillMaxSize()
-            .nestedScroll(scrollBehavior.nestedScrollConnection),
+        modifier =
+            modifier
+                .fillMaxSize()
+                .nestedScroll(scrollBehavior.nestedScrollConnection),
         containerColor = MaterialTheme.colorScheme.surface,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
@@ -529,12 +560,13 @@ fun PushRelaySettingsScreen(
         },
     ) { innerPadding ->
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .consumeWindowInsets(innerPadding)
-                .imePadding()
-                .verticalScroll(rememberScrollState()),
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .consumeWindowInsets(innerPadding)
+                    .imePadding()
+                    .verticalScroll(rememberScrollState()),
         ) {
             NotificationPermissionBanner()
 
@@ -542,9 +574,10 @@ fun PushRelaySettingsScreen(
             Surface(
                 shape = StationeryInputShape,
                 color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.72f),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.sm),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.sm),
             ) {
                 Row(
                     modifier = Modifier.padding(OpenMailboxSpacing.md),
@@ -580,134 +613,149 @@ fun PushRelaySettingsScreen(
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             ) { index ->
                 when (index) {
-                    0 -> SectionItem(
-                        title = stringResource(R.string.settings_push_relay_enable_title),
-                        subtitle = stringResource(R.string.settings_push_relay_enable_subtitle),
-                        icon = Icons.Rounded.CloudSync,
-                        trailing = {
-                            Switch(
-                                checked = enabled,
-                                onCheckedChange = { target ->
-                                    if (target && !enabled) {
-                                        showEnableConsentDialog = true
+                    0 -> {
+                        SectionItem(
+                            title = stringResource(R.string.settings_push_relay_enable_title),
+                            subtitle = stringResource(R.string.settings_push_relay_enable_subtitle),
+                            icon = Icons.Rounded.CloudSync,
+                            trailing = {
+                                Switch(
+                                    checked = enabled,
+                                    onCheckedChange = { target ->
+                                        if (target && !enabled) {
+                                            showEnableConsentDialog = true
+                                        } else {
+                                            enabled = false
+                                        }
+                                    },
+                                )
+                            },
+                        )
+                    }
+
+                    else -> {
+                        Column(
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(OpenMailboxSpacing.lg),
+                            verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
+                        ) {
+                            OutlinedTextField(
+                                value = serverUrl,
+                                onValueChange = {
+                                    serverUrl = it
+                                    testStatus = null
+                                },
+                                label = { Text(stringResource(R.string.settings_push_relay_url_label)) },
+                                placeholder = { Text(stringResource(R.string.settings_push_relay_url_placeholder)) },
+                                singleLine = true,
+                                shape = StationeryInputShape,
+                                colors = stationeryTextFieldColors(),
+                                isError = isUrlInvalid,
+                                supportingText =
+                                    if (isUrlInvalid) {
+                                        { Text(stringResource(R.string.settings_push_relay_url_invalid)) }
                                     } else {
-                                        enabled = false
+                                        null
+                                    },
+                                keyboardOptions =
+                                    KeyboardOptions(
+                                        keyboardType = KeyboardType.Uri,
+                                        imeAction = ImeAction.Next,
+                                    ),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+
+                            StationeryTextField(
+                                value = bearerToken,
+                                onValueChange = {
+                                    bearerToken = it
+                                    testStatus = null
+                                },
+                                label = { Text(stringResource(R.string.settings_push_relay_token_label)) },
+                                placeholder = { Text(stringResource(R.string.settings_push_relay_token_placeholder)) },
+                                singleLine = true,
+                                shape = StationeryInputShape,
+                                colors = stationeryTextFieldColors(),
+                                obfuscationMode =
+                                    if (showToken) {
+                                        TextObfuscationMode.Visible
+                                    } else {
+                                        TextObfuscationMode.Hidden
+                                    },
+                                trailingIcon = {
+                                    IconButton(onClick = { showToken = !showToken }) {
+                                        Icon(
+                                            imageVector =
+                                                if (showToken) {
+                                                    Icons.Rounded.VisibilityOff
+                                                } else {
+                                                    Icons.Rounded.Visibility
+                                                },
+                                            contentDescription =
+                                                stringResource(
+                                                    if (showToken) {
+                                                        R.string.settings_push_relay_token_hide
+                                                    } else {
+                                                        R.string.settings_push_relay_token_show
+                                                    },
+                                                ),
+                                        )
                                     }
                                 },
+                                keyboardOptions =
+                                    KeyboardOptions(
+                                        keyboardType = KeyboardType.Password,
+                                        imeAction = ImeAction.Done,
+                                    ),
+                                modifier = Modifier.fillMaxWidth(),
                             )
-                        },
-                    )
-                    else -> Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(OpenMailboxSpacing.lg),
-                        verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
-                    ) {
-                        OutlinedTextField(
-                            value = serverUrl,
-                            onValueChange = {
-                                serverUrl = it
-                                testStatus = null
-                            },
-                            label = { Text(stringResource(R.string.settings_push_relay_url_label)) },
-                            placeholder = { Text(stringResource(R.string.settings_push_relay_url_placeholder)) },
-                            singleLine = true,
-                            shape = StationeryInputShape,
-                            colors = stationeryTextFieldColors(),
-                            isError = isUrlInvalid,
-                            supportingText = if (isUrlInvalid) {
-                                { Text(stringResource(R.string.settings_push_relay_url_invalid)) }
-                            } else {
-                                null
-                            },
-                            keyboardOptions = KeyboardOptions(
-                                keyboardType = KeyboardType.Uri,
-                                imeAction = ImeAction.Next,
-                            ),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
 
-                        StationeryTextField(
-                            value = bearerToken,
-                            onValueChange = {
-                                bearerToken = it
-                                testStatus = null
-                            },
-                            label = { Text(stringResource(R.string.settings_push_relay_token_label)) },
-                            placeholder = { Text(stringResource(R.string.settings_push_relay_token_placeholder)) },
-                            singleLine = true,
-                            shape = StationeryInputShape,
-                            colors = stationeryTextFieldColors(),
-                            obfuscationMode = if (showToken) {
-                                TextObfuscationMode.Visible
-                            } else {
-                                TextObfuscationMode.Hidden
-                            },
-                            trailingIcon = {
-                                IconButton(onClick = { showToken = !showToken }) {
-                                    Icon(
-                                        imageVector = if (showToken) {
-                                            Icons.Rounded.VisibilityOff
-                                        } else {
-                                            Icons.Rounded.Visibility
-                                        },
-                                        contentDescription = stringResource(
-                                            if (showToken) {
-                                                R.string.settings_push_relay_token_hide
-                                            } else {
-                                                R.string.settings_push_relay_token_show
-                                            },
-                                        ),
-                                    )
-                                }
-                            },
-                            keyboardOptions = KeyboardOptions(
-                                keyboardType = KeyboardType.Password,
-                                imeAction = ImeAction.Done,
-                            ),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
+                            // Connection test button works directly with the current input URL & token
+                            FilledTonalButton(
+                                enabled = canTestCurrentInput,
+                                shape = CircleShape,
+                                onClick = {
+                                    val targetUrl = validatedCurrentUrl ?: return@FilledTonalButton
+                                    val targetToken = bearerToken.trim()
+                                    isTesting = true
+                                    testStatus = null
+                                    scope.launch {
+                                        val result = relayClient.testConnection(targetUrl, targetToken)
+                                        isTesting = false
+                                        when (result) {
+                                            is PushRelayResult.Success -> {
+                                                healthInfo = PushRelayClient.parseHealthInfo(result.body)
+                                                testStatus = true to
+                                                    resources.getString(
+                                                        R.string.settings_push_relay_status_ok,
+                                                        result.statusCode,
+                                                    )
+                                            }
 
-                        // Connection test button works directly with the current input URL & token
-                        FilledTonalButton(
-                            enabled = canTestCurrentInput,
-                            shape = CircleShape,
-                            onClick = {
-                                val targetUrl = validatedCurrentUrl ?: return@FilledTonalButton
-                                val targetToken = bearerToken.trim()
-                                isTesting = true
-                                testStatus = null
-                                scope.launch {
-                                    val result = relayClient.testConnection(targetUrl, targetToken)
-                                    isTesting = false
-                                    when (result) {
-                                        is PushRelayResult.Success -> {
-                                            healthInfo = PushRelayClient.parseHealthInfo(result.body)
-                                            testStatus = true to resources.getString(
-                                                R.string.settings_push_relay_status_ok,
-                                                result.statusCode,
-                                            )
-                                        }
-                                        is PushRelayResult.Failure -> {
-                                            healthInfo = null
-                                            testStatus = false to formatFailure(result)
+                                            is PushRelayResult.Failure -> {
+                                                healthInfo = null
+                                                testStatus = false to formatFailure(result)
+                                            }
                                         }
                                     }
+                                },
+                                modifier =
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .height(44.dp),
+                            ) {
+                                if (isTesting) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp,
+                                    )
+                                    Spacer(modifier = Modifier.width(OpenMailboxSpacing.xs))
+                                    Text(stringResource(R.string.settings_push_relay_testing))
+                                } else {
+                                    Text(stringResource(R.string.settings_push_relay_test_button))
                                 }
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(44.dp),
-                        ) {
-                            if (isTesting) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
-                                    strokeWidth = 2.dp,
-                                )
-                                Spacer(modifier = Modifier.width(OpenMailboxSpacing.xs))
-                                Text(stringResource(R.string.settings_push_relay_testing))
-                            } else {
-                                Text(stringResource(R.string.settings_push_relay_test_button))
                             }
                         }
                     }
@@ -722,30 +770,34 @@ fun PushRelaySettingsScreen(
             ) { index ->
                 when (index) {
                     0, 1 -> {
-                        val optionMode = if (index == 0) {
-                            PushTransportMode.UNIFIED_PUSH
-                        } else {
-                            PushTransportMode.WEBHOOK_POLL
-                        }
-                        val label = stringResource(
-                            if (optionMode == PushTransportMode.UNIFIED_PUSH) {
-                                R.string.settings_push_relay_mode_unified_push
+                        val optionMode =
+                            if (index == 0) {
+                                PushTransportMode.UNIFIED_PUSH
                             } else {
-                                R.string.settings_push_relay_mode_webhook
-                            },
-                        )
-                        val desc = stringResource(
-                            if (optionMode == PushTransportMode.UNIFIED_PUSH) {
-                                R.string.settings_push_relay_mode_unified_push_desc
-                            } else {
-                                R.string.settings_push_relay_mode_webhook_desc
-                            },
-                        )
+                                PushTransportMode.WEBHOOK_POLL
+                            }
+                        val label =
+                            stringResource(
+                                if (optionMode == PushTransportMode.UNIFIED_PUSH) {
+                                    R.string.settings_push_relay_mode_unified_push
+                                } else {
+                                    R.string.settings_push_relay_mode_webhook
+                                },
+                            )
+                        val desc =
+                            stringResource(
+                                if (optionMode == PushTransportMode.UNIFIED_PUSH) {
+                                    R.string.settings_push_relay_mode_unified_push_desc
+                                } else {
+                                    R.string.settings_push_relay_mode_webhook_desc
+                                },
+                            )
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { mode = optionMode }
-                                .padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.md),
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clickable { mode = optionMode }
+                                    .padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.md),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             RadioButton(
@@ -763,44 +815,50 @@ fun PushRelaySettingsScreen(
                             }
                         }
                     }
-                    else -> Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.md),
-                        verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
-                    ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.segmentedGap)) {
-                            Text(
-                                text = stringResource(R.string.settings_push_relay_distributor_label),
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.Medium,
-                            )
-                            Text(
-                                text = if (distributors.isNotEmpty()) {
-                                    stringResource(
-                                        R.string.settings_push_relay_distributor_found,
-                                        distributors.joinToString(", ") { "${it.label} (${it.packageName})" },
-                                    )
-                                } else {
-                                    stringResource(R.string.settings_push_relay_distributor_missing)
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Column(verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.segmentedGap)) {
-                            Text(
-                                text = stringResource(R.string.settings_push_relay_endpoint_label),
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.Medium,
-                            )
-                            Text(
-                                text = settings.unifiedPushEndpoint.ifBlank {
-                                    stringResource(R.string.settings_push_relay_endpoint_empty)
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+
+                    else -> {
+                        Column(
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.md),
+                            verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.segmentedGap)) {
+                                Text(
+                                    text = stringResource(R.string.settings_push_relay_distributor_label),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                                Text(
+                                    text =
+                                        if (distributors.isNotEmpty()) {
+                                            stringResource(
+                                                R.string.settings_push_relay_distributor_found,
+                                                distributors.joinToString(", ") { "${it.label} (${it.packageName})" },
+                                            )
+                                        } else {
+                                            stringResource(R.string.settings_push_relay_distributor_missing)
+                                        },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.segmentedGap)) {
+                                Text(
+                                    text = stringResource(R.string.settings_push_relay_endpoint_label),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                                Text(
+                                    text =
+                                        settings.unifiedPushEndpoint.ifBlank {
+                                            stringResource(R.string.settings_push_relay_endpoint_empty)
+                                        },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
                     }
                 }
@@ -832,33 +890,36 @@ fun PushRelaySettingsScreen(
                     val account = accounts[index - 1]
                     val isPasswordAuth = account.authentication == Authentication.PASSWORD
                     val isChecked = isPasswordAuth && account.id in optedInAccountIds
-                    val subtitle = if (!isPasswordAuth) {
-                        "${account.email} · ${stringResource(R.string.settings_push_relay_account_oauth_unsupported)}"
-                    } else {
-                        account.email
-                    }
+                    val subtitle =
+                        if (!isPasswordAuth) {
+                            "${account.email} · ${stringResource(R.string.settings_push_relay_account_oauth_unsupported)}"
+                        } else {
+                            account.email
+                        }
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable(enabled = isPasswordAuth) {
-                                optedInAccountIds = if (isChecked) {
-                                    optedInAccountIds - account.id
-                                } else {
-                                    optedInAccountIds + account.id
-                                }
-                            }
-                            .padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.md),
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .clickable(enabled = isPasswordAuth) {
+                                    optedInAccountIds =
+                                        if (isChecked) {
+                                            optedInAccountIds - account.id
+                                        } else {
+                                            optedInAccountIds + account.id
+                                        }
+                                }.padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.md),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Checkbox(
                             checked = isChecked,
                             enabled = isPasswordAuth,
                             onCheckedChange = { checked ->
-                                optedInAccountIds = if (checked) {
-                                    optedInAccountIds + account.id
-                                } else {
-                                    optedInAccountIds - account.id
-                                }
+                                optedInAccountIds =
+                                    if (checked) {
+                                        optedInAccountIds + account.id
+                                    } else {
+                                        optedInAccountIds - account.id
+                                    }
                             },
                         )
                         Spacer(modifier = Modifier.width(OpenMailboxSpacing.sm))
@@ -866,11 +927,12 @@ fun PushRelaySettingsScreen(
                             Text(
                                 text = account.displayName.ifBlank { account.email },
                                 style = MaterialTheme.typography.bodyLarge,
-                                color = if (isPasswordAuth) {
-                                    MaterialTheme.colorScheme.onSurface
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
+                                color =
+                                    if (isPasswordAuth) {
+                                        MaterialTheme.colorScheme.onSurface
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
                             )
                             Text(
                                 text = subtitle,
@@ -887,19 +949,21 @@ fun PushRelaySettingsScreen(
                     text = stringResource(R.string.settings_push_relay_unsaved_hint),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(
-                        start = OpenMailboxSpacing.lg,
-                        end = OpenMailboxSpacing.lg,
-                        top = OpenMailboxSpacing.md,
-                    ),
+                    modifier =
+                        Modifier.padding(
+                            start = OpenMailboxSpacing.lg,
+                            end = OpenMailboxSpacing.lg,
+                            top = OpenMailboxSpacing.md,
+                        ),
                 )
             }
 
             // 4. Clean, unambiguous action hierarchy
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.lg),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.lg),
                 verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
             ) {
                 Button(
@@ -910,9 +974,10 @@ fun PushRelaySettingsScreen(
                             attemptCleanupAndSave()
                         }
                     },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(52.dp),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .height(52.dp),
                 ) {
                     if (isSyncing || isClearing) {
                         CircularProgressIndicator(
@@ -955,10 +1020,11 @@ fun PushRelaySettingsScreen(
                     FilledTonalButton(
                         enabled = canClearSavedServer,
                         shape = CircleShape,
-                        colors = ButtonDefaults.filledTonalButtonColors(
-                            containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.72f),
-                            contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                        ),
+                        colors =
+                            ButtonDefaults.filledTonalButtonColors(
+                                containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.72f),
+                                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                            ),
                         onClick = {
                             isClearing = true
                             scope.launch {
@@ -972,6 +1038,7 @@ fun PushRelaySettingsScreen(
                                         val msg = resources.getString(R.string.settings_push_relay_clear_success)
                                         testStatus = true to msg
                                     }
+
                                     is PushRelayResult.Failure -> {
                                         val msg = formatFailure(res)
                                         testStatus = false to msg
@@ -979,9 +1046,10 @@ fun PushRelaySettingsScreen(
                                 }
                             }
                         },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp),
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .height(48.dp),
                     ) {
                         if (isClearing) {
                             CircularProgressIndicator(

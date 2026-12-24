@@ -23,8 +23,14 @@ import javax.crypto.spec.GCMParameterSpec
  */
 interface SecretStore {
     fun get(key: String): String?
-    fun put(key: String, value: String)
+
+    fun put(
+        key: String,
+        value: String,
+    )
+
     fun delete(key: String)
+
     fun clear()
 
     /**
@@ -34,13 +40,28 @@ interface SecretStore {
     fun clearCache() {}
 
     suspend fun getAsync(key: String): String? = withContext(Dispatchers.IO) { get(key) }
-    suspend fun putAsync(key: String, value: String) = withContext(Dispatchers.IO) { put(key, value) }
+
+    suspend fun putAsync(
+        key: String,
+        value: String,
+    ) = withContext(Dispatchers.IO) { put(key, value) }
+
     suspend fun deleteAsync(key: String) = withContext(Dispatchers.IO) { delete(key) }
 
     fun getAccountSecret(accountId: String): String? = get(accountId)
-    fun putAccountSecret(accountId: String, secret: String) = put(accountId, secret)
+
+    fun putAccountSecret(
+        accountId: String,
+        secret: String,
+    ) = put(accountId, secret)
+
     fun getSmtpSecret(accountId: String): String? = get(smtpKey(accountId))
-    fun putSmtpSecret(accountId: String, secret: String) = put(smtpKey(accountId), secret)
+
+    fun putSmtpSecret(
+        accountId: String,
+        secret: String,
+    ) = put(smtpKey(accountId), secret)
+
     fun deleteAccountSecrets(accountId: String) {
         delete(accountId)
         delete(smtpKey(accountId))
@@ -48,8 +69,7 @@ interface SecretStore {
 
     fun getPushRelayToken(): String? = get(PUSH_RELAY_TOKEN_KEY)
 
-    fun getUnifiedPushInstanceToken(): String? =
-        get(UNIFIED_PUSH_INSTANCE_TOKEN_KEY)?.takeIf { it.isNotBlank() && it != FORBIDDEN_DEFAULT_UP_TOKEN }
+    fun getUnifiedPushInstanceToken(): String? = get(UNIFIED_PUSH_INSTANCE_TOKEN_KEY)?.takeIf { it.isNotBlank() && it != FORBIDDEN_DEFAULT_UP_TOKEN }
 
     fun getOrCreateUnifiedPushInstanceToken(): String {
         getUnifiedPushInstanceToken()?.let { return it }
@@ -59,7 +79,13 @@ interface SecretStore {
     }
 
     fun getUnifiedPushWakeupKey(): String? =
-        get(UNIFIED_PUSH_WAKEUP_KEY)?.takeIf { it.length == 64 && it.all { ch -> ch in '0'..'9' || ch in 'a'..'f' || ch in 'A'..'F' } }?.lowercase()
+        get(UNIFIED_PUSH_WAKEUP_KEY)
+            ?.takeIf {
+                it.length == 64 &&
+                    it.all { ch ->
+                        ch in '0'..'9' || ch in 'a'..'f' || ch in 'A'..'F'
+                    }
+            }?.lowercase()
 
     fun getOrCreateUnifiedPushWakeupKey(): String {
         getUnifiedPushWakeupKey()?.let { return it }
@@ -95,7 +121,6 @@ class AndroidKeystoreSecretStore(
     private val prefsName: String = PREFS_NAME,
     private val keyAlias: String = KEY_ALIAS,
 ) : SecretStore {
-
     private val appContext = context.applicationContext
 
     // Lazy so constructing AndroidKeystoreSecretStore on the Main thread performs zero disk I/O.
@@ -123,55 +148,62 @@ class AndroidKeystoreSecretStore(
                 cache[key] = ABSENT
                 return@synchronized null
             }
-            val decrypted = try {
-                val secretKey = getExistingSecretKey()
-                if (secretKey == null) {
-                    Log.w(TAG, "Master key unavailable when reading secret; not caching as absent")
+            val decrypted =
+                try {
+                    val secretKey = getExistingSecretKey()
+                    if (secretKey == null) {
+                        Log.w(TAG, "Master key unavailable when reading secret; not caching as absent")
+                        return@synchronized null
+                    }
+                    val aad = buildAad(keyAlias, key)
+                    if (encoded.startsWith(AAD_PREFIX)) {
+                        decryptEntry(
+                            encoded = encoded,
+                            secretKey = secretKey,
+                            aad = aad,
+                        ) ?: run {
+                            Log.w(TAG, "Malformed encrypted payload for secret; not caching as absent")
+                            return@synchronized null
+                        }
+                    } else {
+                        val legacyPlaintext =
+                            decryptLegacyEntry(
+                                encoded = encoded,
+                                secretKey = secretKey,
+                            ) ?: run {
+                                Log.w(TAG, "Malformed legacy encrypted payload for secret; not caching as absent")
+                                return@synchronized null
+                            }
+                        val migrated =
+                            encryptEntry(
+                                plaintext = legacyPlaintext,
+                                secretKey = secretKey,
+                                aad = aad,
+                            )
+                        prefs.edit { putString(key, migrated) }
+                        Log.i(TAG, "Migrated legacy v1 secret entry to v2 AAD format")
+                        legacyPlaintext
+                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "Keystore decryption failed; not caching as absent", e)
                     return@synchronized null
                 }
-                val aad = buildAad(keyAlias, key)
-                if (encoded.startsWith(AAD_PREFIX)) {
-                    decryptEntry(
-                        encoded = encoded,
-                        secretKey = secretKey,
-                        aad = aad,
-                    ) ?: run {
-                        Log.w(TAG, "Malformed encrypted payload for secret; not caching as absent")
-                        return@synchronized null
-                    }
-                } else {
-                    val legacyPlaintext = decryptLegacyEntry(
-                        encoded = encoded,
-                        secretKey = secretKey,
-                    ) ?: run {
-                        Log.w(TAG, "Malformed legacy encrypted payload for secret; not caching as absent")
-                        return@synchronized null
-                    }
-                    val migrated = encryptEntry(
-                        plaintext = legacyPlaintext,
-                        secretKey = secretKey,
-                        aad = aad,
-                    )
-                    prefs.edit { putString(key, migrated) }
-                    Log.i(TAG, "Migrated legacy v1 secret entry to v2 AAD format")
-                    legacyPlaintext
-                }
-            } catch (e: Exception) {
-                Log.w(TAG, "Keystore decryption failed; not caching as absent", e)
-                return@synchronized null
-            }
             cache[key] = decrypted
             decrypted
         }
     }
 
-    override fun put(key: String, value: String) {
+    override fun put(
+        key: String,
+        value: String,
+    ) {
         synchronized(ioLock) {
-            val encoded = encryptEntry(
-                plaintext = value,
-                secretKey = getOrCreateSecretKey(),
-                aad = buildAad(keyAlias, key),
-            )
+            val encoded =
+                encryptEntry(
+                    plaintext = value,
+                    secretKey = getOrCreateSecretKey(),
+                    aad = buildAad(keyAlias, key),
+                )
             prefs.edit { putString(key, encoded) }
             cache[key] = value
         }
@@ -213,14 +245,15 @@ class AndroidKeystoreSecretStore(
         getExistingSecretKey()?.let { return it }
 
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
-        val spec = KeyGenParameterSpec.Builder(
-            keyAlias,
-            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
-        )
-            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-            .setKeySize(256)
-            .build()
+        val spec =
+            KeyGenParameterSpec
+                .Builder(
+                    keyAlias,
+                    KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
+                ).setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+                .build()
         generator.init(spec)
         return generator.generateKey().also { cachedKey = it }
     }
@@ -237,8 +270,10 @@ class AndroidKeystoreSecretStore(
         private const val GCM_TAG_BYTES = GCM_TAG_BITS / 8
         internal const val AAD_PREFIX = "v2:"
 
-        internal fun buildAad(keyAlias: String, entryKey: String): ByteArray =
-            "$keyAlias:$entryKey".toByteArray(Charsets.UTF_8)
+        internal fun buildAad(
+            keyAlias: String,
+            entryKey: String,
+        ): ByteArray = "$keyAlias:$entryKey".toByteArray(Charsets.UTF_8)
 
         internal fun encryptEntry(
             plaintext: String,
@@ -301,7 +336,10 @@ class InMemorySecretStore(
     override fun get(key: String): String? = map[key]
 
     @Synchronized
-    override fun put(key: String, value: String) {
+    override fun put(
+        key: String,
+        value: String,
+    ) {
         map[key] = value
     }
 

@@ -47,6 +47,7 @@ internal data class BackStackEntry(
 
 internal class RouteViewModelStoreOwner : ViewModelStoreOwner {
     override val viewModelStore = ViewModelStore()
+
     fun clear() = viewModelStore.clear()
 }
 
@@ -78,8 +79,7 @@ internal class PureMailBackStackController(
 
     internal val viewModelStores = mutableMapOf<String, RouteViewModelStoreOwner>()
 
-    internal fun ownerFor(entryId: String): RouteViewModelStoreOwner =
-        viewModelStores.getOrPut(entryId) { RouteViewModelStoreOwner() }
+    internal fun ownerFor(entryId: String): RouteViewModelStoreOwner = viewModelStores.getOrPut(entryId) { RouteViewModelStoreOwner() }
 
     private fun notifyStackChanged() {
         onStackChanged(entries.map(BackStackEntry::route))
@@ -138,8 +138,15 @@ internal sealed interface StackTransition {
     val from: BackStackEntry
     val to: BackStackEntry
 
-    data class Push(override val from: BackStackEntry, override val to: BackStackEntry) : StackTransition
-    data class Pop(override val from: BackStackEntry, override val to: BackStackEntry) : StackTransition
+    data class Push(
+        override val from: BackStackEntry,
+        override val to: BackStackEntry,
+    ) : StackTransition
+
+    data class Pop(
+        override val from: BackStackEntry,
+        override val to: BackStackEntry,
+    ) : StackTransition
 }
 
 /**
@@ -189,10 +196,11 @@ internal fun PredictiveBackNavContainer(
         } else {
             transitionProgress.animateTo(
                 targetValue = 1f,
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioNoBouncy,
-                    stiffness = Spring.StiffnessMediumLow,
-                ),
+                animationSpec =
+                    spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessMediumLow,
+                    ),
             )
         }
         if (transition is StackTransition.Pop) {
@@ -208,35 +216,37 @@ internal fun PredictiveBackNavContainer(
     val previousEntry = controller.previous
 
     PredictiveBackHandler(enabled = controller.canPop && !isPredictiveCommitting) { progress ->
-        val edge = try {
-            isPredictiveDragging = true
-            commitProgress.snapTo(0f)
-            var capturedStartY = false
-            var lastEdge = BackEventCompat.EDGE_LEFT
-            progress.collect { backEvent ->
-                lastEdge = backEvent.swipeEdge
-                swipeEdge = backEvent.swipeEdge
-                if (!capturedStartY) {
-                    startTouchY = backEvent.touchY
-                    capturedStartY = true
+        val edge =
+            try {
+                isPredictiveDragging = true
+                commitProgress.snapTo(0f)
+                var capturedStartY = false
+                var lastEdge = BackEventCompat.EDGE_LEFT
+                progress.collect { backEvent ->
+                    lastEdge = backEvent.swipeEdge
+                    swipeEdge = backEvent.swipeEdge
+                    if (!capturedStartY) {
+                        startTouchY = backEvent.touchY
+                        capturedStartY = true
+                    }
+                    currentTouchY = backEvent.touchY
+                    backProgress.snapTo(backEvent.progress.coerceIn(0f, 1f))
                 }
-                currentTouchY = backEvent.touchY
-                backProgress.snapTo(backEvent.progress.coerceIn(0f, 1f))
+                lastEdge
+            } catch (_: CancellationException) {
+                backProgress.animateTo(
+                    targetValue = 0f,
+                    animationSpec =
+                        spring(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = Spring.StiffnessMedium,
+                        ),
+                )
+                isPredictiveDragging = false
+                startTouchY = 0f
+                currentTouchY = 0f
+                return@PredictiveBackHandler
             }
-            lastEdge
-        } catch (_: CancellationException) {
-            backProgress.animateTo(
-                targetValue = 0f,
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioNoBouncy,
-                    stiffness = Spring.StiffnessMedium,
-                ),
-            )
-            isPredictiveDragging = false
-            startTouchY = 0f
-            currentTouchY = 0f
-            return@PredictiveBackHandler
-        }
 
         // Gesture committed!
         swipeEdge = edge
@@ -273,28 +283,32 @@ internal fun PredictiveBackNavContainer(
     val direction = if (swipeEdge == BackEventCompat.EDGE_RIGHT) -1f else 1f
 
     val isPushTransition = activeTransition is StackTransition.Push
-    val underEntry: BackStackEntry? = when {
-        predictiveActive -> previousEntry
-        activeTransition != null -> if (isPushTransition) activeTransition.from else activeTransition.to
-        else -> null
-    }
-    val overEntry: BackStackEntry = when {
-        predictiveActive -> currentEntry
-        activeTransition != null -> if (isPushTransition) activeTransition.to else activeTransition.from
-        else -> currentEntry
-    }
+    val underEntry: BackStackEntry? =
+        when {
+            predictiveActive -> previousEntry
+            activeTransition != null -> if (isPushTransition) activeTransition.from else activeTransition.to
+            else -> null
+        }
+    val overEntry: BackStackEntry =
+        when {
+            predictiveActive -> currentEntry
+            activeTransition != null -> if (isPushTransition) activeTransition.to else activeTransition.from
+            else -> currentEntry
+        }
 
-    val visibleEntries = if (underEntry != null && underEntry.id != overEntry.id) {
-        listOf(underEntry, overEntry)
-    } else {
-        listOf(overEntry)
-    }
+    val visibleEntries =
+        if (underEntry != null && underEntry.id != overEntry.id) {
+            listOf(underEntry, overEntry)
+        } else {
+            listOf(overEntry)
+        }
 
     Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(surfaceColor)
-            .onSizeChanged { containerWidthPx = it.width.toFloat() },
+        modifier =
+            modifier
+                .fillMaxSize()
+                .background(surfaceColor)
+                .onSizeChanged { containerWidthPx = it.width.toFloat() },
     ) {
         // Render visible entries in a single keyed list (no `when` branch switching) so
         // EntrySlot & WebView subtrees are never torn down when transitions start or finish.
@@ -302,92 +316,97 @@ internal fun PredictiveBackNavContainer(
             val isUnder = underEntry != null && entry.id == underEntry.id
             key(entry.id) {
                 Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .zIndex(if (isUnder) 0f else 1f)
-                        .graphicsLayer {
-                            if (predictiveActive) {
-                                val p = backProgress.value
-                                val c = commitProgress.value
-                                if (isUnder) {
-                                    val revealAlpha = (1f - p) * (1f - c)
-                                    translationX = -direction * parallaxMaxPx * revealAlpha.coerceIn(0f, 1f)
+                    modifier =
+                        Modifier
+                            .fillMaxSize()
+                            .zIndex(if (isUnder) 0f else 1f)
+                            .graphicsLayer {
+                                if (predictiveActive) {
+                                    val p = backProgress.value
+                                    val c = commitProgress.value
+                                    if (isUnder) {
+                                        val revealAlpha = (1f - p) * (1f - c)
+                                        translationX = -direction * parallaxMaxPx * revealAlpha.coerceIn(0f, 1f)
+                                        scaleX = 1f
+                                        scaleY = 1f
+                                        translationY = 0f
+                                        alpha = 1f
+                                        shadowElevation = 0f
+                                        clip = false
+                                    } else {
+                                        val dragScale = 1f - 0.10f * p
+                                        val commitScale = 1f - 0.06f * c
+                                        val maxHorizontalShift = ((containerWidthPx / 20f) - edgeGapPx).coerceAtLeast(0f)
+                                        val dragX = direction * maxHorizontalShift * p
+                                        val commitX = direction * (containerWidthPx * 0.18f) * c
+                                        val rawY = (currentTouchY - startTouchY) / 20f
+                                        val cornerPx = if (reduceMotion) 0f else cornerMaxPx * p
+
+                                        scaleX = if (reduceMotion) 1f else dragScale * commitScale
+                                        scaleY = if (reduceMotion) 1f else dragScale * commitScale
+                                        translationX = if (reduceMotion) 0f else dragX + commitX
+                                        translationY = if (reduceMotion) 0f else rawY.coerceIn(-maxYShiftPx, maxYShiftPx) * p
+                                        alpha = if (isPredictiveCommitting) (1f - c).coerceIn(0f, 1f) else 1f
+                                        shadowElevation = if (reduceMotion) 0f else shadowMaxPx * p
+                                        shape = RoundedCornerShape(cornerPx)
+                                        clip = cornerPx > 0.5f
+                                    }
+                                } else if (activeTransition != null) {
+                                    val t = transitionProgress.value
+                                    val slideFraction = if (isPushTransition) 1f - t else t
                                     scaleX = 1f
                                     scaleY = 1f
+                                    translationY = 0f
+                                    shadowElevation = 0f
+                                    clip = false
+                                    if (isUnder) {
+                                        alpha = 1f
+                                        translationX = if (reduceMotion) 0f else -parallaxMaxPx * 1.4f * (1f - slideFraction)
+                                    } else {
+                                        if (reduceMotion) {
+                                            translationX = 0f
+                                            alpha = if (isPushTransition) t else 1f - t
+                                        } else {
+                                            translationX = containerWidthPx * slideFraction
+                                            alpha = 1f
+                                        }
+                                    }
+                                } else {
+                                    scaleX = 1f
+                                    scaleY = 1f
+                                    translationX = 0f
                                     translationY = 0f
                                     alpha = 1f
                                     shadowElevation = 0f
                                     clip = false
-                                } else {
-                                    val dragScale = 1f - 0.10f * p
-                                    val commitScale = 1f - 0.06f * c
-                                    val maxHorizontalShift = ((containerWidthPx / 20f) - edgeGapPx).coerceAtLeast(0f)
-                                    val dragX = direction * maxHorizontalShift * p
-                                    val commitX = direction * (containerWidthPx * 0.18f) * c
-                                    val rawY = (currentTouchY - startTouchY) / 20f
-                                    val cornerPx = if (reduceMotion) 0f else cornerMaxPx * p
-
-                                    scaleX = if (reduceMotion) 1f else dragScale * commitScale
-                                    scaleY = if (reduceMotion) 1f else dragScale * commitScale
-                                    translationX = if (reduceMotion) 0f else dragX + commitX
-                                    translationY = if (reduceMotion) 0f else rawY.coerceIn(-maxYShiftPx, maxYShiftPx) * p
-                                    alpha = if (isPredictiveCommitting) (1f - c).coerceIn(0f, 1f) else 1f
-                                    shadowElevation = if (reduceMotion) 0f else shadowMaxPx * p
-                                    shape = RoundedCornerShape(cornerPx)
-                                    clip = cornerPx > 0.5f
                                 }
-                            } else if (activeTransition != null) {
-                                val t = transitionProgress.value
-                                val slideFraction = if (isPushTransition) 1f - t else t
-                                scaleX = 1f
-                                scaleY = 1f
-                                translationY = 0f
-                                shadowElevation = 0f
-                                clip = false
-                                if (isUnder) {
-                                    alpha = 1f
-                                    translationX = if (reduceMotion) 0f else -parallaxMaxPx * 1.4f * (1f - slideFraction)
-                                } else {
-                                    if (reduceMotion) {
-                                        translationX = 0f
-                                        alpha = if (isPushTransition) t else 1f - t
-                                    } else {
-                                        translationX = containerWidthPx * slideFraction
-                                        alpha = 1f
-                                    }
-                                }
-                            } else {
-                                scaleX = 1f
-                                scaleY = 1f
-                                translationX = 0f
-                                translationY = 0f
-                                alpha = 1f
-                                shadowElevation = 0f
-                                clip = false
-                            }
-                        }
-                        .background(surfaceColor),
+                            }.background(surfaceColor),
                 ) {
                     EntrySlot(entry, controller, saveableStateHolder, content)
                     if (isUnder) {
                         Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .graphicsLayer {
-                                    alpha = when {
-                                        predictiveActive -> {
-                                            val revealAlpha = (1f - backProgress.value) * (1f - commitProgress.value)
-                                            0.24f * revealAlpha.coerceIn(0f, 1f)
-                                        }
-                                        activeTransition != null && !reduceMotion -> {
-                                            val t = transitionProgress.value
-                                            val slideFraction = if (isPushTransition) 1f - t else t
-                                            0.16f * (1f - slideFraction).coerceIn(0f, 1f)
-                                        }
-                                        else -> 0f
-                                    }
-                                }
-                                .background(Color.Black),
+                            modifier =
+                                Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer {
+                                        alpha =
+                                            when {
+                                                predictiveActive -> {
+                                                    val revealAlpha = (1f - backProgress.value) * (1f - commitProgress.value)
+                                                    0.24f * revealAlpha.coerceIn(0f, 1f)
+                                                }
+
+                                                activeTransition != null && !reduceMotion -> {
+                                                    val t = transitionProgress.value
+                                                    val slideFraction = if (isPushTransition) 1f - t else t
+                                                    0.16f * (1f - slideFraction).coerceIn(0f, 1f)
+                                                }
+
+                                                else -> {
+                                                    0f
+                                                }
+                                            }
+                                    }.background(Color.Black),
                         )
                     }
                 }

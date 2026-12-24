@@ -2,7 +2,25 @@ package top.xihale.puremail.feature.compose
 
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
 import top.xihale.puremail.R
 import top.xihale.puremail.core.Address
 import top.xihale.puremail.core.Attachment
@@ -28,28 +46,9 @@ import top.xihale.puremail.data.UserSettings
 import top.xihale.puremail.feature.inbox.formatFullDateTime
 import java.io.File
 import kotlin.io.path.createTempDirectory
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.test.StandardTestDispatcher
-import kotlinx.coroutines.test.advanceTimeBy
-import kotlinx.coroutines.test.advanceUntilIdle
-import kotlinx.coroutines.test.resetMain
-import kotlinx.coroutines.test.runCurrent
-import kotlinx.coroutines.test.runTest
-import kotlinx.coroutines.test.setMain
-import org.junit.After
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
-import org.junit.Before
-import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ComposeViewModelTest {
-
     private val testDispatcher = StandardTestDispatcher()
 
     @Before
@@ -63,1946 +62,2173 @@ class ComposeViewModelTest {
     }
 
     @Test
-    fun `mailto URI prefills recipients, cc, subject, and body`() = runTest(testDispatcher) {
-        val gateway = FakeMailCoreGateway(seedSampleData = true)
-        val settings = InMemorySettingsRepository(
-            UserSettings(
-                signatures = mapOf("acc-1" to "Cheers,\nAlex"),
-                sentFromFooter = true,
-            ),
-        )
-        val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
-        repo.boot()
-        advanceUntilIdle()
-
-        val vm = ComposeViewModel(
-            mailRepository = repo,
-            settingsRepository = settings,
-            initialParams = ComposeInitialParams(
-                mode = ComposeMode.NEW,
-                mailtoUri = "mailto:alice@example.com,bob@example.com?cc=carol@example.com&subject=Hello%20World&body=Test%20body",
-            ),
-            savedStateHandle = SavedStateHandle(),
-        )
-        advanceUntilIdle()
-
-        val state = vm.uiState.value
-        assertEquals(listOf("alice@example.com", "bob@example.com"), state.to.map { it.email })
-        assertEquals(listOf("carol@example.com"), state.cc.map { it.email })
-        assertTrue(state.showCcBcc)
-        assertEquals("Hello World", state.subject)
-        assertEquals("Test body", state.body)
-        assertEquals("Cheers,\nAlex", state.signature)
-        assertTrue(state.includeSentFromFooter)
-    }
-
-    @Test
-    fun `replyAll populates To and Cc excluding self and sends draft with signature`() = runTest(testDispatcher) {
-        val gateway = FakeMailCoreGateway(seedSampleData = true)
-        val settings = InMemorySettingsRepository(
-            UserSettings(signatures = mapOf("acc-2" to "Alex Mercer\nSoluce")),
-        )
-        val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
-        repo.boot()
-        advanceUntilIdle()
-
-        // Email 105 is in thread 204 (work account acc-2): from samir@soluce.io, to alex.mercer@soluce.io, cc eng@soluce.io
-        val vm = ComposeViewModel(
-            mailRepository = repo,
-            settingsRepository = settings,
-            initialParams = ComposeInitialParams(
-                mode = ComposeMode.REPLY_ALL,
-                replyToEmailId = "105",
-                threadId = "204",
-                mailboxId = "11",
-            ),
-            savedStateHandle = SavedStateHandle(),
-        )
-        advanceUntilIdle()
-
-        val state = vm.uiState.value
-        assertEquals("acc-2", state.selectedAccountId)
-        assertEquals(listOf("samir@soluce.io"), state.to.map { it.email })
-        assertEquals(listOf("eng@soluce.io"), state.cc.map { it.email })
-        assertTrue(state.subject.startsWith("Re:"))
-        assertNotNull(state.quotedText)
-
-        vm.updateBody("Sounds good, see you at 10!")
-        vm.send()
-        advanceTimeBy(5_001L)
-        advanceUntilIdle()
-
-        assertTrue(vm.uiState.value.sentSuccess)
-        assertEquals(1, gateway.sentDrafts.size)
-        val sent = gateway.sentDrafts.first()
-        assertEquals("acc-2", sent.accountId)
-        assertEquals("105", sent.inReplyToEmailId)
-        assertTrue(sent.bodyText.contains("Sounds good, see you at 10!"))
-        assertTrue(sent.bodyText.contains("-- \nAlex Mercer\nSoluce"))
-        assertTrue(sent.bodyText.contains("On earlier message"))
-    }
-
-    @Test
-    fun `recipient chip entry, dedup, attachments, undo, and saveDraft work`() = runTest(testDispatcher) {
-        val gateway = FakeMailCoreGateway(seedSampleData = true)
-        val settings = InMemorySettingsRepository(
-            UserSettings(
-                identities = mapOf(
-                    "acc-1" to listOf(AccountIdentity("id-1", "Alex Alias", "alias@openmailbox.dev")),
-                ),
-            ),
-        )
-        val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
-        repo.boot()
-        advanceUntilIdle()
-
-        val vm = ComposeViewModel(repo, settings, savedStateHandle = SavedStateHandle())
-        advanceUntilIdle()
-
-        // Identities include primary + alias
-        assertEquals(2, vm.uiState.value.availableFromIdentities.size)
-
-        // Adding recipient via comma commits chip & deduplicates
-        vm.updateRecipientInput(RecipientField.TO, "maya@design.studio,")
-        vm.updateRecipientInput(RecipientField.TO, "MAYA@DESIGN.STUDIO,")
-        assertEquals(1, vm.uiState.value.to.size)
-
-        // Attachment add & remove
-        val att = OutgoingAttachment("/tmp/report.pdf", "report.pdf", "application/pdf")
-        vm.addAttachments(listOf(att))
-        assertEquals(1, vm.uiState.value.attachments.size)
-
-        // Body update & undo
-        vm.updateBody("First version")
-        vm.updateBody("Second version")
-        assertTrue(vm.uiState.value.canUndoBody)
-        vm.undoBody()
-        assertEquals("First version", vm.uiState.value.body)
-
-        // Save draft
-        vm.saveDraft()
-        advanceUntilIdle()
-        assertTrue(vm.uiState.value.draftSaved)
-        assertEquals(1, gateway.savedDrafts.size)
-        assertEquals("report.pdf", gateway.savedDrafts.first().attachments.first().filename)
-
-        vm.removeAttachment(att.path)
-        assertTrue(vm.uiState.value.attachments.isEmpty())
-        vm.removeRecipient(RecipientField.TO, "maya@design.studio")
-        assertTrue(vm.uiState.value.to.isEmpty())
-    }
-
-    @Test
-    fun `send without recipients surfaces validation error`() = runTest(testDispatcher) {
-        val gateway = FakeMailCoreGateway(seedSampleData = true)
-        val settings = InMemorySettingsRepository()
-        val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
-        repo.boot()
-        advanceUntilIdle()
-
-        val vm = ComposeViewModel(repo, settings, savedStateHandle = SavedStateHandle())
-        advanceUntilIdle()
-
-        vm.updateSubject("No recipient")
-        vm.send()
-        advanceUntilIdle()
-
-        assertFalse(vm.uiState.value.sentSuccess)
-        assertNotNull(vm.uiState.value.error)
-        assertEquals(0, gateway.sentDrafts.size)
-
-        vm.clearError()
-        assertNull(vm.uiState.value.error)
-    }
-
-    @Test
-    fun `send and saveDraft abort with visible error when unparsed invalid recipient remains`() = runTest(testDispatcher) {
-        val gateway = FakeMailCoreGateway(seedSampleData = true)
-        val settings = InMemorySettingsRepository()
-        val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
-        repo.boot()
-        advanceUntilIdle()
-
-        val vm = ComposeViewModel(repo, settings, savedStateHandle = SavedStateHandle())
-        advanceUntilIdle()
-
-        vm.updateRecipientInput(RecipientField.TO, "valid@example.com,")
-        vm.updateRecipientInput(RecipientField.CC, "not-an-email")
-        vm.updateSubject("Test")
-
-        vm.send()
-        advanceUntilIdle()
-        assertFalse(vm.uiState.value.sentSuccess)
-        assertNotNull(vm.uiState.value.error)
-        assertEquals(0, gateway.sentDrafts.size)
-
-        vm.saveDraft()
-        advanceUntilIdle()
-        assertFalse(vm.uiState.value.draftSaved)
-        assertNotNull(vm.uiState.value.error)
-        assertEquals(0, gateway.savedDrafts.size)
-    }
-
-    @Test
-    fun `shouldConfirmDiscard is true when opened with sharedAttachments and false for clean empty draft`() = runTest(testDispatcher) {
-        val gateway = FakeMailCoreGateway(seedSampleData = true)
-        val settings = InMemorySettingsRepository()
-        val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
-        repo.boot()
-        advanceUntilIdle()
-
-        val emptyVm = ComposeViewModel(repo, settings, savedStateHandle = SavedStateHandle())
-        advanceUntilIdle()
-        assertFalse(emptyVm.uiState.value.shouldConfirmDiscard)
-
-        val sharedAttachment = OutgoingAttachment(
-            path = "/tmp/shared-photo.jpg",
-            filename = "shared-photo.jpg",
-            mimeType = "image/jpeg",
-        )
-        val sharedVm = ComposeViewModel(
-            mailRepository = repo,
-            settingsRepository = settings,
-            initialParams = ComposeInitialParams(
-                mode = ComposeMode.NEW,
-                sharedAttachments = listOf(sharedAttachment),
-            ),
-            savedStateHandle = SavedStateHandle(),
-        )
-        assertTrue(sharedVm.uiState.value.shouldConfirmDiscard)
-        advanceUntilIdle()
-        assertFalse(sharedVm.uiState.value.hasUnsavedChanges)
-        assertTrue(sharedVm.uiState.value.shouldConfirmDiscard)
-    }
-
-    @Test
-    fun `send with default undo delay holds delivery until hold expires`() = runTest(testDispatcher) {
-        val gateway = FakeMailCoreGateway(seedSampleData = true)
-        val settings = InMemorySettingsRepository(UserSettings(undoSendDelaySeconds = 5))
-        val undoManager = UndoManager(backgroundScope)
-        val repo = MailRepository(gateway, InMemorySecretStore(), settings, undoManager, backgroundScope)
-        repo.boot()
-        advanceUntilIdle()
-
-        val vm = ComposeViewModel(repo, settings, savedStateHandle = SavedStateHandle())
-        advanceUntilIdle()
-
-        vm.updateRecipientInput(RecipientField.TO, "alice@example.com,")
-        vm.updateSubject("Delayed hello")
-        vm.updateBody("Hold me for 5 seconds")
-
-        vm.send()
-        runCurrent()
-
-        assertTrue(vm.uiState.value.sentSuccess)
-        assertEquals(0, gateway.sentDrafts.size)
-        assertNotNull(undoManager.activeEntry.value)
-        assertEquals(MailRepository.DEFAULT_SENDING_UNDO_MESSAGE, undoManager.activeEntry.value?.message)
-        assertTrue(undoManager.activeEntry.value?.showProgress == true)
-        assertEquals(5_000L, undoManager.activeEntry.value?.holdMs)
-
-        advanceTimeBy(4_999L)
-        runCurrent()
-        assertEquals(0, gateway.sentDrafts.size)
-
-        advanceTimeBy(2L)
-        runCurrent()
-        assertEquals(1, gateway.sentDrafts.size)
-        assertEquals("Delayed hello", gateway.sentDrafts.first().subject)
-        assertNull(undoManager.activeEntry.value)
-    }
-
-    @Test
-    fun `undo during send hold cancels delivery and restores full draft state`() = runTest(testDispatcher) {
-        val gateway = FakeMailCoreGateway(seedSampleData = true)
-        val settings = InMemorySettingsRepository(
-            UserSettings(
-                undoSendDelaySeconds = 10,
-                identities = mapOf(
-                    "acc-2" to listOf(AccountIdentity("id-alias", "Alex Work Alias", "alias@soluce.io")),
-                ),
-            ),
-        )
-        val undoManager = UndoManager(backgroundScope)
-        val repo = MailRepository(gateway, InMemorySecretStore(), settings, undoManager, backgroundScope)
-        repo.boot()
-        advanceUntilIdle()
-
-        var reopenedParams: ComposeInitialParams? = null
-        val vm = ComposeViewModel(
-            mailRepository = repo,
-            settingsRepository = settings,
-            initialParams = ComposeInitialParams(
-                mode = ComposeMode.REPLY_ALL,
-                replyToEmailId = "105",
-                threadId = "204",
-                mailboxId = "11",
-            ),
-            savedStateHandle = SavedStateHandle(),
-            onUndoSend = { reopenedParams = it },
-        )
-        advanceUntilIdle()
-
-        val alias = vm.uiState.value.availableFromIdentities.first { it.email == "alias@soluce.io" }
-        vm.selectFromIdentity(alias)
-        vm.updateRecipientInput(RecipientField.BCC, "audit@soluce.io,")
-        vm.updateSubject("Custom edited subject")
-        vm.updateBody("Edited reply body")
-        val attachment = OutgoingAttachment("/tmp/spec.pdf", "spec.pdf", "application/pdf")
-        vm.addAttachments(listOf(attachment))
-
-        vm.send()
-        runCurrent()
-        assertTrue(vm.uiState.value.sentSuccess)
-        assertEquals(0, gateway.sentDrafts.size)
-
-        advanceTimeBy(3_000L)
-        assertTrue(undoManager.undo())
-        runCurrent()
-
-        val restored = reopenedParams
-        assertNotNull(restored)
-        assertEquals(ComposeMode.REPLY_ALL, restored!!.mode)
-        assertEquals("acc-2", restored.accountId)
-        assertEquals("105", restored.replyToEmailId)
-        assertEquals("Custom edited subject", restored.prefillSubject)
-        assertEquals("Edited reply body", restored.prefillBody)
-        assertEquals(listOf(attachment), restored.sharedAttachments)
-        assertEquals("alias@soluce.io", restored.prefillFromEmail)
-        assertTrue(restored.restoreExactPrefill)
-
-        // Ensure timer expiry does not send after undo
-        advanceTimeBy(15_000L)
-        runCurrent()
-        assertEquals(0, gateway.sentDrafts.size)
-
-        // Reopen a new ComposeViewModel with the restored params and verify nothing is overwritten
-        val restoredVm = ComposeViewModel(
-            mailRepository = repo,
-            settingsRepository = settings,
-            initialParams = restored,
-            savedStateHandle = SavedStateHandle(),
-        )
-        advanceUntilIdle()
-        val restoredState = restoredVm.uiState.value
-        assertEquals("acc-2", restoredState.selectedAccountId)
-        assertEquals("alias@soluce.io", restoredState.selectedFrom?.email)
-        assertEquals(listOf("samir@soluce.io"), restoredState.to.map { it.email })
-        assertEquals(listOf("eng@soluce.io"), restoredState.cc.map { it.email })
-        assertEquals(listOf("audit@soluce.io"), restoredState.bcc.map { it.email })
-        assertEquals("Custom edited subject", restoredState.subject)
-        assertEquals("Edited reply body", restoredState.body)
-        assertEquals(listOf(attachment), restoredState.attachments)
-        assertEquals("105", restoredState.inReplyToEmailId)
-        assertNotNull(restoredState.quotedText)
-        assertTrue(restoredState.hasUnsavedChanges)
-    }
-
-    @Test
-    fun `send with zero undo delay sends immediately without undo entry`() = runTest(testDispatcher) {
-        val gateway = FakeMailCoreGateway(seedSampleData = true)
-        val settings = InMemorySettingsRepository(UserSettings(undoSendDelaySeconds = 0))
-        val undoManager = UndoManager(backgroundScope)
-        val repo = MailRepository(gateway, InMemorySecretStore(), settings, undoManager, backgroundScope)
-        repo.boot()
-        advanceUntilIdle()
-
-        val vm = ComposeViewModel(repo, settings, savedStateHandle = SavedStateHandle())
-        advanceUntilIdle()
-
-        vm.updateRecipientInput(RecipientField.TO, "instant@example.com,")
-        vm.updateSubject("Instant send")
-        vm.updateBody("No delay")
-
-        vm.send()
-        runCurrent()
-
-        assertTrue(vm.uiState.value.sentSuccess)
-        assertEquals(1, gateway.sentDrafts.size)
-        assertEquals("Instant send", gateway.sentDrafts.first().subject)
-        assertNull(undoManager.activeEntry.value)
-    }
-
-    @Test
-    fun `editDraft mode loads recipients, sender identity, subject, body, and reply threading`() = runTest(testDispatcher) {
-        val gateway = FakeMailCoreGateway(seedSampleData = true)
-        val settings = InMemorySettingsRepository(
-            UserSettings(
-                signatures = mapOf("acc-1" to "Cheers,\nAlex"),
-                sentFromFooter = true,
-                identities = mapOf(
-                    "acc-1" to listOf(AccountIdentity("id-1", "Alex Alias", "alias@openmailbox.dev")),
-                ),
-            ),
-        )
-        val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
-        repo.boot()
-        advanceUntilIdle()
-
-        val draftsMailbox = gateway.listMailboxes("acc-1").first { it.role == MailboxRole.DRAFTS }
-        gateway.saveDraft(
-            Draft(
-                accountId = "acc-1",
-                to = listOf(Address("Maya", "maya@design.studio")),
-                cc = listOf(Address("Sam", "sam@design.studio")),
-                bcc = listOf(Address("Audit", "audit@design.studio")),
-                subject = "Q3 Design Review",
-                bodyText = "Here is the latest draft.\n\n-- \nCheers,\nAlex",
-                from = Address("Alex Alias", "alias@openmailbox.dev"),
-            ),
-        )
-        val draftThread = gateway.listThreads(
-            scope = top.xihale.puremail.core.ThreadScope.Mailbox(draftsMailbox.id),
-        ).threads.first()
-        val savedDraftId = draftThread.latest.id
-
-        val vm = ComposeViewModel(
-            mailRepository = repo,
-            settingsRepository = settings,
-            initialParams = ComposeInitialParams(
-                mode = ComposeMode.EDIT_DRAFT,
-                accountId = "acc-1",
-                draftEmailId = savedDraftId,
-                threadId = draftThread.threadId,
-                mailboxId = draftsMailbox.id,
-            ),
-            savedStateHandle = SavedStateHandle(),
-        )
-        advanceUntilIdle()
-
-        val state = vm.uiState.value
-        assertEquals(ComposeMode.EDIT_DRAFT, state.mode)
-        assertEquals(savedDraftId, state.draftEmailId)
-        assertEquals(DraftSaveStatus.SAVED, state.draftSaveStatus)
-        assertFalse(state.hasUnsavedChanges)
-        assertEquals("alias@openmailbox.dev", state.selectedFrom?.email)
-        assertEquals(listOf("maya@design.studio"), state.to.map { it.email })
-        assertEquals(listOf("sam@design.studio"), state.cc.map { it.email })
-        assertEquals(listOf("audit@design.studio"), state.bcc.map { it.email })
-        assertTrue(state.showCcBcc)
-        assertEquals("Q3 Design Review", state.subject)
-        assertEquals("Here is the latest draft.\n\n-- \nCheers,\nAlex", state.body)
-        // Signature and footer must not be re-appended in EDIT_DRAFT mode.
-        assertEquals("", state.signature)
-        assertFalse(state.includeSentFromFooter)
-    }
-
-    @Test
-    fun `debounced autosave tracks draftEmailId and replaces prior draft on subsequent saves and send`() = runTest(testDispatcher) {
-        val gateway = FakeMailCoreGateway(seedSampleData = true)
-        val settings = InMemorySettingsRepository(UserSettings(undoSendDelaySeconds = 0))
-        val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
-        repo.boot()
-        advanceUntilIdle()
-
-        val vm = ComposeViewModel(
-            mailRepository = repo,
-            settingsRepository = settings,
-            savedStateHandle = SavedStateHandle(),
-            autosaveDebounceMs = 500L,
-        )
-        advanceUntilIdle()
-
-        vm.updateRecipientInput(RecipientField.TO, "maya@design.studio,")
-        vm.updateSubject("Draft v1")
-        vm.updateBody("First paragraph")
-
-        // Before debounce expires, no draft has been saved yet.
-        advanceTimeBy(300L)
-        assertEquals(0, gateway.savedDrafts.size)
-
-        // After debounce expires, first autosave runs and tracks returned draftEmailId.
-        advanceTimeBy(300L)
-        advanceUntilIdle()
-        assertEquals(1, gateway.savedDrafts.size)
-        assertNull(gateway.savedDrafts[0].draftEmailId)
-        val firstDraftId = vm.uiState.value.draftEmailId
-        assertNotNull(firstDraftId)
-        assertEquals(DraftSaveStatus.SAVED, vm.uiState.value.draftSaveStatus)
-        assertFalse(vm.uiState.value.hasUnsavedChanges)
-        assertEquals(ComposeStatus.Editing, vm.uiState.value.status)
-
-        // Second edit replaces the first draft instead of creating a duplicate.
-        vm.updateBody("First paragraph + second paragraph")
-        advanceTimeBy(600L)
-        advanceUntilIdle()
-        assertEquals(2, gateway.savedDrafts.size)
-        assertEquals(firstDraftId, gateway.savedDrafts[1].draftEmailId)
-        val secondDraftId = vm.uiState.value.draftEmailId
-        assertNotNull(secondDraftId)
-
-        // Sending passes the latest tracked draftEmailId so core deletes it.
-        vm.send()
-        advanceUntilIdle()
-        assertTrue(vm.uiState.value.sentSuccess)
-        assertEquals(1, gateway.sentDrafts.size)
-        assertEquals(secondDraftId, gateway.sentDrafts.first().draftEmailId)
-    }
-
-    @Test
-    fun `onScreenStop flushes pending autosave immediately without closing Compose`() = runTest(testDispatcher) {
-        val gateway = FakeMailCoreGateway(seedSampleData = true)
-        val settings = InMemorySettingsRepository()
-        val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
-        repo.boot()
-        advanceUntilIdle()
-
-        val vm = ComposeViewModel(
-            mailRepository = repo,
-            settingsRepository = settings,
-            savedStateHandle = SavedStateHandle(),
-            autosaveDebounceMs = 5_000L,
-        )
-        advanceUntilIdle()
-
-        vm.updateSubject("Urgent notes")
-        vm.updateBody("Stopping before debounce fires")
-        assertEquals(0, gateway.savedDrafts.size)
-
-        vm.onScreenStop()
-        advanceUntilIdle()
-
-        assertEquals(1, gateway.savedDrafts.size)
-        assertEquals(DraftSaveStatus.SAVED, vm.uiState.value.draftSaveStatus)
-        assertEquals(ComposeStatus.Editing, vm.uiState.value.status)
-    }
-
-    @Test
-    fun `SavedStateHandle recovers recipients, subject, body, draftEmailId, and inReplyToEmailId across process death`() = runTest(testDispatcher) {
-        val gateway = FakeMailCoreGateway(seedSampleData = true)
-        val settings = InMemorySettingsRepository()
-        val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
-        repo.boot()
-        advanceUntilIdle()
-
-        val handle = SavedStateHandle()
-        val firstVm = ComposeViewModel(
-            mailRepository = repo,
-            settingsRepository = settings,
-            initialParams = ComposeInitialParams(
-                mode = ComposeMode.REPLY,
-                replyToEmailId = "105",
-                threadId = "204",
-                mailboxId = "11",
-            ),
-            savedStateHandle = handle,
-            autosaveDebounceMs = 500L,
-        )
-        advanceUntilIdle()
-
-        firstVm.updateRecipientInput(RecipientField.CC, "extra@soluce.io,")
-        firstVm.updateSubject("Re: Custom subject")
-        firstVm.updateBody("Unsent reply text surviving process death")
-        advanceTimeBy(600L)
-        advanceUntilIdle()
-        val trackedDraftId = firstVm.uiState.value.draftEmailId
-        assertNotNull(trackedDraftId)
-
-        // Simulate Android process death: create a fresh ViewModel with the same SavedStateHandle.
-        val recoveredVm = ComposeViewModel(
-            mailRepository = repo,
-            settingsRepository = settings,
-            initialParams = ComposeInitialParams(
-                mode = ComposeMode.REPLY,
-                replyToEmailId = "105",
-                threadId = "204",
-                mailboxId = "11",
-            ),
-            savedStateHandle = handle,
-            autosaveDebounceMs = 500L,
-        )
-        advanceUntilIdle()
-
-        val recovered = recoveredVm.uiState.value
-        assertEquals("acc-2", recovered.selectedAccountId)
-        assertEquals(listOf("samir@soluce.io"), recovered.to.map { it.email })
-        assertEquals(listOf("extra@soluce.io"), recovered.cc.map { it.email })
-        assertEquals("Re: Custom subject", recovered.subject)
-        assertEquals("Unsent reply text surviving process death", recovered.body)
-        assertEquals(trackedDraftId, recovered.draftEmailId)
-        assertEquals("105", recovered.inReplyToEmailId)
-    }
-
-    @Test
-    fun `discardDraft deletes tracked server draft and transitions to Discarded`() = runTest(testDispatcher) {
-        val gateway = FakeMailCoreGateway(seedSampleData = true)
-        val settings = InMemorySettingsRepository()
-        val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
-        repo.boot()
-        advanceUntilIdle()
-
-        val handle = SavedStateHandle()
-        val vm = ComposeViewModel(
-            mailRepository = repo,
-            settingsRepository = settings,
-            savedStateHandle = handle,
-            autosaveDebounceMs = 300L,
-        )
-        advanceUntilIdle()
-
-        vm.updateSubject("Throwaway draft")
-        vm.updateBody("Delete me")
-        advanceTimeBy(400L)
-        advanceUntilIdle()
-        val draftId = vm.uiState.value.draftEmailId
-        assertNotNull(draftId)
-
-        vm.discardDraft()
-        advanceUntilIdle()
-
-        assertTrue(vm.uiState.value.isDiscarded)
-        assertNull(vm.uiState.value.draftEmailId)
-        assertEquals(listOf(draftId), gateway.deletedDraftIds)
-    }
-
-    @Test
-    fun `forward extracts multiple attachments, deduplicates shared attachments, and supports per-chip removal before send`() = runTest(testDispatcher) {
-        val gateway = FakeMailCoreGateway(seedSampleData = true)
-        val receivedAt = 1_765_850_000_000.0
-        val emailId = "901"
-        gateway.seedEmail(
-            email = EmailSummary(
-                id = emailId,
-                accountId = "acc-2",
-                threadId = "9901",
-                subject = "Q4 Vendor Invoice & Receipt",
-                from = listOf(Address("Finance Team", "finance@soluce.io")),
-                to = listOf(Address("Alex Mercer", "alex.mercer@soluce.io")),
-                preview = "Attached are the finalized Q4 invoice and receipt.",
-                receivedAt = receivedAt,
-                hasAttachment = true,
-            ),
-            mailboxId = "11",
-            body = RenderedBody(
-                html = "<p>Attached are the finalized Q4 invoice and receipt.</p>",
-                text = "Attached are the finalized Q4 invoice and receipt.",
-                attachments = listOf(
-                    Attachment(0, "Q4_Invoice_2026.pdf", "application/pdf", 248_512.0),
-                    Attachment(1, "Receipt_Photo.jpg", "image/jpeg", 98_304.0),
-                ),
-            ),
-        )
-        val cacheRoot = createTempDirectory("puremail-forward-test").toFile()
-        try {
-            val expectedDir = File(cacheRoot, "forward-attachments/$emailId").absolutePath
-            val duplicateShared = OutgoingAttachment(
-                path = "$expectedDir/Q4_Invoice_2026.pdf",
-                filename = "Q4_Invoice_2026.pdf",
-                mimeType = "application/pdf",
-            )
-            val extraShared = OutgoingAttachment(
-                path = "/tmp/extra-notes.txt",
-                filename = "extra-notes.txt",
-                mimeType = "text/plain",
-            )
-
-            val settings = InMemorySettingsRepository(
-                UserSettings(undoSendDelaySeconds = 0, timeFormat = TimeFormatPreference.H24),
-            )
+    fun `mailto URI prefills recipients, cc, subject, and body`() =
+        runTest(testDispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settings =
+                InMemorySettingsRepository(
+                    UserSettings(
+                        signatures = mapOf("acc-1" to "Cheers,\nAlex"),
+                        sentFromFooter = true,
+                    ),
+                )
             val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
             repo.boot()
             advanceUntilIdle()
 
-            val vm = ComposeViewModel(
-                mailRepository = repo,
-                settingsRepository = settings,
-                initialParams = ComposeInitialParams(
-                    mode = ComposeMode.FORWARD,
-                    replyToEmailId = emailId,
-                    threadId = "9901",
-                    mailboxId = "11",
-                    sharedAttachments = listOf(duplicateShared, extraShared),
-                ),
-                savedStateHandle = SavedStateHandle(),
-                attachmentCacheDir = cacheRoot,
-            )
+            val vm =
+                ComposeViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    initialParams =
+                        ComposeInitialParams(
+                            mode = ComposeMode.NEW,
+                            mailtoUri = "mailto:alice@example.com,bob@example.com?cc=carol@example.com&subject=Hello%20World&body=Test%20body",
+                        ),
+                    savedStateHandle = SavedStateHandle(),
+                )
             advanceUntilIdle()
 
             val state = vm.uiState.value
-            assertEquals(ComposeStatus.Editing, state.status)
-            assertNull(state.error)
-            assertEquals("Fwd: Q4 Vendor Invoice & Receipt", state.subject)
-            assertEquals(
-                listOf("Q4_Invoice_2026.pdf", "extra-notes.txt", "Receipt_Photo.jpg"),
-                state.attachments.map { it.filename },
-            )
-            assertEquals("$expectedDir/Receipt_Photo.jpg", state.attachments.last().path)
+            assertEquals(listOf("alice@example.com", "bob@example.com"), state.to.map { it.email })
+            assertEquals(listOf("carol@example.com"), state.cc.map { it.email })
+            assertTrue(state.showCcBcc)
+            assertEquals("Hello World", state.subject)
+            assertEquals("Test body", state.body)
+            assertEquals("Cheers,\nAlex", state.signature)
+            assertTrue(state.includeSentFromFooter)
+        }
 
-            // Remove one forwarded attachment chip before sending
-            vm.removeAttachment("$expectedDir/Receipt_Photo.jpg")
-            assertEquals(
-                listOf("Q4_Invoice_2026.pdf", "extra-notes.txt"),
-                vm.uiState.value.attachments.map { it.filename },
-            )
+    @Test
+    fun `replyAll populates To and Cc excluding self and sends draft with signature`() =
+        runTest(testDispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settings =
+                InMemorySettingsRepository(
+                    UserSettings(signatures = mapOf("acc-2" to "Alex Mercer\nSoluce")),
+                )
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+            repo.boot()
+            advanceUntilIdle()
 
-            vm.updateRecipientInput(RecipientField.TO, "auditor@soluce.io,")
+            // Email 105 is in thread 204 (work account acc-2): from samir@soluce.io, to alex.mercer@soluce.io, cc eng@soluce.io
+            val vm =
+                ComposeViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    initialParams =
+                        ComposeInitialParams(
+                            mode = ComposeMode.REPLY_ALL,
+                            replyToEmailId = "105",
+                            threadId = "204",
+                            mailboxId = "11",
+                        ),
+                    savedStateHandle = SavedStateHandle(),
+                )
+            advanceUntilIdle()
+
+            val state = vm.uiState.value
+            assertEquals("acc-2", state.selectedAccountId)
+            assertEquals(listOf("samir@soluce.io"), state.to.map { it.email })
+            assertEquals(listOf("eng@soluce.io"), state.cc.map { it.email })
+            assertTrue(state.subject.startsWith("Re:"))
+            assertNotNull(state.quotedText)
+
+            vm.updateBody("Sounds good, see you at 10!")
             vm.send()
+            advanceTimeBy(5_001L)
             advanceUntilIdle()
 
             assertTrue(vm.uiState.value.sentSuccess)
             assertEquals(1, gateway.sentDrafts.size)
             val sent = gateway.sentDrafts.first()
-            assertNull(sent.inReplyToEmailId)
-            assertEquals(
-                listOf("Q4_Invoice_2026.pdf", "extra-notes.txt"),
-                sent.attachments.map { it.filename },
-            )
-        } finally {
-            cacheRoot.deleteRecursively()
+            assertEquals("acc-2", sent.accountId)
+            assertEquals("105", sent.inReplyToEmailId)
+            assertTrue(sent.bodyText.contains("Sounds good, see you at 10!"))
+            assertTrue(sent.bodyText.contains("-- \nAlex Mercer\nSoluce"))
+            assertTrue(sent.bodyText.contains("On earlier message"))
         }
-    }
 
     @Test
-    fun `forward falls back to HTML body and formats full From, Date, Subject, and To headers`() = runTest(testDispatcher) {
-        val gateway = FakeMailCoreGateway(seedSampleData = true)
-        val receivedAt = 1_765_850_000_000.0
-        val emailId = "902"
-        gateway.seedEmail(
-            email = EmailSummary(
-                id = emailId,
-                accountId = "acc-2",
-                threadId = "9902",
-                subject = "Quarterly Update",
-                from = listOf(Address("Finance Team", "finance@soluce.io")),
-                to = listOf(
-                    Address("Alex Mercer", "alex.mercer@soluce.io"),
-                    Address(null, "ops@soluce.io"),
-                ),
-                preview = "HTML-only summary",
-                receivedAt = receivedAt,
-            ),
-            mailboxId = "11",
-            body = RenderedBody(
-                html = "<p>Hello <b>team</b>,</p><p>Line 1<br/>Line 2 &amp; more</p>",
-                text = "   ",
-            ),
-        )
-        val settings = InMemorySettingsRepository(UserSettings(timeFormat = TimeFormatPreference.H24))
-        val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
-        repo.boot()
-        advanceUntilIdle()
-
-        val vm = ComposeViewModel(
-            mailRepository = repo,
-            settingsRepository = settings,
-            initialParams = ComposeInitialParams(
-                mode = ComposeMode.FORWARD,
-                replyToEmailId = emailId,
-                threadId = "9902",
-                mailboxId = "11",
-            ),
-            savedStateHandle = SavedStateHandle(),
-        )
-        advanceUntilIdle()
-
-        val quoted = vm.uiState.value.quotedText
-        assertNotNull(quoted)
-        val expectedDate = formatFullDateTime(receivedAt, timeFormat = TimeFormatPreference.H24)
-        val expectedBlock = buildString {
-            append("---------- Forwarded message ---------\n")
-            append("From: Finance Team <finance@soluce.io>\n")
-            append("Date: $expectedDate\n")
-            append("Subject: Quarterly Update\n")
-            append("To: Alex Mercer <alex.mercer@soluce.io>, ops@soluce.io\n")
-            append("\n")
-            append("Hello team,\n\nLine 1\nLine 2 & more")
-        }
-        assertEquals(expectedBlock, quoted)
-    }
-
-    @Test
-    fun `forward omits Date and To headers when receivedAt is non-positive and recipients are empty`() = runTest(testDispatcher) {
-        val gateway = FakeMailCoreGateway(seedSampleData = true)
-        val emailId = "903"
-        gateway.seedEmail(
-            email = EmailSummary(
-                id = emailId,
-                accountId = "acc-1",
-                threadId = "9903",
-                subject = "Minimal Email",
-                from = listOf(Address(null, "sender@example.com")),
-                to = emptyList(),
-                preview = "Body text",
-                receivedAt = 0.0,
-            ),
-            mailboxId = "1",
-            body = RenderedBody(
-                html = null,
-                text = "Body text",
-            ),
-        )
-        val settings = InMemorySettingsRepository()
-        val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
-        repo.boot()
-        advanceUntilIdle()
-
-        val vm = ComposeViewModel(
-            mailRepository = repo,
-            settingsRepository = settings,
-            initialParams = ComposeInitialParams(
-                mode = ComposeMode.FORWARD,
-                replyToEmailId = emailId,
-                threadId = "9903",
-                mailboxId = "1",
-            ),
-            savedStateHandle = SavedStateHandle(),
-        )
-        advanceUntilIdle()
-
-        val quoted = vm.uiState.value.quotedText
-        assertNotNull(quoted)
-        assertFalse(quoted!!.contains("Date:"))
-        assertFalse(quoted.contains("To:"))
-        assertTrue(quoted.contains("From: sender@example.com\n"))
-        assertTrue(quoted.contains("Subject: Minimal Email\n"))
-        assertTrue(quoted.endsWith("\n\nBody text"))
-    }
-
-    @Test
-    fun `forward surfaces non-blocking error on partial attachment extraction failure while keeping extracted attachments`() = runTest(testDispatcher) {
-        val baseGateway = FakeMailCoreGateway(seedSampleData = true)
-        val emailId = "904"
-        baseGateway.seedEmail(
-            email = EmailSummary(
-                id = emailId,
-                accountId = "acc-2",
-                threadId = "9904",
-                subject = "Partial Attachment Failure",
-                from = listOf(Address("Finance Team", "finance@soluce.io")),
-                to = listOf(Address("Alex Mercer", "alex.mercer@soluce.io")),
-                preview = "See attached files.",
-                receivedAt = 1_765_850_000_000.0,
-                hasAttachment = true,
-            ),
-            mailboxId = "11",
-            body = RenderedBody(
-                html = null,
-                text = "See attached files.",
-                attachments = listOf(
-                    Attachment(0, "ok-invoice.pdf", "application/pdf", 120_000.0),
-                    Attachment(1, "broken-receipt.jpg", "image/jpeg", 80_000.0),
-                ),
-            ),
-        )
-        val failingGateway = object : MailCoreGateway by baseGateway {
-            override suspend fun saveAttachment(emailId: String, index: Int, directory: String): String {
-                if (index == 1) throw MailCoreException.NotFound()
-                return baseGateway.saveAttachment(emailId, index, directory)
-            }
-        }
-        val cacheRoot = createTempDirectory("puremail-forward-partial-fail").toFile()
-        try {
-            val settings = InMemorySettingsRepository()
-            val repo = MailRepository(failingGateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+    fun `recipient chip entry, dedup, attachments, undo, and saveDraft work`() =
+        runTest(testDispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settings =
+                InMemorySettingsRepository(
+                    UserSettings(
+                        identities =
+                            mapOf(
+                                "acc-1" to listOf(AccountIdentity("id-1", "Alex Alias", "alias@openmailbox.dev")),
+                            ),
+                    ),
+                )
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
             repo.boot()
             advanceUntilIdle()
 
-            val vm = ComposeViewModel(
-                mailRepository = repo,
-                settingsRepository = settings,
-                initialParams = ComposeInitialParams(
-                    mode = ComposeMode.FORWARD,
-                    replyToEmailId = emailId,
-                    threadId = "9904",
-                    mailboxId = "11",
-                ),
-                savedStateHandle = SavedStateHandle(),
-                attachmentCacheDir = cacheRoot,
-            )
+            val vm = ComposeViewModel(repo, settings, savedStateHandle = SavedStateHandle())
             advanceUntilIdle()
 
-            val state = vm.uiState.value
-            assertEquals(ComposeStatus.Editing, state.status)
-            assertEquals(listOf("ok-invoice.pdf"), state.attachments.map { it.filename })
-            assertNotNull(state.error)
-            assertEquals(R.string.compose_error_forward_attachment_failed_one, state.errorResId)
-            assertNull(state.errorArg)
-        } finally {
-            cacheRoot.deleteRecursively()
-        }
-    }
+            // Identities include primary + alias
+            assertEquals(2, vm.uiState.value.availableFromIdentities.size)
 
-    @Test
-    fun `addAttachments rejects single oversized file, deletes temp file, and sets inline error`() = runTest(testDispatcher) {
-        val gateway = FakeMailCoreGateway(seedSampleData = true)
-        val settings = InMemorySettingsRepository()
-        val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
-        repo.boot()
-        advanceUntilIdle()
+            // Adding recipient via comma commits chip & deduplicates
+            vm.updateRecipientInput(RecipientField.TO, "maya@design.studio,")
+            vm.updateRecipientInput(RecipientField.TO, "MAYA@DESIGN.STUDIO,")
+            assertEquals(1, vm.uiState.value.to.size)
 
-        val vm = ComposeViewModel(repo, settings, savedStateHandle = SavedStateHandle())
-        advanceUntilIdle()
+            // Attachment add & remove
+            val att = OutgoingAttachment("/tmp/report.pdf", "report.pdf", "application/pdf")
+            vm.addAttachments(listOf(att))
+            assertEquals(1, vm.uiState.value.attachments.size)
 
-        // 1. Pre-rejected by picker (e.g. OpenableColumns.SIZE > 25 MiB)
-        vm.addAttachments(
-            newAttachments = emptyList(),
-            oversizedFilenames = listOf("product_demo_4k.mov"),
-        )
-        assertTrue(vm.uiState.value.attachments.isEmpty())
-        assertEquals(0L, vm.uiState.value.totalAttachmentBytes)
-        assertEquals(R.string.compose_error_attachment_too_large, vm.uiState.value.errorResId)
-        assertEquals("product_demo_4k.mov", vm.uiState.value.errorArg)
+            // Body update & undo
+            vm.updateBody("First version")
+            vm.updateBody("Second version")
+            assertTrue(vm.uiState.value.canUndoBody)
+            vm.undoBody()
+            assertEquals("First version", vm.uiState.value.body)
 
-        // 2. Rejected by ViewModel size check — temp file must be deleted
-        val tempOversized = File.createTempFile("puremail_oversized_", ".bin")
-        try {
-            val oversizedAttachment = OutgoingAttachment(tempOversized.absolutePath, "huge.bin", "application/octet-stream")
-            vm.addAttachments(
-                newAttachments = listOf(oversizedAttachment),
-                knownSizes = mapOf(oversizedAttachment.path to MAX_COMPOSE_ATTACHMENT_BYTES + 1L),
-            )
-            assertTrue(vm.uiState.value.attachments.isEmpty())
-            assertFalse(tempOversized.exists())
-            assertEquals(R.string.compose_error_attachment_too_large, vm.uiState.value.errorResId)
-            assertEquals("huge.bin", vm.uiState.value.errorArg)
-        } finally {
-            tempOversized.delete()
-        }
-    }
-
-    @Test
-    fun `addAttachments enforces cumulative 25 MiB limit for mixed batch and recalculates on removal`() = runTest(testDispatcher) {
-        val gateway = FakeMailCoreGateway(seedSampleData = true)
-        val settings = InMemorySettingsRepository()
-        val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
-        repo.boot()
-        advanceUntilIdle()
-
-        val vm = ComposeViewModel(repo, settings, savedStateHandle = SavedStateHandle())
-        advanceUntilIdle()
-
-        val fileA = File.createTempFile("puremail_a_", ".pdf")
-        val fileB = File.createTempFile("puremail_b_", ".png")
-        val fileC = File.createTempFile("puremail_c_", ".mov")
-        try {
-            val attA = OutgoingAttachment(fileA.absolutePath, "Q4_Pitch_Deck.pdf", "application/pdf")
-            val attB = OutgoingAttachment(fileB.absolutePath, "hero_shot.png", "image/png")
-            val attC = OutgoingAttachment(fileC.absolutePath, "product_demo_4k.mov", "video/quicktime")
-
-            val sizeA = 13_200_000L
-            val sizeB = 6_100_000L
-            val sizeC = 8_000_000L // 13.2M + 6.1M + 8.0M > 25 MiB
-
-            vm.addAttachments(
-                newAttachments = listOf(attA, attB, attC),
-                knownSizes = mapOf(
-                    attA.path to sizeA,
-                    attB.path to sizeB,
-                    attC.path to sizeC,
-                ),
+            // Save draft
+            vm.saveDraft()
+            advanceUntilIdle()
+            assertTrue(vm.uiState.value.draftSaved)
+            assertEquals(1, gateway.savedDrafts.size)
+            assertEquals(
+                "report.pdf",
+                gateway.savedDrafts
+                    .first()
+                    .attachments
+                    .first()
+                    .filename,
             )
 
-            val afterAdd = vm.uiState.value
-            assertEquals(listOf(attA, attB), afterAdd.attachments)
-            assertEquals(sizeA, afterAdd.attachmentSizes[attA.path])
-            assertEquals(sizeB, afterAdd.attachmentSizes[attB.path])
-            assertEquals(sizeA + sizeB, afterAdd.totalAttachmentBytes)
-            assertFalse(afterAdd.isAttachmentsOverLimit)
-            assertFalse("Rejected temp file should be deleted", fileC.exists())
-            assertTrue("Accepted temp files should remain", fileA.exists() && fileB.exists())
-            assertEquals(R.string.compose_error_attachment_too_large, afterAdd.errorResId)
-            assertEquals("product_demo_4k.mov", afterAdd.errorArg)
-
-            // Removing an attachment recalculates totalAttachmentBytes and clears the limit error
-            vm.removeAttachment(attA.path)
-            val afterRemove = vm.uiState.value
-            assertEquals(listOf(attB), afterRemove.attachments)
-            assertEquals(sizeB, afterRemove.totalAttachmentBytes)
-            assertNull(afterRemove.attachmentSizes[attA.path])
-            assertNull(afterRemove.errorResId)
-            assertNull(afterRemove.error)
-        } finally {
-            fileA.delete()
-            fileB.delete()
-            fileC.delete()
+            vm.removeAttachment(att.path)
+            assertTrue(
+                vm.uiState.value.attachments
+                    .isEmpty(),
+            )
+            vm.removeRecipient(RecipientField.TO, "maya@design.studio")
+            assertTrue(
+                vm.uiState.value.to
+                    .isEmpty(),
+            )
         }
-    }
 
     @Test
-    fun `oversized shared intent displays sizes, warns immediately, and blocks send`() = runTest(testDispatcher) {
-        val gateway = FakeMailCoreGateway(seedSampleData = true)
-        val settings = InMemorySettingsRepository(UserSettings(undoSendDelaySeconds = 0))
-        val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
-        repo.boot()
-        advanceUntilIdle()
-
-        val tempDir = File(System.getProperty("java.io.tmpdir"), "puremail-test-${System.nanoTime()}").apply { mkdirs() }
-        val file1 = File(tempDir, "part1.bin")
-        val file2 = File(tempDir, "part2.bin")
-        try {
-            java.io.RandomAccessFile(file1, "rw").use { it.setLength(14_000_000L) }
-            java.io.RandomAccessFile(file2, "rw").use { it.setLength(14_000_000L) }
-
-            val att1 = OutgoingAttachment(file1.absolutePath, "part1.bin", "application/octet-stream")
-            val att2 = OutgoingAttachment(file2.absolutePath, "part2.bin", "application/octet-stream")
-
-            val vm = ComposeViewModel(
-                mailRepository = repo,
-                settingsRepository = settings,
-                initialParams = ComposeInitialParams(
-                    mode = ComposeMode.NEW,
-                    prefillTo = listOf("alice@example.com"),
-                    prefillSubject = "Large share",
-                    sharedAttachments = listOf(att1, att2),
-                ),
-                savedStateHandle = SavedStateHandle(),
-            )
+    fun `send without recipients surfaces validation error`() =
+        runTest(testDispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settings = InMemorySettingsRepository()
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+            repo.boot()
             advanceUntilIdle()
 
-            val initialState = vm.uiState.value
-            assertEquals(28_000_000L, initialState.totalAttachmentBytes)
-            assertTrue(initialState.isAttachmentsOverLimit)
-            assertEquals(R.string.error_attachments_too_large, initialState.errorResId)
+            val vm = ComposeViewModel(repo, settings, savedStateHandle = SavedStateHandle())
+            advanceUntilIdle()
 
-            // Even after dismissing the banner, send() must immediately reject with the 25 MB limit error
-            vm.clearError()
-            assertNull(vm.uiState.value.errorResId)
-
+            vm.updateSubject("No recipient")
             vm.send()
             advanceUntilIdle()
 
             assertFalse(vm.uiState.value.sentSuccess)
+            assertNotNull(vm.uiState.value.error)
             assertEquals(0, gateway.sentDrafts.size)
-            assertEquals(R.string.error_attachments_too_large, vm.uiState.value.errorResId)
 
-            // Removing one file brings total under 25 MiB and allows send
-            vm.removeAttachment(att2.path)
-            assertEquals(14_000_000L, vm.uiState.value.totalAttachmentBytes)
-            assertFalse(vm.uiState.value.isAttachmentsOverLimit)
-            assertNull(vm.uiState.value.errorResId)
-
-            vm.send()
-            advanceUntilIdle()
-            assertTrue(vm.uiState.value.sentSuccess)
-            assertEquals(1, gateway.sentDrafts.size)
-        } finally {
-            file1.delete()
-            file2.delete()
-            tempDir.delete()
+            vm.clearError()
+            assertNull(vm.uiState.value.error)
         }
-    }
 
     @Test
-    fun `addAttachments surfaces error for unreadable files`() = runTest(testDispatcher) {
-        val gateway = FakeMailCoreGateway(seedSampleData = true)
-        val settings = InMemorySettingsRepository()
-        val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
-        repo.boot()
-        advanceUntilIdle()
-
-        val vm = ComposeViewModel(repo, settings, savedStateHandle = SavedStateHandle())
-        advanceUntilIdle()
-
-        vm.addAttachments(
-            newAttachments = emptyList(),
-            unreadableFilenames = listOf("secret.pdf"),
-        )
-        assertEquals(R.string.compose_error_attachment_unreadable, vm.uiState.value.errorResId)
-        assertEquals("secret.pdf", vm.uiState.value.errorArg)
-    }
-
-    @Test
-    fun `typing pending recipient without delimiter marks unsaved, clears saved badge, autosaves, and commits on close`() = runTest(testDispatcher) {
-        val gateway = FakeMailCoreGateway(seedSampleData = true)
-        val settings = InMemorySettingsRepository()
-        val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
-        repo.boot()
-        advanceUntilIdle()
-
-        val vm = ComposeViewModel(
-            mailRepository = repo,
-            settingsRepository = settings,
-            savedStateHandle = SavedStateHandle(),
-            autosaveDebounceMs = 500L,
-        )
-        advanceUntilIdle()
-
-        // First type a valid recipient without delimiter -> should mark unsaved & schedule autosave.
-        vm.updateRecipientInput(RecipientField.TO, "alice@example.com")
-        assertTrue(vm.uiState.value.hasUnsavedChanges)
-        assertEquals(DraftSaveStatus.IDLE, vm.uiState.value.draftSaveStatus)
-        assertEquals("alice@example.com", vm.uiState.value.toInput)
-
-        // Autosave fires, commits alice@example.com, and saves to server.
-        advanceTimeBy(600L)
-        advanceUntilIdle()
-        assertEquals(1, gateway.savedDrafts.size)
-        assertEquals(listOf("alice@example.com"), gateway.savedDrafts.first().to.map { it.email })
-        assertEquals(listOf("alice@example.com"), vm.uiState.value.to.map { it.email })
-        assertEquals("", vm.uiState.value.toInput)
-        assertEquals(DraftSaveStatus.SAVED, vm.uiState.value.draftSaveStatus)
-        assertFalse(vm.uiState.value.hasUnsavedChanges)
-
-        // Now type another valid recipient in CC without delimiter -> clears SAVED status and marks unsaved.
-        vm.updateRecipientInput(RecipientField.CC, "bob@example.com")
-        assertTrue(vm.uiState.value.hasUnsavedChanges)
-        assertEquals(DraftSaveStatus.IDLE, vm.uiState.value.draftSaveStatus)
-
-        // Closing immediately commits bob@example.com and saves before returning ReadyToClose.
-        val closeResult = vm.prepareToClose()
-        assertEquals(ComposeCloseResult.ReadyToClose, closeResult)
-        assertEquals(2, gateway.savedDrafts.size)
-        assertEquals(listOf("bob@example.com"), gateway.savedDrafts.last().cc.map { it.email })
-        assertEquals(listOf("bob@example.com"), vm.uiState.value.cc.map { it.email })
-        assertEquals("", vm.uiState.value.ccInput)
-        assertEquals(DraftSaveStatus.SAVED, vm.uiState.value.draftSaveStatus)
-    }
-
-    @Test
-    fun `server saveDraft failure writes durable local fallback draft and sets SAVED_LOCALLY`() = runTest(testDispatcher) {
-        val baseGateway = FakeMailCoreGateway(seedSampleData = true)
-        val offlineGateway = object : MailCoreGateway by baseGateway {
-            override suspend fun saveDraft(draft: Draft) {
-                throw MailCoreException.Network("Offline")
-            }
-        }
-        val dir = createTempDirectory("compose-fallback-test").toFile()
-        try {
-            val fileStore = FileLocalDraftFallbackStore(dir)
+    fun `send and saveDraft abort with visible error when unparsed invalid recipient remains`() =
+        runTest(testDispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
             val settings = InMemorySettingsRepository()
-            val repo = MailRepository(
-                gateway = offlineGateway,
-                secretStore = InMemorySecretStore(),
-                settingsRepository = settings,
-                undoManager = UndoManager(backgroundScope),
-                scope = backgroundScope,
-                localDraftFallbackStore = fileStore,
-            )
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
             repo.boot()
             advanceUntilIdle()
 
-            val vm = ComposeViewModel(
-                mailRepository = repo,
-                settingsRepository = settings,
-                savedStateHandle = SavedStateHandle(),
-                autosaveDebounceMs = 500L,
-            )
+            val vm = ComposeViewModel(repo, settings, savedStateHandle = SavedStateHandle())
             advanceUntilIdle()
 
-            vm.updateRecipientInput(RecipientField.TO, "offline@example.com")
-            vm.updateSubject("Offline note")
-            vm.updateBody("Saved while offline")
+            vm.updateRecipientInput(RecipientField.TO, "valid@example.com,")
+            vm.updateRecipientInput(RecipientField.CC, "not-an-email")
+            vm.updateSubject("Test")
 
-            val closeResult = vm.prepareToClose()
-            assertEquals(ComposeCloseResult.ReadyToClose, closeResult)
-            assertEquals(DraftSaveStatus.SAVED_LOCALLY, vm.uiState.value.draftSaveStatus)
-            assertFalse(vm.uiState.value.hasUnsavedChanges)
-            assertEquals(1, repo.localFallbackDrafts.value.size)
+            vm.send()
+            advanceUntilIdle()
+            assertFalse(vm.uiState.value.sentSuccess)
+            assertNotNull(vm.uiState.value.error)
+            assertEquals(0, gateway.sentDrafts.size)
 
-            // Verify persistence across a fresh store instance reading from disk.
-            val reloaded = FileLocalDraftFallbackStore(dir).load()
-            assertEquals(1, reloaded.size)
-            assertEquals("Offline note", reloaded.first().subject)
-            assertEquals("Saved while offline", reloaded.first().body)
-            assertEquals(listOf("offline@example.com"), reloaded.first().to.map { it.email })
-        } finally {
-            dir.deleteRecursively()
+            vm.saveDraft()
+            advanceUntilIdle()
+            assertFalse(vm.uiState.value.draftSaved)
+            assertNotNull(vm.uiState.value.error)
+            assertEquals(0, gateway.savedDrafts.size)
         }
-    }
 
     @Test
-    fun `prepareToClose blocks with PERSISTENCE_FAILED when both server and local fallback fail`() = runTest(testDispatcher) {
-        val baseGateway = FakeMailCoreGateway(seedSampleData = true)
-        val offlineGateway = object : MailCoreGateway by baseGateway {
-            override suspend fun saveDraft(draft: Draft) {
-                throw MailCoreException.Network("Offline")
-            }
-        }
-        val brokenStore = object : LocalDraftFallbackStore {
-            override val drafts = kotlinx.coroutines.flow.MutableStateFlow<List<LocalFallbackDraft>>(emptyList())
-            override suspend fun load(): List<LocalFallbackDraft> = emptyList()
-            override suspend fun upsert(draft: LocalFallbackDraft) {
-                throw java.io.IOException("Disk full")
-            }
-            override suspend fun removeById(id: String) = Unit
-            override suspend fun removeMatching(localDraftId: String?, accountId: String?, draftEmailId: String?) = Unit
-        }
-        val settings = InMemorySettingsRepository()
-        val repo = MailRepository(
-            gateway = offlineGateway,
-            secretStore = InMemorySecretStore(),
-            settingsRepository = settings,
-            undoManager = UndoManager(backgroundScope),
-            scope = backgroundScope,
-            localDraftFallbackStore = brokenStore,
-        )
-        repo.boot()
-        advanceUntilIdle()
-
-        val vm = ComposeViewModel(
-            mailRepository = repo,
-            settingsRepository = settings,
-            savedStateHandle = SavedStateHandle(),
-            autosaveDebounceMs = 5_000L,
-        )
-        advanceUntilIdle()
-
-        vm.updateSubject("Will fail everywhere")
-        vm.updateBody("Cannot persist")
-
-        val closeResult = vm.prepareToClose()
-        assertTrue(closeResult is ComposeCloseResult.Blocked)
-        assertEquals(
-            ComposeCloseBlockReason.PERSISTENCE_FAILED,
-            (closeResult as ComposeCloseResult.Blocked).reason,
-        )
-        assertTrue(vm.uiState.value.draftSaveStatus != DraftSaveStatus.SAVED_LOCALLY)
-    }
-
-    @Test
-    fun `invalid pending recipient blocks close while committing valid ones and allows save without invalid`() = runTest(testDispatcher) {
-        val gateway = FakeMailCoreGateway(seedSampleData = true)
-        val settings = InMemorySettingsRepository()
-        val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
-        repo.boot()
-        advanceUntilIdle()
-
-        val vm = ComposeViewModel(
-            mailRepository = repo,
-            settingsRepository = settings,
-            savedStateHandle = SavedStateHandle(),
-            autosaveDebounceMs = 5_000L,
-        )
-        advanceUntilIdle()
-
-        vm.updateRecipientInput(RecipientField.TO, "alice@ex")
-        vm.updateRecipientInput(RecipientField.CC, "valid@example.com")
-        vm.updateSubject("Partial recipient")
-
-        val firstClose = vm.prepareToClose()
-        assertTrue(firstClose is ComposeCloseResult.Blocked)
-        val blocked = firstClose as ComposeCloseResult.Blocked
-        assertEquals(ComposeCloseBlockReason.INVALID_PENDING_RECIPIENT, blocked.reason)
-        assertEquals(listOf("alice@ex"), blocked.invalidRecipients)
-        // Valid CC was committed, invalid TO was left untouched.
-        assertEquals(listOf("valid@example.com"), vm.uiState.value.cc.map { it.email })
-        assertEquals("alice@ex", vm.uiState.value.toInput)
-        assertTrue(vm.uiState.value.to.isEmpty())
-
-        // User chooses "Save without it" -> drops invalid pending token, saves, and closes.
-        val secondClose = vm.prepareToClose(discardInvalidPendingRecipients = true)
-        assertEquals(ComposeCloseResult.ReadyToClose, secondClose)
-        assertEquals("", vm.uiState.value.toInput)
-        assertEquals(1, gateway.savedDrafts.size)
-        assertEquals(listOf("valid@example.com"), gateway.savedDrafts.first().cc.map { it.email })
-    }
-
-    @Test
-    fun `discarding or sending a draft removes matching local fallback entry`() = runTest(testDispatcher) {
-        var failSaves = true
-        val baseGateway = FakeMailCoreGateway(seedSampleData = true)
-        val flakyGateway = object : MailCoreGateway by baseGateway {
-            override suspend fun saveDraft(draft: Draft) {
-                if (failSaves) throw MailCoreException.Network("Offline")
-                baseGateway.saveDraft(draft)
-            }
-        }
-        val store = InMemoryLocalDraftFallbackStore()
-        val settings = InMemorySettingsRepository(UserSettings(undoSendDelaySeconds = 0))
-        val repo = MailRepository(
-            gateway = flakyGateway,
-            secretStore = InMemorySecretStore(),
-            settingsRepository = settings,
-            undoManager = UndoManager(backgroundScope),
-            scope = backgroundScope,
-            localDraftFallbackStore = store,
-        )
-        repo.boot()
-        advanceUntilIdle()
-
-        // 1. Discard removes local fallback draft.
-        val vm1 = ComposeViewModel(repo, settings, savedStateHandle = SavedStateHandle(), autosaveDebounceMs = 200L)
-        advanceUntilIdle()
-        vm1.updateSubject("Discard me")
-        advanceTimeBy(300L)
-        advanceUntilIdle()
-        assertEquals(1, repo.localFallbackDrafts.value.size)
-
-        vm1.discardDraft()
-        advanceUntilIdle()
-        assertTrue(repo.localFallbackDrafts.value.isEmpty())
-
-        // 2. Send removes local fallback draft.
-        val vm2 = ComposeViewModel(repo, settings, savedStateHandle = SavedStateHandle(), autosaveDebounceMs = 200L)
-        advanceUntilIdle()
-        vm2.updateRecipientInput(RecipientField.TO, "dest@example.com")
-        vm2.updateSubject("Send me")
-        advanceTimeBy(300L)
-        advanceUntilIdle()
-        assertEquals(1, repo.localFallbackDrafts.value.size)
-
-        failSaves = false
-        vm2.send()
-        advanceUntilIdle()
-        assertTrue(vm2.uiState.value.sentSuccess)
-        assertTrue(repo.localFallbackDrafts.value.isEmpty())
-    }
-
-    @Test
-    fun `reopening local fallback draft via initialParams and resumeLocalFallbackDraft restores state`() = runTest(testDispatcher) {
-        val baseGateway = FakeMailCoreGateway(seedSampleData = true)
-        val offlineGateway = object : MailCoreGateway by baseGateway {
-            override suspend fun saveDraft(draft: Draft) {
-                throw MailCoreException.Network("Offline")
-            }
-        }
-        val store = InMemoryLocalDraftFallbackStore()
-        val settings = InMemorySettingsRepository()
-        val repo = MailRepository(
-            gateway = offlineGateway,
-            secretStore = InMemorySecretStore(),
-            settingsRepository = settings,
-            undoManager = UndoManager(backgroundScope),
-            scope = backgroundScope,
-            localDraftFallbackStore = store,
-        )
-        repo.boot()
-        advanceUntilIdle()
-
-        val initialVm = ComposeViewModel(repo, settings, savedStateHandle = SavedStateHandle(), autosaveDebounceMs = 200L)
-        advanceUntilIdle()
-        initialVm.updateRecipientInput(RecipientField.TO, "team@example.com")
-        initialVm.updateSubject("Recoverable Draft")
-        initialVm.updateBody("Important body text")
-        advanceTimeBy(300L)
-        advanceUntilIdle()
-
-        val savedLocal = repo.localFallbackDrafts.value.single()
-
-        // 1. Reopen directly via ComposeInitialParams.localDraftId (e.g. from Drafts mailbox).
-        val reopenedVm = ComposeViewModel(
-            mailRepository = repo,
-            settingsRepository = settings,
-            initialParams = ComposeInitialParams(
-                mode = ComposeMode.EDIT_DRAFT,
-                accountId = savedLocal.accountId,
-                localDraftId = savedLocal.id,
-            ),
-            savedStateHandle = SavedStateHandle(),
-        )
-        advanceUntilIdle()
-        assertEquals(savedLocal.id, reopenedVm.uiState.value.localDraftId)
-        assertEquals("Recoverable Draft", reopenedVm.uiState.value.subject)
-        assertEquals("Important body text", reopenedVm.uiState.value.body)
-        assertEquals(listOf("team@example.com"), reopenedVm.uiState.value.to.map { it.email })
-        assertEquals(DraftSaveStatus.SAVED_LOCALLY, reopenedVm.uiState.value.draftSaveStatus)
-
-        // 2. Resume from a fresh Compose screen via resumeLocalFallbackDraft.
-        val freshVm = ComposeViewModel(repo, settings, savedStateHandle = SavedStateHandle())
-        advanceUntilIdle()
-        freshVm.resumeLocalFallbackDraft(savedLocal.id)
-        assertEquals(savedLocal.id, freshVm.uiState.value.localDraftId)
-        assertEquals("Recoverable Draft", freshVm.uiState.value.subject)
-        assertEquals("Important body text", freshVm.uiState.value.body)
-        assertEquals(listOf("team@example.com"), freshVm.uiState.value.to.map { it.email })
-    }
-
-    @Test
-    fun `process death in NEW mode restores local staged attachments and preserves them on autosave and send`() = runTest(testDispatcher) {
-        val gateway = FakeMailCoreGateway(seedSampleData = true)
-        val settings = InMemorySettingsRepository(UserSettings(undoSendDelaySeconds = 0))
-        val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
-        repo.boot()
-        advanceUntilIdle()
-
-        val stagingRoot = createTempDirectory("puremail-new-process-death").toFile()
-        try {
-            val pickedDir = File(stagingRoot, ComposeAttachmentStaging.SUBDIR_PICKED).apply { mkdirs() }
-            val stagedFile = File(pickedDir, "proposal.pdf").apply { writeBytes(ByteArray(2048) { 1 }) }
-            val att = OutgoingAttachment(stagedFile.absolutePath, "proposal.pdf", "application/pdf")
-
-            val handle = SavedStateHandle()
-            val firstVm = ComposeViewModel(
-                mailRepository = repo,
-                settingsRepository = settings,
-                initialParams = ComposeInitialParams(mode = ComposeMode.NEW),
-                savedStateHandle = handle,
-                attachmentCacheDir = stagingRoot,
-                autosaveDebounceMs = 500L,
-            )
+    fun `shouldConfirmDiscard is true when opened with sharedAttachments and false for clean empty draft`() =
+        runTest(testDispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settings = InMemorySettingsRepository()
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+            repo.boot()
             advanceUntilIdle()
 
-            firstVm.updateRecipientInput(RecipientField.TO, "maya@design.studio,")
-            firstVm.updateSubject("Project proposal")
-            firstVm.updateBody("See attached PDF.")
-            firstVm.addAttachments(listOf(att))
-            assertTrue(handle.contains(ComposeViewModel.KEY_ATTACHMENTS))
+            val emptyVm = ComposeViewModel(repo, settings, savedStateHandle = SavedStateHandle())
+            advanceUntilIdle()
+            assertFalse(emptyVm.uiState.value.shouldConfirmDiscard)
 
-            // Simulate process death BEFORE first autosave completes.
-            firstVm.viewModelScope.cancel()
-            val recoveredVm = ComposeViewModel(
-                mailRepository = repo,
-                settingsRepository = settings,
-                initialParams = ComposeInitialParams(mode = ComposeMode.NEW),
-                savedStateHandle = handle,
-                attachmentCacheDir = stagingRoot,
-                autosaveDebounceMs = 500L,
-            )
+            val sharedAttachment =
+                OutgoingAttachment(
+                    path = "/tmp/shared-photo.jpg",
+                    filename = "shared-photo.jpg",
+                    mimeType = "image/jpeg",
+                )
+            val sharedVm =
+                ComposeViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    initialParams =
+                        ComposeInitialParams(
+                            mode = ComposeMode.NEW,
+                            sharedAttachments = listOf(sharedAttachment),
+                        ),
+                    savedStateHandle = SavedStateHandle(),
+                )
+            assertTrue(sharedVm.uiState.value.shouldConfirmDiscard)
+            advanceUntilIdle()
+            assertFalse(sharedVm.uiState.value.hasUnsavedChanges)
+            assertTrue(sharedVm.uiState.value.shouldConfirmDiscard)
+        }
+
+    @Test
+    fun `send with default undo delay holds delivery until hold expires`() =
+        runTest(testDispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settings = InMemorySettingsRepository(UserSettings(undoSendDelaySeconds = 5))
+            val undoManager = UndoManager(backgroundScope)
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, undoManager, backgroundScope)
+            repo.boot()
             advanceUntilIdle()
 
-            val recovered = recoveredVm.uiState.value
-            assertEquals(listOf(att), recovered.attachments)
-            assertEquals(2048L, recovered.attachmentSizes[att.path])
-            assertFalse(recovered.isAutosaveBlockedByMissingAttachments)
-            assertNull(recovered.error)
-
-            // Autosave fires with the restored attachment intact.
-            assertEquals(1, gateway.savedDrafts.size)
-            assertEquals(listOf(att), gateway.savedDrafts.last().attachments)
-
-            // Sending preserves the attachment, clears SavedStateHandle, and deletes staged file.
-            recoveredVm.send()
+            val vm = ComposeViewModel(repo, settings, savedStateHandle = SavedStateHandle())
             advanceUntilIdle()
-            assertTrue(recoveredVm.uiState.value.sentSuccess)
+
+            vm.updateRecipientInput(RecipientField.TO, "alice@example.com,")
+            vm.updateSubject("Delayed hello")
+            vm.updateBody("Hold me for 5 seconds")
+
+            vm.send()
+            runCurrent()
+
+            assertTrue(vm.uiState.value.sentSuccess)
+            assertEquals(0, gateway.sentDrafts.size)
+            assertNotNull(undoManager.activeEntry.value)
+            assertEquals(MailRepository.DEFAULT_SENDING_UNDO_MESSAGE, undoManager.activeEntry.value?.message)
+            assertTrue(undoManager.activeEntry.value?.showProgress == true)
+            assertEquals(5_000L, undoManager.activeEntry.value?.holdMs)
+
+            advanceTimeBy(4_999L)
+            runCurrent()
+            assertEquals(0, gateway.sentDrafts.size)
+
+            advanceTimeBy(2L)
+            runCurrent()
             assertEquals(1, gateway.sentDrafts.size)
-            assertEquals(listOf(att), gateway.sentDrafts.first().attachments)
-            assertFalse(handle.contains(ComposeViewModel.KEY_ATTACHMENTS))
-            assertFalse(stagedFile.exists())
-        } finally {
-            stagingRoot.deleteRecursively()
+            assertEquals("Delayed hello", gateway.sentDrafts.first().subject)
+            assertNull(undoManager.activeEntry.value)
         }
-    }
 
     @Test
-    fun `process death in REPLY mode restores staged attachments alongside reply metadata`() = runTest(testDispatcher) {
-        val gateway = FakeMailCoreGateway(seedSampleData = true)
-        val settings = InMemorySettingsRepository(UserSettings(undoSendDelaySeconds = 0))
-        val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
-        repo.boot()
-        advanceUntilIdle()
-
-        val stagingRoot = createTempDirectory("puremail-reply-process-death").toFile()
-        try {
-            val pickedDir = File(stagingRoot, ComposeAttachmentStaging.SUBDIR_PICKED).apply { mkdirs() }
-            val stagedFile = File(pickedDir, "notes.txt").apply { writeText("reply attachment") }
-            val att = OutgoingAttachment(stagedFile.absolutePath, "notes.txt", "text/plain")
-
-            val handle = SavedStateHandle()
-            val firstVm = ComposeViewModel(
-                mailRepository = repo,
-                settingsRepository = settings,
-                initialParams = ComposeInitialParams(
-                    mode = ComposeMode.REPLY,
-                    replyToEmailId = "105",
-                    threadId = "204",
-                    mailboxId = "11",
-                ),
-                savedStateHandle = handle,
-                attachmentCacheDir = stagingRoot,
-                autosaveDebounceMs = 500L,
-            )
+    fun `undo during send hold cancels delivery and restores full draft state`() =
+        runTest(testDispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settings =
+                InMemorySettingsRepository(
+                    UserSettings(
+                        undoSendDelaySeconds = 10,
+                        identities =
+                            mapOf(
+                                "acc-2" to listOf(AccountIdentity("id-alias", "Alex Work Alias", "alias@soluce.io")),
+                            ),
+                    ),
+                )
+            val undoManager = UndoManager(backgroundScope)
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, undoManager, backgroundScope)
+            repo.boot()
             advanceUntilIdle()
 
-            firstVm.updateBody("Replying with notes attached.")
-            firstVm.addAttachments(listOf(att))
-            firstVm.viewModelScope.cancel()
-
-            val recoveredVm = ComposeViewModel(
-                mailRepository = repo,
-                settingsRepository = settings,
-                initialParams = ComposeInitialParams(
-                    mode = ComposeMode.REPLY,
-                    replyToEmailId = "105",
-                    threadId = "204",
-                    mailboxId = "11",
-                ),
-                savedStateHandle = handle,
-                attachmentCacheDir = stagingRoot,
-                autosaveDebounceMs = 500L,
-            )
+            var reopenedParams: ComposeInitialParams? = null
+            val vm =
+                ComposeViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    initialParams =
+                        ComposeInitialParams(
+                            mode = ComposeMode.REPLY_ALL,
+                            replyToEmailId = "105",
+                            threadId = "204",
+                            mailboxId = "11",
+                        ),
+                    savedStateHandle = SavedStateHandle(),
+                    onUndoSend = { reopenedParams = it },
+                )
             advanceUntilIdle()
 
-            val recovered = recoveredVm.uiState.value
-            assertEquals("105", recovered.inReplyToEmailId)
-            assertEquals(listOf(att), recovered.attachments)
-            assertEquals(1, gateway.savedDrafts.size)
-            assertEquals(listOf(att), gateway.savedDrafts.last().attachments)
-        } finally {
-            stagingRoot.deleteRecursively()
+            val alias =
+                vm.uiState.value.availableFromIdentities
+                    .first { it.email == "alias@soluce.io" }
+            vm.selectFromIdentity(alias)
+            vm.updateRecipientInput(RecipientField.BCC, "audit@soluce.io,")
+            vm.updateSubject("Custom edited subject")
+            vm.updateBody("Edited reply body")
+            val attachment = OutgoingAttachment("/tmp/spec.pdf", "spec.pdf", "application/pdf")
+            vm.addAttachments(listOf(attachment))
+
+            vm.send()
+            runCurrent()
+            assertTrue(vm.uiState.value.sentSuccess)
+            assertEquals(0, gateway.sentDrafts.size)
+
+            advanceTimeBy(3_000L)
+            assertTrue(undoManager.undo())
+            runCurrent()
+
+            val restored = reopenedParams
+            assertNotNull(restored)
+            assertEquals(ComposeMode.REPLY_ALL, restored!!.mode)
+            assertEquals("acc-2", restored.accountId)
+            assertEquals("105", restored.replyToEmailId)
+            assertEquals("Custom edited subject", restored.prefillSubject)
+            assertEquals("Edited reply body", restored.prefillBody)
+            assertEquals(listOf(attachment), restored.sharedAttachments)
+            assertEquals("alias@soluce.io", restored.prefillFromEmail)
+            assertTrue(restored.restoreExactPrefill)
+
+            // Ensure timer expiry does not send after undo
+            advanceTimeBy(15_000L)
+            runCurrent()
+            assertEquals(0, gateway.sentDrafts.size)
+
+            // Reopen a new ComposeViewModel with the restored params and verify nothing is overwritten
+            val restoredVm =
+                ComposeViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    initialParams = restored,
+                    savedStateHandle = SavedStateHandle(),
+                )
+            advanceUntilIdle()
+            val restoredState = restoredVm.uiState.value
+            assertEquals("acc-2", restoredState.selectedAccountId)
+            assertEquals("alias@soluce.io", restoredState.selectedFrom?.email)
+            assertEquals(listOf("samir@soluce.io"), restoredState.to.map { it.email })
+            assertEquals(listOf("eng@soluce.io"), restoredState.cc.map { it.email })
+            assertEquals(listOf("audit@soluce.io"), restoredState.bcc.map { it.email })
+            assertEquals("Custom edited subject", restoredState.subject)
+            assertEquals("Edited reply body", restoredState.body)
+            assertEquals(listOf(attachment), restoredState.attachments)
+            assertEquals("105", restoredState.inReplyToEmailId)
+            assertNotNull(restoredState.quotedText)
+            assertTrue(restoredState.hasUnsavedChanges)
         }
-    }
 
     @Test
-    fun `process death in EDIT_DRAFT mode re-extracts server draft attachments when staged files are deleted before resume`() = runTest(testDispatcher) {
-        val gateway = FakeMailCoreGateway(seedSampleData = true)
-        val settings = InMemorySettingsRepository(UserSettings(undoSendDelaySeconds = 0))
-        val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
-        repo.boot()
-        advanceUntilIdle()
+    fun `send with zero undo delay sends immediately without undo entry`() =
+        runTest(testDispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settings = InMemorySettingsRepository(UserSettings(undoSendDelaySeconds = 0))
+            val undoManager = UndoManager(backgroundScope)
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, undoManager, backgroundScope)
+            repo.boot()
+            advanceUntilIdle()
 
-        val stagingRoot = createTempDirectory("puremail-edit-draft-process-death").toFile()
-        try {
+            val vm = ComposeViewModel(repo, settings, savedStateHandle = SavedStateHandle())
+            advanceUntilIdle()
+
+            vm.updateRecipientInput(RecipientField.TO, "instant@example.com,")
+            vm.updateSubject("Instant send")
+            vm.updateBody("No delay")
+
+            vm.send()
+            runCurrent()
+
+            assertTrue(vm.uiState.value.sentSuccess)
+            assertEquals(1, gateway.sentDrafts.size)
+            assertEquals("Instant send", gateway.sentDrafts.first().subject)
+            assertNull(undoManager.activeEntry.value)
+        }
+
+    @Test
+    fun `editDraft mode loads recipients, sender identity, subject, body, and reply threading`() =
+        runTest(testDispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settings =
+                InMemorySettingsRepository(
+                    UserSettings(
+                        signatures = mapOf("acc-1" to "Cheers,\nAlex"),
+                        sentFromFooter = true,
+                        identities =
+                            mapOf(
+                                "acc-1" to listOf(AccountIdentity("id-1", "Alex Alias", "alias@openmailbox.dev")),
+                            ),
+                    ),
+                )
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+            repo.boot()
+            advanceUntilIdle()
+
             val draftsMailbox = gateway.listMailboxes("acc-1").first { it.role == MailboxRole.DRAFTS }
-            val initialAttachment = OutgoingAttachment("/tmp/server-copy.pdf", "server-copy.pdf", "application/pdf")
             gateway.saveDraft(
                 Draft(
                     accountId = "acc-1",
                     to = listOf(Address("Maya", "maya@design.studio")),
-                    subject = "Draft with attachment",
-                    bodyText = "Initial server body",
-                    attachments = listOf(initialAttachment),
+                    cc = listOf(Address("Sam", "sam@design.studio")),
+                    bcc = listOf(Address("Audit", "audit@design.studio")),
+                    subject = "Q3 Design Review",
+                    bodyText = "Here is the latest draft.\n\n-- \nCheers,\nAlex",
+                    from = Address("Alex Alias", "alias@openmailbox.dev"),
                 ),
             )
-            val draftThread = gateway.listThreads(
-                scope = top.xihale.puremail.core.ThreadScope.Mailbox(draftsMailbox.id),
-            ).threads.first()
+            val draftThread =
+                gateway
+                    .listThreads(
+                        scope =
+                            top.xihale.puremail.core.ThreadScope
+                                .Mailbox(draftsMailbox.id),
+                    ).threads
+                    .first()
             val savedDraftId = draftThread.latest.id
-            val initialSavedCount = gateway.savedDrafts.size
 
-            val handle = SavedStateHandle()
-            val firstVm = ComposeViewModel(
-                mailRepository = repo,
-                settingsRepository = settings,
-                initialParams = ComposeInitialParams(
-                    mode = ComposeMode.EDIT_DRAFT,
-                    accountId = "acc-1",
-                    draftEmailId = savedDraftId,
-                    threadId = draftThread.threadId,
-                    mailboxId = draftsMailbox.id,
-                ),
-                savedStateHandle = handle,
-                attachmentCacheDir = stagingRoot,
-                autosaveDebounceMs = 500L,
-            )
+            val vm =
+                ComposeViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    initialParams =
+                        ComposeInitialParams(
+                            mode = ComposeMode.EDIT_DRAFT,
+                            accountId = "acc-1",
+                            draftEmailId = savedDraftId,
+                            threadId = draftThread.threadId,
+                            mailboxId = draftsMailbox.id,
+                        ),
+                    savedStateHandle = SavedStateHandle(),
+                )
             advanceUntilIdle()
 
-            assertEquals(listOf("server-copy.pdf"), firstVm.uiState.value.attachments.map { it.filename })
-            firstVm.updateBody("Edited body before process death")
-
-            // Wipe all staged files on disk before simulating process death.
-            firstVm.viewModelScope.cancel()
-            stagingRoot.listFiles()?.forEach { it.deleteRecursively() }
-
-            val recoveredVm = ComposeViewModel(
-                mailRepository = repo,
-                settingsRepository = settings,
-                initialParams = ComposeInitialParams(
-                    mode = ComposeMode.EDIT_DRAFT,
-                    accountId = "acc-1",
-                    draftEmailId = savedDraftId,
-                    threadId = draftThread.threadId,
-                    mailboxId = draftsMailbox.id,
-                ),
-                savedStateHandle = handle,
-                attachmentCacheDir = stagingRoot,
-                autosaveDebounceMs = 500L,
-            )
-            advanceUntilIdle()
-
-            val recovered = recoveredVm.uiState.value
-            assertEquals("Edited body before process death", recovered.body)
-            assertEquals(listOf("server-copy.pdf"), recovered.attachments.map { it.filename })
-            assertFalse(recovered.isAutosaveBlockedByMissingAttachments)
-            assertNull(recovered.error)
-
-            // Autosave ran only after re-extracting and preserved the attachment instead of wiping it.
-            assertEquals(initialSavedCount + 1, gateway.savedDrafts.size)
-            assertEquals(listOf("server-copy.pdf"), gateway.savedDrafts.last().attachments.map { it.filename })
-        } finally {
-            stagingRoot.deleteRecursively()
+            val state = vm.uiState.value
+            assertEquals(ComposeMode.EDIT_DRAFT, state.mode)
+            assertEquals(savedDraftId, state.draftEmailId)
+            assertEquals(DraftSaveStatus.SAVED, state.draftSaveStatus)
+            assertFalse(state.hasUnsavedChanges)
+            assertEquals("alias@openmailbox.dev", state.selectedFrom?.email)
+            assertEquals(listOf("maya@design.studio"), state.to.map { it.email })
+            assertEquals(listOf("sam@design.studio"), state.cc.map { it.email })
+            assertEquals(listOf("audit@design.studio"), state.bcc.map { it.email })
+            assertTrue(state.showCcBcc)
+            assertEquals("Q3 Design Review", state.subject)
+            assertEquals("Here is the latest draft.\n\n-- \nCheers,\nAlex", state.body)
+            // Signature and footer must not be re-appended in EDIT_DRAFT mode.
+            assertEquals("", state.signature)
+            assertFalse(state.includeSentFromFooter)
         }
-    }
 
     @Test
-    fun `process death with missing local-only attachment blocks autosave and surfaces error until re-attached`() = runTest(testDispatcher) {
-        val gateway = FakeMailCoreGateway(seedSampleData = true)
-        val settings = InMemorySettingsRepository(UserSettings(undoSendDelaySeconds = 0))
-        val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
-        repo.boot()
-        advanceUntilIdle()
-
-        val stagingRoot = createTempDirectory("puremail-missing-local").toFile()
-        try {
-            val pickedDir = File(stagingRoot, ComposeAttachmentStaging.SUBDIR_PICKED).apply { mkdirs() }
-            val localFile = File(pickedDir, "local-only.pdf").apply { writeBytes(ByteArray(512)) }
-            val localAtt = OutgoingAttachment(localFile.absolutePath, "local-only.pdf", "application/pdf")
-
-            val handle = SavedStateHandle()
-            val firstVm = ComposeViewModel(
-                mailRepository = repo,
-                settingsRepository = settings,
-                initialParams = ComposeInitialParams(mode = ComposeMode.NEW),
-                savedStateHandle = handle,
-                attachmentCacheDir = stagingRoot,
-                autosaveDebounceMs = 500L,
-            )
+    fun `debounced autosave tracks draftEmailId and replaces prior draft on subsequent saves and send`() =
+        runTest(testDispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settings = InMemorySettingsRepository(UserSettings(undoSendDelaySeconds = 0))
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+            repo.boot()
             advanceUntilIdle()
 
-            // First autosave creates a server draft without the local-only file.
-            firstVm.updateSubject("Important draft")
-            firstVm.updateBody("Draft text")
+            val vm =
+                ComposeViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    savedStateHandle = SavedStateHandle(),
+                    autosaveDebounceMs = 500L,
+                )
+            advanceUntilIdle()
+
+            vm.updateRecipientInput(RecipientField.TO, "maya@design.studio,")
+            vm.updateSubject("Draft v1")
+            vm.updateBody("First paragraph")
+
+            // Before debounce expires, no draft has been saved yet.
+            advanceTimeBy(300L)
+            assertEquals(0, gateway.savedDrafts.size)
+
+            // After debounce expires, first autosave runs and tracks returned draftEmailId.
+            advanceTimeBy(300L)
+            advanceUntilIdle()
+            assertEquals(1, gateway.savedDrafts.size)
+            assertNull(gateway.savedDrafts[0].draftEmailId)
+            val firstDraftId = vm.uiState.value.draftEmailId
+            assertNotNull(firstDraftId)
+            assertEquals(DraftSaveStatus.SAVED, vm.uiState.value.draftSaveStatus)
+            assertFalse(vm.uiState.value.hasUnsavedChanges)
+            assertEquals(ComposeStatus.Editing, vm.uiState.value.status)
+
+            // Second edit replaces the first draft instead of creating a duplicate.
+            vm.updateBody("First paragraph + second paragraph")
             advanceTimeBy(600L)
             advanceUntilIdle()
-            assertEquals(1, gateway.savedDrafts.size)
-            val draftId = firstVm.uiState.value.draftEmailId
-            assertNotNull(draftId)
-
-            // User attaches a local-only file and process dies before autosave runs, and the file vanishes.
-            firstVm.addAttachments(listOf(localAtt))
-            firstVm.viewModelScope.cancel()
-            assertTrue(localFile.delete())
-
-            val recoveredVm = ComposeViewModel(
-                mailRepository = repo,
-                settingsRepository = settings,
-                initialParams = ComposeInitialParams(mode = ComposeMode.NEW),
-                savedStateHandle = handle,
-                attachmentCacheDir = stagingRoot,
-                autosaveDebounceMs = 500L,
-            )
-            advanceTimeBy(2_000L)
-            advanceUntilIdle()
-
-            val recovered = recoveredVm.uiState.value
-            assertTrue(recovered.isAutosaveBlockedByMissingAttachments)
-            assertEquals(listOf("local-only.pdf"), recovered.missingAttachmentNames)
-            assertEquals(R.string.compose_error_missing_attachment_restored, recovered.errorResId)
-            assertEquals("local-only.pdf", recovered.errorArg)
-            assertEquals(DraftSaveStatus.SAVED_LOCALLY, recovered.draftSaveStatus)
-            // Autosave MUST NOT have overwritten the server draft.
-            assertEquals(1, gateway.savedDrafts.size)
-
-            // Even after dismissing the banner, editing text, and onScreenStop(), autosave stays blocked.
-            recoveredVm.clearError()
-            recoveredVm.updateBody("More edits while missing file")
-            recoveredVm.onScreenStop()
-            advanceTimeBy(2_000L)
-            advanceUntilIdle()
-            assertEquals(1, gateway.savedDrafts.size)
-            assertTrue(recoveredVm.uiState.value.isAutosaveBlockedByMissingAttachments)
-
-            // Re-attaching a file unblocks autosave and saves cleanly.
-            val replacementFile = File(pickedDir, "local-only-v2.pdf").apply { writeBytes(ByteArray(1024)) }
-            val replacementAtt = OutgoingAttachment(replacementFile.absolutePath, "local-only-v2.pdf", "application/pdf")
-            recoveredVm.addAttachments(listOf(replacementAtt))
-            advanceTimeBy(600L)
-            advanceUntilIdle()
-
-            assertFalse(recoveredVm.uiState.value.isAutosaveBlockedByMissingAttachments)
             assertEquals(2, gateway.savedDrafts.size)
-            assertEquals(listOf(replacementAtt), gateway.savedDrafts.last().attachments)
-        } finally {
-            stagingRoot.deleteRecursively()
+            assertEquals(firstDraftId, gateway.savedDrafts[1].draftEmailId)
+            val secondDraftId = vm.uiState.value.draftEmailId
+            assertNotNull(secondDraftId)
+
+            // Sending passes the latest tracked draftEmailId so core deletes it.
+            vm.send()
+            advanceUntilIdle()
+            assertTrue(vm.uiState.value.sentSuccess)
+            assertEquals(1, gateway.sentDrafts.size)
+            assertEquals(secondDraftId, gateway.sentDrafts.first().draftEmailId)
         }
-    }
 
     @Test
-    fun `discardDraft clears attachment metadata in SavedStateHandle and deletes staged files`() = runTest(testDispatcher) {
-        val gateway = FakeMailCoreGateway(seedSampleData = true)
-        val settings = InMemorySettingsRepository()
-        val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
-        repo.boot()
-        advanceUntilIdle()
-
-        val stagingRoot = createTempDirectory("puremail-discard-cleanup").toFile()
-        try {
-            val pickedDir = File(stagingRoot, ComposeAttachmentStaging.SUBDIR_PICKED).apply { mkdirs() }
-            val stagedFile = File(pickedDir, "discard-me.pdf").apply { writeBytes(ByteArray(256)) }
-            val att = OutgoingAttachment(stagedFile.absolutePath, "discard-me.pdf", "application/pdf")
-
-            val handle = SavedStateHandle()
-            val vm = ComposeViewModel(
-                mailRepository = repo,
-                settingsRepository = settings,
-                savedStateHandle = handle,
-                attachmentCacheDir = stagingRoot,
-                autosaveDebounceMs = 300L,
-            )
+    fun `onScreenStop flushes pending autosave immediately without closing Compose`() =
+        runTest(testDispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settings = InMemorySettingsRepository()
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+            repo.boot()
             advanceUntilIdle()
 
-            vm.updateSubject("Throwaway with attachment")
-            vm.addAttachments(listOf(att))
+            val vm =
+                ComposeViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    savedStateHandle = SavedStateHandle(),
+                    autosaveDebounceMs = 5_000L,
+                )
+            advanceUntilIdle()
+
+            vm.updateSubject("Urgent notes")
+            vm.updateBody("Stopping before debounce fires")
+            assertEquals(0, gateway.savedDrafts.size)
+
+            vm.onScreenStop()
+            advanceUntilIdle()
+
+            assertEquals(1, gateway.savedDrafts.size)
+            assertEquals(DraftSaveStatus.SAVED, vm.uiState.value.draftSaveStatus)
+            assertEquals(ComposeStatus.Editing, vm.uiState.value.status)
+        }
+
+    @Test
+    fun `SavedStateHandle recovers recipients, subject, body, draftEmailId, and inReplyToEmailId across process death`() =
+        runTest(testDispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settings = InMemorySettingsRepository()
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+            repo.boot()
+            advanceUntilIdle()
+
+            val handle = SavedStateHandle()
+            val firstVm =
+                ComposeViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    initialParams =
+                        ComposeInitialParams(
+                            mode = ComposeMode.REPLY,
+                            replyToEmailId = "105",
+                            threadId = "204",
+                            mailboxId = "11",
+                        ),
+                    savedStateHandle = handle,
+                    autosaveDebounceMs = 500L,
+                )
+            advanceUntilIdle()
+
+            firstVm.updateRecipientInput(RecipientField.CC, "extra@soluce.io,")
+            firstVm.updateSubject("Re: Custom subject")
+            firstVm.updateBody("Unsent reply text surviving process death")
+            advanceTimeBy(600L)
+            advanceUntilIdle()
+            val trackedDraftId = firstVm.uiState.value.draftEmailId
+            assertNotNull(trackedDraftId)
+
+            // Simulate Android process death: create a fresh ViewModel with the same SavedStateHandle.
+            val recoveredVm =
+                ComposeViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    initialParams =
+                        ComposeInitialParams(
+                            mode = ComposeMode.REPLY,
+                            replyToEmailId = "105",
+                            threadId = "204",
+                            mailboxId = "11",
+                        ),
+                    savedStateHandle = handle,
+                    autosaveDebounceMs = 500L,
+                )
+            advanceUntilIdle()
+
+            val recovered = recoveredVm.uiState.value
+            assertEquals("acc-2", recovered.selectedAccountId)
+            assertEquals(listOf("samir@soluce.io"), recovered.to.map { it.email })
+            assertEquals(listOf("extra@soluce.io"), recovered.cc.map { it.email })
+            assertEquals("Re: Custom subject", recovered.subject)
+            assertEquals("Unsent reply text surviving process death", recovered.body)
+            assertEquals(trackedDraftId, recovered.draftEmailId)
+            assertEquals("105", recovered.inReplyToEmailId)
+        }
+
+    @Test
+    fun `discardDraft deletes tracked server draft and transitions to Discarded`() =
+        runTest(testDispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settings = InMemorySettingsRepository()
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+            repo.boot()
+            advanceUntilIdle()
+
+            val handle = SavedStateHandle()
+            val vm =
+                ComposeViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    savedStateHandle = handle,
+                    autosaveDebounceMs = 300L,
+                )
+            advanceUntilIdle()
+
+            vm.updateSubject("Throwaway draft")
+            vm.updateBody("Delete me")
             advanceTimeBy(400L)
             advanceUntilIdle()
-            assertTrue(handle.contains(ComposeViewModel.KEY_ATTACHMENTS))
-            assertTrue(stagedFile.exists())
+            val draftId = vm.uiState.value.draftEmailId
+            assertNotNull(draftId)
 
             vm.discardDraft()
             advanceUntilIdle()
 
             assertTrue(vm.uiState.value.isDiscarded)
-            assertFalse(handle.contains(ComposeViewModel.KEY_ATTACHMENTS))
-            assertFalse(stagedFile.exists())
-        } finally {
-            stagingRoot.deleteRecursively()
+            assertNull(vm.uiState.value.draftEmailId)
+            assertEquals(listOf(draftId), gateway.deletedDraftIds)
         }
-    }
 
     @Test
-    fun `sendWithUndo keeps staged files during undo hold and deletes them after commit`() = runTest(testDispatcher) {
-        val gateway = FakeMailCoreGateway(seedSampleData = true)
-        val settings = InMemorySettingsRepository(UserSettings(undoSendDelaySeconds = 5))
-        val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
-        repo.boot()
-        advanceUntilIdle()
-
-        val stagingRoot = createTempDirectory("puremail-undo-send-cleanup").toFile()
-        try {
-            val pickedDir = File(stagingRoot, ComposeAttachmentStaging.SUBDIR_PICKED).apply { mkdirs() }
-            val stagedFile = File(pickedDir, "invoice.pdf").apply { writeBytes(ByteArray(1024)) }
-            val att = OutgoingAttachment(stagedFile.absolutePath, "invoice.pdf", "application/pdf")
-
-            val handle = SavedStateHandle()
-            val vm = ComposeViewModel(
-                mailRepository = repo,
-                settingsRepository = settings,
-                savedStateHandle = handle,
-                attachmentCacheDir = stagingRoot,
+    fun `forward extracts multiple attachments, deduplicates shared attachments, and supports per-chip removal before send`() =
+        runTest(testDispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val receivedAt = 1_765_850_000_000.0
+            val emailId = "901"
+            gateway.seedEmail(
+                email =
+                    EmailSummary(
+                        id = emailId,
+                        accountId = "acc-2",
+                        threadId = "9901",
+                        subject = "Q4 Vendor Invoice & Receipt",
+                        from = listOf(Address("Finance Team", "finance@soluce.io")),
+                        to = listOf(Address("Alex Mercer", "alex.mercer@soluce.io")),
+                        preview = "Attached are the finalized Q4 invoice and receipt.",
+                        receivedAt = receivedAt,
+                        hasAttachment = true,
+                    ),
+                mailboxId = "11",
+                body =
+                    RenderedBody(
+                        html = "<p>Attached are the finalized Q4 invoice and receipt.</p>",
+                        text = "Attached are the finalized Q4 invoice and receipt.",
+                        attachments =
+                            listOf(
+                                Attachment(0, "Q4_Invoice_2026.pdf", "application/pdf", 248_512.0),
+                                Attachment(1, "Receipt_Photo.jpg", "image/jpeg", 98_304.0),
+                            ),
+                    ),
             )
+            val cacheRoot = createTempDirectory("puremail-forward-test").toFile()
+            try {
+                val expectedDir = File(cacheRoot, "forward-attachments/$emailId").absolutePath
+                val duplicateShared =
+                    OutgoingAttachment(
+                        path = "$expectedDir/Q4_Invoice_2026.pdf",
+                        filename = "Q4_Invoice_2026.pdf",
+                        mimeType = "application/pdf",
+                    )
+                val extraShared =
+                    OutgoingAttachment(
+                        path = "/tmp/extra-notes.txt",
+                        filename = "extra-notes.txt",
+                        mimeType = "text/plain",
+                    )
+
+                val settings =
+                    InMemorySettingsRepository(
+                        UserSettings(undoSendDelaySeconds = 0, timeFormat = TimeFormatPreference.H24),
+                    )
+                val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+                repo.boot()
+                advanceUntilIdle()
+
+                val vm =
+                    ComposeViewModel(
+                        mailRepository = repo,
+                        settingsRepository = settings,
+                        initialParams =
+                            ComposeInitialParams(
+                                mode = ComposeMode.FORWARD,
+                                replyToEmailId = emailId,
+                                threadId = "9901",
+                                mailboxId = "11",
+                                sharedAttachments = listOf(duplicateShared, extraShared),
+                            ),
+                        savedStateHandle = SavedStateHandle(),
+                        attachmentCacheDir = cacheRoot,
+                    )
+                advanceUntilIdle()
+
+                val state = vm.uiState.value
+                assertEquals(ComposeStatus.Editing, state.status)
+                assertNull(state.error)
+                assertEquals("Fwd: Q4 Vendor Invoice & Receipt", state.subject)
+                assertEquals(
+                    listOf("Q4_Invoice_2026.pdf", "extra-notes.txt", "Receipt_Photo.jpg"),
+                    state.attachments.map { it.filename },
+                )
+                assertEquals("$expectedDir/Receipt_Photo.jpg", state.attachments.last().path)
+
+                // Remove one forwarded attachment chip before sending
+                vm.removeAttachment("$expectedDir/Receipt_Photo.jpg")
+                assertEquals(
+                    listOf("Q4_Invoice_2026.pdf", "extra-notes.txt"),
+                    vm.uiState.value.attachments
+                        .map { it.filename },
+                )
+
+                vm.updateRecipientInput(RecipientField.TO, "auditor@soluce.io,")
+                vm.send()
+                advanceUntilIdle()
+
+                assertTrue(vm.uiState.value.sentSuccess)
+                assertEquals(1, gateway.sentDrafts.size)
+                val sent = gateway.sentDrafts.first()
+                assertNull(sent.inReplyToEmailId)
+                assertEquals(
+                    listOf("Q4_Invoice_2026.pdf", "extra-notes.txt"),
+                    sent.attachments.map { it.filename },
+                )
+            } finally {
+                cacheRoot.deleteRecursively()
+            }
+        }
+
+    @Test
+    fun `forward falls back to HTML body and formats full From, Date, Subject, and To headers`() =
+        runTest(testDispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val receivedAt = 1_765_850_000_000.0
+            val emailId = "902"
+            gateway.seedEmail(
+                email =
+                    EmailSummary(
+                        id = emailId,
+                        accountId = "acc-2",
+                        threadId = "9902",
+                        subject = "Quarterly Update",
+                        from = listOf(Address("Finance Team", "finance@soluce.io")),
+                        to =
+                            listOf(
+                                Address("Alex Mercer", "alex.mercer@soluce.io"),
+                                Address(null, "ops@soluce.io"),
+                            ),
+                        preview = "HTML-only summary",
+                        receivedAt = receivedAt,
+                    ),
+                mailboxId = "11",
+                body =
+                    RenderedBody(
+                        html = "<p>Hello <b>team</b>,</p><p>Line 1<br/>Line 2 &amp; more</p>",
+                        text = "   ",
+                    ),
+            )
+            val settings = InMemorySettingsRepository(UserSettings(timeFormat = TimeFormatPreference.H24))
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+            repo.boot()
+            advanceUntilIdle()
+
+            val vm =
+                ComposeViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    initialParams =
+                        ComposeInitialParams(
+                            mode = ComposeMode.FORWARD,
+                            replyToEmailId = emailId,
+                            threadId = "9902",
+                            mailboxId = "11",
+                        ),
+                    savedStateHandle = SavedStateHandle(),
+                )
+            advanceUntilIdle()
+
+            val quoted = vm.uiState.value.quotedText
+            assertNotNull(quoted)
+            val expectedDate = formatFullDateTime(receivedAt, timeFormat = TimeFormatPreference.H24)
+            val expectedBlock =
+                buildString {
+                    append("---------- Forwarded message ---------\n")
+                    append("From: Finance Team <finance@soluce.io>\n")
+                    append("Date: $expectedDate\n")
+                    append("Subject: Quarterly Update\n")
+                    append("To: Alex Mercer <alex.mercer@soluce.io>, ops@soluce.io\n")
+                    append("\n")
+                    append("Hello team,\n\nLine 1\nLine 2 & more")
+                }
+            assertEquals(expectedBlock, quoted)
+        }
+
+    @Test
+    fun `forward omits Date and To headers when receivedAt is non-positive and recipients are empty`() =
+        runTest(testDispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val emailId = "903"
+            gateway.seedEmail(
+                email =
+                    EmailSummary(
+                        id = emailId,
+                        accountId = "acc-1",
+                        threadId = "9903",
+                        subject = "Minimal Email",
+                        from = listOf(Address(null, "sender@example.com")),
+                        to = emptyList(),
+                        preview = "Body text",
+                        receivedAt = 0.0,
+                    ),
+                mailboxId = "1",
+                body =
+                    RenderedBody(
+                        html = null,
+                        text = "Body text",
+                    ),
+            )
+            val settings = InMemorySettingsRepository()
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+            repo.boot()
+            advanceUntilIdle()
+
+            val vm =
+                ComposeViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    initialParams =
+                        ComposeInitialParams(
+                            mode = ComposeMode.FORWARD,
+                            replyToEmailId = emailId,
+                            threadId = "9903",
+                            mailboxId = "1",
+                        ),
+                    savedStateHandle = SavedStateHandle(),
+                )
+            advanceUntilIdle()
+
+            val quoted = vm.uiState.value.quotedText
+            assertNotNull(quoted)
+            assertFalse(quoted!!.contains("Date:"))
+            assertFalse(quoted.contains("To:"))
+            assertTrue(quoted.contains("From: sender@example.com\n"))
+            assertTrue(quoted.contains("Subject: Minimal Email\n"))
+            assertTrue(quoted.endsWith("\n\nBody text"))
+        }
+
+    @Test
+    fun `forward surfaces non-blocking error on partial attachment extraction failure while keeping extracted attachments`() =
+        runTest(testDispatcher) {
+            val baseGateway = FakeMailCoreGateway(seedSampleData = true)
+            val emailId = "904"
+            baseGateway.seedEmail(
+                email =
+                    EmailSummary(
+                        id = emailId,
+                        accountId = "acc-2",
+                        threadId = "9904",
+                        subject = "Partial Attachment Failure",
+                        from = listOf(Address("Finance Team", "finance@soluce.io")),
+                        to = listOf(Address("Alex Mercer", "alex.mercer@soluce.io")),
+                        preview = "See attached files.",
+                        receivedAt = 1_765_850_000_000.0,
+                        hasAttachment = true,
+                    ),
+                mailboxId = "11",
+                body =
+                    RenderedBody(
+                        html = null,
+                        text = "See attached files.",
+                        attachments =
+                            listOf(
+                                Attachment(0, "ok-invoice.pdf", "application/pdf", 120_000.0),
+                                Attachment(1, "broken-receipt.jpg", "image/jpeg", 80_000.0),
+                            ),
+                    ),
+            )
+            val failingGateway =
+                object : MailCoreGateway by baseGateway {
+                    override suspend fun saveAttachment(
+                        emailId: String,
+                        index: Int,
+                        directory: String,
+                    ): String {
+                        if (index == 1) throw MailCoreException.NotFound()
+                        return baseGateway.saveAttachment(emailId, index, directory)
+                    }
+                }
+            val cacheRoot = createTempDirectory("puremail-forward-partial-fail").toFile()
+            try {
+                val settings = InMemorySettingsRepository()
+                val repo = MailRepository(failingGateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+                repo.boot()
+                advanceUntilIdle()
+
+                val vm =
+                    ComposeViewModel(
+                        mailRepository = repo,
+                        settingsRepository = settings,
+                        initialParams =
+                            ComposeInitialParams(
+                                mode = ComposeMode.FORWARD,
+                                replyToEmailId = emailId,
+                                threadId = "9904",
+                                mailboxId = "11",
+                            ),
+                        savedStateHandle = SavedStateHandle(),
+                        attachmentCacheDir = cacheRoot,
+                    )
+                advanceUntilIdle()
+
+                val state = vm.uiState.value
+                assertEquals(ComposeStatus.Editing, state.status)
+                assertEquals(listOf("ok-invoice.pdf"), state.attachments.map { it.filename })
+                assertNotNull(state.error)
+                assertEquals(R.string.compose_error_forward_attachment_failed_one, state.errorResId)
+                assertNull(state.errorArg)
+            } finally {
+                cacheRoot.deleteRecursively()
+            }
+        }
+
+    @Test
+    fun `addAttachments rejects single oversized file, deletes temp file, and sets inline error`() =
+        runTest(testDispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settings = InMemorySettingsRepository()
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+            repo.boot()
+            advanceUntilIdle()
+
+            val vm = ComposeViewModel(repo, settings, savedStateHandle = SavedStateHandle())
+            advanceUntilIdle()
+
+            // 1. Pre-rejected by picker (e.g. OpenableColumns.SIZE > 25 MiB)
+            vm.addAttachments(
+                newAttachments = emptyList(),
+                oversizedFilenames = listOf("product_demo_4k.mov"),
+            )
+            assertTrue(
+                vm.uiState.value.attachments
+                    .isEmpty(),
+            )
+            assertEquals(0L, vm.uiState.value.totalAttachmentBytes)
+            assertEquals(R.string.compose_error_attachment_too_large, vm.uiState.value.errorResId)
+            assertEquals("product_demo_4k.mov", vm.uiState.value.errorArg)
+
+            // 2. Rejected by ViewModel size check — temp file must be deleted
+            val tempOversized = File.createTempFile("puremail_oversized_", ".bin")
+            try {
+                val oversizedAttachment = OutgoingAttachment(tempOversized.absolutePath, "huge.bin", "application/octet-stream")
+                vm.addAttachments(
+                    newAttachments = listOf(oversizedAttachment),
+                    knownSizes = mapOf(oversizedAttachment.path to MAX_COMPOSE_ATTACHMENT_BYTES + 1L),
+                )
+                assertTrue(
+                    vm.uiState.value.attachments
+                        .isEmpty(),
+                )
+                assertFalse(tempOversized.exists())
+                assertEquals(R.string.compose_error_attachment_too_large, vm.uiState.value.errorResId)
+                assertEquals("huge.bin", vm.uiState.value.errorArg)
+            } finally {
+                tempOversized.delete()
+            }
+        }
+
+    @Test
+    fun `addAttachments enforces cumulative 25 MiB limit for mixed batch and recalculates on removal`() =
+        runTest(testDispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settings = InMemorySettingsRepository()
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+            repo.boot()
+            advanceUntilIdle()
+
+            val vm = ComposeViewModel(repo, settings, savedStateHandle = SavedStateHandle())
+            advanceUntilIdle()
+
+            val fileA = File.createTempFile("puremail_a_", ".pdf")
+            val fileB = File.createTempFile("puremail_b_", ".png")
+            val fileC = File.createTempFile("puremail_c_", ".mov")
+            try {
+                val attA = OutgoingAttachment(fileA.absolutePath, "Q4_Pitch_Deck.pdf", "application/pdf")
+                val attB = OutgoingAttachment(fileB.absolutePath, "hero_shot.png", "image/png")
+                val attC = OutgoingAttachment(fileC.absolutePath, "product_demo_4k.mov", "video/quicktime")
+
+                val sizeA = 13_200_000L
+                val sizeB = 6_100_000L
+                val sizeC = 8_000_000L // 13.2M + 6.1M + 8.0M > 25 MiB
+
+                vm.addAttachments(
+                    newAttachments = listOf(attA, attB, attC),
+                    knownSizes =
+                        mapOf(
+                            attA.path to sizeA,
+                            attB.path to sizeB,
+                            attC.path to sizeC,
+                        ),
+                )
+
+                val afterAdd = vm.uiState.value
+                assertEquals(listOf(attA, attB), afterAdd.attachments)
+                assertEquals(sizeA, afterAdd.attachmentSizes[attA.path])
+                assertEquals(sizeB, afterAdd.attachmentSizes[attB.path])
+                assertEquals(sizeA + sizeB, afterAdd.totalAttachmentBytes)
+                assertFalse(afterAdd.isAttachmentsOverLimit)
+                assertFalse("Rejected temp file should be deleted", fileC.exists())
+                assertTrue("Accepted temp files should remain", fileA.exists() && fileB.exists())
+                assertEquals(R.string.compose_error_attachment_too_large, afterAdd.errorResId)
+                assertEquals("product_demo_4k.mov", afterAdd.errorArg)
+
+                // Removing an attachment recalculates totalAttachmentBytes and clears the limit error
+                vm.removeAttachment(attA.path)
+                val afterRemove = vm.uiState.value
+                assertEquals(listOf(attB), afterRemove.attachments)
+                assertEquals(sizeB, afterRemove.totalAttachmentBytes)
+                assertNull(afterRemove.attachmentSizes[attA.path])
+                assertNull(afterRemove.errorResId)
+                assertNull(afterRemove.error)
+            } finally {
+                fileA.delete()
+                fileB.delete()
+                fileC.delete()
+            }
+        }
+
+    @Test
+    fun `oversized shared intent displays sizes, warns immediately, and blocks send`() =
+        runTest(testDispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settings = InMemorySettingsRepository(UserSettings(undoSendDelaySeconds = 0))
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+            repo.boot()
+            advanceUntilIdle()
+
+            val tempDir = File(System.getProperty("java.io.tmpdir"), "puremail-test-${System.nanoTime()}").apply { mkdirs() }
+            val file1 = File(tempDir, "part1.bin")
+            val file2 = File(tempDir, "part2.bin")
+            try {
+                java.io.RandomAccessFile(file1, "rw").use { it.setLength(14_000_000L) }
+                java.io.RandomAccessFile(file2, "rw").use { it.setLength(14_000_000L) }
+
+                val att1 = OutgoingAttachment(file1.absolutePath, "part1.bin", "application/octet-stream")
+                val att2 = OutgoingAttachment(file2.absolutePath, "part2.bin", "application/octet-stream")
+
+                val vm =
+                    ComposeViewModel(
+                        mailRepository = repo,
+                        settingsRepository = settings,
+                        initialParams =
+                            ComposeInitialParams(
+                                mode = ComposeMode.NEW,
+                                prefillTo = listOf("alice@example.com"),
+                                prefillSubject = "Large share",
+                                sharedAttachments = listOf(att1, att2),
+                            ),
+                        savedStateHandle = SavedStateHandle(),
+                    )
+                advanceUntilIdle()
+
+                val initialState = vm.uiState.value
+                assertEquals(28_000_000L, initialState.totalAttachmentBytes)
+                assertTrue(initialState.isAttachmentsOverLimit)
+                assertEquals(R.string.error_attachments_too_large, initialState.errorResId)
+
+                // Even after dismissing the banner, send() must immediately reject with the 25 MB limit error
+                vm.clearError()
+                assertNull(vm.uiState.value.errorResId)
+
+                vm.send()
+                advanceUntilIdle()
+
+                assertFalse(vm.uiState.value.sentSuccess)
+                assertEquals(0, gateway.sentDrafts.size)
+                assertEquals(R.string.error_attachments_too_large, vm.uiState.value.errorResId)
+
+                // Removing one file brings total under 25 MiB and allows send
+                vm.removeAttachment(att2.path)
+                assertEquals(14_000_000L, vm.uiState.value.totalAttachmentBytes)
+                assertFalse(vm.uiState.value.isAttachmentsOverLimit)
+                assertNull(vm.uiState.value.errorResId)
+
+                vm.send()
+                advanceUntilIdle()
+                assertTrue(vm.uiState.value.sentSuccess)
+                assertEquals(1, gateway.sentDrafts.size)
+            } finally {
+                file1.delete()
+                file2.delete()
+                tempDir.delete()
+            }
+        }
+
+    @Test
+    fun `addAttachments surfaces error for unreadable files`() =
+        runTest(testDispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settings = InMemorySettingsRepository()
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+            repo.boot()
+            advanceUntilIdle()
+
+            val vm = ComposeViewModel(repo, settings, savedStateHandle = SavedStateHandle())
+            advanceUntilIdle()
+
+            vm.addAttachments(
+                newAttachments = emptyList(),
+                unreadableFilenames = listOf("secret.pdf"),
+            )
+            assertEquals(R.string.compose_error_attachment_unreadable, vm.uiState.value.errorResId)
+            assertEquals("secret.pdf", vm.uiState.value.errorArg)
+        }
+
+    @Test
+    fun `typing pending recipient without delimiter marks unsaved, clears saved badge, autosaves, and commits on close`() =
+        runTest(testDispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settings = InMemorySettingsRepository()
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+            repo.boot()
+            advanceUntilIdle()
+
+            val vm =
+                ComposeViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    savedStateHandle = SavedStateHandle(),
+                    autosaveDebounceMs = 500L,
+                )
+            advanceUntilIdle()
+
+            // First type a valid recipient without delimiter -> should mark unsaved & schedule autosave.
+            vm.updateRecipientInput(RecipientField.TO, "alice@example.com")
+            assertTrue(vm.uiState.value.hasUnsavedChanges)
+            assertEquals(DraftSaveStatus.IDLE, vm.uiState.value.draftSaveStatus)
+            assertEquals("alice@example.com", vm.uiState.value.toInput)
+
+            // Autosave fires, commits alice@example.com, and saves to server.
+            advanceTimeBy(600L)
+            advanceUntilIdle()
+            assertEquals(1, gateway.savedDrafts.size)
+            assertEquals(
+                listOf("alice@example.com"),
+                gateway.savedDrafts
+                    .first()
+                    .to
+                    .map { it.email },
+            )
+            assertEquals(
+                listOf("alice@example.com"),
+                vm.uiState.value.to
+                    .map { it.email },
+            )
+            assertEquals("", vm.uiState.value.toInput)
+            assertEquals(DraftSaveStatus.SAVED, vm.uiState.value.draftSaveStatus)
+            assertFalse(vm.uiState.value.hasUnsavedChanges)
+
+            // Now type another valid recipient in CC without delimiter -> clears SAVED status and marks unsaved.
+            vm.updateRecipientInput(RecipientField.CC, "bob@example.com")
+            assertTrue(vm.uiState.value.hasUnsavedChanges)
+            assertEquals(DraftSaveStatus.IDLE, vm.uiState.value.draftSaveStatus)
+
+            // Closing immediately commits bob@example.com and saves before returning ReadyToClose.
+            val closeResult = vm.prepareToClose()
+            assertEquals(ComposeCloseResult.ReadyToClose, closeResult)
+            assertEquals(2, gateway.savedDrafts.size)
+            assertEquals(
+                listOf("bob@example.com"),
+                gateway.savedDrafts
+                    .last()
+                    .cc
+                    .map { it.email },
+            )
+            assertEquals(
+                listOf("bob@example.com"),
+                vm.uiState.value.cc
+                    .map { it.email },
+            )
+            assertEquals("", vm.uiState.value.ccInput)
+            assertEquals(DraftSaveStatus.SAVED, vm.uiState.value.draftSaveStatus)
+        }
+
+    @Test
+    fun `server saveDraft failure writes durable local fallback draft and sets SAVED_LOCALLY`() =
+        runTest(testDispatcher) {
+            val baseGateway = FakeMailCoreGateway(seedSampleData = true)
+            val offlineGateway =
+                object : MailCoreGateway by baseGateway {
+                    override suspend fun saveDraft(draft: Draft): Unit = throw MailCoreException.Network("Offline")
+                }
+            val dir = createTempDirectory("compose-fallback-test").toFile()
+            try {
+                val fileStore = FileLocalDraftFallbackStore(dir)
+                val settings = InMemorySettingsRepository()
+                val repo =
+                    MailRepository(
+                        gateway = offlineGateway,
+                        secretStore = InMemorySecretStore(),
+                        settingsRepository = settings,
+                        undoManager = UndoManager(backgroundScope),
+                        scope = backgroundScope,
+                        localDraftFallbackStore = fileStore,
+                    )
+                repo.boot()
+                advanceUntilIdle()
+
+                val vm =
+                    ComposeViewModel(
+                        mailRepository = repo,
+                        settingsRepository = settings,
+                        savedStateHandle = SavedStateHandle(),
+                        autosaveDebounceMs = 500L,
+                    )
+                advanceUntilIdle()
+
+                vm.updateRecipientInput(RecipientField.TO, "offline@example.com")
+                vm.updateSubject("Offline note")
+                vm.updateBody("Saved while offline")
+
+                val closeResult = vm.prepareToClose()
+                assertEquals(ComposeCloseResult.ReadyToClose, closeResult)
+                assertEquals(DraftSaveStatus.SAVED_LOCALLY, vm.uiState.value.draftSaveStatus)
+                assertFalse(vm.uiState.value.hasUnsavedChanges)
+                assertEquals(1, repo.localFallbackDrafts.value.size)
+
+                // Verify persistence across a fresh store instance reading from disk.
+                val reloaded = FileLocalDraftFallbackStore(dir).load()
+                assertEquals(1, reloaded.size)
+                assertEquals("Offline note", reloaded.first().subject)
+                assertEquals("Saved while offline", reloaded.first().body)
+                assertEquals(listOf("offline@example.com"), reloaded.first().to.map { it.email })
+            } finally {
+                dir.deleteRecursively()
+            }
+        }
+
+    @Test
+    fun `prepareToClose blocks with PERSISTENCE_FAILED when both server and local fallback fail`() =
+        runTest(testDispatcher) {
+            val baseGateway = FakeMailCoreGateway(seedSampleData = true)
+            val offlineGateway =
+                object : MailCoreGateway by baseGateway {
+                    override suspend fun saveDraft(draft: Draft): Unit = throw MailCoreException.Network("Offline")
+                }
+            val brokenStore =
+                object : LocalDraftFallbackStore {
+                    override val drafts = kotlinx.coroutines.flow.MutableStateFlow<List<LocalFallbackDraft>>(emptyList())
+
+                    override suspend fun load(): List<LocalFallbackDraft> = emptyList()
+
+                    override suspend fun upsert(draft: LocalFallbackDraft): Unit = throw java.io.IOException("Disk full")
+
+                    override suspend fun removeById(id: String) = Unit
+
+                    override suspend fun removeMatching(
+                        localDraftId: String?,
+                        accountId: String?,
+                        draftEmailId: String?,
+                    ) = Unit
+                }
+            val settings = InMemorySettingsRepository()
+            val repo =
+                MailRepository(
+                    gateway = offlineGateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settings,
+                    undoManager = UndoManager(backgroundScope),
+                    scope = backgroundScope,
+                    localDraftFallbackStore = brokenStore,
+                )
+            repo.boot()
+            advanceUntilIdle()
+
+            val vm =
+                ComposeViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    savedStateHandle = SavedStateHandle(),
+                    autosaveDebounceMs = 5_000L,
+                )
+            advanceUntilIdle()
+
+            vm.updateSubject("Will fail everywhere")
+            vm.updateBody("Cannot persist")
+
+            val closeResult = vm.prepareToClose()
+            assertTrue(closeResult is ComposeCloseResult.Blocked)
+            assertEquals(
+                ComposeCloseBlockReason.PERSISTENCE_FAILED,
+                (closeResult as ComposeCloseResult.Blocked).reason,
+            )
+            assertTrue(vm.uiState.value.draftSaveStatus != DraftSaveStatus.SAVED_LOCALLY)
+        }
+
+    @Test
+    fun `invalid pending recipient blocks close while committing valid ones and allows save without invalid`() =
+        runTest(testDispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settings = InMemorySettingsRepository()
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+            repo.boot()
+            advanceUntilIdle()
+
+            val vm =
+                ComposeViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    savedStateHandle = SavedStateHandle(),
+                    autosaveDebounceMs = 5_000L,
+                )
+            advanceUntilIdle()
+
+            vm.updateRecipientInput(RecipientField.TO, "alice@ex")
+            vm.updateRecipientInput(RecipientField.CC, "valid@example.com")
+            vm.updateSubject("Partial recipient")
+
+            val firstClose = vm.prepareToClose()
+            assertTrue(firstClose is ComposeCloseResult.Blocked)
+            val blocked = firstClose as ComposeCloseResult.Blocked
+            assertEquals(ComposeCloseBlockReason.INVALID_PENDING_RECIPIENT, blocked.reason)
+            assertEquals(listOf("alice@ex"), blocked.invalidRecipients)
+            // Valid CC was committed, invalid TO was left untouched.
+            assertEquals(
+                listOf("valid@example.com"),
+                vm.uiState.value.cc
+                    .map { it.email },
+            )
+            assertEquals("alice@ex", vm.uiState.value.toInput)
+            assertTrue(
+                vm.uiState.value.to
+                    .isEmpty(),
+            )
+
+            // User chooses "Save without it" -> drops invalid pending token, saves, and closes.
+            val secondClose = vm.prepareToClose(discardInvalidPendingRecipients = true)
+            assertEquals(ComposeCloseResult.ReadyToClose, secondClose)
+            assertEquals("", vm.uiState.value.toInput)
+            assertEquals(1, gateway.savedDrafts.size)
+            assertEquals(
+                listOf("valid@example.com"),
+                gateway.savedDrafts
+                    .first()
+                    .cc
+                    .map { it.email },
+            )
+        }
+
+    @Test
+    fun `discarding or sending a draft removes matching local fallback entry`() =
+        runTest(testDispatcher) {
+            var failSaves = true
+            val baseGateway = FakeMailCoreGateway(seedSampleData = true)
+            val flakyGateway =
+                object : MailCoreGateway by baseGateway {
+                    override suspend fun saveDraft(draft: Draft) {
+                        if (failSaves) throw MailCoreException.Network("Offline")
+                        baseGateway.saveDraft(draft)
+                    }
+                }
+            val store = InMemoryLocalDraftFallbackStore()
+            val settings = InMemorySettingsRepository(UserSettings(undoSendDelaySeconds = 0))
+            val repo =
+                MailRepository(
+                    gateway = flakyGateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settings,
+                    undoManager = UndoManager(backgroundScope),
+                    scope = backgroundScope,
+                    localDraftFallbackStore = store,
+                )
+            repo.boot()
+            advanceUntilIdle()
+
+            // 1. Discard removes local fallback draft.
+            val vm1 = ComposeViewModel(repo, settings, savedStateHandle = SavedStateHandle(), autosaveDebounceMs = 200L)
+            advanceUntilIdle()
+            vm1.updateSubject("Discard me")
+            advanceTimeBy(300L)
+            advanceUntilIdle()
+            assertEquals(1, repo.localFallbackDrafts.value.size)
+
+            vm1.discardDraft()
+            advanceUntilIdle()
+            assertTrue(repo.localFallbackDrafts.value.isEmpty())
+
+            // 2. Send removes local fallback draft.
+            val vm2 = ComposeViewModel(repo, settings, savedStateHandle = SavedStateHandle(), autosaveDebounceMs = 200L)
+            advanceUntilIdle()
+            vm2.updateRecipientInput(RecipientField.TO, "dest@example.com")
+            vm2.updateSubject("Send me")
+            advanceTimeBy(300L)
+            advanceUntilIdle()
+            assertEquals(1, repo.localFallbackDrafts.value.size)
+
+            failSaves = false
+            vm2.send()
+            advanceUntilIdle()
+            assertTrue(vm2.uiState.value.sentSuccess)
+            assertTrue(repo.localFallbackDrafts.value.isEmpty())
+        }
+
+    @Test
+    fun `reopening local fallback draft via initialParams and resumeLocalFallbackDraft restores state`() =
+        runTest(testDispatcher) {
+            val baseGateway = FakeMailCoreGateway(seedSampleData = true)
+            val offlineGateway =
+                object : MailCoreGateway by baseGateway {
+                    override suspend fun saveDraft(draft: Draft): Unit = throw MailCoreException.Network("Offline")
+                }
+            val store = InMemoryLocalDraftFallbackStore()
+            val settings = InMemorySettingsRepository()
+            val repo =
+                MailRepository(
+                    gateway = offlineGateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settings,
+                    undoManager = UndoManager(backgroundScope),
+                    scope = backgroundScope,
+                    localDraftFallbackStore = store,
+                )
+            repo.boot()
+            advanceUntilIdle()
+
+            val initialVm = ComposeViewModel(repo, settings, savedStateHandle = SavedStateHandle(), autosaveDebounceMs = 200L)
+            advanceUntilIdle()
+            initialVm.updateRecipientInput(RecipientField.TO, "team@example.com")
+            initialVm.updateSubject("Recoverable Draft")
+            initialVm.updateBody("Important body text")
+            advanceTimeBy(300L)
+            advanceUntilIdle()
+
+            val savedLocal = repo.localFallbackDrafts.value.single()
+
+            // 1. Reopen directly via ComposeInitialParams.localDraftId (e.g. from Drafts mailbox).
+            val reopenedVm =
+                ComposeViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    initialParams =
+                        ComposeInitialParams(
+                            mode = ComposeMode.EDIT_DRAFT,
+                            accountId = savedLocal.accountId,
+                            localDraftId = savedLocal.id,
+                        ),
+                    savedStateHandle = SavedStateHandle(),
+                )
+            advanceUntilIdle()
+            assertEquals(savedLocal.id, reopenedVm.uiState.value.localDraftId)
+            assertEquals("Recoverable Draft", reopenedVm.uiState.value.subject)
+            assertEquals("Important body text", reopenedVm.uiState.value.body)
+            assertEquals(
+                listOf("team@example.com"),
+                reopenedVm.uiState.value.to
+                    .map { it.email },
+            )
+            assertEquals(DraftSaveStatus.SAVED_LOCALLY, reopenedVm.uiState.value.draftSaveStatus)
+
+            // 2. Resume from a fresh Compose screen via resumeLocalFallbackDraft.
+            val freshVm = ComposeViewModel(repo, settings, savedStateHandle = SavedStateHandle())
+            advanceUntilIdle()
+            freshVm.resumeLocalFallbackDraft(savedLocal.id)
+            assertEquals(savedLocal.id, freshVm.uiState.value.localDraftId)
+            assertEquals("Recoverable Draft", freshVm.uiState.value.subject)
+            assertEquals("Important body text", freshVm.uiState.value.body)
+            assertEquals(
+                listOf("team@example.com"),
+                freshVm.uiState.value.to
+                    .map { it.email },
+            )
+        }
+
+    @Test
+    fun `process death in NEW mode restores local staged attachments and preserves them on autosave and send`() =
+        runTest(testDispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settings = InMemorySettingsRepository(UserSettings(undoSendDelaySeconds = 0))
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+            repo.boot()
+            advanceUntilIdle()
+
+            val stagingRoot = createTempDirectory("puremail-new-process-death").toFile()
+            try {
+                val pickedDir = File(stagingRoot, ComposeAttachmentStaging.SUBDIR_PICKED).apply { mkdirs() }
+                val stagedFile = File(pickedDir, "proposal.pdf").apply { writeBytes(ByteArray(2048) { 1 }) }
+                val att = OutgoingAttachment(stagedFile.absolutePath, "proposal.pdf", "application/pdf")
+
+                val handle = SavedStateHandle()
+                val firstVm =
+                    ComposeViewModel(
+                        mailRepository = repo,
+                        settingsRepository = settings,
+                        initialParams = ComposeInitialParams(mode = ComposeMode.NEW),
+                        savedStateHandle = handle,
+                        attachmentCacheDir = stagingRoot,
+                        autosaveDebounceMs = 500L,
+                    )
+                advanceUntilIdle()
+
+                firstVm.updateRecipientInput(RecipientField.TO, "maya@design.studio,")
+                firstVm.updateSubject("Project proposal")
+                firstVm.updateBody("See attached PDF.")
+                firstVm.addAttachments(listOf(att))
+                assertTrue(handle.contains(ComposeViewModel.KEY_ATTACHMENTS))
+
+                // Simulate process death BEFORE first autosave completes.
+                firstVm.viewModelScope.cancel()
+                val recoveredVm =
+                    ComposeViewModel(
+                        mailRepository = repo,
+                        settingsRepository = settings,
+                        initialParams = ComposeInitialParams(mode = ComposeMode.NEW),
+                        savedStateHandle = handle,
+                        attachmentCacheDir = stagingRoot,
+                        autosaveDebounceMs = 500L,
+                    )
+                advanceUntilIdle()
+
+                val recovered = recoveredVm.uiState.value
+                assertEquals(listOf(att), recovered.attachments)
+                assertEquals(2048L, recovered.attachmentSizes[att.path])
+                assertFalse(recovered.isAutosaveBlockedByMissingAttachments)
+                assertNull(recovered.error)
+
+                // Autosave fires with the restored attachment intact.
+                assertEquals(1, gateway.savedDrafts.size)
+                assertEquals(listOf(att), gateway.savedDrafts.last().attachments)
+
+                // Sending preserves the attachment, clears SavedStateHandle, and deletes staged file.
+                recoveredVm.send()
+                advanceUntilIdle()
+                assertTrue(recoveredVm.uiState.value.sentSuccess)
+                assertEquals(1, gateway.sentDrafts.size)
+                assertEquals(listOf(att), gateway.sentDrafts.first().attachments)
+                assertFalse(handle.contains(ComposeViewModel.KEY_ATTACHMENTS))
+                assertFalse(stagedFile.exists())
+            } finally {
+                stagingRoot.deleteRecursively()
+            }
+        }
+
+    @Test
+    fun `process death in REPLY mode restores staged attachments alongside reply metadata`() =
+        runTest(testDispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settings = InMemorySettingsRepository(UserSettings(undoSendDelaySeconds = 0))
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+            repo.boot()
+            advanceUntilIdle()
+
+            val stagingRoot = createTempDirectory("puremail-reply-process-death").toFile()
+            try {
+                val pickedDir = File(stagingRoot, ComposeAttachmentStaging.SUBDIR_PICKED).apply { mkdirs() }
+                val stagedFile = File(pickedDir, "notes.txt").apply { writeText("reply attachment") }
+                val att = OutgoingAttachment(stagedFile.absolutePath, "notes.txt", "text/plain")
+
+                val handle = SavedStateHandle()
+                val firstVm =
+                    ComposeViewModel(
+                        mailRepository = repo,
+                        settingsRepository = settings,
+                        initialParams =
+                            ComposeInitialParams(
+                                mode = ComposeMode.REPLY,
+                                replyToEmailId = "105",
+                                threadId = "204",
+                                mailboxId = "11",
+                            ),
+                        savedStateHandle = handle,
+                        attachmentCacheDir = stagingRoot,
+                        autosaveDebounceMs = 500L,
+                    )
+                advanceUntilIdle()
+
+                firstVm.updateBody("Replying with notes attached.")
+                firstVm.addAttachments(listOf(att))
+                firstVm.viewModelScope.cancel()
+
+                val recoveredVm =
+                    ComposeViewModel(
+                        mailRepository = repo,
+                        settingsRepository = settings,
+                        initialParams =
+                            ComposeInitialParams(
+                                mode = ComposeMode.REPLY,
+                                replyToEmailId = "105",
+                                threadId = "204",
+                                mailboxId = "11",
+                            ),
+                        savedStateHandle = handle,
+                        attachmentCacheDir = stagingRoot,
+                        autosaveDebounceMs = 500L,
+                    )
+                advanceUntilIdle()
+
+                val recovered = recoveredVm.uiState.value
+                assertEquals("105", recovered.inReplyToEmailId)
+                assertEquals(listOf(att), recovered.attachments)
+                assertEquals(1, gateway.savedDrafts.size)
+                assertEquals(listOf(att), gateway.savedDrafts.last().attachments)
+            } finally {
+                stagingRoot.deleteRecursively()
+            }
+        }
+
+    @Test
+    fun `process death in EDIT_DRAFT mode re-extracts server draft attachments when staged files are deleted before resume`() =
+        runTest(testDispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settings = InMemorySettingsRepository(UserSettings(undoSendDelaySeconds = 0))
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+            repo.boot()
+            advanceUntilIdle()
+
+            val stagingRoot = createTempDirectory("puremail-edit-draft-process-death").toFile()
+            try {
+                val draftsMailbox = gateway.listMailboxes("acc-1").first { it.role == MailboxRole.DRAFTS }
+                val initialAttachment = OutgoingAttachment("/tmp/server-copy.pdf", "server-copy.pdf", "application/pdf")
+                gateway.saveDraft(
+                    Draft(
+                        accountId = "acc-1",
+                        to = listOf(Address("Maya", "maya@design.studio")),
+                        subject = "Draft with attachment",
+                        bodyText = "Initial server body",
+                        attachments = listOf(initialAttachment),
+                    ),
+                )
+                val draftThread =
+                    gateway
+                        .listThreads(
+                            scope =
+                                top.xihale.puremail.core.ThreadScope
+                                    .Mailbox(draftsMailbox.id),
+                        ).threads
+                        .first()
+                val savedDraftId = draftThread.latest.id
+                val initialSavedCount = gateway.savedDrafts.size
+
+                val handle = SavedStateHandle()
+                val firstVm =
+                    ComposeViewModel(
+                        mailRepository = repo,
+                        settingsRepository = settings,
+                        initialParams =
+                            ComposeInitialParams(
+                                mode = ComposeMode.EDIT_DRAFT,
+                                accountId = "acc-1",
+                                draftEmailId = savedDraftId,
+                                threadId = draftThread.threadId,
+                                mailboxId = draftsMailbox.id,
+                            ),
+                        savedStateHandle = handle,
+                        attachmentCacheDir = stagingRoot,
+                        autosaveDebounceMs = 500L,
+                    )
+                advanceUntilIdle()
+
+                assertEquals(
+                    listOf("server-copy.pdf"),
+                    firstVm.uiState.value.attachments
+                        .map { it.filename },
+                )
+                firstVm.updateBody("Edited body before process death")
+
+                // Wipe all staged files on disk before simulating process death.
+                firstVm.viewModelScope.cancel()
+                stagingRoot.listFiles()?.forEach { it.deleteRecursively() }
+
+                val recoveredVm =
+                    ComposeViewModel(
+                        mailRepository = repo,
+                        settingsRepository = settings,
+                        initialParams =
+                            ComposeInitialParams(
+                                mode = ComposeMode.EDIT_DRAFT,
+                                accountId = "acc-1",
+                                draftEmailId = savedDraftId,
+                                threadId = draftThread.threadId,
+                                mailboxId = draftsMailbox.id,
+                            ),
+                        savedStateHandle = handle,
+                        attachmentCacheDir = stagingRoot,
+                        autosaveDebounceMs = 500L,
+                    )
+                advanceUntilIdle()
+
+                val recovered = recoveredVm.uiState.value
+                assertEquals("Edited body before process death", recovered.body)
+                assertEquals(listOf("server-copy.pdf"), recovered.attachments.map { it.filename })
+                assertFalse(recovered.isAutosaveBlockedByMissingAttachments)
+                assertNull(recovered.error)
+
+                // Autosave ran only after re-extracting and preserved the attachment instead of wiping it.
+                assertEquals(initialSavedCount + 1, gateway.savedDrafts.size)
+                assertEquals(
+                    listOf("server-copy.pdf"),
+                    gateway.savedDrafts
+                        .last()
+                        .attachments
+                        .map { it.filename },
+                )
+            } finally {
+                stagingRoot.deleteRecursively()
+            }
+        }
+
+    @Test
+    fun `process death with missing local-only attachment blocks autosave and surfaces error until re-attached`() =
+        runTest(testDispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settings = InMemorySettingsRepository(UserSettings(undoSendDelaySeconds = 0))
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+            repo.boot()
+            advanceUntilIdle()
+
+            val stagingRoot = createTempDirectory("puremail-missing-local").toFile()
+            try {
+                val pickedDir = File(stagingRoot, ComposeAttachmentStaging.SUBDIR_PICKED).apply { mkdirs() }
+                val localFile = File(pickedDir, "local-only.pdf").apply { writeBytes(ByteArray(512)) }
+                val localAtt = OutgoingAttachment(localFile.absolutePath, "local-only.pdf", "application/pdf")
+
+                val handle = SavedStateHandle()
+                val firstVm =
+                    ComposeViewModel(
+                        mailRepository = repo,
+                        settingsRepository = settings,
+                        initialParams = ComposeInitialParams(mode = ComposeMode.NEW),
+                        savedStateHandle = handle,
+                        attachmentCacheDir = stagingRoot,
+                        autosaveDebounceMs = 500L,
+                    )
+                advanceUntilIdle()
+
+                // First autosave creates a server draft without the local-only file.
+                firstVm.updateSubject("Important draft")
+                firstVm.updateBody("Draft text")
+                advanceTimeBy(600L)
+                advanceUntilIdle()
+                assertEquals(1, gateway.savedDrafts.size)
+                val draftId = firstVm.uiState.value.draftEmailId
+                assertNotNull(draftId)
+
+                // User attaches a local-only file and process dies before autosave runs, and the file vanishes.
+                firstVm.addAttachments(listOf(localAtt))
+                firstVm.viewModelScope.cancel()
+                assertTrue(localFile.delete())
+
+                val recoveredVm =
+                    ComposeViewModel(
+                        mailRepository = repo,
+                        settingsRepository = settings,
+                        initialParams = ComposeInitialParams(mode = ComposeMode.NEW),
+                        savedStateHandle = handle,
+                        attachmentCacheDir = stagingRoot,
+                        autosaveDebounceMs = 500L,
+                    )
+                advanceTimeBy(2_000L)
+                advanceUntilIdle()
+
+                val recovered = recoveredVm.uiState.value
+                assertTrue(recovered.isAutosaveBlockedByMissingAttachments)
+                assertEquals(listOf("local-only.pdf"), recovered.missingAttachmentNames)
+                assertEquals(R.string.compose_error_missing_attachment_restored, recovered.errorResId)
+                assertEquals("local-only.pdf", recovered.errorArg)
+                assertEquals(DraftSaveStatus.SAVED_LOCALLY, recovered.draftSaveStatus)
+                // Autosave MUST NOT have overwritten the server draft.
+                assertEquals(1, gateway.savedDrafts.size)
+
+                // Even after dismissing the banner, editing text, and onScreenStop(), autosave stays blocked.
+                recoveredVm.clearError()
+                recoveredVm.updateBody("More edits while missing file")
+                recoveredVm.onScreenStop()
+                advanceTimeBy(2_000L)
+                advanceUntilIdle()
+                assertEquals(1, gateway.savedDrafts.size)
+                assertTrue(recoveredVm.uiState.value.isAutosaveBlockedByMissingAttachments)
+
+                // Re-attaching a file unblocks autosave and saves cleanly.
+                val replacementFile = File(pickedDir, "local-only-v2.pdf").apply { writeBytes(ByteArray(1024)) }
+                val replacementAtt = OutgoingAttachment(replacementFile.absolutePath, "local-only-v2.pdf", "application/pdf")
+                recoveredVm.addAttachments(listOf(replacementAtt))
+                advanceTimeBy(600L)
+                advanceUntilIdle()
+
+                assertFalse(recoveredVm.uiState.value.isAutosaveBlockedByMissingAttachments)
+                assertEquals(2, gateway.savedDrafts.size)
+                assertEquals(listOf(replacementAtt), gateway.savedDrafts.last().attachments)
+            } finally {
+                stagingRoot.deleteRecursively()
+            }
+        }
+
+    @Test
+    fun `discardDraft clears attachment metadata in SavedStateHandle and deletes staged files`() =
+        runTest(testDispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settings = InMemorySettingsRepository()
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+            repo.boot()
+            advanceUntilIdle()
+
+            val stagingRoot = createTempDirectory("puremail-discard-cleanup").toFile()
+            try {
+                val pickedDir = File(stagingRoot, ComposeAttachmentStaging.SUBDIR_PICKED).apply { mkdirs() }
+                val stagedFile = File(pickedDir, "discard-me.pdf").apply { writeBytes(ByteArray(256)) }
+                val att = OutgoingAttachment(stagedFile.absolutePath, "discard-me.pdf", "application/pdf")
+
+                val handle = SavedStateHandle()
+                val vm =
+                    ComposeViewModel(
+                        mailRepository = repo,
+                        settingsRepository = settings,
+                        savedStateHandle = handle,
+                        attachmentCacheDir = stagingRoot,
+                        autosaveDebounceMs = 300L,
+                    )
+                advanceUntilIdle()
+
+                vm.updateSubject("Throwaway with attachment")
+                vm.addAttachments(listOf(att))
+                advanceTimeBy(400L)
+                advanceUntilIdle()
+                assertTrue(handle.contains(ComposeViewModel.KEY_ATTACHMENTS))
+                assertTrue(stagedFile.exists())
+
+                vm.discardDraft()
+                advanceUntilIdle()
+
+                assertTrue(vm.uiState.value.isDiscarded)
+                assertFalse(handle.contains(ComposeViewModel.KEY_ATTACHMENTS))
+                assertFalse(stagedFile.exists())
+            } finally {
+                stagingRoot.deleteRecursively()
+            }
+        }
+
+    @Test
+    fun `sendWithUndo keeps staged files during undo hold and deletes them after commit`() =
+        runTest(testDispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settings = InMemorySettingsRepository(UserSettings(undoSendDelaySeconds = 5))
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+            repo.boot()
+            advanceUntilIdle()
+
+            val stagingRoot = createTempDirectory("puremail-undo-send-cleanup").toFile()
+            try {
+                val pickedDir = File(stagingRoot, ComposeAttachmentStaging.SUBDIR_PICKED).apply { mkdirs() }
+                val stagedFile = File(pickedDir, "invoice.pdf").apply { writeBytes(ByteArray(1024)) }
+                val att = OutgoingAttachment(stagedFile.absolutePath, "invoice.pdf", "application/pdf")
+
+                val handle = SavedStateHandle()
+                val vm =
+                    ComposeViewModel(
+                        mailRepository = repo,
+                        settingsRepository = settings,
+                        savedStateHandle = handle,
+                        attachmentCacheDir = stagingRoot,
+                    )
+                advanceUntilIdle()
+
+                vm.updateRecipientInput(RecipientField.TO, "maya@design.studio,")
+                vm.updateSubject("Invoice")
+                vm.addAttachments(listOf(att))
+
+                vm.send()
+                runCurrent()
+                // During the 5s undo hold window, the staged file must remain on disk in case user taps Undo.
+                assertTrue(stagedFile.exists())
+                assertFalse(handle.contains(ComposeViewModel.KEY_ATTACHMENTS))
+
+                // Once the undo hold expires and send commits, the staged file is deleted.
+                advanceTimeBy(5_001L)
+                advanceUntilIdle()
+                assertEquals(1, gateway.sentDrafts.size)
+                assertFalse(stagedFile.exists())
+            } finally {
+                stagingRoot.deleteRecursively()
+            }
+        }
+
+    @Test
+    fun `undo during send hold preserves autosaved draftEmailId across reopen and subsequent send`() =
+        runTest(testDispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settings = InMemorySettingsRepository(UserSettings(undoSendDelaySeconds = 10))
+            val undoManager = UndoManager(backgroundScope)
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, undoManager, backgroundScope)
+            repo.boot()
+            advanceUntilIdle()
+
+            var reopenedParams: ComposeInitialParams? = null
+            val vm =
+                ComposeViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    savedStateHandle = SavedStateHandle(),
+                    onUndoSend = { reopenedParams = it },
+                    autosaveDebounceMs = 500L,
+                )
             advanceUntilIdle()
 
             vm.updateRecipientInput(RecipientField.TO, "maya@design.studio,")
-            vm.updateSubject("Invoice")
-            vm.addAttachments(listOf(att))
+            vm.updateSubject("Draft with undo")
+            vm.updateBody("Autosaved body")
+            advanceTimeBy(600L)
+            advanceUntilIdle()
 
+            val savedDraftId = vm.uiState.value.draftEmailId
+            assertNotNull(savedDraftId)
+
+            // Edit without waiting for another autosave, then send and undo.
+            vm.updateBody("Autosaved body + unsaved edit")
             vm.send()
             runCurrent()
-            // During the 5s undo hold window, the staged file must remain on disk in case user taps Undo.
-            assertTrue(stagedFile.exists())
-            assertFalse(handle.contains(ComposeViewModel.KEY_ATTACHMENTS))
 
-            // Once the undo hold expires and send commits, the staged file is deleted.
-            advanceTimeBy(5_001L)
+            assertTrue(vm.uiState.value.sentSuccess)
+            assertEquals(0, gateway.sentDrafts.size)
+            assertTrue(undoManager.undo())
+            runCurrent()
+
+            val restored = reopenedParams
+            assertNotNull(restored)
+            assertEquals(savedDraftId, restored!!.draftEmailId)
+            assertEquals("Autosaved body + unsaved edit", restored.prefillBody)
+            assertTrue(restored.restoreExactPrefill)
+
+            val restoredVm =
+                ComposeViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    initialParams = restored,
+                    savedStateHandle = SavedStateHandle(),
+                )
             advanceUntilIdle()
+
+            assertEquals(savedDraftId, restoredVm.uiState.value.draftEmailId)
+            assertEquals("Autosaved body + unsaved edit", restoredVm.uiState.value.body)
+            assertEquals(DraftSaveStatus.IDLE, restoredVm.uiState.value.draftSaveStatus)
+            assertTrue(restoredVm.uiState.value.hasUnsavedChanges)
+
+            restoredVm.send()
+            advanceTimeBy(11_000L)
+            advanceUntilIdle()
+
             assertEquals(1, gateway.sentDrafts.size)
-            assertFalse(stagedFile.exists())
-        } finally {
-            stagingRoot.deleteRecursively()
+            assertEquals(savedDraftId, gateway.sentDrafts.single().draftEmailId)
         }
-    }
 
     @Test
-    fun `undo during send hold preserves autosaved draftEmailId across reopen and subsequent send`() = runTest(testDispatcher) {
-        val gateway = FakeMailCoreGateway(seedSampleData = true)
-        val settings = InMemorySettingsRepository(UserSettings(undoSendDelaySeconds = 10))
-        val undoManager = UndoManager(backgroundScope)
-        val repo = MailRepository(gateway, InMemorySecretStore(), settings, undoManager, backgroundScope)
-        repo.boot()
-        advanceUntilIdle()
+    fun `undo during send hold on editDraft preserves unsaved edits without reloading server draft`() =
+        runTest(testDispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settings =
+                InMemorySettingsRepository(
+                    UserSettings(
+                        undoSendDelaySeconds = 10,
+                        signatures = mapOf("acc-1" to "Cheers,\nAlex"),
+                        sentFromFooter = true,
+                    ),
+                )
+            val undoManager = UndoManager(backgroundScope)
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, undoManager, backgroundScope)
+            repo.boot()
+            advanceUntilIdle()
 
-        var reopenedParams: ComposeInitialParams? = null
-        val vm = ComposeViewModel(
-            mailRepository = repo,
-            settingsRepository = settings,
-            savedStateHandle = SavedStateHandle(),
-            onUndoSend = { reopenedParams = it },
-            autosaveDebounceMs = 500L,
-        )
-        advanceUntilIdle()
+            val draftsMailbox = gateway.listMailboxes("acc-1").first { it.role == MailboxRole.DRAFTS }
+            gateway.saveDraft(
+                Draft(
+                    accountId = "acc-1",
+                    to = listOf(Address("Maya", "maya@design.studio")),
+                    subject = "Server draft subject",
+                    bodyText = "Server draft body",
+                ),
+            )
+            val draftThread =
+                gateway
+                    .listThreads(
+                        scope =
+                            top.xihale.puremail.core.ThreadScope
+                                .Mailbox(draftsMailbox.id),
+                    ).threads
+                    .first()
+            val savedDraftId = draftThread.latest.id
 
-        vm.updateRecipientInput(RecipientField.TO, "maya@design.studio,")
-        vm.updateSubject("Draft with undo")
-        vm.updateBody("Autosaved body")
-        advanceTimeBy(600L)
-        advanceUntilIdle()
+            var reopenedParams: ComposeInitialParams? = null
+            val vm =
+                ComposeViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    initialParams =
+                        ComposeInitialParams(
+                            mode = ComposeMode.EDIT_DRAFT,
+                            accountId = "acc-1",
+                            draftEmailId = savedDraftId,
+                            threadId = draftThread.threadId,
+                            mailboxId = draftsMailbox.id,
+                        ),
+                    savedStateHandle = SavedStateHandle(),
+                    onUndoSend = { reopenedParams = it },
+                    autosaveDebounceMs = 5_000L,
+                )
+            advanceUntilIdle()
+            assertEquals(DraftSaveStatus.SAVED, vm.uiState.value.draftSaveStatus)
 
-        val savedDraftId = vm.uiState.value.draftEmailId
-        assertNotNull(savedDraftId)
+            // Make unsaved edits on top of the saved draft, then send and undo.
+            vm.updateSubject("Unsaved edited subject")
+            vm.updateBody("Unsaved edited body")
+            vm.send()
+            runCurrent()
 
-        // Edit without waiting for another autosave, then send and undo.
-        vm.updateBody("Autosaved body + unsaved edit")
-        vm.send()
-        runCurrent()
+            assertTrue(vm.uiState.value.sentSuccess)
+            assertTrue(undoManager.undo())
+            runCurrent()
 
-        assertTrue(vm.uiState.value.sentSuccess)
-        assertEquals(0, gateway.sentDrafts.size)
-        assertTrue(undoManager.undo())
-        runCurrent()
+            val restored = reopenedParams
+            assertNotNull(restored)
+            assertEquals(ComposeMode.EDIT_DRAFT, restored!!.mode)
+            assertEquals(savedDraftId, restored.draftEmailId)
+            assertEquals("Unsaved edited subject", restored.prefillSubject)
+            assertEquals("Unsaved edited body", restored.prefillBody)
+            assertTrue(restored.restoreExactPrefill)
 
-        val restored = reopenedParams
-        assertNotNull(restored)
-        assertEquals(savedDraftId, restored!!.draftEmailId)
-        assertEquals("Autosaved body + unsaved edit", restored.prefillBody)
-        assertTrue(restored.restoreExactPrefill)
+            val restoredVm =
+                ComposeViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    initialParams = restored,
+                    savedStateHandle = SavedStateHandle(),
+                )
+            advanceUntilIdle()
 
-        val restoredVm = ComposeViewModel(
-            mailRepository = repo,
-            settingsRepository = settings,
-            initialParams = restored,
-            savedStateHandle = SavedStateHandle(),
-        )
-        advanceUntilIdle()
+            val restoredState = restoredVm.uiState.value
+            assertEquals(ComposeMode.EDIT_DRAFT, restoredState.mode)
+            assertEquals(savedDraftId, restoredState.draftEmailId)
+            assertEquals("Unsaved edited subject", restoredState.subject)
+            assertEquals("Unsaved edited body", restoredState.body)
+            assertEquals(DraftSaveStatus.IDLE, restoredState.draftSaveStatus)
+            assertTrue(restoredState.hasUnsavedChanges)
+            assertEquals("", restoredState.signature)
+            assertFalse(restoredState.includeSentFromFooter)
 
-        assertEquals(savedDraftId, restoredVm.uiState.value.draftEmailId)
-        assertEquals("Autosaved body + unsaved edit", restoredVm.uiState.value.body)
-        assertEquals(DraftSaveStatus.IDLE, restoredVm.uiState.value.draftSaveStatus)
-        assertTrue(restoredVm.uiState.value.hasUnsavedChanges)
-
-        restoredVm.send()
-        advanceTimeBy(11_000L)
-        advanceUntilIdle()
-
-        assertEquals(1, gateway.sentDrafts.size)
-        assertEquals(savedDraftId, gateway.sentDrafts.single().draftEmailId)
-    }
-
-    @Test
-    fun `undo during send hold on editDraft preserves unsaved edits without reloading server draft`() = runTest(testDispatcher) {
-        val gateway = FakeMailCoreGateway(seedSampleData = true)
-        val settings = InMemorySettingsRepository(
-            UserSettings(
-                undoSendDelaySeconds = 10,
-                signatures = mapOf("acc-1" to "Cheers,\nAlex"),
-                sentFromFooter = true,
-            ),
-        )
-        val undoManager = UndoManager(backgroundScope)
-        val repo = MailRepository(gateway, InMemorySecretStore(), settings, undoManager, backgroundScope)
-        repo.boot()
-        advanceUntilIdle()
-
-        val draftsMailbox = gateway.listMailboxes("acc-1").first { it.role == MailboxRole.DRAFTS }
-        gateway.saveDraft(
-            Draft(
-                accountId = "acc-1",
-                to = listOf(Address("Maya", "maya@design.studio")),
-                subject = "Server draft subject",
-                bodyText = "Server draft body",
-            ),
-        )
-        val draftThread = gateway.listThreads(
-            scope = top.xihale.puremail.core.ThreadScope.Mailbox(draftsMailbox.id),
-        ).threads.first()
-        val savedDraftId = draftThread.latest.id
-
-        var reopenedParams: ComposeInitialParams? = null
-        val vm = ComposeViewModel(
-            mailRepository = repo,
-            settingsRepository = settings,
-            initialParams = ComposeInitialParams(
-                mode = ComposeMode.EDIT_DRAFT,
-                accountId = "acc-1",
-                draftEmailId = savedDraftId,
-                threadId = draftThread.threadId,
-                mailboxId = draftsMailbox.id,
-            ),
-            savedStateHandle = SavedStateHandle(),
-            onUndoSend = { reopenedParams = it },
-            autosaveDebounceMs = 5_000L,
-        )
-        advanceUntilIdle()
-        assertEquals(DraftSaveStatus.SAVED, vm.uiState.value.draftSaveStatus)
-
-        // Make unsaved edits on top of the saved draft, then send and undo.
-        vm.updateSubject("Unsaved edited subject")
-        vm.updateBody("Unsaved edited body")
-        vm.send()
-        runCurrent()
-
-        assertTrue(vm.uiState.value.sentSuccess)
-        assertTrue(undoManager.undo())
-        runCurrent()
-
-        val restored = reopenedParams
-        assertNotNull(restored)
-        assertEquals(ComposeMode.EDIT_DRAFT, restored!!.mode)
-        assertEquals(savedDraftId, restored.draftEmailId)
-        assertEquals("Unsaved edited subject", restored.prefillSubject)
-        assertEquals("Unsaved edited body", restored.prefillBody)
-        assertTrue(restored.restoreExactPrefill)
-
-        val restoredVm = ComposeViewModel(
-            mailRepository = repo,
-            settingsRepository = settings,
-            initialParams = restored,
-            savedStateHandle = SavedStateHandle(),
-        )
-        advanceUntilIdle()
-
-        val restoredState = restoredVm.uiState.value
-        assertEquals(ComposeMode.EDIT_DRAFT, restoredState.mode)
-        assertEquals(savedDraftId, restoredState.draftEmailId)
-        assertEquals("Unsaved edited subject", restoredState.subject)
-        assertEquals("Unsaved edited body", restoredState.body)
-        assertEquals(DraftSaveStatus.IDLE, restoredState.draftSaveStatus)
-        assertTrue(restoredState.hasUnsavedChanges)
-        assertEquals("", restoredState.signature)
-        assertFalse(restoredState.includeSentFromFooter)
-
-        // Saving the restored draft replaces the original draftEmailId.
-        restoredVm.saveDraft()
-        advanceUntilIdle()
-        assertEquals(savedDraftId, gateway.savedDrafts.last().draftEmailId)
-    }
-
-    @Test
-    fun `delayed send serializes behind in-flight autosave under saveMutex`() = runTest(testDispatcher) {
-        val delegate = FakeMailCoreGateway(seedSampleData = true)
-        val saveStarted = CompletableDeferred<Unit>()
-        val allowSaveEmit = CompletableDeferred<Unit>()
-        val finishSave = CompletableDeferred<Unit>()
-        val blockingGateway = object : MailCoreGateway by delegate {
-            override suspend fun saveDraft(draft: Draft) {
-                saveStarted.complete(Unit)
-                allowSaveEmit.await()
-                delegate.saveDraft(draft)
-                finishSave.await()
-            }
+            // Saving the restored draft replaces the original draftEmailId.
+            restoredVm.saveDraft()
+            advanceUntilIdle()
+            assertEquals(savedDraftId, gateway.savedDrafts.last().draftEmailId)
         }
-        val settings = InMemorySettingsRepository(UserSettings(undoSendDelaySeconds = 10))
-        val undoManager = UndoManager(backgroundScope)
-        val repo = MailRepository(
-            gateway = blockingGateway,
-            secretStore = InMemorySecretStore(),
-            settingsRepository = settings,
-            undoManager = undoManager,
-            scope = backgroundScope,
-            ioDispatcher = testDispatcher,
-        )
-        repo.boot()
-        advanceUntilIdle()
 
-        var reopenedParams: ComposeInitialParams? = null
-        val vm = ComposeViewModel(
-            mailRepository = repo,
-            settingsRepository = settings,
-            savedStateHandle = SavedStateHandle(),
-            onUndoSend = { reopenedParams = it },
-            autosaveDebounceMs = 5_000L,
-        )
-        advanceUntilIdle()
+    @Test
+    fun `delayed send serializes behind in-flight autosave under saveMutex`() =
+        runTest(testDispatcher) {
+            val delegate = FakeMailCoreGateway(seedSampleData = true)
+            val saveStarted = CompletableDeferred<Unit>()
+            val allowSaveEmit = CompletableDeferred<Unit>()
+            val finishSave = CompletableDeferred<Unit>()
+            val blockingGateway =
+                object : MailCoreGateway by delegate {
+                    override suspend fun saveDraft(draft: Draft) {
+                        saveStarted.complete(Unit)
+                        allowSaveEmit.await()
+                        delegate.saveDraft(draft)
+                        finishSave.await()
+                    }
+                }
+            val settings = InMemorySettingsRepository(UserSettings(undoSendDelaySeconds = 10))
+            val undoManager = UndoManager(backgroundScope)
+            val repo =
+                MailRepository(
+                    gateway = blockingGateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settings,
+                    undoManager = undoManager,
+                    scope = backgroundScope,
+                    ioDispatcher = testDispatcher,
+                )
+            repo.boot()
+            advanceUntilIdle()
 
-        vm.updateRecipientInput(RecipientField.TO, "alice@example.com,")
-        vm.updateSubject("Racing autosave")
-        vm.updateBody("Draft body in flight")
+            var reopenedParams: ComposeInitialParams? = null
+            val vm =
+                ComposeViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    savedStateHandle = SavedStateHandle(),
+                    onUndoSend = { reopenedParams = it },
+                    autosaveDebounceMs = 5_000L,
+                )
+            advanceUntilIdle()
 
-        // Trigger an autosave that holds saveMutex while suspended inside saveDraft.
-        vm.onScreenStop()
-        runCurrent()
-        assertTrue(saveStarted.isCompleted)
-        assertNull(vm.uiState.value.draftEmailId)
+            vm.updateRecipientInput(RecipientField.TO, "alice@example.com,")
+            vm.updateSubject("Racing autosave")
+            vm.updateBody("Draft body in flight")
 
-        // Trigger delayed send while autosave is still holding saveMutex and draftEmailId is still null.
-        vm.send()
-        runCurrent()
+            // Trigger an autosave that holds saveMutex while suspended inside saveDraft.
+            vm.onScreenStop()
+            runCurrent()
+            assertTrue(saveStarted.isCompleted)
+            assertNull(vm.uiState.value.draftEmailId)
 
-        // sendWithUndo must wait for saveMutex instead of enqueuing while autosave is in flight.
-        assertEquals(ComposeStatus.Sending, vm.uiState.value.status)
-        assertNull(undoManager.activeEntry.value)
-        assertEquals(0, delegate.sentDrafts.size)
+            // Trigger delayed send while autosave is still holding saveMutex and draftEmailId is still null.
+            vm.send()
+            runCurrent()
 
-        // Let saveDraft persist and emit DraftSaved while saveMutex is still held.
-        allowSaveEmit.complete(Unit)
-        runCurrent()
+            // sendWithUndo must wait for saveMutex instead of enqueuing while autosave is in flight.
+            assertEquals(ComposeStatus.Sending, vm.uiState.value.status)
+            assertNull(undoManager.activeEntry.value)
+            assertEquals(0, delegate.sentDrafts.size)
 
-        val draftsMailbox = delegate.listMailboxes("acc-1").first { it.role == MailboxRole.DRAFTS }
-        val autosavedDraftId = delegate.listThreads(
-            scope = top.xihale.puremail.core.ThreadScope.Mailbox(draftsMailbox.id),
-        ).threads.first().latest.id
-        assertEquals(autosavedDraftId, vm.uiState.value.draftEmailId)
-        assertNull(undoManager.activeEntry.value)
+            // Let saveDraft persist and emit DraftSaved while saveMutex is still held.
+            allowSaveEmit.complete(Unit)
+            runCurrent()
 
-        // Release saveMutex so delayed send runs and reads the updated _uiState.value inside the lock.
-        finishSave.complete(Unit)
-        runCurrent()
+            val draftsMailbox = delegate.listMailboxes("acc-1").first { it.role == MailboxRole.DRAFTS }
+            val autosavedDraftId =
+                delegate
+                    .listThreads(
+                        scope =
+                            top.xihale.puremail.core.ThreadScope
+                                .Mailbox(draftsMailbox.id),
+                    ).threads
+                    .first()
+                    .latest.id
+            assertEquals(autosavedDraftId, vm.uiState.value.draftEmailId)
+            assertNull(undoManager.activeEntry.value)
 
-        assertTrue(vm.uiState.value.sentSuccess)
-        assertNotNull(undoManager.activeEntry.value)
-        assertEquals(1, delegate.savedDrafts.size)
+            // Release saveMutex so delayed send runs and reads the updated _uiState.value inside the lock.
+            finishSave.complete(Unit)
+            runCurrent()
 
-        // Undo should receive the draftEmailId assigned by the in-flight autosave.
-        assertTrue(undoManager.undo())
-        runCurrent()
-        assertEquals(autosavedDraftId, reopenedParams?.draftEmailId)
-    }
+            assertTrue(vm.uiState.value.sentSuccess)
+            assertNotNull(undoManager.activeEntry.value)
+            assertEquals(1, delegate.savedDrafts.size)
+
+            // Undo should receive the draftEmailId assigned by the in-flight autosave.
+            assertTrue(undoManager.undo())
+            runCurrent()
+            assertEquals(autosavedDraftId, reopenedParams?.draftEmailId)
+        }
 }

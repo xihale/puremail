@@ -29,19 +29,21 @@ fun ConfirmDialog(
 ) {
     StationeryDialog(
         onDismissRequest = onDismissRequest,
-        icon = icon?.let { vector ->
-            {
-                Icon(
-                    imageVector = vector,
-                    contentDescription = null,
-                    tint = if (isDestructive) {
-                        MaterialTheme.colorScheme.error
-                    } else {
-                        MaterialTheme.colorScheme.primary
-                    },
-                )
-            }
-        },
+        icon =
+            icon?.let { vector ->
+                {
+                    Icon(
+                        imageVector = vector,
+                        contentDescription = null,
+                        tint =
+                            if (isDestructive) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.primary
+                            },
+                    )
+                }
+            },
         title = {
             Text(
                 text = title,
@@ -59,14 +61,15 @@ fun ConfirmDialog(
             Button(
                 onClick = onConfirm,
                 shape = CircleShape,
-                colors = if (isDestructive) {
-                    ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.error,
-                        contentColor = MaterialTheme.colorScheme.onError,
-                    )
-                } else {
-                    ButtonDefaults.buttonColors()
-                },
+                colors =
+                    if (isDestructive) {
+                        ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.error,
+                            contentColor = MaterialTheme.colorScheme.onError,
+                        )
+                    } else {
+                        ButtonDefaults.buttonColors()
+                    },
             ) {
                 Text(text = confirmLabel)
             }

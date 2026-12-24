@@ -7,7 +7,6 @@ import top.xihale.puremail.util.UserFacingErrorMapper
  * before diagnostic entries are persisted in the on-device ring buffer or exported.
  */
 object DiagnosticRedactor {
-
     private val EMAIL_ADDRESS_REGEX =
         Regex("""(?i)\b[A-Z0-9._%+\-]+@[A-Z0-9.\-]+\.[A-Z]{2,}\b""")
 
@@ -28,10 +27,12 @@ object DiagnosticRedactor {
      */
     fun sanitizeEntry(raw: String?): String? {
         if (raw.isNullOrBlank()) return null
-        val firstLine = raw.lineSequence()
-            .map { it.trim() }
-            .firstOrNull { it.isNotEmpty() }
-            ?: return null
+        val firstLine =
+            raw
+                .lineSequence()
+                .map { it.trim() }
+                .firstOrNull { it.isNotEmpty() }
+                ?: return null
         val preRedacted = redactExtraPatterns(firstLine)
         val sanitized = UserFacingErrorMapper.sanitizeDiagnostic(preRedacted) ?: return null
         return redactExtraPatterns(sanitized)
@@ -42,24 +43,26 @@ object DiagnosticRedactor {
      * so no raw credentials, email addresses, or message subjects can ever be written to disk.
      */
     fun sanitizeExportBundle(rawBundle: String): String =
-        rawBundle.lineSequence()
+        rawBundle
+            .lineSequence()
             .map { line ->
                 if (line.isBlank()) {
                     ""
                 } else {
                     sanitizeEntry(line).orEmpty()
                 }
-            }
-            .joinToString(separator = "\n")
+            }.joinToString(separator = "\n")
 
     private fun redactExtraPatterns(input: String): String {
         val withoutBasic = BASIC_AUTH_REGEX.replace(input, "Basic [redacted]")
-        val withoutExtraKeys = EXTRA_SENSITIVE_KEY_VALUE_REGEX.replace(withoutBasic) { match ->
-            "${match.groupValues[1]}${match.groupValues[2]}[redacted]"
-        }
-        val withoutSubjects = MESSAGE_SUBJECT_REGEX.replace(withoutExtraKeys) { match ->
-            "${match.groupValues[1]}${match.groupValues[2]}[redacted-subject]"
-        }
+        val withoutExtraKeys =
+            EXTRA_SENSITIVE_KEY_VALUE_REGEX.replace(withoutBasic) { match ->
+                "${match.groupValues[1]}${match.groupValues[2]}[redacted]"
+            }
+        val withoutSubjects =
+            MESSAGE_SUBJECT_REGEX.replace(withoutExtraKeys) { match ->
+                "${match.groupValues[1]}${match.groupValues[2]}[redacted-subject]"
+            }
         return EMAIL_ADDRESS_REGEX.replace(withoutSubjects, "[redacted-email]")
     }
 }

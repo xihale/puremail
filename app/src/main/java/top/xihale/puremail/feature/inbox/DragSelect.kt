@@ -25,16 +25,24 @@ import top.xihale.puremail.core.InboxListItem
 import top.xihale.puremail.ui.haptics.PureMailHaptics
 import kotlin.math.abs
 
-internal fun itemThreadKeys(item: InboxListItem): List<String> = when (item) {
-    is InboxListItem.SingleThread -> listOf(item.thread.key)
-    is InboxListItem.BurstBundle -> item.threads.map { it.key }
-}
-
-internal fun isItemFullySelected(item: InboxListItem, selectedKeys: Set<String>): Boolean =
+internal fun itemThreadKeys(item: InboxListItem): List<String> =
     when (item) {
-        is InboxListItem.SingleThread -> item.thread.key in selectedKeys
-        is InboxListItem.BurstBundle ->
+        is InboxListItem.SingleThread -> listOf(item.thread.key)
+        is InboxListItem.BurstBundle -> item.threads.map { it.key }
+    }
+
+internal fun isItemFullySelected(
+    item: InboxListItem,
+    selectedKeys: Set<String>,
+): Boolean =
+    when (item) {
+        is InboxListItem.SingleThread -> {
+            item.thread.key in selectedKeys
+        }
+
+        is InboxListItem.BurstBundle -> {
             item.threads.isNotEmpty() && item.threads.all { it.key in selectedKeys }
+        }
     }
 
 internal fun computeDragSelectionKeys(
@@ -72,19 +80,21 @@ internal fun findContentItemIndexAtY(
     val contentItems = visibleItems.filter { it.index in 0 until itemCount }
     if (contentItems.isEmpty()) return null
 
-    contentItems.firstOrNull { info ->
-        pointerY >= info.offset && pointerY < info.offset + info.size
-    }?.let { return it.index }
+    contentItems
+        .firstOrNull { info ->
+            pointerY >= info.offset && pointerY < info.offset + info.size
+        }?.let { return it.index }
 
     val first = contentItems.first()
     if (pointerY < first.offset) return first.index
     val last = contentItems.last()
     if (pointerY >= last.offset + last.size) return last.index
 
-    return contentItems.minByOrNull { info ->
-        val center = info.offset + info.size / 2f
-        abs(pointerY - center)
-    }?.index
+    return contentItems
+        .minByOrNull { info ->
+            val center = info.offset + info.size / 2f
+            abs(pointerY - center)
+        }?.index
 }
 
 internal fun computeAutoScrollSpeedPx(
@@ -99,11 +109,15 @@ internal fun computeAutoScrollSpeedPx(
             val fraction = ((edgeThresholdPx - pointerY) / edgeThresholdPx).coerceIn(0f, 1f)
             -maxSpeedPx * fraction
         }
+
         pointerY > viewportHeight - edgeThresholdPx -> {
             val fraction = ((pointerY - (viewportHeight - edgeThresholdPx)) / edgeThresholdPx).coerceIn(0f, 1f)
             maxSpeedPx * fraction
         }
-        else -> 0f
+
+        else -> {
+            0f
+        }
     }
 }
 
@@ -146,13 +160,14 @@ internal fun Modifier.dragToSelect(
         val startIndex = dragStartIndex ?: return
         if (targetIndex == lastTargetIndex) return
         lastTargetIndex = targetIndex
-        val updated = computeDragSelectionKeys(
-            initialSelected = initialSelectedKeys,
-            items = currentItems,
-            startIndex = startIndex,
-            endIndex = targetIndex,
-            selectMode = dragSelectMode,
-        )
+        val updated =
+            computeDragSelectionKeys(
+                initialSelected = initialSelectedKeys,
+                items = currentItems,
+                startIndex = startIndex,
+                endIndex = targetIndex,
+                selectMode = dragSelectMode,
+            )
         currentOnSelectionChange(updated)
         currentHaptics.segmentTick()
     }
@@ -161,21 +176,25 @@ internal fun Modifier.dragToSelect(
         if (!isDragging) return@LaunchedEffect
         while (isActive && isDragging) {
             withFrameNanos { }
-            val viewportHeight = listState.layoutInfo.viewportSize.height.toFloat()
-            val speed = computeAutoScrollSpeedPx(
-                pointerY = currentPointerY,
-                viewportHeight = viewportHeight,
-                edgeThresholdPx = edgeThresholdPx,
-                maxSpeedPx = maxScrollSpeedPx,
-            )
+            val viewportHeight =
+                listState.layoutInfo.viewportSize.height
+                    .toFloat()
+            val speed =
+                computeAutoScrollSpeedPx(
+                    pointerY = currentPointerY,
+                    viewportHeight = viewportHeight,
+                    edgeThresholdPx = edgeThresholdPx,
+                    maxSpeedPx = maxScrollSpeedPx,
+                )
             if (speed != 0f) {
                 val scrolled = listState.scrollBy(speed)
                 if (scrolled != 0f) {
-                    val targetIndex = findContentItemIndexAtY(
-                        visibleItems = listState.layoutInfo.visibleItemsInfo,
-                        itemCount = currentItems.size,
-                        pointerY = currentPointerY,
-                    )
+                    val targetIndex =
+                        findContentItemIndexAtY(
+                            visibleItems = listState.layoutInfo.visibleItemsInfo,
+                            itemCount = currentItems.size,
+                            pointerY = currentPointerY,
+                        )
                     if (targetIndex != null) {
                         applyDragRange(targetIndex)
                     }
@@ -191,11 +210,12 @@ internal fun Modifier.dragToSelect(
 
             val longPress = awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
             val itemsSnapshot = currentItems
-            val startIndex = findContentItemIndexAtY(
-                visibleItems = listState.layoutInfo.visibleItemsInfo,
-                itemCount = itemsSnapshot.size,
-                pointerY = longPress.position.y,
-            ) ?: return@awaitEachGesture
+            val startIndex =
+                findContentItemIndexAtY(
+                    visibleItems = listState.layoutInfo.visibleItemsInfo,
+                    itemCount = itemsSnapshot.size,
+                    pointerY = longPress.position.y,
+                ) ?: return@awaitEachGesture
 
             val anchorItem = itemsSnapshot.getOrNull(startIndex) ?: return@awaitEachGesture
             val snapshotSelected = currentSelectedKeys
@@ -233,11 +253,12 @@ internal fun Modifier.dragToSelect(
                     if (change.positionChanged()) {
                         change.consume()
                         currentPointerY = change.position.y
-                        val targetIndex = findContentItemIndexAtY(
-                            visibleItems = listState.layoutInfo.visibleItemsInfo,
-                            itemCount = currentItems.size,
-                            pointerY = currentPointerY,
-                        )
+                        val targetIndex =
+                            findContentItemIndexAtY(
+                                visibleItems = listState.layoutInfo.visibleItemsInfo,
+                                itemCount = currentItems.size,
+                                pointerY = currentPointerY,
+                            )
                         if (targetIndex != null) {
                             applyDragRange(targetIndex)
                         }

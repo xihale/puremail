@@ -20,13 +20,16 @@ import top.xihale.puremail.PureMailApp
  * Uses Doze-friendly `setAndAllowWhileIdle` (no `SCHEDULE_EXACT_ALARM` permission required).
  */
 class PushAlarmReceiver : BroadcastReceiver() {
-
-    override fun onReceive(context: Context, intent: Intent) {
+    override fun onReceive(
+        context: Context,
+        intent: Intent,
+    ) {
         val appContext = context.applicationContext
-        val app = appContext as? PureMailApp ?: run {
-            cancel(appContext)
-            return
-        }
+        val app =
+            appContext as? PureMailApp ?: run {
+                cancel(appContext)
+                return
+            }
         val pending = goAsync()
         scope.launch {
             try {
@@ -36,9 +39,10 @@ class PushAlarmReceiver : BroadcastReceiver() {
                 }
                 val settings = container.settingsRepository.settings.value
                 val intervalMinutes = settings.backgroundSyncIntervalMinutes
-                val shouldRun = settings.setupGuideCompleted &&
-                    resolveBackgroundDeliveryMode(settings) == BackgroundDeliveryMode.PERIODIC_POLL &&
-                    intervalMinutes < SyncScheduler.WORK_MANAGER_MIN_INTERVAL_MINUTES
+                val shouldRun =
+                    settings.setupGuideCompleted &&
+                        resolveBackgroundDeliveryMode(settings) == BackgroundDeliveryMode.PERIODIC_POLL &&
+                        intervalMinutes < SyncScheduler.WORK_MANAGER_MIN_INTERVAL_MINUTES
                 if (!shouldRun) {
                     cancel(appContext)
                     return@launch
@@ -56,7 +60,10 @@ class PushAlarmReceiver : BroadcastReceiver() {
         private const val SETTINGS_LOAD_TIMEOUT_MS = 5_000L
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-        fun schedule(context: Context, intervalMinutes: Long) {
+        fun schedule(
+            context: Context,
+            intervalMinutes: Long,
+        ) {
             val appContext = context.applicationContext
             val alarmManager = appContext.getSystemService(AlarmManager::class.java) ?: return
             val clampedMinutes = intervalMinutes.coerceIn(1L, 14L)

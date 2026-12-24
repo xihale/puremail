@@ -37,12 +37,24 @@ android {
     testOptions {
         unitTests.isReturnDefaultValues = true
     }
+
+    lint {
+        abortOnError = true
+        warningsAsErrors = true
+        checkTestSources = true
+        // Dependency updates are managed by Dependabot; version-freshness checks would cause non-deterministic CI failures.
+        disable += setOf("AndroidGradlePluginVersion", "GradleDependency", "NewerVersionAvailable")
+    }
 }
 
 dependencies {
     api(libs.kotlinx.coroutines.core)
     implementation(libs.kotlinx.coroutines.android)
-    implementation("${libs.jna.get().module}:${libs.jna.get().version}@aar")
+    implementation(libs.jna) {
+        artifact {
+            type = "aar"
+        }
+    }
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)

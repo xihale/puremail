@@ -11,7 +11,6 @@ import java.util.concurrent.atomic.AtomicInteger
 class FakeMailCoreGateway(
     seedSampleData: Boolean = true,
 ) : MailCoreGateway {
-
     private val _events = MutableSharedFlow<CoreEvent>(extraBufferCapacity = 64)
     override val events: SharedFlow<CoreEvent> = _events.asSharedFlow()
 
@@ -32,7 +31,10 @@ class FakeMailCoreGateway(
     var remoteSearchFailedAccounts: List<String> = emptyList()
     var remoteSearchError: Throwable? = null
 
-    fun seedRemoteOnlyEmail(email: EmailSummary, mailboxId: String) {
+    fun seedRemoteOnlyEmail(
+        email: EmailSummary,
+        mailboxId: String,
+    ) {
         remoteOnlyEmails[email.id] = email to mailboxId
     }
 
@@ -52,7 +54,11 @@ class FakeMailCoreGateway(
     ) {
         emails[email.id] = email.copy(category = category)
         emailMailbox[email.id] = mailboxId
-        email.from.firstOrNull()?.email?.lowercase()?.let { senderCategories[it] = category }
+        email.from
+            .firstOrNull()
+            ?.email
+            ?.lowercase()
+            ?.let { senderCategories[it] = category }
         if (listId != null) {
             emailListIds[email.id] = listId
         }
@@ -83,107 +89,118 @@ class FakeMailCoreGateway(
         _events.tryEmit(event)
     }
 
-    fun seedPendingNewMail(accountId: String, messages: List<NewMessage>) {
+    fun seedPendingNewMail(
+        accountId: String,
+        messages: List<NewMessage>,
+    ) {
         pendingNewMail.getOrPut(accountId) { mutableListOf() }.addAll(messages)
     }
 
     private fun seedDefaultData() {
-        val personal = Account(
-            id = "acc-1",
-            email = "alex@openmailbox.dev",
-            displayName = "Alex Mercer",
-            username = "alex@openmailbox.dev",
-            imap = ServerEndpoint("imap.openmailbox.dev", 993, Security.TLS),
-            smtp = ServerEndpoint("smtp.openmailbox.dev", 465, Security.TLS),
-            color = 0xFF109BE6L,
-            authentication = Authentication.PASSWORD,
-        )
-        val work = Account(
-            id = "acc-2",
-            email = "alex.mercer@soluce.io",
-            displayName = "Alex (Work)",
-            username = "alex.mercer@soluce.io",
-            imap = ServerEndpoint("imap.soluce.io", 993, Security.TLS),
-            smtp = ServerEndpoint("smtp.soluce.io", 587, Security.START_TLS),
-            color = 0xFF2E7D32L,
-            authentication = Authentication.GOOGLE,
-        )
+        val personal =
+            Account(
+                id = "acc-1",
+                email = "alex@openmailbox.dev",
+                displayName = "Alex Mercer",
+                username = "alex@openmailbox.dev",
+                imap = ServerEndpoint("imap.openmailbox.dev", 993, Security.TLS),
+                smtp = ServerEndpoint("smtp.openmailbox.dev", 465, Security.TLS),
+                color = 0xFF109BE6L,
+                authentication = Authentication.PASSWORD,
+            )
+        val work =
+            Account(
+                id = "acc-2",
+                email = "alex.mercer@soluce.io",
+                displayName = "Alex (Work)",
+                username = "alex.mercer@soluce.io",
+                imap = ServerEndpoint("imap.soluce.io", 993, Security.TLS),
+                smtp = ServerEndpoint("smtp.soluce.io", 587, Security.START_TLS),
+                color = 0xFF2E7D32L,
+                authentication = Authentication.GOOGLE,
+            )
         accounts += listOf(personal, work)
 
-        mailboxes += listOf(
-            Mailbox("1", personal.id, "Inbox", 0, null, MailboxRole.INBOX, true, 4, 2),
-            Mailbox("2", personal.id, "Sent", 0, null, MailboxRole.SENT, true, 1, 0),
-            Mailbox("3", personal.id, "Drafts", 0, null, MailboxRole.DRAFTS, true, 0, 0),
-            Mailbox("4", personal.id, "Archive", 0, null, MailboxRole.ARCHIVE, true, 0, 0),
-            Mailbox("5", personal.id, "Junk", 0, null, MailboxRole.JUNK, true, 0, 0),
-            Mailbox("6", personal.id, "Trash", 0, null, MailboxRole.TRASH, true, 0, 0),
-            Mailbox("11", work.id, "Inbox", 0, null, MailboxRole.INBOX, true, 2, 1),
-            Mailbox("12", work.id, "Sent", 0, null, MailboxRole.SENT, true, 0, 0),
-            Mailbox("13", work.id, "Archive", 0, null, MailboxRole.ARCHIVE, true, 0, 0),
-            Mailbox("14", work.id, "Trash", 0, null, MailboxRole.TRASH, true, 0, 0),
-        )
+        mailboxes +=
+            listOf(
+                Mailbox("1", personal.id, "Inbox", 0, null, MailboxRole.INBOX, true, 4, 2),
+                Mailbox("2", personal.id, "Sent", 0, null, MailboxRole.SENT, true, 1, 0),
+                Mailbox("3", personal.id, "Drafts", 0, null, MailboxRole.DRAFTS, true, 0, 0),
+                Mailbox("4", personal.id, "Archive", 0, null, MailboxRole.ARCHIVE, true, 0, 0),
+                Mailbox("5", personal.id, "Junk", 0, null, MailboxRole.JUNK, true, 0, 0),
+                Mailbox("6", personal.id, "Trash", 0, null, MailboxRole.TRASH, true, 0, 0),
+                Mailbox("11", work.id, "Inbox", 0, null, MailboxRole.INBOX, true, 2, 1),
+                Mailbox("12", work.id, "Sent", 0, null, MailboxRole.SENT, true, 0, 0),
+                Mailbox("13", work.id, "Archive", 0, null, MailboxRole.ARCHIVE, true, 0, 0),
+                Mailbox("14", work.id, "Trash", 0, null, MailboxRole.TRASH, true, 0, 0),
+            )
 
         val now = 1_765_850_000_000.0
-        val e1 = EmailSummary(
-            id = "101",
-            accountId = personal.id,
-            threadId = "201",
-            subject = "Material 3 Expressive design review",
-            from = listOf(Address("Maya Lin", "maya@design.studio")),
-            to = listOf(Address("Alex Mercer", personal.email)),
-            preview = "Here are the updated Cerulean tonal palettes and spring motion specs...",
-            receivedAt = now - 600_000,
-            isSeen = false,
-            isFlagged = true,
-            hasAttachment = true,
-        )
-        val e1Reply = EmailSummary(
-            id = "102",
-            accountId = personal.id,
-            threadId = "201",
-            subject = "Re: Material 3 Expressive design review",
-            from = listOf(Address("Alex Mercer", personal.email)),
-            to = listOf(Address("Maya Lin", "maya@design.studio")),
-            preview = "Looks awesome! Let's ship the floating toolbar and split reply button.",
-            receivedAt = now - 300_000,
-            isSeen = true,
-            isAnswered = true,
-        )
-        val e2 = EmailSummary(
-            id = "103",
-            accountId = personal.id,
-            threadId = "202",
-            subject = "Your flight receipt — SFO to ZRH",
-            from = listOf(Address("Swiss Air", "receipts@swiss.example")),
-            to = listOf(Address("Alex Mercer", personal.email)),
-            preview = "Confirmation #LX39A — Departure Friday 19:20 from Terminal I.",
-            receivedAt = now - 3_600_000,
-            isSeen = false,
-            hasAttachment = true,
-        )
-        val e3 = EmailSummary(
-            id = "104",
-            accountId = personal.id,
-            threadId = "203",
-            subject = "Weekly Rust & Android Digest #84",
-            from = listOf(Address("Rust Weekly", "newsletter@rustdigest.example")),
-            to = listOf(Address("Alex Mercer", personal.email)),
-            preview = "UniFFI 0.31, zero-copy IMAP parsing, and Jetpack Compose 1.10 highlights.",
-            receivedAt = now - 7_200_000,
-            isSeen = true,
-        )
-        val e4 = EmailSummary(
-            id = "105",
-            accountId = work.id,
-            threadId = "204",
-            subject = "Q4 Architecture Sync — Invite",
-            from = listOf(Address("Samir Patel", "samir@soluce.io")),
-            to = listOf(Address("Alex (Work)", work.email)),
-            cc = listOf(Address("Team", "eng@soluce.io")),
-            preview = "Let's finalize the native Android rollout checklist tomorrow at 10:00.",
-            receivedAt = now - 1_800_000,
-            isSeen = false,
-        )
+        val e1 =
+            EmailSummary(
+                id = "101",
+                accountId = personal.id,
+                threadId = "201",
+                subject = "Material 3 Expressive design review",
+                from = listOf(Address("Maya Lin", "maya@design.studio")),
+                to = listOf(Address("Alex Mercer", personal.email)),
+                preview = "Here are the updated Cerulean tonal palettes and spring motion specs...",
+                receivedAt = now - 600_000,
+                isSeen = false,
+                isFlagged = true,
+                hasAttachment = true,
+            )
+        val e1Reply =
+            EmailSummary(
+                id = "102",
+                accountId = personal.id,
+                threadId = "201",
+                subject = "Re: Material 3 Expressive design review",
+                from = listOf(Address("Alex Mercer", personal.email)),
+                to = listOf(Address("Maya Lin", "maya@design.studio")),
+                preview = "Looks awesome! Let's ship the floating toolbar and split reply button.",
+                receivedAt = now - 300_000,
+                isSeen = true,
+                isAnswered = true,
+            )
+        val e2 =
+            EmailSummary(
+                id = "103",
+                accountId = personal.id,
+                threadId = "202",
+                subject = "Your flight receipt — SFO to ZRH",
+                from = listOf(Address("Swiss Air", "receipts@swiss.example")),
+                to = listOf(Address("Alex Mercer", personal.email)),
+                preview = "Confirmation #LX39A — Departure Friday 19:20 from Terminal I.",
+                receivedAt = now - 3_600_000,
+                isSeen = false,
+                hasAttachment = true,
+            )
+        val e3 =
+            EmailSummary(
+                id = "104",
+                accountId = personal.id,
+                threadId = "203",
+                subject = "Weekly Rust & Android Digest #84",
+                from = listOf(Address("Rust Weekly", "newsletter@rustdigest.example")),
+                to = listOf(Address("Alex Mercer", personal.email)),
+                preview = "UniFFI 0.31, zero-copy IMAP parsing, and Jetpack Compose 1.10 highlights.",
+                receivedAt = now - 7_200_000,
+                isSeen = true,
+            )
+        val e4 =
+            EmailSummary(
+                id = "105",
+                accountId = work.id,
+                threadId = "204",
+                subject = "Q4 Architecture Sync — Invite",
+                from = listOf(Address("Samir Patel", "samir@soluce.io")),
+                to = listOf(Address("Alex (Work)", work.email)),
+                cc = listOf(Address("Team", "eng@soluce.io")),
+                preview = "Let's finalize the native Android rollout checklist tomorrow at 10:00.",
+                receivedAt = now - 1_800_000,
+                isSeen = false,
+            )
 
         listOf(
             e1 to "1",
@@ -199,53 +216,62 @@ class FakeMailCoreGateway(
         senderCategories["receipts@swiss.example"] = Category.TRANSACTIONS
         senderCategories["newsletter@rustdigest.example"] = Category.UPDATES
 
-        bodies["101"] = RenderedBody(
-            html = "<p>Hi Alex,</p><p>Here are the updated <b>Cerulean</b> tonal palettes and spring motion specs for OpenMailbox.</p>",
-            text = "Hi Alex,\n\nHere are the updated Cerulean tonal palettes and spring motion specs for OpenMailbox.",
-            hasRemoteContent = true,
-            attachments = listOf(
-                Attachment(0, "m3-expressive-tokens.pdf", "application/pdf", 248_512.0),
-            ),
-        )
-        bodies["102"] = RenderedBody(
-            html = "<p>Looks awesome! Let's ship the floating toolbar and split reply button.</p>",
-            text = "Looks awesome! Let's ship the floating toolbar and split reply button.",
-        )
-        bodies["103"] = RenderedBody(
-            html = "<p>Confirmation <b>#LX39A</b> — Departure Friday 19:20 from Terminal I.</p>",
-            text = "Confirmation #LX39A — Departure Friday 19:20 from Terminal I.",
-            attachments = listOf(
-                Attachment(0, "boarding-pass.pdf", "application/pdf", 124_000.0),
-            ),
-        )
-        bodies["104"] = RenderedBody(
-            html = "<p>UniFFI 0.31, zero-copy IMAP parsing, and Jetpack Compose highlights.</p>",
-            text = "UniFFI 0.31, zero-copy IMAP parsing, and Jetpack Compose highlights.",
-            unsubscribe = Unsubscribe(
-                httpsUrl = "https://rustdigest.example/unsubscribe",
-                oneClick = true,
-            ),
-        )
-        bodies["105"] = RenderedBody(
-            html = "<p>Let's finalize the native Android rollout checklist tomorrow at 10:00.</p>",
-            text = "Let's finalize the native Android rollout checklist tomorrow at 10:00.",
-            calendar = listOf(
-                "BEGIN:VCALENDAR",
-                "VERSION:2.0",
-                "METHOD:REQUEST",
-                "BEGIN:VEVENT",
-                "UID:q4-arch-sync-105@soluce.io",
-                "SEQUENCE:1",
-                "DTSTART:20261015T140000Z",
-                "DTEND:20261015T150000Z",
-                "SUMMARY:Q4 Architecture Sync",
-                "LOCATION:Studio B / Meet",
-                "DESCRIPTION:Finalize native Android rollout checklist",
-                "ORGANIZER;CN=\"Samir Patel\":mailto:samir@soluce.io",
-                "END:VEVENT",
-                "END:VCALENDAR",
-            ).joinToString("\r\n"),
-        )
+        bodies["101"] =
+            RenderedBody(
+                html = "<p>Hi Alex,</p><p>Here are the updated <b>Cerulean</b> tonal palettes and spring motion specs for OpenMailbox.</p>",
+                text = "Hi Alex,\n\nHere are the updated Cerulean tonal palettes and spring motion specs for OpenMailbox.",
+                hasRemoteContent = true,
+                attachments =
+                    listOf(
+                        Attachment(0, "m3-expressive-tokens.pdf", "application/pdf", 248_512.0),
+                    ),
+            )
+        bodies["102"] =
+            RenderedBody(
+                html = "<p>Looks awesome! Let's ship the floating toolbar and split reply button.</p>",
+                text = "Looks awesome! Let's ship the floating toolbar and split reply button.",
+            )
+        bodies["103"] =
+            RenderedBody(
+                html = "<p>Confirmation <b>#LX39A</b> — Departure Friday 19:20 from Terminal I.</p>",
+                text = "Confirmation #LX39A — Departure Friday 19:20 from Terminal I.",
+                attachments =
+                    listOf(
+                        Attachment(0, "boarding-pass.pdf", "application/pdf", 124_000.0),
+                    ),
+            )
+        bodies["104"] =
+            RenderedBody(
+                html = "<p>UniFFI 0.31, zero-copy IMAP parsing, and Jetpack Compose highlights.</p>",
+                text = "UniFFI 0.31, zero-copy IMAP parsing, and Jetpack Compose highlights.",
+                unsubscribe =
+                    Unsubscribe(
+                        httpsUrl = "https://rustdigest.example/unsubscribe",
+                        oneClick = true,
+                    ),
+            )
+        bodies["105"] =
+            RenderedBody(
+                html = "<p>Let's finalize the native Android rollout checklist tomorrow at 10:00.</p>",
+                text = "Let's finalize the native Android rollout checklist tomorrow at 10:00.",
+                calendar =
+                    listOf(
+                        "BEGIN:VCALENDAR",
+                        "VERSION:2.0",
+                        "METHOD:REQUEST",
+                        "BEGIN:VEVENT",
+                        "UID:q4-arch-sync-105@soluce.io",
+                        "SEQUENCE:1",
+                        "DTSTART:20261015T140000Z",
+                        "DTEND:20261015T150000Z",
+                        "SUMMARY:Q4 Architecture Sync",
+                        "LOCATION:Studio B / Meet",
+                        "DESCRIPTION:Finalize native Android rollout checklist",
+                        "ORGANIZER;CN=\"Samir Patel\":mailto:samir@soluce.io",
+                        "END:VEVENT",
+                        "END:VCALENDAR",
+                    ).joinToString("\r\n"),
+            )
         recomputeMailboxCounts()
     }
 
@@ -253,11 +279,12 @@ class FakeMailCoreGateway(
         val snoozedThreadIds = reminders.keys.mapNotNull { emails[it]?.threadId }.toSet()
         mailboxes.replaceAll { mb ->
             val inMb = emails.values.filter { emailMailbox[it.id] == mb.id }
-            val unread = if (mb.role == MailboxRole.INBOX) {
-                inMb.count { !it.isSeen && it.threadId !in snoozedThreadIds }
-            } else {
-                inMb.count { !it.isSeen }
-            }
+            val unread =
+                if (mb.role == MailboxRole.INBOX) {
+                    inMb.count { !it.isSeen && it.threadId !in snoozedThreadIds }
+                } else {
+                    inMb.count { !it.isSeen }
+                }
             mb.copy(
                 totalCount = inMb.size,
                 unreadCount = unread,
@@ -266,7 +293,11 @@ class FakeMailCoreGateway(
     }
 
     private fun categoryFor(email: EmailSummary): Category {
-        val sender = email.from.firstOrNull()?.email?.lowercase() ?: return Category.PRIMARY
+        val sender =
+            email.from
+                .firstOrNull()
+                ?.email
+                ?.lowercase() ?: return Category.PRIMARY
         return senderCategories[sender] ?: Category.PRIMARY
     }
 
@@ -287,32 +318,37 @@ class FakeMailCoreGateway(
         if (accounts.any { it.email.equals(config.email, ignoreCase = true) }) {
             throw MailCoreException.AccountExists()
         }
-        val account = Account(
-            id = "acc-${idCounter.incrementAndGet()}",
-            email = config.email,
-            displayName = config.displayName,
-            username = config.username,
-            smtpUsername = config.smtpUsername,
-            imap = config.imap,
-            smtp = config.smtp,
-            color = 0xFF109BE6L,
-            authentication = Authentication.PASSWORD,
-        )
+        val account =
+            Account(
+                id = "acc-${idCounter.incrementAndGet()}",
+                email = config.email,
+                displayName = config.displayName,
+                username = config.username,
+                smtpUsername = config.smtpUsername,
+                imap = config.imap,
+                smtp = config.smtp,
+                color = 0xFF109BE6L,
+                authentication = Authentication.PASSWORD,
+            )
         accounts += account
-        mailboxes += listOf(
-            Mailbox(idCounter.incrementAndGet().toString(), account.id, "Inbox", 0, null, MailboxRole.INBOX),
-            Mailbox(idCounter.incrementAndGet().toString(), account.id, "Sent", 0, null, MailboxRole.SENT),
-            Mailbox(idCounter.incrementAndGet().toString(), account.id, "Drafts", 0, null, MailboxRole.DRAFTS),
-            Mailbox(idCounter.incrementAndGet().toString(), account.id, "Archive", 0, null, MailboxRole.ARCHIVE),
-            Mailbox(idCounter.incrementAndGet().toString(), account.id, "Trash", 0, null, MailboxRole.TRASH),
-        )
+        mailboxes +=
+            listOf(
+                Mailbox(idCounter.incrementAndGet().toString(), account.id, "Inbox", 0, null, MailboxRole.INBOX),
+                Mailbox(idCounter.incrementAndGet().toString(), account.id, "Sent", 0, null, MailboxRole.SENT),
+                Mailbox(idCounter.incrementAndGet().toString(), account.id, "Drafts", 0, null, MailboxRole.DRAFTS),
+                Mailbox(idCounter.incrementAndGet().toString(), account.id, "Archive", 0, null, MailboxRole.ARCHIVE),
+                Mailbox(idCounter.incrementAndGet().toString(), account.id, "Trash", 0, null, MailboxRole.TRASH),
+            )
         unlockedAccounts[account.id] = secret
         if (smtpSecret != null) unlockedSmtp[account.id] = smtpSecret
         _events.tryEmit(CoreEvent.AccountsChanged)
         return account
     }
 
-    override fun beginSignIn(provider: Authentication, loginHint: String?): SignInRequest {
+    override fun beginSignIn(
+        provider: Authentication,
+        loginHint: String?,
+    ): SignInRequest {
         val hint = loginHint?.let { "&login_hint=$it" }.orEmpty()
         return SignInRequest(
             url = "https://auth.openmailbox.dev/${provider.name.lowercase()}?prompt=consent$hint",
@@ -320,9 +356,15 @@ class FakeMailCoreGateway(
         )
     }
 
-    override suspend fun probeOAuth(email: String, imap: ServerEndpoint): String? = null
+    override suspend fun probeOAuth(
+        email: String,
+        imap: ServerEndpoint,
+    ): String? = null
 
-    override suspend fun beginServerSignIn(email: String, servers: ServerConfig): SignInRequest =
+    override suspend fun beginServerSignIn(
+        email: String,
+        servers: ServerConfig,
+    ): SignInRequest =
         SignInRequest(
             url = "https://${servers.imap.host}/oauth/authorize?login_hint=$email",
             redirectUri = "puremail://oauth/callback",
@@ -334,30 +376,43 @@ class FakeMailCoreGateway(
             redirectUri = "puremail://oauth/callback",
         )
 
-    override suspend fun addOAuthAccount(callbackUrl: String, displayName: String): Account {
+    override suspend fun addOAuthAccount(
+        callbackUrl: String,
+        displayName: String,
+    ): Account {
         val email = "oauth-${idCounter.incrementAndGet()}@example.com"
         return addAccount(
-            config = AccountConfig(
-                email = email,
-                displayName = displayName,
-                username = email,
-                imap = ServerEndpoint("imap.example.com", 993, Security.TLS),
-                smtp = ServerEndpoint("smtp.example.com", 465, Security.TLS),
-            ),
+            config =
+                AccountConfig(
+                    email = email,
+                    displayName = displayName,
+                    username = email,
+                    imap = ServerEndpoint("imap.example.com", 993, Security.TLS),
+                    smtp = ServerEndpoint("smtp.example.com", 465, Security.TLS),
+                ),
             secret = "oauth-token",
         )
     }
 
-    override suspend fun reauthorize(accountId: String, callbackUrl: String) {
+    override suspend fun reauthorize(
+        accountId: String,
+        callbackUrl: String,
+    ) {
         if (accounts.none { it.id == accountId }) throw MailCoreException.NotFound()
         _events.tryEmit(CoreEvent.SyncState(accountId, SyncStatus.Idle(System.currentTimeMillis().toDouble())))
     }
 
-    override fun unlockAccount(accountId: String, secret: String) {
+    override fun unlockAccount(
+        accountId: String,
+        secret: String,
+    ) {
         unlockedAccounts[accountId] = secret
     }
 
-    override fun unlockSmtp(accountId: String, secret: String) {
+    override fun unlockSmtp(
+        accountId: String,
+        secret: String,
+    ) {
         unlockedSmtp[accountId] = secret
     }
 
@@ -369,12 +424,13 @@ class FakeMailCoreGateway(
     ) {
         val idx = accounts.indexOfFirst { it.id == accountId }
         if (idx < 0) throw MailCoreException.NotFound()
-        accounts[idx] = accounts[idx].copy(
-            imap = servers.imap,
-            smtp = servers.smtp,
-            username = servers.username,
-            smtpUsername = servers.smtpUsername,
-        )
+        accounts[idx] =
+            accounts[idx].copy(
+                imap = servers.imap,
+                smtp = servers.smtp,
+                username = servers.username,
+                smtpUsername = servers.smtpUsername,
+            )
         if (secret != null) unlockedAccounts[accountId] = secret
         if (smtpSecret != null) unlockedSmtp[accountId] = smtpSecret
         _events.tryEmit(CoreEvent.AccountsChanged)
@@ -382,14 +438,20 @@ class FakeMailCoreGateway(
 
     override suspend fun listAccounts(): List<Account> = accounts.toList()
 
-    override suspend fun renameAccount(accountId: String, displayName: String) {
+    override suspend fun renameAccount(
+        accountId: String,
+        displayName: String,
+    ) {
         val idx = accounts.indexOfFirst { it.id == accountId }
         if (idx < 0) throw MailCoreException.NotFound()
         accounts[idx] = accounts[idx].copy(displayName = displayName)
         _events.tryEmit(CoreEvent.AccountsChanged)
     }
 
-    override suspend fun setAccountColor(accountId: String, color: Long) {
+    override suspend fun setAccountColor(
+        accountId: String,
+        color: Long,
+    ) {
         val idx = accounts.indexOfFirst { it.id == accountId }
         if (idx < 0) throw MailCoreException.NotFound()
         accounts[idx] = accounts[idx].copy(color = color)
@@ -422,30 +484,33 @@ class FakeMailCoreGateway(
         if (trimmed.isEmpty() || trimmed.any { it.isISOControl() } || trimmed.contains('/')) {
             throw MailCoreException.InvalidInput("invalid folder name")
         }
-        val parent = parentMailboxId?.let { pid ->
-            mailboxes.firstOrNull { it.id == pid && it.accountId == accountId }
-                ?: throw MailCoreException.NotFound()
-        }
-        val duplicate = mailboxes.any {
-            it.accountId == accountId &&
-                it.parentId == parent?.id &&
-                it.name.equals(trimmed, ignoreCase = true)
-        }
+        val parent =
+            parentMailboxId?.let { pid ->
+                mailboxes.firstOrNull { it.id == pid && it.accountId == accountId }
+                    ?: throw MailCoreException.NotFound()
+            }
+        val duplicate =
+            mailboxes.any {
+                it.accountId == accountId &&
+                    it.parentId == parent?.id &&
+                    it.name.equals(trimmed, ignoreCase = true)
+            }
         if (duplicate) {
             throw MailCoreException.Server("ALREADYEXISTS: Mailbox already exists")
         }
         val nextId = ((mailboxes.mapNotNull { it.id.toLongOrNull() }.maxOrNull() ?: 100L) + 1L).toString()
-        val created = Mailbox(
-            id = nextId,
-            accountId = accountId,
-            name = trimmed,
-            depth = (parent?.depth ?: -1) + 1,
-            parentId = parent?.id,
-            role = null,
-            selectable = true,
-            totalCount = 0,
-            unreadCount = 0,
-        )
+        val created =
+            Mailbox(
+                id = nextId,
+                accountId = accountId,
+                name = trimmed,
+                depth = (parent?.depth ?: -1) + 1,
+                parentId = parent?.id,
+                role = null,
+                selectable = true,
+                totalCount = 0,
+                unreadCount = 0,
+            )
         mailboxes += created
         _events.tryEmit(CoreEvent.AccountsChanged)
         _events.tryEmit(CoreEvent.MailboxesChanged(listOf(created.id)))
@@ -466,12 +531,13 @@ class FakeMailCoreGateway(
         if (trimmed.isEmpty() || trimmed.any { it.isISOControl() } || trimmed.contains('/')) {
             throw MailCoreException.InvalidInput("invalid folder name")
         }
-        val duplicate = mailboxes.any {
-            it.id != existing.id &&
-                it.accountId == existing.accountId &&
-                it.parentId == existing.parentId &&
-                it.name.equals(trimmed, ignoreCase = true)
-        }
+        val duplicate =
+            mailboxes.any {
+                it.id != existing.id &&
+                    it.accountId == existing.accountId &&
+                    it.parentId == existing.parentId &&
+                    it.name.equals(trimmed, ignoreCase = true)
+            }
         if (duplicate) {
             throw MailCoreException.Server("ALREADYEXISTS: Mailbox already exists")
         }
@@ -505,68 +571,79 @@ class FakeMailCoreGateway(
         category: Category?,
     ): List<ThreadSummary> {
         val inboxMailboxIds = mailboxes.filter { it.role == MailboxRole.INBOX }.map { it.id }.toSet()
-        val targetMailboxIds = when (scope) {
-            is ThreadScope.Unified -> inboxMailboxIds
-            is ThreadScope.Mailbox -> setOf(scope.mailboxId)
-            is ThreadScope.Snoozed -> mailboxes.map { it.id }.toSet()
-        }
-        val grouped = emails.values
-            .filter { emailMailbox[it.id] in targetMailboxIds }
-            .groupBy { "${emailMailbox[it.id]}:${it.threadId}" }
+        val targetMailboxIds =
+            when (scope) {
+                is ThreadScope.Unified -> inboxMailboxIds
+                is ThreadScope.Mailbox -> setOf(scope.mailboxId)
+                is ThreadScope.Snoozed -> mailboxes.map { it.id }.toSet()
+            }
+        val grouped =
+            emails.values
+                .filter { emailMailbox[it.id] in targetMailboxIds }
+                .groupBy { "${emailMailbox[it.id]}:${it.threadId}" }
 
-        val rawThreads = grouped.map { (key, msgs) ->
-            val sorted = msgs.sortedBy { it.receivedAt }
-            val latest = sorted.last()
-            val mbId = emailMailbox[latest.id]!!
-            val remindAt = sorted.mapNotNull { reminders[it.id] }.minOrNull()
-            val reminded = sorted.any { it.id in remindedEmailIds }
-            ThreadSummary(
-                key = key,
-                threadId = latest.threadId,
-                mailboxId = mbId,
-                accountId = latest.accountId,
-                latest = latest,
-                messageCount = sorted.size,
-                unreadCount = sorted.count { !it.isSeen },
-                isFlagged = sorted.any { it.isFlagged },
-                hasAttachment = sorted.any { it.hasAttachment },
-                attachments = sorted.asReversed()
-                    .flatMap { email ->
-                        bodies[email.id]?.attachments.orEmpty().map { att ->
-                            ThreadAttachmentPreview(
-                                emailId = email.id,
-                                index = att.index,
-                                filename = att.filename,
-                                mimeType = att.mimeType,
-                                size = att.size,
-                            )
-                        }
-                    }
-                    .distinctBy { it.filename.lowercase() to it.mimeType.lowercase() }
-                    .take(10),
-                lastReceivedAt = latest.receivedAt,
-                category = categoryFor(sorted.first()),
-                remindAt = remindAt,
-                reminded = reminded,
-            )
-        }
-        val scopedThreads = when (scope) {
-            is ThreadScope.Unified -> rawThreads.filter { it.remindAt == null }
-            is ThreadScope.Mailbox -> {
-                if (scope.mailboxId in inboxMailboxIds) {
+        val rawThreads =
+            grouped.map { (key, msgs) ->
+                val sorted = msgs.sortedBy { it.receivedAt }
+                val latest = sorted.last()
+                val mbId = emailMailbox[latest.id]!!
+                val remindAt = sorted.mapNotNull { reminders[it.id] }.minOrNull()
+                val reminded = sorted.any { it.id in remindedEmailIds }
+                ThreadSummary(
+                    key = key,
+                    threadId = latest.threadId,
+                    mailboxId = mbId,
+                    accountId = latest.accountId,
+                    latest = latest,
+                    messageCount = sorted.size,
+                    unreadCount = sorted.count { !it.isSeen },
+                    isFlagged = sorted.any { it.isFlagged },
+                    hasAttachment = sorted.any { it.hasAttachment },
+                    attachments =
+                        sorted
+                            .asReversed()
+                            .flatMap { email ->
+                                bodies[email.id]?.attachments.orEmpty().map { att ->
+                                    ThreadAttachmentPreview(
+                                        emailId = email.id,
+                                        index = att.index,
+                                        filename = att.filename,
+                                        mimeType = att.mimeType,
+                                        size = att.size,
+                                    )
+                                }
+                            }.distinctBy { it.filename.lowercase() to it.mimeType.lowercase() }
+                            .take(10),
+                    lastReceivedAt = latest.receivedAt,
+                    category = categoryFor(sorted.first()),
+                    remindAt = remindAt,
+                    reminded = reminded,
+                )
+            }
+        val scopedThreads =
+            when (scope) {
+                is ThreadScope.Unified -> {
                     rawThreads.filter { it.remindAt == null }
-                } else {
+                }
+
+                is ThreadScope.Mailbox -> {
+                    if (scope.mailboxId in inboxMailboxIds) {
+                        rawThreads.filter { it.remindAt == null }
+                    } else {
+                        rawThreads
+                    }
+                }
+
+                is ThreadScope.Snoozed -> {
                     rawThreads
+                        .filter { it.remindAt != null }
+                        .groupBy { it.threadId }
+                        .values
+                        .map { candidates ->
+                            candidates.firstOrNull { it.mailboxId in inboxMailboxIds } ?: candidates.first()
+                        }
                 }
             }
-            is ThreadScope.Snoozed -> rawThreads
-                .filter { it.remindAt != null }
-                .groupBy { it.threadId }
-                .values
-                .map { candidates ->
-                    candidates.firstOrNull { it.mailboxId in inboxMailboxIds } ?: candidates.first()
-                }
-        }
         return scopedThreads.filter { thread ->
             if (category != null && thread.category != category) return@filter false
             if (filter.unread && thread.unreadCount == 0 && thread.threadId !in filter.keepThreadIds) return@filter false
@@ -586,10 +663,11 @@ class FakeMailCoreGateway(
         limit: Int,
     ): ThreadPage {
         val filteredThreads = filteredThreads(scope, filter, category)
-        val allThreads = when (scope) {
-            is ThreadScope.Snoozed -> filteredThreads.sortedBy { it.remindAt ?: Double.MAX_VALUE }
-            is ThreadScope.Unified, is ThreadScope.Mailbox -> filteredThreads.sortedByDescending { it.lastReceivedAt }
-        }
+        val allThreads =
+            when (scope) {
+                is ThreadScope.Snoozed -> filteredThreads.sortedBy { it.remindAt ?: Double.MAX_VALUE }
+                is ThreadScope.Unified, is ThreadScope.Mailbox -> filteredThreads.sortedByDescending { it.lastReceivedAt }
+            }
 
         val offset = cursor?.toIntOrNull() ?: 0
         val pageSlice = allThreads.drop(offset).take(limit)
@@ -602,8 +680,9 @@ class FakeMailCoreGateway(
         filter: ThreadFilter,
     ): List<Category> {
         val unreadFilter = filter.copy(unread = true)
-        val matching = filteredThreads(scope, unreadFilter, category = null)
-            .mapTo(HashSet()) { it.category }
+        val matching =
+            filteredThreads(scope, unreadFilter, category = null)
+                .mapTo(HashSet()) { it.category }
         return Category.entries.filter { it in matching }
     }
 
@@ -618,15 +697,16 @@ class FakeMailCoreGateway(
         }
         val clampedMinutes = (windowMinutes ?: 20).coerceIn(15, 30)
         val threshold = (minThreads ?: 3).coerceAtLeast(1)
-        val inScope = emails.values.filter {
-            it.accountId == accountId &&
-                emailMailbox[it.id] == mailboxId &&
-                it.streamKey != null &&
-                categoryFor(it) != Category.PRIMARY &&
-                !it.isFlagged &&
-                !it.isAnswered &&
-                bodies[it.id]?.calendar == null
-        }
+        val inScope =
+            emails.values.filter {
+                it.accountId == accountId &&
+                    emailMailbox[it.id] == mailboxId &&
+                    it.streamKey != null &&
+                    categoryFor(it) != Category.PRIMARY &&
+                    !it.isFlagged &&
+                    !it.isAnswered &&
+                    bodies[it.id]?.calendar == null
+            }
         if (inScope.isEmpty()) return emptyList()
         val now = inScope.maxOf { it.receivedAt }
         val windowStart = now - clampedMinutes * 60_000.0
@@ -636,9 +716,10 @@ class FakeMailCoreGateway(
             .mapNotNull { (streamKey, msgs) ->
                 val byThread = msgs.groupBy { it.threadId }
                 if (byThread.size < threshold) return@mapNotNull null
-                val orderedThreads = byThread.entries
-                    .sortedByDescending { (_, threadMsgs) -> threadMsgs.maxOf { it.receivedAt } }
-                    .map { it.key }
+                val orderedThreads =
+                    byThread.entries
+                        .sortedByDescending { (_, threadMsgs) -> threadMsgs.maxOf { it.receivedAt } }
+                        .map { it.key }
                 BurstStreamSummary(
                     accountId = accountId,
                     mailboxId = mailboxId,
@@ -650,8 +731,7 @@ class FakeMailCoreGateway(
                     latestReceivedAt = msgs.maxOf { it.receivedAt },
                     windowStartAt = windowStart,
                 )
-            }
-            .sortedByDescending { it.latestReceivedAt }
+            }.sortedByDescending { it.latestReceivedAt }
     }
 
     override suspend fun getBurstBundle(
@@ -664,14 +744,15 @@ class FakeMailCoreGateway(
         if (bundleId in config.unbundledBundleIds || streamKey in config.instantStreamKeys) {
             return null
         }
-        val allItems = listInboxItems(
-            scope = ThreadScope.Mailbox(mailboxId),
-            filter = ThreadFilter(accountIds = listOf(accountId)),
-            category = null,
-            cursor = null,
-            limit = Int.MAX_VALUE,
-            config = config,
-        ).items
+        val allItems =
+            listInboxItems(
+                scope = ThreadScope.Mailbox(mailboxId),
+                filter = ThreadFilter(accountIds = listOf(accountId)),
+                category = null,
+                cursor = null,
+                limit = Int.MAX_VALUE,
+                config = config,
+            ).items
         return allItems
             .filterIsInstance<InboxListItem.BurstBundle>()
             .firstOrNull {
@@ -713,18 +794,20 @@ class FakeMailCoreGateway(
         rawThreads.forEachIndexed { index, thread ->
             val threadEmails = emails.values.filter { it.threadId == thread.threadId }
             val hasAnswered = thread.latest.isAnswered || threadEmails.any { it.isAnswered }
-            val hasCalendar = threadEmails.any { bodies[it.id]?.calendar != null } ||
-                thread.attachments.any { att ->
-                    att.mimeType.equals("text/calendar", ignoreCase = true) ||
-                        att.mimeType.equals("application/ics", ignoreCase = true) ||
-                        att.filename.endsWith(".ics", ignoreCase = true)
-                }
+            val hasCalendar =
+                threadEmails.any { bodies[it.id]?.calendar != null } ||
+                    thread.attachments.any { att ->
+                        att.mimeType.equals("text/calendar", ignoreCase = true) ||
+                            att.mimeType.equals("application/ics", ignoreCase = true) ||
+                            att.filename.endsWith(".ics", ignoreCase = true)
+                    }
             val subjLower = (thread.latest.subject.orEmpty() + " " + thread.latest.preview.orEmpty()).lowercase()
-            val isOtpOrAlert = subjLower.contains("verification code") ||
-                subjLower.contains("security alert") ||
-                subjLower.contains("one-time") ||
-                subjLower.contains("otp") ||
-                subjLower.contains("2fa")
+            val isOtpOrAlert =
+                subjLower.contains("verification code") ||
+                    subjLower.contains("security alert") ||
+                    subjLower.contains("one-time") ||
+                    subjLower.contains("otp") ||
+                    subjLower.contains("2fa")
 
             if (thread.category == Category.PRIMARY ||
                 thread.isFlagged ||
@@ -740,32 +823,44 @@ class FakeMailCoreGateway(
             val listHeader = emailListIds[thread.latest.id]
             val primaryFrom = thread.latest.from.firstOrNull()
             val senderEmail = (thread.latest.originalSender ?: primaryFrom?.email)?.lowercase().orEmpty()
-            val (streamKey, streamLabel) = when {
-                !thread.latest.streamKey.isNullOrBlank() -> {
-                    val key = thread.latest.streamKey
-                    val label = primaryFrom?.name?.takeIf { it.isNotBlank() }
-                        ?: key.substringAfter(':').substringBefore('#')
-                    key to label
-                }
-                !listHeader.isNullOrBlank() -> {
-                    val start = listHeader.indexOf('<')
-                    val id = if (start >= 0) {
-                        listHeader.substring(start + 1).substringBefore('>').trim().lowercase()
-                    } else {
-                        listHeader.trim().lowercase()
+            val (streamKey, streamLabel) =
+                when {
+                    !thread.latest.streamKey.isNullOrBlank() -> {
+                        val key = thread.latest.streamKey
+                        val label =
+                            primaryFrom?.name?.takeIf { it.isNotBlank() }
+                                ?: key.substringAfter(':').substringBefore('#')
+                        key to label
                     }
-                    val display = if (start > 0) listHeader.substring(0, start).trim().trim('"') else ""
-                    val label = display.ifBlank { primaryFrom?.name?.takeIf { it.isNotBlank() } ?: id }
-                    "list:$id" to label
+
+                    !listHeader.isNullOrBlank() -> {
+                        val start = listHeader.indexOf('<')
+                        val id =
+                            if (start >= 0) {
+                                listHeader
+                                    .substring(start + 1)
+                                    .substringBefore('>')
+                                    .trim()
+                                    .lowercase()
+                            } else {
+                                listHeader.trim().lowercase()
+                            }
+                        val display = if (start > 0) listHeader.substring(0, start).trim().trim('"') else ""
+                        val label = display.ifBlank { primaryFrom?.name?.takeIf { it.isNotBlank() } ?: id }
+                        "list:$id" to label
+                    }
+
+                    senderEmail.contains('@') -> {
+                        val local = senderEmail.substringBefore('@').substringBefore('+')
+                        val domain = senderEmail.substringAfter('@')
+                        val label = primaryFrom?.name?.takeIf { it.isNotBlank() } ?: domain.substringBefore('.')
+                        "sender:$local@$domain" to label
+                    }
+
+                    else -> {
+                        return@forEachIndexed
+                    }
                 }
-                senderEmail.contains('@') -> {
-                    val local = senderEmail.substringBefore('@').substringBefore('+')
-                    val domain = senderEmail.substringAfter('@')
-                    val label = primaryFrom?.name?.takeIf { it.isNotBlank() } ?: domain.substringBefore('.')
-                    "sender:$local@$domain" to label
-                }
-                else -> return@forEachIndexed
-            }
 
             if (streamKey in instantStreams) return@forEachIndexed
 
@@ -799,47 +894,54 @@ class FakeMailCoreGateway(
         val absorbed = HashSet<Int>()
         for (cluster in clusters) {
             if (cluster.indices.size < minThreads) continue
-            val unbundleKey = BurstBundleConfig.streamUnbundleKey(
-                accountId = cluster.accountId,
-                mailboxId = cluster.mailboxId,
-                streamKey = cluster.streamKey,
-            )
+            val unbundleKey =
+                BurstBundleConfig.streamUnbundleKey(
+                    accountId = cluster.accountId,
+                    mailboxId = cluster.mailboxId,
+                    streamKey = cluster.streamKey,
+                )
             val bundleId = "$unbundleKey:${cluster.windowStart.toLong()}"
             if (unbundleKey in unbundled || bundleId in unbundled) continue
             val anchor = cluster.indices.first()
             cluster.indices.drop(1).forEach { absorbed.add(it) }
             val memberThreads = cluster.indices.map { rawThreads[it] }
-            val rollup = memberThreads
-                .mapNotNull { it.latest.subject?.trim()?.takeIf(String::isNotEmpty) }
-                .distinctBy { it.lowercase() }
-                .take(3)
-                .joinToString(" · ")
-            bundleByAnchor[anchor] = InboxListItem.BurstBundle(
-                bundleId = bundleId,
-                streamKey = cluster.streamKey,
-                streamLabel = cluster.streamLabel,
-                accountId = cluster.accountId,
-                mailboxId = cluster.mailboxId,
-                windowStart = cluster.windowStart,
-                windowEnd = cluster.windowEnd,
-                unreadCount = memberThreads.count { it.unreadCount > 0 },
-                totalCount = memberThreads.size,
-                summaryRollup = rollup,
-                threads = memberThreads,
-            )
+            val rollup =
+                memberThreads
+                    .mapNotNull {
+                        it.latest.subject
+                            ?.trim()
+                            ?.takeIf(String::isNotEmpty)
+                    }.distinctBy { it.lowercase() }
+                    .take(3)
+                    .joinToString(" · ")
+            bundleByAnchor[anchor] =
+                InboxListItem.BurstBundle(
+                    bundleId = bundleId,
+                    streamKey = cluster.streamKey,
+                    streamLabel = cluster.streamLabel,
+                    accountId = cluster.accountId,
+                    mailboxId = cluster.mailboxId,
+                    windowStart = cluster.windowStart,
+                    windowEnd = cluster.windowEnd,
+                    unreadCount = memberThreads.count { it.unreadCount > 0 },
+                    totalCount = memberThreads.size,
+                    summaryRollup = rollup,
+                    threads = memberThreads,
+                )
         }
 
-        val items = buildList {
-            rawThreads.forEachIndexed { index, thread ->
-                if (index in absorbed) return@forEachIndexed
-                val bundle = bundleByAnchor[index]
-                if (bundle != null) {
-                    add(bundle)
-                } else {
-                    add(InboxListItem.SingleThread(thread))
+        val items =
+            buildList {
+                rawThreads.forEachIndexed { index, thread ->
+                    if (index in absorbed) return@forEachIndexed
+                    val bundle = bundleByAnchor[index]
+                    if (bundle != null) {
+                        add(bundle)
+                    } else {
+                        add(InboxListItem.SingleThread(thread))
+                    }
                 }
             }
-        }
         return InboxListPage(
             items = items,
             nextCursor = page.nextCursor,
@@ -847,15 +949,22 @@ class FakeMailCoreGateway(
         )
     }
 
-    override suspend fun threadEmails(threadId: String, contextMailboxId: String?): List<EmailSummary> =
+    override suspend fun threadEmails(
+        threadId: String,
+        contextMailboxId: String?,
+    ): List<EmailSummary> =
         emails.values
             .filter { it.threadId == threadId && (contextMailboxId == null || emailMailbox[it.id] == contextMailboxId) }
             .map { email ->
-                val resolvedCategory = email.from.firstOrNull()?.email?.lowercase()?.let { senderCategories[it] }
-                    ?: email.category
+                val resolvedCategory =
+                    email.from
+                        .firstOrNull()
+                        ?.email
+                        ?.lowercase()
+                        ?.let { senderCategories[it] }
+                        ?: email.category
                 if (resolvedCategory == email.category) email else email.copy(category = resolvedCategory)
-            }
-            .sortedBy { it.receivedAt }
+            }.sortedBy { it.receivedAt }
 
     private val fakeNotificationQueue = LinkedHashMap<String, NewMessage>()
     private val fakeStreamStates = HashMap<Pair<String, String>, StreamNotificationState>()
@@ -914,9 +1023,10 @@ class FakeMailCoreGateway(
     ): StreamNotificationState? = fakeStreamStates[accountId to streamKey]
 
     override suspend fun upsertStreamNotificationState(state: StreamNotificationState) {
-        fakeStreamStates[state.accountId to state.streamKey] = state.copy(
-            recentSubjects = state.recentSubjects.take(6),
-        )
+        fakeStreamStates[state.accountId to state.streamKey] =
+            state.copy(
+                recentSubjects = state.recentSubjects.take(6),
+            )
     }
 
     override suspend fun resolveStaleStreamSummaryIds(handledEmailIds: List<String>): List<Int> {
@@ -929,13 +1039,14 @@ class FakeMailCoreGateway(
             val remaining = state.burstEmailIds.filterNot { it in handledSet }
             val stillUnread = unreadInboxEmailIds(remaining)
             if (stillUnread.isEmpty()) {
-                fakeStreamStates[key] = state.copy(
-                    windowStartedAt = 0L,
-                    lastAlertedAt = 0L,
-                    burstCount = 0,
-                    recentSubjects = emptyList(),
-                    burstEmailIds = emptyList(),
-                )
+                fakeStreamStates[key] =
+                    state.copy(
+                        windowStartedAt = 0L,
+                        lastAlertedAt = 0L,
+                        burstCount = 0,
+                        recentSubjects = emptyList(),
+                        burstEmailIds = emptyList(),
+                    )
                 staleIds.add(state.summaryNotificationId)
             } else {
                 fakeStreamStates[key] = state.copy(burstEmailIds = stillUnread)
@@ -943,6 +1054,7 @@ class FakeMailCoreGateway(
         }
         return staleIds.toList()
     }
+
     override suspend fun hasScheduledDigestActivity(): Boolean =
         streamRules.any { it.deliveryMode == DeliveryMode.SCHEDULED_DIGEST } ||
             fakeDigestQueue.isNotEmpty()
@@ -956,29 +1068,31 @@ class FakeMailCoreGateway(
         category: Category,
         scheduledFor: Long,
     ) {
-        val msg = fakeNotificationQueue[emailId] ?: emails[emailId]?.let {
-            NewMessage(mailboxId = mailboxId, email = it, category = category)
-        } ?: return
-        fakeDigestQueue[accountId to emailId] = DigestItem(
-            streamKey = streamKey,
-            enqueuedAt = System.currentTimeMillis(),
-            scheduledFor = scheduledFor,
-            message = msg,
-        )
+        val msg =
+            fakeNotificationQueue[emailId] ?: emails[emailId]?.let {
+                NewMessage(mailboxId = mailboxId, email = it, category = category)
+            } ?: return
+        fakeDigestQueue[accountId to emailId] =
+            DigestItem(
+                streamKey = streamKey,
+                enqueuedAt = System.currentTimeMillis(),
+                scheduledFor = scheduledFor,
+                message = msg,
+            )
     }
 
     override suspend fun drainDueDigestItems(nowMs: Long): List<DigestItem> {
-        val due = fakeDigestQueue.entries
-            .filter { it.value.scheduledFor <= nowMs }
-            .map { it.key to it.value }
+        val due =
+            fakeDigestQueue.entries
+                .filter { it.value.scheduledFor <= nowMs }
+                .map { it.key to it.value }
         for ((key, _) in due) {
             fakeDigestQueue.remove(key)
         }
         return due.map { it.second }.sortedBy { it.message.email.receivedAt }
     }
 
-    override suspend fun body(emailId: String): RenderedBody =
-        bodies[emailId] ?: RenderedBody(text = emails[emailId]?.preview.orEmpty())
+    override suspend fun body(emailId: String): RenderedBody = bodies[emailId] ?: RenderedBody(text = emails[emailId]?.preview.orEmpty())
 
     override suspend fun unsubscribe(emailId: String): UnsubscribeOutcome {
         val unsub = bodies[emailId]?.unsubscribe ?: throw MailCoreException.NotFound()
@@ -999,24 +1113,35 @@ class FakeMailCoreGateway(
             body = RenderedBody(text = "Preview of $path"),
         )
 
-    override suspend fun saveAttachmentFromFile(path: String, index: Int, directory: String): String =
-        "$directory/attachment-$index.bin"
+    override suspend fun saveAttachmentFromFile(
+        path: String,
+        index: Int,
+        directory: String,
+    ): String = "$directory/attachment-$index.bin"
 
     override suspend fun readableImage(path: String): String? = path
 
-    override suspend fun saveAttachment(emailId: String, index: Int, directory: String): String {
-        val att = bodies[emailId]?.attachments?.firstOrNull { it.index == index }
-            ?: throw MailCoreException.NotFound()
+    override suspend fun saveAttachment(
+        emailId: String,
+        index: Int,
+        directory: String,
+    ): String {
+        val att =
+            bodies[emailId]?.attachments?.firstOrNull { it.index == index }
+                ?: throw MailCoreException.NotFound()
         return "$directory/${att.filename}"
     }
 
-    override suspend fun saveSource(emailId: String, directory: String): String =
-        "$directory/message-$emailId.eml"
+    override suspend fun saveSource(
+        emailId: String,
+        directory: String,
+    ): String = "$directory/message-$emailId.eml"
 
     override suspend fun bodyCacheStats(): BodyCacheStats {
-        val totalBytes = bodies.values.sumOf { body ->
-            (body.html?.length ?: 0).toLong() + body.text.length.toLong()
-        }
+        val totalBytes =
+            bodies.values.sumOf { body ->
+                (body.html?.length ?: 0).toLong() + body.text.length.toLong()
+            }
         return BodyCacheStats(
             bodyCount = bodies.size.toLong(),
             bodyBytes = totalBytes,
@@ -1053,7 +1178,10 @@ class FakeMailCoreGateway(
 
     override suspend fun compactDatabase(): Long = bodyCacheStats().databaseBytes
 
-    override suspend fun suggestAddresses(query: String, limit: Int): List<Address> {
+    override suspend fun suggestAddresses(
+        query: String,
+        limit: Int,
+    ): List<Address> {
         val q = query.lowercase()
         return emails.values
             .flatMap { it.from + it.to + it.cc }
@@ -1062,7 +1190,11 @@ class FakeMailCoreGateway(
             .take(limit)
     }
 
-    override suspend fun search(query: String, limit: Int, mailboxIds: List<String>): List<SearchHit> {
+    override suspend fun search(
+        query: String,
+        limit: Int,
+        mailboxIds: List<String>,
+    ): List<SearchHit> {
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return emptyList()
         val mbSet = mailboxIds.toSet()
@@ -1086,16 +1218,19 @@ class FakeMailCoreGateway(
                             fromFilters += value.lowercase()
                             continue
                         }
+
                         "to" -> {
                             toFilters += value.lowercase()
                             continue
                         }
+
                         "has" -> {
                             if (value.equals("attachment", true) || value.equals("attachments", true)) {
                                 hasAttachment = true
                                 continue
                             }
                         }
+
                         "is" -> {
                             if (value.equals("unread", true)) {
                                 isUnread = true
@@ -1110,12 +1245,14 @@ class FakeMailCoreGateway(
                                 continue
                             }
                         }
+
                         "after" -> {
                             parseIsoDateMillis(value)?.let {
                                 afterMs = it
                                 continue
                             }
                         }
+
                         "before" -> {
                             parseIsoDateMillis(value)?.let {
                                 beforeMs = it
@@ -1150,22 +1287,25 @@ class FakeMailCoreGateway(
                                 (it.name?.lowercase()?.contains(needle) == true)
                         }
                     }
-                ) return@filter false
+                ) {
+                    return@filter false
+                }
                 if (toFilters.any { needle ->
                         email.to.none {
                             it.email.lowercase().contains(needle) ||
                                 (it.name?.lowercase()?.contains(needle) == true)
                         }
                     }
-                ) return@filter false
+                ) {
+                    return@filter false
+                }
                 terms.all { q ->
                     (email.subject?.lowercase()?.contains(q) == true) ||
                         (email.preview?.lowercase()?.contains(q) == true) ||
                         email.from.any { it.email.lowercase().contains(q) || (it.name?.lowercase()?.contains(q) == true) } ||
                         email.to.any { it.email.lowercase().contains(q) || (it.name?.lowercase()?.contains(q) == true) }
                 }
-            }
-            .sortedByDescending { it.receivedAt }
+            }.sortedByDescending { it.receivedAt }
             .take(limit)
             .map { SearchHit(email = it, mailboxId = emailMailbox[it.id]!!) }
     }
@@ -1178,9 +1318,10 @@ class FakeMailCoreGateway(
         remoteSearchError?.let { throw it }
         val mbSet = mailboxIds.toSet()
         var fetched = 0
-        val toPromote = remoteOnlyEmails.values.filter { (_, mbId) ->
-            mbSet.isEmpty() || mbId in mbSet
-        }
+        val toPromote =
+            remoteOnlyEmails.values.filter { (_, mbId) ->
+                mbSet.isEmpty() || mbId in mbSet
+            }
         for ((email, mbId) in toPromote) {
             if (email.id !in emails) {
                 emails[email.id] = email
@@ -1206,13 +1347,17 @@ class FakeMailCoreGateway(
                     inQuotes = !inQuotes
                     current.append(ch)
                 }
+
                 ch.isWhitespace() && !inQuotes -> {
                     if (current.isNotEmpty()) {
                         tokens += current.toString()
                         current.clear()
                     }
                 }
-                else -> current.append(ch)
+
+                else -> {
+                    current.append(ch)
+                }
             }
         }
         if (current.isNotEmpty()) tokens += current.toString()
@@ -1226,7 +1371,8 @@ class FakeMailCoreGateway(
         val m = parts[1].toIntOrNull() ?: return null
         val d = parts[2].toIntOrNull() ?: return null
         return runCatching {
-            java.time.LocalDate.of(y, m, d)
+            java.time.LocalDate
+                .of(y, m, d)
                 .atStartOfDay(java.time.ZoneOffset.UTC)
                 .toInstant()
                 .toEpochMilli()
@@ -1234,12 +1380,19 @@ class FakeMailCoreGateway(
         }.getOrNull()
     }
 
-    override suspend fun setSenderCategory(sender: String, category: Category) {
+    override suspend fun setSenderCategory(
+        sender: String,
+        category: Category,
+    ) {
         senderCategories[sender.lowercase()] = category
         _events.tryEmit(CoreEvent.MailboxesChanged(mailboxes.map { it.id }))
     }
 
-    override suspend fun setKeywords(emailIds: List<String>, add: List<Keyword>, remove: List<Keyword>) {
+    override suspend fun setKeywords(
+        emailIds: List<String>,
+        add: List<Keyword>,
+        remove: List<Keyword>,
+    ) {
         val touchedMailboxes = mutableSetOf<String>()
         emailIds.forEach { id ->
             val existing = emails[id] ?: return@forEach
@@ -1259,7 +1412,10 @@ class FakeMailCoreGateway(
         }
     }
 
-    override suspend fun setReminder(emailId: String, remindAt: Double) {
+    override suspend fun setReminder(
+        emailId: String,
+        remindAt: Double,
+    ) {
         val target = emails[emailId] ?: throw MailCoreException.NotFound()
         emails.values.filter { it.threadId == target.threadId }.forEach {
             reminders.remove(it.id)
@@ -1271,9 +1427,10 @@ class FakeMailCoreGateway(
     }
 
     override suspend fun clearThreadReminders(threadId: String): List<String> {
-        val cleared = emails.values.filter { it.threadId == threadId }.map { it.id }.filter {
-            reminders.remove(it) != null || remindedEmailIds.remove(it)
-        }
+        val cleared =
+            emails.values.filter { it.threadId == threadId }.map { it.id }.filter {
+                reminders.remove(it) != null || remindedEmailIds.remove(it)
+            }
         if (cleared.isNotEmpty()) {
             recomputeMailboxCounts()
             _events.tryEmit(CoreEvent.MailboxesChanged(mailboxes.map { it.id }))
@@ -1295,7 +1452,10 @@ class FakeMailCoreGateway(
         return due
     }
 
-    override suspend fun threadReminder(mailboxId: String, threadId: String): ThreadReminder {
+    override suspend fun threadReminder(
+        mailboxId: String,
+        threadId: String,
+    ): ThreadReminder {
         val ids = emails.values.filter { it.threadId == threadId && emailMailbox[it.id] == mailboxId }.map { it.id }
         return ThreadReminder(
             remindAt = ids.mapNotNull { reminders[it] }.minOrNull(),
@@ -1332,34 +1492,36 @@ class FakeMailCoreGateway(
         }
         val normalizedAccountId = accountId?.trim()?.takeIf { it.isNotEmpty() }
         val now = System.currentTimeMillis().toDouble()
-        val existingIdx = streamRules.indexOfFirst {
-            it.accountId == normalizedAccountId &&
-                it.scopeKind == scopeKind &&
-                it.scopeValue == normalized
-        }
+        val existingIdx =
+            streamRules.indexOfFirst {
+                it.accountId == normalizedAccountId &&
+                    it.scopeKind == scopeKind &&
+                    it.scopeValue == normalized
+            }
         return if (existingIdx >= 0) {
-            val updated = streamRules[existingIdx].copy(
-                deliveryMode = deliveryMode,
-                updatedAt = now,
-            )
+            val updated =
+                streamRules[existingIdx].copy(
+                    deliveryMode = deliveryMode,
+                    updatedAt = now,
+                )
             streamRules[existingIdx] = updated
             updated
         } else {
-            val created = StreamRule(
-                id = idCounter.incrementAndGet().toString(),
-                accountId = normalizedAccountId,
-                scopeKind = scopeKind,
-                scopeValue = normalized,
-                deliveryMode = deliveryMode,
-                updatedAt = now,
-            )
+            val created =
+                StreamRule(
+                    id = idCounter.incrementAndGet().toString(),
+                    accountId = normalizedAccountId,
+                    scopeKind = scopeKind,
+                    scopeValue = normalized,
+                    deliveryMode = deliveryMode,
+                    updatedAt = now,
+                )
             streamRules += created
             created
         }
     }
 
-    override suspend fun deleteStreamRule(ruleId: String): Boolean =
-        streamRules.removeAll { it.id == ruleId }
+    override suspend fun deleteStreamRule(ruleId: String): Boolean = streamRules.removeAll { it.id == ruleId }
 
     override suspend fun setThreadsKeywords(
         threads: List<ThreadKey>,
@@ -1378,23 +1540,27 @@ class FakeMailCoreGateway(
         val affectedMailboxes = mutableSetOf<String>()
         seenIds.forEach { id ->
             val current = emails[id] ?: return@forEach
-            val updated = current.copy(
-                isSeen = when {
-                    Keyword.SEEN in add -> true
-                    Keyword.SEEN in remove -> false
-                    else -> current.isSeen
-                },
-                isFlagged = when {
-                    Keyword.FLAGGED in add -> true
-                    Keyword.FLAGGED in remove -> false
-                    else -> current.isFlagged
-                },
-                isAnswered = when {
-                    Keyword.ANSWERED in add -> true
-                    Keyword.ANSWERED in remove -> false
-                    else -> current.isAnswered
-                },
-            )
+            val updated =
+                current.copy(
+                    isSeen =
+                        when {
+                            Keyword.SEEN in add -> true
+                            Keyword.SEEN in remove -> false
+                            else -> current.isSeen
+                        },
+                    isFlagged =
+                        when {
+                            Keyword.FLAGGED in add -> true
+                            Keyword.FLAGGED in remove -> false
+                            else -> current.isFlagged
+                        },
+                    isAnswered =
+                        when {
+                            Keyword.ANSWERED in add -> true
+                            Keyword.ANSWERED in remove -> false
+                            else -> current.isAnswered
+                        },
+                )
             if (updated != current) {
                 emails[id] = updated
                 changedIds += id
@@ -1424,12 +1590,14 @@ class FakeMailCoreGateway(
         holdMs: Int,
     ): List<ThreadRelocation> {
         if (threads.isEmpty()) return emptyList()
-        val moves = threads.map { key ->
-            val ids = emails.values
-                .filter { it.threadId == key.threadId && emailMailbox[it.id] == key.mailboxId }
-                .map { it.id }
-            EmailMove(emailIds = ids, fromMailboxId = key.mailboxId, destination = destination)
-        }
+        val moves =
+            threads.map { key ->
+                val ids =
+                    emails.values
+                        .filter { it.threadId == key.threadId && emailMailbox[it.id] == key.mailboxId }
+                        .map { it.id }
+                EmailMove(emailIds = ids, fromMailboxId = key.mailboxId, destination = destination)
+            }
         val relocations = moveEmailsBatch(moves, holdMs)
         return threads.zip(relocations).map { (key, rel) ->
             ThreadRelocation(
@@ -1472,30 +1640,31 @@ class FakeMailCoreGateway(
     ): List<Relocation> {
         if (moves.isEmpty()) return emptyList()
         val affected = LinkedHashSet<String>()
-        val relocations = moves.map { move ->
-            val fromMb = mailboxes.firstOrNull { it.id == move.fromMailboxId }
-            val targetId = resolveTargetMailboxId(fromMb, move.destination)
-            if (move.emailIds.isEmpty() || targetId == move.fromMailboxId) {
-                return@map Relocation(emailIds = move.emailIds, targetMailboxId = targetId)
-            }
-            val moved = mutableListOf<String>()
-            move.emailIds.forEach { id ->
-                if (id in emails && emailMailbox[id] == move.fromMailboxId) {
-                    if (targetId != null) {
-                        emailMailbox[id] = targetId
-                    } else {
-                        emails.remove(id)
-                        emailMailbox.remove(id)
-                    }
-                    moved += id
+        val relocations =
+            moves.map { move ->
+                val fromMb = mailboxes.firstOrNull { it.id == move.fromMailboxId }
+                val targetId = resolveTargetMailboxId(fromMb, move.destination)
+                if (move.emailIds.isEmpty() || targetId == move.fromMailboxId) {
+                    return@map Relocation(emailIds = move.emailIds, targetMailboxId = targetId)
                 }
+                val moved = mutableListOf<String>()
+                move.emailIds.forEach { id ->
+                    if (id in emails && emailMailbox[id] == move.fromMailboxId) {
+                        if (targetId != null) {
+                            emailMailbox[id] = targetId
+                        } else {
+                            emails.remove(id)
+                            emailMailbox.remove(id)
+                        }
+                        moved += id
+                    }
+                }
+                if (moved.isNotEmpty()) {
+                    affected += move.fromMailboxId
+                    if (targetId != null) affected += targetId
+                }
+                Relocation(emailIds = moved, targetMailboxId = targetId)
             }
-            if (moved.isNotEmpty()) {
-                affected += move.fromMailboxId
-                if (targetId != null) affected += targetId
-            }
-            Relocation(emailIds = moved, targetMailboxId = targetId)
-        }
         if (affected.isNotEmpty()) {
             recomputeMailboxCounts()
             _events.tryEmit(CoreEvent.MailboxesChanged(affected.toList()))
@@ -1504,8 +1673,9 @@ class FakeMailCoreGateway(
     }
 
     override suspend fun emptyMailbox(mailboxId: String) {
-        val mailbox = mailboxes.firstOrNull { it.id == mailboxId }
-            ?: throw MailCoreException.NotFound()
+        val mailbox =
+            mailboxes.firstOrNull { it.id == mailboxId }
+                ?: throw MailCoreException.NotFound()
         if (mailbox.role != MailboxRole.TRASH && mailbox.role != MailboxRole.JUNK) {
             throw MailCoreException.InvalidInput("only trash or junk mailboxes can be emptied")
         }
@@ -1518,7 +1688,10 @@ class FakeMailCoreGateway(
         _events.tryEmit(CoreEvent.MailboxesChanged(listOf(mailboxId)))
     }
 
-    private fun resolveTargetMailboxId(fromMb: Mailbox?, destination: Destination): String? =
+    private fun resolveTargetMailboxId(
+        fromMb: Mailbox?,
+        destination: Destination,
+    ): String? =
         when (destination) {
             is Destination.Mailbox -> {
                 val targetMb = mailboxes.firstOrNull { it.id == destination.mailboxId }
@@ -1527,13 +1700,25 @@ class FakeMailCoreGateway(
                 }
                 destination.mailboxId
             }
-            Destination.Inbox -> mailboxes.firstOrNull { it.accountId == fromMb?.accountId && it.role == MailboxRole.INBOX }?.id
-            Destination.Archive -> mailboxes.firstOrNull { it.accountId == fromMb?.accountId && it.role == MailboxRole.ARCHIVE }?.id
-            Destination.Junk -> mailboxes.firstOrNull { it.accountId == fromMb?.accountId && it.role == MailboxRole.JUNK }?.id
-            Destination.Trash -> if (fromMb?.role == MailboxRole.TRASH || fromMb?.role == MailboxRole.JUNK) {
-                null
-            } else {
-                mailboxes.firstOrNull { it.accountId == fromMb?.accountId && it.role == MailboxRole.TRASH }?.id
+
+            Destination.Inbox -> {
+                mailboxes.firstOrNull { it.accountId == fromMb?.accountId && it.role == MailboxRole.INBOX }?.id
+            }
+
+            Destination.Archive -> {
+                mailboxes.firstOrNull { it.accountId == fromMb?.accountId && it.role == MailboxRole.ARCHIVE }?.id
+            }
+
+            Destination.Junk -> {
+                mailboxes.firstOrNull { it.accountId == fromMb?.accountId && it.role == MailboxRole.JUNK }?.id
+            }
+
+            Destination.Trash -> {
+                if (fromMb?.role == MailboxRole.TRASH || fromMb?.role == MailboxRole.JUNK) {
+                    null
+                } else {
+                    mailboxes.firstOrNull { it.accountId == fromMb?.accountId && it.role == MailboxRole.TRASH }?.id
+                }
             }
         }
 
@@ -1552,18 +1737,19 @@ class FakeMailCoreGateway(
             val id = idCounter.incrementAndGet().toString()
             val account = accounts.firstOrNull { it.id == draft.accountId }
             val sender = draft.from ?: Address(account?.displayName, account?.email ?: "me@example.com")
-            val email = EmailSummary(
-                id = id,
-                accountId = draft.accountId,
-                threadId = draft.inReplyToEmailId?.let { emails[it]?.threadId } ?: id,
-                subject = draft.subject,
-                from = listOf(sender),
-                to = draft.to,
-                cc = draft.cc,
-                preview = draft.bodyText.take(120),
-                receivedAt = System.currentTimeMillis().toDouble(),
-                isSeen = true,
-            )
+            val email =
+                EmailSummary(
+                    id = id,
+                    accountId = draft.accountId,
+                    threadId = draft.inReplyToEmailId?.let { emails[it]?.threadId } ?: id,
+                    subject = draft.subject,
+                    from = listOf(sender),
+                    to = draft.to,
+                    cc = draft.cc,
+                    preview = draft.bodyText.take(120),
+                    receivedAt = System.currentTimeMillis().toDouble(),
+                    isSeen = true,
+                )
             emails[id] = email
             emailMailbox[id] = sentMb.id
             bodies[id] = RenderedBody(html = draft.bodyHtml, text = draft.bodyText)
@@ -1590,17 +1776,18 @@ class FakeMailCoreGateway(
     ): OutboxMessage {
         val id = idCounter.incrementAndGet().toString()
         val recipients = (draft.to + draft.cc + draft.bcc).map { it.email }
-        val message = OutboxMessage(
-            id = id,
-            accountId = draft.accountId,
-            recipients = recipients,
-            subject = draft.subject,
-            createdAt = System.currentTimeMillis(),
-            status = status,
-            attempts = if (status == OutboxStatus.FAILED) 1 else 0,
-            lastError = lastError,
-            inFlight = inFlight,
-        )
+        val message =
+            OutboxMessage(
+                id = id,
+                accountId = draft.accountId,
+                recipients = recipients,
+                subject = draft.subject,
+                createdAt = System.currentTimeMillis(),
+                status = status,
+                attempts = if (status == OutboxStatus.FAILED) 1 else 0,
+                lastError = lastError,
+                inFlight = inFlight,
+            )
         outboxEntries.add(FakeOutboxEntry(message = message, draft = draft))
         val failedCount = outboxEntries.count { it.message.status == OutboxStatus.FAILED }
         _events.tryEmit(
@@ -1624,8 +1811,7 @@ class FakeMailCoreGateway(
             .sortedWith(
                 compareByDescending<OutboxMessage> { it.status == OutboxStatus.FAILED }
                     .thenByDescending { it.createdAt },
-            )
-            .toList()
+            ).toList()
 
     override suspend fun retryOutboxMessage(opId: String) {
         val idx = outboxEntries.indexOfFirst { it.message.id == opId }
@@ -1634,13 +1820,15 @@ class FakeMailCoreGateway(
         if (entry.message.inFlight) {
             throw MailCoreException.InvalidInput("send is currently in progress")
         }
-        outboxEntries[idx] = entry.copy(
-            message = entry.message.copy(
-                status = OutboxStatus.QUEUED,
-                attempts = 0,
-                lastError = null,
-            ),
-        )
+        outboxEntries[idx] =
+            entry.copy(
+                message =
+                    entry.message.copy(
+                        status = OutboxStatus.QUEUED,
+                        attempts = 0,
+                        lastError = null,
+                    ),
+            )
         val failedCount = outboxEntries.count { it.message.status == OutboxStatus.FAILED }
         _events.tryEmit(
             CoreEvent.OutboxChanged(
@@ -1667,7 +1855,10 @@ class FakeMailCoreGateway(
         )
     }
 
-    override suspend fun editOutboxMessage(opId: String, attachmentDirectory: String): Draft {
+    override suspend fun editOutboxMessage(
+        opId: String,
+        attachmentDirectory: String,
+    ): Draft {
         val idx = outboxEntries.indexOfFirst { it.message.id == opId }
         if (idx < 0) throw MailCoreException.NotFound()
         val entry = outboxEntries[idx]
@@ -1699,35 +1890,38 @@ class FakeMailCoreGateway(
             val account = accounts.firstOrNull { it.id == draft.accountId }
             val sender = draft.from ?: Address(account?.displayName, account?.email ?: "me@example.com")
             val threadId = draft.inReplyToEmailId?.let { emails[it]?.threadId } ?: id
-            val email = EmailSummary(
-                id = id,
-                accountId = draft.accountId,
-                threadId = threadId,
-                subject = draft.subject,
-                from = listOf(sender),
-                to = draft.to,
-                cc = draft.cc,
-                preview = draft.bodyText.take(120),
-                receivedAt = System.currentTimeMillis().toDouble(),
-                isSeen = true,
-                isDraft = true,
-                hasAttachment = draft.attachments.isNotEmpty(),
-            )
+            val email =
+                EmailSummary(
+                    id = id,
+                    accountId = draft.accountId,
+                    threadId = threadId,
+                    subject = draft.subject,
+                    from = listOf(sender),
+                    to = draft.to,
+                    cc = draft.cc,
+                    preview = draft.bodyText.take(120),
+                    receivedAt = System.currentTimeMillis().toDouble(),
+                    isSeen = true,
+                    isDraft = true,
+                    hasAttachment = draft.attachments.isNotEmpty(),
+                )
             emails[id] = email
             emailMailbox[id] = draftsMb.id
-            bodies[id] = RenderedBody(
-                html = draft.bodyHtml,
-                text = draft.bodyText,
-                bcc = draft.bcc,
-                attachments = draft.attachments.mapIndexed { idx, att ->
-                    Attachment(
-                        index = idx,
-                        filename = att.filename,
-                        mimeType = att.mimeType,
-                        size = 0.0,
-                    )
-                },
-            )
+            bodies[id] =
+                RenderedBody(
+                    html = draft.bodyHtml,
+                    text = draft.bodyText,
+                    bcc = draft.bcc,
+                    attachments =
+                        draft.attachments.mapIndexed { idx, att ->
+                            Attachment(
+                                index = idx,
+                                filename = att.filename,
+                                mimeType = att.mimeType,
+                                size = 0.0,
+                            )
+                        },
+                )
             affected += draftsMb.id
         }
         if (affected.isNotEmpty()) {
@@ -1737,7 +1931,10 @@ class FakeMailCoreGateway(
         _events.tryEmit(CoreEvent.DraftSaved(draft.accountId, id))
     }
 
-    override suspend fun deleteDraft(accountId: String, emailId: String) {
+    override suspend fun deleteDraft(
+        accountId: String,
+        emailId: String,
+    ) {
         deletedDraftIds += emailId
         val mbId = emailMailbox.remove(emailId)
         emails.remove(emailId)

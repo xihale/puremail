@@ -6,6 +6,22 @@ import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import top.xihale.puremail.R
 import top.xihale.puremail.core.Address
 import top.xihale.puremail.core.Category
@@ -30,22 +46,6 @@ import top.xihale.puremail.util.UserFacingErrorMapper
 import top.xihale.puremail.util.VerificationCodeExtractor
 import top.xihale.puremail.util.runSuspendCatching
 import java.io.File
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.TimeoutCancellationException
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharedFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asSharedFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
 
 enum class ThreadTriageAction {
     ARCHIVE,
@@ -56,14 +56,27 @@ enum class ThreadTriageAction {
 
 sealed interface ThreadEvent {
     data object NavigateBack : ThreadEvent
-    data class ActionCompleted(val action: ThreadTriageAction) : ThreadEvent
-    data class OpenUrl(val url: String) : ThreadEvent
-    data class ShowMessage(val message: String) : ThreadEvent
+
+    data class ActionCompleted(
+        val action: ThreadTriageAction,
+    ) : ThreadEvent
+
+    data class OpenUrl(
+        val url: String,
+    ) : ThreadEvent
+
+    data class ShowMessage(
+        val message: String,
+    ) : ThreadEvent
+
     data class ShowMessageRes(
         @StringRes val resId: Int,
         val categoryArg: Category? = null,
     ) : ThreadEvent
-    data class ShareSourceFile(val path: String) : ThreadEvent
+
+    data class ShareSourceFile(
+        val path: String,
+    ) : ThreadEvent
 }
 
 enum class ThreadSheet {
@@ -113,10 +126,10 @@ class ThreadViewModel(
     private val ioDispatcher: CoroutineDispatcher = mailRepository.ioDispatcher,
     initiallyActive: Boolean = true,
 ) : ViewModel() {
-
-    private val _uiState = MutableStateFlow(
-        ThreadUiState(threadId = threadId, mailboxId = mailboxId),
-    )
+    private val _uiState =
+        MutableStateFlow(
+            ThreadUiState(threadId = threadId, mailboxId = mailboxId),
+        )
     val uiState: StateFlow<ThreadUiState> = _uiState.asStateFlow()
 
     private val _events = MutableSharedFlow<ThreadEvent>(extraBufferCapacity = 16)
@@ -159,9 +172,10 @@ class ThreadViewModel(
                 }.onSuccess {
                     _uiState.update { state ->
                         state.copy(
-                            emails = state.emails.map { email ->
-                                if (email.id in unseenSet) email.copy(isSeen = true) else email
-                            },
+                            emails =
+                                state.emails.map { email ->
+                                    if (email.id in unseenSet) email.copy(isSeen = true) else email
+                                },
                         )
                     }
                 }
@@ -178,85 +192,97 @@ class ThreadViewModel(
 
     fun loadThread() {
         loadJob?.cancel()
-        loadJob = viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true, errorMessage = null, errorMessageRes = null) }
-            runSuspendCatching {
-                withContext(ioDispatcher) {
-                    coroutineScope {
-                        val emailsDeferred = async {
-                            mailRepository.threadEmails(threadId, mailboxId)
-                                .sortedBy { it.receivedAt }
+        loadJob =
+            viewModelScope.launch {
+                _uiState.update { it.copy(isLoading = true, errorMessage = null, errorMessageRes = null) }
+                runSuspendCatching {
+                    withContext(ioDispatcher) {
+                        coroutineScope {
+                            val emailsDeferred =
+                                async {
+                                    mailRepository
+                                        .threadEmails(threadId, mailboxId)
+                                        .sortedBy { it.receivedAt }
+                                }
+                            val reminderDeferred =
+                                async {
+                                    runSuspendCatching {
+                                        mailRepository.threadReminder(mailboxId, threadId)
+                                    }.getOrDefault(ThreadReminder())
+                                }
+                            val categoryDeferred =
+                                async {
+                                    runSuspendCatching {
+                                        mailRepository.threadCategoryOrNull(mailboxId, threadId)
+                                    }.getOrNull()
+                                }
+                            val emails = emailsDeferred.await()
+                            val latest = emails.lastOrNull()
+                            val initialBodyResult =
+                                latest?.let { email ->
+                                    mailRepository.cachedBody(email.id)?.let { body ->
+                                        email.id to (body to prepareBodyMeta(body, email.subject))
+                                    }
+                                }
+                            val resolvedCategory =
+                                categoryDeferred.await()
+                                    ?: latest?.category?.takeIf { it != Category.PRIMARY }
+                                    ?: StreamScopeFormatter.parseCategoryFromStreamKey(latest?.streamKey)
+                                    ?: latest?.category
+                                    ?: Category.PRIMARY
+                            ThreadLoadResult(
+                                emails = emails,
+                                reminder = reminderDeferred.await(),
+                                initialBodyResult = initialBodyResult,
+                                threadCategory = resolvedCategory,
+                            )
                         }
-                        val reminderDeferred = async {
-                            runSuspendCatching {
-                                mailRepository.threadReminder(mailboxId, threadId)
-                            }.getOrDefault(ThreadReminder())
-                        }
-                        val categoryDeferred = async {
-                            runSuspendCatching {
-                                mailRepository.threadCategoryOrNull(mailboxId, threadId)
-                            }.getOrNull()
-                        }
-                        val emails = emailsDeferred.await()
-                        val latest = emails.lastOrNull()
-                        val initialBodyResult = latest?.let { email ->
-                            mailRepository.cachedBody(email.id)?.let { body ->
-                                email.id to (body to prepareBodyMeta(body, email.subject))
-                            }
-                        }
-                        val resolvedCategory = categoryDeferred.await()
-                            ?: latest?.category?.takeIf { it != Category.PRIMARY }
-                            ?: StreamScopeFormatter.parseCategoryFromStreamKey(latest?.streamKey)
-                            ?: latest?.category
-                            ?: Category.PRIMARY
-                        ThreadLoadResult(
+                    }
+                }.onSuccess { result ->
+                    val emails = result.emails
+                    val reminder = result.reminder
+                    val initialBodyResult = result.initialBodyResult
+                    val defaultExpanded =
+                        emails
+                            .lastOrNull()
+                            ?.id
+                            ?.let { setOf(it) }
+                            .orEmpty()
+                    val initialBodies = initialBodyResult?.let { (id, pair) -> mapOf(id to pair.first) }.orEmpty()
+                    val initialMeta = initialBodyResult?.let { (id, pair) -> mapOf(id to pair.second) }.orEmpty()
+                    _uiState.update {
+                        it.copy(
                             emails = emails,
-                            reminder = reminderDeferred.await(),
-                            initialBodyResult = initialBodyResult,
-                            threadCategory = resolvedCategory,
+                            bodies = it.bodies + initialBodies,
+                            bodyMeta = it.bodyMeta + initialMeta,
+                            expandedEmailIds = defaultExpanded,
+                            reminder = reminder,
+                            threadCategory = result.threadCategory,
+                            isLoading = false,
+                            errorMessage = null,
+                            errorMessageRes = null,
+                        )
+                    }
+                    // Mark unseen messages as read only when this page is settled and active
+                    if (isPageActive && !hasMarkedReadForCurrentVisit) {
+                        markUnseenAsRead(emails)
+                    }
+                    // Fallback: load any expanded email whose body wasn't already pipelined
+                    defaultExpanded
+                        .filter { it !in initialBodies }
+                        .forEach { emailId -> loadBody(emailId) }
+                }.onFailure { err ->
+                    Log.w(TAG, "Failed loading thread $threadId: ${err.message}", err)
+                    val mapped = UserFacingErrorMapper.map(err, fallbackRes = R.string.thread_error_load_conversation)
+                    _uiState.update {
+                        it.copy(
+                            isLoading = false,
+                            errorMessage = null,
+                            errorMessageRes = mapped.messageRes,
                         )
                     }
                 }
-            }.onSuccess { result ->
-                val emails = result.emails
-                val reminder = result.reminder
-                val initialBodyResult = result.initialBodyResult
-                val defaultExpanded = emails.lastOrNull()?.id?.let { setOf(it) }.orEmpty()
-                val initialBodies = initialBodyResult?.let { (id, pair) -> mapOf(id to pair.first) }.orEmpty()
-                val initialMeta = initialBodyResult?.let { (id, pair) -> mapOf(id to pair.second) }.orEmpty()
-                _uiState.update {
-                    it.copy(
-                        emails = emails,
-                        bodies = it.bodies + initialBodies,
-                        bodyMeta = it.bodyMeta + initialMeta,
-                        expandedEmailIds = defaultExpanded,
-                        reminder = reminder,
-                        threadCategory = result.threadCategory,
-                        isLoading = false,
-                        errorMessage = null,
-                        errorMessageRes = null,
-                    )
-                }
-                // Mark unseen messages as read only when this page is settled and active
-                if (isPageActive && !hasMarkedReadForCurrentVisit) {
-                    markUnseenAsRead(emails)
-                }
-                // Fallback: load any expanded email whose body wasn't already pipelined
-                defaultExpanded
-                    .filter { it !in initialBodies }
-                    .forEach { emailId -> loadBody(emailId) }
-            }.onFailure { err ->
-                Log.w(TAG, "Failed loading thread $threadId: ${err.message}", err)
-                val mapped = UserFacingErrorMapper.map(err, fallbackRes = R.string.thread_error_load_conversation)
-                _uiState.update {
-                    it.copy(
-                        isLoading = false,
-                        errorMessage = null,
-                        errorMessageRes = mapped.messageRes,
-                    )
-                }
             }
-        }
     }
 
     fun toggleExpand(emailId: String) {
@@ -276,13 +302,15 @@ class ThreadViewModel(
         emailSubject: String?,
     ): PreparedBodyMeta {
         val html = body.html
-        val canRenderNatively = html.isNullOrBlank() ||
-            HtmlComplexityClassifier.canRenderNatively(html)
-        val verificationCode = VerificationCodeExtractor.extract(
-            subject = emailSubject,
-            text = body.text,
-            html = html,
-        )
+        val canRenderNatively =
+            html.isNullOrBlank() ||
+                HtmlComplexityClassifier.canRenderNatively(html)
+        val verificationCode =
+            VerificationCodeExtractor.extract(
+                subject = emailSubject,
+                text = body.text,
+                html = html,
+            )
         return PreparedBodyMeta(
             canRenderNatively = canRenderNatively,
             verificationCode = verificationCode,
@@ -304,9 +332,12 @@ class ThreadViewModel(
 
     private fun loadBody(emailId: String) {
         if (emailId in _uiState.value.loadingBodyIds || emailId in _uiState.value.bodies) return
-        val emailSubject = _uiState.value.emails.firstOrNull { it.id == emailId }?.subject
-            ?.takeIf { it.isNotBlank() }
-            ?: _uiState.value.latestEmail?.subject
+        val emailSubject =
+            _uiState.value.emails
+                .firstOrNull { it.id == emailId }
+                ?.subject
+                ?.takeIf { it.isNotBlank() }
+                ?: _uiState.value.latestEmail?.subject
         viewModelScope.launch {
             _uiState.update {
                 it.copy(
@@ -315,11 +346,12 @@ class ThreadViewModel(
                 )
             }
             try {
-                val (body, meta) = withTimeout(BODY_LOAD_TIMEOUT_MS) {
-                    withContext(ioDispatcher) {
-                        fetchPreparedBody(emailId, emailSubject)
+                val (body, meta) =
+                    withTimeout(BODY_LOAD_TIMEOUT_MS) {
+                        withContext(ioDispatcher) {
+                            fetchPreparedBody(emailId, emailSubject)
+                        }
                     }
-                }
                 _uiState.update {
                     it.copy(
                         bodies = it.bodies + (emailId to body),
@@ -355,7 +387,10 @@ class ThreadViewModel(
         _uiState.update { it.copy(remoteImagesAllowedIds = it.remoteImagesAllowedIds + emailId) }
     }
 
-    private fun emitError(err: Throwable, @StringRes fallbackResId: Int) {
+    private fun emitError(
+        err: Throwable,
+        @StringRes fallbackResId: Int,
+    ) {
         Log.w(TAG, "Thread action failed: ${err.message}", err)
         val mapped = UserFacingErrorMapper.map(err, fallbackRes = fallbackResId)
         _events.tryEmit(ThreadEvent.ShowMessageRes(mapped.messageRes))
@@ -446,19 +481,22 @@ class ThreadViewModel(
                         is UnsubscribeOutcome.Done -> {
                             _events.tryEmit(ThreadEvent.ShowMessageRes(R.string.thread_unsubscribed))
                         }
+
                         is UnsubscribeOutcome.OpenInBrowser -> {
                             _events.tryEmit(ThreadEvent.OpenUrl(outcome.url))
                         }
                     }
-                }
-                .onFailure { err ->
+                }.onFailure { err ->
                     _uiState.update { it.copy(unsubscribingEmailId = null) }
                     emitError(err, R.string.thread_error_unsubscribe)
                 }
         }
     }
 
-    fun answerCalendarInvite(emailId: String, answer: String) {
+    fun answerCalendarInvite(
+        emailId: String,
+        answer: String,
+    ) {
         if (emailId in _uiState.value.sendingInviteAnswers) return
         val email = _uiState.value.emails.firstOrNull { it.id == emailId } ?: return
         val ics = _uiState.value.bodies[emailId]?.calendar
@@ -472,38 +510,43 @@ class ThreadViewModel(
             _events.tryEmit(ThreadEvent.ShowMessageRes(R.string.thread_invite_missing_organizer))
             return
         }
-        val account = mailRepository.accounts.value.firstOrNull { it.id == email.accountId }
-            ?: mailRepository.accounts.value.firstOrNull()
+        val account =
+            mailRepository.accounts.value.firstOrNull { it.id == email.accountId }
+                ?: mailRepository.accounts.value.firstOrNull()
         if (account == null) {
             _events.tryEmit(ThreadEvent.ShowMessageRes(R.string.thread_invite_reply_failed))
             return
         }
-        val attendeeName = settingsRepository.settings.value.accountNames[account.id]
-            ?.takeIf { it.isNotBlank() }
-            ?: account.displayName.takeIf { it.isNotBlank() }
-        val itipReply = buildItipReply(
-            event = event,
-            partstat = answer,
-            attendeeEmail = account.email,
-            attendeeName = attendeeName,
-        )
+        val attendeeName =
+            settingsRepository.settings.value.accountNames[account.id]
+                ?.takeIf { it.isNotBlank() }
+                ?: account.displayName.takeIf { it.isNotBlank() }
+        val itipReply =
+            buildItipReply(
+                event = event,
+                partstat = answer,
+                attendeeEmail = account.email,
+                attendeeName = attendeeName,
+            )
         if (itipReply == null) {
             _events.tryEmit(ThreadEvent.ShowMessageRes(R.string.thread_invite_missing_organizer))
             return
         }
-        val draft = Draft(
-            accountId = account.id,
-            to = listOf(Address(name = event.organizerName, email = organizerEmail)),
-            subject = buildItipReplySubject(event.summary, answer),
-            bodyText = buildItipReplyBodyText(
-                event = event,
-                partstat = answer,
-                attendeeLabel = attendeeName ?: account.email,
-            ),
-            inReplyToEmailId = emailId,
-            from = Address(name = attendeeName, email = account.email),
-            calendar = itipReply,
-        )
+        val draft =
+            Draft(
+                accountId = account.id,
+                to = listOf(Address(name = event.organizerName, email = organizerEmail)),
+                subject = buildItipReplySubject(event.summary, answer),
+                bodyText =
+                    buildItipReplyBodyText(
+                        event = event,
+                        partstat = answer,
+                        attendeeLabel = attendeeName ?: account.email,
+                    ),
+                inReplyToEmailId = emailId,
+                from = Address(name = attendeeName, email = account.email),
+                calendar = itipReply,
+            )
 
         viewModelScope.launch {
             _uiState.update {
@@ -527,14 +570,18 @@ class ThreadViewModel(
     }
 
     fun openMoveSheet() = _uiState.update { it.copy(activeSheet = ThreadSheet.MOVE) }
+
     fun openCategorySheet() = _uiState.update { it.copy(activeSheet = ThreadSheet.CATEGORY) }
+
     fun openRemindSheet() = _uiState.update { it.copy(activeSheet = ThreadSheet.REMIND) }
+
     fun openDeliveryCadenceSheet() {
         _uiState.update { it.copy(activeSheet = ThreadSheet.DELIVERY_CADENCE) }
         viewModelScope.launch {
             runSuspendCatching { mailRepository.refreshStreamRules() }
         }
     }
+
     fun dismissSheet() = _uiState.update { it.copy(activeSheet = null) }
 
     fun scopeValueFor(scopeKind: StreamScopeKind): String? {
@@ -547,7 +594,10 @@ class ThreadViewModel(
         }
     }
 
-    fun saveDeliveryCadence(scopeKind: StreamScopeKind, deliveryMode: DeliveryMode) {
+    fun saveDeliveryCadence(
+        scopeKind: StreamScopeKind,
+        deliveryMode: DeliveryMode,
+    ) {
         _uiState.update { it.copy(activeSheet = null) }
         val email = _uiState.value.latestEmail ?: return
         val scopeValue = scopeValueFor(scopeKind)?.takeIf { it.isNotBlank() } ?: return
@@ -572,15 +622,16 @@ class ThreadViewModel(
         val email = _uiState.value.latestEmail ?: return
         val scopeValue = scopeValueFor(scopeKind)?.takeIf { it.isNotBlank() } ?: return
         val rules = mailRepository.streamRules.value
-        val matchingRule = rules.firstOrNull {
-            it.accountId == email.accountId &&
-                it.scopeKind == scopeKind &&
-                it.scopeValue.equals(scopeValue, ignoreCase = true)
-        } ?: rules.firstOrNull {
-            it.accountId == null &&
-                it.scopeKind == scopeKind &&
-                it.scopeValue.equals(scopeValue, ignoreCase = true)
-        }
+        val matchingRule =
+            rules.firstOrNull {
+                it.accountId == email.accountId &&
+                    it.scopeKind == scopeKind &&
+                    it.scopeValue.equals(scopeValue, ignoreCase = true)
+            } ?: rules.firstOrNull {
+                it.accountId == null &&
+                    it.scopeKind == scopeKind &&
+                    it.scopeValue.equals(scopeValue, ignoreCase = true)
+            }
         viewModelScope.launch {
             runSuspendCatching {
                 if (matchingRule != null) {
@@ -612,13 +663,14 @@ class ThreadViewModel(
         name: String,
         parentMailboxId: String? = null,
     ): Result<Unit> {
-        val createdResult = runSuspendCatching {
-            mailRepository.createMailbox(
-                accountId = accountId,
-                name = name,
-                parentMailboxId = parentMailboxId,
-            )
-        }
+        val createdResult =
+            runSuspendCatching {
+                mailRepository.createMailbox(
+                    accountId = accountId,
+                    name = name,
+                    parentMailboxId = parentMailboxId,
+                )
+            }
         val created = createdResult.getOrElse { return Result.failure(it) }
         _uiState.update { it.copy(activeSheet = null) }
         runSuspendCatching {
@@ -633,7 +685,11 @@ class ThreadViewModel(
 
     fun setSenderCategory(category: Category) {
         _uiState.update { it.copy(activeSheet = null) }
-        val sender = _uiState.value.latestEmail?.from?.firstOrNull()?.email ?: return
+        val sender =
+            _uiState.value.latestEmail
+                ?.from
+                ?.firstOrNull()
+                ?.email ?: return
         viewModelScope.launch {
             runSuspendCatching {
                 mailRepository.setSenderCategory(sender, category)
@@ -682,7 +738,10 @@ class ThreadViewModel(
         }
     }
 
-    fun exportSource(directory: String, emailId: String? = null) {
+    fun exportSource(
+        directory: String,
+        emailId: String? = null,
+    ) {
         val targetId = emailId ?: _uiState.value.latestEmail?.id ?: return
         viewModelScope.launch {
             runSuspendCatching {

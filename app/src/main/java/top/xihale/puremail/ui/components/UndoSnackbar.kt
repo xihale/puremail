@@ -63,24 +63,27 @@ fun UndoSnackbarEffect(
     val resources = LocalResources.current
     LaunchedEffect(activeUndo?.id) {
         val entry = activeUndo ?: return@LaunchedEffect
-        val message = if (entry.message == MailRepository.DEFAULT_SENDING_UNDO_MESSAGE) {
-            resources.getString(R.string.inbox_undo_sending)
-        } else {
-            entry.message
-        }
-        val actionLabel = if (entry.actionLabel == "Undo") {
-            resources.getString(R.string.inbox_undo)
-        } else {
-            entry.actionLabel
-        }
-        val result = snackbarHostState.showSnackbar(
-            UndoSnackbarVisuals(
-                message = message,
-                actionLabel = actionLabel,
-                duration = SnackbarDuration.Indefinite,
-                showProgress = entry.showProgress,
-            ),
-        )
+        val message =
+            if (entry.message == MailRepository.DEFAULT_SENDING_UNDO_MESSAGE) {
+                resources.getString(R.string.inbox_undo_sending)
+            } else {
+                entry.message
+            }
+        val actionLabel =
+            if (entry.actionLabel == "Undo") {
+                resources.getString(R.string.inbox_undo)
+            } else {
+                entry.actionLabel
+            }
+        val result =
+            snackbarHostState.showSnackbar(
+                UndoSnackbarVisuals(
+                    message = message,
+                    actionLabel = actionLabel,
+                    duration = SnackbarDuration.Indefinite,
+                    showProgress = entry.showProgress,
+                ),
+            )
         when (result) {
             SnackbarResult.ActionPerformed -> onUndo()
             SnackbarResult.Dismissed -> onDismiss()
@@ -117,25 +120,28 @@ private fun UndoProgressSnackbar(
     modifier: Modifier = Modifier,
 ) {
     Surface(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
         shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.inverseSurface,
         contentColor = MaterialTheme.colorScheme.inverseOnSurface,
         shadowElevation = 6.dp,
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(vertical = 6.dp),
+                modifier =
+                    Modifier
+                        .weight(1f)
+                        .padding(vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {

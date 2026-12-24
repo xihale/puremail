@@ -6,6 +6,11 @@ import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import top.xihale.puremail.R
 import top.xihale.puremail.core.Account
 import top.xihale.puremail.core.AccountConfig
@@ -19,11 +24,6 @@ import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.util.UserFacingErrorMapper
 import top.xihale.puremail.util.isValidEmailAddress
 import top.xihale.puremail.util.runSuspendCatching
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.launch
 
 /**
  * Supported email provider presets for Onboarding & Add Account flows.
@@ -215,7 +215,6 @@ class AddAccountViewModel(
     private val mailRepository: MailRepository,
     initialProvider: EmailProvider = EmailProvider.GOOGLE,
 ) : ViewModel() {
-
     private val _uiState = MutableStateFlow(stateForProvider(initialProvider))
     val uiState: StateFlow<AddAccountUiState> = _uiState.asStateFlow()
 
@@ -279,11 +278,12 @@ class AddAccountViewModel(
 
     fun updateImapSecurity(security: Security) {
         _uiState.update { current ->
-            val updatedPort = when {
-                current.imapPort == "993" && security == Security.START_TLS -> "143"
-                current.imapPort == "143" && security == Security.TLS -> "993"
-                else -> current.imapPort
-            }
+            val updatedPort =
+                when {
+                    current.imapPort == "993" && security == Security.START_TLS -> "143"
+                    current.imapPort == "143" && security == Security.TLS -> "993"
+                    else -> current.imapPort
+                }
             current.copy(imapSecurity = security, imapPort = updatedPort, error = null, errorText = null, isOAuthError = false)
         }
     }
@@ -309,11 +309,12 @@ class AddAccountViewModel(
 
     fun updateSmtpSecurity(security: Security) {
         _uiState.update { current ->
-            val updatedPort = when {
-                current.smtpPort == "465" && security == Security.START_TLS -> "587"
-                current.smtpPort == "587" && security == Security.TLS -> "465"
-                else -> current.smtpPort
-            }
+            val updatedPort =
+                when {
+                    current.smtpPort == "465" && security == Security.START_TLS -> "587"
+                    current.smtpPort == "587" && security == Security.TLS -> "465"
+                    else -> current.smtpPort
+                }
             current.copy(smtpSecurity = security, smtpPort = updatedPort, error = null, errorText = null, isOAuthError = false)
         }
     }
@@ -358,9 +359,10 @@ class AddAccountViewModel(
             }
             runSuspendCatching {
                 val config = mailRepository.discover(email)
-                val oauthIssuer = runSuspendCatching {
-                    mailRepository.probeOAuth(email, config.imap)
-                }.getOrNull()
+                val oauthIssuer =
+                    runSuspendCatching {
+                        mailRepository.probeOAuth(email, config.imap)
+                    }.getOrNull()
                 config to oauthIssuer
             }.onSuccess { (config, oauthIssuer) ->
                 _uiState.update { current ->
@@ -377,18 +379,20 @@ class AddAccountViewModel(
                         showManualServerFields = true,
                         discoveredOAuthIssuer = oauthIssuer,
                         connectionTestMessage = "Discovered ${config.imap.host} & ${config.smtp.host}",
-                        connectionTestText = LocalizedText(
-                            R.string.account_discovered_servers,
-                            listOf(config.imap.host, config.smtp.host),
-                        ),
+                        connectionTestText =
+                            LocalizedText(
+                                R.string.account_discovered_servers,
+                                listOf(config.imap.host, config.smtp.host),
+                            ),
                     )
                 }
             }.onFailure { err ->
-                val (msg, loc) = friendlyError(
-                    err,
-                    "Could not auto-discover server settings.",
-                    R.string.account_error_autodiscover_failed,
-                )
+                val (msg, loc) =
+                    friendlyError(
+                        err,
+                        "Could not auto-discover server settings.",
+                        R.string.account_error_autodiscover_failed,
+                    )
                 _uiState.update {
                     it.copy(
                         activeOp = null,
@@ -429,11 +433,12 @@ class AddAccountViewModel(
                         )
                     }
                 }.onFailure { err ->
-                    val (msg, loc) = friendlyError(
-                        err,
-                        "Unable to start OAuth sign-in.",
-                        R.string.account_error_oauth_start_failed,
-                    )
+                    val (msg, loc) =
+                        friendlyError(
+                            err,
+                            "Unable to start OAuth sign-in.",
+                            R.string.account_error_oauth_start_failed,
+                        )
                     _uiState.update {
                         it.copy(activeOp = null, error = msg, errorText = loc, isOAuthError = true)
                     }
@@ -454,11 +459,12 @@ class AddAccountViewModel(
                 }.onSuccess { request ->
                     _uiState.update { it.copy(activeOp = null, pendingSignInRequest = request, isOAuthError = false) }
                 }.onFailure { err ->
-                    val (msg, loc) = friendlyError(
-                        err,
-                        "Unable to start server OAuth sign-in.",
-                        R.string.account_error_server_oauth_start_failed,
-                    )
+                    val (msg, loc) =
+                        friendlyError(
+                            err,
+                            "Unable to start server OAuth sign-in.",
+                            R.string.account_error_server_oauth_start_failed,
+                        )
                     _uiState.update {
                         it.copy(
                             activeOp = null,
@@ -494,11 +500,12 @@ class AddAccountViewModel(
             }.onSuccess { account ->
                 _uiState.update { it.copy(activeOp = null, addedAccount = account, isOAuthError = false) }
             }.onFailure { err ->
-                val (msg, loc) = friendlyError(
-                    err,
-                    "OAuth sign-in failed.",
-                    R.string.account_error_oauth_failed,
-                )
+                val (msg, loc) =
+                    friendlyError(
+                        err,
+                        "OAuth sign-in failed.",
+                        R.string.account_error_oauth_failed,
+                    )
                 _uiState.update {
                     it.copy(
                         activeOp = null,
@@ -542,22 +549,24 @@ class AddAccountViewModel(
             runSuspendCatching {
                 mailRepository.probeOAuth(email, servers.imap)
             }.onSuccess { issuer ->
-                val message = if (issuer != null) {
-                    "Server reachable (${servers.imap.host}:${servers.imap.port}) · OAuth supported"
-                } else {
-                    "Configuration valid (${servers.imap.host}:${servers.imap.port} / ${servers.smtp.host}:${servers.smtp.port})"
-                }
-                val localizedMessage = if (issuer != null) {
-                    LocalizedText(
-                        R.string.account_test_reachable_oauth,
-                        listOf(servers.imap.host, servers.imap.port),
-                    )
-                } else {
-                    LocalizedText(
-                        R.string.account_test_config_valid,
-                        listOf(servers.imap.host, servers.imap.port, servers.smtp.host, servers.smtp.port),
-                    )
-                }
+                val message =
+                    if (issuer != null) {
+                        "Server reachable (${servers.imap.host}:${servers.imap.port}) · OAuth supported"
+                    } else {
+                        "Configuration valid (${servers.imap.host}:${servers.imap.port} / ${servers.smtp.host}:${servers.smtp.port})"
+                    }
+                val localizedMessage =
+                    if (issuer != null) {
+                        LocalizedText(
+                            R.string.account_test_reachable_oauth,
+                            listOf(servers.imap.host, servers.imap.port),
+                        )
+                    } else {
+                        LocalizedText(
+                            R.string.account_test_config_valid,
+                            listOf(servers.imap.host, servers.imap.port, servers.smtp.host, servers.smtp.port),
+                        )
+                    }
                 _uiState.update {
                     it.copy(
                         activeOp = null,
@@ -567,11 +576,12 @@ class AddAccountViewModel(
                     )
                 }
             }.onFailure { err ->
-                val (msg, loc) = friendlyError(
-                    err,
-                    "Connection test failed.",
-                    R.string.account_error_connection_test_failed,
-                )
+                val (msg, loc) =
+                    friendlyError(
+                        err,
+                        "Connection test failed.",
+                        R.string.account_error_connection_test_failed,
+                    )
                 _uiState.update {
                     it.copy(
                         activeOp = null,
@@ -611,22 +621,25 @@ class AddAccountViewModel(
         }
         val servers = buildServerConfig(state) ?: return
 
-        val displayName = state.displayName.trim().ifEmpty {
-            email.substringBefore('@')
-        }
-        val smtpSecret = if (state.useSeparateSmtpCredentials && state.smtpPassword.isNotEmpty()) {
-            normalizePassword(state.provider, state.smtpPassword).takeIf { it.isNotEmpty() }
-        } else {
-            null
-        }
-        val config = AccountConfig(
-            email = email,
-            displayName = displayName,
-            username = servers.username,
-            smtpUsername = servers.smtpUsername,
-            imap = servers.imap,
-            smtp = servers.smtp,
-        )
+        val displayName =
+            state.displayName.trim().ifEmpty {
+                email.substringBefore('@')
+            }
+        val smtpSecret =
+            if (state.useSeparateSmtpCredentials && state.smtpPassword.isNotEmpty()) {
+                normalizePassword(state.provider, state.smtpPassword).takeIf { it.isNotEmpty() }
+            } else {
+                null
+            }
+        val config =
+            AccountConfig(
+                email = email,
+                displayName = displayName,
+                username = servers.username,
+                smtpUsername = servers.smtpUsername,
+                imap = servers.imap,
+                smtp = servers.smtp,
+            )
 
         viewModelScope.launch {
             _uiState.update { it.copy(activeOp = AccountSetupOp.CONNECTING, error = null, errorText = null) }
@@ -639,11 +652,12 @@ class AddAccountViewModel(
             }.onSuccess { account ->
                 _uiState.update { it.copy(activeOp = null, addedAccount = account) }
             }.onFailure { err ->
-                val (msg, loc) = friendlyError(
-                    err,
-                    "Could not connect to mail server.",
-                    R.string.account_error_connect_failed,
-                )
+                val (msg, loc) =
+                    friendlyError(
+                        err,
+                        "Could not connect to mail server.",
+                        R.string.account_error_connect_failed,
+                    )
                 _uiState.update {
                     it.copy(
                         activeOp = null,
@@ -699,11 +713,12 @@ class AddAccountViewModel(
         }
 
         val username = state.username.trim().ifEmpty { state.email.trim() }
-        val smtpUsername = if (state.useSeparateSmtpCredentials) {
-            state.smtpUsername.trim().takeIf { it.isNotEmpty() }
-        } else {
-            null
-        }
+        val smtpUsername =
+            if (state.useSeparateSmtpCredentials) {
+                state.smtpUsername.trim().takeIf { it.isNotEmpty() }
+            } else {
+                null
+            }
 
         return ServerConfig(
             imap = ServerEndpoint(imapHost, imapPort, state.imapSecurity),
@@ -713,18 +728,22 @@ class AddAccountViewModel(
         )
     }
 
-    private fun stateForProvider(provider: EmailProvider): AddAccountUiState = AddAccountUiState(
-        provider = provider,
-        imapHost = provider.defaultImapHost,
-        imapPort = provider.defaultImapPort.toString(),
-        imapSecurity = provider.defaultImapSecurity,
-        smtpHost = provider.defaultSmtpHost,
-        smtpPort = provider.defaultSmtpPort.toString(),
-        smtpSecurity = provider.defaultSmtpSecurity,
-        showManualServerFields = !provider.supportsOAuth || provider.defaultToAppPassword,
-    )
+    private fun stateForProvider(provider: EmailProvider): AddAccountUiState =
+        AddAccountUiState(
+            provider = provider,
+            imapHost = provider.defaultImapHost,
+            imapPort = provider.defaultImapPort.toString(),
+            imapSecurity = provider.defaultImapSecurity,
+            smtpHost = provider.defaultSmtpHost,
+            smtpPort = provider.defaultSmtpPort.toString(),
+            smtpSecurity = provider.defaultSmtpSecurity,
+            showManualServerFields = !provider.supportsOAuth || provider.defaultToAppPassword,
+        )
 
-    private fun normalizePassword(provider: EmailProvider, raw: String): String =
+    private fun normalizePassword(
+        provider: EmailProvider,
+        raw: String,
+    ): String =
         if (provider == EmailProvider.GOOGLE) {
             raw.filterNot { it.isWhitespace() }
         } else {
@@ -739,30 +758,37 @@ class AddAccountViewModel(
         Log.w(TAG, "Account setup error: ${error.message}", error)
         val mapped = UserFacingErrorMapper.map(error, fallbackRes = fallbackRes)
         return when (error) {
-            is MailCoreException.Auth ->
+            is MailCoreException.Auth -> {
                 "Authentication failed. Check your email and password or app password." to
                     LocalizedText(R.string.account_error_auth_failed)
-            is MailCoreException.AccountExists ->
+            }
+
+            is MailCoreException.AccountExists -> {
                 "This account is already added." to
                     LocalizedText(R.string.account_error_already_added)
-            is MailCoreException.Cancelled ->
+            }
+
+            is MailCoreException.Cancelled -> {
                 "Sign-in was cancelled." to
                     LocalizedText(R.string.account_error_cancelled)
-            else ->
+            }
+
+            else -> {
                 fallback to LocalizedText(mapped.messageRes, mapped.formatArgs)
+            }
         }
     }
 
     companion object {
         private const val TAG = "AddAccountViewModel"
+
         fun factory(
             mailRepository: MailRepository,
             initialProvider: EmailProvider = EmailProvider.GOOGLE,
-        ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
-            @Suppress("UNCHECKED_CAST")
-            override fun <T : ViewModel> create(modelClass: Class<T>): T {
-                return AddAccountViewModel(mailRepository, initialProvider) as T
+        ): ViewModelProvider.Factory =
+            object : ViewModelProvider.Factory {
+                @Suppress("UNCHECKED_CAST")
+                override fun <T : ViewModel> create(modelClass: Class<T>): T = AddAccountViewModel(mailRepository, initialProvider) as T
             }
-        }
     }
 }

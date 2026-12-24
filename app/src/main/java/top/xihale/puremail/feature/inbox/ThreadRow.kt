@@ -24,22 +24,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Star
-import top.xihale.puremail.ui.icons.Alarm
-import top.xihale.puremail.ui.icons.Archive
-import top.xihale.puremail.ui.icons.AttachFile
-import top.xihale.puremail.ui.icons.ContentCopy
-import top.xihale.puremail.ui.icons.DeleteOutline
-import top.xihale.puremail.ui.icons.MarkEmailRead
-import top.xihale.puremail.ui.icons.MarkEmailUnread
-import top.xihale.puremail.ui.icons.StarOutline
-import top.xihale.puremail.ui.icons.AudioFile
-import top.xihale.puremail.ui.icons.Code
-import top.xihale.puremail.ui.icons.Description
-import top.xihale.puremail.ui.icons.FolderZip
-import top.xihale.puremail.ui.icons.Image
-import top.xihale.puremail.ui.icons.InsertDriveFile
-import top.xihale.puremail.ui.icons.PictureAsPdf
-import top.xihale.puremail.ui.icons.VideoFile
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
@@ -73,14 +57,16 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import top.xihale.puremail.R
 import top.xihale.puremail.core.Attachment
 import top.xihale.puremail.core.ThreadAttachmentPreview
@@ -92,11 +78,25 @@ import top.xihale.puremail.ui.components.AccountAvatar
 import top.xihale.puremail.ui.components.StationeryIconBadgeShape
 import top.xihale.puremail.ui.components.thingsTodayYellowColor
 import top.xihale.puremail.ui.haptics.rememberPureMailHaptics
+import top.xihale.puremail.ui.icons.Alarm
+import top.xihale.puremail.ui.icons.Archive
+import top.xihale.puremail.ui.icons.AttachFile
+import top.xihale.puremail.ui.icons.AudioFile
+import top.xihale.puremail.ui.icons.Code
+import top.xihale.puremail.ui.icons.ContentCopy
+import top.xihale.puremail.ui.icons.DeleteOutline
+import top.xihale.puremail.ui.icons.Description
+import top.xihale.puremail.ui.icons.FolderZip
+import top.xihale.puremail.ui.icons.Image
+import top.xihale.puremail.ui.icons.InsertDriveFile
+import top.xihale.puremail.ui.icons.MarkEmailRead
+import top.xihale.puremail.ui.icons.MarkEmailUnread
+import top.xihale.puremail.ui.icons.PictureAsPdf
+import top.xihale.puremail.ui.icons.StarOutline
+import top.xihale.puremail.ui.icons.VideoFile
 import top.xihale.puremail.ui.motion.PureMailMotion
 import top.xihale.puremail.util.VerificationCodeExtractor
 import kotlin.math.abs
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
 internal data class ThreadRowComputed(
     val senderName: String,
@@ -108,19 +108,25 @@ internal data class ThreadRowComputed(
 internal object ThreadRowDisplayCache {
     private val cache = LruCache<String, ThreadRowComputed>(512)
 
-    private fun cacheKey(thread: ThreadSummary, unknownSender: String): String =
-        "${thread.key}|${thread.lastReceivedAt}|${thread.latest.id}|$unknownSender"
+    private fun cacheKey(
+        thread: ThreadSummary,
+        unknownSender: String,
+    ): String = "${thread.key}|${thread.lastReceivedAt}|${thread.latest.id}|$unknownSender"
 
-    fun getOrCompute(thread: ThreadSummary, unknownSender: String): ThreadRowComputed {
+    fun getOrCompute(
+        thread: ThreadSummary,
+        unknownSender: String,
+    ): ThreadRowComputed {
         val key = cacheKey(thread, unknownSender)
         cache.get(key)?.let { return it }
         val senderName = primarySenderLabel(thread.latest.from, unknownLabel = unknownSender)
         val senderEmail = primarySenderEmail(thread.latest.from)
         val preview = cleanPreviewSnippet(thread.latest.preview)
-        val extractedCode = VerificationCodeExtractor.extract(
-            subject = thread.latest.subject,
-            text = preview,
-        )
+        val extractedCode =
+            VerificationCodeExtractor.extract(
+                subject = thread.latest.subject,
+                text = preview,
+            )
         return ThreadRowComputed(
             senderName = senderName,
             senderEmail = senderEmail,
@@ -168,9 +174,10 @@ fun ThreadRow(
     val currentHaptics by rememberUpdatedState(haptics)
     val currentSwipeLeftAction by rememberUpdatedState(swipeLeftAction)
     val currentSwipeRightAction by rememberUpdatedState(swipeRightAction)
-    val dismissState = rememberSwipeToDismissBoxState(
-        positionalThreshold = { totalDistance -> totalDistance * 0.40f },
-    )
+    val dismissState =
+        rememberSwipeToDismissBoxState(
+            positionalThreshold = { totalDistance -> totalDistance * 0.40f },
+        )
 
     val crossedThreshold by remember(dismissState) {
         derivedStateOf { dismissState.targetValue != SwipeToDismissBoxValue.Settled }
@@ -183,12 +190,13 @@ fun ThreadRow(
 
     if (isSelectionMode) {
         LaunchedEffect(Unit) {
-            val anchorsReady = try {
-                dismissState.requireOffset()
-                true
-            } catch (_: IllegalStateException) {
-                false
-            }
+            val anchorsReady =
+                try {
+                    dismissState.requireOffset()
+                    true
+                } catch (_: IllegalStateException) {
+                    false
+                }
             if (anchorsReady) {
                 dismissState.snapTo(SwipeToDismissBoxValue.Settled)
             }
@@ -203,11 +211,12 @@ fun ThreadRow(
         enableDismissFromStartToEnd = enableStartToEnd,
         enableDismissFromEndToStart = enableEndToStart,
         onDismiss = { value ->
-            val action = when (value) {
-                SwipeToDismissBoxValue.EndToStart -> currentSwipeLeftAction
-                SwipeToDismissBoxValue.StartToEnd -> currentSwipeRightAction
-                SwipeToDismissBoxValue.Settled -> SwipeAction.NONE
-            }
+            val action =
+                when (value) {
+                    SwipeToDismissBoxValue.EndToStart -> currentSwipeLeftAction
+                    SwipeToDismissBoxValue.StartToEnd -> currentSwipeRightAction
+                    SwipeToDismissBoxValue.Settled -> SwipeAction.NONE
+                }
             if (action != SwipeAction.NONE) {
                 if (action == SwipeAction.DELETE) {
                     currentHaptics.reject()
@@ -287,101 +296,108 @@ private fun ThreadRowContent(
 ) {
     val haptics = rememberPureMailHaptics(enabled = hapticsEnabled)
     val isUnread = thread.unreadCount > 0
-    val targetContainerColor = when {
-        isSelected -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
-        isActiveDetail -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
-        isUnread -> MaterialTheme.colorScheme.surfaceContainerLow
-        else -> Color.Transparent
-    }
-    val containerColor = if (isSelectionMode) {
-        animateColorAsState(
-            targetValue = targetContainerColor,
-            animationSpec = PureMailMotion.fastEffectsSpec(),
-            label = "threadRowBg",
-        ).value
-    } else {
-        targetContainerColor
-    }
+    val targetContainerColor =
+        when {
+            isSelected -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
+            isActiveDetail -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+            isUnread -> MaterialTheme.colorScheme.surfaceContainerLow
+            else -> Color.Transparent
+        }
+    val containerColor =
+        if (isSelectionMode) {
+            animateColorAsState(
+                targetValue = targetContainerColor,
+                animationSpec = PureMailMotion.fastEffectsSpec(),
+                label = "threadRowBg",
+            ).value
+        } else {
+            targetContainerColor
+        }
 
     val unknownSender = stringResource(R.string.inbox_unknown_sender)
     val yesterdayLabel = stringResource(R.string.inbox_yesterday)
-    val computed = remember(thread.key, thread.lastReceivedAt, thread.latest.id, unknownSender) {
-        ThreadRowDisplayCache.getOrCompute(thread, unknownSender)
-    }
+    val computed =
+        remember(thread.key, thread.lastReceivedAt, thread.latest.id, unknownSender) {
+            ThreadRowDisplayCache.getOrCompute(thread, unknownSender)
+        }
     val senderName = computed.senderName
     val senderEmail = computed.senderEmail
-    val timestamp = remember(thread.lastReceivedAt, timeFormat, yesterdayLabel) {
-        formatThreadTimestamp(
-            thread.lastReceivedAt,
-            timeFormat = timeFormat,
-            yesterdayLabel = yesterdayLabel,
-        )
-    }
+    val timestamp =
+        remember(thread.lastReceivedAt, timeFormat, yesterdayLabel) {
+            formatThreadTimestamp(
+                thread.lastReceivedAt,
+                timeFormat = timeFormat,
+                yesterdayLabel = yesterdayLabel,
+            )
+        }
     val subject = thread.latest.subject?.takeIf { it.isNotBlank() } ?: stringResource(R.string.inbox_no_subject)
     val preview = computed.preview
     val extractedCode = computed.extractedCode
 
     val rowShape = if (isSelected) MaterialTheme.shapes.medium else MaterialTheme.shapes.extraSmall
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .then(if (isSelected) Modifier.clip(rowShape) else Modifier)
-            .background(containerColor)
-            .combinedClickable(
-                onClick = onClick,
-                onLongClick = if (isSelectionMode) null else onLongClick,
-            )
-            .padding(
-                horizontal = OpenMailboxSpacing.lg,
-                vertical = OpenMailboxSpacing.md,
-            ),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .then(if (isSelected) Modifier.clip(rowShape) else Modifier)
+                .background(containerColor)
+                .combinedClickable(
+                    onClick = onClick,
+                    onLongClick = if (isSelectionMode) null else onLongClick,
+                ).padding(
+                    horizontal = OpenMailboxSpacing.lg,
+                    vertical = OpenMailboxSpacing.md,
+                ),
         verticalAlignment = Alignment.Top,
     ) {
-            if (isSelected) {
-                Box(
-                    modifier = Modifier
+        if (isSelected) {
+            Box(
+                modifier =
+                    Modifier
                         .size(40.dp)
                         .background(MaterialTheme.colorScheme.primary, CircleShape),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Check,
-                        contentDescription = stringResource(R.string.inbox_cd_selected),
-                        tint = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier.size(22.dp),
-                    )
-                }
-            } else {
-                AccountAvatar(
-                    name = senderName,
-                    email = senderEmail,
-                    size = 40.dp,
-                    accountDotColor = accountDotColor,
-                    showContactPicture = showContactPicture,
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Check,
+                    contentDescription = stringResource(R.string.inbox_cd_selected),
+                    tint = MaterialTheme.colorScheme.onPrimary,
+                    modifier = Modifier.size(22.dp),
                 )
             }
+        } else {
+            AccountAvatar(
+                name = senderName,
+                email = senderEmail,
+                size = 40.dp,
+                accountDotColor = accountDotColor,
+                showContactPicture = showContactPicture,
+            )
+        }
 
-            Spacer(modifier = Modifier.width(OpenMailboxSpacing.md))
+        Spacer(modifier = Modifier.width(OpenMailboxSpacing.md))
 
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
-                ) {
-                    if (isUnread) {
-                        Box(
-                            modifier = Modifier
+                if (isUnread) {
+                    Box(
+                        modifier =
+                            Modifier
                                 .size(8.dp)
                                 .background(MaterialTheme.colorScheme.primary, CircleShape),
-                        )
-                    }
-                    Text(
-                        text = senderName,
-                        style = if (isUnread) {
+                    )
+                }
+                Text(
+                    text = senderName,
+                    style =
+                        if (isUnread) {
                             MaterialTheme.typography.titleMedium.copy(
                                 fontSize = 15.5.sp,
                                 fontWeight = FontWeight.Bold,
@@ -392,62 +408,67 @@ private fun ThreadRowContent(
                                 fontWeight = FontWeight.Medium,
                             )
                         },
-                        color = if (isUnread) {
+                    color =
+                        if (isUnread) {
                             MaterialTheme.colorScheme.onSurface
                         } else {
                             MaterialTheme.colorScheme.onSurface.copy(alpha = 0.76f)
                         },
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (thread.messageCount > 1) {
-                        Surface(
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        ) {
-                            Text(
-                                text = thread.messageCount.toString(),
-                                style = MaterialTheme.typography.labelSmall.copy(
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                if (thread.messageCount > 1) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    ) {
+                        Text(
+                            text = thread.messageCount.toString(),
+                            style =
+                                MaterialTheme.typography.labelSmall.copy(
                                     fontFeatureSettings = "tnum",
                                 ),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
-                            )
-                        }
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                        )
                     }
-                    Text(
-                        text = timestamp,
-                        style = MaterialTheme.typography.labelMedium.copy(
+                }
+                Text(
+                    text = timestamp,
+                    style =
+                        MaterialTheme.typography.labelMedium.copy(
                             fontSize = 12.sp,
                             fontWeight = if (isUnread) FontWeight.Bold else FontWeight.Normal,
                             fontFeatureSettings = "tnum",
                         ),
-                        color = if (isUnread) {
+                    color =
+                        if (isUnread) {
                             MaterialTheme.colorScheme.primary
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.80f)
                         },
-                    )
-                }
+                )
+            }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.xs),
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.xs),
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.xs),
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.xs),
-                        ) {
-                            Text(
-                                text = subject,
-                                style = if (isUnread) {
+                        Text(
+                            text = subject,
+                            style =
+                                if (isUnread) {
                                     MaterialTheme.typography.titleSmall.copy(
                                         fontSize = 14.5.sp,
                                         fontWeight = FontWeight.SemiBold,
@@ -458,67 +479,71 @@ private fun ThreadRowContent(
                                         fontWeight = FontWeight.Normal,
                                     )
                                 },
-                                color = if (isUnread) {
+                            color =
+                                if (isUnread) {
                                     MaterialTheme.colorScheme.onSurface
                                 } else {
                                     MaterialTheme.colorScheme.onSurfaceVariant
                                 },
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (thread.remindAt != null || thread.reminded) {
+                            Icon(
+                                imageVector = Icons.Outlined.Alarm,
+                                contentDescription = stringResource(R.string.inbox_cd_reminder_set),
+                                tint = MaterialTheme.colorScheme.tertiary,
+                                modifier = Modifier.size(16.dp),
                             )
-                            if (thread.remindAt != null || thread.reminded) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Alarm,
-                                    contentDescription = stringResource(R.string.inbox_cd_reminder_set),
-                                    tint = MaterialTheme.colorScheme.tertiary,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                            }
                         }
+                    }
 
-                        if (preview.isNotBlank()) {
-                            Text(
-                                text = preview,
-                                style = MaterialTheme.typography.bodyMedium.copy(
+                    if (preview.isNotBlank()) {
+                        Text(
+                            text = preview,
+                            style =
+                                MaterialTheme.typography.bodyMedium.copy(
                                     fontSize = 13.5.sp,
                                     fontWeight = FontWeight.Normal,
                                     lineHeight = 18.sp,
                                 ),
-                                color = if (isUnread) {
+                            color =
+                                if (isUnread) {
                                     MaterialTheme.colorScheme.onSurfaceVariant
                                 } else {
                                     MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.68f)
                                 },
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
 
-                        if (extractedCode != null || thread.hasAttachment || thread.attachments.isNotEmpty()) {
-                            FlowRow(
-                                modifier = Modifier.padding(top = 5.dp),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(5.dp),
-                            ) {
-                                if (extractedCode != null) {
-                                    VerificationCodeChip(
-                                        code = extractedCode.code,
-                                        hapticsEnabled = hapticsEnabled,
-                                        onCopyCode = onCopyVerificationCode,
-                                    )
-                                }
-                                if (thread.attachments.isNotEmpty()) {
-                                    val visibleAttachments = thread.attachments.take(MAX_VISIBLE_ATTACHMENT_CHIPS)
-                                    val overflowCount = thread.attachments.size - visibleAttachments.size
-                                    visibleAttachments.forEach { attachment ->
-                                        val canOpenAttachment =
-                                            !isSelectionMode &&
-                                                onOpenAttachment != null &&
-                                                attachment.emailId.isNotBlank()
-                                        AttachmentPreviewChip(
-                                            attachment = attachment,
-                                            onClick = if (canOpenAttachment) {
+                    if (extractedCode != null || thread.hasAttachment || thread.attachments.isNotEmpty()) {
+                        FlowRow(
+                            modifier = Modifier.padding(top = 5.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            if (extractedCode != null) {
+                                VerificationCodeChip(
+                                    code = extractedCode.code,
+                                    hapticsEnabled = hapticsEnabled,
+                                    onCopyCode = onCopyVerificationCode,
+                                )
+                            }
+                            if (thread.attachments.isNotEmpty()) {
+                                val visibleAttachments = thread.attachments.take(MAX_VISIBLE_ATTACHMENT_CHIPS)
+                                val overflowCount = thread.attachments.size - visibleAttachments.size
+                                visibleAttachments.forEach { attachment ->
+                                    val canOpenAttachment =
+                                        !isSelectionMode &&
+                                            onOpenAttachment != null &&
+                                            attachment.emailId.isNotBlank()
+                                    AttachmentPreviewChip(
+                                        attachment = attachment,
+                                        onClick =
+                                            if (canOpenAttachment) {
                                                 {
                                                     haptics.segmentTick()
                                                     onOpenAttachment(
@@ -534,12 +559,13 @@ private fun ThreadRowContent(
                                             } else {
                                                 null
                                             },
-                                        )
-                                    }
-                                    if (overflowCount > 0) {
-                                        AttachmentOverflowPill(
-                                            count = overflowCount,
-                                            onClick = if (!isSelectionMode && onShowAttachments != null) {
+                                    )
+                                }
+                                if (overflowCount > 0) {
+                                    AttachmentOverflowPill(
+                                        count = overflowCount,
+                                        onClick =
+                                            if (!isSelectionMode && onShowAttachments != null) {
                                                 {
                                                     haptics.segmentTick()
                                                     onShowAttachments()
@@ -547,40 +573,43 @@ private fun ThreadRowContent(
                                             } else {
                                                 null
                                             },
-                                        )
-                                    }
-                                } else if (thread.hasAttachment) {
-                                    AttachmentBadgePill(
-                                        onClick = if (!isSelectionMode) onClick else null,
                                     )
                                 }
+                            } else if (thread.hasAttachment) {
+                                AttachmentBadgePill(
+                                    onClick = if (!isSelectionMode) onClick else null,
+                                )
                             }
                         }
                     }
+                }
 
-                    Box(
-                        modifier = Modifier
+                Box(
+                    modifier =
+                        Modifier
                             .size(36.dp)
                             .clip(CircleShape)
                             .combinedClickable(onClick = onToggleFlag),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = if (thread.isFlagged) Icons.Filled.Star else Icons.Outlined.StarOutline,
-                            contentDescription = stringResource(
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = if (thread.isFlagged) Icons.Filled.Star else Icons.Outlined.StarOutline,
+                        contentDescription =
+                            stringResource(
                                 if (thread.isFlagged) R.string.inbox_cd_unflag else R.string.inbox_cd_flag,
                             ),
-                            tint = if (thread.isFlagged) {
+                        tint =
+                            if (thread.isFlagged) {
                                 thingsTodayYellowColor()
                             } else {
                                 MaterialTheme.colorScheme.outline
                             },
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
+                        modifier = Modifier.size(20.dp),
+                    )
                 }
             }
         }
+    }
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -592,29 +621,32 @@ internal fun SwipeBackground(
     endToStartAction: SwipeAction,
     isUnread: Boolean,
 ) {
-    val action = when (direction) {
-        SwipeToDismissBoxValue.StartToEnd -> startToEndAction
-        SwipeToDismissBoxValue.EndToStart -> endToStartAction
-        SwipeToDismissBoxValue.Settled -> SwipeAction.NONE
-    }
+    val action =
+        when (direction) {
+            SwipeToDismissBoxValue.StartToEnd -> startToEndAction
+            SwipeToDismissBoxValue.EndToStart -> endToStartAction
+            SwipeToDismissBoxValue.Settled -> SwipeAction.NONE
+        }
     if (action == SwipeAction.NONE) {
         Box(modifier = Modifier.fillMaxSize())
         return
     }
 
     val (bgColor, tintColor, icon) = swipeActionStyle(action, isUnread)
-    val alignment = when (direction) {
-        SwipeToDismissBoxValue.StartToEnd -> Alignment.CenterStart
-        else -> Alignment.CenterEnd
-    }
+    val alignment =
+        when (direction) {
+            SwipeToDismissBoxValue.StartToEnd -> Alignment.CenterStart
+            else -> Alignment.CenterEnd
+        }
     var containerWidth by remember { mutableIntStateOf(0) }
     val readProgress = {
         if (containerWidth > 0) {
-            val offset = try {
-                dismissState.requireOffset()
-            } catch (_: IllegalStateException) {
-                0f
-            }
+            val offset =
+                try {
+                    dismissState.requireOffset()
+                } catch (_: IllegalStateException) {
+                    0f
+                }
             (abs(offset) / containerWidth).coerceIn(0f, 1f)
         } else {
             0f
@@ -622,29 +654,30 @@ internal fun SwipeBackground(
     }
 
     Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .onSizeChanged { containerWidth = it.width }
-            .drawBehind {
-                val p = readProgress()
-                drawRect(color = lerp(bgColor.copy(alpha = 0.45f), bgColor, p))
-            }
-            .padding(horizontal = OpenMailboxSpacing.xl),
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .onSizeChanged { containerWidth = it.width }
+                .drawBehind {
+                    val p = readProgress()
+                    drawRect(color = lerp(bgColor.copy(alpha = 0.45f), bgColor, p))
+                }.padding(horizontal = OpenMailboxSpacing.xl),
         contentAlignment = alignment,
     ) {
         Icon(
             imageVector = icon,
             contentDescription = swipeActionContentDescription(action, isUnread),
             tint = tintColor,
-            modifier = Modifier
-                .size(24.dp)
-                .graphicsLayer {
-                    val p = readProgress()
-                    val s = 0.84f + (1.16f - 0.84f) * p
-                    scaleX = s
-                    scaleY = s
-                    alpha = 0.55f + 0.45f * p
-                },
+            modifier =
+                Modifier
+                    .size(24.dp)
+                    .graphicsLayer {
+                        val p = readProgress()
+                        val s = 0.84f + (1.16f - 0.84f) * p
+                        scaleX = s
+                        scaleY = s
+                        alpha = 0.55f + 0.45f * p
+                    },
         )
     }
 }
@@ -653,64 +686,100 @@ internal fun SwipeBackground(
 private fun swipeActionContentDescription(
     action: SwipeAction,
     isUnread: Boolean,
-): String? = when (action) {
-    SwipeAction.ARCHIVE -> stringResource(R.string.inbox_action_archive)
-    SwipeAction.DELETE -> stringResource(R.string.inbox_action_delete)
-    SwipeAction.MARK_READ -> stringResource(
-        if (isUnread) R.string.inbox_action_mark_read else R.string.inbox_action_mark_unread,
-    )
-    SwipeAction.FLAG -> stringResource(R.string.inbox_cd_flag)
-    SwipeAction.REMIND -> stringResource(R.string.inbox_swipe_remind)
-    SwipeAction.NONE -> null
-}
+): String? =
+    when (action) {
+        SwipeAction.ARCHIVE -> {
+            stringResource(R.string.inbox_action_archive)
+        }
+
+        SwipeAction.DELETE -> {
+            stringResource(R.string.inbox_action_delete)
+        }
+
+        SwipeAction.MARK_READ -> {
+            stringResource(
+                if (isUnread) R.string.inbox_action_mark_read else R.string.inbox_action_mark_unread,
+            )
+        }
+
+        SwipeAction.FLAG -> {
+            stringResource(R.string.inbox_cd_flag)
+        }
+
+        SwipeAction.REMIND -> {
+            stringResource(R.string.inbox_swipe_remind)
+        }
+
+        SwipeAction.NONE -> {
+            null
+        }
+    }
 
 @Composable
 private fun swipeActionStyle(
     action: SwipeAction,
     isUnread: Boolean,
-): Triple<Color, Color, ImageVector> = when (action) {
-    SwipeAction.ARCHIVE -> Triple(
-        MaterialTheme.colorScheme.primaryContainer,
-        MaterialTheme.colorScheme.onPrimaryContainer,
-        Icons.Outlined.Archive,
-    )
-    SwipeAction.DELETE -> Triple(
-        MaterialTheme.colorScheme.errorContainer,
-        MaterialTheme.colorScheme.onErrorContainer,
-        Icons.Outlined.DeleteOutline,
-    )
-    SwipeAction.MARK_READ -> Triple(
-        MaterialTheme.colorScheme.secondaryContainer,
-        MaterialTheme.colorScheme.onSecondaryContainer,
-        if (isUnread) Icons.Outlined.MarkEmailRead else Icons.Outlined.MarkEmailUnread,
-    )
-    SwipeAction.FLAG -> Triple(
-        MaterialTheme.colorScheme.tertiaryContainer,
-        MaterialTheme.colorScheme.onTertiaryContainer,
-        Icons.Outlined.StarOutline,
-    )
-    SwipeAction.REMIND -> Triple(
-        MaterialTheme.colorScheme.tertiaryContainer,
-        MaterialTheme.colorScheme.onTertiaryContainer,
-        Icons.Outlined.Alarm,
-    )
-    SwipeAction.NONE -> Triple(
-        Color.Transparent,
-        Color.Transparent,
-        Icons.Outlined.Archive,
-    )
-}
+): Triple<Color, Color, ImageVector> =
+    when (action) {
+        SwipeAction.ARCHIVE -> {
+            Triple(
+                MaterialTheme.colorScheme.primaryContainer,
+                MaterialTheme.colorScheme.onPrimaryContainer,
+                Icons.Outlined.Archive,
+            )
+        }
+
+        SwipeAction.DELETE -> {
+            Triple(
+                MaterialTheme.colorScheme.errorContainer,
+                MaterialTheme.colorScheme.onErrorContainer,
+                Icons.Outlined.DeleteOutline,
+            )
+        }
+
+        SwipeAction.MARK_READ -> {
+            Triple(
+                MaterialTheme.colorScheme.secondaryContainer,
+                MaterialTheme.colorScheme.onSecondaryContainer,
+                if (isUnread) Icons.Outlined.MarkEmailRead else Icons.Outlined.MarkEmailUnread,
+            )
+        }
+
+        SwipeAction.FLAG -> {
+            Triple(
+                MaterialTheme.colorScheme.tertiaryContainer,
+                MaterialTheme.colorScheme.onTertiaryContainer,
+                Icons.Outlined.StarOutline,
+            )
+        }
+
+        SwipeAction.REMIND -> {
+            Triple(
+                MaterialTheme.colorScheme.tertiaryContainer,
+                MaterialTheme.colorScheme.onTertiaryContainer,
+                Icons.Outlined.Alarm,
+            )
+        }
+
+        SwipeAction.NONE -> {
+            Triple(
+                Color.Transparent,
+                Color.Transparent,
+                Icons.Outlined.Archive,
+            )
+        }
+    }
 
 private const val PREVIEW_SNIPPET_CACHE_MAX = 256
 private val previewSnippetCacheLock = Any()
-private val previewSnippetCache = object : LinkedHashMap<String, String>(
-    PREVIEW_SNIPPET_CACHE_MAX,
-    0.75f,
-    true,
-) {
-    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean =
-        size > PREVIEW_SNIPPET_CACHE_MAX
-}
+private val previewSnippetCache =
+    object : LinkedHashMap<String, String>(
+        PREVIEW_SNIPPET_CACHE_MAX,
+        0.75f,
+        true,
+    ) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean = size > PREVIEW_SNIPPET_CACHE_MAX
+    }
 
 internal fun clearPreviewSnippetCache() {
     synchronized(previewSnippetCacheLock) {
@@ -751,34 +820,35 @@ private fun collapsePreviewWhitespace(input: String): String {
     return sb.toString()
 }
 
-private val NAMED_HTML_ENTITIES = mapOf(
-    "amp" to "&",
-    "lt" to "<",
-    "gt" to ">",
-    "quot" to "\"",
-    "apos" to "'",
-    "nbsp" to " ",
-    "mdash" to "—",
-    "ndash" to "–",
-    "hellip" to "…",
-    "copy" to "©",
-    "reg" to "®",
-    "trade" to "™",
-    "lsquo" to "‘",
-    "rsquo" to "’",
-    "ldquo" to "“",
-    "rdquo" to "”",
-    "bull" to "•",
-    "middot" to "·",
-    "laquo" to "«",
-    "raquo" to "»",
-    "euro" to "€",
-    "pound" to "£",
-    "yen" to "¥",
-    "cent" to "¢",
-    "zwj" to "",
-    "zwnj" to "",
-)
+private val NAMED_HTML_ENTITIES =
+    mapOf(
+        "amp" to "&",
+        "lt" to "<",
+        "gt" to ">",
+        "quot" to "\"",
+        "apos" to "'",
+        "nbsp" to " ",
+        "mdash" to "—",
+        "ndash" to "–",
+        "hellip" to "…",
+        "copy" to "©",
+        "reg" to "®",
+        "trade" to "™",
+        "lsquo" to "‘",
+        "rsquo" to "’",
+        "ldquo" to "“",
+        "rdquo" to "”",
+        "bull" to "•",
+        "middot" to "·",
+        "laquo" to "«",
+        "raquo" to "»",
+        "euro" to "€",
+        "pound" to "£",
+        "yen" to "¥",
+        "cent" to "¢",
+        "zwj" to "",
+        "zwnj" to "",
+    )
 
 /**
  * Single-pass zero-TagSoup HTML entity decoder for inbox preview snippets.
@@ -794,20 +864,22 @@ private fun decodeHtmlEntitiesFast(input: String): String {
             val semi = input.indexOf(';', startIndex = i + 1)
             if (semi > i + 1 && semi - i <= 12) {
                 val entity = input.substring(i + 1, semi)
-                val decoded = if (entity[0] == '#') {
-                    val codePoint = if (entity.length > 1 && (entity[1] == 'x' || entity[1] == 'X')) {
-                        entity.substring(2).toIntOrNull(16)
+                val decoded =
+                    if (entity[0] == '#') {
+                        val codePoint =
+                            if (entity.length > 1 && (entity[1] == 'x' || entity[1] == 'X')) {
+                                entity.substring(2).toIntOrNull(16)
+                            } else {
+                                entity.substring(1).toIntOrNull(10)
+                            }
+                        if (codePoint != null && Character.isValidCodePoint(codePoint)) {
+                            String(Character.toChars(codePoint))
+                        } else {
+                            null
+                        }
                     } else {
-                        entity.substring(1).toIntOrNull(10)
+                        NAMED_HTML_ENTITIES[entity] ?: NAMED_HTML_ENTITIES[entity.lowercase()]
                     }
-                    if (codePoint != null && Character.isValidCodePoint(codePoint)) {
-                        String(Character.toChars(codePoint))
-                    } else {
-                        null
-                    }
-                } else {
-                    NAMED_HTML_ENTITIES[entity] ?: NAMED_HTML_ENTITIES[entity.lowercase()]
-                }
                 if (decoded != null) {
                     sb.append(decoded)
                     i = semi + 1
@@ -821,27 +893,32 @@ private fun decodeHtmlEntitiesFast(input: String): String {
     return sb.toString()
 }
 
-private val PREVIEW_ZH_AT_WROTE_REGEX = Regex(
-    pattern = """<[^>\s]+@[^>\s]+>\s*于\s*\d{4}年[^：\n]{1,60}写道\s*[：:]""",
-)
+private val PREVIEW_ZH_AT_WROTE_REGEX =
+    Regex(
+        pattern = """<[^>\s]+@[^>\s]+>\s*于\s*\d{4}年[^：\n]{1,60}写道\s*[：:]""",
+    )
 
-private val PREVIEW_ZH_ON_WROTE_REGEX = Regex(
-    pattern = """(?:^|\s)在\s*[^：\n]{4,140}写道\s*[：:]""",
-)
+private val PREVIEW_ZH_ON_WROTE_REGEX =
+    Regex(
+        pattern = """(?:^|\s)在\s*[^：\n]{4,140}写道\s*[：:]""",
+    )
 
-private val PREVIEW_EN_ON_WROTE_REGEX = Regex(
-    pattern = """(?:^|\s)On\s+.{8,140}?\bwrote\s*:""",
-    options = setOf(RegexOption.IGNORE_CASE),
-)
+private val PREVIEW_EN_ON_WROTE_REGEX =
+    Regex(
+        pattern = """(?:^|\s)On\s+.{8,140}?\bwrote\s*:""",
+        options = setOf(RegexOption.IGNORE_CASE),
+    )
 
-private val PREVIEW_ORIGINAL_SEPARATOR_REGEX = Regex(
-    pattern = """(?:^|\s)-{4,}\s*(?:原始邮件|Original(?:\s+Message)?)\s*-{4,}""",
-    options = setOf(RegexOption.IGNORE_CASE),
-)
+private val PREVIEW_ORIGINAL_SEPARATOR_REGEX =
+    Regex(
+        pattern = """(?:^|\s)-{4,}\s*(?:原始邮件|Original(?:\s+Message)?)\s*-{4,}""",
+        options = setOf(RegexOption.IGNORE_CASE),
+    )
 
-private val PREVIEW_TWO_WORD_NAME_SUFFIX_REGEX = Regex(
-    pattern = """^(.+?)\s+[A-Za-z][A-Za-z._-]*\s+[A-Za-z][A-Za-z._-]*$""",
-)
+private val PREVIEW_TWO_WORD_NAME_SUFFIX_REGEX =
+    Regex(
+        pattern = """^(.+?)\s+[A-Za-z][A-Za-z._-]*\s+[A-Za-z][A-Za-z._-]*$""",
+    )
 
 private fun stripQuotedReplyFromPreview(text: String): String {
     if (text.isBlank()) return text
@@ -851,13 +928,17 @@ private fun stripQuotedReplyFromPreview(text: String): String {
     if (zhAtMatch != null) {
         val before = text.substring(0, zhAtMatch.range.first).trimEnd()
         val twoWord = PREVIEW_TWO_WORD_NAME_SUFFIX_REGEX.matchEntire(before)
-        val trimmed = when {
-            twoWord != null && twoWord.groupValues[1].isNotBlank() -> twoWord.groupValues[1].trimEnd()
-            else -> {
-                val lastSpace = before.lastIndexOf(' ')
-                if (lastSpace > 0) before.substring(0, lastSpace).trimEnd() else before
+        val trimmed =
+            when {
+                twoWord != null && twoWord.groupValues[1].isNotBlank() -> {
+                    twoWord.groupValues[1].trimEnd()
+                }
+
+                else -> {
+                    val lastSpace = before.lastIndexOf(' ')
+                    if (lastSpace > 0) before.substring(0, lastSpace).trimEnd() else before
+                }
             }
-        }
         if (trimmed.isNotBlank() && trimmed.length < cutIndex) {
             cutIndex = trimmed.length
         }
@@ -889,11 +970,12 @@ internal fun cleanPreviewSnippet(raw: String?): String {
     synchronized(previewSnippetCacheLock) {
         previewSnippetCache[raw]?.let { return it }
     }
-    val normalized = if ('&' !in raw) {
-        collapsePreviewWhitespace(raw)
-    } else {
-        collapsePreviewWhitespace(decodeHtmlEntitiesFast(raw))
-    }
+    val normalized =
+        if ('&' !in raw) {
+            collapsePreviewWhitespace(raw)
+        } else {
+            collapsePreviewWhitespace(decodeHtmlEntitiesFast(raw))
+        }
     val cleaned = stripQuotedReplyFromPreview(normalized)
     synchronized(previewSnippetCacheLock) {
         previewSnippetCache[raw] = cleaned
@@ -946,18 +1028,20 @@ private fun VerificationCodeChip(
             ) {
                 Icon(
                     imageVector = if (copied) Icons.Filled.Check else Icons.Outlined.ContentCopy,
-                    contentDescription = stringResource(
-                        if (copied) R.string.inbox_cd_copied_code else R.string.inbox_cd_copy_code,
-                    ),
+                    contentDescription =
+                        stringResource(
+                            if (copied) R.string.inbox_cd_copied_code else R.string.inbox_cd_copy_code,
+                        ),
                     modifier = Modifier.size(14.dp),
                 )
                 Text(
                     text = code,
-                    style = MaterialTheme.typography.labelMedium.copy(
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.sp,
-                    ),
+                    style =
+                        MaterialTheme.typography.labelMedium.copy(
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.sp,
+                        ),
                 )
             }
         }
@@ -978,32 +1062,49 @@ internal fun formatAttachmentChipDisplay(
 ): AttachmentChipDisplay {
     val cleanName = filename.trim()
     val dotIdx = cleanName.lastIndexOf('.')
-    val extFromName = if (dotIdx > 0 && dotIdx < cleanName.lastIndex) {
-        cleanName.substring(dotIdx + 1).trim().uppercase()
-    } else {
-        null
-    }
-    val subtype = mimeType.substringAfter('/', "").substringBefore(';').trim().uppercase()
-    val typeTag = when {
-        extFromName != null && extFromName.length in 1..6 && extFromName.all { it.isLetterOrDigit() } -> extFromName
-        subtype.isNotBlank() && subtype != "OCTET-STREAM" && subtype != "PLAIN" -> {
-            when (subtype) {
-                "VND.OPENXMLFORMATS-OFFICEDOCUMENT.WORDPROCESSINGML.DOCUMENT", "MSWORD" -> "DOC"
-                "VND.OPENXMLFORMATS-OFFICEDOCUMENT.SPREADSHEETML.SHEET", "VND.MS-EXCEL" -> "XLS"
-                "VND.OPENXMLFORMATS-OFFICEDOCUMENT.PRESENTATIONML.PRESENTATION", "VND.MS-POWERPOINT" -> "PPT"
-                "X-ZIP-COMPRESSED" -> "ZIP"
-                "SVG+XML" -> "SVG"
-                else -> subtype.take(6)
+    val extFromName =
+        if (dotIdx > 0 && dotIdx < cleanName.lastIndex) {
+            cleanName.substring(dotIdx + 1).trim().uppercase()
+        } else {
+            null
+        }
+    val subtype =
+        mimeType
+            .substringAfter('/', "")
+            .substringBefore(';')
+            .trim()
+            .uppercase()
+    val typeTag =
+        when {
+            extFromName != null && extFromName.length in 1..6 && extFromName.all { it.isLetterOrDigit() } -> {
+                extFromName
+            }
+
+            subtype.isNotBlank() && subtype != "OCTET-STREAM" && subtype != "PLAIN" -> {
+                when (subtype) {
+                    "VND.OPENXMLFORMATS-OFFICEDOCUMENT.WORDPROCESSINGML.DOCUMENT", "MSWORD" -> "DOC"
+                    "VND.OPENXMLFORMATS-OFFICEDOCUMENT.SPREADSHEETML.SHEET", "VND.MS-EXCEL" -> "XLS"
+                    "VND.OPENXMLFORMATS-OFFICEDOCUMENT.PRESENTATIONML.PRESENTATION", "VND.MS-POWERPOINT" -> "PPT"
+                    "X-ZIP-COMPRESSED" -> "ZIP"
+                    "SVG+XML" -> "SVG"
+                    else -> subtype.take(6)
+                }
+            }
+
+            subtype == "PLAIN" -> {
+                "TXT"
+            }
+
+            else -> {
+                null
             }
         }
-        subtype == "PLAIN" -> "TXT"
-        else -> null
-    }
-    val baseTitle = when {
-        cleanName.isBlank() -> fallbackTitle
-        extFromName != null && extFromName == typeTag -> cleanName.substring(0, dotIdx).ifBlank { cleanName }
-        else -> cleanName
-    }
+    val baseTitle =
+        when {
+            cleanName.isBlank() -> fallbackTitle
+            extFromName != null && extFromName == typeTag -> cleanName.substring(0, dotIdx).ifBlank { cleanName }
+            else -> cleanName
+        }
     return AttachmentChipDisplay(title = baseTitle, typeTag = typeTag)
 }
 
@@ -1011,32 +1112,68 @@ private val IMAGE_EXTENSIONS = setOf("png", "jpg", "jpeg", "webp", "gif", "heic"
 private val ARCHIVE_EXTENSIONS = setOf("zip", "tar", "gz", "tgz", "7z", "rar", "xz")
 private val AUDIO_EXTENSIONS = setOf("mp3", "wav", "ogg", "flac", "m4a", "aac")
 private val VIDEO_EXTENSIONS = setOf("mp4", "mkv", "mov", "webm", "avi")
-private val CODE_EXTENSIONS = setOf(
-    "dat", "lic", "pem", "key", "json", "xml", "yaml", "yml", "toml",
-    "kt", "rs", "py", "js", "ts", "sh", "c", "cpp", "h",
-)
+private val CODE_EXTENSIONS =
+    setOf(
+        "dat",
+        "lic",
+        "pem",
+        "key",
+        "json",
+        "xml",
+        "yaml",
+        "yml",
+        "toml",
+        "kt",
+        "rs",
+        "py",
+        "js",
+        "ts",
+        "sh",
+        "c",
+        "cpp",
+        "h",
+    )
 private val DOC_EXTENSIONS = setOf("txt", "md", "doc", "docx", "rtf", "csv", "xls", "xlsx", "ppt", "pptx")
 
-internal fun attachmentIconFor(filename: String, mimeType: String): ImageVector {
+internal fun attachmentIconFor(
+    filename: String,
+    mimeType: String,
+): ImageVector {
     val mime = mimeType.trim().lowercase()
     val ext = filename.substringAfterLast('.', "").trim().lowercase()
     return when {
-        mime.startsWith("image/") || ext in IMAGE_EXTENSIONS ->
+        mime.startsWith("image/") || ext in IMAGE_EXTENSIONS -> {
             Icons.Rounded.Image
-        mime == "application/pdf" || ext == "pdf" ->
+        }
+
+        mime == "application/pdf" || ext == "pdf" -> {
             Icons.Rounded.PictureAsPdf
+        }
+
         mime.contains("zip") || mime.contains("tar") || mime.contains("gzip") ||
-            mime.contains("compressed") || ext in ARCHIVE_EXTENSIONS ->
+            mime.contains("compressed") || ext in ARCHIVE_EXTENSIONS -> {
             Icons.Rounded.FolderZip
-        mime.startsWith("audio/") || ext in AUDIO_EXTENSIONS ->
+        }
+
+        mime.startsWith("audio/") || ext in AUDIO_EXTENSIONS -> {
             Icons.Rounded.AudioFile
-        mime.startsWith("video/") || ext in VIDEO_EXTENSIONS ->
+        }
+
+        mime.startsWith("video/") || ext in VIDEO_EXTENSIONS -> {
             Icons.Rounded.VideoFile
-        ext in CODE_EXTENSIONS ->
+        }
+
+        ext in CODE_EXTENSIONS -> {
             Icons.Rounded.Code
-        mime.startsWith("text/") || ext in DOC_EXTENSIONS ->
+        }
+
+        mime.startsWith("text/") || ext in DOC_EXTENSIONS -> {
             Icons.Rounded.Description
-        else -> Icons.Rounded.InsertDriveFile
+        }
+
+        else -> {
+            Icons.Rounded.InsertDriveFile
+        }
     }
 }
 
@@ -1047,16 +1184,18 @@ private fun AttachmentPreviewChip(
     onClick: (() -> Unit)? = null,
 ) {
     val fallbackTitle = stringResource(R.string.inbox_attachment_badge)
-    val display = remember(attachment.filename, attachment.mimeType, fallbackTitle) {
-        formatAttachmentChipDisplay(
-            filename = attachment.filename,
-            mimeType = attachment.mimeType,
-            fallbackTitle = fallbackTitle,
-        )
-    }
-    val icon = remember(attachment.filename, attachment.mimeType) {
-        attachmentIconFor(attachment.filename, attachment.mimeType)
-    }
+    val display =
+        remember(attachment.filename, attachment.mimeType, fallbackTitle) {
+            formatAttachmentChipDisplay(
+                filename = attachment.filename,
+                mimeType = attachment.mimeType,
+                fallbackTitle = fallbackTitle,
+            )
+        }
+    val icon =
+        remember(attachment.filename, attachment.mimeType) {
+            attachmentIconFor(attachment.filename, attachment.mimeType)
+        }
     val chipContent: @Composable () -> Unit = {
         Row(
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -1070,9 +1209,10 @@ private fun AttachmentPreviewChip(
             )
             Text(
                 text = display.title,
-                style = MaterialTheme.typography.labelMedium.copy(
-                    fontWeight = FontWeight.Medium,
-                ),
+                style =
+                    MaterialTheme.typography.labelMedium.copy(
+                        fontWeight = FontWeight.Medium,
+                    ),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.widthIn(max = 148.dp),
@@ -1084,11 +1224,12 @@ private fun AttachmentPreviewChip(
                 ) {
                     Text(
                         text = display.typeTag,
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            letterSpacing = 0.4.sp,
-                        ),
+                        style =
+                            MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                letterSpacing = 0.4.sp,
+                            ),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
                     )
@@ -1129,13 +1270,15 @@ private fun AttachmentOverflowPill(
     val pillContent: @Composable () -> Unit = {
         Text(
             text = "+$count",
-            style = MaterialTheme.typography.labelMedium.copy(
-                fontWeight = FontWeight.SemiBold,
-                fontFeatureSettings = "tnum",
-            ),
-            modifier = Modifier
-                .padding(horizontal = 8.dp, vertical = 4.dp)
-                .semantics { contentDescription = description },
+            style =
+                MaterialTheme.typography.labelMedium.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    fontFeatureSettings = "tnum",
+                ),
+            modifier =
+                Modifier
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                    .semantics { contentDescription = description },
         )
     }
 
@@ -1179,9 +1322,10 @@ private fun AttachmentBadgePill(
             )
             Text(
                 text = stringResource(R.string.inbox_attachment_badge),
-                style = MaterialTheme.typography.labelMedium.copy(
-                    fontWeight = FontWeight.SemiBold,
-                ),
+                style =
+                    MaterialTheme.typography.labelMedium.copy(
+                        fontWeight = FontWeight.SemiBold,
+                    ),
             )
         }
     }

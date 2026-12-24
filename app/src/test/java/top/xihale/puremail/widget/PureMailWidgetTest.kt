@@ -18,26 +18,27 @@ import java.time.ZonedDateTime
 import java.util.Locale
 
 class PureMailWidgetTest {
-
     @Test
     fun snapshotSerializationRoundTripsCleanly() {
-        val original = PureMailWidgetSnapshot(
-            isLocked = false,
-            hasAccounts = true,
-            unreadCount = 7,
-            threads = listOf(
-                WidgetThreadItem(
-                    threadId = "t-1",
-                    mailboxId = "m-inbox",
-                    sender = "Alice",
-                    subject = "Design review",
-                    timestampLabel = "09:42",
-                    isUnread = true,
-                ),
-            ),
-            useDynamicColor = true,
-            pureDark = false,
-        )
+        val original =
+            PureMailWidgetSnapshot(
+                isLocked = false,
+                hasAccounts = true,
+                unreadCount = 7,
+                threads =
+                    listOf(
+                        WidgetThreadItem(
+                            threadId = "t-1",
+                            mailboxId = "m-inbox",
+                            sender = "Alice",
+                            subject = "Design review",
+                            timestampLabel = "09:42",
+                            isUnread = true,
+                        ),
+                    ),
+                useDynamicColor = true,
+                pureDark = false,
+            )
 
         val encoded = PureMailWidgetUpdater.encodeSnapshot(original)
         val decoded = PureMailWidgetUpdater.decodeSnapshot(encoded)
@@ -149,37 +150,40 @@ class PureMailWidgetTest {
     fun toWidgetThreadItemFallsBackCleanlyWhenSenderOrSubjectBlank() {
         val zone = ZoneId.of("UTC")
         val now = Instant.ofEpochSecond(1_797_600_000L)
-        val thread = ThreadSummary(
-            key = "k-1",
-            threadId = "thread-42",
-            mailboxId = "mb-inbox",
-            accountId = "acc-1",
-            latest = EmailSummary(
-                id = "e-1",
-                accountId = "acc-1",
+        val thread =
+            ThreadSummary(
+                key = "k-1",
                 threadId = "thread-42",
-                subject = "   ",
-                from = listOf(Address(name = " ", email = "noreply@puremail.dev")),
-                receivedAt = 1_797_600_000.0,
-            ),
-            messageCount = 1,
-            unreadCount = 2,
-            isFlagged = false,
-            hasAttachment = false,
-            lastReceivedAt = 1_797_600_000.0,
-            category = Category.PRIMARY,
-        )
+                mailboxId = "mb-inbox",
+                accountId = "acc-1",
+                latest =
+                    EmailSummary(
+                        id = "e-1",
+                        accountId = "acc-1",
+                        threadId = "thread-42",
+                        subject = "   ",
+                        from = listOf(Address(name = " ", email = "noreply@puremail.dev")),
+                        receivedAt = 1_797_600_000.0,
+                    ),
+                messageCount = 1,
+                unreadCount = 2,
+                isFlagged = false,
+                hasAttachment = false,
+                lastReceivedAt = 1_797_600_000.0,
+                category = Category.PRIMARY,
+            )
 
-        val item = PureMailWidgetUpdater.toWidgetThreadItem(
-            thread = thread,
-            unknownSender = "Unknown sender",
-            noSubject = "(No subject)",
-            yesterdayLabel = "Yesterday",
-            is24Hour = true,
-            nowInstant = now,
-            zoneId = zone,
-            locale = Locale.US,
-        )
+        val item =
+            PureMailWidgetUpdater.toWidgetThreadItem(
+                thread = thread,
+                unknownSender = "Unknown sender",
+                noSubject = "(No subject)",
+                yesterdayLabel = "Yesterday",
+                is24Hour = true,
+                nowInstant = now,
+                zoneId = zone,
+                locale = Locale.US,
+            )
 
         assertEquals("thread-42", item.threadId)
         assertEquals("mb-inbox", item.mailboxId)

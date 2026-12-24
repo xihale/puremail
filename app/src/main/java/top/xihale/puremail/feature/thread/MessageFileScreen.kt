@@ -2,7 +2,6 @@ package top.xihale.puremail.feature.thread
 
 import android.util.Log
 import androidx.compose.animation.Crossfade
-import top.xihale.puremail.util.UserFacingErrorMapper
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,9 +16,6 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import top.xihale.puremail.ui.icons.AttachFile
-import top.xihale.puremail.ui.icons.Description
-import top.xihale.puremail.ui.icons.HideImage
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -58,12 +54,22 @@ import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.AccountAvatar
 import top.xihale.puremail.ui.components.EmptyState
 import top.xihale.puremail.ui.components.FullScreenExpressiveLoading
+import top.xihale.puremail.ui.icons.AttachFile
+import top.xihale.puremail.ui.icons.Description
+import top.xihale.puremail.ui.icons.HideImage
 import top.xihale.puremail.ui.motion.PureMailMotion
+import top.xihale.puremail.util.UserFacingErrorMapper
 
 private sealed interface MessageFileUiState {
     data object Loading : MessageFileUiState
-    data class Error(val message: String?) : MessageFileUiState
-    data class Content(val message: SavedMessage) : MessageFileUiState
+
+    data class Error(
+        val message: String?,
+    ) : MessageFileUiState
+
+    data class Content(
+        val message: SavedMessage,
+    ) : MessageFileUiState
 }
 
 /**
@@ -94,22 +100,24 @@ fun MessageFileScreen(
             .onSuccess {
                 message = it
                 isLoading = false
-            }
-            .onFailure { err ->
+            }.onFailure { err ->
                 Log.w(MESSAGE_FILE_TAG, "Failed to read .eml file: ${err.message}", err)
-                error = UserFacingErrorMapper.map(
-                    err,
-                    fallbackRes = R.string.thread_error_read_eml,
-                ).resolve(resources)
+                error =
+                    UserFacingErrorMapper
+                        .map(
+                            err,
+                            fallbackRes = R.string.thread_error_read_eml,
+                        ).resolve(resources)
                 isLoading = false
             }
     }
 
-    val screenState: MessageFileUiState = when {
-        isLoading -> MessageFileUiState.Loading
-        message == null -> MessageFileUiState.Error(error)
-        else -> MessageFileUiState.Content(message!!)
-    }
+    val screenState: MessageFileUiState =
+        when {
+            isLoading -> MessageFileUiState.Loading
+            message == null -> MessageFileUiState.Error(error)
+            else -> MessageFileUiState.Content(message!!)
+        }
 
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
 
@@ -132,18 +140,20 @@ fun MessageFileScreen(
                         )
                     }
                 },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                ),
+                colors =
+                    TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    ),
             )
         },
         modifier = modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
     ) { innerPadding ->
         Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding),
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding),
         ) {
             Crossfade(
                 targetState = screenState,
@@ -154,6 +164,7 @@ fun MessageFileScreen(
                     MessageFileUiState.Loading -> {
                         FullScreenExpressiveLoading(message = stringResource(R.string.thread_opening_message))
                     }
+
                     is MessageFileUiState.Error -> {
                         EmptyState(
                             icon = Icons.Outlined.Description,
@@ -166,138 +177,141 @@ fun MessageFileScreen(
                             modifier = Modifier.fillMaxSize(),
                         )
                     }
+
                     is MessageFileUiState.Content -> {
                         val saved = fileState.message
-                    val unknownSender = stringResource(R.string.inbox_unknown_sender)
-                    val senderName = primarySenderLabel(saved.from, unknownLabel = unknownSender)
-                    val senderEmail = primarySenderEmail(saved.from)
+                        val unknownSender = stringResource(R.string.inbox_unknown_sender)
+                        val senderName = primarySenderLabel(saved.from, unknownLabel = unknownSender)
+                        val senderEmail = primarySenderEmail(saved.from)
 
-                    LazyColumn(
-                        contentPadding = PaddingValues(OpenMailboxSpacing.lg),
-                        verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
-                        modifier = Modifier.fillMaxSize(),
-                    ) {
-                        item(key = "subject", contentType = "subject") {
-                            Text(
-                                text = saved.subject.ifBlank { stringResource(R.string.thread_no_subject) },
-                                style = MaterialTheme.typography.headlineMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                        }
+                        LazyColumn(
+                            contentPadding = PaddingValues(OpenMailboxSpacing.lg),
+                            verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
+                            modifier = Modifier.fillMaxSize(),
+                        ) {
+                            item(key = "subject", contentType = "subject") {
+                                Text(
+                                    text = saved.subject.ifBlank { stringResource(R.string.thread_no_subject) },
+                                    style = MaterialTheme.typography.headlineMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
 
-                        item(key = "card", contentType = "card") {
-                            Surface(
-                                shape = MaterialTheme.shapes.large,
-                                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(OpenMailboxSpacing.lg),
-                                    verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
+                            item(key = "card", contentType = "card") {
+                                Surface(
+                                    shape = MaterialTheme.shapes.large,
+                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    modifier = Modifier.fillMaxWidth(),
                                 ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
+                                    Column(
+                                        modifier = Modifier.padding(OpenMailboxSpacing.lg),
+                                        verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
                                     ) {
-                                        AccountAvatar(
-                                            name = senderName,
-                                            email = senderEmail,
-                                            size = 40.dp,
-                                        )
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = senderName,
-                                                style = MaterialTheme.typography.titleMedium,
-                                                color = MaterialTheme.colorScheme.onSurface,
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
+                                        ) {
+                                            AccountAvatar(
+                                                name = senderName,
+                                                email = senderEmail,
+                                                size = 40.dp,
                                             )
-                                            saved.date?.let { epoch ->
-                                                val formattedDate = remember(epoch) {
-                                                    formatFullDateTime(epoch.toDouble())
-                                                }
+                                            Column(modifier = Modifier.weight(1f)) {
                                                 Text(
-                                                    text = formattedDate,
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    text = senderName,
+                                                    style = MaterialTheme.typography.titleMedium,
+                                                    color = MaterialTheme.colorScheme.onSurface,
                                                 )
+                                                saved.date?.let { epoch ->
+                                                    val formattedDate =
+                                                        remember(epoch) {
+                                                            formatFullDateTime(epoch.toDouble())
+                                                        }
+                                                    Text(
+                                                        text = formattedDate,
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    )
+                                                }
                                             }
                                         }
-                                    }
 
-                                    if (saved.body.hasRemoteContent && !allowRemoteImages) {
-                                        Surface(
-                                            shape = MaterialTheme.shapes.small,
-                                            color = MaterialTheme.colorScheme.surfaceContainer,
-                                            modifier = Modifier.fillMaxWidth(),
-                                        ) {
-                                            Row(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .padding(
-                                                        horizontal = OpenMailboxSpacing.md,
-                                                        vertical = OpenMailboxSpacing.sm,
-                                                    ),
-                                                verticalAlignment = Alignment.CenterVertically,
+                                        if (saved.body.hasRemoteContent && !allowRemoteImages) {
+                                            Surface(
+                                                shape = MaterialTheme.shapes.small,
+                                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                                modifier = Modifier.fillMaxWidth(),
+                                            ) {
+                                                Row(
+                                                    modifier =
+                                                        Modifier
+                                                            .fillMaxWidth()
+                                                            .padding(
+                                                                horizontal = OpenMailboxSpacing.md,
+                                                                vertical = OpenMailboxSpacing.sm,
+                                                            ),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Outlined.HideImage,
+                                                        contentDescription = null,
+                                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        modifier = Modifier.size(18.dp),
+                                                    )
+                                                    Text(
+                                                        text = stringResource(R.string.thread_remote_images_blocked),
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        modifier = Modifier.weight(1f),
+                                                    )
+                                                    TextButton(onClick = { allowRemoteImages = true }) {
+                                                        Text(stringResource(R.string.thread_load_remote_images))
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        HtmlBodyWebView(
+                                            html = saved.body.html,
+                                            plainText = saved.body.text,
+                                            allowRemoteImages = allowRemoteImages,
+                                        )
+
+                                        if (saved.body.attachments.isNotEmpty()) {
+                                            LazyRow(
                                                 horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
                                             ) {
-                                                Icon(
-                                                    imageVector = Icons.Outlined.HideImage,
-                                                    contentDescription = null,
-                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    modifier = Modifier.size(18.dp),
-                                                )
-                                                Text(
-                                                    text = stringResource(R.string.thread_remote_images_blocked),
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    modifier = Modifier.weight(1f),
-                                                )
-                                                TextButton(onClick = { allowRemoteImages = true }) {
-                                                    Text(stringResource(R.string.thread_load_remote_images))
+                                                items(
+                                                    items = saved.body.attachments,
+                                                    key = { it.index },
+                                                    contentType = { "attachment" },
+                                                ) { att ->
+                                                    AssistChip(
+                                                        onClick = { onOpenAttachment(filePath, att) },
+                                                        label = {
+                                                            Text(
+                                                                text = "${att.filename} · ${formatFileSize(att.size)}",
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis,
+                                                            )
+                                                        },
+                                                        leadingIcon = {
+                                                            Icon(
+                                                                imageVector = Icons.Outlined.AttachFile,
+                                                                contentDescription = null,
+                                                                modifier = Modifier.size(16.dp),
+                                                            )
+                                                        },
+                                                        shape = MaterialTheme.shapes.small,
+                                                    )
                                                 }
-                                            }
-                                        }
-                                    }
-
-                                    HtmlBodyWebView(
-                                        html = saved.body.html,
-                                        plainText = saved.body.text,
-                                        allowRemoteImages = allowRemoteImages,
-                                    )
-
-                                    if (saved.body.attachments.isNotEmpty()) {
-                                        LazyRow(
-                                            horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
-                                        ) {
-                                            items(
-                                                items = saved.body.attachments,
-                                                key = { it.index },
-                                                contentType = { "attachment" },
-                                            ) { att ->
-                                                AssistChip(
-                                                    onClick = { onOpenAttachment(filePath, att) },
-                                                    label = {
-                                                        Text(
-                                                            text = "${att.filename} · ${formatFileSize(att.size)}",
-                                                            maxLines = 1,
-                                                            overflow = TextOverflow.Ellipsis,
-                                                        )
-                                                    },
-                                                    leadingIcon = {
-                                                        Icon(
-                                                            imageVector = Icons.Outlined.AttachFile,
-                                                            contentDescription = null,
-                                                            modifier = Modifier.size(16.dp),
-                                                        )
-                                                    },
-                                                    shape = MaterialTheme.shapes.small,
-                                                )
                                             }
                                         }
                                     }
                                 }
                             }
                         }
-                    }
                     }
                 }
             }

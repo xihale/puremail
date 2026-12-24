@@ -65,67 +65,75 @@ class CacheManager(
     val composeStagingDir: File
         get() = ComposeAttachmentStaging.rootDir(appContext)
 
-    suspend fun computeStorageBreakdown(): CacheStorageBreakdown = withContext(ioDispatcher) {
-        val coreStats = runCatching { mailRepository.bodyCacheStats() }.getOrNull()
-        val (attBytes, attFiles) = directorySizeAndCount(attachmentsCacheDir)
-        val imageBytes = directorySizeAndCount(imageCacheDir).first +
-            directorySizeAndCount(avatarsCacheDir).first
-        val tempBytes = directorySizeAndCount(emlCacheDir).first +
-            directorySizeAndCount(sharedIntentsCacheDir).first +
-            webViewCacheDirs().sumOf { directorySizeAndCount(it).first }
+    suspend fun computeStorageBreakdown(): CacheStorageBreakdown =
+        withContext(ioDispatcher) {
+            val coreStats = runCatching { mailRepository.bodyCacheStats() }.getOrNull()
+            val (attBytes, attFiles) = directorySizeAndCount(attachmentsCacheDir)
+            val imageBytes =
+                directorySizeAndCount(imageCacheDir).first +
+                    directorySizeAndCount(avatarsCacheDir).first
+            val tempBytes =
+                directorySizeAndCount(emlCacheDir).first +
+                    directorySizeAndCount(sharedIntentsCacheDir).first +
+                    webViewCacheDirs().sumOf { directorySizeAndCount(it).first }
 
-        CacheStorageBreakdown(
-            bodyCacheBytes = coreStats?.bodyBytes ?: 0L,
-            bodyCount = coreStats?.bodyCount ?: 0L,
-            emailCount = coreStats?.emailCount ?: 0L,
-            databaseBytes = coreStats?.databaseBytes ?: 0L,
-            attachmentCacheBytes = attBytes,
-            attachmentFileCount = attFiles,
-            imageAndAvatarCacheBytes = imageBytes,
-            webViewAndTempBytes = tempBytes,
-            memoryStats = mailRepository.memoryCache.stats(),
-        )
-    }
-
-    suspend fun clearAttachmentCache(): Long = withContext(ioDispatcher) {
-        deleteDirectoryContents(attachmentsCacheDir)
-    }
-
-    suspend fun clearBodyCache(compactDb: Boolean = true): Long = withContext(ioDispatcher) {
-        mailRepository.memoryCache.clearBodies()
-        val clearedCount = runCatching { mailRepository.clearAllBodies() }.getOrDefault(0L)
-        if (compactDb) {
-            runCatching { mailRepository.compactDatabase() }
+            CacheStorageBreakdown(
+                bodyCacheBytes = coreStats?.bodyBytes ?: 0L,
+                bodyCount = coreStats?.bodyCount ?: 0L,
+                emailCount = coreStats?.emailCount ?: 0L,
+                databaseBytes = coreStats?.databaseBytes ?: 0L,
+                attachmentCacheBytes = attBytes,
+                attachmentFileCount = attFiles,
+                imageAndAvatarCacheBytes = imageBytes,
+                webViewAndTempBytes = tempBytes,
+                memoryStats = mailRepository.memoryCache.stats(),
+            )
         }
-        clearedCount
-    }
 
-    suspend fun clearImageAndAvatarCache(): Long = withContext(ioDispatcher) {
-        runCatching {
-            val loader = SingletonImageLoader.get(appContext)
-            loader.memoryCache?.clear()
-            loader.diskCache?.clear()
+    suspend fun clearAttachmentCache(): Long =
+        withContext(ioDispatcher) {
+            deleteDirectoryContents(attachmentsCacheDir)
         }
-        val imageBytes = deleteDirectoryContents(imageCacheDir)
-        val avatarBytes = accountAvatarRepository?.clearAllCache()
-            ?: deleteDirectoryContents(avatarsCacheDir)
-        imageBytes + avatarBytes
-    }
 
-    suspend fun clearWebViewAndTempCache(): Long = withContext(ioDispatcher) {
-        var freed = 0L
-        freed += deleteDirectoryContents(emlCacheDir)
-        freed += deleteDirectoryContents(sharedIntentsCacheDir)
-        runCatching {
-            withContext(Dispatchers.Main) {
-                clearHtmlWebViewPool()
+    suspend fun clearBodyCache(compactDb: Boolean = true): Long =
+        withContext(ioDispatcher) {
+            mailRepository.memoryCache.clearBodies()
+            val clearedCount = runCatching { mailRepository.clearAllBodies() }.getOrDefault(0L)
+            if (compactDb) {
+                runCatching { mailRepository.compactDatabase() }
             }
+            clearedCount
         }
-        webViewCacheDirs().forEach { dir ->
-            freed += deleteDirectoryContents(dir)
+
+    suspend fun clearImageAndAvatarCache(): Long =
+        withContext(ioDispatcher) {
+            runCatching {
+                val loader = SingletonImageLoader.get(appContext)
+                loader.memoryCache?.clear()
+                loader.diskCache?.clear()
+            }
+            val imageBytes = deleteDirectoryContents(imageCacheDir)
+            val avatarBytes =
+                accountAvatarRepository?.clearAllCache()
+                    ?: deleteDirectoryContents(avatarsCacheDir)
+            imageBytes + avatarBytes
         }
-        freed
-    }
+
+    suspend fun clearWebViewAndTempCache(): Long =
+        withContext(ioDispatcher) {
+            var freed = 0L
+            freed += deleteDirectoryContents(emlCacheDir)
+            freed += deleteDirectoryContents(sharedIntentsCacheDir)
+            runCatching {
+                withContext(Dispatchers.Main) {
+                    clearHtmlWebViewPool()
+                }
+            }
+            webViewCacheDirs().forEach { dir ->
+                freed += deleteDirectoryContents(dir)
+            }
+            freed
+        }
 
     suspend fun clearAllCaches(compactDb: Boolean = true): CacheStorageBreakdown {
         mailRepository.memoryCache.clearAll()
@@ -136,9 +144,10 @@ class CacheManager(
         return computeStorageBreakdown()
     }
 
-    suspend fun compactDatabase(): Long = withContext(ioDispatcher) {
-        runCatching { mailRepository.compactDatabase() }.getOrDefault(0L)
-    }
+    suspend fun compactDatabase(): Long =
+        withContext(ioDispatcher) {
+            runCatching { mailRepository.compactDatabase() }.getOrDefault(0L)
+        }
 
     /**
      * Touches an attachment cache file and its parent directory (`{emailId}-{index}`)
@@ -165,53 +174,56 @@ class CacheManager(
      * 2. Evicts SQLite `email_body` entries above `bodyCacheLimitMb` / `bodyCacheRetentionDays`
      * 3. Removes stale (>24h) transient exports in `eml/` and `shared_intents/`
      */
-    suspend fun enforceQuotas() = withContext(ioDispatcher) {
-        val current = settingsRepository.settings.value
+    suspend fun enforceQuotas() =
+        withContext(ioDispatcher) {
+            val current = settingsRepository.settings.value
 
-        val attachmentLimitBytes = if (current.attachmentCacheLimitMb > 0) {
-            current.attachmentCacheLimitMb.toLong() * BYTES_PER_MIB
-        } else {
-            Long.MAX_VALUE
-        }
-        trimAttachmentCache(attachmentsCacheDir, attachmentLimitBytes)
+            val attachmentLimitBytes =
+                if (current.attachmentCacheLimitMb > 0) {
+                    current.attachmentCacheLimitMb.toLong() * BYTES_PER_MIB
+                } else {
+                    Long.MAX_VALUE
+                }
+            trimAttachmentCache(attachmentsCacheDir, attachmentLimitBytes)
 
-        val bodyLimitBytes = current.bodyCacheLimitMb
-            .takeIf { it > 0 }
-            ?.let { it.toLong() * BYTES_PER_MIB }
-        val bodyRetentionDays = current.bodyCacheRetentionDays.takeIf { it > 0 }
-        if (bodyLimitBytes != null || bodyRetentionDays != null) {
-            val evicted = runCatching {
-                mailRepository.evictBodies(
-                    maxBytes = bodyLimitBytes,
-                    maxAgeDays = bodyRetentionDays,
-                    preserveFlaggedAndUnread = true,
-                )
-            }.getOrDefault(0L)
-            if (evicted > 0L) {
-                mailRepository.memoryCache.clearBodies()
+            val bodyLimitBytes =
+                current.bodyCacheLimitMb
+                    .takeIf { it > 0 }
+                    ?.let { it.toLong() * BYTES_PER_MIB }
+            val bodyRetentionDays = current.bodyCacheRetentionDays.takeIf { it > 0 }
+            if (bodyLimitBytes != null || bodyRetentionDays != null) {
+                val evicted =
+                    runCatching {
+                        mailRepository.evictBodies(
+                            maxBytes = bodyLimitBytes,
+                            maxAgeDays = bodyRetentionDays,
+                            preserveFlaggedAndUnread = true,
+                        )
+                    }.getOrDefault(0L)
+                if (evicted > 0L) {
+                    mailRepository.memoryCache.clearBodies()
+                }
             }
-        }
 
-        val staleCutoff = System.currentTimeMillis() - TRANSIENT_MAX_AGE_MS
-        pruneStaleFiles(emlCacheDir, staleCutoff)
-        pruneStaleFiles(sharedIntentsCacheDir, staleCutoff)
-        pruneOrphanedComposeStaging()
-    }
+            val staleCutoff = System.currentTimeMillis() - TRANSIENT_MAX_AGE_MS
+            pruneStaleFiles(emlCacheDir, staleCutoff)
+            pruneStaleFiles(sharedIntentsCacheDir, staleCutoff)
+            pruneOrphanedComposeStaging()
+        }
 
     /**
      * Prunes orphaned files in `filesDir/compose_staging` older than [maxAgeMs] while
      * preserving any files currently referenced by active Compose sessions.
      */
-    suspend fun pruneOrphanedComposeStaging(
-        maxAgeMs: Long = ORPHANED_COMPOSE_STAGING_MAX_AGE_MS,
-    ): Long = withContext(ioDispatcher) {
-        val cutoff = System.currentTimeMillis() - maxAgeMs
-        ComposeAttachmentStaging.pruneOrphanedStagingFiles(
-            stagingRoot = composeStagingDir,
-            cutoffMillis = cutoff,
-            activePaths = ComposeAttachmentStaging.activePaths(),
-        )
-    }
+    suspend fun pruneOrphanedComposeStaging(maxAgeMs: Long = ORPHANED_COMPOSE_STAGING_MAX_AGE_MS): Long =
+        withContext(ioDispatcher) {
+            val cutoff = System.currentTimeMillis() - maxAgeMs
+            ComposeAttachmentStaging.pruneOrphanedStagingFiles(
+                stagingRoot = composeStagingDir,
+                cutoffMillis = cutoff,
+                activePaths = ComposeAttachmentStaging.activePaths(),
+            )
+        }
 
     /**
      * Returns whether background email body prefetching is currently permitted
@@ -227,20 +239,22 @@ class CacheManager(
     }
 
     private fun isNetworkAvailable(requireUnmetered: Boolean): Boolean {
-        val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-            ?: return false
+        val cm =
+            appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return false
         val network = cm.activeNetwork ?: return false
         val caps = cm.getNetworkCapabilities(network) ?: return false
         if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) return false
         return !requireUnmetered || caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
     }
 
-    private fun webViewCacheDirs(): List<File> = listOf(
-        File(appContext.cacheDir, "WebView"),
-        File(appContext.cacheDir, "org.chromium.android_webview"),
-        File(appContext.dataDir, "app_webview/Default/Cache"),
-        File(appContext.dataDir, "app_webview/Default/Code Cache"),
-    )
+    private fun webViewCacheDirs(): List<File> =
+        listOf(
+            File(appContext.cacheDir, "WebView"),
+            File(appContext.cacheDir, "org.chromium.android_webview"),
+            File(appContext.dataDir, "app_webview/Default/Cache"),
+            File(appContext.dataDir, "app_webview/Default/Code Cache"),
+        )
 
     companion object {
         const val DIR_ATTACHMENTS = "attachments"
@@ -253,18 +267,27 @@ class CacheManager(
         private const val TRANSIENT_MAX_AGE_MS = 24L * 60L * 60L * 1000L
         private const val ORPHANED_COMPOSE_STAGING_MAX_AGE_MS = 7L * 24L * 60L * 60L * 1000L
 
-        internal fun trimAttachmentCache(dir: File, maxBytes: Long): Long {
+        internal fun trimAttachmentCache(
+            dir: File,
+            maxBytes: Long,
+        ): Long {
             if (!dir.exists() || !dir.isDirectory || maxBytes == Long.MAX_VALUE) return 0L
             val children = dir.listFiles()?.toList().orEmpty()
             if (children.isEmpty()) return 0L
 
-            data class Entry(val file: File, val size: Long, val lastModified: Long)
+            data class Entry(
+                val file: File,
+                val size: Long,
+                val lastModified: Long,
+            )
 
-            val entries = children.map { child ->
-                val (size, _) = directorySizeAndCount(child)
-                val latestMtime = latestModified(child)
-                Entry(child, size, latestMtime)
-            }.sortedBy { it.lastModified } // Oldest first (LRU)
+            val entries =
+                children
+                    .map { child ->
+                        val (size, _) = directorySizeAndCount(child)
+                        val latestMtime = latestModified(child)
+                        Entry(child, size, latestMtime)
+                    }.sortedBy { it.lastModified } // Oldest first (LRU)
 
             var totalBytes = entries.sumOf { it.size }
             var freed = 0L
@@ -315,7 +338,10 @@ class CacheManager(
             return freed
         }
 
-        private fun pruneStaleFiles(dir: File, cutoffMillis: Long) {
+        private fun pruneStaleFiles(
+            dir: File,
+            cutoffMillis: Long,
+        ) {
             if (!dir.exists() || !dir.isDirectory) return
             dir.listFiles()?.forEach { child ->
                 if (latestModified(child) < cutoffMillis) {

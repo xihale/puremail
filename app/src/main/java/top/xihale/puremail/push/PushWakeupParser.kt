@@ -38,14 +38,14 @@ data class EncryptedWakeupEnvelope(
  * AES-256-GCM encrypted envelopes) delivered over UnifiedPush or a self-hosted relay.
  */
 object PushWakeupParser {
-
     const val WAKEUP_AAD = "puremail-wakeup-v1"
     private const val GCM_TAG_BITS = 128
 
-    private val json = Json {
-        ignoreUnknownKeys = true
-        isLenient = true
-    }
+    private val json =
+        Json {
+            ignoreUnknownKeys = true
+            isLenient = true
+        }
 
     /**
      * Parses [raw] JSON into a [PushWakeupPayload].
@@ -54,17 +54,22 @@ object PushWakeupParser {
      * accepted (failing closed on plaintext or unauthenticated payloads). Plaintext payloads
      * are only parsed when [wakeupKeyHex] is null or blank.
      */
-    fun parse(raw: String, wakeupKeyHex: String? = null): PushWakeupPayload? {
+    fun parse(
+        raw: String,
+        wakeupKeyHex: String? = null,
+    ): PushWakeupPayload? {
         val trimmed = raw.trim()
         if (trimmed.isEmpty() || !trimmed.startsWith("{")) return null
         val requireEncrypted = !wakeupKeyHex.isNullOrBlank()
-        val envelope = runCatching {
-            json.decodeFromString<EncryptedWakeupEnvelope>(trimmed)
-        }.getOrNull()
-        val isV1Envelope = envelope != null &&
-            envelope.v == 1 &&
-            envelope.n.isNotBlank() &&
-            envelope.ct.isNotBlank()
+        val envelope =
+            runCatching {
+                json.decodeFromString<EncryptedWakeupEnvelope>(trimmed)
+            }.getOrNull()
+        val isV1Envelope =
+            envelope != null &&
+                envelope.v == 1 &&
+                envelope.n.isNotBlank() &&
+                envelope.ct.isNotBlank()
         if (isV1Envelope) {
             val decrypted = decryptEnvelope(envelope, wakeupKeyHex) ?: return null
             return parsePlaintext(decrypted)
@@ -76,7 +81,10 @@ object PushWakeupParser {
     /**
      * Decodes UTF-8 [bytes] and parses them via [parse].
      */
-    fun parse(bytes: ByteArray?, wakeupKeyHex: String? = null): PushWakeupPayload? {
+    fun parse(
+        bytes: ByteArray?,
+        wakeupKeyHex: String? = null,
+    ): PushWakeupPayload? {
         if (bytes == null || bytes.isEmpty()) return null
         return parse(String(bytes, Charsets.UTF_8), wakeupKeyHex)
     }
@@ -96,7 +104,10 @@ object PushWakeupParser {
         }.getOrNull()
     }
 
-    private fun decryptEnvelope(envelope: EncryptedWakeupEnvelope, keyHex: String?): String? {
+    private fun decryptEnvelope(
+        envelope: EncryptedWakeupEnvelope,
+        keyHex: String?,
+    ): String? {
         val keyBytes = decodeKeyHex(keyHex) ?: return null
         return runCatching {
             val decoder = Base64.getUrlDecoder()

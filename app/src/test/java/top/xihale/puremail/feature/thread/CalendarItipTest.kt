@@ -13,44 +13,45 @@ import java.time.ZoneOffset
 import java.util.Locale
 
 class CalendarItipTest {
-
     @Test
     fun parseCalendarEventExtractsAllFieldsAndUnfoldsLines() {
-        val ics = listOf(
-            "BEGIN:VCALENDAR",
-            "VERSION:2.0",
-            "METHOD:REQUEST",
-            "BEGIN:VTIMEZONE",
-            "TZID:America/New_York",
-            "BEGIN:STANDARD",
-            "DTSTART:19701101T020000",
-            "END:STANDARD",
-            "END:VTIMEZONE",
-            "BEGIN:VEVENT",
-            "UID:review-2026-10-15@puremail.app",
-            "SEQUENCE:2",
-            "RECURRENCE-ID:20261015T140000Z",
-            "DTSTART:20261015T140000Z",
-            "DTEND:20261015T150000Z",
-            "SUMMARY:Q3 Product Review\\, Final",
-            "LOCATION:Studio B / Meet",
-            "DESCRIPTION:Please review the updated roadmap slides\\n",
-            " before Thursday's session\\; bring notes\\\\feedback.",
-            "ORGANIZER;SENT-BY=\"mailto:assistant@puremail.app\";CN=\"Maya Chen\":MAILTO:maya@puremail.app",
-            "BEGIN:VALARM",
-            "ACTION:DISPLAY",
-            "DESCRIPTION:Alarm description should be ignored",
-            "SUMMARY:Alarm summary should be ignored",
-            "END:VALARM",
-            "END:VEVENT",
-            "END:VCALENDAR",
-        ).joinToString("\r\n")
+        val ics =
+            listOf(
+                "BEGIN:VCALENDAR",
+                "VERSION:2.0",
+                "METHOD:REQUEST",
+                "BEGIN:VTIMEZONE",
+                "TZID:America/New_York",
+                "BEGIN:STANDARD",
+                "DTSTART:19701101T020000",
+                "END:STANDARD",
+                "END:VTIMEZONE",
+                "BEGIN:VEVENT",
+                "UID:review-2026-10-15@puremail.app",
+                "SEQUENCE:2",
+                "RECURRENCE-ID:20261015T140000Z",
+                "DTSTART:20261015T140000Z",
+                "DTEND:20261015T150000Z",
+                "SUMMARY:Q3 Product Review\\, Final",
+                "LOCATION:Studio B / Meet",
+                "DESCRIPTION:Please review the updated roadmap slides\\n",
+                " before Thursday's session\\; bring notes\\\\feedback.",
+                "ORGANIZER;SENT-BY=\"mailto:assistant@puremail.app\";CN=\"Maya Chen\":MAILTO:maya@puremail.app",
+                "BEGIN:VALARM",
+                "ACTION:DISPLAY",
+                "DESCRIPTION:Alarm description should be ignored",
+                "SUMMARY:Alarm summary should be ignored",
+                "END:VALARM",
+                "END:VEVENT",
+                "END:VCALENDAR",
+            ).joinToString("\r\n")
 
-        val event = parseCalendarEvent(
-            ics = ics,
-            displayZone = ZoneOffset.UTC,
-            displayLocale = Locale.US,
-        )
+        val event =
+            parseCalendarEvent(
+                ics = ics,
+                displayZone = ZoneOffset.UTC,
+                displayLocale = Locale.US,
+            )
 
         assertEquals("Q3 Product Review, Final", event.summary)
         assertEquals("review-2026-10-15@puremail.app", event.uid)
@@ -73,7 +74,8 @@ class CalendarItipTest {
 
     @Test
     fun parseCalendarEventComputesEndTimeFromDuration() {
-        val ics = """
+        val ics =
+            """
             BEGIN:VCALENDAR
             VERSION:2.0
             BEGIN:VEVENT
@@ -84,13 +86,14 @@ class CalendarItipTest {
             ORGANIZER:mailto:maya@puremail.app
             END:VEVENT
             END:VCALENDAR
-        """.trimIndent()
+            """.trimIndent()
 
-        val event = parseCalendarEvent(
-            ics = ics,
-            displayZone = ZoneOffset.UTC,
-            displayLocale = Locale.US,
-        )
+        val event =
+            parseCalendarEvent(
+                ics = ics,
+                displayZone = ZoneOffset.UTC,
+                displayLocale = Locale.US,
+            )
 
         assertEquals("PT1H30M", event.durationRaw)
         assertEquals(Instant.parse("2026-10-15T14:00:00Z").toEpochMilli(), event.startTimeMillis)
@@ -101,7 +104,8 @@ class CalendarItipTest {
 
     @Test
     fun parseCalendarEventHandlesTzidAndAllDayEvents() {
-        val tzidIcs = """
+        val tzidIcs =
+            """
             BEGIN:VCALENDAR
             BEGIN:VEVENT
             UID:tzid-1@puremail.app
@@ -111,19 +115,21 @@ class CalendarItipTest {
             ORGANIZER:mailto:nyc@puremail.app
             END:VEVENT
             END:VCALENDAR
-        """.trimIndent()
+            """.trimIndent()
 
-        val tzEvent = parseCalendarEvent(
-            ics = tzidIcs,
-            displayZone = ZoneId.of("America/New_York"),
-            displayLocale = Locale.US,
-        )
+        val tzEvent =
+            parseCalendarEvent(
+                ics = tzidIcs,
+                displayZone = ZoneId.of("America/New_York"),
+                displayLocale = Locale.US,
+            )
         assertFalse(tzEvent.isAllDay)
         assertEquals("DTSTART;TZID=America/New_York:20261015T100000", tzEvent.dtStartLine)
         assertEquals("DTEND;TZID=America/New_York:20261015T110000", tzEvent.dtEndLine)
         assertEquals("Thu, Oct 15 · 10:00 – 11:00", tzEvent.startLabel)
 
-        val allDayIcs = """
+        val allDayIcs =
+            """
             BEGIN:VCALENDAR
             BEGIN:VEVENT
             UID:allday-1@puremail.app
@@ -133,20 +139,29 @@ class CalendarItipTest {
             ORGANIZER:mailto:team@puremail.app
             END:VEVENT
             END:VCALENDAR
-        """.trimIndent()
+            """.trimIndent()
 
-        val allDayEvent = parseCalendarEvent(
-            ics = allDayIcs,
-            displayZone = ZoneOffset.UTC,
-            displayLocale = Locale.US,
-        )
+        val allDayEvent =
+            parseCalendarEvent(
+                ics = allDayIcs,
+                displayZone = ZoneOffset.UTC,
+                displayLocale = Locale.US,
+            )
         assertTrue(allDayEvent.isAllDay)
         assertEquals(
-            LocalDate.of(2026, 10, 15).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(),
+            LocalDate
+                .of(2026, 10, 15)
+                .atStartOfDay(ZoneOffset.UTC)
+                .toInstant()
+                .toEpochMilli(),
             allDayEvent.startTimeMillis,
         )
         assertEquals(
-            LocalDate.of(2026, 10, 16).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(),
+            LocalDate
+                .of(2026, 10, 16)
+                .atStartOfDay(ZoneOffset.UTC)
+                .toInstant()
+                .toEpochMilli(),
             allDayEvent.endTimeMillis,
         )
         assertEquals("Thu, Oct 15", allDayEvent.startLabel)
@@ -154,61 +169,65 @@ class CalendarItipTest {
 
     @Test
     fun parseCalendarEventMarksCannotReplyWhenUidOrOrganizerMissing() {
-        val missingOrganizer = parseCalendarEvent(
-            """
-            BEGIN:VCALENDAR
-            BEGIN:VEVENT
-            UID:no-org@puremail.app
-            SUMMARY:Solo Event
-            END:VEVENT
-            END:VCALENDAR
-            """.trimIndent(),
-        )
+        val missingOrganizer =
+            parseCalendarEvent(
+                """
+                BEGIN:VCALENDAR
+                BEGIN:VEVENT
+                UID:no-org@puremail.app
+                SUMMARY:Solo Event
+                END:VEVENT
+                END:VCALENDAR
+                """.trimIndent(),
+            )
         assertFalse(missingOrganizer.canReply)
         assertNull(missingOrganizer.organizerEmail)
 
-        val missingUid = parseCalendarEvent(
-            """
-            BEGIN:VCALENDAR
-            BEGIN:VEVENT
-            ORGANIZER:mailto:maya@puremail.app
-            SUMMARY:No UID Event
-            END:VEVENT
-            END:VCALENDAR
-            """.trimIndent(),
-        )
+        val missingUid =
+            parseCalendarEvent(
+                """
+                BEGIN:VCALENDAR
+                BEGIN:VEVENT
+                ORGANIZER:mailto:maya@puremail.app
+                SUMMARY:No UID Event
+                END:VEVENT
+                END:VCALENDAR
+                """.trimIndent(),
+            )
         assertFalse(missingUid.canReply)
         assertNull(missingUid.uid)
     }
 
     @Test
     fun buildItipReplyProducesValidRfc5546ReplyPayload() {
-        val event = parseCalendarEvent(
-            listOf(
-                "BEGIN:VCALENDAR",
-                "VERSION:2.0",
-                "METHOD:REQUEST",
-                "BEGIN:VEVENT",
-                "UID:q3-review@puremail.app",
-                "SEQUENCE:3",
-                "RECURRENCE-ID;TZID=UTC:20261015T140000",
-                "DTSTART:20261015T140000Z",
-                "DTEND:20261015T150000Z",
-                "SUMMARY:Q3 Product Review",
-                "ORGANIZER;CN=\"Maya Chen\":mailto:maya@puremail.app",
-                "END:VEVENT",
-                "END:VCALENDAR",
-            ).joinToString("\r\n"),
-        )
+        val event =
+            parseCalendarEvent(
+                listOf(
+                    "BEGIN:VCALENDAR",
+                    "VERSION:2.0",
+                    "METHOD:REQUEST",
+                    "BEGIN:VEVENT",
+                    "UID:q3-review@puremail.app",
+                    "SEQUENCE:3",
+                    "RECURRENCE-ID;TZID=UTC:20261015T140000",
+                    "DTSTART:20261015T140000Z",
+                    "DTEND:20261015T150000Z",
+                    "SUMMARY:Q3 Product Review",
+                    "ORGANIZER;CN=\"Maya Chen\":mailto:maya@puremail.app",
+                    "END:VEVENT",
+                    "END:VCALENDAR",
+                ).joinToString("\r\n"),
+            )
 
         val fixedStamp = Instant.parse("2026-10-14T10:24:00Z")
-        val reply = buildItipReply(
-            event = event,
-            partstat = "ACCEPTED",
-            attendeeEmail = "alex@puremail.app",
-            attendeeName = "Alex Mercer",
-            dtStamp = fixedStamp,
-        )
+        val reply =
+            buildItipReply(
+                event = event,
+                partstat = "ACCEPTED",
+                attendeeEmail = "alex@puremail.app",
+                attendeeName = "Alex Mercer",
+                dtStamp = fixedStamp,
+            )
 
         assertNotNull(reply)
         val lines = reply!!.split("\r\n")
@@ -230,11 +249,12 @@ class CalendarItipTest {
 
     @Test
     fun buildItipReplySupportsTentativeDeclinedAndRejectsInvalidInputs() {
-        val event = ParsedCalendarEvent(
-            summary = "Sync",
-            uid = "sync-1@puremail.app",
-            organizerEmail = "org@puremail.app",
-        )
+        val event =
+            ParsedCalendarEvent(
+                summary = "Sync",
+                uid = "sync-1@puremail.app",
+                organizerEmail = "org@puremail.app",
+            )
         val tentative = buildItipReply(event, "TENTATIVE", "me@puremail.app")
         assertNotNull(tentative)
         assertTrue(tentative!!.contains("ATTENDEE;PARTSTAT=TENTATIVE:mailto:me@puremail.app"))

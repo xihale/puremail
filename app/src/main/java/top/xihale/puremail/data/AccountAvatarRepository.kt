@@ -32,12 +32,22 @@ internal data class AvatarHttpResponse(
     val bodyBytes: ByteArray = ByteArray(0),
 ) {
     val isSuccess: Boolean get() = statusCode in 200..299
+
     fun bodyText(): String = bodyBytes.toString(Charsets.UTF_8)
 }
 
 internal interface AvatarNetworkClient {
-    fun postForm(url: String, form: Map<String, String>): AvatarHttpResponse
-    fun get(url: String, bearerToken: String? = null, maxBytes: Int = MAX_AVATAR_BYTES): AvatarHttpResponse
+    fun postForm(
+        url: String,
+        form: Map<String, String>,
+    ): AvatarHttpResponse
+
+    fun get(
+        url: String,
+        bearerToken: String? = null,
+        maxBytes: Int = MAX_AVATAR_BYTES,
+    ): AvatarHttpResponse
+
     fun head(url: String): AvatarHttpResponse
 
     companion object {
@@ -49,22 +59,27 @@ internal class HttpUrlConnectionAvatarClient(
     private val connectTimeoutMs: Int = 6_000,
     private val readTimeoutMs: Int = 8_000,
 ) : AvatarNetworkClient {
+    override fun postForm(
+        url: String,
+        form: Map<String, String>,
+    ): AvatarHttpResponse {
+        val encoded =
+            form.entries
+                .joinToString("&") { (k, v) ->
+                    "${URLEncoder.encode(k, "UTF-8")}=${URLEncoder.encode(v, "UTF-8")}"
+                }.toByteArray(Charsets.UTF_8)
 
-    override fun postForm(url: String, form: Map<String, String>): AvatarHttpResponse {
-        val encoded = form.entries.joinToString("&") { (k, v) ->
-            "${URLEncoder.encode(k, "UTF-8")}=${URLEncoder.encode(v, "UTF-8")}"
-        }.toByteArray(Charsets.UTF_8)
-
-        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            connectTimeout = connectTimeoutMs
-            readTimeout = readTimeoutMs
-            doOutput = true
-            instanceFollowRedirects = true
-            setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
-            setRequestProperty("Accept", "application/json")
-            setRequestProperty("User-Agent", USER_AGENT)
-        }
+        val conn =
+            (URL(url).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = connectTimeoutMs
+                readTimeout = readTimeoutMs
+                doOutput = true
+                instanceFollowRedirects = true
+                setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+                setRequestProperty("Accept", "application/json")
+                setRequestProperty("User-Agent", USER_AGENT)
+            }
         return try {
             conn.outputStream.use { it.write(encoded) }
             readResponse(conn, maxBytes = 256 * 1024)
@@ -73,17 +88,22 @@ internal class HttpUrlConnectionAvatarClient(
         }
     }
 
-    override fun get(url: String, bearerToken: String?, maxBytes: Int): AvatarHttpResponse {
-        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            connectTimeout = connectTimeoutMs
-            readTimeout = readTimeoutMs
-            instanceFollowRedirects = true
-            if (!bearerToken.isNullOrBlank()) {
-                setRequestProperty("Authorization", "Bearer $bearerToken")
+    override fun get(
+        url: String,
+        bearerToken: String?,
+        maxBytes: Int,
+    ): AvatarHttpResponse {
+        val conn =
+            (URL(url).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = connectTimeoutMs
+                readTimeout = readTimeoutMs
+                instanceFollowRedirects = true
+                if (!bearerToken.isNullOrBlank()) {
+                    setRequestProperty("Authorization", "Bearer $bearerToken")
+                }
+                setRequestProperty("User-Agent", USER_AGENT)
             }
-            setRequestProperty("User-Agent", USER_AGENT)
-        }
         return try {
             readResponse(conn, maxBytes = maxBytes)
         } finally {
@@ -92,13 +112,14 @@ internal class HttpUrlConnectionAvatarClient(
     }
 
     override fun head(url: String): AvatarHttpResponse {
-        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-            requestMethod = "HEAD"
-            connectTimeout = connectTimeoutMs
-            readTimeout = readTimeoutMs
-            instanceFollowRedirects = true
-            setRequestProperty("User-Agent", USER_AGENT)
-        }
+        val conn =
+            (URL(url).openConnection() as HttpURLConnection).apply {
+                requestMethod = "HEAD"
+                connectTimeout = connectTimeoutMs
+                readTimeout = readTimeoutMs
+                instanceFollowRedirects = true
+                setRequestProperty("User-Agent", USER_AGENT)
+            }
         return try {
             val code = conn.responseCode
             AvatarHttpResponse(
@@ -110,28 +131,32 @@ internal class HttpUrlConnectionAvatarClient(
         }
     }
 
-    private fun readResponse(conn: HttpURLConnection, maxBytes: Int): AvatarHttpResponse {
+    private fun readResponse(
+        conn: HttpURLConnection,
+        maxBytes: Int,
+    ): AvatarHttpResponse {
         val code = conn.responseCode
         val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-        val bytes = if (stream != null) {
-            stream.use { input ->
-                val out = java.io.ByteArrayOutputStream()
-                val buf = ByteArray(8192)
-                var total = 0
-                while (true) {
-                    val n = input.read(buf)
-                    if (n <= 0) break
-                    total += n
-                    if (total > maxBytes) {
-                        return AvatarHttpResponse(statusCode = 413, contentType = conn.contentType)
+        val bytes =
+            if (stream != null) {
+                stream.use { input ->
+                    val out = java.io.ByteArrayOutputStream()
+                    val buf = ByteArray(8192)
+                    var total = 0
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n <= 0) break
+                        total += n
+                        if (total > maxBytes) {
+                            return AvatarHttpResponse(statusCode = 413, contentType = conn.contentType)
+                        }
+                        out.write(buf, 0, n)
                     }
-                    out.write(buf, 0, n)
+                    out.toByteArray()
                 }
-                out.toByteArray()
+            } else {
+                ByteArray(0)
             }
-        } else {
-            ByteArray(0)
-        }
         return AvatarHttpResponse(
             statusCode = code,
             contentType = conn.contentType,
@@ -181,53 +206,62 @@ class AccountAvatarRepository internal constructor(
      * Loads any previously cached cloud avatar URLs / local files from disk immediately
      * so account avatars appear without waiting for network or OAuth token exchange.
      */
-    suspend fun loadCached(accounts: List<Account>) = withContext(ioDispatcher) {
-        val dir = avatarCacheDir() ?: return@withContext
-        val loaded = buildMap {
-            for (account in accounts) {
-                readCachedAvatar(dir, account.id)?.let { put(account.id, it) }
+    suspend fun loadCached(accounts: List<Account>) =
+        withContext(ioDispatcher) {
+            val dir = avatarCacheDir() ?: return@withContext
+            val loaded =
+                buildMap {
+                    for (account in accounts) {
+                        readCachedAvatar(dir, account.id)?.let { put(account.id, it) }
+                    }
+                }
+            if (loaded.isNotEmpty()) {
+                _avatars.update { current -> current + loaded }
             }
         }
-        if (loaded.isNotEmpty()) {
-            _avatars.update { current -> current + loaded }
-        }
-    }
 
     /**
      * Launches background cloud avatar resolution for any account whose cache is missing or stale.
      */
-    fun refreshInBackground(accounts: List<Account>, force: Boolean = false) {
+    fun refreshInBackground(
+        accounts: List<Account>,
+        force: Boolean = false,
+    ) {
         if (accounts.isEmpty()) return
         scope.launch(ioDispatcher) {
             refreshAccounts(accounts, force = force)
         }
     }
 
-    suspend fun refreshAccounts(accounts: List<Account>, force: Boolean = false) = withContext(ioDispatcher) {
+    suspend fun refreshAccounts(
+        accounts: List<Account>,
+        force: Boolean = false,
+    ) = withContext(ioDispatcher) {
         if (accounts.isEmpty()) return@withContext
         val dir = avatarCacheDir()
         if (dir != null) {
             loadCached(accounts)
         }
         coroutineScope {
-            accounts.map { account ->
-                async {
-                    if (!inFlight.add(account.id)) return@async
-                    try {
-                        if (!force && dir != null && isCacheFresh(dir, account.id)) {
-                            return@async
+            accounts
+                .map { account ->
+                    async {
+                        if (!inFlight.add(account.id)) return@async
+                        try {
+                            if (!force && dir != null && isCacheFresh(dir, account.id)) {
+                                return@async
+                            }
+                            val resolved = resolveCloudAvatar(account, dir)
+                            if (resolved != null) {
+                                _avatars.update { it + (account.id to resolved) }
+                            } else if (dir != null) {
+                                writeMissMarker(dir, account.id)
+                            }
+                        } finally {
+                            inFlight.remove(account.id)
                         }
-                        val resolved = resolveCloudAvatar(account, dir)
-                        if (resolved != null) {
-                            _avatars.update { it + (account.id to resolved) }
-                        } else if (dir != null) {
-                            writeMissMarker(dir, account.id)
-                        }
-                    } finally {
-                        inFlight.remove(account.id)
                     }
-                }
-            }.awaitAll()
+                }.awaitAll()
         }
     }
 
@@ -242,24 +276,29 @@ class AccountAvatarRepository internal constructor(
         }
     }
 
-    suspend fun clearAllCache(): Long = withContext(ioDispatcher) {
-        _avatars.value = emptyMap()
-        val dir = avatarCacheDir() ?: return@withContext 0L
-        var freed = 0L
-        dir.listFiles()?.forEach { file ->
-            freed += file.length()
-            file.delete()
+    suspend fun clearAllCache(): Long =
+        withContext(ioDispatcher) {
+            _avatars.value = emptyMap()
+            val dir = avatarCacheDir() ?: return@withContext 0L
+            var freed = 0L
+            dir.listFiles()?.forEach { file ->
+                freed += file.length()
+                file.delete()
+            }
+            freed
         }
-        freed
-    }
 
-    internal fun resolveCloudAvatar(account: Account, dir: File?): String? {
+    internal fun resolveCloudAvatar(
+        account: Account,
+        dir: File?,
+    ): String? {
         // 1. Provider-native cloud profile photo
-        val providerResult = when (account.authentication) {
-            Authentication.GOOGLE -> fetchGoogleAvatarUrl(account)
-            Authentication.MICROSOFT -> fetchMicrosoftAvatar(account, dir)
-            Authentication.PASSWORD, Authentication.SERVER -> null
-        }
+        val providerResult =
+            when (account.authentication) {
+                Authentication.GOOGLE -> fetchGoogleAvatarUrl(account)
+                Authentication.MICROSOFT -> fetchMicrosoftAvatar(account, dir)
+                Authentication.PASSWORD, Authentication.SERVER -> null
+            }
         if (providerResult != null) {
             if (!providerResult.startsWith("file:")) {
                 dir?.let { writeUrlCache(it, account.id, providerResult) }
@@ -292,67 +331,84 @@ class AccountAvatarRepository internal constructor(
     }
 
     private fun fetchGoogleAvatarUrl(account: Account): String? {
-        val refreshToken = secretStore.getAccountSecret(account.id)?.takeIf { it.isNotBlank() }
-            ?: return null
-        val tokenResp = runCatching {
-            client.postForm(
-                url = GOOGLE_TOKEN_URL,
-                form = mapOf(
-                    "grant_type" to "refresh_token",
-                    "client_id" to GOOGLE_ANDROID_CLIENT_ID,
-                    "refresh_token" to refreshToken,
-                ),
-            )
-        }.getOrNull() ?: return null
+        val refreshToken =
+            secretStore.getAccountSecret(account.id)?.takeIf { it.isNotBlank() }
+                ?: return null
+        val tokenResp =
+            runCatching {
+                client.postForm(
+                    url = GOOGLE_TOKEN_URL,
+                    form =
+                        mapOf(
+                            "grant_type" to "refresh_token",
+                            "client_id" to GOOGLE_ANDROID_CLIENT_ID,
+                            "refresh_token" to refreshToken,
+                        ),
+                )
+            }.getOrNull() ?: return null
 
         if (!tokenResp.isSuccess) return null
         val json = parseJsonObject(tokenResp.bodyText()) ?: return null
 
-        val idTokenPicture = json["id_token"]?.jsonPrimitive?.contentOrNull
-            ?.let(::extractPictureFromJwt)
+        val idTokenPicture =
+            json["id_token"]
+                ?.jsonPrimitive
+                ?.contentOrNull
+                ?.let(::extractPictureFromJwt)
         if (!idTokenPicture.isNullOrBlank()) {
             return normalizeGooglePhotoUrl(idTokenPicture)
         }
 
-        val accessToken = json["access_token"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
-            ?: return null
-        val userInfoResp = runCatching {
-            client.get(url = GOOGLE_USERINFO_URL, bearerToken = accessToken, maxBytes = 64 * 1024)
-        }.getOrNull() ?: return null
+        val accessToken =
+            json["access_token"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+                ?: return null
+        val userInfoResp =
+            runCatching {
+                client.get(url = GOOGLE_USERINFO_URL, bearerToken = accessToken, maxBytes = 64 * 1024)
+            }.getOrNull() ?: return null
         if (!userInfoResp.isSuccess) return null
 
         val userInfoJson = parseJsonObject(userInfoResp.bodyText()) ?: return null
-        val picture = userInfoJson["picture"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
-            ?: return null
+        val picture =
+            userInfoJson["picture"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+                ?: return null
         return normalizeGooglePhotoUrl(picture)
     }
 
-    private fun fetchMicrosoftAvatar(account: Account, dir: File?): String? {
+    private fun fetchMicrosoftAvatar(
+        account: Account,
+        dir: File?,
+    ): String? {
         if (dir == null) return null
-        val refreshToken = secretStore.getAccountSecret(account.id)?.takeIf { it.isNotBlank() }
-            ?: return null
+        val refreshToken =
+            secretStore.getAccountSecret(account.id)?.takeIf { it.isNotBlank() }
+                ?: return null
         // Deliberately omit `offline_access` so Microsoft issues an access token without
         // rotating the refresh token managed by the Rust sync core.
-        val tokenResp = runCatching {
-            client.postForm(
-                url = MICROSOFT_TOKEN_URL,
-                form = mapOf(
-                    "grant_type" to "refresh_token",
-                    "client_id" to MICROSOFT_CLIENT_ID,
-                    "refresh_token" to refreshToken,
-                    "scope" to MICROSOFT_GRAPH_PHOTO_SCOPE,
-                ),
-            )
-        }.getOrNull() ?: return null
+        val tokenResp =
+            runCatching {
+                client.postForm(
+                    url = MICROSOFT_TOKEN_URL,
+                    form =
+                        mapOf(
+                            "grant_type" to "refresh_token",
+                            "client_id" to MICROSOFT_CLIENT_ID,
+                            "refresh_token" to refreshToken,
+                            "scope" to MICROSOFT_GRAPH_PHOTO_SCOPE,
+                        ),
+                )
+            }.getOrNull() ?: return null
 
         if (!tokenResp.isSuccess) return null
         val json = parseJsonObject(tokenResp.bodyText()) ?: return null
-        val accessToken = json["access_token"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
-            ?: return null
+        val accessToken =
+            json["access_token"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+                ?: return null
 
-        val photoResp = runCatching {
-            client.get(url = MICROSOFT_GRAPH_PHOTO_URL, bearerToken = accessToken)
-        }.getOrNull() ?: return null
+        val photoResp =
+            runCatching {
+                client.get(url = MICROSOFT_GRAPH_PHOTO_URL, bearerToken = accessToken)
+            }.getOrNull() ?: return null
         if (!photoResp.isSuccess || photoResp.bodyBytes.isEmpty()) return null
 
         val key = fileKey(account.id)
@@ -404,7 +460,10 @@ class AccountAvatarRepository internal constructor(
         return dir
     }
 
-    private fun readCachedAvatar(dir: File, accountId: String): String? {
+    private fun readCachedAvatar(
+        dir: File,
+        accountId: String,
+    ): String? {
         val key = fileKey(accountId)
         val imgFile = File(dir, "$key.img")
         if (imgFile.isFile && imgFile.length() > 0L) {
@@ -418,7 +477,10 @@ class AccountAvatarRepository internal constructor(
         return null
     }
 
-    private fun isCacheFresh(dir: File, accountId: String): Boolean {
+    private fun isCacheFresh(
+        dir: File,
+        accountId: String,
+    ): Boolean {
         val now = nowMillis()
         val key = fileKey(accountId)
         val imgFile = File(dir, "$key.img")
@@ -436,7 +498,11 @@ class AccountAvatarRepository internal constructor(
         return false
     }
 
-    private fun writeUrlCache(dir: File, accountId: String, url: String) {
+    private fun writeUrlCache(
+        dir: File,
+        accountId: String,
+        url: String,
+    ) {
         val key = fileKey(accountId)
         runCatching {
             File(dir, "$key.url").writeText(url, Charsets.UTF_8)
@@ -445,7 +511,10 @@ class AccountAvatarRepository internal constructor(
         }
     }
 
-    private fun writeMissMarker(dir: File, accountId: String) {
+    private fun writeMissMarker(
+        dir: File,
+        accountId: String,
+    ) {
         val key = fileKey(accountId)
         runCatching {
             val missFile = File(dir, "$key.miss")
@@ -473,10 +542,25 @@ class AccountAvatarRepository internal constructor(
 
         private val NUMERIC_QQ_REGEX = Regex("^\\d{5,12}$")
         private val GOOGLE_SIZE_SUFFIX_REGEX = Regex("=s\\d+-c$")
-        private val HEX_DIGITS = charArrayOf(
-            '0', '1', '2', '3', '4', '5', '6', '7',
-            '8', '9', 'a', 'b', 'c', 'd', 'e', 'f',
-        )
+        private val HEX_DIGITS =
+            charArrayOf(
+                '0',
+                '1',
+                '2',
+                '3',
+                '4',
+                '5',
+                '6',
+                '7',
+                '8',
+                '9',
+                'a',
+                'b',
+                'c',
+                'd',
+                'e',
+                'f',
+            )
 
         internal fun extractNumericQq(email: String): String? {
             val normalized = email.trim().lowercase()
@@ -500,9 +584,10 @@ class AccountAvatarRepository internal constructor(
         internal fun extractPictureFromJwt(idToken: String): String? {
             val parts = idToken.split('.')
             if (parts.size < 2) return null
-            val payloadBytes = runCatching {
-                decodeBase64Url(parts[1])
-            }.getOrNull() ?: return null
+            val payloadBytes =
+                runCatching {
+                    decodeBase64Url(parts[1])
+                }.getOrNull() ?: return null
             val json = parseJsonObject(payloadBytes.toString(Charsets.UTF_8)) ?: return null
             return json["picture"]?.jsonPrimitive?.contentOrNull?.takeIf {
                 it.startsWith("https://") || it.startsWith("http://")
@@ -510,16 +595,18 @@ class AccountAvatarRepository internal constructor(
         }
 
         private fun decodeBase64Url(segment: String): ByteArray {
-            val padded = when (segment.length % 4) {
-                2 -> "$segment=="
-                3 -> "$segment="
-                else -> segment
-            }
-            return java.util.Base64.getUrlDecoder().decode(padded)
+            val padded =
+                when (segment.length % 4) {
+                    2 -> "$segment=="
+                    3 -> "$segment="
+                    else -> segment
+                }
+            return java.util.Base64
+                .getUrlDecoder()
+                .decode(padded)
         }
 
-        private fun parseJsonObject(text: String): JsonObject? =
-            runCatching { Json.parseToJsonElement(text).jsonObject }.getOrNull()
+        private fun parseJsonObject(text: String): JsonObject? = runCatching { Json.parseToJsonElement(text).jsonObject }.getOrNull()
 
         private fun fileKey(accountId: String): String = sha256Hex(accountId).take(32)
 
@@ -527,7 +614,10 @@ class AccountAvatarRepository internal constructor(
 
         private fun md5Hex(input: String): String = hashHex("MD5", input)
 
-        private fun hashHex(algorithm: String, input: String): String {
+        private fun hashHex(
+            algorithm: String,
+            input: String,
+        ): String {
             val digest = MessageDigest.getInstance(algorithm).digest(input.toByteArray(Charsets.UTF_8))
             val chars = CharArray(digest.size * 2)
             for (i in digest.indices) {

@@ -70,15 +70,15 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import top.xihale.puremail.R
 import top.xihale.puremail.feature.accounts.EmailProvider
 import top.xihale.puremail.theme.LocalReduceMotion
 import top.xihale.puremail.theme.ThingsTodayYellowDark
 import top.xihale.puremail.theme.ThingsTodayYellowLight
 import top.xihale.puremail.ui.motion.PureMailMotion
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.launch
 
 /**
  * Shared Things 3 × PureMail tactile paper-on-tray design primitives aligned with `DESIGN.md`.
@@ -91,12 +91,10 @@ val StationerySheetShape: Shape = RoundedCornerShape(topStart = 28.dp, topEnd = 
 val StationeryMinTouchTarget: Dp = 48.dp
 
 @Composable
-private fun isLightSurface(): Boolean =
-    MaterialTheme.colorScheme.surface.luminance() >= 0.5f
+private fun isLightSurface(): Boolean = MaterialTheme.colorScheme.surface.luminance() >= 0.5f
 
 @Composable
-fun thingsPaperShadowElevation(): Dp =
-    if (isLightSurface()) 1.5.dp else 0.dp
+fun thingsPaperShadowElevation(): Dp = if (isLightSurface()) 1.5.dp else 0.dp
 
 /**
  * Things 3 paper-on-tray edge definition:
@@ -176,17 +174,17 @@ class StationerySheetState internal constructor(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun rememberStationerySheetState(
-    skipPartiallyExpanded: Boolean = true,
-): StationerySheetState {
-    val sheetState = rememberBottomSheetState(
-        initialValue = SheetValue.Hidden,
-        enabledValues = if (skipPartiallyExpanded) {
-            setOf(SheetValue.Hidden, SheetValue.Expanded)
-        } else {
-            setOf(SheetValue.Hidden, SheetValue.PartiallyExpanded, SheetValue.Expanded)
-        },
-    )
+fun rememberStationerySheetState(skipPartiallyExpanded: Boolean = true): StationerySheetState {
+    val sheetState =
+        rememberBottomSheetState(
+            initialValue = SheetValue.Hidden,
+            enabledValues =
+                if (skipPartiallyExpanded) {
+                    setOf(SheetValue.Hidden, SheetValue.Expanded)
+                } else {
+                    setOf(SheetValue.Hidden, SheetValue.PartiallyExpanded, SheetValue.Expanded)
+                },
+        )
     val scope = rememberCoroutineScope()
     return remember(sheetState, scope) {
         StationerySheetState(
@@ -206,11 +204,12 @@ fun StationeryModalBottomSheet(
     content: @Composable ColumnScope.(dismiss: (() -> Unit) -> Unit) -> Unit,
 ) {
     ModalBottomSheet(
-        onDismissRequest = if (animateOnDismissRequest) {
-            { state.hide(onDismiss) }
-        } else {
-            onDismiss
-        },
+        onDismissRequest =
+            if (animateOnDismissRequest) {
+                { state.hide(onDismiss) }
+            } else {
+                onDismiss
+            },
         modifier = modifier,
         sheetState = requireNotNull(state.sheetState),
         shape = StationerySheetShape,
@@ -242,8 +241,7 @@ fun thingsDialogContainerColor(): Color =
     }
 
 @Composable
-fun editorialHairlineColor(subtle: Boolean = false): Color =
-    MaterialTheme.colorScheme.onSurface.copy(alpha = if (subtle) 0.06f else 0.10f)
+fun editorialHairlineColor(subtle: Boolean = false): Color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (subtle) 0.06f else 0.10f)
 
 /**
  * Subtle `0.5.dp` hairline separator. Prefer vertical spacing or tonal container grouping
@@ -263,31 +261,35 @@ fun EditorialHairline(
 }
 
 @Composable
-fun editorialTitleStyle(): TextStyle = MaterialTheme.typography.headlineMedium.copy(
-    fontWeight = FontWeight.SemiBold,
-    letterSpacing = (-0.5).sp,
-)
+fun editorialTitleStyle(): TextStyle =
+    MaterialTheme.typography.headlineMedium.copy(
+        fontWeight = FontWeight.SemiBold,
+        letterSpacing = (-0.5).sp,
+    )
 
 @Composable
-fun editorialLargeTitleStyle(): TextStyle = MaterialTheme.typography.headlineLarge.copy(
-    fontWeight = FontWeight.SemiBold,
-    letterSpacing = (-0.5).sp,
-)
+fun editorialLargeTitleStyle(): TextStyle =
+    MaterialTheme.typography.headlineLarge.copy(
+        fontWeight = FontWeight.SemiBold,
+        letterSpacing = (-0.5).sp,
+    )
 
 @Composable
-fun editorialMicroLabelStyle(): TextStyle = MaterialTheme.typography.labelSmall.copy(
-    letterSpacing = 2.sp,
-    fontFeatureSettings = "tnum",
-    fontWeight = FontWeight.Medium,
-)
+fun editorialMicroLabelStyle(): TextStyle =
+    MaterialTheme.typography.labelSmall.copy(
+        letterSpacing = 2.sp,
+        fontFeatureSettings = "tnum",
+        fontWeight = FontWeight.Medium,
+    )
 
 @Composable
-fun stationeryTextFieldColors(): TextFieldColors = OutlinedTextFieldDefaults.colors(
-    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
-    focusedBorderColor = MaterialTheme.colorScheme.primary,
-)
+fun stationeryTextFieldColors(): TextFieldColors =
+    OutlinedTextFieldDefaults.colors(
+        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+        focusedBorderColor = MaterialTheme.colorScheme.primary,
+    )
 
 /**
  * Primary pill CTA backed by `MaterialTheme.colorScheme.primary` (Inbox Blue / Dynamic Color)
@@ -299,10 +301,11 @@ fun StationeryPrimaryButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     shape: Shape = CircleShape,
-    colors: ButtonColors = ButtonDefaults.buttonColors(
-        containerColor = MaterialTheme.colorScheme.primary,
-        contentColor = MaterialTheme.colorScheme.onPrimary,
-    ),
+    colors: ButtonColors =
+        ButtonDefaults.buttonColors(
+            containerColor = MaterialTheme.colorScheme.primary,
+            contentColor = MaterialTheme.colorScheme.onPrimary,
+        ),
     contentPadding: PaddingValues = ButtonDefaults.ContentPadding,
     content: @Composable RowScope.() -> Unit,
 ) {
@@ -420,20 +423,23 @@ fun rememberSyncedTextFieldState(
  * Adapts legacy [KeyboardActions] callbacks to the state-based field [KeyboardActionHandler].
  */
 fun KeyboardActions.toKeyboardActionHandler(keyboardOptions: KeyboardOptions): KeyboardActionHandler {
-    val action = when (keyboardOptions.imeAction) {
-        ImeAction.Done -> onDone
-        ImeAction.Go -> onGo
-        ImeAction.Next -> onNext
-        ImeAction.Previous -> onPrevious
-        ImeAction.Search -> onSearch
-        ImeAction.Send -> onSend
-        else -> null
-    }
+    val action =
+        when (keyboardOptions.imeAction) {
+            ImeAction.Done -> onDone
+            ImeAction.Go -> onGo
+            ImeAction.Next -> onNext
+            ImeAction.Previous -> onPrevious
+            ImeAction.Search -> onSearch
+            ImeAction.Send -> onSend
+            else -> null
+        }
     return KeyboardActionHandler { performDefaultAction ->
         if (action != null) {
-            action(object : KeyboardActionScope {
-                override fun defaultKeyboardAction(imeAction: ImeAction) = performDefaultAction()
-            })
+            action(
+                object : KeyboardActionScope {
+                    override fun defaultKeyboardAction(imeAction: ImeAction) = performDefaultAction()
+                },
+            )
         } else {
             performDefaultAction()
         }
@@ -468,9 +474,10 @@ fun StationeryTextField(
     colors: TextFieldColors = stationeryTextFieldColors(),
 ) {
     val state = rememberSyncedTextFieldState(value, onValueChange)
-    val onKeyboardAction = remember(keyboardOptions, keyboardActions) {
-        keyboardActions.toKeyboardActionHandler(keyboardOptions)
-    }
+    val onKeyboardAction =
+        remember(keyboardOptions, keyboardActions) {
+            keyboardActions.toKeyboardActionHandler(keyboardOptions)
+        }
     if (obfuscationMode != null) {
         OutlinedSecureTextField(
             state = state,
@@ -504,14 +511,15 @@ fun StationeryTextField(
             isError = isError,
             keyboardOptions = keyboardOptions,
             onKeyboardAction = onKeyboardAction,
-            lineLimits = if (singleLine) {
-                TextFieldLineLimits.SingleLine
-            } else {
-                TextFieldLineLimits.MultiLine(
-                    minHeightInLines = minLines,
-                    maxHeightInLines = maxLines,
-                )
-            },
+            lineLimits =
+                if (singleLine) {
+                    TextFieldLineLimits.SingleLine
+                } else {
+                    TextFieldLineLimits.MultiLine(
+                        minHeightInLines = minLines,
+                        maxHeightInLines = maxLines,
+                    )
+                },
             shape = shape,
             colors = colors,
         )
@@ -536,10 +544,11 @@ fun StationeryIconButton(
         onClick = onClick,
         enabled = enabled,
         colors = IconButtonDefaults.iconButtonColors(contentColor = tint),
-        modifier = modifier.sizeIn(
-            minWidth = StationeryMinTouchTarget,
-            minHeight = StationeryMinTouchTarget,
-        ),
+        modifier =
+            modifier.sizeIn(
+                minWidth = StationeryMinTouchTarget,
+                minHeight = StationeryMinTouchTarget,
+            ),
     ) {
         Icon(
             imageVector = imageVector,
@@ -584,13 +593,14 @@ fun PureMailSealBadge(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         border = thingsPaperBorder(),
         shadowElevation = thingsPaperShadowElevation(),
-        modifier = modifier
-            .size(badgeSize)
-            .graphicsLayer {
-                scaleX = scale.value
-                scaleY = scale.value
-                this.alpha = alpha.value
-            },
+        modifier =
+            modifier
+                .size(badgeSize)
+                .graphicsLayer {
+                    scaleX = scale.value
+                    scaleY = scale.value
+                    this.alpha = alpha.value
+                },
     ) {
         Box(
             modifier = Modifier.fillMaxSize(),
@@ -602,12 +612,13 @@ fun PureMailSealBadge(
 }
 
 @DrawableRes
-fun EmailProvider.iconRes(): Int = when (this) {
-    EmailProvider.GOOGLE -> R.drawable.ic_provider_google
-    EmailProvider.QQ_MAIL -> R.drawable.ic_provider_qq
-    EmailProvider.NETEASE_163 -> R.drawable.ic_provider_163
-    EmailProvider.MICROSOFT -> R.drawable.ic_provider_microsoft
-    EmailProvider.FASTMAIL -> R.drawable.ic_provider_fastmail
-    EmailProvider.ICLOUD -> R.drawable.ic_provider_icloud
-    EmailProvider.CUSTOM -> R.drawable.ic_provider_custom_imap
-}
+fun EmailProvider.iconRes(): Int =
+    when (this) {
+        EmailProvider.GOOGLE -> R.drawable.ic_provider_google
+        EmailProvider.QQ_MAIL -> R.drawable.ic_provider_qq
+        EmailProvider.NETEASE_163 -> R.drawable.ic_provider_163
+        EmailProvider.MICROSOFT -> R.drawable.ic_provider_microsoft
+        EmailProvider.FASTMAIL -> R.drawable.ic_provider_fastmail
+        EmailProvider.ICLOUD -> R.drawable.ic_provider_icloud
+        EmailProvider.CUSTOM -> R.drawable.ic_provider_custom_imap
+    }

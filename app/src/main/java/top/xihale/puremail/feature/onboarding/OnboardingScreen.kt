@@ -14,10 +14,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -71,20 +71,22 @@ fun OnboardingScreen(
     ) { innerPadding ->
         if (isLandscape) {
             Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-                    .horizontalCutoutPadding()
-                    .statusBarsPadding()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 40.dp, vertical = 20.dp),
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                        .horizontalCutoutPadding()
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 40.dp, vertical = 20.dp),
                 horizontalArrangement = Arrangement.spacedBy(48.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight(),
+                    modifier =
+                        Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
                 ) {
@@ -92,9 +94,10 @@ fun OnboardingScreen(
                 }
 
                 Box(
-                    modifier = Modifier
-                        .weight(0.85f)
-                        .widthIn(max = 320.dp),
+                    modifier =
+                        Modifier
+                            .weight(0.85f)
+                            .widthIn(max = 320.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     OnboardingActions(
@@ -106,12 +109,13 @@ fun OnboardingScreen(
             }
         } else {
             Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-                    .statusBarsPadding()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 28.dp),
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 28.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Spacer(modifier = Modifier.weight(1.1f))
@@ -158,22 +162,24 @@ private fun HeroMarkAndCopy(compact: Boolean) {
     ) {
         PureMailAppIconBadge(
             size = if (compact) 76.dp else 86.dp,
-            modifier = Modifier.graphicsLayer {
-                scaleX = scale.value
-                scaleY = scale.value
-                this.alpha = alpha.value
-            },
+            modifier =
+                Modifier.graphicsLayer {
+                    scaleX = scale.value
+                    scaleY = scale.value
+                    this.alpha = alpha.value
+                },
         )
 
         Spacer(modifier = Modifier.height(if (compact) 20.dp else 26.dp))
 
         Text(
             text = stringResource(R.string.onboarding_editorial_headline),
-            style = MaterialTheme.typography.headlineLarge.copy(
-                fontSize = if (compact) 26.sp else 30.sp,
-                fontWeight = FontWeight.SemiBold,
-                letterSpacing = (-0.6).sp,
-            ),
+            style =
+                MaterialTheme.typography.headlineLarge.copy(
+                    fontSize = if (compact) 26.sp else 30.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = (-0.6).sp,
+                ),
             color = scheme.onSurface,
             textAlign = TextAlign.Center,
         )
@@ -182,9 +188,10 @@ private fun HeroMarkAndCopy(compact: Boolean) {
 
         Text(
             text = stringResource(R.string.onboarding_welcome_subtitle),
-            style = MaterialTheme.typography.bodyMedium.copy(
-                fontSize = 14.5.sp,
-            ),
+            style =
+                MaterialTheme.typography.bodyMedium.copy(
+                    fontSize = 14.5.sp,
+                ),
             color = scheme.onSurfaceVariant.copy(alpha = 0.78f),
             textAlign = TextAlign.Center,
         )
@@ -207,17 +214,19 @@ private fun OnboardingActions(
     ) {
         StationeryPrimaryButton(
             onClick = onAddAccount,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(56.dp),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .height(56.dp),
         ) {
             Text(
                 text = stringResource(R.string.onboarding_add_account_cta),
-                style = MaterialTheme.typography.titleSmall.copy(
-                    fontSize = 15.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    letterSpacing = 0.1.sp,
-                ),
+                style =
+                    MaterialTheme.typography.titleSmall.copy(
+                        fontSize = 15.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = 0.1.sp,
+                    ),
             )
         }
 
@@ -238,10 +247,11 @@ private fun OnboardingActions(
             }
             Text(
                 text = stringResource(R.string.onboarding_import_backup),
-                style = MaterialTheme.typography.labelLarge.copy(
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium,
-                ),
+                style =
+                    MaterialTheme.typography.labelLarge.copy(
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                    ),
                 color = scheme.onSurfaceVariant.copy(alpha = 0.78f),
             )
         }

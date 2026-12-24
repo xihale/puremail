@@ -21,16 +21,16 @@ object ComposeAttachmentStaging {
 
     private val activeSessionPaths = ConcurrentHashMap<String, Set<String>>()
 
-    fun rootDir(context: Context): File =
-        File(context.applicationContext.filesDir, DIR_COMPOSE_STAGING)
+    fun rootDir(context: Context): File = File(context.applicationContext.filesDir, DIR_COMPOSE_STAGING)
 
-    fun pickedDir(context: Context): File =
-        File(rootDir(context), SUBDIR_PICKED).apply { mkdirs() }
+    fun pickedDir(context: Context): File = File(rootDir(context), SUBDIR_PICKED).apply { mkdirs() }
 
-    fun sharedDir(context: Context): File =
-        File(rootDir(context), SUBDIR_SHARED).apply { mkdirs() }
+    fun sharedDir(context: Context): File = File(rootDir(context), SUBDIR_SHARED).apply { mkdirs() }
 
-    fun updateActivePaths(sessionId: String, paths: Collection<String>) {
+    fun updateActivePaths(
+        sessionId: String,
+        paths: Collection<String>,
+    ) {
         val canonical = paths.mapNotNull(::canonicalPathOrNull).toSet()
         if (canonical.isEmpty()) {
             activeSessionPaths.remove(sessionId)
@@ -43,10 +43,12 @@ object ComposeAttachmentStaging {
         activeSessionPaths.remove(sessionId)
     }
 
-    fun activePaths(): Set<String> =
-        activeSessionPaths.values.flatten().toSet()
+    fun activePaths(): Set<String> = activeSessionPaths.values.flatten().toSet()
 
-    fun isManagedPath(path: String, stagingRoot: File?): Boolean {
+    fun isManagedPath(
+        path: String,
+        stagingRoot: File?,
+    ): Boolean {
         val root = stagingRoot ?: return false
         val rootCanonical = canonicalPathOrNull(root.path) ?: return false
         val fileCanonical = canonicalPathOrNull(path) ?: return false
@@ -54,7 +56,10 @@ object ComposeAttachmentStaging {
         return fileCanonical.startsWith(prefix)
     }
 
-    fun deleteManagedFiles(paths: Collection<String>, stagingRoot: File?): Long {
+    fun deleteManagedFiles(
+        paths: Collection<String>,
+        stagingRoot: File?,
+    ): Long {
         val root = stagingRoot ?: return 0L
         val rootCanonical = canonicalPathOrNull(root.path) ?: return 0L
         var freedBytes = 0L
@@ -109,7 +114,10 @@ object ComposeAttachmentStaging {
         return freedBytes
     }
 
-    private fun pruneEmptyParentDirs(startDir: File?, rootCanonical: String) {
+    private fun pruneEmptyParentDirs(
+        startDir: File?,
+        rootCanonical: String,
+    ) {
         var dir = startDir
         while (dir != null) {
             val dirCanonical = canonicalPathOrNull(dir.path) ?: break
@@ -121,6 +129,5 @@ object ComposeAttachmentStaging {
         }
     }
 
-    private fun canonicalPathOrNull(path: String): String? =
-        runCatching { File(path).canonicalPath }.getOrNull()
+    private fun canonicalPathOrNull(path: String): String? = runCatching { File(path).canonicalPath }.getOrNull()
 }

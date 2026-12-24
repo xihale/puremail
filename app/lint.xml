@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <lint>
-    <!-- Cursor results are closed by Kotlin `use {}`; lint's Recycle check misses the `?.use` form. -->
+    <!-- Cursor/AssetFileDescriptor results are closed by Kotlin `use {}`; lint's Recycle check misses the `use` form. -->
     <issue id="Recycle">
+        <ignore path="src/main/java/top/xihale/puremail/IncomingIntentUriValidator.kt" />
         <ignore path="src/main/java/top/xihale/puremail/MainActivity.kt" />
         <ignore path="src/main/java/top/xihale/puremail/feature/compose/ComposeScreen.kt" />
         <ignore path="src/main/java/top/xihale/puremail/feature/settings/BackupImportFlow.kt" />

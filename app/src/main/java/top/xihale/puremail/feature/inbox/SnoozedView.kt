@@ -82,10 +82,11 @@ internal fun SnoozedTopBar(
         modifier = modifier.fillMaxWidth(),
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .statusBarsPadding()
-                .padding(horizontal = OpenMailboxSpacing.sm, vertical = OpenMailboxSpacing.sm),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = OpenMailboxSpacing.sm, vertical = OpenMailboxSpacing.sm),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
@@ -102,11 +103,12 @@ internal fun SnoozedTopBar(
                         )
                         if (showAttentionDot) {
                             Box(
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .size(8.dp)
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.primary),
+                                modifier =
+                                    Modifier
+                                        .align(Alignment.TopEnd)
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.primary),
                             )
                         }
                     }
@@ -121,9 +123,10 @@ internal fun SnoozedTopBar(
                     )
                     Text(
                         text = stringResource(R.string.snoozed_scheduled_count, scheduledCount),
-                        style = MaterialTheme.typography.labelMedium.copy(
-                            fontFeatureSettings = "tnum",
-                        ),
+                        style =
+                            MaterialTheme.typography.labelMedium.copy(
+                                fontFeatureSettings = "tnum",
+                            ),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                     )
@@ -134,11 +137,12 @@ internal fun SnoozedTopBar(
                 Icon(
                     imageVector = Icons.Outlined.FilterList,
                     contentDescription = stringResource(R.string.snoozed_cd_filter),
-                    tint = if (filterActive) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
+                    tint =
+                        if (filterActive) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
                 )
             }
         }
@@ -150,24 +154,26 @@ internal fun SnoozedSectionHeader(
     bucket: SnoozeWakeBucket,
     modifier: Modifier = Modifier,
 ) {
-    val labelRes = when (bucket) {
-        SnoozeWakeBucket.LATER_TODAY -> R.string.snoozed_section_later_today
-        SnoozeWakeBucket.TOMORROW -> R.string.snoozed_section_tomorrow
-        SnoozeWakeBucket.THIS_WEEK -> R.string.snoozed_section_this_week
-        SnoozeWakeBucket.LATER -> R.string.snoozed_section_later
-    }
+    val labelRes =
+        when (bucket) {
+            SnoozeWakeBucket.LATER_TODAY -> R.string.snoozed_section_later_today
+            SnoozeWakeBucket.TOMORROW -> R.string.snoozed_section_tomorrow
+            SnoozeWakeBucket.THIS_WEEK -> R.string.snoozed_section_this_week
+            SnoozeWakeBucket.LATER -> R.string.snoozed_section_later
+        }
     Text(
         text = stringResource(labelRes),
         style = MaterialTheme.typography.labelMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(
-                start = OpenMailboxSpacing.lg + 4.dp,
-                end = OpenMailboxSpacing.lg,
-                top = OpenMailboxSpacing.md,
-                bottom = OpenMailboxSpacing.xs,
-            ),
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .padding(
+                    start = OpenMailboxSpacing.lg + 4.dp,
+                    end = OpenMailboxSpacing.lg,
+                    top = OpenMailboxSpacing.md,
+                    bottom = OpenMailboxSpacing.xs,
+                ),
     )
 }
 
@@ -201,9 +207,10 @@ internal fun SnoozedThreadCard(
     val currentHaptics by rememberUpdatedState(haptics)
     val currentSwipeLeftAction by rememberUpdatedState(swipeLeftAction)
     val currentSwipeRightAction by rememberUpdatedState(swipeRightAction)
-    val dismissState = rememberSwipeToDismissBoxState(
-        positionalThreshold = { totalDistance -> totalDistance * 0.40f },
-    )
+    val dismissState =
+        rememberSwipeToDismissBoxState(
+            positionalThreshold = { totalDistance -> totalDistance * 0.40f },
+        )
 
     val crossedThreshold by remember(dismissState) {
         derivedStateOf { dismissState.targetValue != SwipeToDismissBoxValue.Settled }
@@ -220,47 +227,53 @@ internal fun SnoozedThreadCard(
     val unknownSender = stringResource(R.string.inbox_unknown_sender)
     val todayLabel = stringResource(R.string.snoozed_today)
     val tomorrowLabel = stringResource(R.string.snoozed_tomorrow)
-    val computed = remember(thread.key, thread.lastReceivedAt, thread.latest.id, unknownSender) {
-        ThreadRowDisplayCache.getOrCompute(thread, unknownSender)
-    }
-    val wakeTimeLabel = remember(thread.remindAt, timeFormat, todayLabel, tomorrowLabel) {
-        thread.remindAt?.let {
-            formatSnoozeWakeTime(
-                epochMillis = it,
-                timeFormat = timeFormat,
-                todayLabel = todayLabel,
-                tomorrowLabel = tomorrowLabel,
-            )
+    val computed =
+        remember(thread.key, thread.lastReceivedAt, thread.latest.id, unknownSender) {
+            ThreadRowDisplayCache.getOrCompute(thread, unknownSender)
         }
-    }
-    val subject = thread.latest.subject?.takeIf { it.isNotBlank() }
-        ?: stringResource(R.string.inbox_no_subject)
+    val wakeTimeLabel =
+        remember(thread.remindAt, timeFormat, todayLabel, tomorrowLabel) {
+            thread.remindAt?.let {
+                formatSnoozeWakeTime(
+                    epochMillis = it,
+                    timeFormat = timeFormat,
+                    todayLabel = todayLabel,
+                    tomorrowLabel = tomorrowLabel,
+                )
+            }
+        }
+    val subject =
+        thread.latest.subject?.takeIf { it.isNotBlank() }
+            ?: stringResource(R.string.inbox_no_subject)
 
-    val targetContainerColor = when {
-        isSelected -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
-        isActiveDetail -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-        else -> MaterialTheme.colorScheme.surfaceContainerLowest
-    }
-    val containerColor = if (isSelectionMode) {
-        animateColorAsState(
-            targetValue = targetContainerColor,
-            animationSpec = PureMailMotion.fastEffectsSpec(),
-            label = "snoozedCardBg",
-        ).value
-    } else {
-        targetContainerColor
-    }
+    val targetContainerColor =
+        when {
+            isSelected -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
+            isActiveDetail -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+            else -> MaterialTheme.colorScheme.surfaceContainerLowest
+        }
+    val containerColor =
+        if (isSelectionMode) {
+            animateColorAsState(
+                targetValue = targetContainerColor,
+                animationSpec = PureMailMotion.fastEffectsSpec(),
+                label = "snoozedCardBg",
+            ).value
+        } else {
+            targetContainerColor
+        }
 
     SwipeToDismissBox(
         state = dismissState,
         enableDismissFromStartToEnd = enableStartToEnd,
         enableDismissFromEndToStart = enableEndToStart,
         onDismiss = { value ->
-            val action = when (value) {
-                SwipeToDismissBoxValue.EndToStart -> currentSwipeLeftAction
-                SwipeToDismissBoxValue.StartToEnd -> currentSwipeRightAction
-                SwipeToDismissBoxValue.Settled -> SwipeAction.NONE
-            }
+            val action =
+                when (value) {
+                    SwipeToDismissBoxValue.EndToStart -> currentSwipeLeftAction
+                    SwipeToDismissBoxValue.StartToEnd -> currentSwipeRightAction
+                    SwipeToDismissBoxValue.Settled -> SwipeAction.NONE
+                }
             if (action != SwipeAction.NONE) {
                 if (action == SwipeAction.DELETE) {
                     currentHaptics.reject()
@@ -279,26 +292,29 @@ internal fun SnoozedThreadCard(
         Surface(
             color = containerColor,
             shape = RoundedCornerShape(12.dp),
-            border = BorderStroke(
-                width = 1.dp,
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
-            ),
-            shadowElevation = 1.dp,
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .combinedClickable(
-                    onClick = onClick,
-                    onLongClick = {
-                        haptics.longPress()
-                        onLongClick()
-                    },
+            border =
+                BorderStroke(
+                    width = 1.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
                 ),
+            shadowElevation = 1.dp,
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .combinedClickable(
+                        onClick = onClick,
+                        onLongClick = {
+                            haptics.longPress()
+                            onLongClick()
+                        },
+                    ),
         ) {
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(OpenMailboxSpacing.lg),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(OpenMailboxSpacing.lg),
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -311,10 +327,11 @@ internal fun SnoozedThreadCard(
                     ) {
                         if (accountDotColor != null) {
                             Box(
-                                modifier = Modifier
-                                    .size(8.dp)
-                                    .clip(CircleShape)
-                                    .background(accountDotColor),
+                                modifier =
+                                    Modifier
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(accountDotColor),
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                         }
@@ -351,9 +368,10 @@ internal fun SnoozedThreadCard(
                                 )
                                 Text(
                                     text = wakeTimeLabel,
-                                    style = MaterialTheme.typography.labelMedium.copy(
-                                        fontFeatureSettings = "tnum",
-                                    ),
+                                    style =
+                                        MaterialTheme.typography.labelMedium.copy(
+                                            fontFeatureSettings = "tnum",
+                                        ),
                                     color = MaterialTheme.colorScheme.onSecondaryContainer,
                                     maxLines = 1,
                                 )

@@ -30,7 +30,6 @@ class DigestWorker(
     appContext: Context,
     params: WorkerParameters,
 ) : CoroutineWorker(appContext, params) {
-
     override suspend fun doWork(): Result {
         val app = applicationContext as? PureMailApp ?: return Result.failure()
         val container = app.container
@@ -46,16 +45,23 @@ class DigestWorker(
             }
 
             val nowMs = System.currentTimeMillis()
-            val currentHour = Calendar.getInstance().apply { timeInMillis = nowMs }
-                .get(Calendar.HOUR_OF_DAY)
+            val currentHour =
+                Calendar
+                    .getInstance()
+                    .apply { timeInMillis = nowMs }
+                    .get(Calendar.HOUR_OF_DAY)
             val hasPermission = container.notificationHelper.hasNotificationPermission()
             if (shouldDeferDrain(hasPermission = hasPermission, settings = settings, currentHour = currentHour)) {
                 Log.i(
                     TAG,
-                    "work=$id deferring digest drain (hasPermission=$hasPermission, quietHours=${NotificationPolicy.isSilentNow(settings, currentHour)})",
+                    "work=$id deferring digest drain (hasPermission=$hasPermission, quietHours=${NotificationPolicy.isSilentNow(
+                        settings,
+                        currentHour,
+                    )})",
                 )
-                val keepScheduled = settings.notificationDigestEnabled ||
-                    container.mailRepository.hasScheduledDigestActivity()
+                val keepScheduled =
+                    settings.notificationDigestEnabled ||
+                        container.mailRepository.hasScheduledDigestActivity()
                 if (keepScheduled) {
                     DigestAlarmReceiver.scheduleNext(applicationContext, settings, nowMs)
                 }
@@ -73,9 +79,10 @@ class DigestWorker(
                 val groupedByAccount = filterDeliverableDigestItems(dueItems, settings)
                 if (groupedByAccount.isNotEmpty()) {
                     withContext(NonCancellable) {
-                        val accounts = container.mailRepository.accounts.value.ifEmpty {
-                            container.mailRepository.gateway.listAccounts()
-                        }
+                        val accounts =
+                            container.mailRepository.accounts.value.ifEmpty {
+                                container.mailRepository.gateway.listAccounts()
+                            }
                         val accountsById = accounts.associateBy { it.id }
                         for ((accountId, items) in groupedByAccount) {
                             container.notificationHelper.postDigestSummaryNotification(
@@ -89,8 +96,9 @@ class DigestWorker(
                 }
             }
 
-            val keepScheduled = settings.notificationDigestEnabled ||
-                container.mailRepository.hasScheduledDigestActivity()
+            val keepScheduled =
+                settings.notificationDigestEnabled ||
+                    container.mailRepository.hasScheduledDigestActivity()
             if (keepScheduled) {
                 DigestAlarmReceiver.scheduleNext(applicationContext, settings, nowMs)
             } else {
@@ -126,13 +134,13 @@ class DigestWorker(
                 .groupBy { it.message.email.accountId }
 
         fun enqueueImmediate(context: Context) {
-            val request = OneTimeWorkRequestBuilder<DigestWorker>()
-                .setBackoffCriteria(
-                    BackoffPolicy.EXPONENTIAL,
-                    WorkRequest.MIN_BACKOFF_MILLIS,
-                    TimeUnit.MILLISECONDS,
-                )
-                .build()
+            val request =
+                OneTimeWorkRequestBuilder<DigestWorker>()
+                    .setBackoffCriteria(
+                        BackoffPolicy.EXPONENTIAL,
+                        WorkRequest.MIN_BACKOFF_MILLIS,
+                        TimeUnit.MILLISECONDS,
+                    ).build()
             WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
                 ONE_TIME_WORK_NAME,
                 ExistingWorkPolicy.REPLACE,
@@ -141,16 +149,15 @@ class DigestWorker(
         }
 
         fun schedulePeriodicFallback(context: Context) {
-            val request = PeriodicWorkRequestBuilder<DigestWorker>(
-                repeatInterval = FALLBACK_INTERVAL_HOURS,
-                repeatIntervalTimeUnit = TimeUnit.HOURS,
-            )
-                .setBackoffCriteria(
+            val request =
+                PeriodicWorkRequestBuilder<DigestWorker>(
+                    repeatInterval = FALLBACK_INTERVAL_HOURS,
+                    repeatIntervalTimeUnit = TimeUnit.HOURS,
+                ).setBackoffCriteria(
                     BackoffPolicy.EXPONENTIAL,
                     WorkRequest.MIN_BACKOFF_MILLIS,
                     TimeUnit.MILLISECONDS,
-                )
-                .build()
+                ).build()
             WorkManager.getInstance(context.applicationContext).enqueueUniquePeriodicWork(
                 PERIODIC_WORK_NAME,
                 ExistingPeriodicWorkPolicy.KEEP,

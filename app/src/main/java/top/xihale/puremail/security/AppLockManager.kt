@@ -32,7 +32,10 @@ class AppLockManager(
         lastBackgroundedAtMs = clockMs()
     }
 
-    fun onAppForegrounded(enabled: Boolean, timeoutSeconds: Int) {
+    fun onAppForegrounded(
+        enabled: Boolean,
+        timeoutSeconds: Int,
+    ) {
         if (!enabled) {
             _isLocked.value = false
             lastBackgroundedAtMs = null

@@ -3,7 +3,6 @@ package top.xihale.puremail.navigation
 import android.animation.ValueAnimator
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
-import androidx.core.graphics.drawable.toDrawable
 import android.view.WindowManager
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.ReportDrawnWhen
@@ -30,6 +29,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.zIndex
+import androidx.core.graphics.drawable.toDrawable
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -65,17 +65,18 @@ object RouteLaunchState {
     val pendingUndoSendReopen = MutableStateFlow<ComposeInitialParams?>(null)
 
     private val threadQueuesLock = Any()
-    private val threadQueues = object : LinkedHashMap<String, ThreadNavQueue>(8, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ThreadNavQueue>?): Boolean =
-            size > MAX_CACHED_THREAD_QUEUES
-    }
+    private val threadQueues =
+        object : LinkedHashMap<String, ThreadNavQueue>(8, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ThreadNavQueue>?): Boolean = size > MAX_CACHED_THREAD_QUEUES
+        }
     private var threadQueueSequence: Long = 0L
 
-    fun registerThreadQueue(queue: ThreadNavQueue): String = synchronized(threadQueuesLock) {
-        val id = "q_${++threadQueueSequence}"
-        threadQueues[id] = queue
-        id
-    }
+    fun registerThreadQueue(queue: ThreadNavQueue): String =
+        synchronized(threadQueuesLock) {
+            val id = "q_${++threadQueueSequence}"
+            threadQueues[id] = queue
+            id
+        }
 
     fun getThreadQueue(queueId: String?): ThreadNavQueue? {
         if (queueId == null) return null
@@ -97,14 +98,16 @@ internal fun PureMailWindowHost(
     reportDrawnWhenReady: Boolean = true,
     content: @Composable () -> Unit,
 ) {
-    val initialWindowSettings = remember {
-        PureMailWindowSettings.from(container.settingsRepository.settings.value)
-    }
-    val windowSettingsFlow = remember {
-        container.settingsRepository.settings
-            .map(PureMailWindowSettings::from)
-            .distinctUntilChanged()
-    }
+    val initialWindowSettings =
+        remember {
+            PureMailWindowSettings.from(container.settingsRepository.settings.value)
+        }
+    val windowSettingsFlow =
+        remember {
+            container.settingsRepository.settings
+                .map(PureMailWindowSettings::from)
+                .distinctUntilChanged()
+        }
     val windowSettings by windowSettingsFlow.collectAsStateWithLifecycle(
         initialValue = initialWindowSettings,
     )
@@ -117,32 +120,36 @@ internal fun PureMailWindowHost(
     var systemAnimatorsEnabled by remember { mutableStateOf(ValueAnimator.areAnimatorsEnabled()) }
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                systemAnimatorsEnabled = ValueAnimator.areAnimatorsEnabled()
+        val observer =
+            LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_RESUME) {
+                    systemAnimatorsEnabled = ValueAnimator.areAnimatorsEnabled()
+                }
             }
-        }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     val systemInDarkTheme = isSystemInDarkTheme()
-    val darkTheme = when (windowSettings.themePreference) {
-        ThemePreference.SYSTEM -> systemInDarkTheme
-        ThemePreference.LIGHT -> false
-        ThemePreference.DARK -> true
-    }
+    val darkTheme =
+        when (windowSettings.themePreference) {
+            ThemePreference.SYSTEM -> systemInDarkTheme
+            ThemePreference.LIGHT -> false
+            ThemePreference.DARK -> true
+        }
 
     DisposableEffect(activity, darkTheme) {
         activity.enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.auto(
-                lightScrim = Color.TRANSPARENT,
-                darkScrim = Color.TRANSPARENT,
-            ) { darkTheme },
-            navigationBarStyle = SystemBarStyle.auto(
-                lightScrim = DefaultLightScrim,
-                darkScrim = DefaultDarkScrim,
-            ) { darkTheme },
+            statusBarStyle =
+                SystemBarStyle.auto(
+                    lightScrim = Color.TRANSPARENT,
+                    darkScrim = Color.TRANSPARENT,
+                ) { darkTheme },
+            navigationBarStyle =
+                SystemBarStyle.auto(
+                    lightScrim = DefaultLightScrim,
+                    darkScrim = DefaultDarkScrim,
+                ) { darkTheme },
         )
         onDispose {}
     }
@@ -164,11 +171,12 @@ internal fun PureMailWindowHost(
         )
     }
 
-    val secureWindow = shouldSecureWindow(
-        settingsLoaded = settingsLoaded,
-        appLockEnabled = windowSettings.appLockEnabled,
-        hideAppInRecents = windowSettings.hideAppInRecents,
-    )
+    val secureWindow =
+        shouldSecureWindow(
+            settingsLoaded = settingsLoaded,
+            appLockEnabled = windowSettings.appLockEnabled,
+            hideAppInRecents = windowSettings.hideAppInRecents,
+        )
     LaunchedEffect(activity, secureWindow) {
         val currentSecure = (activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE) != 0
         if (secureWindow != currentSecure) {
@@ -196,17 +204,19 @@ internal fun PureMailWindowHost(
             onDispose {}
         }
 
-        val mountContent = shouldMountProtectedContent(
-            settingsLoaded = settingsLoaded,
-            appLockEnabled = windowSettings.appLockEnabled,
-            isLocked = isLocked,
-            hasUnlockedOnce = hasUnlockedOnce,
-        )
-        val showLockOverlay = shouldShowAppLockOverlay(
-            settingsLoaded = settingsLoaded,
-            appLockEnabled = windowSettings.appLockEnabled,
-            isLocked = isLocked,
-        )
+        val mountContent =
+            shouldMountProtectedContent(
+                settingsLoaded = settingsLoaded,
+                appLockEnabled = windowSettings.appLockEnabled,
+                isLocked = isLocked,
+                hasUnlockedOnce = hasUnlockedOnce,
+            )
+        val showLockOverlay =
+            shouldShowAppLockOverlay(
+                settingsLoaded = settingsLoaded,
+                appLockEnabled = windowSettings.appLockEnabled,
+                isLocked = isLocked,
+            )
 
         LaunchedEffect(showLockOverlay) {
             if (showLockOverlay) {
@@ -215,33 +225,33 @@ internal fun PureMailWindowHost(
         }
 
         Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(surfaceColor),
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .background(surfaceColor),
         ) {
             if (mountContent) {
-                val contentModifier = if (showLockOverlay) {
-                    Modifier
-                        .fillMaxSize()
-                        .focusProperties {
-                            canFocus = false
-                            onEnter = { cancelFocusChange() }
-                        }
-                        .clearAndSetSemantics {
-                            hideFromAccessibility()
-                        }
-                        .pointerInput(Unit) {
-                            awaitPointerEventScope {
-                                while (true) {
-                                    awaitPointerEvent(PointerEventPass.Initial)
-                                        .changes
-                                        .forEach { it.consume() }
+                val contentModifier =
+                    if (showLockOverlay) {
+                        Modifier
+                            .fillMaxSize()
+                            .focusProperties {
+                                canFocus = false
+                                onEnter = { cancelFocusChange() }
+                            }.clearAndSetSemantics {
+                                hideFromAccessibility()
+                            }.pointerInput(Unit) {
+                                awaitPointerEventScope {
+                                    while (true) {
+                                        awaitPointerEvent(PointerEventPass.Initial)
+                                            .changes
+                                            .forEach { it.consume() }
+                                    }
                                 }
                             }
-                        }
-                } else {
-                    Modifier.fillMaxSize()
-                }
+                    } else {
+                        Modifier.fillMaxSize()
+                    }
                 Box(modifier = contentModifier) {
                     content()
                 }

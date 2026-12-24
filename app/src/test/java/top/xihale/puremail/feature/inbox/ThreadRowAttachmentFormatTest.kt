@@ -5,7 +5,6 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class ThreadRowAttachmentFormatTest {
-
     @Test
     fun formatAttachmentChipDisplay_splitsFilenameAndExtensionCleanly() {
         assertEquals(

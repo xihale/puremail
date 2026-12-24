@@ -21,7 +21,6 @@ data class UnifiedPushDistributor(
  * request/revoke an endpoint for PureMail.
  */
 object UnifiedPushConnector {
-
     const val ACTION_REGISTER = "org.unifiedpush.android.distributor.REGISTER"
     const val ACTION_UNREGISTER = "org.unifiedpush.android.distributor.UNREGISTER"
 
@@ -39,20 +38,20 @@ object UnifiedPushConnector {
     fun discoverDistributors(context: Context): List<UnifiedPushDistributor> {
         val pm = context.packageManager
         val intent = Intent(ACTION_REGISTER)
-        val receivers = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            pm.queryBroadcastReceivers(intent, PackageManager.ResolveInfoFlags.of(0))
-        } else {
-            @Suppress("DEPRECATION")
-            pm.queryBroadcastReceivers(intent, 0)
-        }
+        val receivers =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.queryBroadcastReceivers(intent, PackageManager.ResolveInfoFlags.of(0))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.queryBroadcastReceivers(intent, 0)
+            }
 
         return receivers
             .mapNotNull { info ->
                 val pkg = info.activityInfo?.packageName?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
                 val label = runCatching { info.loadLabel(pm).toString() }.getOrDefault(pkg).ifBlank { pkg }
                 UnifiedPushDistributor(packageName = pkg, label = label)
-            }
-            .distinctBy { it.packageName }
+            }.distinctBy { it.packageName }
             .sortedWith(
                 compareByDescending<UnifiedPushDistributor> { it.packageName == PREFERRED_NTFY_PACKAGE }
                     .thenBy { it.label.lowercase() },
@@ -63,24 +62,30 @@ object UnifiedPushConnector {
      * Sends a UnifiedPush `REGISTER` broadcast to [distributorPackage] (or the first discovered
      * distributor if omitted). Returns the targeted package name, or `null` if none is installed.
      */
-    fun register(context: Context, distributorPackage: String? = null): String? {
-        val targetPkg = distributorPackage?.takeIf { it.isNotBlank() }
-            ?: discoverDistributors(context).firstOrNull()?.packageName
-            ?: return null
+    fun register(
+        context: Context,
+        distributorPackage: String? = null,
+    ): String? {
+        val targetPkg =
+            distributorPackage?.takeIf { it.isNotBlank() }
+                ?: discoverDistributors(context).firstOrNull()?.packageName
+                ?: return null
 
-        val dummyPending = PendingIntent.getBroadcast(
-            context.applicationContext,
-            0,
-            Intent("top.xihale.puremail.UNIFIEDPUSH_AUTH").setPackage(context.packageName),
-            PendingIntent.FLAG_IMMUTABLE,
-        )
+        val dummyPending =
+            PendingIntent.getBroadcast(
+                context.applicationContext,
+                0,
+                Intent("top.xihale.puremail.UNIFIEDPUSH_AUTH").setPackage(context.packageName),
+                PendingIntent.FLAG_IMMUTABLE,
+            )
 
-        val registerIntent = Intent(ACTION_REGISTER).apply {
-            setPackage(targetPkg)
-            putExtra(EXTRA_APPLICATION, context.packageName)
-            putExtra(EXTRA_TOKEN, DEFAULT_INSTANCE_TOKEN)
-            putExtra(EXTRA_PI, dummyPending)
-        }
+        val registerIntent =
+            Intent(ACTION_REGISTER).apply {
+                setPackage(targetPkg)
+                putExtra(EXTRA_APPLICATION, context.packageName)
+                putExtra(EXTRA_TOKEN, DEFAULT_INSTANCE_TOKEN)
+                putExtra(EXTRA_PI, dummyPending)
+            }
         context.applicationContext.sendBroadcast(registerIntent)
         return targetPkg
     }
@@ -89,17 +94,22 @@ object UnifiedPushConnector {
      * Sends a UnifiedPush `UNREGISTER` broadcast to [distributorPackage] (or all discovered
      * distributors if omitted).
      */
-    fun unregister(context: Context, distributorPackage: String? = null) {
-        val targets = if (!distributorPackage.isNullOrBlank()) {
-            listOf(distributorPackage)
-        } else {
-            discoverDistributors(context).map { it.packageName }
-        }
-        for (pkg in targets) {
-            val unregisterIntent = Intent(ACTION_UNREGISTER).apply {
-                setPackage(pkg)
-                putExtra(EXTRA_TOKEN, DEFAULT_INSTANCE_TOKEN)
+    fun unregister(
+        context: Context,
+        distributorPackage: String? = null,
+    ) {
+        val targets =
+            if (!distributorPackage.isNullOrBlank()) {
+                listOf(distributorPackage)
+            } else {
+                discoverDistributors(context).map { it.packageName }
             }
+        for (pkg in targets) {
+            val unregisterIntent =
+                Intent(ACTION_UNREGISTER).apply {
+                    setPackage(pkg)
+                    putExtra(EXTRA_TOKEN, DEFAULT_INSTANCE_TOKEN)
+                }
             context.applicationContext.sendBroadcast(unregisterIntent)
         }
     }

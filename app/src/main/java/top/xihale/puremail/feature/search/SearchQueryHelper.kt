@@ -27,12 +27,13 @@ data class ParsedSearchFilters(
         get() = !afterDate.isNullOrBlank() || !beforeDate.isNullOrBlank()
 
     val hasAnyFilter: Boolean
-        get() = !from.isNullOrBlank() ||
-            !to.isNullOrBlank() ||
-            hasAttachment ||
-            isUnread ||
-            isStarred ||
-            hasDateFilter
+        get() =
+            !from.isNullOrBlank() ||
+                !to.isNullOrBlank() ||
+                hasAttachment ||
+                isUnread ||
+                isStarred ||
+                hasDateFilter
 }
 
 object SearchQueryHelper {
@@ -60,16 +61,19 @@ object SearchQueryHelper {
                             from = value
                             continue
                         }
+
                         "to" -> {
                             to = value
                             continue
                         }
+
                         "has" -> {
                             if (value.equals("attachment", true) || value.equals("attachments", true)) {
                                 hasAttachment = true
                                 continue
                             }
                         }
+
                         "is" -> {
                             if (value.equals("unread", true)) {
                                 isUnread = true
@@ -80,12 +84,14 @@ object SearchQueryHelper {
                                 continue
                             }
                         }
+
                         "after" -> {
                             if (isValidDate(value)) {
                                 afterDate = value
                                 continue
                             }
                         }
+
                         "before" -> {
                             if (isValidDate(value)) {
                                 beforeDate = value
@@ -116,9 +122,10 @@ object SearchQueryHelper {
 
     fun toggleHasAttachment(raw: String): String {
         val current = parse(raw)
-        val tokens = removeOperators(tokenize(raw)) { key, value ->
-            key == "has" && (value.equals("attachment", true) || value.equals("attachments", true))
-        }.toMutableList()
+        val tokens =
+            removeOperators(tokenize(raw)) { key, value ->
+                key == "has" && (value.equals("attachment", true) || value.equals("attachments", true))
+            }.toMutableList()
         if (!current.hasAttachment) {
             tokens += "has:attachment"
         }
@@ -127,16 +134,20 @@ object SearchQueryHelper {
 
     fun toggleUnread(raw: String): String {
         val current = parse(raw)
-        val tokens = removeOperators(tokenize(raw)) { key, value ->
-            key == "is" && value.equals("unread", true)
-        }.toMutableList()
+        val tokens =
+            removeOperators(tokenize(raw)) { key, value ->
+                key == "is" && value.equals("unread", true)
+            }.toMutableList()
         if (!current.isUnread) {
             tokens += "is:unread"
         }
         return tokens.joinToString(" ")
     }
 
-    fun setFrom(raw: String, sender: String?): String {
+    fun setFrom(
+        raw: String,
+        sender: String?,
+    ): String {
         val tokens = removeOperators(tokenize(raw)) { key, _ -> key == "from" }.toMutableList()
         val cleaned = sender?.trim().orEmpty()
         if (cleaned.isNotEmpty()) {
@@ -151,14 +162,27 @@ object SearchQueryHelper {
         preset: SearchDatePreset?,
         today: LocalDate = LocalDate.now(),
     ): String {
-        val tokens = removeOperators(tokenize(raw)) { key, value ->
-            (key == "after" || key == "before") && isValidDate(value)
-        }.toMutableList()
+        val tokens =
+            removeOperators(tokenize(raw)) { key, value ->
+                (key == "after" || key == "before") && isValidDate(value)
+            }.toMutableList()
         when (preset) {
-            SearchDatePreset.LAST_7_DAYS -> tokens += "after:${today.minusDays(7).format(ISO_DATE)}"
-            SearchDatePreset.LAST_30_DAYS -> tokens += "after:${today.minusDays(30).format(ISO_DATE)}"
-            SearchDatePreset.LAST_6_MONTHS -> tokens += "after:${today.minusMonths(6).format(ISO_DATE)}"
-            SearchDatePreset.OLDER_THAN_30_DAYS -> tokens += "before:${today.minusDays(30).format(ISO_DATE)}"
+            SearchDatePreset.LAST_7_DAYS -> {
+                tokens += "after:${today.minusDays(7).format(ISO_DATE)}"
+            }
+
+            SearchDatePreset.LAST_30_DAYS -> {
+                tokens += "after:${today.minusDays(30).format(ISO_DATE)}"
+            }
+
+            SearchDatePreset.LAST_6_MONTHS -> {
+                tokens += "after:${today.minusMonths(6).format(ISO_DATE)}"
+            }
+
+            SearchDatePreset.OLDER_THAN_30_DAYS -> {
+                tokens += "before:${today.minusDays(30).format(ISO_DATE)}"
+            }
+
             null -> {}
         }
         return tokens.joinToString(" ")
@@ -167,16 +191,17 @@ object SearchQueryHelper {
     private fun removeOperators(
         tokens: List<String>,
         predicate: (key: String, value: String) -> Boolean,
-    ): List<String> = tokens.filterNot { token ->
-        val colon = token.indexOf(':')
-        if (colon <= 0 || !token.substring(0, colon).all { it.isLetter() }) {
-            false
-        } else {
-            val key = token.substring(0, colon).lowercase()
-            val value = token.substring(colon + 1).trim().removeSurrounding("\"")
-            predicate(key, value)
+    ): List<String> =
+        tokens.filterNot { token ->
+            val colon = token.indexOf(':')
+            if (colon <= 0 || !token.substring(0, colon).all { it.isLetter() }) {
+                false
+            } else {
+                val key = token.substring(0, colon).lowercase()
+                val value = token.substring(colon + 1).trim().removeSurrounding("\"")
+                predicate(key, value)
+            }
         }
-    }
 
     private fun tokenize(raw: String): List<String> {
         val tokens = mutableListOf<String>()
@@ -188,13 +213,17 @@ object SearchQueryHelper {
                     inQuotes = !inQuotes
                     current.append(ch)
                 }
+
                 ch.isWhitespace() && !inQuotes -> {
                     if (current.isNotEmpty()) {
                         tokens += current.toString()
                         current.clear()
                     }
                 }
-                else -> current.append(ch)
+
+                else -> {
+                    current.append(ch)
+                }
             }
         }
         if (current.isNotEmpty()) tokens += current.toString()

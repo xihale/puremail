@@ -6,7 +6,6 @@ data class ExtractedVerificationCode(
 )
 
 object VerificationCodeExtractor {
-
     private const val MAX_SCAN_CHARS = 4000
     private const val MAX_RAW_HTML_CHARS = 32_000
     private const val MAX_AFTER_KEYWORD_CHARS = 80
@@ -39,20 +38,21 @@ object VerificationCodeExtractor {
     // English keywords use word boundaries to prevent substring matches (e.g. "footpath" matching "otp").
     private val KEYWORD_REGEX by lazy(LazyThreadSafetyMode.PUBLICATION) {
         Regex(
-            pattern = buildString {
-                // Chinese keywords
-                append("""验证码|校验码|动态码|安全码|确认码|授权码|登录码|一次性密码|动态密码|短信码|认证码""")
-                append('|')
-                // English keywords
-                append("""\b(?:""")
-                append("""verification\s+code|verify\s+code|security\s+code|""")
-                append("""login\s+code|log[\s-]in\s+code|sign[\s-]?in\s+code|""")
-                append("""one[\s-]time(?:\s+(?:password|passcode|code))?|""")
-                append("""otp|passcode|2fa(?:\s+code)?|""")
-                append("""auth(?:entication)?\s+code|confirm(?:ation)?\s+code|""")
-                append("""pin\s+code|access\s+code|activation\s+code|guard\s+code""")
-                append(""")\b""")
-            },
+            pattern =
+                buildString {
+                    // Chinese keywords
+                    append("""验证码|校验码|动态码|安全码|确认码|授权码|登录码|一次性密码|动态密码|短信码|认证码""")
+                    append('|')
+                    // English keywords
+                    append("""\b(?:""")
+                    append("""verification\s+code|verify\s+code|security\s+code|""")
+                    append("""login\s+code|log[\s-]in\s+code|sign[\s-]?in\s+code|""")
+                    append("""one[\s-]time(?:\s+(?:password|passcode|code))?|""")
+                    append("""otp|passcode|2fa(?:\s+code)?|""")
+                    append("""auth(?:entication)?\s+code|confirm(?:ation)?\s+code|""")
+                    append("""pin\s+code|access\s+code|activation\s+code|guard\s+code""")
+                    append(""")\b""")
+                },
             option = RegexOption.IGNORE_CASE,
         )
     }
@@ -114,17 +114,63 @@ object VerificationCodeExtractor {
         )
     }
 
-    private val STANDALONE_WRAPPERS = setOf(
-        ' ', '\t', '[', ']', '【', '】', '「', '」', '(', ')', '（', '）',
-        '"', '\'', '`', '*', '_', '-', '—', ':', '：', '.', '。',
-    )
+    private val STANDALONE_WRAPPERS =
+        setOf(
+            ' ',
+            '\t',
+            '[',
+            ']',
+            '【',
+            '】',
+            '「',
+            '」',
+            '(',
+            ')',
+            '（',
+            '）',
+            '"',
+            '\'',
+            '`',
+            '*',
+            '_',
+            '-',
+            '—',
+            ':',
+            '：',
+            '.',
+            '。',
+        )
 
-    private val ALPHANUMERIC_STOPLIST = setOf(
-        "UTF8", "HTML5", "HTTP2", "HTTP3", "BASE64", "SHA256", "SHA512", "SHA1",
-        "OAUTH2", "TLS12", "TLS13", "IPV4", "IPV6", "ISO8601", "COVID19",
-        "WIN10", "WIN11", "X8664", "ARM64", "AARCH64", "AMD64", "ES2020",
-        "ES2022", "ES2024", "PKCS7", "PKCS8", "X509V3",
-    )
+    private val ALPHANUMERIC_STOPLIST =
+        setOf(
+            "UTF8",
+            "HTML5",
+            "HTTP2",
+            "HTTP3",
+            "BASE64",
+            "SHA256",
+            "SHA512",
+            "SHA1",
+            "OAUTH2",
+            "TLS12",
+            "TLS13",
+            "IPV4",
+            "IPV6",
+            "ISO8601",
+            "COVID19",
+            "WIN10",
+            "WIN11",
+            "X8664",
+            "ARM64",
+            "AARCH64",
+            "AMD64",
+            "ES2020",
+            "ES2022",
+            "ES2024",
+            "PKCS7",
+            "PKCS8",
+            "X509V3",
+        )
 
     private val EXPIRY_ZH_REGEX by lazy(LazyThreadSafetyMode.PUBLICATION) {
         Regex("""(\d{1,3}\s*(?:分钟|小时|秒钟|秒))""")
@@ -171,9 +217,10 @@ object VerificationCodeExtractor {
         if (cleanSubject.isNotEmpty()) {
             val fromSubject = extractFromPlainText(cleanSubject)
             if (fromSubject != null) {
-                val expiry = fromSubject.expiryHint
-                    ?: extractExpiryHint(cleanText)
-                    ?: extractExpiryHint(strippedHtml)
+                val expiry =
+                    fromSubject.expiryHint
+                        ?: extractExpiryHint(cleanText)
+                        ?: extractExpiryHint(strippedHtml)
                 return fromSubject.copy(expiryHint = expiry)
             }
         }
@@ -228,10 +275,11 @@ object VerificationCodeExtractor {
                 // Priority 1: Code after the keyword on the same line
                 val afterStart = kw.range.last + 1
                 if (afterStart < line.length) {
-                    val afterSlice = line.substring(
-                        afterStart,
-                        minOf(line.length, afterStart + MAX_AFTER_KEYWORD_CHARS),
-                    )
+                    val afterSlice =
+                        line.substring(
+                            afterStart,
+                            minOf(line.length, afterStart + MAX_AFTER_KEYWORD_CHARS),
+                        )
                     val code = findCodeInSegment(afterSlice, allowStrongYear = true)
                     if (code != null) {
                         return ExtractedVerificationCode(
@@ -284,7 +332,10 @@ object VerificationCodeExtractor {
         return null
     }
 
-    private fun findCodeInSegment(segment: String, allowStrongYear: Boolean): String? {
+    private fun findCodeInSegment(
+        segment: String,
+        allowStrongYear: Boolean,
+    ): String? {
         // Check numeric candidates first
         for (match in NUMERIC_CODE_REGEX.findAll(segment)) {
             val rawCandidate = match.groupValues[1]
@@ -331,10 +382,12 @@ object VerificationCodeExtractor {
 
     private fun extractStandaloneLineCode(line: String): String? {
         // Strip common wrappers like [482910], 【482910】, **482910**, G-482910
-        val trimmed = line.trim { it in STANDALONE_WRAPPERS }
-            .removePrefix("G-")
-            .removePrefix("g-")
-            .trim()
+        val trimmed =
+            line
+                .trim { it in STANDALONE_WRAPPERS }
+                .removePrefix("G-")
+                .removePrefix("g-")
+                .trim()
         if (trimmed.isEmpty()) return null
 
         // Exact numeric code on its own line
@@ -358,7 +411,10 @@ object VerificationCodeExtractor {
         return null
     }
 
-    private fun isPrecededByMultiLetterDash(text: String, matchStart: Int): Boolean {
+    private fun isPrecededByMultiLetterDash(
+        text: String,
+        matchStart: Int,
+    ): Boolean {
         // Reject things like "order-123456" or "INV-482910", while allowing single-letter "G-482910"
         if (matchStart >= 3 && text[matchStart - 1] == '-') {
             val ch1 = text[matchStart - 2]
@@ -388,7 +444,10 @@ object VerificationCodeExtractor {
         return hasDigit && hasUpper
     }
 
-    private fun isLikelyYear(code: String, isStrongContext: Boolean): Boolean {
+    private fun isLikelyYear(
+        code: String,
+        isStrongContext: Boolean,
+    ): Boolean {
         if (code.length != 4) return false
         val value = code.toIntOrNull() ?: return false
         if (value !in 1990..2035) return false
@@ -398,9 +457,10 @@ object VerificationCodeExtractor {
     private fun maskNoise(text: String): String {
         var result = text
         for (regex in NOISE_REGEXES) {
-            result = regex.replace(result) { match ->
-                " ".repeat(match.value.length)
-            }
+            result =
+                regex.replace(result) { match ->
+                    " ".repeat(match.value.length)
+                }
         }
         return result
     }
@@ -421,11 +481,12 @@ object VerificationCodeExtractor {
     }
 
     internal fun stripHtml(rawHtml: String): String {
-        val bounded = if (rawHtml.length > MAX_RAW_HTML_CHARS) {
-            rawHtml.substring(0, MAX_RAW_HTML_CHARS)
-        } else {
-            rawHtml
-        }
+        val bounded =
+            if (rawHtml.length > MAX_RAW_HTML_CHARS) {
+                rawHtml.substring(0, MAX_RAW_HTML_CHARS)
+            } else {
+                rawHtml
+            }
         var cleaned = HTML_HEAD_STYLE_SCRIPT_COMMENT_REGEX.replace(bounded, " ")
         cleaned = HTML_BLOCK_TAG_REGEX.replace(cleaned, "\n")
         cleaned = HTML_TAG_REGEX.replace(cleaned, " ")
@@ -441,13 +502,14 @@ object VerificationCodeExtractor {
 
     private fun decodeHtmlEntities(input: String): String {
         if (!input.contains('&')) return input
-        val named = input
-            .replace("&nbsp;", " ", ignoreCase = true)
-            .replace("&amp;", "&", ignoreCase = true)
-            .replace("&lt;", "<", ignoreCase = true)
-            .replace("&gt;", ">", ignoreCase = true)
-            .replace("&quot;", "\"", ignoreCase = true)
-            .replace("&apos;", "'", ignoreCase = true)
+        val named =
+            input
+                .replace("&nbsp;", " ", ignoreCase = true)
+                .replace("&amp;", "&", ignoreCase = true)
+                .replace("&lt;", "<", ignoreCase = true)
+                .replace("&gt;", ">", ignoreCase = true)
+                .replace("&quot;", "\"", ignoreCase = true)
+                .replace("&apos;", "'", ignoreCase = true)
         return HTML_NUMERIC_ENTITY_REGEX.replace(named) { match ->
             val hex = match.groupValues[1]
             val dec = match.groupValues[2]

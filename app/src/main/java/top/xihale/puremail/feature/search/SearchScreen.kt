@@ -1,7 +1,7 @@
 package top.xihale.puremail.feature.search
 
-import androidx.compose.animation.AnimatedVisibility
 import android.text.format.DateFormat
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -95,11 +95,11 @@ import top.xihale.puremail.ui.components.AdaptiveCenteredRowContainer
 import top.xihale.puremail.ui.components.AdaptiveReaderMaxWidth
 import top.xihale.puremail.ui.components.EmptyState
 import top.xihale.puremail.ui.components.ErrorState
-import top.xihale.puremail.ui.components.rememberSyncedTextFieldState
 import top.xihale.puremail.ui.components.ExpressiveLoadingIndicator
 import top.xihale.puremail.ui.components.InlineErrorBanner
 import top.xihale.puremail.ui.components.StationeryInputShape
 import top.xihale.puremail.ui.components.StationerySheetShape
+import top.xihale.puremail.ui.components.rememberSyncedTextFieldState
 import top.xihale.puremail.ui.components.stationeryTextFieldColors
 import top.xihale.puremail.ui.components.thingsDialogContainerColor
 import top.xihale.puremail.ui.components.thingsPaperBorder
@@ -129,9 +129,10 @@ fun SearchScreen(
     onOpenThread: (threadId: String, mailboxId: String, queue: ThreadNavQueue) -> Unit,
     modifier: Modifier = Modifier,
     initialMailboxId: String? = null,
-    viewModel: SearchViewModel = viewModel(
-        factory = SearchViewModel.Factory(mailRepository, settingsRepository, initialMailboxId),
-    ),
+    viewModel: SearchViewModel =
+        viewModel(
+            factory = SearchViewModel.Factory(mailRepository, settingsRepository, initialMailboxId),
+        ),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val accounts by viewModel.accounts.collectAsStateWithLifecycle()
@@ -143,12 +144,14 @@ fun SearchScreen(
     var showFromDialog by remember { mutableStateOf(false) }
     var showDateSheet by remember { mutableStateOf(false) }
 
-    val accountColorById = remember(accounts) {
-        accounts.associate { it.id to accountColorFromArgb(it.color) }
-    }
-    val initialMailboxName = remember(initialMailboxId, mailboxes) {
-        initialMailboxId?.let { id -> mailboxes.firstOrNull { it.id == id }?.name }
-    }
+    val accountColorById =
+        remember(accounts) {
+            accounts.associate { it.id to accountColorFromArgb(it.color) }
+        }
+    val initialMailboxName =
+        remember(initialMailboxId, mailboxes) {
+            initialMailboxId?.let { id -> mailboxes.firstOrNull { it.id == id }?.name }
+        }
 
     LaunchedEffect(Unit) {
         runCatching { focusRequester.requestFocus() }
@@ -184,25 +187,28 @@ fun SearchScreen(
         topBar = {
             AdaptiveCenteredRowContainer(maxWidth = AdaptiveReaderMaxWidth) {
                 Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .statusBarsPadding()
-                        .padding(top = OpenMailboxSpacing.sm, bottom = OpenMailboxSpacing.xs),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .statusBarsPadding()
+                            .padding(top = OpenMailboxSpacing.sm, bottom = OpenMailboxSpacing.xs),
                 ) {
                     Surface(
                         shape = CircleShape,
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
                         border = thingsPaperBorder(),
                         shadowElevation = thingsPaperShadowElevation(),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = OpenMailboxSpacing.lg)
-                            .height(56.dp),
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = OpenMailboxSpacing.lg)
+                                .height(56.dp),
                     ) {
                         Row(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = OpenMailboxSpacing.xs),
+                            modifier =
+                                Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = OpenMailboxSpacing.xs),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             IconButton(onClick = onBack) {
@@ -213,9 +219,10 @@ fun SearchScreen(
                                 )
                             }
                             Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .padding(horizontal = OpenMailboxSpacing.xs),
+                                modifier =
+                                    Modifier
+                                        .weight(1f)
+                                        .padding(horizontal = OpenMailboxSpacing.xs),
                                 contentAlignment = Alignment.CenterStart,
                             ) {
                                 if (uiState.query.isEmpty()) {
@@ -228,9 +235,10 @@ fun SearchScreen(
                                 val queryKeyboardOptions = KeyboardOptions(imeAction = ImeAction.Search)
                                 BasicTextField(
                                     state = queryFieldState,
-                                    textStyle = MaterialTheme.typography.bodyLarge.copy(
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                    ),
+                                    textStyle =
+                                        MaterialTheme.typography.bodyLarge.copy(
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                        ),
                                     cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                                     keyboardOptions = queryKeyboardOptions,
                                     onKeyboardAction = { performDefaultAction ->
@@ -240,9 +248,10 @@ fun SearchScreen(
                                         }
                                     },
                                     lineLimits = TextFieldLineLimits.SingleLine,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .focusRequester(focusRequester),
+                                    modifier =
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .focusRequester(focusRequester),
                                 )
                             }
                             if (uiState.query.isNotEmpty()) {
@@ -279,8 +288,9 @@ fun SearchScreen(
             maxWidth = AdaptiveReaderMaxWidth,
             modifier = Modifier.padding(innerPadding),
         ) {
-            val resolvedError = uiState.errorMessageResId?.let { stringResource(it) }
-                ?: uiState.errorMessage?.takeIf { it.isNotBlank() }
+            val resolvedError =
+                uiState.errorMessageResId?.let { stringResource(it) }
+                    ?: uiState.errorMessage?.takeIf { it.isNotBlank() }
 
             when {
                 uiState.isSearching -> {
@@ -303,20 +313,22 @@ fun SearchScreen(
                     } else {
                         val reduceMotion = LocalReduceMotion.current
                         LazyColumn(
-                            contentPadding = PaddingValues(
-                                start = OpenMailboxSpacing.lg,
-                                end = OpenMailboxSpacing.lg,
-                                top = OpenMailboxSpacing.sm,
-                                bottom = OpenMailboxSpacing.xl,
-                            ),
+                            contentPadding =
+                                PaddingValues(
+                                    start = OpenMailboxSpacing.lg,
+                                    end = OpenMailboxSpacing.lg,
+                                    top = OpenMailboxSpacing.sm,
+                                    bottom = OpenMailboxSpacing.xl,
+                                ),
                             verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
                             modifier = Modifier.fillMaxSize(),
                         ) {
                             item(key = "recent_header", contentType = "recent_header") {
                                 Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = OpenMailboxSpacing.xs),
+                                    modifier =
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = OpenMailboxSpacing.xs),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                 ) {
@@ -347,21 +359,23 @@ fun SearchScreen(
                                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                                     border = thingsPaperBorder(),
                                     shadowElevation = thingsPaperShadowElevation(),
-                                    modifier = Modifier
-                                        .then(if (reduceMotion) Modifier else Modifier.animateItem())
-                                        .fillMaxWidth(),
+                                    modifier =
+                                        Modifier
+                                            .then(if (reduceMotion) Modifier else Modifier.animateItem())
+                                            .fillMaxWidth(),
                                 ) {
                                     Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .defaultMinSize(minHeight = 52.dp)
-                                            .clickable { viewModel.submitQuery(recent) }
-                                            .padding(
-                                                start = OpenMailboxSpacing.lg,
-                                                end = OpenMailboxSpacing.xs,
-                                                top = OpenMailboxSpacing.xs,
-                                                bottom = OpenMailboxSpacing.xs,
-                                            ),
+                                        modifier =
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .defaultMinSize(minHeight = 52.dp)
+                                                .clickable { viewModel.submitQuery(recent) }
+                                                .padding(
+                                                    start = OpenMailboxSpacing.lg,
+                                                    end = OpenMailboxSpacing.xs,
+                                                    top = OpenMailboxSpacing.xs,
+                                                    bottom = OpenMailboxSpacing.xs,
+                                                ),
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
                                         Icon(
@@ -405,10 +419,11 @@ fun SearchScreen(
 
                 uiState.results.isEmpty() -> {
                     LazyColumn(
-                        contentPadding = PaddingValues(
-                            horizontal = OpenMailboxSpacing.lg,
-                            vertical = OpenMailboxSpacing.lg,
-                        ),
+                        contentPadding =
+                            PaddingValues(
+                                horizontal = OpenMailboxSpacing.lg,
+                                vertical = OpenMailboxSpacing.lg,
+                            ),
                         verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.lg),
                         modifier = Modifier.fillMaxSize(),
                     ) {
@@ -418,9 +433,10 @@ fun SearchScreen(
                                     icon = Icons.Outlined.SearchOff,
                                     title = stringResource(R.string.search_no_results_title),
                                     subtitle = stringResource(R.string.search_no_results_subtitle, uiState.query),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = OpenMailboxSpacing.lg),
+                                    modifier =
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = OpenMailboxSpacing.lg),
                                 )
                             }
                         }
@@ -448,34 +464,38 @@ fun SearchScreen(
                                 message = resolvedError.orEmpty(),
                                 onRetry = { viewModel.submitQuery() },
                                 onDismiss = viewModel::clearError,
-                                modifier = Modifier.padding(
-                                    horizontal = OpenMailboxSpacing.lg,
-                                    vertical = OpenMailboxSpacing.xs,
-                                ),
+                                modifier =
+                                    Modifier.padding(
+                                        horizontal = OpenMailboxSpacing.lg,
+                                        vertical = OpenMailboxSpacing.xs,
+                                    ),
                             )
                         }
                         LazyColumn(
-                            contentPadding = PaddingValues(
-                                start = OpenMailboxSpacing.lg,
-                                end = OpenMailboxSpacing.lg,
-                                top = OpenMailboxSpacing.sm,
-                                bottom = OpenMailboxSpacing.xl,
-                            ),
+                            contentPadding =
+                                PaddingValues(
+                                    start = OpenMailboxSpacing.lg,
+                                    end = OpenMailboxSpacing.lg,
+                                    top = OpenMailboxSpacing.sm,
+                                    bottom = OpenMailboxSpacing.xl,
+                                ),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxWidth(),
+                            modifier =
+                                Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth(),
                         ) {
                             items(
                                 items = uiState.results,
                                 key = { "${it.mailboxId}:${it.email.id}" },
                                 contentType = { "search_hit" },
                             ) { hit ->
-                                val dotColor = if (showAccountDot) {
-                                    accountColorById[hit.email.accountId]
-                                } else {
-                                    null
-                                }
+                                val dotColor =
+                                    if (showAccountDot) {
+                                        accountColorById[hit.email.accountId]
+                                    } else {
+                                        null
+                                    }
                                 SearchHitRow(
                                     hit = hit,
                                     highlightTerms = highlightTerms,
@@ -484,27 +504,30 @@ fun SearchScreen(
                                     timeFormat = settings.timeFormat,
                                     onClick = {
                                         viewModel.recordRecentQuery(uiState.query)
-                                        val queue = ThreadNavQueue.fromItems(
-                                            items = uiState.results.map {
-                                                ThreadQueueItem(
-                                                    threadId = it.email.threadId,
-                                                    mailboxId = it.mailboxId,
-                                                )
-                                            },
-                                            selectedThreadId = hit.email.threadId,
-                                            selectedMailboxId = hit.mailboxId,
-                                        )
+                                        val queue =
+                                            ThreadNavQueue.fromItems(
+                                                items =
+                                                    uiState.results.map {
+                                                        ThreadQueueItem(
+                                                            threadId = it.email.threadId,
+                                                            mailboxId = it.mailboxId,
+                                                        )
+                                                    },
+                                                selectedThreadId = hit.email.threadId,
+                                                selectedMailboxId = hit.mailboxId,
+                                            )
                                         onOpenThread(hit.email.threadId, hit.mailboxId, queue)
                                     },
-                                    modifier = if (reduceMotion) {
-                                        Modifier
-                                    } else {
-                                        Modifier.animateItem(
-                                            fadeInSpec = resultFadeSpec,
-                                            placementSpec = null,
-                                            fadeOutSpec = resultFadeSpec,
-                                        )
-                                    },
+                                    modifier =
+                                        if (reduceMotion) {
+                                            Modifier
+                                        } else {
+                                            Modifier.animateItem(
+                                                fadeInSpec = resultFadeSpec,
+                                                placementSpec = null,
+                                                fadeOutSpec = resultFadeSpec,
+                                            )
+                                        },
                                 )
                             }
                             item(key = "remote_search_card", contentType = "remote_search_card") {
@@ -534,24 +557,27 @@ private fun SearchFilterChipsRow(
     onToggleUnread: () -> Unit,
     onClickDate: () -> Unit,
 ) {
-    val chipColors = FilterChipDefaults.filterChipColors(
-        containerColor = MaterialTheme.colorScheme.surfaceContainer,
-        labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-        iconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-        selectedLabelColor = MaterialTheme.colorScheme.primary,
-        selectedLeadingIconColor = MaterialTheme.colorScheme.primary,
-    )
+    val chipColors =
+        FilterChipDefaults.filterChipColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+            labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            iconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+            selectedLabelColor = MaterialTheme.colorScheme.primary,
+            selectedLeadingIconColor = MaterialTheme.colorScheme.primary,
+        )
 
-    val fromLabel = filters.from?.let {
-        stringResource(R.string.search_filter_from_value, it)
-    } ?: stringResource(R.string.search_filter_from)
+    val fromLabel =
+        filters.from?.let {
+            stringResource(R.string.search_filter_from_value, it)
+        } ?: stringResource(R.string.search_filter_from)
 
-    val dateLabel = when {
-        filters.afterDate != null -> stringResource(R.string.search_filter_date_after, filters.afterDate)
-        filters.beforeDate != null -> stringResource(R.string.search_filter_date_before, filters.beforeDate)
-        else -> stringResource(R.string.search_filter_date)
-    }
+    val dateLabel =
+        when {
+            filters.afterDate != null -> stringResource(R.string.search_filter_date_after, filters.afterDate)
+            filters.beforeDate != null -> stringResource(R.string.search_filter_date_before, filters.beforeDate)
+            else -> stringResource(R.string.search_filter_date)
+        }
 
     LazyRow(
         contentPadding = PaddingValues(horizontal = OpenMailboxSpacing.lg),
@@ -628,17 +654,18 @@ private fun SearchFilterChipsRow(
                 selected = filters.hasDateFilter,
                 onClick = onClickDate,
                 label = { Text(dateLabel) },
-                leadingIcon = if (filters.hasDateFilter) {
-                    {
-                        Icon(
-                            imageVector = Icons.Rounded.Schedule,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                        )
-                    }
-                } else {
-                    null
-                },
+                leadingIcon =
+                    if (filters.hasDateFilter) {
+                        {
+                            Icon(
+                                imageVector = Icons.Rounded.Schedule,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    } else {
+                        null
+                    },
                 shape = CircleShape,
                 border = null,
                 colors = chipColors,
@@ -653,35 +680,56 @@ private fun SearchOnServerCard(
     onSearchOnServer: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val hasError = uiState.remoteErrorResId != null ||
-        uiState.remoteFailedAccounts.isNotEmpty()
+    val hasError =
+        uiState.remoteErrorResId != null ||
+            uiState.remoteFailedAccounts.isNotEmpty()
 
-    val subtitleText = when {
-        uiState.isSearchingRemote -> stringResource(R.string.search_remote_searching)
-        uiState.remoteErrorResId != null -> stringResource(uiState.remoteErrorResId)
-        uiState.remoteFailedAccounts.isNotEmpty() -> stringResource(
-            R.string.search_remote_partial_failure,
-            uiState.remoteFailedAccounts.joinToString(", "),
-        )
-        uiState.remoteSearchDone && uiState.remoteFetchedCount > 0 -> pluralStringResource(
-            R.plurals.search_remote_found_count,
-            uiState.remoteFetchedCount,
-            uiState.remoteFetchedCount,
-        )
-        uiState.remoteSearchDone -> stringResource(R.string.search_remote_none_found)
-        else -> stringResource(R.string.search_remote_subtitle)
-    }
+    val subtitleText =
+        when {
+            uiState.isSearchingRemote -> {
+                stringResource(R.string.search_remote_searching)
+            }
 
-    val badgeContainer = if (hasError) {
-        MaterialTheme.colorScheme.errorContainer
-    } else {
-        MaterialTheme.colorScheme.primaryContainer
-    }
-    val badgeTint = if (hasError) {
-        MaterialTheme.colorScheme.error
-    } else {
-        MaterialTheme.colorScheme.primary
-    }
+            uiState.remoteErrorResId != null -> {
+                stringResource(uiState.remoteErrorResId)
+            }
+
+            uiState.remoteFailedAccounts.isNotEmpty() -> {
+                stringResource(
+                    R.string.search_remote_partial_failure,
+                    uiState.remoteFailedAccounts.joinToString(", "),
+                )
+            }
+
+            uiState.remoteSearchDone && uiState.remoteFetchedCount > 0 -> {
+                pluralStringResource(
+                    R.plurals.search_remote_found_count,
+                    uiState.remoteFetchedCount,
+                    uiState.remoteFetchedCount,
+                )
+            }
+
+            uiState.remoteSearchDone -> {
+                stringResource(R.string.search_remote_none_found)
+            }
+
+            else -> {
+                stringResource(R.string.search_remote_subtitle)
+            }
+        }
+
+    val badgeContainer =
+        if (hasError) {
+            MaterialTheme.colorScheme.errorContainer
+        } else {
+            MaterialTheme.colorScheme.primaryContainer
+        }
+    val badgeTint =
+        if (hasError) {
+            MaterialTheme.colorScheme.error
+        } else {
+            MaterialTheme.colorScheme.primary
+        }
 
     Surface(
         shape = SearchCardShape,
@@ -691,17 +739,19 @@ private fun SearchOnServerCard(
         modifier = modifier.fillMaxWidth(),
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(OpenMailboxSpacing.lg),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(OpenMailboxSpacing.lg),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
         ) {
             Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(badgeContainer),
+                modifier =
+                    Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(badgeContainer),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
@@ -717,19 +767,21 @@ private fun SearchOnServerCard(
             ) {
                 Text(
                     text = stringResource(R.string.search_remote_title),
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontWeight = FontWeight.SemiBold,
-                    ),
+                    style =
+                        MaterialTheme.typography.titleMedium.copy(
+                            fontWeight = FontWeight.SemiBold,
+                        ),
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
                     text = subtitleText,
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (hasError) {
-                        MaterialTheme.colorScheme.error
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
+                    color =
+                        if (hasError) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
                 )
             }
             if (uiState.isSearchingRemote) {
@@ -738,17 +790,19 @@ private fun SearchOnServerCard(
                 Button(
                     onClick = onSearchOnServer,
                     shape = CircleShape,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                    ),
+                    colors =
+                        ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                        ),
                     contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
                     modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                 ) {
                     Text(
-                        text = stringResource(
-                            if (hasError) R.string.search_remote_retry else R.string.search_remote_action,
-                        ),
+                        text =
+                            stringResource(
+                                if (hasError) R.string.search_remote_retry else R.string.search_remote_action,
+                            ),
                         style = MaterialTheme.typography.labelLarge,
                     )
                 }
@@ -788,9 +842,10 @@ private fun FromFilterDialog(
                     shape = StationeryInputShape,
                     colors = stationeryTextFieldColors(),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                    keyboardActions = KeyboardActions(
-                        onDone = { onApply(senderInput) },
-                    ),
+                    keyboardActions =
+                        KeyboardActions(
+                            onDone = { onApply(senderInput) },
+                        ),
                     modifier = Modifier.fillMaxWidth(),
                 )
                 if (initialSender.isNotBlank()) {
@@ -834,10 +889,11 @@ private fun DateFilterBottomSheet(
     onDismiss: () -> Unit,
     onSelectPreset: (SearchDatePreset?) -> Unit,
 ) {
-    val sheetState = rememberBottomSheetState(
-        initialValue = SheetValue.Hidden,
-        enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
-    )
+    val sheetState =
+        rememberBottomSheetState(
+            initialValue = SheetValue.Hidden,
+            enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
+        )
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -845,10 +901,11 @@ private fun DateFilterBottomSheet(
         containerColor = thingsSheetContainerColor(),
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.sm),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.sm),
             verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
         ) {
             Text(
@@ -857,13 +914,14 @@ private fun DateFilterBottomSheet(
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.padding(bottom = OpenMailboxSpacing.xs),
             )
-            val options: List<Pair<Int, SearchDatePreset?>> = listOf(
-                R.string.search_date_any to null,
-                R.string.search_date_last_7_days to SearchDatePreset.LAST_7_DAYS,
-                R.string.search_date_last_30_days to SearchDatePreset.LAST_30_DAYS,
-                R.string.search_date_last_6_months to SearchDatePreset.LAST_6_MONTHS,
-                R.string.search_date_older_than_30_days to SearchDatePreset.OLDER_THAN_30_DAYS,
-            )
+            val options: List<Pair<Int, SearchDatePreset?>> =
+                listOf(
+                    R.string.search_date_any to null,
+                    R.string.search_date_last_7_days to SearchDatePreset.LAST_7_DAYS,
+                    R.string.search_date_last_30_days to SearchDatePreset.LAST_30_DAYS,
+                    R.string.search_date_last_6_months to SearchDatePreset.LAST_6_MONTHS,
+                    R.string.search_date_older_than_30_days to SearchDatePreset.OLDER_THAN_30_DAYS,
+                )
             options.forEach { (labelRes, preset) ->
                 Surface(
                     shape = StationeryInputShape,
@@ -873,11 +931,12 @@ private fun DateFilterBottomSheet(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .defaultMinSize(minHeight = 52.dp)
-                            .clickable { onSelectPreset(preset) }
-                            .padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.md),
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 52.dp)
+                                .clickable { onSelectPreset(preset) }
+                                .padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.md),
                         contentAlignment = Alignment.CenterStart,
                     ) {
                         Text(
@@ -908,31 +967,36 @@ private fun SearchHitRow(
     val unknownLabel = stringResource(R.string.inbox_unknown_sender)
     val yesterdayLabel = stringResource(R.string.inbox_yesterday)
     val is24HourSystem = DateFormat.is24HourFormat(LocalContext.current)
-    val senderName = remember(email.from, unknownLabel) {
-        primarySenderLabel(email.from, unknownLabel = unknownLabel)
-    }
+    val senderName =
+        remember(email.from, unknownLabel) {
+            primarySenderLabel(email.from, unknownLabel = unknownLabel)
+        }
     val senderEmail = remember(email.from) { primarySenderEmail(email.from) }
     val subject = email.subject?.takeIf { it.isNotBlank() } ?: stringResource(R.string.search_no_subject)
     val preview = remember(email.preview) { cleanPreviewSnippet(email.preview) }
-    val timestamp = remember(email.receivedAt, timeFormat, is24HourSystem, yesterdayLabel) {
-        formatThreadTimestamp(
-            epochMillis = email.receivedAt,
-            timeFormat = timeFormat,
-            is24HourSystem = is24HourSystem,
-            yesterdayLabel = yesterdayLabel,
-        )
-    }
+    val timestamp =
+        remember(email.receivedAt, timeFormat, is24HourSystem, yesterdayLabel) {
+            formatThreadTimestamp(
+                epochMillis = email.receivedAt,
+                timeFormat = timeFormat,
+                is24HourSystem = is24HourSystem,
+                yesterdayLabel = yesterdayLabel,
+            )
+        }
     val highlightBg = MaterialTheme.colorScheme.primaryContainer
     val highlightFg = MaterialTheme.colorScheme.onPrimaryContainer
-    val highlightedSender = remember(senderName, highlightTerms, highlightBg, highlightFg) {
-        highlightQuery(senderName, highlightTerms, highlightBg, highlightFg)
-    }
-    val highlightedSubject = remember(subject, highlightTerms, highlightBg, highlightFg) {
-        highlightQuery(subject, highlightTerms, highlightBg, highlightFg)
-    }
-    val highlightedPreview = remember(preview, highlightTerms, highlightBg, highlightFg) {
-        if (preview.isNotBlank()) highlightQuery(preview, highlightTerms, highlightBg, highlightFg) else null
-    }
+    val highlightedSender =
+        remember(senderName, highlightTerms, highlightBg, highlightFg) {
+            highlightQuery(senderName, highlightTerms, highlightBg, highlightFg)
+        }
+    val highlightedSubject =
+        remember(subject, highlightTerms, highlightBg, highlightFg) {
+            highlightQuery(subject, highlightTerms, highlightBg, highlightFg)
+        }
+    val highlightedPreview =
+        remember(preview, highlightTerms, highlightBg, highlightFg) {
+            if (preview.isNotBlank()) highlightQuery(preview, highlightTerms, highlightBg, highlightFg) else null
+        }
 
     Surface(
         shape = SearchCardShape,
@@ -942,10 +1006,11 @@ private fun SearchHitRow(
         modifier = modifier.fillMaxWidth(),
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable(onClick = onClick)
-                .padding(OpenMailboxSpacing.lg),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onClick)
+                    .padding(OpenMailboxSpacing.lg),
             verticalAlignment = Alignment.Top,
         ) {
             AccountAvatar(
@@ -967,66 +1032,73 @@ private fun SearchHitRow(
                 ) {
                     if (isUnread) {
                         Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.primary),
+                            modifier =
+                                Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.primary),
                         )
                     }
                     Text(
                         text = highlightedSender,
-                        style = if (isUnread) {
-                            MaterialTheme.typography.titleMedium.copy(
-                                fontSize = 15.5.sp,
-                                fontWeight = FontWeight.Bold,
-                            )
-                        } else {
-                            MaterialTheme.typography.bodyLarge.copy(
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Medium,
-                            )
-                        },
-                        color = if (isUnread) {
-                            MaterialTheme.colorScheme.onSurface
-                        } else {
-                            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.80f)
-                        },
+                        style =
+                            if (isUnread) {
+                                MaterialTheme.typography.titleMedium.copy(
+                                    fontSize = 15.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            } else {
+                                MaterialTheme.typography.bodyLarge.copy(
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                            },
+                        color =
+                            if (isUnread) {
+                                MaterialTheme.colorScheme.onSurface
+                            } else {
+                                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.80f)
+                            },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
                     Text(
                         text = timestamp,
-                        style = MaterialTheme.typography.labelMedium.copy(
-                            fontSize = 12.sp,
-                            fontWeight = if (isUnread) FontWeight.Bold else FontWeight.Normal,
-                            fontFeatureSettings = "tnum",
-                        ),
-                        color = if (isUnread) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.80f)
-                        },
+                        style =
+                            MaterialTheme.typography.labelMedium.copy(
+                                fontSize = 12.sp,
+                                fontWeight = if (isUnread) FontWeight.Bold else FontWeight.Normal,
+                                fontFeatureSettings = "tnum",
+                            ),
+                        color =
+                            if (isUnread) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.80f)
+                            },
                     )
                 }
                 Text(
                     text = highlightedSubject,
-                    style = if (isUnread) {
-                        MaterialTheme.typography.titleSmall.copy(
-                            fontSize = 14.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                    } else {
-                        MaterialTheme.typography.bodyMedium.copy(
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Normal,
-                        )
-                    },
-                    color = if (isUnread) {
-                        MaterialTheme.colorScheme.onSurface
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
+                    style =
+                        if (isUnread) {
+                            MaterialTheme.typography.titleSmall.copy(
+                                fontSize = 14.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        } else {
+                            MaterialTheme.typography.bodyMedium.copy(
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Normal,
+                            )
+                        },
+                    color =
+                        if (isUnread) {
+                            MaterialTheme.colorScheme.onSurface
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -1039,16 +1111,18 @@ private fun SearchHitRow(
                         if (highlightedPreview != null) {
                             Text(
                                 text = highlightedPreview,
-                                style = MaterialTheme.typography.bodyMedium.copy(
-                                    fontSize = 13.5.sp,
-                                    fontWeight = FontWeight.Normal,
-                                    lineHeight = 18.sp,
-                                ),
-                                color = if (isUnread) {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
-                                },
+                                style =
+                                    MaterialTheme.typography.bodyMedium.copy(
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.Normal,
+                                        lineHeight = 18.sp,
+                                    ),
+                                color =
+                                    if (isUnread) {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
+                                    },
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f),
@@ -1078,10 +1152,11 @@ internal fun highlightQuery(
     foreground: androidx.compose.ui.graphics.Color,
 ): AnnotatedString {
     if (text.isEmpty()) return AnnotatedString(text)
-    val normalizedTerms = terms
-        .map { it.trim() }
-        .filter { it.isNotEmpty() }
-        .distinctBy { it.lowercase() }
+    val normalizedTerms =
+        terms
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinctBy { it.lowercase() }
     if (normalizedTerms.isEmpty()) return AnnotatedString(text)
 
     val rawSpans = mutableListOf<IntRange>()

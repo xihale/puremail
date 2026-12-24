@@ -5,7 +5,6 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
-import top.xihale.puremail.ui.motion.PureMailMotion
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -85,6 +84,7 @@ import top.xihale.puremail.ui.icons.CloudSync
 import top.xihale.puremail.ui.icons.NotificationsActive
 import top.xihale.puremail.ui.icons.Sync
 import top.xihale.puremail.ui.icons.Tune
+import top.xihale.puremail.ui.motion.PureMailMotion
 
 internal enum class BackgroundSetupOption {
     UNIFIED_PUSH,
@@ -117,12 +117,25 @@ internal fun resolveInitialBackgroundOption(
 ): BackgroundSetupOption {
     val relayConnected = settings.pushRelayEnabled && settings.unifiedPushEndpoint.isNotBlank()
     return when {
-        relayConnected -> BackgroundSetupOption.UNIFIED_PUSH
-        fromSettings && settings.pushRelayEnabled -> BackgroundSetupOption.UNIFIED_PUSH
-        fromSettings && (settings.backgroundSyncEnabled || settings.pushEnabled) ->
+        relayConnected -> {
+            BackgroundSetupOption.UNIFIED_PUSH
+        }
+
+        fromSettings && settings.pushRelayEnabled -> {
+            BackgroundSetupOption.UNIFIED_PUSH
+        }
+
+        fromSettings && (settings.backgroundSyncEnabled || settings.pushEnabled) -> {
             BackgroundSetupOption.AUTO_REFRESH
-        fromSettings -> BackgroundSetupOption.MANUAL
-        else -> BackgroundSetupOption.AUTO_REFRESH
+        }
+
+        fromSettings -> {
+            BackgroundSetupOption.MANUAL
+        }
+
+        else -> {
+            BackgroundSetupOption.AUTO_REFRESH
+        }
     }
 }
 
@@ -130,11 +143,12 @@ internal fun resolveBackgroundOptionOnNotificationsEnabled(
     currentOption: BackgroundSetupOption,
     fromSettings: Boolean,
     relayConnected: Boolean,
-): BackgroundSetupOption = if (!fromSettings && !relayConnected) {
-    BackgroundSetupOption.AUTO_REFRESH
-} else {
-    currentOption
-}
+): BackgroundSetupOption =
+    if (!fromSettings && !relayConnected) {
+        BackgroundSetupOption.AUTO_REFRESH
+    } else {
+        currentOption
+    }
 
 internal fun isUnifiedPushRecommended(
     relayConnected: Boolean,
@@ -145,26 +159,32 @@ internal fun resolveAutoRefreshBatteryUiState(
     syncIntervalMinutes: Int,
     batteryIgnored: Boolean,
     isSelected: Boolean,
-): AutoRefreshBatteryUiState = when {
-    syncIntervalMinutes >= SyncIntervalOptions.BATTERY_WARNING_THRESHOLD_MINUTES ->
-        AutoRefreshBatteryUiState(
-            status = AutoRefreshBatteryStatus.BATTERY_FRIENDLY,
-            isPositive = true,
-            showAllowAction = false,
-        )
-    batteryIgnored ->
-        AutoRefreshBatteryUiState(
-            status = AutoRefreshBatteryStatus.UNRESTRICTED,
-            isPositive = true,
-            showAllowAction = false,
-        )
-    else ->
-        AutoRefreshBatteryUiState(
-            status = AutoRefreshBatteryStatus.NEEDS_EXEMPTION,
-            isPositive = false,
-            showAllowAction = isSelected,
-        )
-}
+): AutoRefreshBatteryUiState =
+    when {
+        syncIntervalMinutes >= SyncIntervalOptions.BATTERY_WARNING_THRESHOLD_MINUTES -> {
+            AutoRefreshBatteryUiState(
+                status = AutoRefreshBatteryStatus.BATTERY_FRIENDLY,
+                isPositive = true,
+                showAllowAction = false,
+            )
+        }
+
+        batteryIgnored -> {
+            AutoRefreshBatteryUiState(
+                status = AutoRefreshBatteryStatus.UNRESTRICTED,
+                isPositive = true,
+                showAllowAction = false,
+            )
+        }
+
+        else -> {
+            AutoRefreshBatteryUiState(
+                status = AutoRefreshBatteryStatus.NEEDS_EXEMPTION,
+                isPositive = false,
+                showAllowAction = isSelected,
+            )
+        }
+    }
 
 internal fun resolveSetupGuideChoices(
     skip: Boolean,
@@ -186,9 +206,10 @@ internal fun resolveSetupGuideChoices(
     val finalNotifications = notificationsEnabled && notificationGranted
     val fallbackToAutoRefresh =
         backgroundOption == BackgroundSetupOption.UNIFIED_PUSH && !relayConnected
-    val finalBackgroundSync = finalNotifications && (
-        backgroundOption == BackgroundSetupOption.AUTO_REFRESH || fallbackToAutoRefresh
-    )
+    val finalBackgroundSync =
+        finalNotifications && (
+            backgroundOption == BackgroundSetupOption.AUTO_REFRESH || fallbackToAutoRefresh
+        )
     val finalPushEnabled =
         finalNotifications &&
             backgroundOption == BackgroundSetupOption.AUTO_REFRESH &&
@@ -227,51 +248,56 @@ fun PermissionSetupScreen(
     var batteryIgnored by remember { mutableStateOf(isIgnoringBatteryOptimizations(context)) }
     var distributors by remember { mutableStateOf(UnifiedPushConnector.discoverDistributors(context)) }
 
-    val initialNotificationsEnabled = remember {
-        if (fromSettings) {
-            settings.notificationsEnabled && notificationGranted
-        } else {
-            notificationGranted && settings.notificationsEnabled
+    val initialNotificationsEnabled =
+        remember {
+            if (fromSettings) {
+                settings.notificationsEnabled && notificationGranted
+            } else {
+                notificationGranted && settings.notificationsEnabled
+            }
         }
-    }
     var notificationsEnabled by remember { mutableStateOf(initialNotificationsEnabled) }
 
-    val initialBackgroundOption = remember {
-        resolveInitialBackgroundOption(fromSettings = fromSettings, settings = settings)
-    }
+    val initialBackgroundOption =
+        remember {
+            resolveInitialBackgroundOption(fromSettings = fromSettings, settings = settings)
+        }
     var backgroundOption by remember { mutableStateOf(initialBackgroundOption) }
     var syncIntervalMinutes by remember { mutableIntStateOf(settings.backgroundSyncIntervalMinutes) }
 
     val relayConnected = settings.pushRelayEnabled && settings.unifiedPushEndpoint.isNotBlank()
 
-    val notificationLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission(),
-    ) { granted ->
-        notificationRequested = true
-        val effectiveGranted = granted && isNotificationPermissionGranted(context)
-        notificationGranted = effectiveGranted
-        notificationsEnabled = effectiveGranted
-        if (effectiveGranted) {
-            backgroundOption = resolveBackgroundOptionOnNotificationsEnabled(
-                currentOption = backgroundOption,
-                fromSettings = fromSettings,
-                relayConnected = relayConnected,
-            )
-        }
-    }
-
-    DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                val nowNotifGranted = isNotificationPermissionGranted(context)
-                notificationGranted = nowNotifGranted
-                if (!nowNotifGranted && notificationRequested) {
-                    notificationsEnabled = false
-                }
-                batteryIgnored = isIgnoringBatteryOptimizations(context)
-                distributors = UnifiedPushConnector.discoverDistributors(context)
+    val notificationLauncher =
+        rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.RequestPermission(),
+        ) { granted ->
+            notificationRequested = true
+            val effectiveGranted = granted && isNotificationPermissionGranted(context)
+            notificationGranted = effectiveGranted
+            notificationsEnabled = effectiveGranted
+            if (effectiveGranted) {
+                backgroundOption =
+                    resolveBackgroundOptionOnNotificationsEnabled(
+                        currentOption = backgroundOption,
+                        fromSettings = fromSettings,
+                        relayConnected = relayConnected,
+                    )
             }
         }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer =
+            LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_RESUME) {
+                    val nowNotifGranted = isNotificationPermissionGranted(context)
+                    notificationGranted = nowNotifGranted
+                    if (!nowNotifGranted && notificationRequested) {
+                        notificationsEnabled = false
+                    }
+                    batteryIgnored = isIgnoringBatteryOptimizations(context)
+                    distributors = UnifiedPushConnector.discoverDistributors(context)
+                }
+            }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
@@ -279,22 +305,24 @@ fun PermissionSetupScreen(
     fun requestNotificationOptIn() {
         if (notificationGranted) {
             notificationsEnabled = true
-            backgroundOption = resolveBackgroundOptionOnNotificationsEnabled(
-                currentOption = backgroundOption,
-                fromSettings = fromSettings,
-                relayConnected = relayConnected,
-            )
+            backgroundOption =
+                resolveBackgroundOptionOnNotificationsEnabled(
+                    currentOption = backgroundOption,
+                    fromSettings = fromSettings,
+                    relayConnected = relayConnected,
+                )
             return
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !notificationRequested) {
             notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         } else {
             notificationsEnabled = true
-            backgroundOption = resolveBackgroundOptionOnNotificationsEnabled(
-                currentOption = backgroundOption,
-                fromSettings = fromSettings,
-                relayConnected = relayConnected,
-            )
+            backgroundOption =
+                resolveBackgroundOptionOnNotificationsEnabled(
+                    currentOption = backgroundOption,
+                    fromSettings = fromSettings,
+                    relayConnected = relayConnected,
+                )
             openAppNotificationSettings(context)
         }
     }
@@ -305,15 +333,16 @@ fun PermissionSetupScreen(
 
     fun saveAndFinish(skip: Boolean) {
         scope.launch {
-            val choices = resolveSetupGuideChoices(
-                skip = skip,
-                notificationsEnabled = notificationsEnabled,
-                notificationGranted = notificationGranted,
-                backgroundOption = backgroundOption,
-                relayConnected = relayConnected,
-                existingPushEnabled = settings.pushEnabled,
-                syncIntervalMinutes = syncIntervalMinutes,
-            )
+            val choices =
+                resolveSetupGuideChoices(
+                    skip = skip,
+                    notificationsEnabled = notificationsEnabled,
+                    notificationGranted = notificationGranted,
+                    backgroundOption = backgroundOption,
+                    relayConnected = relayConnected,
+                    existingPushEnabled = settings.pushEnabled,
+                    syncIntervalMinutes = syncIntervalMinutes,
+                )
             settingsRepository.applySetupGuideChoices(
                 notificationsEnabled = choices.notificationsEnabled,
                 backgroundSyncEnabled = choices.backgroundSyncEnabled,
@@ -332,18 +361,20 @@ fun PermissionSetupScreen(
         contentWindowInsets = WindowInsets(0),
     ) { innerPadding ->
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .horizontalCutoutPadding()
-                .statusBarsPadding()
-                .navigationBarsPadding(),
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .horizontalCutoutPadding()
+                    .statusBarsPadding()
+                    .navigationBarsPadding(),
         ) {
             Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = OpenMailboxSpacing.xl),
+                modifier =
+                    Modifier
+                        .weight(1f)
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = OpenMailboxSpacing.xl),
             ) {
                 Spacer(modifier = Modifier.height(if (fromSettings) 8.dp else 20.dp))
 
@@ -391,16 +422,16 @@ fun PermissionSetupScreen(
 
                 SetupPaperCard(selected = false) {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                if (notificationsEnabled) {
-                                    notificationsEnabled = false
-                                } else {
-                                    requestNotificationOptIn()
-                                }
-                            }
-                            .padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.lg),
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    if (notificationsEnabled) {
+                                        notificationsEnabled = false
+                                    } else {
+                                        requestNotificationOptIn()
+                                    }
+                                }.padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.lg),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         SetupIconWell(
@@ -423,11 +454,12 @@ fun PermissionSetupScreen(
                             if (notificationsEnabled) {
                                 Spacer(modifier = Modifier.height(8.dp))
                                 SetupStatusPill(
-                                    label = if (notificationGranted) {
-                                        stringResource(R.string.setup_guide_status_granted)
-                                    } else {
-                                        stringResource(R.string.setup_guide_status_pending)
-                                    },
+                                    label =
+                                        if (notificationGranted) {
+                                            stringResource(R.string.setup_guide_status_granted)
+                                        } else {
+                                            stringResource(R.string.setup_guide_status_pending)
+                                        },
                                     positive = notificationGranted,
                                 )
                             }
@@ -461,15 +493,17 @@ fun PermissionSetupScreen(
                             modifier = Modifier.padding(start = 4.dp, bottom = 10.dp),
                         )
 
-                        val unifiedPushRecommended = isUnifiedPushRecommended(
-                            relayConnected = relayConnected,
-                            hasDistributors = distributors.isNotEmpty(),
-                        )
-                        val autoRefreshBatteryUi = resolveAutoRefreshBatteryUiState(
-                            syncIntervalMinutes = syncIntervalMinutes,
-                            batteryIgnored = batteryIgnored,
-                            isSelected = backgroundOption == BackgroundSetupOption.AUTO_REFRESH,
-                        )
+                        val unifiedPushRecommended =
+                            isUnifiedPushRecommended(
+                                relayConnected = relayConnected,
+                                hasDistributors = distributors.isNotEmpty(),
+                            )
+                        val autoRefreshBatteryUi =
+                            resolveAutoRefreshBatteryUiState(
+                                syncIntervalMinutes = syncIntervalMinutes,
+                                batteryIgnored = batteryIgnored,
+                                isSelected = backgroundOption == BackgroundSetupOption.AUTO_REFRESH,
+                            )
                         val recommendedBadge = stringResource(R.string.setup_guide_badge_recommended)
 
                         val renderUnifiedPushCard: @Composable () -> Unit = {
@@ -479,20 +513,30 @@ fun PermissionSetupScreen(
                                 title = stringResource(R.string.setup_guide_relay_title),
                                 badge = if (unifiedPushRecommended) recommendedBadge else null,
                                 description = stringResource(R.string.setup_guide_relay_desc),
-                                statusLabel = when {
-                                    relayConnected -> stringResource(R.string.setup_guide_relay_connected)
-                                    distributors.isNotEmpty() -> stringResource(
-                                        R.string.setup_guide_relay_distributor_found,
-                                        distributors.joinToString(", ") { it.label },
-                                    )
-                                    else -> stringResource(R.string.setup_guide_relay_no_distributor)
-                                },
+                                statusLabel =
+                                    when {
+                                        relayConnected -> {
+                                            stringResource(R.string.setup_guide_relay_connected)
+                                        }
+
+                                        distributors.isNotEmpty() -> {
+                                            stringResource(
+                                                R.string.setup_guide_relay_distributor_found,
+                                                distributors.joinToString(", ") { it.label },
+                                            )
+                                        }
+
+                                        else -> {
+                                            stringResource(R.string.setup_guide_relay_no_distributor)
+                                        }
+                                    },
                                 statusPositive = relayConnected,
-                                actionLabel = if (relayConnected) {
-                                    stringResource(R.string.setup_guide_relay_manage)
-                                } else {
-                                    stringResource(R.string.setup_guide_relay_configure)
-                                },
+                                actionLabel =
+                                    if (relayConnected) {
+                                        stringResource(R.string.setup_guide_relay_manage)
+                                    } else {
+                                        stringResource(R.string.setup_guide_relay_configure)
+                                    },
                                 onActionClick = onOpenPushRelay,
                                 onClick = { handleBackgroundOptionSelected(BackgroundSetupOption.UNIFIED_PUSH) },
                             )
@@ -505,33 +549,41 @@ fun PermissionSetupScreen(
                                 title = stringResource(R.string.setup_guide_poll_title),
                                 badge = if (!unifiedPushRecommended) recommendedBadge else null,
                                 description = stringResource(R.string.setup_guide_poll_desc),
-                                statusLabel = when (autoRefreshBatteryUi.status) {
-                                    AutoRefreshBatteryStatus.BATTERY_FRIENDLY ->
-                                        stringResource(R.string.setup_guide_battery_friendly)
-                                    AutoRefreshBatteryStatus.UNRESTRICTED ->
-                                        stringResource(R.string.setup_guide_battery_granted)
-                                    AutoRefreshBatteryStatus.NEEDS_EXEMPTION ->
-                                        stringResource(R.string.setup_guide_battery_needed)
-                                },
+                                statusLabel =
+                                    when (autoRefreshBatteryUi.status) {
+                                        AutoRefreshBatteryStatus.BATTERY_FRIENDLY -> {
+                                            stringResource(R.string.setup_guide_battery_friendly)
+                                        }
+
+                                        AutoRefreshBatteryStatus.UNRESTRICTED -> {
+                                            stringResource(R.string.setup_guide_battery_granted)
+                                        }
+
+                                        AutoRefreshBatteryStatus.NEEDS_EXEMPTION -> {
+                                            stringResource(R.string.setup_guide_battery_needed)
+                                        }
+                                    },
                                 statusPositive = autoRefreshBatteryUi.isPositive,
-                                actionLabel = if (autoRefreshBatteryUi.showAllowAction) {
-                                    stringResource(R.string.setup_guide_battery_action)
-                                } else {
-                                    null
-                                },
+                                actionLabel =
+                                    if (autoRefreshBatteryUi.showAllowAction) {
+                                        stringResource(R.string.setup_guide_battery_action)
+                                    } else {
+                                        null
+                                    },
                                 onActionClick = { requestIgnoreBatteryOptimizations(context) },
                                 onClick = { handleBackgroundOptionSelected(BackgroundSetupOption.AUTO_REFRESH) },
-                                expandedContent = if (backgroundOption == BackgroundSetupOption.AUTO_REFRESH) {
-                                    {
-                                        SyncIntervalSlider(
-                                            selectedMinutes = syncIntervalMinutes,
-                                            onMinutesChange = { syncIntervalMinutes = it },
-                                            modifier = Modifier.padding(top = OpenMailboxSpacing.md),
-                                        )
-                                    }
-                                } else {
-                                    null
-                                },
+                                expandedContent =
+                                    if (backgroundOption == BackgroundSetupOption.AUTO_REFRESH) {
+                                        {
+                                            SyncIntervalSlider(
+                                                selectedMinutes = syncIntervalMinutes,
+                                                onMinutesChange = { syncIntervalMinutes = it },
+                                                modifier = Modifier.padding(top = OpenMailboxSpacing.md),
+                                            )
+                                        }
+                                    } else {
+                                        null
+                                    },
                             )
                         }
 
@@ -566,36 +618,41 @@ fun PermissionSetupScreen(
 
             // Bottom action deck
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = OpenMailboxSpacing.xl, vertical = OpenMailboxSpacing.lg),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = OpenMailboxSpacing.xl, vertical = OpenMailboxSpacing.lg),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Button(
                     onClick = { saveAndFinish(skip = false) },
                     shape = CircleShape,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = scheme.primary,
-                        contentColor = scheme.onPrimary,
-                    ),
+                    colors =
+                        ButtonDefaults.buttonColors(
+                            containerColor = scheme.primary,
+                            contentColor = scheme.onPrimary,
+                        ),
                     elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(52.dp),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .height(52.dp),
                 ) {
                     Text(
-                        text = stringResource(
-                            if (fromSettings) {
-                                R.string.setup_guide_save
-                            } else {
-                                R.string.setup_guide_continue
-                            },
-                        ),
-                        style = MaterialTheme.typography.titleSmall.copy(
-                            fontSize = 15.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        ),
+                        text =
+                            stringResource(
+                                if (fromSettings) {
+                                    R.string.setup_guide_save
+                                } else {
+                                    R.string.setup_guide_continue
+                                },
+                            ),
+                        style =
+                            MaterialTheme.typography.titleSmall.copy(
+                                fontSize = 15.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            ),
                     )
                 }
 
@@ -635,10 +692,11 @@ private fun BackgroundOptionCard(
     val scheme = MaterialTheme.colorScheme
     SetupPaperCard(selected = selected) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable(onClick = onClick)
-                .padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.md),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onClick)
+                    .padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.md),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -658,16 +716,18 @@ private fun BackgroundOptionCard(
                         )
                         if (badge != null) {
                             Box(
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(scheme.tertiaryContainer)
-                                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                                modifier =
+                                    Modifier
+                                        .clip(CircleShape)
+                                        .background(scheme.tertiaryContainer)
+                                        .padding(horizontal = 8.dp, vertical = 2.dp),
                             ) {
                                 Text(
                                     text = badge,
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontWeight = FontWeight.Medium,
-                                    ),
+                                    style =
+                                        MaterialTheme.typography.labelSmall.copy(
+                                            fontWeight = FontWeight.Medium,
+                                        ),
                                     color = scheme.onTertiaryContainer,
                                 )
                             }
@@ -689,9 +749,10 @@ private fun BackgroundOptionCard(
             Spacer(modifier = Modifier.height(10.dp))
 
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 52.dp),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(start = 52.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
@@ -729,11 +790,12 @@ private fun SetupPaperCard(
     content: @Composable () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val border = if (selected) {
-        BorderStroke(1.5.dp, scheme.primary)
-    } else {
-        thingsPaperBorder()
-    }
+    val border =
+        if (selected) {
+            BorderStroke(1.5.dp, scheme.primary)
+        } else {
+            thingsPaperBorder()
+        }
     Surface(
         shape = StationeryTileShape,
         color = scheme.surfaceContainerLow,
@@ -751,10 +813,11 @@ private fun SetupIconWell(
 ) {
     val scheme = MaterialTheme.colorScheme
     Box(
-        modifier = Modifier
-            .size(40.dp)
-            .clip(StationeryIconBadgeShape)
-            .background(if (highlighted) scheme.primaryContainer else scheme.surfaceContainer),
+        modifier =
+            Modifier
+                .size(40.dp)
+                .clip(StationeryIconBadgeShape)
+                .background(if (highlighted) scheme.primaryContainer else scheme.surfaceContainer),
         contentAlignment = Alignment.Center,
     ) {
         Icon(
@@ -774,21 +837,22 @@ private fun SetupStatusPill(
 ) {
     val scheme = MaterialTheme.colorScheme
     Row(
-        modifier = modifier
-            .clip(CircleShape)
-            .background(
-                if (positive) scheme.tertiaryContainer else scheme.surfaceContainer,
-            )
-            .padding(horizontal = 10.dp, vertical = 4.dp),
+        modifier =
+            modifier
+                .clip(CircleShape)
+                .background(
+                    if (positive) scheme.tertiaryContainer else scheme.surfaceContainer,
+                ).padding(horizontal = 10.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         if (positive) {
             Box(
-                modifier = Modifier
-                    .size(6.dp)
-                    .clip(CircleShape)
-                    .background(scheme.tertiary),
+                modifier =
+                    Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(scheme.tertiary),
             )
         }
         Text(

@@ -6,26 +6,29 @@ package top.xihale.puremail.feature.thread
  * instead of instantiating a WebView.
  */
 object HtmlComplexityClassifier {
+    private val COMPLEX_TAG_REGEX =
+        Regex(
+            pattern = "<(?:table|img|style|svg|canvas|video|audio|iframe|object|embed|form|script|center|pre|code|hr)(?=[\\s/>]|$)",
+            option = RegexOption.IGNORE_CASE,
+        )
 
-    private val COMPLEX_TAG_REGEX = Regex(
-        pattern = "<(?:table|img|style|svg|canvas|video|audio|iframe|object|embed|form|script|center|pre|code|hr)(?=[\\s/>]|$)",
-        option = RegexOption.IGNORE_CASE,
-    )
+    private val COMPLEX_ATTR_REGEX =
+        Regex(
+            pattern = "\\b(?:style|bgcolor|background|align)\\s*=",
+            option = RegexOption.IGNORE_CASE,
+        )
 
-    private val COMPLEX_ATTR_REGEX = Regex(
-        pattern = "\\b(?:style|bgcolor|background|align)\\s*=",
-        option = RegexOption.IGNORE_CASE,
-    )
+    private val FONT_COLOR_REGEX =
+        Regex(
+            pattern = "<font\\b[^>]*\\bcolor\\s*=",
+            option = RegexOption.IGNORE_CASE,
+        )
 
-    private val FONT_COLOR_REGEX = Regex(
-        pattern = "<font\\b[^>]*\\bcolor\\s*=",
-        option = RegexOption.IGNORE_CASE,
-    )
-
-    private val EMBEDDED_IMAGE_REGEX = Regex(
-        pattern = "(?:data:image/|cid:)",
-        option = RegexOption.IGNORE_CASE,
-    )
+    private val EMBEDDED_IMAGE_REGEX =
+        Regex(
+            pattern = "(?:data:image/|cid:)",
+            option = RegexOption.IGNORE_CASE,
+        )
 
     /**
      * Returns `true` when [html] contains only simple rich-text markup (paragraphs,

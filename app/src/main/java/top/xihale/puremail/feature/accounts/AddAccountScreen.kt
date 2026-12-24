@@ -2,7 +2,6 @@ package top.xihale.puremail.feature.accounts
 
 import android.content.Context
 import android.content.Intent
-import androidx.core.net.toUri
 import androidx.annotation.DrawableRes
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.animation.AnimatedVisibility
@@ -78,6 +77,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import top.xihale.puremail.R
@@ -96,10 +96,10 @@ import top.xihale.puremail.ui.components.StationeryPrimaryButton
 import top.xihale.puremail.ui.components.StationeryTileShape
 import top.xihale.puremail.ui.components.iconRes
 import top.xihale.puremail.ui.components.rememberSyncedTextFieldState
-import top.xihale.puremail.ui.components.toKeyboardActionHandler
 import top.xihale.puremail.ui.components.thingsPaperBorder
 import top.xihale.puremail.ui.components.thingsPaperShadowElevation
 import top.xihale.puremail.ui.components.thingsSheetItemContainerColor
+import top.xihale.puremail.ui.components.toKeyboardActionHandler
 import top.xihale.puremail.ui.icons.AutoFixHigh
 import top.xihale.puremail.ui.icons.ErrorOutline
 import top.xihale.puremail.ui.icons.ExpandLess
@@ -117,17 +117,23 @@ private val PrimaryActionShape = CircleShape
  * Launches a URL in Android Chrome Custom Tabs, falling back to a standard VIEW intent
  * if no Custom Tabs provider is installed.
  */
-fun launchCustomTab(context: Context, url: String) {
+fun launchCustomTab(
+    context: Context,
+    url: String,
+) {
     val uri = url.toUri()
     runCatching {
-        val customTabsIntent = CustomTabsIntent.Builder()
-            .setShowTitle(true)
-            .build()
+        val customTabsIntent =
+            CustomTabsIntent
+                .Builder()
+                .setShowTitle(true)
+                .build()
         customTabsIntent.launchUrl(context, uri)
     }.onFailure {
-        val fallback = Intent(Intent.ACTION_VIEW, uri).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
+        val fallback =
+            Intent(Intent.ACTION_VIEW, uri).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
         runCatching { context.startActivity(fallback) }
     }
 }
@@ -154,7 +160,6 @@ internal data class AddAccountFormCallbacks(
     val onSwitchToAppPasswordFallback: () -> Unit = {},
 )
 
-
 /**
  * Step 1 of the Add Account flow, hosted in its own `RouteActivity` so navigation uses
  * Android's native WindowManager / MD3 predictive back transition.
@@ -171,11 +176,12 @@ fun AddAccountProviderScreen(
         contentWindowInsets = WindowInsets(0),
     ) { innerPadding ->
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .statusBarsPadding()
-                .navigationBarsPadding(),
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .statusBarsPadding()
+                    .navigationBarsPadding(),
         ) {
             EditorialStepHeader(
                 stepNumber = 1,
@@ -201,9 +207,10 @@ fun AddAccountCredentialsScreen(
     initialProvider: EmailProvider = EmailProvider.GOOGLE,
     oauthCallbackUrl: String? = null,
     onOAuthCallbackConsumed: () -> Unit = {},
-    viewModel: AddAccountViewModel = viewModel(
-        factory = AddAccountViewModel.factory(mailRepository, initialProvider),
-    ),
+    viewModel: AddAccountViewModel =
+        viewModel(
+            factory = AddAccountViewModel.factory(mailRepository, initialProvider),
+        ),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -247,12 +254,13 @@ fun AddAccountCredentialsScreen(
         contentWindowInsets = WindowInsets(0),
     ) { innerPadding ->
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .imePadding(),
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .imePadding(),
         ) {
             EditorialStepHeader(
                 stepNumber = 2,
@@ -269,27 +277,28 @@ fun AddAccountCredentialsScreen(
                 onToggleAdvanced = { advancedExpanded = !advancedExpanded },
                 onOpenGuide = { showGuideSheet = true },
                 onChangeProvider = onNavigateBack,
-                callbacks = AddAccountFormCallbacks(
-                    onUpdateEmail = viewModel::updateEmail,
-                    onUpdatePassword = viewModel::updatePassword,
-                    onUpdateDisplayName = viewModel::updateDisplayName,
-                    onUpdateUsername = viewModel::updateUsername,
-                    onUpdateImapHost = viewModel::updateImapHost,
-                    onUpdateImapPort = viewModel::updateImapPort,
-                    onUpdateImapSecurity = viewModel::updateImapSecurity,
-                    onUpdateSmtpHost = viewModel::updateSmtpHost,
-                    onUpdateSmtpPort = viewModel::updateSmtpPort,
-                    onUpdateSmtpSecurity = viewModel::updateSmtpSecurity,
-                    onSetUseSeparateSmtpCredentials = viewModel::setUseSeparateSmtpCredentials,
-                    onUpdateSmtpUsername = viewModel::updateSmtpUsername,
-                    onUpdateSmtpPassword = viewModel::updateSmtpPassword,
-                    onDiscoverServers = viewModel::discoverServers,
-                    onTestConnection = viewModel::testConnection,
-                    onConnectManual = viewModel::connectManual,
-                    onStartOAuthSignIn = viewModel::startOAuthSignIn,
-                    onSetShowManualServerFields = viewModel::setShowManualServerFields,
-                    onSwitchToAppPasswordFallback = viewModel::switchToAppPasswordFallback,
-                ),
+                callbacks =
+                    AddAccountFormCallbacks(
+                        onUpdateEmail = viewModel::updateEmail,
+                        onUpdatePassword = viewModel::updatePassword,
+                        onUpdateDisplayName = viewModel::updateDisplayName,
+                        onUpdateUsername = viewModel::updateUsername,
+                        onUpdateImapHost = viewModel::updateImapHost,
+                        onUpdateImapPort = viewModel::updateImapPort,
+                        onUpdateImapSecurity = viewModel::updateImapSecurity,
+                        onUpdateSmtpHost = viewModel::updateSmtpHost,
+                        onUpdateSmtpPort = viewModel::updateSmtpPort,
+                        onUpdateSmtpSecurity = viewModel::updateSmtpSecurity,
+                        onSetUseSeparateSmtpCredentials = viewModel::setUseSeparateSmtpCredentials,
+                        onUpdateSmtpUsername = viewModel::updateSmtpUsername,
+                        onUpdateSmtpPassword = viewModel::updateSmtpPassword,
+                        onDiscoverServers = viewModel::discoverServers,
+                        onTestConnection = viewModel::testConnection,
+                        onConnectManual = viewModel::connectManual,
+                        onStartOAuthSignIn = viewModel::startOAuthSignIn,
+                        onSetShowManualServerFields = viewModel::setShowManualServerFields,
+                        onSwitchToAppPasswordFallback = viewModel::switchToAppPasswordFallback,
+                    ),
             )
         }
     }
@@ -303,9 +312,10 @@ internal fun EditorialStepHeader(
 ) {
     val displayedStep = if (stepNumber == 2 && backProgress > 0.5f) 1 else stepNumber
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(start = 10.dp, end = 24.dp, top = 4.dp, bottom = 4.dp),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(start = 10.dp, end = 24.dp, top = 4.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
@@ -319,12 +329,13 @@ internal fun EditorialStepHeader(
 
         Text(
             text = stringResource(R.string.account_step_editorial, displayedStep),
-            style = MaterialTheme.typography.labelSmall.copy(
-                fontSize = 11.5.sp,
-                letterSpacing = 1.8.sp,
-                fontFeatureSettings = "tnum",
-                fontWeight = FontWeight.Medium,
-            ),
+            style =
+                MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 11.5.sp,
+                    letterSpacing = 1.8.sp,
+                    fontFeatureSettings = "tnum",
+                    fontWeight = FontWeight.Medium,
+                ),
             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
         )
     }
@@ -337,32 +348,33 @@ private data class ProviderRowSpec(
 )
 
 @Composable
-internal fun EditorialBentoProviderStep(
-    onChooseProvider: (EmailProvider) -> Unit,
-) {
-    val providers = remember {
-        listOf(
-            ProviderRowSpec(EmailProvider.GOOGLE, EmailProvider.GOOGLE.displayNameRes, "gmail.com"),
-            ProviderRowSpec(EmailProvider.QQ_MAIL, EmailProvider.QQ_MAIL.displayNameRes, "qq.com"),
-            ProviderRowSpec(EmailProvider.NETEASE_163, R.string.account_provider_netease163_short, "163.com"),
-            ProviderRowSpec(EmailProvider.MICROSOFT, EmailProvider.MICROSOFT.displayNameRes, "outlook.com"),
-            ProviderRowSpec(EmailProvider.FASTMAIL, EmailProvider.FASTMAIL.displayNameRes, "fastmail.com"),
-            ProviderRowSpec(EmailProvider.ICLOUD, R.string.account_provider_icloud_short, "icloud.com"),
-        )
-    }
+internal fun EditorialBentoProviderStep(onChooseProvider: (EmailProvider) -> Unit) {
+    val providers =
+        remember {
+            listOf(
+                ProviderRowSpec(EmailProvider.GOOGLE, EmailProvider.GOOGLE.displayNameRes, "gmail.com"),
+                ProviderRowSpec(EmailProvider.QQ_MAIL, EmailProvider.QQ_MAIL.displayNameRes, "qq.com"),
+                ProviderRowSpec(EmailProvider.NETEASE_163, R.string.account_provider_netease163_short, "163.com"),
+                ProviderRowSpec(EmailProvider.MICROSOFT, EmailProvider.MICROSOFT.displayNameRes, "outlook.com"),
+                ProviderRowSpec(EmailProvider.FASTMAIL, EmailProvider.FASTMAIL.displayNameRes, "fastmail.com"),
+                ProviderRowSpec(EmailProvider.ICLOUD, R.string.account_provider_icloud_short, "icloud.com"),
+            )
+        }
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.md),
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.md),
     ) {
         Text(
             text = stringResource(R.string.account_step1_title),
-            style = MaterialTheme.typography.headlineMedium.copy(
-                fontSize = 28.sp,
-                fontWeight = FontWeight.SemiBold,
-                letterSpacing = (-0.6).sp,
-            ),
+            style =
+                MaterialTheme.typography.headlineMedium.copy(
+                    fontSize = 28.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = (-0.6).sp,
+                ),
             color = MaterialTheme.colorScheme.onSurface,
         )
 
@@ -380,9 +392,10 @@ internal fun EditorialBentoProviderStep(
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                     border = thingsPaperBorder(),
                     shadowElevation = thingsPaperShadowElevation(),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(itemShape),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(itemShape),
                 ) {
                     ProviderListRow(
                         iconRes = spec.provider.iconRes(),
@@ -402,16 +415,18 @@ internal fun EditorialBentoProviderStep(
             color = MaterialTheme.colorScheme.surfaceContainerLow,
             border = thingsPaperBorder(),
             shadowElevation = thingsPaperShadowElevation(),
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(StationeryTileShape)
-                .clickable { onChooseProvider(EmailProvider.CUSTOM) },
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .clip(StationeryTileShape)
+                    .clickable { onChooseProvider(EmailProvider.CUSTOM) },
         ) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(64.dp)
-                    .padding(horizontal = 16.dp),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .height(64.dp)
+                        .padding(horizontal = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
@@ -432,10 +447,11 @@ internal fun EditorialBentoProviderStep(
                 ) {
                     Text(
                         text = stringResource(EmailProvider.CUSTOM.displayNameRes),
-                        style = MaterialTheme.typography.bodyLarge.copy(
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Medium,
-                        ),
+                        style =
+                            MaterialTheme.typography.bodyLarge.copy(
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Medium,
+                            ),
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -469,11 +485,12 @@ private fun ProviderListRow(
     onClick: () -> Unit,
 ) {
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(60.dp)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .height(60.dp)
+                .clickable(onClick = onClick)
+                .padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
@@ -490,10 +507,11 @@ private fun ProviderListRow(
         }
         Text(
             text = label,
-            style = MaterialTheme.typography.bodyLarge.copy(
-                fontSize = 15.5.sp,
-                fontWeight = FontWeight.Medium,
-            ),
+            style =
+                MaterialTheme.typography.bodyLarge.copy(
+                    fontSize = 15.5.sp,
+                    fontWeight = FontWeight.Medium,
+                ),
             color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -501,9 +519,10 @@ private fun ProviderListRow(
         )
         Text(
             text = domain,
-            style = MaterialTheme.typography.bodySmall.copy(
-                fontSize = 13.sp,
-            ),
+            style =
+                MaterialTheme.typography.bodySmall.copy(
+                    fontSize = 13.sp,
+                ),
             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
             maxLines = 1,
         )
@@ -530,35 +549,47 @@ internal fun EditorialCredentialsStep(
     callbacks: AddAccountFormCallbacks,
 ) {
     val providerDisplayName = stringResource(state.provider.displayNameRes)
-    val resolvedError = state.errorText?.let { loc ->
-        if (loc.args.isEmpty()) stringResource(loc.resId)
-        else stringResource(loc.resId, *loc.args.toTypedArray())
-    } ?: state.error
-    val resolvedConnectionTest = state.connectionTestText?.let { loc ->
-        if (loc.args.isEmpty()) stringResource(loc.resId)
-        else stringResource(loc.resId, *loc.args.toTypedArray())
-    } ?: state.connectionTestMessage
+    val resolvedError =
+        state.errorText?.let { loc ->
+            if (loc.args.isEmpty()) {
+                stringResource(loc.resId)
+            } else {
+                stringResource(loc.resId, *loc.args.toTypedArray())
+            }
+        } ?: state.error
+    val resolvedConnectionTest =
+        state.connectionTestText?.let { loc ->
+            if (loc.args.isEmpty()) {
+                stringResource(loc.resId)
+            } else {
+                stringResource(loc.resId, *loc.args.toTypedArray())
+            }
+        } ?: state.connectionTestMessage
 
-    val showPrimaryOAuth = (state.provider.supportsOAuth && !state.provider.defaultToAppPassword) ||
-        state.discoveredOAuthIssuer != null
+    val showPrimaryOAuth =
+        (state.provider.supportsOAuth && !state.provider.defaultToAppPassword) ||
+            state.discoveredOAuthIssuer != null
     val scrollState = rememberScrollState()
-    val dockTopHairline = MaterialTheme.colorScheme.onSurface.copy(
-        alpha = if (scrollState.canScrollForward) 0.08f else 0f,
-    )
+    val dockTopHairline =
+        MaterialTheme.colorScheme.onSurface.copy(
+            alpha = if (scrollState.canScrollForward) 0.08f else 0f,
+        )
 
-    val serverSummary = if (state.imapHost.isNotBlank()) {
-        "${state.imapHost} · ${state.imapPort} · ${state.imapSecurity.name}"
-    } else {
-        stringResource(R.string.account_advanced_server_unconfigured)
-    }
+    val serverSummary =
+        if (state.imapHost.isNotBlank()) {
+            "${state.imapHost} · ${state.imapPort} · ${state.imapSecurity.name}"
+        } else {
+            stringResource(R.string.account_advanced_server_unconfigured)
+        }
 
     Column(modifier = Modifier.fillMaxSize()) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .verticalScroll(scrollState)
-                .padding(start = 24.dp, end = 24.dp, top = 16.dp, bottom = 16.dp),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .verticalScroll(scrollState)
+                    .padding(start = 24.dp, end = 24.dp, top = 16.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             // Calm provider header with neutral machined badge
@@ -589,11 +620,12 @@ internal fun EditorialCredentialsStep(
                 ) {
                     Text(
                         text = providerDisplayName,
-                        style = MaterialTheme.typography.titleLarge.copy(
-                            fontSize = 21.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            letterSpacing = (-0.4).sp,
-                        ),
+                        style =
+                            MaterialTheme.typography.titleLarge.copy(
+                                fontSize = 21.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                letterSpacing = (-0.4).sp,
+                            ),
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -613,10 +645,11 @@ internal fun EditorialCredentialsStep(
                 ) {
                     Text(
                         text = stringResource(R.string.account_provider_change),
-                        style = MaterialTheme.typography.labelMedium.copy(
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium,
-                        ),
+                        style =
+                            MaterialTheme.typography.labelMedium.copy(
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                            ),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -628,21 +661,23 @@ internal fun EditorialCredentialsStep(
                 enter = PureMailMotion.expandEnter(),
                 exit = PureMailMotion.shrinkExit(),
             ) {
-                val showGoogleAppPasswordFallback = state.provider == EmailProvider.GOOGLE &&
-                    state.isOAuthError &&
-                    !state.showManualServerFields
+                val showGoogleAppPasswordFallback =
+                    state.provider == EmailProvider.GOOGLE &&
+                        state.isOAuthError &&
+                        !state.showManualServerFields
                 Surface(
                     shape = StationeryInputShape,
                     color = MaterialTheme.colorScheme.errorContainer,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Column(
-                        modifier = Modifier.padding(
-                            start = 14.dp,
-                            end = 14.dp,
-                            top = 12.dp,
-                            bottom = if (showGoogleAppPasswordFallback) 4.dp else 12.dp,
-                        ),
+                        modifier =
+                            Modifier.padding(
+                                start = 14.dp,
+                                end = 14.dp,
+                                top = 12.dp,
+                                bottom = if (showGoogleAppPasswordFallback) 4.dp else 12.dp,
+                            ),
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -668,9 +703,10 @@ internal fun EditorialCredentialsStep(
                             ) {
                                 Text(
                                     text = stringResource(R.string.account_switch_to_app_password),
-                                    style = MaterialTheme.typography.labelLarge.copy(
-                                        fontWeight = FontWeight.SemiBold,
-                                    ),
+                                    style =
+                                        MaterialTheme.typography.labelLarge.copy(
+                                            fontWeight = FontWeight.SemiBold,
+                                        ),
                                     color = MaterialTheme.colorScheme.onErrorContainer,
                                 )
                             }
@@ -729,10 +765,11 @@ internal fun EditorialCredentialsStep(
                             value = state.email,
                             onValueChange = callbacks.onUpdateEmail,
                             placeholder = stringResource(R.string.account_email_address_placeholder),
-                            keyboardOptions = KeyboardOptions(
-                                keyboardType = KeyboardType.Email,
-                                imeAction = if (state.showManualServerFields) ImeAction.Next else ImeAction.Done,
-                            ),
+                            keyboardOptions =
+                                KeyboardOptions(
+                                    keyboardType = KeyboardType.Email,
+                                    imeAction = if (state.showManualServerFields) ImeAction.Next else ImeAction.Done,
+                                ),
                         )
                     }
 
@@ -749,37 +786,42 @@ internal fun EditorialCredentialsStep(
                                 value = state.password,
                                 onValueChange = callbacks.onUpdatePassword,
                                 placeholder = "••••••••",
-                                obfuscationMode = if (passwordVisible) {
-                                    TextObfuscationMode.Visible
-                                } else {
-                                    TextObfuscationMode.Hidden
-                                },
-                                keyboardOptions = KeyboardOptions(
-                                    keyboardType = KeyboardType.Password,
-                                    imeAction = ImeAction.Done,
-                                ),
-                                keyboardActions = KeyboardActions(
-                                    onDone = {
-                                        if (!state.isBusy && state.email.isNotBlank() && state.password.isNotBlank()) {
-                                            callbacks.onConnectManual()
-                                        }
+                                obfuscationMode =
+                                    if (passwordVisible) {
+                                        TextObfuscationMode.Visible
+                                    } else {
+                                        TextObfuscationMode.Hidden
                                     },
-                                ),
+                                keyboardOptions =
+                                    KeyboardOptions(
+                                        keyboardType = KeyboardType.Password,
+                                        imeAction = ImeAction.Done,
+                                    ),
+                                keyboardActions =
+                                    KeyboardActions(
+                                        onDone = {
+                                            if (!state.isBusy && state.email.isNotBlank() && state.password.isNotBlank()) {
+                                                callbacks.onConnectManual()
+                                            }
+                                        },
+                                    ),
                                 trailing = {
                                     StationeryIconButton(
                                         onClick = onTogglePasswordVisible,
-                                        imageVector = if (passwordVisible) {
-                                            Icons.Rounded.VisibilityOff
-                                        } else {
-                                            Icons.Rounded.Visibility
-                                        },
-                                        contentDescription = stringResource(
+                                        imageVector =
                                             if (passwordVisible) {
-                                                R.string.account_hide_password_cd
+                                                Icons.Rounded.VisibilityOff
                                             } else {
-                                                R.string.account_show_password_cd
+                                                Icons.Rounded.Visibility
                                             },
-                                        ),
+                                        contentDescription =
+                                            stringResource(
+                                                if (passwordVisible) {
+                                                    R.string.account_hide_password_cd
+                                                } else {
+                                                    R.string.account_show_password_cd
+                                                },
+                                            ),
                                         iconSize = 19.dp,
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
                                     )
@@ -791,10 +833,11 @@ internal fun EditorialCredentialsStep(
 
                 if (state.showManualServerFields && state.provider.credentialHintRes != null) {
                     Row(
-                        modifier = Modifier
-                            .clip(MaterialTheme.shapes.extraSmall)
-                            .clickable(onClick = onOpenGuide)
-                            .padding(horizontal = 4.dp, vertical = 4.dp),
+                        modifier =
+                            Modifier
+                                .clip(MaterialTheme.shapes.extraSmall)
+                                .clickable(onClick = onOpenGuide)
+                                .padding(horizontal = 4.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp),
                     ) {
@@ -806,10 +849,11 @@ internal fun EditorialCredentialsStep(
                         )
                         Text(
                             text = stringResource(R.string.account_guide_title),
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.Medium,
-                            ),
+                            style =
+                                MaterialTheme.typography.labelMedium.copy(
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                ),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
@@ -823,9 +867,10 @@ internal fun EditorialCredentialsStep(
                 exit = PureMailMotion.shrinkExit(),
             ) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 4.dp),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
@@ -836,11 +881,12 @@ internal fun EditorialCredentialsStep(
                         modifier = Modifier.size(17.dp),
                     )
                     Text(
-                        text = stringResource(
-                            state.provider.oauthHintRes
-                                ?: state.provider.credentialHintRes
-                                ?: R.string.account_provider_microsoft_hint,
-                        ),
+                        text =
+                            stringResource(
+                                state.provider.oauthHintRes
+                                    ?: state.provider.credentialHintRes
+                                    ?: R.string.account_provider_microsoft_hint,
+                            ),
                         style = MaterialTheme.typography.bodySmall.copy(lineHeight = 19.sp),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.weight(1f),
@@ -855,18 +901,20 @@ internal fun EditorialCredentialsStep(
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                     border = thingsPaperBorder(),
                     shadowElevation = thingsPaperShadowElevation(),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(StationeryTileShape)
-                        .clickable(enabled = !state.isBusy && state.email.isNotBlank()) {
-                            callbacks.onDiscoverServers()
-                        },
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(StationeryTileShape)
+                            .clickable(enabled = !state.isBusy && state.email.isNotBlank()) {
+                                callbacks.onDiscoverServers()
+                            },
                 ) {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(50.dp)
-                            .padding(horizontal = 16.dp),
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .height(50.dp)
+                                .padding(horizontal = 16.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center,
                     ) {
@@ -882,18 +930,20 @@ internal fun EditorialCredentialsStep(
                             Icon(
                                 imageVector = Icons.Rounded.AutoFixHigh,
                                 contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurface.copy(
-                                    alpha = if (state.email.isNotBlank()) 0.9f else 0.38f,
-                                ),
+                                tint =
+                                    MaterialTheme.colorScheme.onSurface.copy(
+                                        alpha = if (state.email.isNotBlank()) 0.9f else 0.38f,
+                                    ),
                                 modifier = Modifier.size(17.dp),
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
                                 text = stringResource(R.string.account_autodiscover_button),
                                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
-                                color = MaterialTheme.colorScheme.onSurface.copy(
-                                    alpha = if (state.email.isNotBlank()) 0.9f else 0.38f,
-                                ),
+                                color =
+                                    MaterialTheme.colorScheme.onSurface.copy(
+                                        alpha = if (state.email.isNotBlank()) 0.9f else 0.38f,
+                                    ),
                             )
                         }
                     }
@@ -912,10 +962,11 @@ internal fun EditorialCredentialsStep(
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable(onClick = onToggleAdvanced)
-                                .padding(horizontal = OpenMailboxSpacing.lg, vertical = 14.dp),
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clickable(onClick = onToggleAdvanced)
+                                    .padding(horizontal = OpenMailboxSpacing.lg, vertical = 14.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
                         ) {
@@ -925,29 +976,32 @@ internal fun EditorialCredentialsStep(
                             ) {
                                 Text(
                                     text = stringResource(R.string.account_advanced_server_title),
-                                    style = MaterialTheme.typography.bodyMedium.copy(
-                                        fontSize = 14.5.sp,
-                                        fontWeight = FontWeight.Medium,
-                                    ),
+                                    style =
+                                        MaterialTheme.typography.bodyMedium.copy(
+                                            fontSize = 14.5.sp,
+                                            fontWeight = FontWeight.Medium,
+                                        ),
                                     color = MaterialTheme.colorScheme.onSurface,
                                 )
                                 Text(
                                     text = serverSummary,
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontSize = 12.sp,
-                                        fontFeatureSettings = "tnum",
-                                    ),
+                                    style =
+                                        MaterialTheme.typography.labelSmall.copy(
+                                            fontSize = 12.sp,
+                                            fontFeatureSettings = "tnum",
+                                        ),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
                             Icon(
-                                imageVector = if (advancedExpanded) {
-                                    Icons.Rounded.ExpandLess
-                                } else {
-                                    Icons.Rounded.ExpandMore
-                                },
+                                imageVector =
+                                    if (advancedExpanded) {
+                                        Icons.Rounded.ExpandLess
+                                    } else {
+                                        Icons.Rounded.ExpandMore
+                                    },
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
                                 modifier = Modifier.size(19.dp),
@@ -960,13 +1014,14 @@ internal fun EditorialCredentialsStep(
                             exit = PureMailMotion.shrinkExit(),
                         ) {
                             Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(
-                                        start = OpenMailboxSpacing.md,
-                                        end = OpenMailboxSpacing.md,
-                                        bottom = OpenMailboxSpacing.md,
-                                    ),
+                                modifier =
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .padding(
+                                            start = OpenMailboxSpacing.md,
+                                            end = OpenMailboxSpacing.md,
+                                            bottom = OpenMailboxSpacing.md,
+                                        ),
                                 verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
                             ) {
                                 // Identity group
@@ -984,9 +1039,10 @@ internal fun EditorialCredentialsStep(
                                             label = stringResource(R.string.account_username_optional_label),
                                             value = state.username,
                                             onValueChange = callbacks.onUpdateUsername,
-                                            placeholder = state.email.ifBlank {
-                                                stringResource(R.string.account_username_default_placeholder)
-                                            },
+                                            placeholder =
+                                                state.email.ifBlank {
+                                                    stringResource(R.string.account_username_default_placeholder)
+                                                },
                                         )
                                     }
                                 }
@@ -1078,9 +1134,10 @@ internal fun EditorialCredentialsStep(
                                     val smtpCount = if (state.useSeparateSmtpCredentials) 3 else 1
                                     Surface(shape = segmentedItemShape(0, smtpCount), color = fieldBg) {
                                         Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(horizontal = OpenMailboxSpacing.lg, vertical = 10.dp),
+                                            modifier =
+                                                Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = OpenMailboxSpacing.lg, vertical = 10.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.SpaceBetween,
                                         ) {
@@ -1121,27 +1178,30 @@ internal fun EditorialCredentialsStep(
                                                     value = state.smtpPassword,
                                                     onValueChange = callbacks.onUpdateSmtpPassword,
                                                     placeholder = "••••••••",
-                                                    obfuscationMode = if (smtpPasswordVisible) {
-                                                        TextObfuscationMode.Visible
-                                                    } else {
-                                                        TextObfuscationMode.Hidden
-                                                    },
+                                                    obfuscationMode =
+                                                        if (smtpPasswordVisible) {
+                                                            TextObfuscationMode.Visible
+                                                        } else {
+                                                            TextObfuscationMode.Hidden
+                                                        },
                                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                                                     trailing = {
                                                         StationeryIconButton(
                                                             onClick = onToggleSmtpPasswordVisible,
-                                                            imageVector = if (smtpPasswordVisible) {
-                                                                Icons.Rounded.VisibilityOff
-                                                            } else {
-                                                                Icons.Rounded.Visibility
-                                                            },
-                                                            contentDescription = stringResource(
+                                                            imageVector =
                                                                 if (smtpPasswordVisible) {
-                                                                    R.string.account_hide_password_cd
+                                                                    Icons.Rounded.VisibilityOff
                                                                 } else {
-                                                                    R.string.account_show_password_cd
+                                                                    Icons.Rounded.Visibility
                                                                 },
-                                                            ),
+                                                            contentDescription =
+                                                                stringResource(
+                                                                    if (smtpPasswordVisible) {
+                                                                        R.string.account_hide_password_cd
+                                                                    } else {
+                                                                        R.string.account_show_password_cd
+                                                                    },
+                                                                ),
                                                             iconSize = 19.dp,
                                                             tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
                                                         )
@@ -1155,17 +1215,19 @@ internal fun EditorialCredentialsStep(
                                 Surface(
                                     shape = StationeryInputShape,
                                     color = fieldBg,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(StationeryInputShape)
-                                        .clickable(enabled = !state.isBusy) {
-                                            callbacks.onTestConnection()
-                                        },
+                                    modifier =
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .clip(StationeryInputShape)
+                                            .clickable(enabled = !state.isBusy) {
+                                                callbacks.onTestConnection()
+                                            },
                                 ) {
                                     Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(48.dp),
+                                        modifier =
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .height(48.dp),
                                         contentAlignment = Alignment.Center,
                                     ) {
                                         if (state.isTestingConnection) {
@@ -1173,10 +1235,11 @@ internal fun EditorialCredentialsStep(
                                         } else {
                                             Text(
                                                 text = stringResource(R.string.account_test_button),
-                                                style = MaterialTheme.typography.labelLarge.copy(
-                                                    fontSize = 14.sp,
-                                                    fontWeight = FontWeight.Medium,
-                                                ),
+                                                style =
+                                                    MaterialTheme.typography.labelLarge.copy(
+                                                        fontSize = 14.sp,
+                                                        fontWeight = FontWeight.Medium,
+                                                    ),
                                                 color = MaterialTheme.colorScheme.primary,
                                             )
                                         }
@@ -1191,31 +1254,33 @@ internal fun EditorialCredentialsStep(
 
         // Anchored crisp bottom action dock
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .drawBehind {
-                    drawLine(
-                        color = dockTopHairline,
-                        start = Offset(0f, 0f),
-                        end = Offset(size.width, 0f),
-                        strokeWidth = 0.5.dp.toPx(),
-                    )
-                }
-                .padding(start = 24.dp, end = 24.dp, top = 12.dp, bottom = 16.dp),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .drawBehind {
+                        drawLine(
+                            color = dockTopHairline,
+                            start = Offset(0f, 0f),
+                            end = Offset(size.width, 0f),
+                            strokeWidth = 0.5.dp.toPx(),
+                        )
+                    }.padding(start = 24.dp, end = 24.dp, top = 12.dp, bottom = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             val dockActions = resolveCredentialsDockActions(state)
             when (dockActions.primary) {
                 CredentialsDockPrimaryAction.PROVIDER_OAUTH,
-                CredentialsDockPrimaryAction.SERVER_OAUTH -> {
+                CredentialsDockPrimaryAction.SERVER_OAUTH,
+                -> {
                     StationeryPrimaryButton(
                         onClick = callbacks.onStartOAuthSignIn,
                         enabled = !state.isBusy,
                         shape = PrimaryActionShape,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(52.dp),
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .height(52.dp),
                     ) {
                         if (state.isConnecting) {
                             ExpressiveLoadingIndicator(size = 18.dp, color = MaterialTheme.colorScheme.onPrimary)
@@ -1229,15 +1294,17 @@ internal fun EditorialCredentialsStep(
                             Spacer(modifier = Modifier.width(8.dp))
                         }
                         Text(
-                            text = if (dockActions.primary == CredentialsDockPrimaryAction.PROVIDER_OAUTH) {
-                                stringResource(R.string.account_continue_with_provider, providerDisplayName)
-                            } else {
-                                stringResource(R.string.account_sign_in_server_oauth)
-                            },
-                            style = MaterialTheme.typography.titleSmall.copy(
-                                fontSize = 15.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            ),
+                            text =
+                                if (dockActions.primary == CredentialsDockPrimaryAction.PROVIDER_OAUTH) {
+                                    stringResource(R.string.account_continue_with_provider, providerDisplayName)
+                                } else {
+                                    stringResource(R.string.account_sign_in_server_oauth)
+                                },
+                            style =
+                                MaterialTheme.typography.titleSmall.copy(
+                                    fontSize = 15.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                ),
                         )
                     }
                 }
@@ -1247,27 +1314,30 @@ internal fun EditorialCredentialsStep(
                         onClick = callbacks.onConnectManual,
                         enabled = !state.isBusy,
                         shape = PrimaryActionShape,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(52.dp),
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .height(52.dp),
                     ) {
                         if (state.isConnecting) {
                             ExpressiveLoadingIndicator(size = 18.dp, color = MaterialTheme.colorScheme.onPrimary)
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
                                 text = stringResource(R.string.account_connecting),
-                                style = MaterialTheme.typography.titleSmall.copy(
-                                    fontSize = 15.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                ),
+                                style =
+                                    MaterialTheme.typography.titleSmall.copy(
+                                        fontSize = 15.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                    ),
                             )
                         } else {
                             Text(
                                 text = stringResource(R.string.account_connect_button),
-                                style = MaterialTheme.typography.titleSmall.copy(
-                                    fontSize = 15.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                ),
+                                style =
+                                    MaterialTheme.typography.titleSmall.copy(
+                                        fontSize = 15.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                    ),
                             )
                         }
                     }
@@ -1312,10 +1382,11 @@ internal fun EditorialCredentialsStep(
                     ) {
                         Text(
                             text = stringResource(R.string.account_connect_button),
-                            style = MaterialTheme.typography.labelLarge.copy(
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.Medium,
-                            ),
+                            style =
+                                MaterialTheme.typography.labelLarge.copy(
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                ),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
@@ -1330,10 +1401,11 @@ internal fun EditorialCredentialsStep(
                     ) {
                         Text(
                             text = stringResource(R.string.account_use_google_oauth_instead),
-                            style = MaterialTheme.typography.labelLarge.copy(
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.Medium,
-                            ),
+                            style =
+                                MaterialTheme.typography.labelLarge.copy(
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                ),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
@@ -1347,10 +1419,11 @@ internal fun EditorialCredentialsStep(
                     ) {
                         Text(
                             text = stringResource(R.string.account_back_to_google_oauth),
-                            style = MaterialTheme.typography.labelLarge.copy(
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.Medium,
-                            ),
+                            style =
+                                MaterialTheme.typography.labelLarge.copy(
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                ),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
@@ -1364,16 +1437,19 @@ internal fun EditorialCredentialsStep(
                     ) {
                         Text(
                             text = stringResource(R.string.account_hide_manual_setup),
-                            style = MaterialTheme.typography.labelLarge.copy(
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.Medium,
-                            ),
+                            style =
+                                MaterialTheme.typography.labelLarge.copy(
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                ),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }
 
-                null -> Unit
+                null -> {
+                    Unit
+                }
             }
         }
     }
@@ -1401,11 +1477,12 @@ internal data class CredentialsDockActions(
 
 internal fun resolveCredentialsDockActions(state: AddAccountUiState): CredentialsDockActions {
     if (state.provider.supportsOAuth && !state.provider.defaultToAppPassword && !state.showManualServerFields) {
-        val secondary = if (state.provider == EmailProvider.GOOGLE) {
-            CredentialsDockSecondaryAction.SHOW_APP_PASSWORD_FALLBACK
-        } else {
-            CredentialsDockSecondaryAction.SHOW_MANUAL_SETUP
-        }
+        val secondary =
+            if (state.provider == EmailProvider.GOOGLE) {
+                CredentialsDockSecondaryAction.SHOW_APP_PASSWORD_FALLBACK
+            } else {
+                CredentialsDockSecondaryAction.SHOW_MANUAL_SETUP
+            }
         return CredentialsDockActions(
             primary = CredentialsDockPrimaryAction.PROVIDER_OAUTH,
             secondary = secondary,
@@ -1415,23 +1492,33 @@ internal fun resolveCredentialsDockActions(state: AddAccountUiState): Credential
     if (!state.provider.supportsOAuth && state.discoveredOAuthIssuer != null) {
         return CredentialsDockActions(
             primary = CredentialsDockPrimaryAction.SERVER_OAUTH,
-            secondary = if (state.showManualServerFields) {
-                CredentialsDockSecondaryAction.MANUAL_CONNECT
-            } else {
-                null
-            },
+            secondary =
+                if (state.showManualServerFields) {
+                    CredentialsDockSecondaryAction.MANUAL_CONNECT
+                } else {
+                    null
+                },
         )
     }
 
-    val secondary = when {
-        state.provider.supportsOAuth && state.provider.defaultToAppPassword ->
-            CredentialsDockSecondaryAction.USE_GOOGLE_OAUTH_INSTEAD
-        state.provider.supportsOAuth && !state.provider.defaultToAppPassword && state.provider == EmailProvider.GOOGLE ->
-            CredentialsDockSecondaryAction.BACK_TO_GOOGLE_OAUTH
-        state.provider.supportsOAuth && !state.provider.defaultToAppPassword ->
-            CredentialsDockSecondaryAction.HIDE_MANUAL_SETUP
-        else -> null
-    }
+    val secondary =
+        when {
+            state.provider.supportsOAuth && state.provider.defaultToAppPassword -> {
+                CredentialsDockSecondaryAction.USE_GOOGLE_OAUTH_INSTEAD
+            }
+
+            state.provider.supportsOAuth && !state.provider.defaultToAppPassword && state.provider == EmailProvider.GOOGLE -> {
+                CredentialsDockSecondaryAction.BACK_TO_GOOGLE_OAUTH
+            }
+
+            state.provider.supportsOAuth && !state.provider.defaultToAppPassword -> {
+                CredentialsDockSecondaryAction.HIDE_MANUAL_SETUP
+            }
+
+            else -> {
+                null
+            }
+        }
     return CredentialsDockActions(
         primary = CredentialsDockPrimaryAction.MANUAL_CONNECT,
         secondary = secondary,
@@ -1442,11 +1529,12 @@ internal fun resolveCredentialsDockActions(state: AddAccountUiState): Credential
 private fun SectionMiniHeader(title: String) {
     Text(
         text = title,
-        style = MaterialTheme.typography.labelSmall.copy(
-            fontSize = 11.5.sp,
-            fontWeight = FontWeight.SemiBold,
-            letterSpacing = 0.4.sp,
-        ),
+        style =
+            MaterialTheme.typography.labelSmall.copy(
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 0.4.sp,
+            ),
         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
         modifier = Modifier.padding(start = OpenMailboxSpacing.xs, end = OpenMailboxSpacing.xs, bottom = 2.dp),
     )
@@ -1467,43 +1555,47 @@ private fun GroupedInputRow(
     val fieldState = rememberSyncedTextFieldState(value, onValueChange)
     val focusRequester = remember { FocusRequester() }
     val interactionSource = remember { MutableInteractionSource() }
-    val onKeyboardAction = remember(keyboardOptions, keyboardActions) {
-        keyboardActions.toKeyboardActionHandler(keyboardOptions)
-    }
-    val textStyle = MaterialTheme.typography.bodyLarge.copy(
-        fontSize = 15.5.sp,
-        color = scheme.onSurface,
-        fontFeatureSettings = if (keyboardOptions.keyboardType == KeyboardType.Number) "tnum" else null,
-    )
+    val onKeyboardAction =
+        remember(keyboardOptions, keyboardActions) {
+            keyboardActions.toKeyboardActionHandler(keyboardOptions)
+        }
+    val textStyle =
+        MaterialTheme.typography.bodyLarge.copy(
+            fontSize = 15.5.sp,
+            color = scheme.onSurface,
+            fontFeatureSettings = if (keyboardOptions.keyboardType == KeyboardType.Number) "tnum" else null,
+        )
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = StationeryMinTouchTarget)
-            .padding(end = if (trailing != null) 4.dp else 0.dp),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = StationeryMinTouchTarget)
+                .padding(end = if (trailing != null) 4.dp else 0.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(
-            modifier = Modifier
-                .weight(1f)
-                .clickable(
-                    interactionSource = interactionSource,
-                    indication = null,
-                    onClick = { focusRequester.requestFocus() },
-                )
-                .padding(
-                    start = 16.dp,
-                    end = if (trailing != null) 0.dp else 16.dp,
-                    top = 10.dp,
-                    bottom = 10.dp,
-                ),
+            modifier =
+                Modifier
+                    .weight(1f)
+                    .clickable(
+                        interactionSource = interactionSource,
+                        indication = null,
+                        onClick = { focusRequester.requestFocus() },
+                    ).padding(
+                        start = 16.dp,
+                        end = if (trailing != null) 0.dp else 16.dp,
+                        top = 10.dp,
+                        bottom = 10.dp,
+                    ),
             verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.Medium,
-                ),
+                style =
+                    MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Medium,
+                    ),
                 color = scheme.onSurfaceVariant.copy(alpha = 0.78f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -1513,19 +1605,21 @@ private fun GroupedInputRow(
                 if (value.isEmpty()) {
                     Text(
                         text = placeholder,
-                        style = MaterialTheme.typography.bodyLarge.copy(
-                            fontSize = 15.5.sp,
-                        ),
+                        style =
+                            MaterialTheme.typography.bodyLarge.copy(
+                                fontSize = 15.5.sp,
+                            ),
                         color = scheme.onSurfaceVariant.copy(alpha = 0.40f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.clearAndSetSemantics {},
                     )
                 }
-                val fieldModifier = Modifier
-                    .fillMaxWidth()
-                    .focusRequester(focusRequester)
-                    .semantics { contentDescription = label }
+                val fieldModifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .focusRequester(focusRequester)
+                        .semantics { contentDescription = label }
                 if (obfuscationMode != null) {
                     BasicSecureTextField(
                         state = fieldState,
@@ -1560,20 +1654,22 @@ private fun ProviderHelpBottomSheet(
     onDismiss: () -> Unit,
     onOpenUrl: (String) -> Unit,
 ) {
-    val directLink: Pair<Int, String>? = when (provider) {
-        EmailProvider.GOOGLE -> R.string.account_guide_open_google to "https://myaccount.google.com/apppasswords"
-        EmailProvider.ICLOUD -> R.string.account_guide_open_icloud to "https://account.apple.com"
-        EmailProvider.FASTMAIL -> R.string.account_guide_open_fastmail to "https://app.fastmail.com/settings/security/tokens"
-        EmailProvider.QQ_MAIL -> R.string.account_guide_open_qq to "https://mail.qq.com"
-        else -> null
-    }
+    val directLink: Pair<Int, String>? =
+        when (provider) {
+            EmailProvider.GOOGLE -> R.string.account_guide_open_google to "https://myaccount.google.com/apppasswords"
+            EmailProvider.ICLOUD -> R.string.account_guide_open_icloud to "https://account.apple.com"
+            EmailProvider.FASTMAIL -> R.string.account_guide_open_fastmail to "https://app.fastmail.com/settings/security/tokens"
+            EmailProvider.QQ_MAIL -> R.string.account_guide_open_qq to "https://mail.qq.com"
+            else -> null
+        }
 
     StationeryModalBottomSheet(onDismiss = onDismiss) { _ ->
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 24.dp, vertical = 8.dp),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 24.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Row(
@@ -1596,18 +1692,20 @@ private fun ProviderHelpBottomSheet(
                     }
                 }
                 Text(
-                    text = stringResource(
-                        if (provider == EmailProvider.GOOGLE) {
-                            R.string.account_google_guide_title
-                        } else {
-                            provider.displayNameRes
-                        },
-                    ),
-                    style = MaterialTheme.typography.titleLarge.copy(
-                        fontSize = 19.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        letterSpacing = (-0.3).sp,
-                    ),
+                    text =
+                        stringResource(
+                            if (provider == EmailProvider.GOOGLE) {
+                                R.string.account_google_guide_title
+                            } else {
+                                provider.displayNameRes
+                            },
+                        ),
+                    style =
+                        MaterialTheme.typography.titleLarge.copy(
+                            fontSize = 19.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = (-0.3).sp,
+                        ),
                     color = MaterialTheme.colorScheme.onSurface,
                 )
             }
@@ -1665,10 +1763,11 @@ private fun ProviderHelpBottomSheet(
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = stringResource(directLink.first),
-                        style = MaterialTheme.typography.labelLarge.copy(
-                            fontSize = 14.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        ),
+                        style =
+                            MaterialTheme.typography.labelLarge.copy(
+                                fontSize = 14.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            ),
                     )
                 }
             }
@@ -1684,16 +1783,18 @@ private fun SecuritySelectorRow(
     onSelect: (Security) -> Unit,
 ) {
     val isLight = MaterialTheme.colorScheme.surface.luminance() >= 0.5f
-    val thumbColor = if (isLight) {
-        MaterialTheme.colorScheme.surfaceContainerLowest
-    } else {
-        MaterialTheme.colorScheme.surfaceContainerHighest
-    }
+    val thumbColor =
+        if (isLight) {
+            MaterialTheme.colorScheme.surfaceContainerLowest
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHighest
+        }
 
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
@@ -1704,10 +1805,11 @@ private fun SecuritySelectorRow(
         )
 
         Row(
-            modifier = Modifier
-                .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.surfaceContainer)
-                .padding(3.dp),
+            modifier =
+                Modifier
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.surfaceContainer)
+                    .padding(3.dp),
             horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             listOf(
@@ -1719,21 +1821,24 @@ private fun SecuritySelectorRow(
                     shape = CircleShape,
                     color = if (isSelected) thumbColor else Color.Transparent,
                     shadowElevation = if (isSelected) thingsPaperShadowElevation() else 0.dp,
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .clickable { onSelect(security) },
+                    modifier =
+                        Modifier
+                            .clip(CircleShape)
+                            .clickable { onSelect(security) },
                 ) {
                     Text(
                         text = stringResource(labelRes),
-                        style = MaterialTheme.typography.labelMedium.copy(
-                            fontSize = 12.sp,
-                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                        ),
-                        color = if (isSelected) {
-                            MaterialTheme.colorScheme.onSurface
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
+                        style =
+                            MaterialTheme.typography.labelMedium.copy(
+                                fontSize = 12.sp,
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                            ),
+                        color =
+                            if (isSelected) {
+                                MaterialTheme.colorScheme.onSurface
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
                         modifier = Modifier.padding(horizontal = 13.dp, vertical = 6.dp),
                     )
                 }

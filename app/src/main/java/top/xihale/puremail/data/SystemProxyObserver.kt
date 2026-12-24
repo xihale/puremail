@@ -21,28 +21,32 @@ class SystemProxyObserver(
     context: Context,
     private val diagnosticLogStore: DiagnosticLogStore? = null,
 ) {
-
     private val appContext = context.applicationContext
     private val started = AtomicBoolean(false)
 
     @Volatile
     private var lastSignature: String? = null
 
-    private val callback = object : ConnectivityManager.NetworkCallback() {
-        override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
-            syncCurrentProxy(linkProperties.httpProxy)
-        }
+    private val callback =
+        object : ConnectivityManager.NetworkCallback() {
+            override fun onLinkPropertiesChanged(
+                network: Network,
+                linkProperties: LinkProperties,
+            ) {
+                syncCurrentProxy(linkProperties.httpProxy)
+            }
 
-        override fun onLost(network: Network) {
-            val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-            val fallbackNetwork = cm?.activeNetwork?.takeIf { it != network }
-            syncCurrentProxy(fallbackNetwork?.let { cm.getLinkProperties(it)?.httpProxy })
+            override fun onLost(network: Network) {
+                val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                val fallbackNetwork = cm?.activeNetwork?.takeIf { it != network }
+                syncCurrentProxy(fallbackNetwork?.let { cm.getLinkProperties(it)?.httpProxy })
+            }
         }
-    }
 
     fun start() {
-        val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-            ?: return
+        val cm =
+            appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return
         val activeProxy = cm.activeNetwork?.let { cm.getLinkProperties(it)?.httpProxy }
         if (!started.compareAndSet(false, true)) {
             syncCurrentProxy(activeProxy)
@@ -66,18 +70,23 @@ class SystemProxyObserver(
         val proxy = cm?.defaultProxy ?: linkProxy
         val host = proxy?.host?.trim()?.takeIf { it.isNotEmpty() }
         val port = proxy?.port ?: -1
-        val isUsable = proxy != null &&
-            host != null &&
-            port in 1..65535 &&
-            (proxy.pacFileUrl == null || proxy.pacFileUrl == Uri.EMPTY)
+        val isUsable =
+            proxy != null &&
+                host != null &&
+                port in 1..65535 &&
+                (proxy.pacFileUrl == null || proxy.pacFileUrl == Uri.EMPTY)
 
         val effectiveHost = if (isUsable) host else null
         val effectivePort = if (isUsable) port else 0
-        val exclusions = if (isUsable) {
-            proxy.exclusionList?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty()
-        } else {
-            emptyList()
-        }
+        val exclusions =
+            if (isUsable) {
+                proxy.exclusionList
+                    ?.map { it.trim() }
+                    ?.filter { it.isNotEmpty() }
+                    .orEmpty()
+            } else {
+                emptyList()
+            }
         val signature = "$effectiveHost:$effectivePort:${exclusions.joinToString(",")}"
         if (signature == lastSignature) return
         lastSignature = signature

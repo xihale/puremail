@@ -117,9 +117,10 @@ fun HelpDiagnosticsScreen(
     diagnosticLogStore: DiagnosticLogStore,
     onNavigateBack: () -> Unit,
     modifier: Modifier = Modifier,
-    viewModel: SettingsViewModel = viewModel(
-        factory = SettingsViewModel.factory(mailRepository, settingsRepository),
-    ),
+    viewModel: SettingsViewModel =
+        viewModel(
+            factory = SettingsViewModel.factory(mailRepository, settingsRepository),
+        ),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val logSnapshot by diagnosticLogStore.snapshot.collectAsStateWithLifecycle()
@@ -133,32 +134,37 @@ fun HelpDiagnosticsScreen(
     var showPreviewSheet by remember { mutableStateOf(false) }
     var isExporting by remember { mutableStateOf(false) }
 
-    val deviceMetadata = remember(state.settings.debugLoggingEnabled) {
-        DiagnosticDeviceMetadata(
-            appVersionName = BuildConfig.VERSION_NAME,
-            appVersionCode = BuildConfig.VERSION_CODE,
-            androidRelease = Build.VERSION.RELEASE.orEmpty().ifBlank { Build.VERSION.SDK_INT.toString() },
-            androidSdkInt = Build.VERSION.SDK_INT,
-            deviceManufacturer = Build.MANUFACTURER.orEmpty(),
-            deviceModel = Build.MODEL.orEmpty(),
-            debugLoggingEnabled = state.settings.debugLoggingEnabled,
-        )
-    }
+    val deviceMetadata =
+        remember(state.settings.debugLoggingEnabled) {
+            DiagnosticDeviceMetadata(
+                appVersionName = BuildConfig.VERSION_NAME,
+                appVersionCode = BuildConfig.VERSION_CODE,
+                androidRelease =
+                    Build.VERSION.RELEASE
+                        .orEmpty()
+                        .ifBlank { Build.VERSION.SDK_INT.toString() },
+                androidSdkInt = Build.VERSION.SDK_INT,
+                deviceManufacturer = Build.MANUFACTURER.orEmpty(),
+                deviceModel = Build.MODEL.orEmpty(),
+                debugLoggingEnabled = state.settings.debugLoggingEnabled,
+            )
+        }
 
     val triggerExport: () -> Unit = {
         if (!isExporting) {
             isExporting = true
             coroutineScope.launch {
-                val exported = withContext(Dispatchers.IO) {
-                    runCatching {
-                        diagnosticLogStore.writeExportFile(
-                            metadata = deviceMetadata,
-                            accounts = state.accounts,
-                            syncStates = state.syncStates,
-                            authRequiredAccountIds = state.authRequiredAccountIds,
-                        )
-                    }.getOrNull()
-                }
+                val exported =
+                    withContext(Dispatchers.IO) {
+                        runCatching {
+                            diagnosticLogStore.writeExportFile(
+                                metadata = deviceMetadata,
+                                accounts = state.accounts,
+                                syncStates = state.syncStates,
+                                authRequiredAccountIds = state.authRequiredAccountIds,
+                            )
+                        }.getOrNull()
+                    }
                 isExporting = false
                 if (exported == null || !shareDiagnosticFile(context, exported)) {
                     snackbarHostState.showSnackbar(resources.getString(R.string.help_diag_export_failed))
@@ -168,10 +174,11 @@ fun HelpDiagnosticsScreen(
     }
 
     val openUrlSafely: (String) -> Unit = { url ->
-        val opened = runCatching {
-            uriHandler.openUri(url)
-            true
-        }.getOrDefault(false)
+        val opened =
+            runCatching {
+                uriHandler.openUri(url)
+                true
+            }.getOrDefault(false)
         if (!opened) {
             coroutineScope.launch {
                 snackbarHostState.showSnackbar(resources.getString(R.string.help_diag_open_url_failed))
@@ -180,10 +187,11 @@ fun HelpDiagnosticsScreen(
     }
 
     Scaffold(
-        modifier = modifier
-            .fillMaxSize()
-            .horizontalCutoutPadding()
-            .nestedScroll(scrollBehavior.nestedScrollConnection),
+        modifier =
+            modifier
+                .fillMaxSize()
+                .horizontalCutoutPadding()
+                .nestedScroll(scrollBehavior.nestedScrollConnection),
         containerColor = MaterialTheme.colorScheme.surface,
         snackbarHost = { PureMailSnackbarHost(hostState = snackbarHostState) },
         topBar = {
@@ -199,9 +207,10 @@ fun HelpDiagnosticsScreen(
             modifier = Modifier.padding(innerPadding),
         ) {
             Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .verticalScroll(rememberScrollState()),
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState()),
             ) {
                 // Section 1: Sync & connection health
                 SectionHeader(stringResource(R.string.help_diag_section_sync_health))
@@ -243,60 +252,72 @@ fun HelpDiagnosticsScreen(
                     containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                 ) { index ->
                     when (index) {
-                        0 -> SectionSwitchItem(
-                            title = stringResource(R.string.help_diag_debug_logging_title),
-                            subtitle = stringResource(R.string.help_diag_debug_logging_subtitle),
-                            icon = Icons.Rounded.Code,
-                            checked = state.settings.debugLoggingEnabled,
-                            onCheckedChange = { enabled ->
-                                diagnosticLogStore.setVerboseEnabled(enabled)
-                                viewModel.setDebugLoggingEnabled(enabled)
-                            },
-                        )
-                        1 -> SectionItem(
-                            title = stringResource(R.string.help_diag_preview_logs_title),
-                            subtitle = stringResource(
-                                R.string.help_diag_preview_logs_subtitle,
-                                logSnapshot.entryCount,
-                                formattedSize,
-                            ),
-                            icon = Icons.Rounded.Description,
-                            onClick = { showPreviewSheet = true },
-                        )
-                        2 -> SectionItem(
-                            title = stringResource(R.string.help_diag_export_logs_title),
-                            subtitle = stringResource(R.string.help_diag_export_logs_subtitle),
-                            icon = Icons.Rounded.Share,
-                            enabled = !isExporting,
-                            onClick = triggerExport,
-                            trailing = {
-                                FilledTonalButton(
-                                    onClick = triggerExport,
-                                    enabled = !isExporting,
-                                    shape = CircleShape,
-                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-                                ) {
-                                    Text(
-                                        text = stringResource(R.string.help_diag_export_button),
-                                        style = MaterialTheme.typography.labelLarge,
-                                    )
-                                }
-                            },
-                        )
-                        else -> SectionItem(
-                            title = stringResource(R.string.help_diag_clear_logs_title),
-                            subtitle = stringResource(R.string.help_diag_clear_logs_subtitle),
-                            icon = Icons.Rounded.DeleteOutline,
-                            onClick = {
-                                diagnosticLogStore.clear()
-                                coroutineScope.launch {
-                                    snackbarHostState.showSnackbar(
-                                        resources.getString(R.string.help_diag_logs_cleared),
-                                    )
-                                }
-                            },
-                            trailing = {},
-                        )
+                        0 -> {
+                            SectionSwitchItem(
+                                title = stringResource(R.string.help_diag_debug_logging_title),
+                                subtitle = stringResource(R.string.help_diag_debug_logging_subtitle),
+                                icon = Icons.Rounded.Code,
+                                checked = state.settings.debugLoggingEnabled,
+                                onCheckedChange = { enabled ->
+                                    diagnosticLogStore.setVerboseEnabled(enabled)
+                                    viewModel.setDebugLoggingEnabled(enabled)
+                                },
+                            )
+                        }
+
+                        1 -> {
+                            SectionItem(
+                                title = stringResource(R.string.help_diag_preview_logs_title),
+                                subtitle =
+                                    stringResource(
+                                        R.string.help_diag_preview_logs_subtitle,
+                                        logSnapshot.entryCount,
+                                        formattedSize,
+                                    ),
+                                icon = Icons.Rounded.Description,
+                                onClick = { showPreviewSheet = true },
+                            )
+                        }
+
+                        2 -> {
+                            SectionItem(
+                                title = stringResource(R.string.help_diag_export_logs_title),
+                                subtitle = stringResource(R.string.help_diag_export_logs_subtitle),
+                                icon = Icons.Rounded.Share,
+                                enabled = !isExporting,
+                                onClick = triggerExport,
+                                trailing = {
+                                    FilledTonalButton(
+                                        onClick = triggerExport,
+                                        enabled = !isExporting,
+                                        shape = CircleShape,
+                                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.help_diag_export_button),
+                                            style = MaterialTheme.typography.labelLarge,
+                                        )
+                                    }
+                                },
+                            )
+                        }
+
+                        else -> {
+                            SectionItem(
+                                title = stringResource(R.string.help_diag_clear_logs_title),
+                                subtitle = stringResource(R.string.help_diag_clear_logs_subtitle),
+                                icon = Icons.Rounded.DeleteOutline,
+                                onClick = {
+                                    diagnosticLogStore.clear()
+                                    coroutineScope.launch {
+                                        snackbarHostState.showSnackbar(
+                                            resources.getString(R.string.help_diag_logs_cleared),
+                                        )
+                                    }
+                                },
+                                trailing = {},
+                            )
+                        }
                     }
                 }
 
@@ -307,78 +328,89 @@ fun HelpDiagnosticsScreen(
                     containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                 ) { index ->
                     when (index) {
-                        0 -> SectionItem(
-                            title = stringResource(R.string.help_diag_docs_title),
-                            subtitle = stringResource(R.string.help_diag_docs_subtitle),
-                            icon = Icons.Rounded.Info,
-                            onClick = { openUrlSafely(SupportLinks.DOCS_URL) },
-                            trailing = {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            },
-                        )
-                        1 -> SectionItem(
-                            title = stringResource(R.string.help_diag_report_bug_title),
-                            subtitle = stringResource(R.string.help_diag_report_bug_subtitle),
-                            icon = Icons.Rounded.WarningAmber,
-                            onClick = {
-                                val url = SupportLinks.buildBugReportUrl(
-                                    versionName = deviceMetadata.appVersionName,
-                                    versionCode = deviceMetadata.appVersionCode,
-                                    androidRelease = deviceMetadata.androidRelease,
-                                    androidSdkInt = deviceMetadata.androidSdkInt,
-                                    deviceManufacturer = deviceMetadata.deviceManufacturer,
-                                    deviceModel = deviceMetadata.deviceModel,
-                                )
-                                openUrlSafely(url)
-                            },
-                            trailing = {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            },
-                        )
-                        else -> SectionItem(
-                            title = stringResource(R.string.help_diag_copy_env_title),
-                            subtitle = stringResource(
-                                R.string.help_diag_copy_env_subtitle,
-                                deviceMetadata.appVersionName,
-                                deviceMetadata.androidRelease,
-                            ),
-                            icon = Icons.Rounded.ContentCopy,
-                            onClick = {
-                                val summary = SupportLinks.buildEnvironmentSummary(
-                                    versionName = deviceMetadata.appVersionName,
-                                    versionCode = deviceMetadata.appVersionCode,
-                                    androidRelease = deviceMetadata.androidRelease,
-                                    androidSdkInt = deviceMetadata.androidSdkInt,
-                                    deviceManufacturer = deviceMetadata.deviceManufacturer,
-                                    deviceModel = deviceMetadata.deviceModel,
-                                    accountCount = state.accounts.size,
-                                    debugLoggingEnabled = state.settings.debugLoggingEnabled,
-                                )
-                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                clipboard?.setPrimaryClip(
-                                    ClipData.newPlainText(
-                                        resources.getString(R.string.help_diag_copy_env_title),
-                                        summary,
-                                    ),
-                                )
-                                coroutineScope.launch {
-                                    snackbarHostState.showSnackbar(
-                                        resources.getString(R.string.help_diag_env_copied),
+                        0 -> {
+                            SectionItem(
+                                title = stringResource(R.string.help_diag_docs_title),
+                                subtitle = stringResource(R.string.help_diag_docs_subtitle),
+                                icon = Icons.Rounded.Info,
+                                onClick = { openUrlSafely(SupportLinks.DOCS_URL) },
+                                trailing = {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                                        modifier = Modifier.size(18.dp),
                                     )
-                                }
-                            },
-                            trailing = {},
-                        )
+                                },
+                            )
+                        }
+
+                        1 -> {
+                            SectionItem(
+                                title = stringResource(R.string.help_diag_report_bug_title),
+                                subtitle = stringResource(R.string.help_diag_report_bug_subtitle),
+                                icon = Icons.Rounded.WarningAmber,
+                                onClick = {
+                                    val url =
+                                        SupportLinks.buildBugReportUrl(
+                                            versionName = deviceMetadata.appVersionName,
+                                            versionCode = deviceMetadata.appVersionCode,
+                                            androidRelease = deviceMetadata.androidRelease,
+                                            androidSdkInt = deviceMetadata.androidSdkInt,
+                                            deviceManufacturer = deviceMetadata.deviceManufacturer,
+                                            deviceModel = deviceMetadata.deviceModel,
+                                        )
+                                    openUrlSafely(url)
+                                },
+                                trailing = {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                },
+                            )
+                        }
+
+                        else -> {
+                            SectionItem(
+                                title = stringResource(R.string.help_diag_copy_env_title),
+                                subtitle =
+                                    stringResource(
+                                        R.string.help_diag_copy_env_subtitle,
+                                        deviceMetadata.appVersionName,
+                                        deviceMetadata.androidRelease,
+                                    ),
+                                icon = Icons.Rounded.ContentCopy,
+                                onClick = {
+                                    val summary =
+                                        SupportLinks.buildEnvironmentSummary(
+                                            versionName = deviceMetadata.appVersionName,
+                                            versionCode = deviceMetadata.appVersionCode,
+                                            androidRelease = deviceMetadata.androidRelease,
+                                            androidSdkInt = deviceMetadata.androidSdkInt,
+                                            deviceManufacturer = deviceMetadata.deviceManufacturer,
+                                            deviceModel = deviceMetadata.deviceModel,
+                                            accountCount = state.accounts.size,
+                                            debugLoggingEnabled = state.settings.debugLoggingEnabled,
+                                        )
+                                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                    clipboard?.setPrimaryClip(
+                                        ClipData.newPlainText(
+                                            resources.getString(R.string.help_diag_copy_env_title),
+                                            summary,
+                                        ),
+                                    )
+                                    coroutineScope.launch {
+                                        snackbarHostState.showSnackbar(
+                                            resources.getString(R.string.help_diag_env_copied),
+                                        )
+                                    }
+                                },
+                                trailing = {},
+                            )
+                        }
                     }
                 }
 
@@ -388,20 +420,21 @@ fun HelpDiagnosticsScreen(
     }
 
     if (showPreviewSheet) {
-        val previewBundle = remember(
-            logSnapshot,
-            deviceMetadata,
-            state.accounts,
-            state.syncStates,
-            state.authRequiredAccountIds,
-        ) {
-            diagnosticLogStore.buildExportBundle(
-                metadata = deviceMetadata,
-                accounts = state.accounts,
-                syncStates = state.syncStates,
-                authRequiredAccountIds = state.authRequiredAccountIds,
-            )
-        }
+        val previewBundle =
+            remember(
+                logSnapshot,
+                deviceMetadata,
+                state.accounts,
+                state.syncStates,
+                state.authRequiredAccountIds,
+            ) {
+                diagnosticLogStore.buildExportBundle(
+                    metadata = deviceMetadata,
+                    accounts = state.accounts,
+                    syncStates = state.syncStates,
+                    authRequiredAccountIds = state.authRequiredAccountIds,
+                )
+            }
         LogPreviewBottomSheet(
             previewText = previewBundle,
             onExport = {
@@ -421,32 +454,45 @@ private fun AccountSyncHealthRow(
     useAlternateIcon: Boolean,
     resources: Resources,
 ) {
-    val presentation = remember(status, needsAuth, resources) {
-        resolveAccountHealthPresentation(status = status, needsAuth = needsAuth, resources = resources)
-    }
+    val presentation =
+        remember(status, needsAuth, resources) {
+            resolveAccountHealthPresentation(status = status, needsAuth = needsAuth, resources = resources)
+        }
 
-    val (pillContainer, pillContent, pillIcon) = when (presentation.tone) {
-        HealthTone.HEALTHY -> Triple(
-            MaterialTheme.colorScheme.tertiaryContainer,
-            MaterialTheme.colorScheme.onTertiaryContainer,
-            Icons.Rounded.CheckCircle,
-        )
-        HealthTone.SYNCING -> Triple(
-            MaterialTheme.colorScheme.primaryContainer,
-            MaterialTheme.colorScheme.onPrimaryContainer,
-            Icons.Rounded.Sync,
-        )
-        HealthTone.OFFLINE -> Triple(
-            MaterialTheme.colorScheme.surfaceContainerHigh,
-            MaterialTheme.colorScheme.onSurfaceVariant,
-            Icons.Outlined.CloudOff,
-        )
-        HealthTone.ERROR -> Triple(
-            MaterialTheme.colorScheme.errorContainer,
-            MaterialTheme.colorScheme.onErrorContainer,
-            Icons.Rounded.ErrorOutline,
-        )
-    }
+    val (pillContainer, pillContent, pillIcon) =
+        when (presentation.tone) {
+            HealthTone.HEALTHY -> {
+                Triple(
+                    MaterialTheme.colorScheme.tertiaryContainer,
+                    MaterialTheme.colorScheme.onTertiaryContainer,
+                    Icons.Rounded.CheckCircle,
+                )
+            }
+
+            HealthTone.SYNCING -> {
+                Triple(
+                    MaterialTheme.colorScheme.primaryContainer,
+                    MaterialTheme.colorScheme.onPrimaryContainer,
+                    Icons.Rounded.Sync,
+                )
+            }
+
+            HealthTone.OFFLINE -> {
+                Triple(
+                    MaterialTheme.colorScheme.surfaceContainerHigh,
+                    MaterialTheme.colorScheme.onSurfaceVariant,
+                    Icons.Outlined.CloudOff,
+                )
+            }
+
+            HealthTone.ERROR -> {
+                Triple(
+                    MaterialTheme.colorScheme.errorContainer,
+                    MaterialTheme.colorScheme.onErrorContainer,
+                    Icons.Rounded.ErrorOutline,
+                )
+            }
+        }
 
     SectionItem(
         title = account.email,
@@ -481,65 +527,94 @@ private fun resolveAccountHealthPresentation(
     status: SyncStatus?,
     needsAuth: Boolean,
     resources: Resources,
-): AccountHealthPresentation = when {
-    needsAuth -> {
-        val failedDetail = (status as? SyncStatus.Failed)
-            ?.let { UserFacingErrorMapper.mapSyncFailure(it).diagnosticDetail }
-        AccountHealthPresentation(
-            badgeLabel = resources.getString(R.string.help_diag_status_auth_needed),
-            detail = failedDetail ?: resources.getString(R.string.help_diag_auth_required_detail),
-            tone = HealthTone.ERROR,
-        )
-    }
-    status is SyncStatus.Failed -> {
-        val mapped = UserFacingErrorMapper.mapSyncFailure(status)
-        AccountHealthPresentation(
-            badgeLabel = resources.getString(R.string.help_diag_status_sync_error),
-            detail = mapped.diagnosticDetail ?: mapped.resolve(resources),
-            tone = HealthTone.ERROR,
-        )
-    }
-    status is SyncStatus.Syncing -> AccountHealthPresentation(
-        badgeLabel = resources.getString(R.string.help_diag_status_syncing),
-        detail = resources.getString(R.string.help_diag_syncing_detail),
-        tone = HealthTone.SYNCING,
-    )
-    status is SyncStatus.Offline -> AccountHealthPresentation(
-        badgeLabel = resources.getString(R.string.help_diag_status_offline),
-        detail = resources.getString(R.string.help_diag_offline_detail),
-        tone = HealthTone.OFFLINE,
-    )
-    status is SyncStatus.Idle -> AccountHealthPresentation(
-        badgeLabel = resources.getString(R.string.help_diag_status_healthy),
-        detail = formatLastSyncedDetail(status.lastSyncedAt, resources),
-        tone = HealthTone.HEALTHY,
-    )
-    else -> AccountHealthPresentation(
-        badgeLabel = resources.getString(R.string.help_diag_status_healthy),
-        detail = resources.getString(R.string.help_diag_synced_ready),
-        tone = HealthTone.HEALTHY,
-    )
-}
+): AccountHealthPresentation =
+    when {
+        needsAuth -> {
+            val failedDetail =
+                (status as? SyncStatus.Failed)
+                    ?.let { UserFacingErrorMapper.mapSyncFailure(it).diagnosticDetail }
+            AccountHealthPresentation(
+                badgeLabel = resources.getString(R.string.help_diag_status_auth_needed),
+                detail = failedDetail ?: resources.getString(R.string.help_diag_auth_required_detail),
+                tone = HealthTone.ERROR,
+            )
+        }
 
-private fun formatLastSyncedDetail(lastSyncedAtSeconds: Double?, resources: Resources): String {
+        status is SyncStatus.Failed -> {
+            val mapped = UserFacingErrorMapper.mapSyncFailure(status)
+            AccountHealthPresentation(
+                badgeLabel = resources.getString(R.string.help_diag_status_sync_error),
+                detail = mapped.diagnosticDetail ?: mapped.resolve(resources),
+                tone = HealthTone.ERROR,
+            )
+        }
+
+        status is SyncStatus.Syncing -> {
+            AccountHealthPresentation(
+                badgeLabel = resources.getString(R.string.help_diag_status_syncing),
+                detail = resources.getString(R.string.help_diag_syncing_detail),
+                tone = HealthTone.SYNCING,
+            )
+        }
+
+        status is SyncStatus.Offline -> {
+            AccountHealthPresentation(
+                badgeLabel = resources.getString(R.string.help_diag_status_offline),
+                detail = resources.getString(R.string.help_diag_offline_detail),
+                tone = HealthTone.OFFLINE,
+            )
+        }
+
+        status is SyncStatus.Idle -> {
+            AccountHealthPresentation(
+                badgeLabel = resources.getString(R.string.help_diag_status_healthy),
+                detail = formatLastSyncedDetail(status.lastSyncedAt, resources),
+                tone = HealthTone.HEALTHY,
+            )
+        }
+
+        else -> {
+            AccountHealthPresentation(
+                badgeLabel = resources.getString(R.string.help_diag_status_healthy),
+                detail = resources.getString(R.string.help_diag_synced_ready),
+                tone = HealthTone.HEALTHY,
+            )
+        }
+    }
+
+private fun formatLastSyncedDetail(
+    lastSyncedAtSeconds: Double?,
+    resources: Resources,
+): String {
     if (lastSyncedAtSeconds == null || lastSyncedAtSeconds <= 0.0) {
         return resources.getString(R.string.help_diag_synced_ready)
     }
     val elapsedSeconds = ((System.currentTimeMillis() / 1000L) - lastSyncedAtSeconds.toLong()).coerceAtLeast(0L)
     return when {
-        elapsedSeconds < 60L -> resources.getString(R.string.help_diag_synced_just_now)
-        elapsedSeconds < 3600L -> resources.getString(
-            R.string.help_diag_synced_minutes_ago,
-            (elapsedSeconds / 60L).toInt(),
-        )
-        elapsedSeconds < 86_400L -> resources.getString(
-            R.string.help_diag_synced_hours_ago,
-            (elapsedSeconds / 3600L).toInt(),
-        )
-        else -> resources.getString(
-            R.string.help_diag_synced_days_ago,
-            (elapsedSeconds / 86_400L).toInt(),
-        )
+        elapsedSeconds < 60L -> {
+            resources.getString(R.string.help_diag_synced_just_now)
+        }
+
+        elapsedSeconds < 3600L -> {
+            resources.getString(
+                R.string.help_diag_synced_minutes_ago,
+                (elapsedSeconds / 60L).toInt(),
+            )
+        }
+
+        elapsedSeconds < 86_400L -> {
+            resources.getString(
+                R.string.help_diag_synced_hours_ago,
+                (elapsedSeconds / 3600L).toInt(),
+            )
+        }
+
+        else -> {
+            resources.getString(
+                R.string.help_diag_synced_days_ago,
+                (elapsedSeconds / 86_400L).toInt(),
+            )
+        }
     }
 }
 
@@ -567,9 +642,10 @@ private fun SyncHealthStatusPill(
             )
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontWeight = FontWeight.SemiBold,
-                ),
+                style =
+                    MaterialTheme.typography.labelSmall.copy(
+                        fontWeight = FontWeight.SemiBold,
+                    ),
                 color = contentColor,
             )
         }
@@ -585,18 +661,20 @@ private fun LogPreviewBottomSheet(
 ) {
     StationeryModalBottomSheet(onDismiss = onDismiss) { dismiss ->
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = OpenMailboxSpacing.lg)
-                .padding(bottom = OpenMailboxSpacing.lg),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = OpenMailboxSpacing.lg)
+                    .padding(bottom = OpenMailboxSpacing.lg),
         ) {
             Text(
                 text = stringResource(R.string.help_diag_preview_sheet_title),
-                style = MaterialTheme.typography.titleLarge.copy(
-                    fontWeight = FontWeight.SemiBold,
-                    letterSpacing = (-0.3).sp,
-                ),
+                style =
+                    MaterialTheme.typography.titleLarge.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = (-0.3).sp,
+                    ),
                 color = MaterialTheme.colorScheme.onSurface,
             )
             Spacer(modifier = Modifier.height(OpenMailboxSpacing.xs))
@@ -610,22 +688,25 @@ private fun LogPreviewBottomSheet(
                 shape = StationeryInputShape,
                 color = thingsSheetItemContainerColor(),
                 border = thingsPaperBorder(),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 160.dp, max = 380.dp),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 160.dp, max = 380.dp),
             ) {
                 Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .verticalScroll(rememberScrollState())
-                        .padding(OpenMailboxSpacing.md),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState())
+                            .padding(OpenMailboxSpacing.md),
                 ) {
                     Text(
                         text = previewText,
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            fontFamily = FontFamily.Monospace,
-                            lineHeight = 18.sp,
-                        ),
+                        style =
+                            MaterialTheme.typography.bodySmall.copy(
+                                fontFamily = FontFamily.Monospace,
+                                lineHeight = 18.sp,
+                            ),
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                 }
@@ -657,25 +738,28 @@ private fun LogPreviewBottomSheet(
 private fun shareDiagnosticFile(
     context: Context,
     file: File,
-): Boolean = runCatching {
-    val uri = FileProvider.getUriForFile(
-        context,
-        "${context.packageName}.fileprovider",
-        file,
-    )
-    val intent = Intent(Intent.ACTION_SEND).apply {
-        type = "text/plain"
-        putExtra(Intent.EXTRA_STREAM, uri)
-        putExtra(Intent.EXTRA_TITLE, file.name)
-        putExtra(Intent.EXTRA_SUBJECT, context.getString(R.string.help_diag_export_chooser_title))
-        clipData = ClipData.newRawUri(file.name, uri)
-        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        if (context !is Activity) {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-    }
-    context.startActivity(
-        Intent.createChooser(intent, context.getString(R.string.help_diag_export_chooser_title)),
-    )
-    true
-}.getOrDefault(false)
+): Boolean =
+    runCatching {
+        val uri =
+            FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                file,
+            )
+        val intent =
+            Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_TITLE, file.name)
+                putExtra(Intent.EXTRA_SUBJECT, context.getString(R.string.help_diag_export_chooser_title))
+                clipData = ClipData.newRawUri(file.name, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                if (context !is Activity) {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            }
+        context.startActivity(
+            Intent.createChooser(intent, context.getString(R.string.help_diag_export_chooser_title)),
+        )
+        true
+    }.getOrDefault(false)
