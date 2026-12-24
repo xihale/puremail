@@ -166,4 +166,78 @@ class OutboxViewModelTest {
                 cancelAndIgnoreRemainingEvents()
             }
         }
+
+    @Test
+    fun rescheduleAndCancelScheduledToDraftUpdateOutboxAndAlarmWithoutTouchingRetryAll() =
+        runTest(mainDispatcherRule.dispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settings = InMemorySettingsRepository()
+            val alarmUpdates = mutableListOf<Long?>()
+            val repo =
+                MailRepository(
+                    gateway = gateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settings,
+                    undoManager = UndoManager(scope = backgroundScope),
+                    scope = backgroundScope,
+                    ioDispatcher = mainDispatcherRule.dispatcher,
+                    onScheduledSendChanged = { alarmUpdates += it },
+                )
+            repo.boot()
+            val accountId =
+                repo.accounts.value
+                    .first()
+                    .id
+            val initialTime = System.currentTimeMillis() + 3_600_000L
+            val newTime = System.currentTimeMillis() + 7_200_000L
+            val scheduledId = repo.scheduleSend(sampleDraft(accountId), initialTime)
+            val failed =
+                gateway.enqueueFakeOutbox(
+                    draft = sampleDraft(accountId),
+                    status = OutboxStatus.FAILED,
+                    lastError = "network: timeout",
+                )
+            advanceUntilIdle()
+
+            val vm = OutboxViewModel(repo, settings)
+            advanceUntilIdle()
+
+            vm.snackbarEvents.test {
+                // retryAll only retries FAILED items and preserves SCHEDULED items.
+                vm.retryAll()
+                advanceUntilIdle()
+                assertEquals(OutboxSnackbarEvent(R.string.outbox_snackbar_retrying_all), awaitItem())
+                val scheduledAfterRetryAll = repo.outboxMessages.value.first { it.id == scheduledId }
+                assertEquals(OutboxStatus.SCHEDULED, scheduledAfterRetryAll.status)
+                assertEquals(initialTime, scheduledAfterRetryAll.scheduledAt)
+                assertEquals(
+                    OutboxStatus.QUEUED,
+                    repo.outboxMessages.value
+                        .first { it.id == failed.id }
+                        .status,
+                )
+
+                // Reschedule updates scheduledAt and notifies alarm scheduler.
+                vm.reschedule(scheduledId, newTime)
+                advanceUntilIdle()
+                assertEquals(OutboxSnackbarEvent(R.string.outbox_snackbar_rescheduled), awaitItem())
+                assertEquals(
+                    newTime,
+                    repo.outboxMessages.value
+                        .first { it.id == scheduledId }
+                        .scheduledAt,
+                )
+                assertEquals(newTime, alarmUpdates.lastOrNull())
+
+                // Cancel scheduled send moves message back to Drafts and clears alarm.
+                vm.cancelScheduledToDraft(scheduledId, "/tmp/attachments")
+                advanceUntilIdle()
+                assertEquals(OutboxSnackbarEvent(R.string.outbox_snackbar_moved_to_drafts), awaitItem())
+                assertTrue(repo.outboxMessages.value.none { it.id == scheduledId })
+                assertTrue(gateway.savedDrafts.any { it.subject == "Quarterly report" })
+                assertEquals(null, alarmUpdates.lastOrNull())
+
+                cancelAndIgnoreRemainingEvents()
+            }
+        }
 }

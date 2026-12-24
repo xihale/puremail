@@ -609,6 +609,7 @@ impl From<mail_model::Draft> for Draft {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum OutboxStatus {
+    Scheduled,
     Queued,
     Sending,
     Failed,
@@ -617,6 +618,7 @@ pub enum OutboxStatus {
 impl From<mail_model::OutboxStatus> for OutboxStatus {
     fn from(status: mail_model::OutboxStatus) -> OutboxStatus {
         match status {
+            mail_model::OutboxStatus::Scheduled => OutboxStatus::Scheduled,
             mail_model::OutboxStatus::Queued => OutboxStatus::Queued,
             mail_model::OutboxStatus::Sending => OutboxStatus::Sending,
             mail_model::OutboxStatus::Failed => OutboxStatus::Failed,
@@ -631,6 +633,7 @@ pub struct OutboxMessage {
     pub recipients: Vec<String>,
     pub subject: String,
     pub created_at: i64,
+    pub scheduled_at: Option<i64>,
     pub status: OutboxStatus,
     pub attempts: u32,
     pub last_error: Option<String>,
@@ -645,6 +648,7 @@ impl From<mail_model::OutboxMessage> for OutboxMessage {
             recipients: message.recipients,
             subject: message.subject,
             created_at: message.created_at,
+            scheduled_at: message.scheduled_at,
             status: message.status.into(),
             attempts: message.attempts,
             last_error: message.last_error,
@@ -2330,6 +2334,16 @@ impl MailCore {
         self.blocking(move |engine| engine.send(draft)).await
     }
 
+    pub async fn schedule_send(&self, draft: Draft, scheduled_at: i64) -> CoreResult<String> {
+        let draft = model_draft(draft)?;
+        self.blocking(move |engine| {
+            engine
+                .schedule_send(draft, scheduled_at)
+                .map(|id| id.to_string())
+        })
+        .await
+    }
+
     pub async fn list_outbox(&self, account_id: Option<String>) -> CoreResult<Vec<OutboxMessage>> {
         self.blocking(move |engine| {
             engine
@@ -2337,6 +2351,38 @@ impl MailCore {
                 .map(|items| items.into_iter().map(OutboxMessage::from).collect())
         })
         .await
+    }
+
+    pub async fn reschedule_outbox_message(
+        &self,
+        op_id: String,
+        scheduled_at: i64,
+    ) -> CoreResult<()> {
+        let op_id = parse_id(&op_id)?;
+        self.blocking(move |engine| engine.reschedule_outbox_message(op_id, scheduled_at))
+            .await
+    }
+
+    pub async fn cancel_scheduled_send(
+        &self,
+        op_id: String,
+        attachment_directory: String,
+    ) -> CoreResult<()> {
+        let op_id = parse_id(&op_id)?;
+        let directory = validated_directory(&attachment_directory)?;
+        self.blocking(move |engine| engine.cancel_scheduled_send(op_id, &directory))
+            .await
+    }
+
+    pub async fn next_scheduled_send_at(&self) -> CoreResult<Option<i64>> {
+        self.blocking(move |engine| engine.next_scheduled_send_at())
+            .await
+    }
+
+    pub async fn drain_due_sends(&self, budget_ms: u32) -> CoreResult<()> {
+        let budget = Duration::from_millis(budget_ms.into());
+        self.asynchronous(async move |engine| engine.drain_due_sends(budget).await)
+            .await
     }
 
     pub async fn retry_outbox_message(&self, op_id: String) -> CoreResult<()> {

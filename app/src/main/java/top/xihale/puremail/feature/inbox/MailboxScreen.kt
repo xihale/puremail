@@ -456,6 +456,44 @@ fun MailboxScreen(
         }
     }
 
+    // Scheduled send confirmation snackbar with Undo action (from Compose)
+    LaunchedEffect(mailRepository) {
+        mailRepository.scheduledSendEvents.collect { event ->
+            val formattedTime =
+                top.xihale.puremail.feature.compose.formatScheduledSendTimestamp(
+                    epochMillis = event.scheduledAtMillis,
+                    timeFormat = settings.timeFormat,
+                    is24HourSystem =
+                        android.text.format.DateFormat
+                            .is24HourFormat(context),
+                )
+            val result =
+                snackbarHostState.showSnackbar(
+                    message = resources.getString(R.string.schedule_send_snackbar, formattedTime),
+                    actionLabel = resources.getString(R.string.schedule_send_snackbar_undo),
+                    duration = SnackbarDuration.Long,
+                )
+            if (result == SnackbarResult.ActionPerformed) {
+                val attachmentDir =
+                    java.io
+                        .File(context.cacheDir, "outbox_edit_attachments")
+                        .apply { mkdirs() }
+                        .absolutePath
+                try {
+                    mailRepository.cancelScheduledSend(event.opId, attachmentDir)
+                    snackbarHostState.showSnackbar(
+                        message = resources.getString(R.string.schedule_send_snackbar_undone),
+                        duration = SnackbarDuration.Short,
+                    )
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // Ignore if already in flight or removed
+                }
+            }
+        }
+    }
+
     val accountById = remember(accounts) { accounts.associateBy { it.id } }
     val accountColorById =
         remember(accounts) {

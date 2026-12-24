@@ -311,7 +311,26 @@ interface MailCoreGateway {
 
     suspend fun send(draft: Draft)
 
+    suspend fun scheduleSend(
+        draft: Draft,
+        scheduledAt: Long,
+    ): String = throw MailCoreException.InvalidInput("scheduled send not supported")
+
     suspend fun listOutbox(accountId: String? = null): List<OutboxMessage> = emptyList()
+
+    suspend fun rescheduleOutboxMessage(
+        opId: String,
+        scheduledAt: Long,
+    ) = Unit
+
+    suspend fun cancelScheduledSend(
+        opId: String,
+        attachmentDirectory: String,
+    ) = Unit
+
+    suspend fun nextScheduledSendAt(): Long? = null
+
+    suspend fun drainDueSends(budgetMs: Int = 30_000) = Unit
 
     suspend fun retryOutboxMessage(opId: String) = Unit
 

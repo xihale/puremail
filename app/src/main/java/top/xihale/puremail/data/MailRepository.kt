@@ -101,6 +101,14 @@ sealed interface BootState {
 }
 
 /**
+ * Payload emitted when an outgoing email is scheduled for future delivery from Compose.
+ */
+data class ScheduledSendEvent(
+    val opId: String,
+    val scheduledAtMillis: Long,
+)
+
+/**
  * Payload emitted when an outgoing send permanently fails or is interrupted on restart.
  */
 data class SendFailureAlert(
@@ -129,6 +137,7 @@ class MailRepository(
     private val onStreamNotificationsHandled: ((Collection<Int>) -> Unit)? = null,
     private val onSendFailureAlert: ((SendFailureAlert) -> Unit)? = null,
     private val onSendFailuresCleared: (() -> Unit)? = null,
+    private val onScheduledSendChanged: ((Long?) -> Unit)? = null,
     private val diagnosticLogStore: DiagnosticLogStore? = null,
     private val localDraftFallbackStore: LocalDraftFallbackStore = InMemoryLocalDraftFallbackStore(),
 ) {
@@ -192,6 +201,8 @@ class MailRepository(
 
     private val _sendQueuedEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 8)
     val sendQueuedEvents: SharedFlow<Unit> = _sendQueuedEvents.asSharedFlow()
+    private val _scheduledSendEvents = MutableSharedFlow<ScheduledSendEvent>(extraBufferCapacity = 8)
+    val scheduledSendEvents: SharedFlow<ScheduledSendEvent> = _scheduledSendEvents.asSharedFlow()
     private val _draftSavedEvents = MutableSharedFlow<CoreEvent.DraftSaved>(extraBufferCapacity = 32)
     val draftSavedEvents: SharedFlow<CoreEvent.DraftSaved> = _draftSavedEvents.asSharedFlow()
 
@@ -1533,7 +1544,61 @@ class MailRepository(
         )
     }
 
+    suspend fun scheduleSend(
+        draft: Draft,
+        scheduledAtMillis: Long,
+        localDraftId: String? = null,
+    ): String =
+        withContext(ioDispatcher) {
+            awaitSecretsUnlocked()
+            val opId = gateway.scheduleSend(draft, scheduledAtMillis)
+            runSuspendCatching {
+                localDraftFallbackStore.removeMatching(
+                    localDraftId = localDraftId,
+                    accountId = draft.accountId,
+                    draftEmailId = draft.draftEmailId,
+                )
+            }
+            refreshOutboxInternal()
+            notifyScheduledSendAlarm()
+            _scheduledSendEvents.tryEmit(
+                ScheduledSendEvent(
+                    opId = opId,
+                    scheduledAtMillis = scheduledAtMillis,
+                ),
+            )
+            opId
+        }
+
     suspend fun refreshOutbox(): List<OutboxMessage> = withContext(ioDispatcher) { refreshOutboxInternal() }
+
+    suspend fun rescheduleOutboxMessage(
+        opId: String,
+        scheduledAtMillis: Long,
+    ) = withContext(ioDispatcher) {
+        awaitSecretsUnlocked()
+        gateway.rescheduleOutboxMessage(opId, scheduledAtMillis)
+        refreshOutboxInternal()
+        notifyScheduledSendAlarm()
+    }
+
+    suspend fun cancelScheduledSend(
+        opId: String,
+        attachmentDirectory: String,
+    ) = withContext(ioDispatcher) {
+        gateway.cancelScheduledSend(opId, attachmentDirectory)
+        refreshOutboxInternal()
+        notifyScheduledSendAlarm()
+    }
+
+    suspend fun nextScheduledSendAt(): Long? = withContext(ioDispatcher) { gateway.nextScheduledSendAt() }
+
+    suspend fun drainDueSends(budgetMs: Int = 30_000) =
+        withContext(ioDispatcher) {
+            awaitSecretsUnlocked()
+            gateway.drainDueSends(budgetMs)
+            refreshOutboxInternal()
+        }
 
     suspend fun retryOutboxMessage(opId: String) =
         withContext(ioDispatcher) {
@@ -1546,6 +1611,7 @@ class MailRepository(
         withContext(ioDispatcher) {
             gateway.cancelOutboxMessage(opId)
             refreshOutboxInternal()
+            notifyScheduledSendAlarm()
         }
 
     suspend fun editOutboxMessage(
@@ -1555,8 +1621,15 @@ class MailRepository(
         withContext(ioDispatcher) {
             val draft = gateway.editOutboxMessage(opId, attachmentDirectory)
             refreshOutboxInternal()
+            notifyScheduledSendAlarm()
             draft
         }
+
+    private suspend fun notifyScheduledSendAlarm() {
+        val callback = onScheduledSendChanged ?: return
+        val nextAt = runSuspendCatching { gateway.nextScheduledSendAt() }.getOrNull()
+        callback(nextAt)
+    }
 
     private suspend fun refreshOutboxInternal(): List<OutboxMessage> {
         val loaded = runSuspendCatching { gateway.listOutbox(null) }.getOrDefault(_outboxMessages.value)

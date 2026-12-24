@@ -2720,6 +2720,7 @@ fn startup_reset_marks_interrupted_send_failed_and_emits_outbox_changed() {
             recipients: vec!["bob@example.org".into()],
             subject: None,
             state: operations::SendState::Sending,
+            scheduled_at: None,
         };
         let payload = serde_json::to_string(&op).unwrap();
         let op_id = store
@@ -3187,6 +3188,162 @@ fn benchmark_pending_op_blob_outbox_list_send_transitions_and_edit() {
         single_pass_elapsed < legacy_edit_elapsed,
         "single-pass parse ({single_pass_elapsed:?}) should be faster than legacy K+1 pass ({legacy_edit_elapsed:?})"
     );
+
+    std::fs::remove_dir_all(&dst_dir).ok();
+}
+
+#[test]
+fn scheduled_send_persists_not_before_and_survives_retry_resets() {
+    let fixture = Fixture::new(WITH_DRAFTS);
+    let now = mail_model::now_millis();
+    let future_ts = now + 3_600_000;
+    let later_ts = now + 7_200_000;
+
+    // Past timestamps are rejected.
+    let mut past_draft = draft_with(vec![]);
+    past_draft.subject = "Past".into();
+    assert!(matches!(
+        fixture.engine.schedule_send(past_draft, now - 1_000),
+        Err(Error::InvalidInput(_))
+    ));
+
+    let mut draft1 = draft_with(vec![]);
+    draft1.subject = "Morning update".into();
+    let op_id = fixture.engine.schedule_send(draft1, future_ts).unwrap();
+
+    let mut draft2 = draft_with(vec![]);
+    draft2.subject = "Afternoon update".into();
+    let _op_id2 = fixture.engine.schedule_send(draft2, later_ts).unwrap();
+
+    // Hidden from due_operations before scheduled_at, visible once now >= scheduled_at.
+    assert!(
+        fixture
+            .engine
+            .store
+            .due_operations("alice", future_ts - 1)
+            .unwrap()
+            .is_empty()
+    );
+    let due_at_target = fixture
+        .engine
+        .store
+        .due_operations("alice", future_ts)
+        .unwrap();
+    assert_eq!(due_at_target.len(), 1);
+    assert_eq!(due_at_target[0].id, op_id);
+
+    // Earliest scheduled timestamp matches future_ts.
+    assert_eq!(
+        fixture.engine.next_scheduled_send_at().unwrap(),
+        Some(future_ts)
+    );
+
+    // Outbox reports Scheduled status with scheduled_at populated.
+    let outbox = fixture.engine.list_outbox(Some("alice")).unwrap();
+    assert_eq!(outbox.len(), 2);
+    let first = outbox.iter().find(|m| m.id == op_id).unwrap();
+    assert_eq!(first.status, OutboxStatus::Scheduled);
+    assert_eq!(first.scheduled_at, Some(future_ts));
+
+    // Resetting operation retries (e.g. reconnect / unlock) must NOT flush future scheduled sends.
+    fixture
+        .engine
+        .store
+        .reset_operation_retries("alice")
+        .unwrap();
+    assert!(
+        fixture
+            .engine
+            .store
+            .due_operations("alice", now + 1_000)
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        fixture.engine.next_scheduled_send_at().unwrap(),
+        Some(future_ts)
+    );
+}
+
+#[test]
+fn scheduled_send_reschedule_and_cancel_to_draft_respect_in_flight() {
+    let fixture = Fixture::new(WITH_DRAFTS);
+    let now = mail_model::now_millis();
+    let initial_ts = now + 3_600_000;
+    let rescheduled_ts = now + 10_800_000;
+
+    let mut draft = draft_with(vec![]);
+    draft.subject = "Reschedulable".into();
+    let op_id = fixture.engine.schedule_send(draft, initial_ts).unwrap();
+
+    // Reject rescheduling to the past.
+    assert!(matches!(
+        fixture.engine.reschedule_outbox_message(op_id, now - 1_000),
+        Err(Error::InvalidInput(_))
+    ));
+
+    // Reschedule to a later future timestamp.
+    fixture
+        .engine
+        .reschedule_outbox_message(op_id, rescheduled_ts)
+        .unwrap();
+    let outbox = fixture.engine.list_outbox(Some("alice")).unwrap();
+    assert_eq!(outbox.len(), 1);
+    assert_eq!(outbox[0].status, OutboxStatus::Scheduled);
+    assert_eq!(outbox[0].scheduled_at, Some(rescheduled_ts));
+    assert_eq!(
+        fixture.engine.next_scheduled_send_at().unwrap(),
+        Some(rescheduled_ts)
+    );
+    assert!(
+        fixture
+            .engine
+            .store
+            .due_operations("alice", initial_ts)
+            .unwrap()
+            .is_empty()
+    );
+
+    // Mark in_flight and verify reschedule & cancel_scheduled_send both fail safely.
+    fixture.engine.store.begin_operation(op_id).unwrap();
+    let dst_dir =
+        std::env::temp_dir().join(format!("puremail-sched-cancel-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dst_dir).unwrap();
+    assert!(matches!(
+        fixture
+            .engine
+            .reschedule_outbox_message(op_id, rescheduled_ts + 60_000),
+        Err(Error::InvalidInput(_))
+    ));
+    assert!(matches!(
+        fixture.engine.cancel_scheduled_send(op_id, &dst_dir),
+        Err(Error::InvalidInput(_))
+    ));
+
+    // Schedule a second message and cancel it back to Drafts while not in_flight.
+    let mut draft2 = draft_with(vec![]);
+    draft2.subject = "Cancel back to drafts".into();
+    let op_id2 = fixture.engine.schedule_send(draft2, initial_ts).unwrap();
+    fixture
+        .engine
+        .cancel_scheduled_send(op_id2, &dst_dir)
+        .unwrap();
+
+    // Removed from outbox, restored as an append_draft operation.
+    assert!(
+        fixture
+            .engine
+            .list_outbox(Some("alice"))
+            .unwrap()
+            .iter()
+            .all(|m| m.id != op_id2)
+    );
+    let waiting_drafts = fixture
+        .engine
+        .store
+        .waiting_operations("alice", "append_draft")
+        .unwrap();
+    assert_eq!(waiting_drafts.len(), 1);
 
     std::fs::remove_dir_all(&dst_dir).ok();
 }

@@ -687,6 +687,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_cancel_outbox_message(
     ): Int
+    external fun uniffi_mail_ffi_checksum_method_mailcore_cancel_scheduled_send(
+    ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_check_new_mail(
     ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_check_new_mail_for_account(
@@ -708,6 +710,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_mail_ffi_checksum_method_mailcore_discover(
     ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_drain_due_digest_items(
+    ): Int
+    external fun uniffi_mail_ffi_checksum_method_mailcore_drain_due_sends(
     ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_edit_outbox_message(
     ): Int
@@ -745,6 +749,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_move_threads(
     ): Int
+    external fun uniffi_mail_ffi_checksum_method_mailcore_next_scheduled_send_at(
+    ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_on_background(
     ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_on_foreground(
@@ -769,6 +775,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_rename_mailbox(
     ): Int
+    external fun uniffi_mail_ffi_checksum_method_mailcore_reschedule_outbox_message(
+    ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_resolve_stale_stream_summary_ids(
     ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_retry_outbox_message(
@@ -780,6 +788,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_mail_ffi_checksum_method_mailcore_save_draft(
     ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_save_source(
+    ): Int
+    external fun uniffi_mail_ffi_checksum_method_mailcore_schedule_send(
     ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_search(
     ): Int
@@ -886,6 +896,8 @@ external fun uniffi_mail_ffi_fn_method_mailcore_body_cache_stats(`ptr`: Long,
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_cancel_outbox_message(`ptr`: Long,`opId`: RustBuffer.ByValue,
 ): Long
+external fun uniffi_mail_ffi_fn_method_mailcore_cancel_scheduled_send(`ptr`: Long,`opId`: RustBuffer.ByValue,`attachmentDirectory`: RustBuffer.ByValue,
+): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_check_new_mail(`ptr`: Long,`budgetMs`: Int,
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_check_new_mail_for_account(`ptr`: Long,`accountId`: RustBuffer.ByValue,`budgetMs`: Int,
@@ -907,6 +919,8 @@ external fun uniffi_mail_ffi_fn_method_mailcore_delete_stream_rule(`ptr`: Long,`
 external fun uniffi_mail_ffi_fn_method_mailcore_discover(`ptr`: Long,`email`: RustBuffer.ByValue,
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_drain_due_digest_items(`ptr`: Long,`nowMs`: Long,
+): Long
+external fun uniffi_mail_ffi_fn_method_mailcore_drain_due_sends(`ptr`: Long,`budgetMs`: Int,
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_edit_outbox_message(`ptr`: Long,`opId`: RustBuffer.ByValue,`attachmentDirectory`: RustBuffer.ByValue,
 ): Long
@@ -944,6 +958,8 @@ external fun uniffi_mail_ffi_fn_method_mailcore_move_thread(`ptr`: Long,`mailbox
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_move_threads(`ptr`: Long,`threads`: RustBuffer.ByValue,`destination`: RustBuffer.ByValue,`holdMs`: Int,
 ): Long
+external fun uniffi_mail_ffi_fn_method_mailcore_next_scheduled_send_at(`ptr`: Long,
+): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_on_background(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
 ): Unit
 external fun uniffi_mail_ffi_fn_method_mailcore_on_foreground(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
@@ -968,6 +984,8 @@ external fun uniffi_mail_ffi_fn_method_mailcore_rename_account(`ptr`: Long,`acco
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_rename_mailbox(`ptr`: Long,`mailboxId`: RustBuffer.ByValue,`newName`: RustBuffer.ByValue,
 ): Long
+external fun uniffi_mail_ffi_fn_method_mailcore_reschedule_outbox_message(`ptr`: Long,`opId`: RustBuffer.ByValue,`scheduledAt`: Long,
+): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_resolve_stale_stream_summary_ids(`ptr`: Long,`handledEmailIds`: RustBuffer.ByValue,
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_retry_outbox_message(`ptr`: Long,`opId`: RustBuffer.ByValue,
@@ -979,6 +997,8 @@ external fun uniffi_mail_ffi_fn_method_mailcore_save_attachment_from_file(`ptr`:
 external fun uniffi_mail_ffi_fn_method_mailcore_save_draft(`ptr`: Long,`draft`: RustBuffer.ByValue,
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_save_source(`ptr`: Long,`emailId`: RustBuffer.ByValue,`directory`: RustBuffer.ByValue,
+): Long
+external fun uniffi_mail_ffi_fn_method_mailcore_schedule_send(`ptr`: Long,`draft`: RustBuffer.ByValue,`scheduledAt`: Long,
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_search(`ptr`: Long,`query`: RustBuffer.ByValue,`limit`: Int,`mailboxIds`: RustBuffer.ByValue,
 ): Long
@@ -1186,6 +1206,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_cancel_outbox_message() != 27477) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_mail_ffi_checksum_method_mailcore_cancel_scheduled_send() != 27376) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_check_new_mail() != 53864) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1217,6 +1240,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_drain_due_digest_items() != 46348) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_mail_ffi_checksum_method_mailcore_drain_due_sends() != 61935) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_edit_outbox_message() != 50965) {
@@ -1273,6 +1299,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_move_threads() != 2045) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_mail_ffi_checksum_method_mailcore_next_scheduled_send_at() != 28677) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_on_background() != 34153) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1309,6 +1338,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_rename_mailbox() != 51662) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_mail_ffi_checksum_method_mailcore_reschedule_outbox_message() != 11782) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_resolve_stale_stream_summary_ids() != 29957) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1325,6 +1357,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_save_source() != 15209) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_mail_ffi_checksum_method_mailcore_schedule_send() != 2162) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_search() != 62065) {
@@ -2279,6 +2314,8 @@ public interface MailCoreInterface {
     
     suspend fun `cancelOutboxMessage`(`opId`: kotlin.String)
     
+    suspend fun `cancelScheduledSend`(`opId`: kotlin.String, `attachmentDirectory`: kotlin.String)
+    
     suspend fun `checkNewMail`(`budgetMs`: kotlin.UInt): List<NewMessage>
     
     suspend fun `checkNewMailForAccount`(`accountId`: kotlin.String, `budgetMs`: kotlin.UInt): List<NewMessage>
@@ -2300,6 +2337,8 @@ public interface MailCoreInterface {
     suspend fun `discover`(`email`: kotlin.String): ServerConfig
     
     suspend fun `drainDueDigestItems`(`nowMs`: kotlin.Long): List<DigestItem>
+    
+    suspend fun `drainDueSends`(`budgetMs`: kotlin.UInt)
     
     suspend fun `editOutboxMessage`(`opId`: kotlin.String, `attachmentDirectory`: kotlin.String): Draft
     
@@ -2337,6 +2376,8 @@ public interface MailCoreInterface {
     
     suspend fun `moveThreads`(`threads`: List<ThreadKey>, `destination`: Destination, `holdMs`: kotlin.UInt): List<ThreadRelocation>
     
+    suspend fun `nextScheduledSendAt`(): kotlin.Long?
+    
     fun `onBackground`()
     
     fun `onForeground`()
@@ -2361,6 +2402,8 @@ public interface MailCoreInterface {
     
     suspend fun `renameMailbox`(`mailboxId`: kotlin.String, `newName`: kotlin.String): Mailbox
     
+    suspend fun `rescheduleOutboxMessage`(`opId`: kotlin.String, `scheduledAt`: kotlin.Long)
+    
     suspend fun `resolveStaleStreamSummaryIds`(`handledEmailIds`: List<kotlin.String>): List<kotlin.Int>
     
     suspend fun `retryOutboxMessage`(`opId`: kotlin.String)
@@ -2372,6 +2415,8 @@ public interface MailCoreInterface {
     suspend fun `saveDraft`(`draft`: Draft)
     
     suspend fun `saveSource`(`emailId`: kotlin.String, `directory`: kotlin.String): kotlin.String
+    
+    suspend fun `scheduleSend`(`draft`: Draft, `scheduledAt`: kotlin.Long): kotlin.String
     
     suspend fun `search`(`query`: kotlin.String, `limit`: kotlin.UInt, `mailboxIds`: List<kotlin.String>): List<SearchHit>
     
@@ -2704,6 +2749,28 @@ open class MailCore: Disposable, AutoCloseable, MailCoreInterface
     
     @Throws(CoreException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `cancelScheduledSend`(`opId`: kotlin.String, `attachmentDirectory`: kotlin.String) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_mail_ffi_fn_method_mailcore_cancel_scheduled_send(
+                uniffiHandle,
+                FfiConverterString.lower(`opId`),FfiConverterString.lower(`attachmentDirectory`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_mail_ffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_mail_ffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_mail_ffi_rust_future_free_void(future) },
+        // lift function
+        { Unit },
+        
+        // Error FFI converter
+        CoreException.ErrorHandler,
+    )
+    }
+
+    
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
     override suspend fun `checkNewMail`(`budgetMs`: kotlin.UInt) : List<NewMessage> {
         return uniffiRustCallAsync(
         callWithHandle { uniffiHandle ->
@@ -2929,6 +2996,28 @@ open class MailCore: Disposable, AutoCloseable, MailCoreInterface
         { future -> UniffiLib.ffi_mail_ffi_rust_future_free_rust_buffer(future) },
         // lift function
         { FfiConverterSequenceTypeDigestItem.lift(it) },
+        // Error FFI converter
+        CoreException.ErrorHandler,
+    )
+    }
+
+    
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `drainDueSends`(`budgetMs`: kotlin.UInt) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_mail_ffi_fn_method_mailcore_drain_due_sends(
+                uniffiHandle,
+                FfiConverterUInt.lower(`budgetMs`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_mail_ffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_mail_ffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_mail_ffi_rust_future_free_void(future) },
+        // lift function
+        { Unit },
+        
         // Error FFI converter
         CoreException.ErrorHandler,
     )
@@ -3315,6 +3404,27 @@ open class MailCore: Disposable, AutoCloseable, MailCoreInterface
     )
     }
 
+    
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `nextScheduledSendAt`() : kotlin.Long? {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_mail_ffi_fn_method_mailcore_next_scheduled_send_at(
+                uniffiHandle,
+                
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_mail_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_mail_ffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_mail_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterOptionalLong.lift(it) },
+        // Error FFI converter
+        CoreException.ErrorHandler,
+    )
+    }
+
     override fun `onBackground`()
         = 
     callWithHandle {
@@ -3556,6 +3666,28 @@ open class MailCore: Disposable, AutoCloseable, MailCoreInterface
     
     @Throws(CoreException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `rescheduleOutboxMessage`(`opId`: kotlin.String, `scheduledAt`: kotlin.Long) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_mail_ffi_fn_method_mailcore_reschedule_outbox_message(
+                uniffiHandle,
+                FfiConverterString.lower(`opId`),FfiConverterLong.lower(`scheduledAt`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_mail_ffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_mail_ffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_mail_ffi_rust_future_free_void(future) },
+        // lift function
+        { Unit },
+        
+        // Error FFI converter
+        CoreException.ErrorHandler,
+    )
+    }
+
+    
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
     override suspend fun `resolveStaleStreamSummaryIds`(`handledEmailIds`: List<kotlin.String>) : List<kotlin.Int> {
         return uniffiRustCallAsync(
         callWithHandle { uniffiHandle ->
@@ -3669,6 +3801,27 @@ open class MailCore: Disposable, AutoCloseable, MailCoreInterface
             UniffiLib.uniffi_mail_ffi_fn_method_mailcore_save_source(
                 uniffiHandle,
                 FfiConverterString.lower(`emailId`),FfiConverterString.lower(`directory`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_mail_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_mail_ffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_mail_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterString.lift(it) },
+        // Error FFI converter
+        CoreException.ErrorHandler,
+    )
+    }
+
+    
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `scheduleSend`(`draft`: Draft, `scheduledAt`: kotlin.Long) : kotlin.String {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_mail_ffi_fn_method_mailcore_schedule_send(
+                uniffiHandle,
+                FfiConverterTypeDraft.lower(`draft`),FfiConverterLong.lower(`scheduledAt`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_mail_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
@@ -5181,6 +5334,8 @@ data class OutboxMessage (
     , 
     var `createdAt`: kotlin.Long
     , 
+    var `scheduledAt`: kotlin.Long?
+    , 
     var `status`: OutboxStatus
     , 
     var `attempts`: kotlin.UInt
@@ -5209,6 +5364,7 @@ public object FfiConverterTypeOutboxMessage: FfiConverterRustBuffer<OutboxMessag
             FfiConverterSequenceString.read(buf),
             FfiConverterString.read(buf),
             FfiConverterLong.read(buf),
+            FfiConverterOptionalLong.read(buf),
             FfiConverterTypeOutboxStatus.read(buf),
             FfiConverterUInt.read(buf),
             FfiConverterOptionalString.read(buf),
@@ -5222,6 +5378,7 @@ public object FfiConverterTypeOutboxMessage: FfiConverterRustBuffer<OutboxMessag
             FfiConverterSequenceString.allocationSize(value.`recipients`) +
             FfiConverterString.allocationSize(value.`subject`) +
             FfiConverterLong.allocationSize(value.`createdAt`) +
+            FfiConverterOptionalLong.allocationSize(value.`scheduledAt`) +
             FfiConverterTypeOutboxStatus.allocationSize(value.`status`) +
             FfiConverterUInt.allocationSize(value.`attempts`) +
             FfiConverterOptionalString.allocationSize(value.`lastError`) +
@@ -5234,6 +5391,7 @@ public object FfiConverterTypeOutboxMessage: FfiConverterRustBuffer<OutboxMessag
             FfiConverterSequenceString.write(value.`recipients`, buf)
             FfiConverterString.write(value.`subject`, buf)
             FfiConverterLong.write(value.`createdAt`, buf)
+            FfiConverterOptionalLong.write(value.`scheduledAt`, buf)
             FfiConverterTypeOutboxStatus.write(value.`status`, buf)
             FfiConverterUInt.write(value.`attempts`, buf)
             FfiConverterOptionalString.write(value.`lastError`, buf)
@@ -7139,6 +7297,7 @@ public object FfiConverterTypeMailboxRole: FfiConverterRustBuffer<MailboxRole> {
 
 enum class OutboxStatus {
     
+    SCHEDULED,
     QUEUED,
     SENDING,
     FAILED;

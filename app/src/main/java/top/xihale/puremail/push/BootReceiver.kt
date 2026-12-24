@@ -50,6 +50,9 @@ class BootReceiver : BroadcastReceiver() {
                             settings = settings,
                             hasDigestStreams = hasDigestStreams,
                         )
+                        runSuspendCatching {
+                            container.reconcileScheduledSendAlarm()
+                        }
                     }
                     return@launch
                 }
@@ -73,6 +76,9 @@ class BootReceiver : BroadcastReceiver() {
                 }
                 if (settings.setupGuideCompleted) {
                     container.reconcileBackgroundSync(settings)
+                    runSuspendCatching {
+                        container.reconcileScheduledSendAlarm()
+                    }
                 }
             } finally {
                 pending.finish()

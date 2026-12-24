@@ -1773,6 +1773,7 @@ class FakeMailCoreGateway(
         status: OutboxStatus = OutboxStatus.QUEUED,
         lastError: String? = null,
         inFlight: Boolean = false,
+        scheduledAt: Long? = null,
     ): OutboxMessage {
         val id = idCounter.incrementAndGet().toString()
         val recipients = (draft.to + draft.cc + draft.bcc).map { it.email }
@@ -1783,6 +1784,7 @@ class FakeMailCoreGateway(
                 recipients = recipients,
                 subject = draft.subject,
                 createdAt = System.currentTimeMillis(),
+                scheduledAt = scheduledAt,
                 status = status,
                 attempts = if (status == OutboxStatus.FAILED) 1 else 0,
                 lastError = lastError,
@@ -1801,6 +1803,110 @@ class FakeMailCoreGateway(
             ),
         )
         return message
+    }
+
+    override suspend fun scheduleSend(
+        draft: Draft,
+        scheduledAt: Long,
+    ): String {
+        if (scheduledAt <= System.currentTimeMillis()) {
+            throw MailCoreException.InvalidInput("scheduled time must be in the future")
+        }
+        draft.draftEmailId?.let { oldId ->
+            emailMailbox.remove(oldId)
+            emails.remove(oldId)
+            bodies.remove(oldId)
+            recomputeMailboxCounts()
+        }
+        val msg =
+            enqueueFakeOutbox(
+                draft = draft,
+                status = OutboxStatus.SCHEDULED,
+                scheduledAt = scheduledAt,
+            )
+        return msg.id
+    }
+
+    override suspend fun rescheduleOutboxMessage(
+        opId: String,
+        scheduledAt: Long,
+    ) {
+        if (scheduledAt <= System.currentTimeMillis()) {
+            throw MailCoreException.InvalidInput("scheduled time must be in the future")
+        }
+        val idx = outboxEntries.indexOfFirst { it.message.id == opId }
+        if (idx < 0) throw MailCoreException.NotFound()
+        val entry = outboxEntries[idx]
+        if (entry.message.inFlight) {
+            throw MailCoreException.InvalidInput("send is currently in progress")
+        }
+        if (entry.message.status == OutboxStatus.FAILED) {
+            throw MailCoreException.InvalidInput("failed sends cannot be rescheduled")
+        }
+        outboxEntries[idx] =
+            entry.copy(
+                message =
+                    entry.message.copy(
+                        scheduledAt = scheduledAt,
+                        status = OutboxStatus.SCHEDULED,
+                    ),
+            )
+        val failedCount = outboxEntries.count { it.message.status == OutboxStatus.FAILED }
+        _events.tryEmit(
+            CoreEvent.OutboxChanged(
+                accountId = entry.message.accountId,
+                failedCount = failedCount,
+            ),
+        )
+    }
+
+    override suspend fun cancelScheduledSend(
+        opId: String,
+        attachmentDirectory: String,
+    ) {
+        val idx = outboxEntries.indexOfFirst { it.message.id == opId }
+        if (idx < 0) throw MailCoreException.NotFound()
+        val entry = outboxEntries[idx]
+        if (entry.message.inFlight) {
+            throw MailCoreException.InvalidInput("send is currently in progress")
+        }
+        outboxEntries.removeAt(idx)
+        saveDraft(entry.draft.copy(draftEmailId = null))
+        val failedCount = outboxEntries.count { it.message.status == OutboxStatus.FAILED }
+        _events.tryEmit(
+            CoreEvent.OutboxChanged(
+                accountId = entry.message.accountId,
+                failedCount = failedCount,
+            ),
+        )
+    }
+
+    override suspend fun nextScheduledSendAt(): Long? =
+        outboxEntries
+            .asSequence()
+            .map { it.message }
+            .filter { it.status == OutboxStatus.SCHEDULED && !it.inFlight }
+            .mapNotNull { it.scheduledAt }
+            .minOrNull()
+
+    override suspend fun drainDueSends(budgetMs: Int) {
+        val now = System.currentTimeMillis()
+        val due =
+            outboxEntries.filter { entry ->
+                val scheduledAt = entry.message.scheduledAt
+                entry.message.status == OutboxStatus.SCHEDULED &&
+                    !entry.message.inFlight &&
+                    scheduledAt != null &&
+                    scheduledAt <= now
+            }
+        for (entry in due) {
+            outboxEntries.remove(entry)
+            send(entry.draft)
+        }
+        if (due.isNotEmpty()) {
+            val failedCount = outboxEntries.count { it.message.status == OutboxStatus.FAILED }
+            _events.tryEmit(CoreEvent.OutboxChanged(accountId = null, failedCount = failedCount))
+        }
     }
 
     override suspend fun listOutbox(accountId: String?): List<OutboxMessage> =

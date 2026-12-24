@@ -510,6 +510,7 @@ data class BodyCacheStats(
 )
 
 enum class OutboxStatus {
+    SCHEDULED,
     QUEUED,
     SENDING,
     FAILED,
@@ -521,6 +522,7 @@ data class OutboxMessage(
     val recipients: List<String>,
     val subject: String,
     val createdAt: Long,
+    val scheduledAt: Long? = null,
     val status: OutboxStatus,
     val attempts: Int = 0,
     val lastError: String? = null,

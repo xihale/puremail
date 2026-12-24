@@ -1717,6 +1717,98 @@ class ComposeViewModel(
         }
     }
 
+    fun scheduleSend(scheduledAtMillis: Long) {
+        autosaveJob?.cancel()
+        if (_uiState.value.isSubmitting || _uiState.value.isLoading) return
+        if (!commitPendingInputs()) return
+        val state = _uiState.value
+        val accountId = state.selectedAccountId
+        if (accountId == null) {
+            _uiState.update {
+                it.copy(
+                    error = "Add an email account before sending.",
+                    errorResId = R.string.compose_error_no_account_send,
+                    errorArg = null,
+                )
+            }
+            return
+        }
+        if (state.to.isEmpty() && state.cc.isEmpty() && state.bcc.isEmpty()) {
+            _uiState.update {
+                it.copy(
+                    error = "Add at least one recipient.",
+                    errorResId = R.string.compose_error_no_recipient,
+                    errorArg = null,
+                )
+            }
+            return
+        }
+        if (state.totalAttachmentBytes > MAX_COMPOSE_ATTACHMENT_BYTES) {
+            _uiState.update {
+                it.copy(
+                    error = "Attachments cannot exceed 25 MB total. Remove a file to continue.",
+                    errorResId = R.string.error_attachments_too_large,
+                    errorArg = null,
+                )
+            }
+            return
+        }
+        if (scheduledAtMillis <= System.currentTimeMillis()) {
+            _uiState.update {
+                it.copy(
+                    error = "Choose a future date and time.",
+                    errorResId = R.string.schedule_send_error_past_time,
+                    errorArg = null,
+                )
+            }
+            return
+        }
+
+        _uiState.update {
+            it.copy(
+                status = ComposeStatus.Sending,
+                missingAttachmentNames = emptyList(),
+                error = null,
+                errorResId = null,
+                errorArg = null,
+            )
+        }
+        operationScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            saveMutex.withLock {
+                val lockedState = _uiState.value
+                val lockedDraft = buildDraft(lockedState, accountId)
+                val attachmentsSnapshot = lockedState.attachments
+                runSuspendCatching {
+                    mailRepository.scheduleSend(
+                        draft = lockedDraft,
+                        scheduledAtMillis = scheduledAtMillis,
+                        localDraftId = lockedState.localDraftId,
+                    )
+                }.onSuccess {
+                    clearSavedState()
+                    cleanupStagedAttachments(attachmentsSnapshot)
+                    _uiState.update {
+                        it.copy(
+                            status = ComposeStatus.Queued,
+                            hasUnsavedChanges = false,
+                            localDraftId = null,
+                        )
+                    }
+                }.onFailure { err ->
+                    val info = friendlyError(err, R.string.compose_error_send_failed, "Failed to send message.")
+                    _uiState.update {
+                        it.copy(
+                            status = ComposeStatus.Editing,
+                            error = info.message,
+                            errorResId = info.resId,
+                            errorArg = info.arg,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
     private fun snapshotToInitialParams(
         state: ComposeUiState,
         accountId: String,

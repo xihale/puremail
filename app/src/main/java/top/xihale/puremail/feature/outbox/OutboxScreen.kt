@@ -64,6 +64,8 @@ import top.xihale.puremail.core.OutboxMessage
 import top.xihale.puremail.core.OutboxStatus
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SettingsRepository
+import top.xihale.puremail.feature.compose.ScheduleSendSheet
+import top.xihale.puremail.feature.compose.formatScheduledSendTimestamp
 import top.xihale.puremail.feature.inbox.formatThreadTimestamp
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.ConfirmDialog
@@ -107,8 +109,19 @@ fun OutboxScreen(
     val is24HourSystem = remember(context) { DateFormat.is24HourFormat(context) }
 
     var pendingCancelMessage by remember { mutableStateOf<OutboxMessage?>(null) }
+    var reschedulingMessage by remember { mutableStateOf<OutboxMessage?>(null) }
 
     val accountById = remember(accounts) { accounts.associateBy { it.id } }
+    val scheduledMessages =
+        remember(messages) {
+            messages
+                .filter { it.status == OutboxStatus.SCHEDULED }
+                .sortedBy { it.scheduledAt ?: Long.MAX_VALUE }
+        }
+    val otherMessages =
+        remember(messages) {
+            messages.filter { it.status != OutboxStatus.SCHEDULED }
+        }
     val failedCount = remember(messages) { messages.count { it.status == OutboxStatus.FAILED } }
     val defaultAccountId = settings.defaultAccountId ?: accounts.firstOrNull()?.id
 
@@ -121,18 +134,50 @@ fun OutboxScreen(
         }
     }
 
+    reschedulingMessage?.let { target ->
+        ScheduleSendSheet(
+            timeFormat = settings.timeFormat,
+            isReschedule = true,
+            initialScheduledAtMillis = target.scheduledAt,
+            onSelectScheduledAt = { newEpochMillis ->
+                reschedulingMessage = null
+                haptics.confirm()
+                viewModel.reschedule(target.id, newEpochMillis)
+            },
+            onDismiss = { reschedulingMessage = null },
+        )
+    }
+
     pendingCancelMessage?.let { target ->
+        val isScheduled = target.status == OutboxStatus.SCHEDULED
         ConfirmDialog(
-            title = stringResource(R.string.outbox_cancel_dialog_title),
-            message = stringResource(R.string.outbox_cancel_dialog_message),
-            confirmLabel = stringResource(R.string.outbox_cancel_dialog_confirm),
+            title =
+                stringResource(
+                    if (isScheduled) R.string.outbox_cancel_scheduled_dialog_title else R.string.outbox_cancel_dialog_title,
+                ),
+            message =
+                stringResource(
+                    if (isScheduled) R.string.outbox_cancel_scheduled_dialog_message else R.string.outbox_cancel_dialog_message,
+                ),
+            confirmLabel =
+                stringResource(
+                    if (isScheduled) R.string.outbox_cancel_scheduled_dialog_confirm else R.string.outbox_cancel_dialog_confirm,
+                ),
             dismissLabel = stringResource(R.string.outbox_cancel_dialog_keep),
             icon = Icons.Rounded.DeleteOutline,
-            isDestructive = true,
+            isDestructive = !isScheduled,
             onConfirm = {
                 pendingCancelMessage = null
                 haptics.confirm()
-                viewModel.cancel(target.id)
+                if (isScheduled) {
+                    val attachmentDir =
+                        File(context.cacheDir, "outbox_edit_attachments")
+                            .apply { mkdirs() }
+                            .absolutePath
+                    viewModel.cancelScheduledToDraft(target.id, attachmentDir)
+                } else {
+                    viewModel.cancel(target.id)
+                }
             },
             onDismiss = { pendingCancelMessage = null },
         )
@@ -255,55 +300,158 @@ fun OutboxScreen(
                         ),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    items(
-                        items = messages,
-                        key = { it.id },
-                    ) { message ->
-                        val isBusy = message.id in busyOpIds
-                        val formattedTime =
-                            remember(
-                                message.createdAt,
-                                settings.timeFormat,
-                                is24HourSystem,
-                                yesterdayLabel,
-                            ) {
-                                formatThreadTimestamp(
-                                    epochMillis = message.createdAt.toDouble(),
-                                    timeFormat = settings.timeFormat,
-                                    is24HourSystem = is24HourSystem,
-                                    yesterdayLabel = yesterdayLabel,
+                    if (scheduledMessages.isNotEmpty()) {
+                        item(key = "section_scheduled") {
+                            OutboxSectionHeader(
+                                title = stringResource(R.string.outbox_section_scheduled),
+                                count = scheduledMessages.size,
+                            )
+                        }
+                        items(
+                            items = scheduledMessages,
+                            key = { it.id },
+                        ) { message ->
+                            val isBusy = message.id in busyOpIds
+                            val formattedTime =
+                                remember(
+                                    message.scheduledAt,
+                                    message.createdAt,
+                                    settings.timeFormat,
+                                    is24HourSystem,
+                                ) {
+                                    formatScheduledSendTimestamp(
+                                        epochMillis = message.scheduledAt ?: message.createdAt,
+                                        timeFormat = settings.timeFormat,
+                                        is24HourSystem = is24HourSystem,
+                                    )
+                                }
+                            OutboxMessageCard(
+                                message = message,
+                                accountEmail = if (showAccountEmail) accountById[message.accountId]?.email else null,
+                                formattedTime = formattedTime,
+                                isBusy = isBusy,
+                                onReschedule = {
+                                    haptics.segmentTick()
+                                    reschedulingMessage = message
+                                },
+                                onRetry = {
+                                    haptics.confirm()
+                                    viewModel.retry(message.id)
+                                },
+                                onEdit = {
+                                    haptics.segmentTick()
+                                    val attachmentDir =
+                                        File(context.cacheDir, "outbox_edit_attachments")
+                                            .apply {
+                                                mkdirs()
+                                            }.absolutePath
+                                    viewModel.edit(
+                                        opId = message.id,
+                                        attachmentDir = attachmentDir,
+                                        onDraftLoaded = onEditDraft,
+                                    )
+                                },
+                                onCancel = {
+                                    pendingCancelMessage = message
+                                },
+                            )
+                        }
+                    }
+
+                    if (otherMessages.isNotEmpty()) {
+                        if (scheduledMessages.isNotEmpty()) {
+                            item(key = "section_queued_failed") {
+                                OutboxSectionHeader(
+                                    title = stringResource(R.string.outbox_section_queued_and_failed),
+                                    count = otherMessages.size,
+                                    modifier = Modifier.padding(top = 8.dp),
                                 )
                             }
-                        OutboxMessageCard(
-                            message = message,
-                            accountEmail = if (showAccountEmail) accountById[message.accountId]?.email else null,
-                            formattedTime = formattedTime,
-                            isBusy = isBusy,
-                            onRetry = {
-                                haptics.confirm()
-                                viewModel.retry(message.id)
-                            },
-                            onEdit = {
-                                haptics.segmentTick()
-                                val attachmentDir =
-                                    File(context.cacheDir, "outbox_edit_attachments")
-                                        .apply {
-                                            mkdirs()
-                                        }.absolutePath
-                                viewModel.edit(
-                                    opId = message.id,
-                                    attachmentDir = attachmentDir,
-                                    onDraftLoaded = onEditDraft,
-                                )
-                            },
-                            onCancel = {
-                                pendingCancelMessage = message
-                            },
-                        )
+                        }
+                        items(
+                            items = otherMessages,
+                            key = { it.id },
+                        ) { message ->
+                            val isBusy = message.id in busyOpIds
+                            val formattedTime =
+                                remember(
+                                    message.createdAt,
+                                    settings.timeFormat,
+                                    is24HourSystem,
+                                    yesterdayLabel,
+                                ) {
+                                    formatThreadTimestamp(
+                                        epochMillis = message.createdAt.toDouble(),
+                                        timeFormat = settings.timeFormat,
+                                        is24HourSystem = is24HourSystem,
+                                        yesterdayLabel = yesterdayLabel,
+                                    )
+                                }
+                            OutboxMessageCard(
+                                message = message,
+                                accountEmail = if (showAccountEmail) accountById[message.accountId]?.email else null,
+                                formattedTime = formattedTime,
+                                isBusy = isBusy,
+                                onReschedule = {},
+                                onRetry = {
+                                    haptics.confirm()
+                                    viewModel.retry(message.id)
+                                },
+                                onEdit = {
+                                    haptics.segmentTick()
+                                    val attachmentDir =
+                                        File(context.cacheDir, "outbox_edit_attachments")
+                                            .apply {
+                                                mkdirs()
+                                            }.absolutePath
+                                    viewModel.edit(
+                                        opId = message.id,
+                                        attachmentDir = attachmentDir,
+                                        onDraftLoaded = onEditDraft,
+                                    )
+                                },
+                                onCancel = {
+                                    pendingCancelMessage = message
+                                },
+                            )
+                        }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun OutboxSectionHeader(
+    title: String,
+    count: Int,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            text = title,
+            style =
+                MaterialTheme.typography.titleSmall.copy(
+                    fontWeight = FontWeight.SemiBold,
+                ),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            text = count.toString(),
+            style =
+                MaterialTheme.typography.labelMedium.copy(
+                    fontFeatureSettings = "tnum",
+                ),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
@@ -313,11 +461,13 @@ private fun OutboxMessageCard(
     accountEmail: String?,
     formattedTime: String,
     isBusy: Boolean,
+    onReschedule: () -> Unit,
     onRetry: () -> Unit,
     onEdit: () -> Unit,
     onCancel: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val isScheduled = message.status == OutboxStatus.SCHEDULED
     val isFailed = message.status == OutboxStatus.FAILED
     val isSending = message.status == OutboxStatus.SENDING
     val actionsEnabled = !isBusy && !message.inFlight
@@ -350,6 +500,23 @@ private fun OutboxMessageCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     when (message.status) {
+                        OutboxStatus.SCHEDULED -> {
+                            Icon(
+                                imageVector = Icons.Outlined.Schedule,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = stringResource(R.string.outbox_status_scheduled),
+                                style =
+                                    MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = FontWeight.SemiBold,
+                                    ),
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+
                         OutboxStatus.FAILED -> {
                             Icon(
                                 imageVector = Icons.Rounded.ErrorOutline,
@@ -469,6 +636,27 @@ private fun OutboxMessageCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                if (isScheduled) {
+                    Button(
+                        onClick = onReschedule,
+                        enabled = actionsEnabled,
+                        shape = CircleShape,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                        modifier = Modifier.height(36.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Schedule,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.outbox_action_reschedule),
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                    }
+                }
+
                 if (isFailed) {
                     Button(
                         onClick = onRetry,

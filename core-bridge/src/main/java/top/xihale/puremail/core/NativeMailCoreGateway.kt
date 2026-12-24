@@ -524,7 +524,26 @@ class NativeMailCoreGateway private constructor(
 
     override suspend fun send(draft: Draft) = withIo { core.send(draft.toFfi()) }
 
+    override suspend fun scheduleSend(
+        draft: Draft,
+        scheduledAt: Long,
+    ): String = withIo { core.scheduleSend(draft.toFfi(), scheduledAt) }
+
     override suspend fun listOutbox(accountId: String?): List<OutboxMessage> = withIo { core.listOutbox(accountId).map { it.toDomain() } }
+
+    override suspend fun rescheduleOutboxMessage(
+        opId: String,
+        scheduledAt: Long,
+    ) = withIo { core.rescheduleOutboxMessage(opId, scheduledAt) }
+
+    override suspend fun cancelScheduledSend(
+        opId: String,
+        attachmentDirectory: String,
+    ) = withIo { core.cancelScheduledSend(opId, attachmentDirectory) }
+
+    override suspend fun nextScheduledSendAt(): Long? = withIo { core.nextScheduledSendAt() }
+
+    override suspend fun drainDueSends(budgetMs: Int) = withIo { core.drainDueSends(budgetMs.toUInt()) }
 
     override suspend fun retryOutboxMessage(opId: String) = withIo { core.retryOutboxMessage(opId) }
 
@@ -1100,6 +1119,7 @@ private fun FfiSyncStatus.toDomain(): SyncStatus =
 
 private fun FfiOutboxStatus.toDomain(): OutboxStatus =
     when (this) {
+        FfiOutboxStatus.SCHEDULED -> OutboxStatus.SCHEDULED
         FfiOutboxStatus.QUEUED -> OutboxStatus.QUEUED
         FfiOutboxStatus.SENDING -> OutboxStatus.SENDING
         FfiOutboxStatus.FAILED -> OutboxStatus.FAILED
@@ -1112,6 +1132,7 @@ private fun FfiOutboxMessage.toDomain(): OutboxMessage =
         recipients = recipients,
         subject = subject,
         createdAt = createdAt,
+        scheduledAt = scheduledAt,
         status = status.toDomain(),
         attempts = attempts.toInt(),
         lastError = lastError,
