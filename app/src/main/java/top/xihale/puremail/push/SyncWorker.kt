@@ -67,11 +67,12 @@ class SyncWorker(
                 container.notificationRouter.processPendingNotifications(accountId = targetAccountId)
                 container.mailRepository.surfaceDueReminders()
                 runSuspendCatching { container.cacheManager.pruneOrphanedComposeStaging() }
-                PureMailWidgetUpdater.requestUpdate(applicationContext)
                 Result.success()
             }.getOrElse { err ->
                 Log.w(TAG, "work=$id failed (${err::class.simpleName}), scheduling retry")
                 Result.retry()
+            }.also {
+                PureMailWidgetUpdater.requestUpdate(applicationContext)
             }
         }
     }
