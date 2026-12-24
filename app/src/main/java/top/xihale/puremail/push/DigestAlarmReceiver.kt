@@ -37,7 +37,7 @@ class DigestAlarmReceiver : BroadcastReceiver() {
                     container.settingsRepository.isLoaded.first { it }
                 }
                 val settings = container.settingsRepository.settings.value
-                if (!settings.notificationsEnabled) {
+                if (!settings.notificationsEnabled || !settings.notificationDigestEnabled) {
                     cancel(appContext)
                     DigestWorker.cancel(appContext)
                     return@launch
@@ -58,10 +58,10 @@ class DigestAlarmReceiver : BroadcastReceiver() {
             context: Context,
             settings: UserSettings,
             nowMs: Long = System.currentTimeMillis(),
+            triggerAtMs: Long = NotificationPolicy.nextDigestTriggerMillis(settings, nowMs),
         ) {
             val appContext = context.applicationContext
             val alarmManager = appContext.getSystemService(AlarmManager::class.java) ?: return
-            val triggerAtMs = NotificationPolicy.nextDigestTriggerMillis(settings, nowMs)
             alarmManager.setAndAllowWhileIdle(
                 AlarmManager.RTC_WAKEUP,
                 triggerAtMs,

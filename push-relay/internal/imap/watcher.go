@@ -267,8 +267,8 @@ func (r *redactingDebugWriter) Write(p []byte) (int, error) {
 func (r *redactingDebugWriter) scrubLine(line string) string {
 	ending := "\n"
 	trimmed := strings.TrimSuffix(line, "\n")
-	if strings.HasSuffix(trimmed, "\r") {
-		trimmed = strings.TrimSuffix(trimmed, "\r")
+	if before, ok := strings.CutSuffix(trimmed, "\r"); ok {
+		trimmed = before
 		ending = "\r\n"
 	}
 
@@ -524,6 +524,47 @@ func (w IDLEWatcher) runSession(
 	return true, err
 }
 
+func handleUnilateralUpdate(count uint32, state *mailboxState, fireWakeup func(uid uint32)) {
+	c := count
+	if state.observe(&c, 0) && fireWakeup != nil {
+		fireWakeup(uint32(state.lastUIDNext))
+	}
+}
+
+func pollMailboxStatus(
+	ctx context.Context,
+	client *imapclient.Client,
+	abortConn func(),
+	mailbox string,
+	state *mailboxState,
+	fireWakeup func(uid uint32),
+	noopErrLabel string,
+	statusErrLabel string,
+) error {
+	var statusData *goimap.StatusData
+	if err := runWithWatchdog(ctx, pollCmdTimeout, abortConn, func() error {
+		if err := client.Noop().Wait(); err != nil {
+			return fmt.Errorf("%s: %w", noopErrLabel, err)
+		}
+		var stErr error
+		statusData, stErr = client.Status(mailbox, &goimap.StatusOptions{
+			NumMessages: true,
+			UIDNext:     true,
+		}).Wait()
+		if stErr != nil {
+			return fmt.Errorf("%s: %w", statusErrLabel, stErr)
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+
+	if statusData != nil && state.observe(statusData.NumMessages, statusData.UIDNext) && fireWakeup != nil {
+		fireWakeup(uint32(state.lastUIDNext))
+	}
+	return nil
+}
+
 func (w IDLEWatcher) runIdleLoop(
 	ctx context.Context,
 	client *imapclient.Client,
@@ -535,6 +576,7 @@ func (w IDLEWatcher) runIdleLoop(
 	fireWakeup func(uid uint32),
 ) (fallbackToPoll bool, err error) {
 	idleEnteredOnce := false
+	statusErrLabel := fmt.Sprintf("status %s after idle refresh", mailbox)
 	for {
 		if ctx.Err() != nil {
 			return false, nil
@@ -593,33 +635,22 @@ func (w IDLEWatcher) runIdleLoop(
 				break idleLoop
 
 			case count := <-updates:
-				c := count
-				if state.observe(&c, 0) {
-					fireWakeup(uint32(state.lastUIDNext))
-				}
+				handleUnilateralUpdate(count, state, fireWakeup)
 			}
 		}
 
 		if refreshNeeded {
-			var statusData *goimap.StatusData
-			if err := runWithWatchdog(ctx, pollCmdTimeout, abortConn, func() error {
-				if err := client.Noop().Wait(); err != nil {
-					return fmt.Errorf("noop after idle refresh: %w", err)
-				}
-				var stErr error
-				statusData, stErr = client.Status(mailbox, &goimap.StatusOptions{
-					NumMessages: true,
-					UIDNext:     true,
-				}).Wait()
-				if stErr != nil {
-					return fmt.Errorf("status %s after idle refresh: %w", mailbox, stErr)
-				}
-				return nil
-			}); err != nil {
+			if err := pollMailboxStatus(
+				ctx,
+				client,
+				abortConn,
+				mailbox,
+				state,
+				fireWakeup,
+				"noop after idle refresh",
+				statusErrLabel,
+			); err != nil {
 				return false, err
-			}
-			if statusData != nil && state.observe(statusData.NumMessages, statusData.UIDNext) {
-				fireWakeup(uint32(state.lastUIDNext))
 			}
 		}
 	}
@@ -637,6 +668,7 @@ func (w IDLEWatcher) runPollLoop(
 ) error {
 	ticker := time.NewTicker(pollInterval)
 	defer ticker.Stop()
+	statusErrLabel := fmt.Sprintf("poll status %s", mailbox)
 
 	for {
 		select {
@@ -644,32 +676,20 @@ func (w IDLEWatcher) runPollLoop(
 			return nil
 
 		case count := <-updates:
-			c := count
-			if state.observe(&c, 0) {
-				fireWakeup(uint32(state.lastUIDNext))
-			}
+			handleUnilateralUpdate(count, state, fireWakeup)
 
 		case <-ticker.C:
-			var statusData *goimap.StatusData
-			if err := runWithWatchdog(ctx, pollCmdTimeout, abortConn, func() error {
-				if err := client.Noop().Wait(); err != nil {
-					return fmt.Errorf("poll noop: %w", err)
-				}
-				var stErr error
-				statusData, stErr = client.Status(mailbox, &goimap.StatusOptions{
-					NumMessages: true,
-					UIDNext:     true,
-				}).Wait()
-				if stErr != nil {
-					return fmt.Errorf("poll status %s: %w", mailbox, stErr)
-				}
-				return nil
-			}); err != nil {
+			if err := pollMailboxStatus(
+				ctx,
+				client,
+				abortConn,
+				mailbox,
+				state,
+				fireWakeup,
+				"poll noop",
+				statusErrLabel,
+			); err != nil {
 				return err
-			}
-
-			if statusData != nil && state.observe(statusData.NumMessages, statusData.UIDNext) {
-				fireWakeup(uint32(state.lastUIDNext))
 			}
 		}
 	}

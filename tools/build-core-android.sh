@@ -176,7 +176,7 @@ cargo_build_std_flags=()
 if [[ "$nightly_build_std" == true ]]; then
   cargo_build_std_flags=(-Z build-std=std,panic_abort)
 fi
-cargo build "${cargo_build_std_flags[@]}" -p mail-ffi --lib --target aarch64-linux-android $cargo_profile_flag "${extra_features[@]}" --message-format=json-render-diagnostics >"$android_build_json"
+cargo build --locked "${cargo_build_std_flags[@]}" -p mail-ffi --lib --target aarch64-linux-android $cargo_profile_flag "${extra_features[@]}" --message-format=json-render-diagnostics >"$android_build_json"
 android_so="$(cargo_artifact_path mail_ffi cdylib libmail_ffi.so <"$android_build_json")"
 android_so="${android_so:-target/aarch64-linux-android/$profile/libmail_ffi.so}"
 cp "$android_so" "$jni_dir/arm64-v8a/libmail_ffi.so"
@@ -187,8 +187,9 @@ if [[ "$skip_bindgen" == true ]]; then
   need_bindgen=false
   echo "==> Skipping UniFFI Kotlin bindings (--skip-bindgen)"
 elif [[ "$force_bindgen" == false && -f "$bindings_file" ]]; then
-  if [[ -z "$(find "$root/core/crates" -name '*.rs' -newer "$bindings_file" -print -quit)" ]] \
-    && [[ ! "$root/core/Cargo.toml" -nt "$bindings_file" ]]; then
+  if [[ -z "$(find "$root/core/crates" \( -name '*.rs' -o -name 'Cargo.toml' \) -newer "$bindings_file" -print -quit)" ]] \
+    && [[ ! "$root/core/Cargo.toml" -nt "$bindings_file" ]] \
+    && [[ ! "$root/core/Cargo.lock" -nt "$bindings_file" ]]; then
     need_bindgen=false
     echo "==> UniFFI Kotlin bindings up to date; skipping host rebuild (use --force-bindgen to regenerate)"
   fi
@@ -200,7 +201,7 @@ if [[ "$need_bindgen" == true ]]; then
   # Build unstripped host cdylib and uniffi-bindgen together so mail-ffi/uniffi
   # are not compiled twice under differing feature sets.
   host_build_json="$tmp_dir/host-build.json"
-  cargo build -p mail-ffi --lib --bin uniffi-bindgen --features bindgen-cli "${extra_features[@]}" --message-format=json-render-diagnostics >"$host_build_json"
+  cargo build --locked -p mail-ffi --lib --bin uniffi-bindgen --features bindgen-cli "${extra_features[@]}" --message-format=json-render-diagnostics >"$host_build_json"
   host_so="$(cargo_artifact_path mail_ffi cdylib libmail_ffi.so <"$host_build_json")"
   host_so="${host_so:-target/debug/libmail_ffi.so}"
   bindgen_bin="$(cargo_artifact_path uniffi-bindgen bin uniffi-bindgen <"$host_build_json")"
