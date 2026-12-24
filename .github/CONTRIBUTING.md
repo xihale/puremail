@@ -127,14 +127,55 @@ pre-commit run --all-files
 
 ### Required CI status check (`CI Gate`)
 
-The `main` branch ruleset requires the single **`CI Gate`** status check (`ci-gate` in
-`.github/workflows/test.yml`) to pass before merging. `CI Gate` runs with `if: always()` and
+The `main` branch ruleset is codified in `.github/rulesets/main-ci-gate.json` and requires the
+single **`CI Gate`** status check (`ci-gate` in `.github/workflows/test.yml`) to pass before
+merging, while blocking force pushes and branch deletion. `CI Gate` runs with `if: always()` and
 aggregates the results of all jobs in `.github/workflows/test.yml` (`core`, `android`,
 `push-relay`, and `push-relay-docker`).
 
-If you add, rename, or remove a job in `.github/workflows/test.yml`, update `ci-gate`'s `needs`
-list and result check in the same pull request so branch protection stays synchronized without
-manual repository ruleset edits.
+- If you add, rename, or remove a job in `.github/workflows/test.yml`, update `ci-gate`'s `needs`
+  list and result check in the same pull request so branch protection stays synchronized without
+  manual repository ruleset edits.
+- Do not add `secrets-gitleaks` or `plumber` to the required status checks in
+  `.github/rulesets/main-ci-gate.json`, as fork pull requests or external score-push checks could
+  permanently block merges.
+- To audit that `test.yml`, `security.yml`, and `plumber.yml` are active and that the `main`
+  ruleset matches `.github/rulesets/main-ci-gate.json` (read-only):
+
+```bash
+./tools/configure-github-ci.sh --check
+```
+
+- To re-enable disabled workflows and idempotently create or update the `main` ruleset on GitHub:
+
+```bash
+./tools/configure-github-ci.sh --apply
+```
+
+> **Note:** Enabling GitHub Actions workflows and creating or updating repository rulesets require
+> repository admin privileges (`actions: write` and `administration: write`) outside git—committing
+> `.github/rulesets/main-ci-gate.json` alone does not activate workflows or rulesets.
+
+### Post-recovery CI verification
+
+After a repository admin runs `./tools/configure-github-ci.sh --apply` and confirms
+`./tools/configure-github-ci.sh --check` exits `0`, verify end-to-end execution:
+
+1. **Run a smoke test of `test.yml` on `main`**:
+   ```bash
+   gh workflow run test.yml --ref main
+   ```
+   Confirm all upstream jobs (`core`, `android`, `push-relay`, `push-relay-docker`) and `CI Gate`
+   succeed.
+2. **Triage `plumber.yml` if prior failures recur**:
+   Inspect the latest `Plumber` workflow run on `main` or pull requests. If the failure previously
+   observed in run `50601498597` recurs, diagnose and fix the underlying workflow/configuration
+   issue rather than disabling `.github/workflows/plumber.yml`.
+3. **Trigger fresh CI runs on open Dependabot PRs (`#102`–`#106`)**:
+   Open Dependabot pull requests created while workflows were disabled (PRs `#102` through `#106`)
+   will not have `CI Gate` results until re-triggered. Comment `@dependabot rebase` on each open
+   Dependabot PR (or close and reopen the PR) so `Test` (`CI Gate`), `Security Checks`, and
+   `Plumber` run and report status before merge.
 
 ---
 

@@ -810,4 +810,28 @@ class ThreadViewModelTest {
             assertTrue(repo.streamRules.value.isEmpty())
             assertFalse(repo.streamRules.value.any { it.id == accountRule.id || it.id == globalRule.id })
         }
+
+    @Test
+    fun alwaysAllowRemoteImagesFromSenderPersistsNormalizedEmailAndIgnoresInvalid() =
+        runTest {
+            val (settings, repo) = createRepo(backgroundScope)
+            repo.boot()
+
+            val vm = ThreadViewModel(repo, settings, threadId = "201", mailboxId = "1")
+            advanceUntilIdle()
+
+            vm.alwaysAllowRemoteImagesFromSender("")
+            vm.alwaysAllowRemoteImagesFromSender("   ")
+            vm.alwaysAllowRemoteImagesFromSender("not-a-valid-email")
+            advanceUntilIdle()
+            assertTrue(
+                settings.settings.value.allowedRemoteImageSenders
+                    .isEmpty(),
+            )
+
+            vm.alwaysAllowRemoteImagesFromSender("  Digest@GitHub.COM ")
+            vm.alwaysAllowRemoteImagesFromSender("digest@github.com")
+            advanceUntilIdle()
+            assertEquals(setOf("digest@github.com"), settings.settings.value.allowedRemoteImageSenders)
+        }
 }

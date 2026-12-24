@@ -237,4 +237,28 @@ class SettingsViewModelTest {
             assertEquals(59, clamped.notificationDigestMinute)
             assertEquals(120, clamped.notificationBurstWindowMinutes)
         }
+
+    @Test
+    fun `trusted remote image senders can be removed individually or cleared`() =
+        runTest(testDispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settings = InMemorySettingsRepository()
+            settings.allowRemoteImageSender("digest@github.com")
+            settings.allowRemoteImageSender("news@example.org")
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+            repo.boot()
+            advanceUntilIdle()
+
+            val vm = SettingsViewModel(repo, settings)
+            vm.removeAllowedRemoteImageSender("digest@github.com")
+            advanceUntilIdle()
+            assertEquals(setOf("news@example.org"), settings.settings.value.allowedRemoteImageSenders)
+
+            vm.clearAllowedRemoteImageSenders()
+            advanceUntilIdle()
+            assertTrue(
+                settings.settings.value.allowedRemoteImageSenders
+                    .isEmpty(),
+            )
+        }
 }
