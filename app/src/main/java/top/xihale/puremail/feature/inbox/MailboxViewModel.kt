@@ -2173,7 +2173,16 @@ class MailboxViewModel(
             val windowMs = burstConfig.windowMs.coerceAtLeast(60_000.0)
             val minThreads = burstConfig.minThreads.coerceAtLeast(2)
             val unbundled = burstConfig.unbundledBundleIds.toSet()
-            val instant = burstConfig.instantStreamKeys.toSet()
+            val globalInstant = HashSet<String>()
+            val accountInstant = HashSet<Pair<String, String>>()
+            for (rule in burstConfig.instantStreamRules) {
+                val ruleAccountId = rule.accountId
+                if (ruleAccountId == null) {
+                    globalInstant.add(rule.streamKey)
+                } else {
+                    accountInstant.add(ruleAccountId to rule.streamKey)
+                }
+            }
 
             val existingThreadKeys = HashSet<String>(existingItems.size * 2)
             for (item in existingItems) {
@@ -2226,7 +2235,7 @@ class MailboxViewModel(
                 mailboxId: String,
                 streamKey: String,
             ): Boolean {
-                if (streamKey in instant) return true
+                if (streamKey in globalInstant || (accountId to streamKey) in accountInstant) return true
                 val unbundleKey = BurstBundleConfig.streamUnbundleKey(accountId, mailboxId, streamKey)
                 return unbundleKey in unbundled
             }

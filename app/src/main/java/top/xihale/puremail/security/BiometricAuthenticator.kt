@@ -30,6 +30,9 @@ object BiometricAuthenticator {
                     errString: CharSequence,
                 ) {
                     super.onAuthenticationError(errorCode, errString)
+                    if (isBenignCancellationError(errorCode)) {
+                        return
+                    }
                     onError(errString.toString())
                 }
 
@@ -54,4 +57,9 @@ object BiometricAuthenticator {
             onError(err.message ?: activity.getString(R.string.security_biometric_start_failed))
         }
     }
+
+    internal fun isBenignCancellationError(errorCode: Int): Boolean =
+        errorCode == BiometricPrompt.ERROR_USER_CANCELED ||
+            errorCode == BiometricPrompt.ERROR_CANCELED ||
+            errorCode == BiometricPrompt.ERROR_NEGATIVE_BUTTON
 }

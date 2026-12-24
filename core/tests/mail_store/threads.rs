@@ -948,7 +948,10 @@ fn burst_of_seven_automated_threads_collapses_while_preserving_rfc_threads_and_b
             None,
             50,
             &BurstBundleConfig {
-                instant_stream_keys: vec![stream_key.clone()],
+                instant_stream_rules: vec![mail_model::InstantStreamRule {
+                    account_id: None,
+                    stream_key: stream_key.clone(),
+                }],
                 ..BurstBundleConfig::default()
             },
         )
@@ -3503,7 +3506,23 @@ fn get_burst_bundle_respects_bypass_unbundled_and_instant_cadence() {
         .unwrap();
     assert!(unbundled.is_none());
 
-    // Respects instant_stream_keys
+    // Respects canonical stream_unbundle_key in unbundled_bundle_ids
+    let canonical_unbundle_key = stream_unbundle_key("alice", inbox, stream_key);
+    let canonical_unbundled = store
+        .get_burst_bundle(
+            "alice",
+            inbox,
+            stream_key,
+            &bundle_id,
+            &BurstBundleConfig {
+                unbundled_bundle_ids: vec![canonical_unbundle_key],
+                ..BurstBundleConfig::default()
+            },
+        )
+        .unwrap();
+    assert!(canonical_unbundled.is_none());
+
+    // Respects instant_stream_rules (both global and account-scoped)
     let instant = store
         .get_burst_bundle(
             "alice",
@@ -3511,12 +3530,33 @@ fn get_burst_bundle_respects_bypass_unbundled_and_instant_cadence() {
             stream_key,
             &bundle_id,
             &BurstBundleConfig {
-                instant_stream_keys: vec![stream_key.to_owned()],
+                instant_stream_rules: vec![mail_model::InstantStreamRule {
+                    account_id: Some("alice".into()),
+                    stream_key: stream_key.to_owned(),
+                }],
                 ..BurstBundleConfig::default()
             },
         )
         .unwrap();
     assert!(instant.is_none());
+
+    // Instant rule for a different account does NOT suppress alice's bundle
+    let other_account_instant = store
+        .get_burst_bundle(
+            "alice",
+            inbox,
+            stream_key,
+            &bundle_id,
+            &BurstBundleConfig {
+                instant_stream_rules: vec![mail_model::InstantStreamRule {
+                    account_id: Some("bob".into()),
+                    stream_key: stream_key.to_owned(),
+                }],
+                ..BurstBundleConfig::default()
+            },
+        )
+        .unwrap();
+    assert!(other_account_instant.is_some());
 
     // Wrong account or unknown bundle_id returns None
     assert!(
@@ -3543,6 +3583,224 @@ fn get_burst_bundle_respects_bypass_unbundled_and_instant_cadence() {
             .unwrap()
             .is_none()
     );
+}
+
+#[test]
+fn burst_paths_exclude_all_persisted_bypass_signal_bits() {
+    let (store, _directory, inbox, _) = setup();
+    let base_ts: i64 = 1_765_860_000_000;
+    let mut batch = Vec::new();
+    for i in 0..6u32 {
+        batch.push(automated_message(
+            100 + i,
+            &format!("msg-{i}@builds.example.org"),
+            ("Build Pipeline", "notifications@builds.example.org"),
+            &format!("Routine status update #{i}"),
+            base_ts + (i as i64) * 60_000,
+            Some("Build Pipeline <builds.lists.example.org>"),
+            false,
+        ));
+    }
+    store.insert_messages("alice", inbox, &batch).unwrap();
+
+    // Manually persist otp_code, security_alert, and human_correspondent bits on 3 threads
+    // whose subject and preview are completely benign.
+    let conn = store.read();
+    let thread_ids: Vec<i64> = {
+        let mut stmt = conn
+            .prepare("SELECT thread_id FROM mailbox_thread WHERE mailbox_id = ?1 ORDER BY last_received_at ASC")
+            .unwrap();
+        stmt.query_map(params![inbox], |row| row.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    };
+    assert_eq!(thread_ids.len(), 6);
+    drop(conn);
+
+    let bypass_cases = [
+        (
+            thread_ids[3],
+            BypassSignals {
+                otp_code: true,
+                ..BypassSignals::default()
+            }
+            .bits(),
+        ),
+        (
+            thread_ids[4],
+            BypassSignals {
+                security_alert: true,
+                ..BypassSignals::default()
+            }
+            .bits(),
+        ),
+        (
+            thread_ids[5],
+            BypassSignals {
+                human_correspondent: true,
+                ..BypassSignals::default()
+            }
+            .bits(),
+        ),
+    ];
+    store
+        .write(|tx| {
+            for (tid, bits) in bypass_cases {
+                tx.execute(
+                    "UPDATE mailbox_thread SET bypass_signals = ?1 WHERE mailbox_id = ?2 AND thread_id = ?3",
+                    params![bits, inbox, tid],
+                )
+                .storage()?;
+            }
+            Ok(())
+        })
+        .unwrap();
+
+    let stream_key = "list:builds.lists.example.org";
+    let bundle_id = format!("burst:alice:{inbox}:{stream_key}:{base_ts}");
+
+    // 1. list_inbox_items must bundle only the 3 clean threads and keep the 3 bypassed threads single
+    let page = store
+        .list_inbox_items(
+            ThreadScope::Mailbox(inbox),
+            &ThreadFilter::default(),
+            None,
+            None,
+            50,
+            &BurstBundleConfig::default(),
+        )
+        .unwrap();
+    let bundled_ids: Vec<i64> = page
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            InboxListItem::BurstBundle { threads, .. } => {
+                Some(threads.iter().map(|t| t.thread_id).collect::<Vec<_>>())
+            }
+            InboxListItem::SingleThread { .. } => None,
+        })
+        .flatten()
+        .collect();
+    assert_eq!(bundled_ids.len(), 3);
+    for (tid, _) in bypass_cases {
+        assert!(
+            !bundled_ids.contains(&tid),
+            "bypassed thread {tid} must not be bundled in list_inbox_items"
+        );
+    }
+
+    // 2. get_burst_bundle must also exclude the 3 bypassed threads
+    let bundle = store
+        .get_burst_bundle(
+            "alice",
+            inbox,
+            stream_key,
+            &bundle_id,
+            &BurstBundleConfig::default(),
+        )
+        .unwrap()
+        .expect("clean 3-thread bundle should still resolve");
+    match bundle {
+        InboxListItem::BurstBundle { threads, .. } => {
+            assert_eq!(threads.len(), 3);
+            for (tid, _) in bypass_cases {
+                assert!(
+                    !threads.iter().any(|t| t.thread_id == tid),
+                    "bypassed thread {tid} must not appear in get_burst_bundle"
+                );
+            }
+        }
+        other => panic!("expected BurstBundle, got {other:?}"),
+    }
+}
+
+#[test]
+fn unified_inbox_scopes_instant_stream_rules_by_account() {
+    let (store, _directory, alice_inbox, _) = setup();
+    store.insert_account(&test_support::account("bob")).unwrap();
+    store
+        .replace_mailboxes(
+            "bob",
+            &[RemoteMailbox {
+                remote_name: "INBOX".into(),
+                name: "INBOX".into(),
+                depth: 0,
+                role: Some(MailboxRole::Inbox),
+                selectable: true,
+            }],
+        )
+        .unwrap();
+    let bob_inbox = store.list_mailboxes(Some("bob")).unwrap()[0].id;
+
+    let base_ts: i64 = 1_765_870_000_000;
+    let stream_key = "list:builds.lists.example.org";
+    let mut alice_msgs = Vec::new();
+    let mut bob_msgs = Vec::new();
+    for i in 0..3u32 {
+        alice_msgs.push(automated_message(
+            200 + i,
+            &format!("alice-ci-{i}@builds.example.org"),
+            ("Build Pipeline", "notifications@builds.example.org"),
+            &format!("Alice Deploy #{i}"),
+            base_ts + (i as i64) * 60_000,
+            Some("Build Pipeline <builds.lists.example.org>"),
+            false,
+        ));
+        bob_msgs.push(automated_message(
+            300 + i,
+            &format!("bob-ci-{i}@builds.example.org"),
+            ("Build Pipeline", "notifications@builds.example.org"),
+            &format!("Bob Deploy #{i}"),
+            base_ts + (i as i64) * 60_000 + 10_000,
+            Some("Build Pipeline <builds.lists.example.org>"),
+            false,
+        ));
+    }
+    store
+        .insert_messages("alice", alice_inbox, &alice_msgs)
+        .unwrap();
+    store.insert_messages("bob", bob_inbox, &bob_msgs).unwrap();
+
+    // Only alice has INSTANT for this stream; bob must remain bundled in Unified Inbox.
+    let config = BurstBundleConfig {
+        instant_stream_rules: vec![mail_model::InstantStreamRule {
+            account_id: Some("alice".into()),
+            stream_key: stream_key.into(),
+        }],
+        ..BurstBundleConfig::default()
+    };
+
+    let page = store
+        .list_inbox_items(
+            ThreadScope::Unified,
+            &ThreadFilter::default(),
+            None,
+            None,
+            50,
+            &config,
+        )
+        .unwrap();
+
+    let bundles: Vec<(&str, u32)> = page
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            InboxListItem::BurstBundle {
+                account_id,
+                total_count,
+                ..
+            } => Some((account_id.as_str(), *total_count)),
+            InboxListItem::SingleThread { .. } => None,
+        })
+        .collect();
+    assert_eq!(bundles, vec![("bob", 3)]);
+    let alice_singles = page
+        .items
+        .iter()
+        .filter(|item| matches!(item, InboxListItem::SingleThread { thread } if thread.account_id == "alice"))
+        .count();
+    assert_eq!(alice_singles, 3);
 }
 
 #[test]
@@ -4176,8 +4434,8 @@ fn get_burst_bundle_scale_correctness_and_latency() {
             .unwrap();
         assert_eq!(
             rows.len(),
-            6,
-            "indexed query should fetch only the 6 in-window non-primary target stream rows (5 members + 1 flagged bypass)"
+            5,
+            "indexed query should fetch only the 5 in-window non-primary, non-bypassed target stream rows"
         );
         indexed_times.push(start.elapsed());
     }

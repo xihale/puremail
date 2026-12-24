@@ -29,6 +29,7 @@ import uniffi.mail_ffi.EmailMove as FfiEmailMove
 import uniffi.mail_ffi.EmailSummary as FfiEmailSummary
 import uniffi.mail_ffi.InboxListItem as FfiInboxListItem
 import uniffi.mail_ffi.InboxListPage as FfiInboxListPage
+import uniffi.mail_ffi.InstantStreamRule as FfiInstantStreamRule
 import uniffi.mail_ffi.Keyword as FfiKeyword
 import uniffi.mail_ffi.Mailbox as FfiMailbox
 import uniffi.mail_ffi.MailboxRole as FfiMailboxRole
@@ -872,7 +873,13 @@ private fun BurstBundleConfig.toFfi(): FfiBurstBundleConfig =
         windowMs = windowMs,
         minThreads = minThreads.coerceAtLeast(2).toUInt(),
         unbundledBundleIds = unbundledBundleIds,
-        instantStreamKeys = instantStreamKeys,
+        instantStreamRules =
+            instantStreamRules.map { rule ->
+                FfiInstantStreamRule(
+                    accountId = rule.accountId,
+                    streamKey = rule.streamKey,
+                )
+            },
     )
 
 private fun FfiInboxListItem.toDomain(): InboxListItem =
