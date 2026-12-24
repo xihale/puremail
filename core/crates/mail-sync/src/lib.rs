@@ -874,15 +874,7 @@ impl Engine {
             }
         };
         if has_handle {
-            let store = self.store.clone();
-            let account_id_owned = account_id.to_owned();
-            let failed_sends =
-                run_blocking(move || store.reset_in_flight_operations(Some(&account_id_owned)))
-                    .await
-                    .unwrap_or_default();
-            for op in failed_sends {
-                emit_outbox_failed_op(&self.store, &self.events, &op);
-            }
+            self.reset_in_flight_and_emit_failed(account_id).await;
             if let Some(handle) = self.accounts().get_mut(account_id) {
                 *handle = self.spawn_worker(
                     account,
@@ -907,6 +899,27 @@ impl Engine {
         );
         self.events.emit(CoreEvent::AccountsChanged);
         Ok(())
+    }
+
+    async fn reset_in_flight_and_emit_failed(&self, account_id: &str) {
+        let store = self.store.clone();
+        let account_id_owned = account_id.to_owned();
+        let (failed_sends, failed_count) = run_blocking(move || {
+            prepare_reset_in_flight_failed_sends(&store, Some(&account_id_owned))
+        })
+        .await
+        .unwrap_or_default();
+        for failure in failed_sends {
+            emit_outbox_failed_raw(
+                &self.events,
+                failure.op_id,
+                failure.account_id,
+                failure.subject,
+                &failure.recipients,
+                failure.error_message,
+                failed_count,
+            );
+        }
     }
 
     pub fn list_accounts(&self) -> Result<Vec<Account>> {
@@ -1763,7 +1776,11 @@ impl Engine {
         if remember_recipients {
             self.store.record_sent(&recipients, now_millis())?;
         }
-        emit_outbox_changed(&self.store, &self.events, Some(draft.account_id.clone()));
+        emit_outbox_changed(
+            &self.events,
+            Some(draft.account_id.clone()),
+            self.store.failed_send_count(None).unwrap_or(0),
+        );
         self.dispatch(&draft.account_id, Command::DrainOperations);
         Ok(())
     }
@@ -1786,7 +1803,11 @@ impl Engine {
         let Some(account_id) = self.store.retry_outbox_operation(op_id, None)? else {
             return Err(Error::InvalidInput("send is currently in progress".into()));
         };
-        emit_outbox_changed(&self.store, &self.events, Some(account_id.clone()));
+        emit_outbox_changed(
+            &self.events,
+            Some(account_id.clone()),
+            self.store.failed_send_count(None).unwrap_or(0),
+        );
         self.dispatch(&account_id, Command::DrainOperations);
         Ok(())
     }
@@ -1801,7 +1822,11 @@ impl Engine {
         let Some(deleted) = self.store.delete_outbox_operation(op_id)? else {
             return Err(Error::InvalidInput("send is currently in progress".into()));
         };
-        emit_outbox_changed(&self.store, &self.events, Some(deleted.account_id));
+        emit_outbox_changed(
+            &self.events,
+            Some(deleted.account_id),
+            self.store.failed_send_count(None).unwrap_or(0),
+        );
         Ok(())
     }
 
@@ -1816,7 +1841,11 @@ impl Engine {
             return Err(Error::InvalidInput("send is currently in progress".into()));
         };
         let draft = reconstruct_draft_from_outbox(&deleted, raw_blob, attachment_directory)?;
-        emit_outbox_changed(&self.store, &self.events, Some(deleted.account_id));
+        emit_outbox_changed(
+            &self.events,
+            Some(deleted.account_id),
+            self.store.failed_send_count(None).unwrap_or(0),
+        );
         Ok(draft)
     }
 
@@ -2739,41 +2768,15 @@ fn reconstruct_draft_from_outbox(
     })
 }
 
-pub(crate) fn emit_outbox_changed(store: &Store, events: &Events, account_id: Option<String>) {
-    let failed_count = store.failed_send_count(None).unwrap_or(0);
-    events.emit(CoreEvent::OutboxChanged {
-        account_id,
-        failed_count,
-        failed_op_id: None,
-        failed_subject: None,
-        failed_recipient: None,
-        error_message: None,
-    });
-}
-
-pub(crate) fn emit_outbox_failed_raw(
-    store: &Store,
-    events: &Events,
+struct PreparedOutboxFailure {
     op_id: i64,
     account_id: String,
     subject: Option<String>,
-    recipients: &[String],
+    recipients: Vec<String>,
     error_message: String,
-) {
-    let failed_count = store.failed_send_count(None).unwrap_or(1);
-    let subject = subject.filter(|value| !value.is_empty());
-    let recipient = recipients.first().cloned();
-    events.emit(CoreEvent::OutboxChanged {
-        account_id: Some(account_id),
-        failed_count,
-        failed_op_id: Some(op_id),
-        failed_subject: subject,
-        failed_recipient: recipient,
-        error_message: Some(error_message),
-    });
 }
 
-pub(crate) fn emit_outbox_failed_op(store: &Store, events: &Events, op: &OutboxOperation) {
+fn prepare_outbox_failed_op(store: &Store, op: &OutboxOperation) -> PreparedOutboxFailure {
     let (subject, recipients) = match serde_json::from_str::<Operation>(&op.payload) {
         Ok(Operation::Send {
             raw,
@@ -2789,16 +2792,77 @@ pub(crate) fn emit_outbox_failed_op(store: &Store, events: &Events, op: &OutboxO
         }
         _ => (None, Vec::new()),
     };
-    emit_outbox_failed_raw(
-        store,
-        events,
-        op.id,
-        op.account_id.clone(),
+    PreparedOutboxFailure {
+        op_id: op.id,
+        account_id: op.account_id.clone(),
         subject,
-        &recipients,
-        op.last_error
+        recipients,
+        error_message: op
+            .last_error
             .clone()
             .unwrap_or_else(|| "send interrupted while in progress".into()),
+    }
+}
+
+fn prepare_reset_in_flight_failed_sends(
+    store: &Store,
+    account_id: Option<&str>,
+) -> Result<(Vec<PreparedOutboxFailure>, u32)> {
+    let failed_sends = store.reset_in_flight_operations(account_id)?;
+    if failed_sends.is_empty() {
+        return Ok((Vec::new(), 0));
+    }
+    let prepared = failed_sends
+        .iter()
+        .map(|op| prepare_outbox_failed_op(store, op))
+        .collect();
+    let failed_count = store.failed_send_count(None).unwrap_or(1);
+    Ok((prepared, failed_count))
+}
+
+pub(crate) fn emit_outbox_changed(events: &Events, account_id: Option<String>, failed_count: u32) {
+    events.emit(CoreEvent::OutboxChanged {
+        account_id,
+        failed_count,
+        failed_op_id: None,
+        failed_subject: None,
+        failed_recipient: None,
+        error_message: None,
+    });
+}
+
+pub(crate) fn emit_outbox_failed_raw(
+    events: &Events,
+    op_id: i64,
+    account_id: String,
+    subject: Option<String>,
+    recipients: &[String],
+    error_message: String,
+    failed_count: u32,
+) {
+    let subject = subject.filter(|value| !value.is_empty());
+    let recipient = recipients.first().cloned();
+    events.emit(CoreEvent::OutboxChanged {
+        account_id: Some(account_id),
+        failed_count,
+        failed_op_id: Some(op_id),
+        failed_subject: subject,
+        failed_recipient: recipient,
+        error_message: Some(error_message),
+    });
+}
+
+pub(crate) fn emit_outbox_failed_op(store: &Store, events: &Events, op: &OutboxOperation) {
+    let failure = prepare_outbox_failed_op(store, op);
+    let failed_count = store.failed_send_count(None).unwrap_or(1);
+    emit_outbox_failed_raw(
+        events,
+        failure.op_id,
+        failure.account_id,
+        failure.subject,
+        &failure.recipients,
+        failure.error_message,
+        failed_count,
     );
 }
 
