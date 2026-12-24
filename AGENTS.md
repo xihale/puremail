@@ -98,10 +98,11 @@ To auto-format Go code before re-running checks:
 cd push-relay && gofmt -w .
 ```
 
-### Pre-commit / Secret Scanning (repository root)
+### Pre-commit / Security Scanning (repository root)
 
 ```bash
 pre-commit run --all-files
+trivy fs --severity CRITICAL,HIGH --ignore-unfixed --exit-code 1 .
 ```
 
 ### Required CI Status Check (`CI Gate`)
