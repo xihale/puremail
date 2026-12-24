@@ -1842,11 +1842,15 @@ fn no_blocking_calls_directly_in_async_methods() {
         let forbidden = [
             "mail_mime::render(",
             "mail_mime::attachment(",
+            "mail_mime::parse_summary(",
             "find_cached_contained_file(",
             "write_contained_file(",
             "reset_mailbox_uidvalidity(",
             "operations::held_uids(",
             "operations::update_payload(",
+            "legacy_subject_from_raw(",
+            "emit_outbox_failed_op(",
+            "map_headers_to_uids(",
         ];
 
         for (idx, raw_line) in source.lines().enumerate() {
@@ -3418,4 +3422,142 @@ fn benchmark_pending_op_blob_outbox_list_send_transitions_and_edit() {
     );
 
     std::fs::remove_dir_all(&dst_dir).ok();
+}
+
+#[test]
+fn update_servers_reset_in_flight_offloads_blocking_work_and_preserves_events() {
+    use std::sync::mpsc;
+    use std::time::Instant;
+
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .max_blocking_threads(16)
+        .enable_all()
+        .build()
+        .unwrap();
+
+    let directory =
+        std::env::temp_dir().join(format!("mail-sync-update-servers-{}", uuid::Uuid::new_v4()));
+    let engine = Engine::open(&directory, runtime.handle().clone()).unwrap();
+    let store = engine.store.clone();
+    let account = crate::test_support::account("alice");
+    store.insert_account(&account).unwrap();
+
+    let (event_tx, event_rx) = mpsc::channel();
+    engine.set_event_sink(Arc::new(move |event| {
+        let _ = event_tx.send(event);
+    }));
+
+    // Seed two in-flight send operations: one with an explicit subject and one legacy send
+    // whose subject must be parsed from operation_blob via legacy_subject_from_raw.
+    let explicit_op_id = operations::enqueue_send(
+        &store,
+        "alice",
+        b"From: alice@example.com\r\nTo: bob@example.com\r\nSubject: Explicit Subject\r\n\r\nhi\r\n",
+        "alice@example.com".into(),
+        vec!["bob@example.com".into()],
+        "Explicit Subject".into(),
+        operations::SendState::Sending,
+    )
+    .unwrap();
+    let legacy_payload = serde_json::to_string(&Operation::Send {
+        raw: String::new(),
+        envelope_from: "alice@example.com".into(),
+        recipients: vec!["carol@example.com".into()],
+        subject: None,
+        state: operations::SendState::Sending,
+    })
+    .unwrap();
+    let legacy_op_id = store
+        .enqueue_operation_with_blob(
+            "alice",
+            "send",
+            &legacy_payload,
+            b"From: alice@example.com\r\nTo: carol@example.com\r\nSubject: Legacy Blob Subject\r\n\r\nhi\r\n",
+            &[],
+            0,
+        )
+        .unwrap();
+    assert!(store.begin_operation(explicit_op_id).unwrap().is_some());
+    assert!(store.begin_operation(legacy_op_id).unwrap().is_some());
+
+    // Hold SQLite's writer lock on an external OS thread so any inline blocking call on the
+    // 2 Tokio worker threads would stall the concurrent timer probe.
+    let (lock_acquired_tx, lock_acquired_rx) = mpsc::channel();
+    let (release_lock_tx, release_lock_rx) = mpsc::channel();
+    let lock_store = store.clone();
+    let locker = std::thread::spawn(move || {
+        lock_store
+            .write_tx(|_tx| {
+                let _ = lock_acquired_tx.send(());
+                let _ = release_lock_rx.recv();
+                Ok(())
+            })
+            .unwrap();
+    });
+    lock_acquired_rx.recv().unwrap();
+
+    runtime.block_on(async {
+        let e1 = engine.clone();
+        let e2 = engine.clone();
+        let task1 = tokio::spawn(async move { e1.reset_in_flight_and_emit_failed("alice").await });
+        let task2 = tokio::spawn(async move { e2.reset_in_flight_and_emit_failed("alice").await });
+
+        // Give both spawned tasks a chance to enter reset_in_flight_and_emit_failed.
+        tokio::task::yield_now().await;
+
+        let probe_start = Instant::now();
+        for _ in 0..5 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let probe_elapsed = probe_start.elapsed();
+
+        let _ = release_lock_tx.send(());
+        task1.await.unwrap();
+        task2.await.unwrap();
+
+        assert!(
+            probe_elapsed < Duration::from_millis(150),
+            "2-thread Tokio runtime stalled under SQLite write lock ({probe_elapsed:?})"
+        );
+    });
+    locker.join().unwrap();
+
+    let mut events = Vec::new();
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while events.len() < 2 && Instant::now() < deadline {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        match event_rx.recv_timeout(remaining.min(Duration::from_millis(200))) {
+            Ok(event @ CoreEvent::OutboxChanged { .. }) => events.push(event),
+            Ok(_) => {}
+            Err(_) => break,
+        }
+    }
+    assert_eq!(
+        events.len(),
+        2,
+        "expected 2 OutboxChanged events: {events:?}"
+    );
+    assert_eq!(
+        events[0],
+        CoreEvent::OutboxChanged {
+            account_id: Some("alice".into()),
+            failed_count: 2,
+            failed_op_id: Some(explicit_op_id),
+            failed_subject: Some("Explicit Subject".into()),
+            failed_recipient: Some("bob@example.com".into()),
+            error_message: Some("send interrupted while in progress".into()),
+        }
+    );
+    assert_eq!(
+        events[1],
+        CoreEvent::OutboxChanged {
+            account_id: Some("alice".into()),
+            failed_count: 2,
+            failed_op_id: Some(legacy_op_id),
+            failed_subject: Some("Legacy Blob Subject".into()),
+            failed_recipient: Some("carol@example.com".into()),
+            error_message: Some("send interrupted while in progress".into()),
+        }
+    );
 }

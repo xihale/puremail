@@ -12,9 +12,11 @@ import androidx.glance.appwidget.action.actionStartActivity
 import top.xihale.puremail.MainActivity
 import top.xihale.puremail.push.NotificationHelper
 import top.xihale.puremail.push.SyncWorker
+import top.xihale.puremail.util.runSuspendCatching
 
 /**
- * Triggers an immediate background sync via [SyncWorker] and refreshes the widget state.
+ * Triggers an immediate background sync via [SyncWorker] and marks the widget as syncing
+ * until [SyncWorker] finishes and pushes a fresh snapshot.
  * Must keep a public zero-argument constructor for Glance reflection instantiation.
  */
 class RefreshInboxWidgetAction : ActionCallback {
@@ -23,8 +25,12 @@ class RefreshInboxWidgetAction : ActionCallback {
         glanceId: GlanceId,
         parameters: ActionParameters,
     ) {
-        SyncWorker.enqueueImmediate(context)
-        PureMailWidgetUpdater.requestUpdate(context)
+        PureMailWidgetUpdater.setSyncingState(context, isSyncing = true)
+        runSuspendCatching {
+            SyncWorker.enqueueImmediate(context)
+        }.onFailure {
+            PureMailWidgetUpdater.setSyncingState(context, isSyncing = false)
+        }
     }
 }
 

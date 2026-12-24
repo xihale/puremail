@@ -76,6 +76,7 @@ import top.xihale.puremail.core.ThreadReminder
 import top.xihale.puremail.core.ThreadScope
 import top.xihale.puremail.core.ThreadSummary
 import top.xihale.puremail.core.UnsubscribeOutcome
+import top.xihale.puremail.core.resolveInstantStreamKeys
 import top.xihale.puremail.data.cache.MemoryMailCache
 import top.xihale.puremail.data.cache.ThreadPageCacheKey
 import top.xihale.puremail.data.diagnostics.DiagnosticCategory
@@ -141,6 +142,9 @@ class MailRepository(
     private val onStreamNotificationsHandled: ((Collection<Int>) -> Unit)? = null,
     private val onSendFailureAlert: ((SendFailureAlert) -> Unit)? = null,
     private val onSendFailuresCleared: (() -> Unit)? = null,
+    private val onAccountsSynced: ((List<Account>) -> Unit)? = null,
+    private val onAccountUpserted: ((Account) -> Unit)? = null,
+    private val onAccountRemoved: ((String) -> Unit)? = null,
     private val diagnosticLogStore: DiagnosticLogStore? = null,
     private val localDraftFallbackStore: LocalDraftFallbackStore = InMemoryLocalDraftFallbackStore(),
 ) {
@@ -422,6 +426,7 @@ class MailRepository(
             val loadedAccounts = gateway.listAccounts()
             val ordered = applyAccountOrder(loadedAccounts, settingsRepository.settings.value.accountOrder)
             _accounts.value = ordered
+            runCatching { onAccountsSynced?.invoke(ordered) }
 
             if (unlockSecrets) {
                 unlockAllAccounts(ordered)
@@ -728,6 +733,8 @@ class MailRepository(
             _authRequiredAccountIds.update { it - account.id }
             if (refreshAfter) {
                 refreshAccountsAndMailboxes()
+            } else {
+                runCatching { onAccountUpserted?.invoke(account) }
             }
             if (syncPushRelay) {
                 scheduleAutoSyncNewAccountsToPushRelay(listOf(account))
@@ -848,6 +855,13 @@ class MailRepository(
         gateway.renameAccount(accountId, displayName)
         if (refreshAfter) {
             refreshAccountsAndMailboxes()
+        } else {
+            _accounts.value
+                .firstOrNull { it.id == accountId }
+                ?.copy(displayName = displayName)
+                ?.let { updated ->
+                    runCatching { onAccountUpserted?.invoke(updated) }
+                }
         }
     }
 
@@ -867,6 +881,7 @@ class MailRepository(
             gateway.removeAccount(accountId)
             secretStore.deleteAccountSecrets(accountId)
             accountAvatarRepository?.removeAccount(accountId)
+            runCatching { onAccountRemoved?.invoke(accountId) }
             memoryCache.clearAll()
             _authRequiredAccountIds.update { it - accountId }
             _syncStates.update { it - accountId }
@@ -1058,15 +1073,13 @@ class MailRepository(
             }.distinctUntilChanged()
         return combine(mailboxTriggers, configFlow) { _, config -> config }
             .mapLatest { config ->
-                runSuspendCatching {
-                    gateway.getBurstBundle(
-                        accountId = accountId,
-                        mailboxId = mailboxId,
-                        streamKey = streamKey,
-                        bundleId = bundleId,
-                        config = config,
-                    )
-                }.getOrNull()
+                gateway.getBurstBundle(
+                    accountId = accountId,
+                    mailboxId = mailboxId,
+                    streamKey = streamKey,
+                    bundleId = bundleId,
+                    config = config,
+                )
             }.flowOn(ioDispatcher)
     }
 
@@ -1082,13 +1095,11 @@ class MailRepository(
 
             if (mailboxId.isNotBlank()) {
                 val page =
-                    runSuspendCatching {
-                        listThreads(
-                            scope = ThreadScope.Mailbox(mailboxId),
-                            limit = limit,
-                        )
-                    }.getOrNull()
-                page?.threads?.forEach { thread ->
+                    listThreads(
+                        scope = ThreadScope.Mailbox(mailboxId),
+                        limit = limit,
+                    )
+                page.threads.forEach { thread ->
                     if (thread.threadId in memberThreadIds && (accountId.isBlank() || thread.accountId == accountId)) {
                         byThreadId.putIfAbsent(thread.threadId, thread)
                     }
@@ -1097,13 +1108,11 @@ class MailRepository(
 
             if (byThreadId.size < memberThreadIds.size) {
                 val unifiedPage =
-                    runSuspendCatching {
-                        listThreads(
-                            scope = ThreadScope.Unified,
-                            limit = limit,
-                        )
-                    }.getOrNull()
-                unifiedPage?.threads?.forEach { thread ->
+                    listThreads(
+                        scope = ThreadScope.Unified,
+                        limit = limit,
+                    )
+                unifiedPage.threads.forEach { thread ->
                     if (thread.threadId in memberThreadIds && (accountId.isBlank() || thread.accountId == accountId)) {
                         byThreadId.putIfAbsent(thread.threadId, thread)
                     }
@@ -1123,12 +1132,10 @@ class MailRepository(
                 for (otherMailboxId in extraMailboxes) {
                     if (byThreadId.size >= memberThreadIds.size) break
                     val page =
-                        runSuspendCatching {
-                            listThreads(
-                                scope = ThreadScope.Mailbox(otherMailboxId),
-                                limit = limit,
-                            )
-                        }.getOrNull() ?: continue
+                        listThreads(
+                            scope = ThreadScope.Mailbox(otherMailboxId),
+                            limit = limit,
+                        )
                     page.threads.forEach { thread ->
                         if (thread.threadId in memberThreadIds && thread.accountId == accountId) {
                             byThreadId.putIfAbsent(thread.threadId, thread)
@@ -2154,31 +2161,6 @@ class MailRepository(
         internal fun instantStreamKeysFrom(
             rules: List<StreamRule>,
             accountId: String? = null,
-        ): List<String> {
-            val streamRules = rules.filter { it.scopeKind == StreamScopeKind.STREAM }
-            if (accountId != null) {
-                val effective = LinkedHashMap<String, DeliveryMode>()
-                for (rule in streamRules) {
-                    if (rule.accountId == null) {
-                        val key = rule.scopeValue.trim()
-                        if (key.isNotEmpty()) effective[key] = rule.deliveryMode
-                    }
-                }
-                for (rule in streamRules) {
-                    if (rule.accountId == accountId) {
-                        val key = rule.scopeValue.trim()
-                        if (key.isNotEmpty()) effective[key] = rule.deliveryMode
-                    }
-                }
-                return effective.filterValues { it == DeliveryMode.INSTANT }.keys.toList()
-            }
-            return streamRules
-                .asSequence()
-                .filter { it.deliveryMode == DeliveryMode.INSTANT }
-                .map { it.scopeValue.trim() }
-                .filter { it.isNotEmpty() }
-                .distinct()
-                .toList()
-        }
+        ): List<String> = rules.resolveInstantStreamKeys(accountId)
     }
 }

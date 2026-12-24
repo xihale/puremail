@@ -45,6 +45,7 @@ data class PureMailWidgetSnapshot(
     val threads: List<WidgetThreadItem> = emptyList(),
     val useDynamicColor: Boolean = false,
     val pureDark: Boolean = false,
+    val isSyncing: Boolean = false,
 )
 
 /**
@@ -166,6 +167,52 @@ object PureMailWidgetUpdater {
     }
 
     /**
+     * Marks active [PureMailInboxWidget] snapshots with [isSyncing] so manual refresh taps can
+     * render immediate progress feedback before [SyncWorker] completes and pushes a fresh snapshot.
+     */
+    suspend fun setSyncingState(
+        context: Context,
+        isSyncing: Boolean,
+    ) {
+        val appContext = context.applicationContext
+        runSuspendCatching {
+            val manager = GlanceAppWidgetManager(appContext)
+            val glanceIds = manager.getGlanceIds(PureMailInboxWidget::class.java)
+            if (glanceIds.isEmpty()) return
+
+            var fallbackSnapshot: PureMailWidgetSnapshot? = null
+            val widget = PureMailInboxWidget()
+
+            for (glanceId in glanceIds) {
+                val currentEncoded =
+                    runSuspendCatching {
+                        getAppWidgetState(appContext, PreferencesGlanceStateDefinition, glanceId)[KEY_SNAPSHOT_JSON]
+                    }.getOrNull()
+                val baseSnapshot =
+                    decodeSnapshot(currentEncoded)
+                        ?: fallbackSnapshot
+                        ?: loadWidgetSnapshot(appContext).also { fallbackSnapshot = it }
+                val updatedSnapshot =
+                    if (baseSnapshot.isLocked) {
+                        baseSnapshot.copy(isSyncing = false)
+                    } else {
+                        baseSnapshot.copy(isSyncing = isSyncing)
+                    }
+                val encoded = encodeSnapshot(updatedSnapshot)
+                if (currentEncoded == encoded) continue
+
+                updateAppWidgetState(appContext, glanceId) { prefs ->
+                    prefs[KEY_SNAPSHOT_JSON] = encoded
+                    prefs[KEY_REVISION] = (prefs[KEY_REVISION] ?: 0) + 1
+                }
+                widget.update(appContext, glanceId)
+            }
+        }.onFailure { err ->
+            Log.w(TAG, "Widget syncing state update failed (${err::class.simpleName})", err)
+        }
+    }
+
+    /**
      * Pushes a fresh snapshot into all active [PureMailInboxWidget] instances and triggers an
      * explicit Glance update. Safe to call from background workers.
      */
@@ -222,7 +269,7 @@ object PureMailWidgetUpdater {
 
         val timestampLabel =
             formatWidgetTimestamp(
-                epochSeconds = thread.lastReceivedAt,
+                epochMillis = thread.lastReceivedAt,
                 nowInstant = nowInstant,
                 zoneId = zoneId,
                 is24Hour = is24Hour,
@@ -241,15 +288,15 @@ object PureMailWidgetUpdater {
     }
 
     internal fun formatWidgetTimestamp(
-        epochSeconds: Double,
+        epochMillis: Double,
         nowInstant: Instant,
         zoneId: ZoneId,
         is24Hour: Boolean,
         yesterdayLabel: String,
         locale: Locale = Locale.getDefault(),
     ): String {
-        if (!epochSeconds.isFinite() || epochSeconds <= 0.0) return ""
-        val messageZoned = Instant.ofEpochSecond(epochSeconds.toLong()).atZone(zoneId)
+        if (!epochMillis.isFinite() || epochMillis <= 0.0) return ""
+        val messageZoned = Instant.ofEpochMilli(epochMillis.toLong()).atZone(zoneId)
         val today: LocalDate = nowInstant.atZone(zoneId).toLocalDate()
         val messageDate: LocalDate = messageZoned.toLocalDate()
 

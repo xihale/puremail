@@ -23,6 +23,7 @@ import top.xihale.puremail.core.ServerConfig
 import top.xihale.puremail.core.ServerEndpoint
 import top.xihale.puremail.core.SignInRequest
 import top.xihale.puremail.data.MailRepository
+import top.xihale.puremail.navigation.RouteLaunchState
 import top.xihale.puremail.util.UserFacingErrorMapper
 import top.xihale.puremail.util.isValidEmailAddress
 import top.xihale.puremail.util.runSuspendCatching
@@ -418,7 +419,9 @@ class AddAccountViewModel(
 
         val authProvider = state.provider.oauthAuthentication
         if (authProvider != null) {
+            val providerName = state.provider.name
             viewModelScope.launch {
+                RouteLaunchState.pendingOAuthProviderName = providerName
                 _uiState.update {
                     it.copy(activeOp = AccountSetupOp.CONNECTING, error = null, errorText = null, isOAuthError = false)
                 }
@@ -435,6 +438,9 @@ class AddAccountViewModel(
                         )
                     }
                 }.onFailure { err ->
+                    if (RouteLaunchState.pendingOAuthProviderName == providerName) {
+                        RouteLaunchState.pendingOAuthProviderName = null
+                    }
                     val (msg, loc) =
                         friendlyError(
                             err,
@@ -452,7 +458,9 @@ class AddAccountViewModel(
         // Server-side OAuth for custom servers that advertise OAuth support.
         if (state.discoveredOAuthIssuer != null) {
             val serverConfig = buildServerConfig(state) ?: return
+            val providerName = state.provider.name
             viewModelScope.launch {
+                RouteLaunchState.pendingOAuthProviderName = providerName
                 _uiState.update {
                     it.copy(activeOp = AccountSetupOp.CONNECTING, error = null, errorText = null, isOAuthError = false)
                 }
@@ -461,6 +469,9 @@ class AddAccountViewModel(
                 }.onSuccess { request ->
                     _uiState.update { it.copy(activeOp = null, pendingSignInRequest = request, isOAuthError = false) }
                 }.onFailure { err ->
+                    if (RouteLaunchState.pendingOAuthProviderName == providerName) {
+                        RouteLaunchState.pendingOAuthProviderName = null
+                    }
                     val (msg, loc) =
                         friendlyError(
                             err,
@@ -778,6 +789,12 @@ class AddAccountViewModel(
             else -> {
                 fallback to LocalizedText(mapped.messageRes, mapped.formatArgs)
             }
+        }
+    }
+
+    override fun onCleared() {
+        if (RouteLaunchState.pendingOAuthProviderName == _uiState.value.provider.name) {
+            RouteLaunchState.pendingOAuthProviderName = null
         }
     }
 
