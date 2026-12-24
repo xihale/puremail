@@ -9,6 +9,7 @@ import top.xihale.puremail.core.NewMessage
 import top.xihale.puremail.core.StreamNotificationState
 import top.xihale.puremail.core.StreamRule
 import top.xihale.puremail.core.StreamScopeKind
+import top.xihale.puremail.core.resolveEffectiveRule
 import top.xihale.puremail.data.UserSettings
 import top.xihale.puremail.util.PickupCodeExtractor
 import top.xihale.puremail.util.ScheduleExtractor
@@ -586,37 +587,14 @@ object NotificationPolicy {
         category: Category,
         rules: List<StreamRule>,
     ): DeliveryMode? {
-        val normalizedStream = streamKey?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
         val normalizedSender = senderEmail?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
         val normalizedDomain = senderDomainFor(normalizedSender)
         val normalizedCategory = categoryScopeValue(category)
 
-        fun findMatch(
-            kind: StreamScopeKind,
-            value: String,
-        ): DeliveryMode? {
-            var globalMatch: DeliveryMode? = null
-            for (rule in rules) {
-                if (rule.scopeKind != kind || rule.scopeValue.trim().lowercase() != value) continue
-                when (rule.accountId) {
-                    accountId -> return rule.deliveryMode
-                    null -> globalMatch = rule.deliveryMode
-                    else -> Unit
-                }
-            }
-            return globalMatch
-        }
-
-        if (normalizedStream != null) {
-            findMatch(StreamScopeKind.STREAM, normalizedStream)?.let { return it }
-        }
-        if (normalizedSender != null) {
-            findMatch(StreamScopeKind.SENDER, normalizedSender)?.let { return it }
-        }
-        if (normalizedDomain != null) {
-            findMatch(StreamScopeKind.DOMAIN, normalizedDomain)?.let { return it }
-        }
-        return findMatch(StreamScopeKind.CATEGORY, normalizedCategory)
+        rules.resolveEffectiveRule(accountId, StreamScopeKind.STREAM, streamKey)?.let { return it.deliveryMode }
+        rules.resolveEffectiveRule(accountId, StreamScopeKind.SENDER, normalizedSender)?.let { return it.deliveryMode }
+        rules.resolveEffectiveRule(accountId, StreamScopeKind.DOMAIN, normalizedDomain)?.let { return it.deliveryMode }
+        return rules.resolveEffectiveRule(accountId, StreamScopeKind.CATEGORY, normalizedCategory)?.deliveryMode
     }
 
     /**

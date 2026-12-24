@@ -119,6 +119,7 @@ import top.xihale.puremail.core.EmailSummary
 import top.xihale.puremail.core.RenderedBody
 import top.xihale.puremail.core.StreamRule
 import top.xihale.puremail.core.StreamScopeKind
+import top.xihale.puremail.core.resolveEffectiveRule
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SettingsRepository
 import top.xihale.puremail.data.TimeFormatPreference
@@ -2106,19 +2107,11 @@ private fun DeliveryCadenceSheet(
 
     val matchingRule =
         remember(streamRules, accountId, selectedScope, currentScopeValue) {
-            if (currentScopeValue.isNullOrBlank()) {
-                null
-            } else {
-                streamRules.firstOrNull {
-                    it.accountId == accountId &&
-                        it.scopeKind == selectedScope &&
-                        it.scopeValue.equals(currentScopeValue, ignoreCase = true)
-                } ?: streamRules.firstOrNull {
-                    it.accountId == null &&
-                        it.scopeKind == selectedScope &&
-                        it.scopeValue.equals(currentScopeValue, ignoreCase = true)
-                }
-            }
+            streamRules.resolveEffectiveRule(
+                accountId = accountId,
+                scopeKind = selectedScope,
+                scopeValue = currentScopeValue,
+            )
         }
 
     var selectedMode by remember(selectedScope, matchingRule) {
