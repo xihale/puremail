@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"net"
 	"net/http"
 	"net/netip"
@@ -258,7 +259,7 @@ func hasControlChars(s string) bool {
 
 func parseAuthTokens(authTokensEnv, legacyAuthTokenEnv string) map[string]string {
 	tokens := make(map[string]string)
-	for _, entry := range strings.Split(authTokensEnv, ",") {
+	for entry := range strings.SplitSeq(authTokensEnv, ",") {
 		entry = strings.TrimSpace(entry)
 		if entry == "" {
 			continue
@@ -400,8 +401,7 @@ func (s *relayServer) withAuth(next http.HandlerFunc) http.HandlerFunc {
 func decodeJSONBody(w http.ResponseWriter, r *http.Request, maxBytes int64, dst any) bool {
 	r.Body = http.MaxBytesReader(w, r.Body, maxBytes)
 	if err := json.NewDecoder(r.Body).Decode(dst); err != nil {
-		var maxErr *http.MaxBytesError
-		if errors.As(err, &maxErr) {
+		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 			writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "request body too large"})
 			return false
 		}
@@ -815,10 +815,7 @@ func (s *relayServer) dispatchWakeup(ctx context.Context, userID string, payload
 
 	// Fan out concurrently across multiple devices with bounded parallelism so one
 	// slow or unreachable distributor endpoint cannot stall delivery to other devices.
-	concurrency := maxWakeupFanout
-	if len(devices) < concurrency {
-		concurrency = len(devices)
-	}
+	concurrency := min(len(devices), maxWakeupFanout)
 	sem := make(chan struct{}, concurrency)
 	var (
 		wg       sync.WaitGroup
@@ -992,9 +989,7 @@ func (s *relayServer) cloneStateLocked() store.PersistentState {
 	out := store.PersistentState{Users: make(map[string]store.UserState, len(s.users))}
 	for uid, u := range s.users {
 		devs := make(map[string]store.DeviceRecord, len(u.Devices))
-		for k, v := range u.Devices {
-			devs[k] = v
-		}
+		maps.Copy(devs, u.Devices)
 		accs := append([]store.AccountRecord(nil), u.Accounts...)
 		out.Users[uid] = store.UserState{Devices: devs, Accounts: accs}
 	}
@@ -1222,7 +1217,7 @@ func main() {
 	upProvider := relay.NewUnifiedPushProvider()
 	if upAuthToken := strings.TrimSpace(os.Getenv("UP_AUTH_TOKEN")); upAuthToken != "" {
 		var upAuthHosts []string
-		for _, h := range strings.Split(os.Getenv("UP_AUTH_HOSTS"), ",") {
+		for h := range strings.SplitSeq(os.Getenv("UP_AUTH_HOSTS"), ",") {
 			if trimmed := strings.ToLower(strings.TrimSpace(h)); trimmed != "" {
 				upAuthHosts = append(upAuthHosts, trimmed)
 			}

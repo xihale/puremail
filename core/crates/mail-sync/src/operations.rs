@@ -109,6 +109,7 @@ pub fn backoff_ms(attempts: u32) -> i64 {
         .min(MAX_BACKOFF_MS)
 }
 
+#[cfg(test)]
 pub fn enqueue_keywords(
     store: &Store,
     account_id: &str,

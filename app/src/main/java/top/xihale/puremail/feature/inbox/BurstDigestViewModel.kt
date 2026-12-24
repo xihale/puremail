@@ -94,6 +94,7 @@ class BurstDigestViewModel(
     private val initialStreamLabel: String = "",
     private val initialWindowStart: Double = 0.0,
     private val initialWindowEnd: Double = 0.0,
+    private val initialMemberThreadIds: List<String> = emptyList(),
     private val ioDispatcher: CoroutineDispatcher = mailRepository.ioDispatcher,
 ) : ViewModel() {
     private val _uiState =
@@ -130,6 +131,10 @@ class BurstDigestViewModel(
                     mailboxId = mailboxId,
                     streamKey = streamKey,
                     bundleId = bundleId,
+                    memberThreadIds = initialMemberThreadIds,
+                    fallbackStreamLabel = initialStreamLabel,
+                    fallbackWindowStart = initialWindowStart,
+                    fallbackWindowEnd = initialWindowEnd,
                 ).collect { bundle ->
                     _uiState.update { current ->
                         current.copy(
@@ -318,6 +323,7 @@ class BurstDigestViewModel(
         private val initialStreamLabel: String = "",
         private val initialWindowStart: Double = 0.0,
         private val initialWindowEnd: Double = 0.0,
+        private val initialMemberThreadIds: List<String> = emptyList(),
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T =
@@ -331,6 +337,7 @@ class BurstDigestViewModel(
                 initialStreamLabel = initialStreamLabel,
                 initialWindowStart = initialWindowStart,
                 initialWindowEnd = initialWindowEnd,
+                initialMemberThreadIds = initialMemberThreadIds,
             ) as T
     }
 }

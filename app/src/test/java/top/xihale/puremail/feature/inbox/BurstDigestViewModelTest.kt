@@ -38,7 +38,7 @@ import top.xihale.puremail.data.InMemorySettingsRepository
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SettingsRepository
 import top.xihale.puremail.data.UndoManager
-import top.xihale.puremail.data.UserSettings
+import top.xihale.puremail.navigation.buildDigestBundleId
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -354,5 +354,56 @@ class BurstDigestViewModelTest {
             assertEquals(0, keywordWrites.get())
             assertTrue(events.isEmpty())
             collector.cancel()
+        }
+
+    @Test
+    fun `notif_digest hydrates initialMemberThreadIds reactively through BurstDigestViewModel`() =
+        runTest(testDispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = false)
+            val inboxId = seedBurstInbox(gateway, count = 3)
+            val settings = InMemorySettingsRepository()
+            val undo = UndoManager(backgroundScope)
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, undo, backgroundScope, testDispatcher)
+            repo.boot()
+            advanceUntilIdle()
+
+            val targetThreads = repo.listThreads(ThreadScope.Mailbox(inboxId)).threads.take(2)
+            val memberIds = targetThreads.map { it.threadId }
+            val bundleId =
+                buildDigestBundleId(
+                    accountId = targetThreads.first().accountId,
+                    streamKey = "",
+                    threadIds = memberIds,
+                )
+
+            val vm =
+                BurstDigestViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    accountId = targetThreads.first().accountId,
+                    mailboxId = "",
+                    streamKey = "",
+                    bundleId = bundleId,
+                    initialStreamLabel = "Scheduled Digest",
+                    initialMemberThreadIds = memberIds,
+                    ioDispatcher = testDispatcher,
+                )
+            advanceUntilIdle()
+
+            assertFalse(vm.uiState.value.isLoading)
+            assertEquals("Scheduled Digest", vm.uiState.value.streamLabel)
+            assertEquals(
+                memberIds.toSet(),
+                vm.uiState.value.memberThreads
+                    .map { it.threadId }
+                    .toSet(),
+            )
+            assertEquals(2, vm.uiState.value.unreadCount)
+
+            vm.markAllRead(undoMessage = "2 marked read")
+            advanceTimeBy(200)
+            advanceUntilIdle()
+
+            assertEquals(0, vm.uiState.value.unreadCount)
         }
 }
