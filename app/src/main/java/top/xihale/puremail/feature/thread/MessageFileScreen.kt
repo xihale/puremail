@@ -50,6 +50,7 @@ import top.xihale.puremail.feature.inbox.formatFileSize
 import top.xihale.puremail.feature.inbox.formatFullDateTime
 import top.xihale.puremail.feature.inbox.primarySenderEmail
 import top.xihale.puremail.feature.inbox.primarySenderLabel
+import top.xihale.puremail.theme.LocalIs24HourClock
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.AccountAvatar
 import top.xihale.puremail.ui.components.EmptyState
@@ -223,9 +224,13 @@ fun MessageFileScreen(
                                                     color = MaterialTheme.colorScheme.onSurface,
                                                 )
                                                 saved.date?.let { epoch ->
+                                                    val is24HourSystem = LocalIs24HourClock.current
                                                     val formattedDate =
-                                                        remember(epoch) {
-                                                            formatFullDateTime(epoch.toDouble())
+                                                        remember(epoch, is24HourSystem) {
+                                                            formatFullDateTime(
+                                                                epochMillis = epoch.toDouble(),
+                                                                is24HourSystem = is24HourSystem,
+                                                            )
                                                         }
                                                     Text(
                                                         text = formattedDate,

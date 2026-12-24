@@ -465,9 +465,11 @@
     <string name="remind_select_time">Select time</string>
     <string name="remind_set">Set reminder</string>
     <string name="remind_later_today">Later today</string>
+    <string name="remind_this_evening">This evening</string>
     <string name="remind_tomorrow">Tomorrow</string>
     <string name="remind_this_weekend">This weekend</string>
     <string name="remind_next_week">Next week</string>
+    <string name="remind_past_time_error">Choose a time in the future</string>
 
     <!-- Thread / CalendarInviteCard / MessageFileScreen / ThreadScreen / ThreadViewModel -->
     <string name="thread_invite_accept">Accept</string>
