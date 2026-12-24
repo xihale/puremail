@@ -1,5 +1,7 @@
 use std::borrow::Cow;
 use std::cell::RefCell;
+use std::io::{self, Write};
+#[cfg(test)]
 use std::ops::ControlFlow;
 use std::sync::LazyLock;
 
@@ -57,14 +59,6 @@ static SANITIZER: LazyLock<ammonia::Builder<'static>> = LazyLock::new(|| {
         .url_relative(ammonia::UrlRelative::Deny)
         .link_rel(Some("noopener noreferrer"))
         .attribute_filter(|element, attribute, value| match attribute {
-            "style" => {
-                let sanitized = sanitize_css(value);
-                if sanitized.trim().is_empty() {
-                    None
-                } else {
-                    Some(Cow::Owned(sanitized))
-                }
-            }
             "background" => {
                 if is_dangerous_background(value) {
                     None
@@ -95,8 +89,12 @@ static SANITIZER: LazyLock<ammonia::Builder<'static>> = LazyLock::new(|| {
 });
 
 pub(crate) fn sanitize_html(raw_html: &str) -> String {
-    let cleaned = SANITIZER.clean(raw_html).to_string();
-    post_process_html(&cleaned)
+    let cleaned = SANITIZER.clean(raw_html);
+    let mut writer = HtmlPostProcessWriter::new(raw_html.len());
+    cleaned
+        .write_to(&mut writer)
+        .expect("in-memory HTML post-processing writer is infallible");
+    writer.finish()
 }
 
 struct AsciiPrefix {
@@ -316,12 +314,12 @@ fn skip_statement_tokens(parser: &mut Parser<'_>) {
     }
 }
 
-/// Sanitizes CSS from `<style>` blocks and inline `style="..."` attributes using `cssparser`.
+/// Sanitizes CSS from `<style>` blocks using `cssparser`.
 pub(crate) fn sanitize_css(input: &str) -> String {
     let decommented = strip_comments_via_cssparser(input);
     let mut parser = Parser::new(&decommented);
     let mut out = String::with_capacity(decommented.len());
-    sanitize_css_tokens(&mut parser, &mut out, 0);
+    sanitize_css_tokens(&mut parser, &mut out, 0, None);
     // Escape `<` so unescaped CSS sequences (e.g. `\3c /style\3e`) cannot close `<style>` in HTML.
     if out.contains('<') {
         out = out.replace('<', "\\3c ");
@@ -329,7 +327,28 @@ pub(crate) fn sanitize_css(input: &str) -> String {
     out
 }
 
-fn sanitize_css_tokens(parser: &mut Parser<'_>, out: &mut String, depth: usize) {
+/// Sanitizes an inline `style="..."` attribute into `out` and classifies its declarations in a
+/// single `cssparser` pass.
+fn sanitize_and_parse_inline_style_into(input: &str, out: &mut String) -> ParsedInlineStyle {
+    out.clear();
+    let decommented = strip_comments_via_cssparser(input);
+    let mut parser = Parser::new(&decommented);
+    let mut tracker = InlineStyleTracker::new();
+    sanitize_css_tokens(&mut parser, out, 0, Some(&mut tracker));
+    if out.contains('<') {
+        let escaped = out.replace('<', "\\3c ");
+        out.clear();
+        out.push_str(&escaped);
+    }
+    tracker.parsed
+}
+
+fn sanitize_css_tokens(
+    parser: &mut Parser<'_>,
+    out: &mut String,
+    depth: usize,
+    mut inline_tracker: Option<&mut InlineStyleTracker>,
+) {
     while let Ok(tok) = parser.next_including_whitespace_and_comments() {
         let token = tok.clone();
 
@@ -343,6 +362,9 @@ fn sanitize_css_tokens(parser: &mut Parser<'_>, out: &mut String, depth: usize) 
                     || kw.eq_ignore_ascii_case("namespace") =>
             {
                 skip_statement_tokens(parser);
+                if let Some(tracker) = inline_tracker.as_deref_mut() {
+                    tracker.reset();
+                }
             }
 
             // 2. Drop `behavior:` / `-moz-binding:` declarations and standalone `javascript:` / `vbscript:` schemes.
@@ -355,9 +377,15 @@ fn sanitize_css_tokens(parser: &mut Parser<'_>, out: &mut String, depth: usize) 
                 let saved = parser.state();
                 if matches!(parser.next(), Ok(Token::Colon)) {
                     skip_statement_tokens(parser);
+                    if let Some(tracker) = inline_tracker.as_deref_mut() {
+                        tracker.reset();
+                    }
                     continue;
                 }
                 parser.reset(&saved);
+                if let Some(tracker) = inline_tracker.as_deref_mut() {
+                    tracker.on_token(&token);
+                }
                 let _ = token.to_css(out);
             }
 
@@ -398,11 +426,17 @@ fn sanitize_css_tokens(parser: &mut Parser<'_>, out: &mut String, depth: usize) 
                             if ended_with_semicolon {
                                 out.push(';');
                             }
+                            if let Some(tracker) = inline_tracker.as_deref_mut() {
+                                tracker.reset();
+                            }
                             continue;
                         }
                     }
                 }
                 parser.reset(&saved);
+                if let Some(tracker) = inline_tracker.as_deref_mut() {
+                    tracker.on_token(&token);
+                }
                 let _ = token.to_css(out);
             }
 
@@ -410,12 +444,22 @@ fn sanitize_css_tokens(parser: &mut Parser<'_>, out: &mut String, depth: usize) 
             Token::Function(ref name) if name.eq_ignore_ascii_case("expression") => {
                 let _ = parser.parse_nested_block(|_| Ok::<_, ParseError<()>>(()));
                 out.push_str("none");
+                if let Some(tracker) = inline_tracker.as_deref_mut() {
+                    tracker.on_token(&Token::Ident("none".into()));
+                }
             }
 
             // 5. Filter `url("...")` function calls.
             Token::Function(ref name) if name.eq_ignore_ascii_case("url") => {
-                if !write_sanitized_url_function(parser, out) {
+                if write_sanitized_url_function(parser, out) {
+                    if let Some(tracker) = inline_tracker.as_deref_mut() {
+                        tracker.on_token(&token);
+                    }
+                } else {
                     out.push_str("none");
+                    if let Some(tracker) = inline_tracker.as_deref_mut() {
+                        tracker.on_token(&Token::Ident("none".into()));
+                    }
                 }
             }
 
@@ -429,6 +473,9 @@ fn sanitize_css_tokens(parser: &mut Parser<'_>, out: &mut String, depth: usize) 
                 if depth >= MAX_CSS_DEPTH {
                     let _ = parser.parse_nested_block(|_| Ok::<_, ParseError<()>>(()));
                     out.push_str("none");
+                    if let Some(tracker) = inline_tracker.as_deref_mut() {
+                        tracker.on_token(&Token::Ident("none".into()));
+                    }
                     continue;
                 }
                 let mut nested_out = String::new();
@@ -444,10 +491,16 @@ fn sanitize_css_tokens(parser: &mut Parser<'_>, out: &mut String, depth: usize) 
                 });
                 if has_dangerous_url {
                     out.push_str("none");
+                    if let Some(tracker) = inline_tracker.as_deref_mut() {
+                        tracker.on_token(&Token::Ident("none".into()));
+                    }
                 } else {
                     let _ = token.to_css(out);
                     out.push_str(&nested_out);
                     out.push(')');
+                    if let Some(tracker) = inline_tracker.as_deref_mut() {
+                        tracker.on_token(&token);
+                    }
                 }
             }
 
@@ -455,24 +508,42 @@ fn sanitize_css_tokens(parser: &mut Parser<'_>, out: &mut String, depth: usize) 
             Token::UnquotedUrl(ref url) => {
                 if is_dangerous_css_url(url) {
                     out.push_str("none");
+                    if let Some(tracker) = inline_tracker.as_deref_mut() {
+                        tracker.on_token(&Token::Ident("none".into()));
+                    }
                 } else {
                     let _ = token.to_css(out);
+                    if let Some(tracker) = inline_tracker.as_deref_mut() {
+                        tracker.on_token(&token);
+                    }
                 }
             }
 
             Token::BadUrl(_) => {
                 out.push_str("none");
+                if let Some(tracker) = inline_tracker.as_deref_mut() {
+                    tracker.on_token(&Token::Ident("none".into()));
+                }
             }
 
             Token::BadString(_) => {
                 out.push_str("\"\"");
+                if let Some(tracker) = inline_tracker.as_deref_mut() {
+                    tracker.on_token(&Token::QuotedString("".into()));
+                }
             }
 
             Token::QuotedString(ref s) => {
                 if is_dangerous_scheme_string(s) {
                     out.push_str("\"\"");
+                    if let Some(tracker) = inline_tracker.as_deref_mut() {
+                        tracker.on_token(&Token::QuotedString("".into()));
+                    }
                 } else {
                     let _ = token.to_css(out);
+                    if let Some(tracker) = inline_tracker.as_deref_mut() {
+                        tracker.on_token(&token);
+                    }
                 }
             }
 
@@ -481,10 +552,22 @@ fn sanitize_css_tokens(parser: &mut Parser<'_>, out: &mut String, depth: usize) 
             | Token::ParenthesisBlock
             | Token::SquareBracketBlock
             | Token::CurlyBracketBlock => {
-                walk_nested_css_block(parser, &token, None, out, depth, sanitize_css_tokens);
+                let is_curly = matches!(token, Token::CurlyBracketBlock);
+                walk_nested_css_block(parser, &token, None, out, depth, |nested, out, next| {
+                    sanitize_css_tokens(nested, out, next, None);
+                });
+                if let Some(tracker) = inline_tracker.as_deref_mut() {
+                    tracker.on_token(&token);
+                    if is_curly {
+                        tracker.reset();
+                    }
+                }
             }
 
             _ => {
+                if let Some(tracker) = inline_tracker.as_deref_mut() {
+                    tracker.on_token(&token);
+                }
                 let _ = token.to_css(out);
             }
         }
@@ -536,7 +619,9 @@ fn sanitize_url_function_tokens(
                 *has_dangerous_url = true;
             }
             Token::Function(ref name) if name.eq_ignore_ascii_case("type") => {
-                if !walk_nested_css_block(parser, &token, None, out, depth, sanitize_css_tokens) {
+                if !walk_nested_css_block(parser, &token, None, out, depth, |nested, out, next| {
+                    sanitize_css_tokens(nested, out, next, None);
+                }) {
                     *has_dangerous_url = true;
                 }
             }
@@ -564,23 +649,107 @@ fn sanitize_url_function_tokens(
     }
 }
 
-/// Post-processes `ammonia`-cleaned HTML via `html5ever`'s tokenizer to:
-/// 1. Sanitize CSS inside `<style>...</style>` blocks with `cssparser`.
+/// Post-processes `ammonia`-cleaned HTML streamed via `std::io::Write` into `html5ever`'s tokenizer to:
+/// 1. Sanitize CSS inside `<style>...</style>` blocks and inline `style="..."` attributes with `cssparser`.
 /// 2. Strip remote `1x1` / `0x0` or hidden (`display:none` / `visibility:hidden`) tracking pixel `<img>` elements.
 /// 3. Strip hidden email preheader nodes whose inline style marks them hidden while preserving
 ///    legitimate layout/image wrappers and `<details>` disclosures.
 /// 4. Collapse/strip zero-width preheader spacer floods (`&zwnj;`, `&nbsp;`, `\u{200B}`, `\u{200C}`,
 ///    `\u{200D}`, `\u{FEFF}`, `\u{034F}`, `\u{00AD}` runs).
-fn post_process_html(html: &str) -> String {
-    let sink = HtmlPostProcessor::new(html.len());
-    let tokenizer = Tokenizer::new(sink, TokenizerOpts::default());
-    let buffer = BufferQueue::default();
-    buffer.push_back(StrTendril::from(html));
-    while !buffer.is_empty() {
-        let _ = tokenizer.feed(&buffer);
+const STREAM_BUFFER_CAPACITY: usize = 8 * 1024;
+
+struct HtmlPostProcessWriter {
+    tokenizer: Tokenizer<HtmlPostProcessor>,
+    buffer: BufferQueue,
+    pending: Vec<u8>,
+}
+
+impl HtmlPostProcessWriter {
+    fn new(capacity: usize) -> Self {
+        Self {
+            tokenizer: Tokenizer::new(HtmlPostProcessor::new(capacity), TokenizerOpts::default()),
+            buffer: BufferQueue::default(),
+            pending: Vec::with_capacity(STREAM_BUFFER_CAPACITY),
+        }
     }
-    tokenizer.end();
-    tokenizer.sink.into_output()
+
+    fn feed_str(&mut self, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        self.buffer.push_back(StrTendril::from(text));
+        while !self.buffer.is_empty() {
+            let _ = self.tokenizer.feed(&self.buffer);
+        }
+    }
+
+    fn feed_utf8_bytes<'a>(&mut self, mut bytes: &'a [u8], flush_incomplete: bool) -> &'a [u8] {
+        loop {
+            match std::str::from_utf8(bytes) {
+                Ok(valid) => {
+                    self.feed_str(valid);
+                    return &[];
+                }
+                Err(err) => {
+                    let valid_up_to = err.valid_up_to();
+                    if valid_up_to > 0 {
+                        let valid = std::str::from_utf8(&bytes[..valid_up_to])
+                            .expect("prefix up to valid_up_to is valid UTF-8");
+                        self.feed_str(valid);
+                    }
+                    if let Some(invalid_len) = err.error_len() {
+                        self.feed_str("\u{FFFD}");
+                        bytes = &bytes[valid_up_to + invalid_len..];
+                    } else if flush_incomplete {
+                        self.feed_str("\u{FFFD}");
+                        return &[];
+                    } else {
+                        return &bytes[valid_up_to..];
+                    }
+                }
+            }
+        }
+    }
+
+    fn drain_pending(&mut self, flush_incomplete: bool) {
+        if self.pending.is_empty() {
+            return;
+        }
+        let mut buf = std::mem::take(&mut self.pending);
+        let remainder = self.feed_utf8_bytes(&buf, flush_incomplete);
+        let mut tail = [0u8; 4];
+        let tail_len = remainder.len();
+        tail[..tail_len].copy_from_slice(remainder);
+        buf.clear();
+        buf.extend_from_slice(&tail[..tail_len]);
+        self.pending = buf;
+    }
+
+    fn finish(mut self) -> String {
+        self.drain_pending(true);
+        self.tokenizer.end();
+        self.tokenizer.sink.into_output()
+    }
+}
+
+impl Write for HtmlPostProcessWriter {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if self.pending.is_empty() && buf.len() >= STREAM_BUFFER_CAPACITY {
+            let remainder = self.feed_utf8_bytes(buf, false);
+            self.pending.extend_from_slice(remainder);
+        } else {
+            self.pending.extend_from_slice(buf);
+            if self.pending.len() >= STREAM_BUFFER_CAPACITY {
+                self.drain_pending(false);
+            }
+        }
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.drain_pending(false);
+        Ok(())
+    }
 }
 
 const MAX_SOFT_HIDDEN_DEPTH: usize = 16;
@@ -600,6 +769,7 @@ struct PostProcessState {
     in_style: bool,
     style_open_tag: String,
     style_buf: String,
+    inline_style_buf: String,
     hard_hidden_depth: usize,
     soft_frames: Vec<SoftHiddenFrame>,
     in_pre_depth: usize,
@@ -614,6 +784,7 @@ impl HtmlPostProcessor {
                 in_style: false,
                 style_open_tag: String::new(),
                 style_buf: String::new(),
+                inline_style_buf: String::new(),
                 hard_hidden_depth: 0,
                 soft_frames: Vec::new(),
                 in_pre_depth: 0,
@@ -628,14 +799,6 @@ impl HtmlPostProcessor {
 }
 
 impl PostProcessState {
-    fn current_out(&mut self) -> &mut String {
-        if let Some(frame) = self.soft_frames.last_mut() {
-            &mut frame.buf
-        } else {
-            &mut self.out
-        }
-    }
-
     fn mark_soft_visible(&mut self) {
         if let Some(frame) = self.soft_frames.last_mut() {
             frame.has_visible_content = true;
@@ -721,13 +884,30 @@ impl TokenSink for HtmlPostProcessor {
                     if tag_name == "style" {
                         state.flush_style();
                         state.in_style = true;
-                        write_start_tag(&mut state.style_open_tag, &tag);
+                        let has_style = tag
+                            .attrs
+                            .iter()
+                            .find(|attr| &*attr.name.local == "style")
+                            .map(|attr| {
+                                sanitize_and_parse_inline_style_into(
+                                    attr.value.as_ref(),
+                                    &mut state.inline_style_buf,
+                                );
+                            })
+                            .is_some();
+                        let PostProcessState {
+                            style_open_tag,
+                            inline_style_buf,
+                            ..
+                        } = &mut *state;
+                        write_start_tag(
+                            style_open_tag,
+                            &tag,
+                            has_style.then_some(inline_style_buf.as_str()),
+                        );
                         return TokenSinkResult::RawData(states::RawKind::Rawtext);
                     }
                     if tag_name.eq_ignore_ascii_case("meta") {
-                        return TokenSinkResult::Continue;
-                    }
-                    if tag_name == "img" && is_remote_tracking_pixel(&tag.attrs) {
                         return TokenSinkResult::Continue;
                     }
 
@@ -735,7 +915,19 @@ impl TokenSink for HtmlPostProcessor {
                         .attrs
                         .iter()
                         .find(|attr| &*attr.name.local == "style")
-                        .map(|attr| parse_inline_style(attr.value.as_ref()));
+                        .map(|attr| {
+                            sanitize_and_parse_inline_style_into(
+                                attr.value.as_ref(),
+                                &mut state.inline_style_buf,
+                            )
+                        });
+                    let has_style = parsed_style.is_some();
+
+                    if tag_name == "img"
+                        && is_remote_tracking_pixel(&tag.attrs, parsed_style.as_ref())
+                    {
+                        return TokenSinkResult::Continue;
+                    }
 
                     let hidden_kind = parsed_style
                         .as_ref()
@@ -753,7 +945,11 @@ impl TokenSink for HtmlPostProcessor {
                             if !is_void && state.soft_frames.len() < MAX_SOFT_HIDDEN_DEPTH =>
                         {
                             let mut buf = String::new();
-                            write_start_tag(&mut buf, &tag);
+                            write_start_tag(
+                                &mut buf,
+                                &tag,
+                                has_style.then_some(state.inline_style_buf.as_str()),
+                            );
                             state.soft_frames.push(SoftHiddenFrame {
                                 depth: 1,
                                 has_visible_content: false,
@@ -785,7 +981,22 @@ impl TokenSink for HtmlPostProcessor {
                         state.in_pre_depth += 1;
                     }
 
-                    write_start_tag(state.current_out(), &tag);
+                    let PostProcessState {
+                        out,
+                        soft_frames,
+                        inline_style_buf,
+                        ..
+                    } = &mut *state;
+                    let target_out = if let Some(frame) = soft_frames.last_mut() {
+                        &mut frame.buf
+                    } else {
+                        out
+                    };
+                    write_start_tag(
+                        target_out,
+                        &tag,
+                        has_style.then_some(inline_style_buf.as_str()),
+                    );
                 }
                 TagKind::EndTag => {
                     state.flush_text();
@@ -908,6 +1119,9 @@ struct ParsedInlineStyle {
     font_size_tiny: bool,
     font_size_visible: bool,
     line_height_tiny: bool,
+    img_width_px: Option<f32>,
+    img_height_px: Option<f32>,
+    img_hidden: bool,
 }
 
 impl ParsedInlineStyle {
@@ -975,15 +1189,241 @@ fn classify_length_token(tok: &Token<'_>, allow_unitless_tiny: bool) -> (bool, b
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum InlineStyleProp {
+    Display,
+    MsoHide,
+    Opacity,
+    Visibility,
+    Overflow,
+    OverflowAxis,
+    MaxHeight,
+    Height,
+    MaxWidth,
+    Width,
+    LineHeight,
+    FontSize,
+}
+
+impl InlineStyleProp {
+    fn from_ident(name: &str) -> Option<Self> {
+        if name.eq_ignore_ascii_case("display") {
+            Some(Self::Display)
+        } else if name.eq_ignore_ascii_case("mso-hide") {
+            Some(Self::MsoHide)
+        } else if name.eq_ignore_ascii_case("opacity") {
+            Some(Self::Opacity)
+        } else if name.eq_ignore_ascii_case("visibility") {
+            Some(Self::Visibility)
+        } else if name.eq_ignore_ascii_case("overflow") {
+            Some(Self::Overflow)
+        } else if name.eq_ignore_ascii_case("overflow-x") || name.eq_ignore_ascii_case("overflow-y")
+        {
+            Some(Self::OverflowAxis)
+        } else if name.eq_ignore_ascii_case("max-height") {
+            Some(Self::MaxHeight)
+        } else if name.eq_ignore_ascii_case("height") {
+            Some(Self::Height)
+        } else if name.eq_ignore_ascii_case("max-width") {
+            Some(Self::MaxWidth)
+        } else if name.eq_ignore_ascii_case("width") {
+            Some(Self::Width)
+        } else if name.eq_ignore_ascii_case("line-height") {
+            Some(Self::LineHeight)
+        } else if name.eq_ignore_ascii_case("font-size") {
+            Some(Self::FontSize)
+        } else {
+            None
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DeclState {
+    ExpectProp,
+    ExpectColon(Option<InlineStyleProp>),
+    ExpectValue(Option<InlineStyleProp>),
+    SkipToSemicolon,
+}
+
+struct InlineStyleTracker {
+    state: DeclState,
+    parsed: ParsedInlineStyle,
+}
+
+impl InlineStyleTracker {
+    fn new() -> Self {
+        Self {
+            state: DeclState::ExpectProp,
+            parsed: ParsedInlineStyle::default(),
+        }
+    }
+
+    fn reset(&mut self) {
+        self.state = DeclState::ExpectProp;
+    }
+
+    fn on_token(&mut self, token: &Token<'_>) {
+        match token {
+            Token::WhiteSpace(_) | Token::Comment(_) => {}
+            Token::Semicolon => {
+                self.state = DeclState::ExpectProp;
+            }
+            _ => match self.state {
+                DeclState::ExpectProp => {
+                    if let Token::Ident(name) = token {
+                        self.state =
+                            DeclState::ExpectColon(InlineStyleProp::from_ident(name.as_ref()));
+                    } else {
+                        self.state = DeclState::SkipToSemicolon;
+                    }
+                }
+                DeclState::ExpectColon(prop) => {
+                    if matches!(token, Token::Colon) {
+                        self.state = DeclState::ExpectValue(prop);
+                    } else {
+                        self.state = DeclState::SkipToSemicolon;
+                    }
+                }
+                DeclState::ExpectValue(prop) => {
+                    if let Some(prop) = prop {
+                        apply_inline_style_decl(&mut self.parsed, prop, token);
+                    }
+                    self.state = DeclState::SkipToSemicolon;
+                }
+                DeclState::SkipToSemicolon => {}
+            },
+        }
+    }
+}
+
+fn extract_img_px_length(tok: &Token<'_>) -> Option<f32> {
+    let val = match tok {
+        Token::Number { value, .. } => *value,
+        Token::Dimension { value, unit, .. } if unit.eq_ignore_ascii_case("px") => *value,
+        _ => return None,
+    };
+    (val.is_finite() && val >= 0.0).then_some(val)
+}
+
+fn apply_inline_style_decl(parsed: &mut ParsedInlineStyle, prop: InlineStyleProp, val: &Token<'_>) {
+    match prop {
+        InlineStyleProp::Display => {
+            let is_none = matches!(val, Token::Ident(v) if v.eq_ignore_ascii_case("none"));
+            parsed.display_none = is_none;
+            if is_none {
+                parsed.img_hidden = true;
+            }
+        }
+        InlineStyleProp::MsoHide => {
+            parsed.mso_hide_all = matches!(val, Token::Ident(v) if v.eq_ignore_ascii_case("all"));
+        }
+        InlineStyleProp::Opacity => {
+            parsed.opacity_zero = match val {
+                Token::Number { value, .. } if value.is_finite() => *value <= 0.0,
+                Token::Percentage { unit_value, .. } if unit_value.is_finite() => {
+                    *unit_value <= 0.0
+                }
+                _ => false,
+            };
+        }
+        InlineStyleProp::Visibility => {
+            if let Token::Ident(v) = val {
+                let is_hidden = v.eq_ignore_ascii_case("hidden");
+                parsed.visibility_hidden = is_hidden || v.eq_ignore_ascii_case("collapse");
+                if is_hidden {
+                    parsed.img_hidden = true;
+                }
+            } else {
+                parsed.visibility_hidden = false;
+            }
+        }
+        InlineStyleProp::Overflow | InlineStyleProp::OverflowAxis => {
+            let is_hidden = matches!(
+                val,
+                Token::Ident(v)
+                    if v.eq_ignore_ascii_case("hidden") || v.eq_ignore_ascii_case("clip")
+            );
+            if is_hidden {
+                parsed.overflow_hidden = true;
+            } else if prop == InlineStyleProp::Overflow {
+                parsed.overflow_hidden = false;
+            }
+        }
+        InlineStyleProp::MaxHeight => {
+            let (zero, tiny) = classify_length_token(val, true);
+            parsed.max_height_zero = zero;
+            parsed.max_height_tiny = tiny;
+        }
+        InlineStyleProp::Height => {
+            let (zero, tiny) = classify_length_token(val, true);
+            parsed.height_zero = zero;
+            parsed.height_tiny = tiny;
+            if let Some(px) = extract_img_px_length(val) {
+                parsed.img_height_px = Some(px);
+            }
+        }
+        InlineStyleProp::MaxWidth => {
+            let (zero, tiny) = classify_length_token(val, true);
+            parsed.max_width_zero = zero;
+            parsed.max_width_tiny = tiny;
+        }
+        InlineStyleProp::Width => {
+            let (zero, tiny) = classify_length_token(val, true);
+            parsed.width_zero = zero;
+            parsed.width_tiny = tiny;
+            if let Some(px) = extract_img_px_length(val) {
+                parsed.img_width_px = Some(px);
+            }
+        }
+        InlineStyleProp::LineHeight => {
+            let (_, tiny) = classify_length_token(val, false);
+            parsed.line_height_tiny = tiny;
+        }
+        InlineStyleProp::FontSize => match val {
+            Token::Number { value, .. } if value.is_finite() && *value >= 0.0 => {
+                parsed.font_size_zero = *value == 0.0;
+                parsed.font_size_tiny = *value <= 1.0;
+                parsed.font_size_visible = *value > 1.0;
+            }
+            Token::Dimension { value, unit, .. } if value.is_finite() && *value >= 0.0 => {
+                let is_px_or_pt =
+                    unit.eq_ignore_ascii_case("px") || unit.eq_ignore_ascii_case("pt");
+                parsed.font_size_zero = *value == 0.0;
+                parsed.font_size_tiny = *value == 0.0 || (is_px_or_pt && *value <= 1.0);
+                parsed.font_size_visible = !parsed.font_size_tiny && *value > 0.0;
+            }
+            Token::Percentage { unit_value, .. }
+                if unit_value.is_finite() && *unit_value >= 0.0 =>
+            {
+                parsed.font_size_zero = *unit_value == 0.0;
+                parsed.font_size_tiny = *unit_value == 0.0;
+                parsed.font_size_visible = *unit_value > 0.0;
+            }
+            Token::Ident(v) => {
+                parsed.font_size_zero = false;
+                parsed.font_size_tiny = false;
+                parsed.font_size_visible = !v.eq_ignore_ascii_case("inherit");
+            }
+            _ => {
+                parsed.font_size_zero = false;
+                parsed.font_size_tiny = false;
+                parsed.font_size_visible = false;
+            }
+        },
+    }
+}
+
+#[cfg(test)]
 fn for_each_inline_style_declaration<B>(
     style: &str,
     skip_empty_value_immediately: bool,
-    mut on_decl: impl FnMut(&str, &Token<'_>) -> ControlFlow<B>,
+    mut on_decl: impl FnMut(InlineStyleProp, &Token<'_>) -> ControlFlow<B>,
 ) -> Option<B> {
     let mut parser = Parser::new(style);
     loop {
         let prop = match parser.next() {
-            Ok(Token::Ident(name)) => name.as_ref().to_owned(),
+            Ok(Token::Ident(name)) => InlineStyleProp::from_ident(name.as_ref()),
             Ok(Token::Semicolon) => continue,
             Ok(_) => {
                 skip_statement_tokens(&mut parser);
@@ -995,107 +1435,27 @@ fn for_each_inline_style_declaration<B>(
             skip_statement_tokens(&mut parser);
             continue;
         }
-        let val = match parser.next() {
+        match parser.next() {
             Ok(Token::Semicolon) if skip_empty_value_immediately => continue,
-            Ok(tok) => tok.clone(),
+            Ok(tok) => {
+                if let Some(prop) = prop
+                    && let ControlFlow::Break(result) = on_decl(prop, tok)
+                {
+                    return Some(result);
+                }
+            }
             Err(_) => break,
-        };
-        if let ControlFlow::Break(result) = on_decl(&prop, &val) {
-            return Some(result);
         }
         skip_statement_tokens(&mut parser);
     }
     None
 }
 
+#[cfg(test)]
 fn parse_inline_style(style: &str) -> ParsedInlineStyle {
     let mut parsed = ParsedInlineStyle::default();
     for_each_inline_style_declaration::<()>(style, true, |prop, val| {
-        if prop.eq_ignore_ascii_case("display") {
-            parsed.display_none = matches!(val, Token::Ident(v) if v.eq_ignore_ascii_case("none"));
-        } else if prop.eq_ignore_ascii_case("mso-hide") {
-            parsed.mso_hide_all = matches!(val, Token::Ident(v) if v.eq_ignore_ascii_case("all"));
-        } else if prop.eq_ignore_ascii_case("opacity") {
-            parsed.opacity_zero = match val {
-                Token::Number { value, .. } if value.is_finite() => *value <= 0.0,
-                Token::Percentage { unit_value, .. } if unit_value.is_finite() => {
-                    *unit_value <= 0.0
-                }
-                _ => false,
-            };
-        } else if prop.eq_ignore_ascii_case("visibility") {
-            parsed.visibility_hidden = matches!(
-                val,
-                Token::Ident(v)
-                    if v.eq_ignore_ascii_case("hidden") || v.eq_ignore_ascii_case("collapse")
-            );
-        } else if prop.eq_ignore_ascii_case("overflow")
-            || prop.eq_ignore_ascii_case("overflow-x")
-            || prop.eq_ignore_ascii_case("overflow-y")
-        {
-            let is_hidden = matches!(
-                val,
-                Token::Ident(v)
-                    if v.eq_ignore_ascii_case("hidden") || v.eq_ignore_ascii_case("clip")
-            );
-            if is_hidden {
-                parsed.overflow_hidden = true;
-            } else if prop.eq_ignore_ascii_case("overflow") {
-                parsed.overflow_hidden = false;
-            }
-        } else if prop.eq_ignore_ascii_case("max-height") {
-            let (zero, tiny) = classify_length_token(val, true);
-            parsed.max_height_zero = zero;
-            parsed.max_height_tiny = tiny;
-        } else if prop.eq_ignore_ascii_case("height") {
-            let (zero, tiny) = classify_length_token(val, true);
-            parsed.height_zero = zero;
-            parsed.height_tiny = tiny;
-        } else if prop.eq_ignore_ascii_case("max-width") {
-            let (zero, tiny) = classify_length_token(val, true);
-            parsed.max_width_zero = zero;
-            parsed.max_width_tiny = tiny;
-        } else if prop.eq_ignore_ascii_case("width") {
-            let (zero, tiny) = classify_length_token(val, true);
-            parsed.width_zero = zero;
-            parsed.width_tiny = tiny;
-        } else if prop.eq_ignore_ascii_case("line-height") {
-            let (_, tiny) = classify_length_token(val, false);
-            parsed.line_height_tiny = tiny;
-        } else if prop.eq_ignore_ascii_case("font-size") {
-            match val {
-                Token::Number { value, .. } if value.is_finite() && *value >= 0.0 => {
-                    parsed.font_size_zero = *value == 0.0;
-                    parsed.font_size_tiny = *value <= 1.0;
-                    parsed.font_size_visible = *value > 1.0;
-                }
-                Token::Dimension { value, unit, .. } if value.is_finite() && *value >= 0.0 => {
-                    let is_px_or_pt =
-                        unit.eq_ignore_ascii_case("px") || unit.eq_ignore_ascii_case("pt");
-                    parsed.font_size_zero = *value == 0.0;
-                    parsed.font_size_tiny = *value == 0.0 || (is_px_or_pt && *value <= 1.0);
-                    parsed.font_size_visible = !parsed.font_size_tiny && *value > 0.0;
-                }
-                Token::Percentage { unit_value, .. }
-                    if unit_value.is_finite() && *unit_value >= 0.0 =>
-                {
-                    parsed.font_size_zero = *unit_value == 0.0;
-                    parsed.font_size_tiny = *unit_value == 0.0;
-                    parsed.font_size_visible = *unit_value > 0.0;
-                }
-                Token::Ident(v) => {
-                    parsed.font_size_zero = false;
-                    parsed.font_size_tiny = false;
-                    parsed.font_size_visible = !v.eq_ignore_ascii_case("inherit");
-                }
-                _ => {
-                    parsed.font_size_zero = false;
-                    parsed.font_size_tiny = false;
-                    parsed.font_size_visible = false;
-                }
-            }
-        }
-
+        apply_inline_style_decl(&mut parsed, prop, val);
         ControlFlow::Continue(())
     });
     parsed
@@ -1188,10 +1548,20 @@ fn strip_zero_width_floods(text: &str, collapse_nbsp_flood: bool) -> Cow<'_, str
     Cow::Owned(out)
 }
 
-fn write_start_tag(out: &mut String, tag: &Tag) {
+fn write_start_tag(out: &mut String, tag: &Tag, sanitized_style: Option<&str>) {
     out.push('<');
     out.push_str(tag.name.as_ref());
     for attr in &tag.attrs {
+        if &*attr.name.local == "style" {
+            if let Some(style) = sanitized_style
+                && !style.trim().is_empty()
+            {
+                out.push_str(" style=\"");
+                write_escaped_html(out, style, true);
+                out.push('"');
+            }
+            continue;
+        }
         out.push(' ');
         out.push_str(attr.name.local.as_ref());
         out.push_str("=\"");
@@ -1227,18 +1597,19 @@ fn write_escaped_html(out: &mut String, text: &str, escape_quotes: bool) {
     }
 }
 
-fn is_remote_tracking_pixel(attrs: &[html5ever::Attribute]) -> bool {
+fn is_remote_tracking_pixel(
+    attrs: &[html5ever::Attribute],
+    parsed_style: Option<&ParsedInlineStyle>,
+) -> bool {
     let mut src: Option<&str> = None;
     let mut attr_width: Option<f32> = None;
     let mut attr_height: Option<f32> = None;
-    let mut style: Option<&str> = None;
 
     for attr in attrs {
         match attr.name.local.as_ref() {
             "src" => src = Some(attr.value.as_ref()),
             "width" => attr_width = parse_css_px_length(attr.value.as_ref()),
             "height" => attr_height = parse_css_px_length(attr.value.as_ref()),
-            "style" => style = Some(attr.value.as_ref()),
             _ => {}
         }
     }
@@ -1255,15 +1626,14 @@ fn is_remote_tracking_pixel(attrs: &[html5ever::Attribute]) -> bool {
         return false;
     }
 
-    let mut style_width: Option<f32> = None;
-    let mut style_height: Option<f32> = None;
-
-    if let Some(style) = style
-        && inspect_img_style(style, &mut style_width, &mut style_height)
+    if let Some(style) = parsed_style
+        && style.img_hidden
     {
         return true;
     }
 
+    let style_width = parsed_style.and_then(|style| style.img_width_px);
+    let style_height = parsed_style.and_then(|style| style.img_height_px);
     let width = style_width.or(attr_width);
     let height = style_height.or(attr_height);
 
@@ -1279,38 +1649,27 @@ fn is_remote_tracking_pixel(attrs: &[html5ever::Attribute]) -> bool {
 
 fn parse_css_px_length(raw: &str) -> Option<f32> {
     let mut parser = Parser::new(raw);
-    let val = match parser.next().ok()? {
-        Token::Number { value, .. } => *value,
-        Token::Dimension { value, unit, .. } if unit.eq_ignore_ascii_case("px") => *value,
-        _ => return None,
-    };
-    (val.is_finite() && val >= 0.0).then_some(val)
+    extract_img_px_length(parser.next().ok()?)
 }
 
+#[cfg(test)]
 fn inspect_img_style(style: &str, width: &mut Option<f32>, height: &mut Option<f32>) -> bool {
     for_each_inline_style_declaration(style, false, |prop, val| {
-        match val {
-            Token::Ident(val)
-                if (prop.eq_ignore_ascii_case("display") && val.eq_ignore_ascii_case("none"))
-                    || (prop.eq_ignore_ascii_case("visibility")
-                        && val.eq_ignore_ascii_case("hidden")) =>
-            {
+        match (prop, val) {
+            (InlineStyleProp::Display, Token::Ident(v)) if v.eq_ignore_ascii_case("none") => {
                 return ControlFlow::Break(());
             }
-            Token::Number { value, .. } if value.is_finite() && *value >= 0.0 => {
-                if prop.eq_ignore_ascii_case("width") {
-                    *width = Some(*value);
-                } else if prop.eq_ignore_ascii_case("height") {
-                    *height = Some(*value);
+            (InlineStyleProp::Visibility, Token::Ident(v)) if v.eq_ignore_ascii_case("hidden") => {
+                return ControlFlow::Break(());
+            }
+            (InlineStyleProp::Width, tok) => {
+                if let Some(px) = extract_img_px_length(tok) {
+                    *width = Some(px);
                 }
             }
-            Token::Dimension { value, unit, .. }
-                if unit.eq_ignore_ascii_case("px") && value.is_finite() && *value >= 0.0 =>
-            {
-                if prop.eq_ignore_ascii_case("width") {
-                    *width = Some(*value);
-                } else if prop.eq_ignore_ascii_case("height") {
-                    *height = Some(*value);
+            (InlineStyleProp::Height, tok) => {
+                if let Some(px) = extract_img_px_length(tok) {
+                    *height = Some(px);
                 }
             }
             _ => {}
@@ -2019,6 +2378,183 @@ mod tests {
         assert!(
             css.contains("none"),
             "depth overflow in image-set type() should be neutralized: {css}"
+        );
+    }
+
+    #[test]
+    fn styled_hard_hidden_subtrees_are_stripped_while_visible_siblings_keep_sanitized_styles() {
+        let body = render_html(
+            r#"<div style="display: none; color: red">
+                 <p style="position: fixed; background: url('https://track.example/hidden.png')">Hidden A</p>
+                 <style>.hidden-rule { color: purple; }</style>
+                 <span style="width: expression(alert(1))">Hidden B</span>
+               </div>
+               <div style="dis/*x*/play: none">
+                 <span style="color: green">Comment Obfuscated Hidden</span>
+               </div>
+               <div style="pos/*x*/ition: fixed; background: url('https://track.example/visible.png'); color: #222">Visible Sibling</div>"#,
+        );
+        let html = body.html.unwrap();
+        assert!(!html.contains("Hidden A"), "hidden child leaked: {html}");
+        assert!(!html.contains("Hidden B"), "hidden span leaked: {html}");
+        assert!(
+            !html.contains("hidden-rule"),
+            "hidden style block leaked: {html}"
+        );
+        assert!(
+            !html.contains("Comment Obfuscated Hidden"),
+            "comment-obfuscated display:none leaked: {html}"
+        );
+        assert!(
+            !html.contains("track.example"),
+            "remote url leaked in: {html}"
+        );
+        assert!(
+            !html.to_ascii_lowercase().contains("fixed"),
+            "position: fixed leaked in: {html}"
+        );
+        assert!(html.contains("position: static"), "missing static: {html}");
+        assert!(
+            html.contains("color: #222"),
+            "missing visible color: {html}"
+        );
+        assert!(
+            html.contains("Visible Sibling"),
+            "visible sibling dropped: {html}"
+        );
+        assert!(!body.has_remote_content);
+    }
+
+    #[test]
+    fn empty_sanitized_inline_style_attributes_are_removed() {
+        let body = render_html(
+            r#"<style style="behavior: url(x.htc)">p { color: #333; }</style>
+               <p style="behavior: url(x.htc)">A</p>
+               <span style="/* only a comment */">B</span>
+               <div style="   ">C</div>
+               <em style="-moz-binding: url(x.xml)">D</em>"#,
+        );
+        let html = body.html.unwrap();
+        assert!(
+            !html.contains("style=\""),
+            "empty sanitized inline style attribute was not omitted: {html}"
+        );
+        assert!(html.contains("color: #333"), "style block dropped: {html}");
+        assert!(html.contains("<p>A</p>"), "paragraph A missing: {html}");
+        assert!(html.contains("<span>B</span>"), "span B missing: {html}");
+        assert!(html.contains("<div>C</div>"), "div C missing: {html}");
+        assert!(html.contains("<em>D</em>"), "em D missing: {html}");
+    }
+
+    #[test]
+    fn remote_img_inline_styles_strip_trackers_and_sanitize_preserved_images() {
+        let body = render_html(
+            r#"<img src="https://track.example/t1.gif" style="width: 1px; height: 1px">
+               <img src="https://track.example/t2.gif" style="dis/*x*/play: none; width: 200px; height: 200px">
+               <img src="https://track.example/t3.gif" style="visi/*x*/bility: hidden; width: 200px; height: 200px">
+               <img src="https://track.example/t4.gif" style="width: 0px; height: 100px">
+               <img src="https://cdn.example/hero.jpg" width="1" height="1" style="width: 300px; height: 200px; position: fixed; background: url('https://track.example/bg.png')">"#,
+        );
+        let html = body.html.unwrap();
+        assert!(
+            !html.contains("track.example"),
+            "tracking pixel or dangerous background URL leaked: {html}"
+        );
+        assert!(
+            html.contains("https://cdn.example/hero.jpg"),
+            "non-tracking styled remote image dropped: {html}"
+        );
+        assert!(
+            html.contains("position: static"),
+            "inline style on preserved remote img was not sanitized: {html}"
+        );
+        assert!(
+            !html.to_ascii_lowercase().contains("fixed"),
+            "position: fixed leaked on remote img: {html}"
+        );
+        assert!(body.has_remote_content);
+    }
+
+    #[test]
+    fn streaming_writer_preserves_multibyte_utf8_across_arbitrary_chunk_splits() {
+        let sample = r#"<div style="color: #111; position: fixed">Emoji 👨‍👩‍👧‍👦 Persian می‌خواهم CJK 邮件正文</div>"#;
+        let expected = sanitize_html(sample);
+
+        let cleaned = SANITIZER.clean(sample).to_string();
+        let mut writer = HtmlPostProcessWriter::new(cleaned.len());
+        for byte in cleaned.as_bytes() {
+            writer.write_all(&[*byte]).unwrap();
+            writer.flush().unwrap();
+        }
+        let actual = writer.finish();
+        assert_eq!(actual, expected);
+    }
+
+    fn build_large_styled_newsletter_fixture() -> String {
+        let mut html = String::with_capacity(200_000);
+        html.push_str(
+            r#"<!doctype html><html><head><style>
+                body { margin: 0; padding: 0; background-color: #f4f4f4; font-family: Arial, sans-serif; }
+                .card { padding: 16px; border-radius: 8px; background: #ffffff; }
+                .banner { position: fixed; background-image: url("https://track.example/banner.png"); }
+            </style></head><body style="margin:0;padding:0;background-color:#f4f4f4;">"#,
+        );
+        // Hard-hidden preheader subtree with styled descendants
+        html.push_str(
+            r#"<div style="display: none !important; max-height: 0px; overflow: hidden; mso-hide: all;">"#,
+        );
+        for i in 0..40 {
+            html.push_str(&format!(
+                r#"<span style="font-size: 1px; color: #ffffff; line-height: 1px; padding: 0; margin: 0;">Hidden preview item {i} &zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;</span>"#
+            ));
+        }
+        html.push_str("</div>");
+        // Main newsletter body: 120 styled cards with tables, typography, links, remote images, and tracking pixels
+        html.push_str(r#"<table width="100%" cellpadding="0" cellspacing="0" style="border-collapse: collapse; width: 100%; background-color: #f4f4f4;">"#);
+        for i in 0..120 {
+            html.push_str(&format!(
+                r#"<tr><td align="center" style="padding: 12px 16px; font-family: Helvetica, Arial, sans-serif; font-size: 14px; line-height: 20px; color: #222222;">
+                    <div class="card" style="max-width: 600px; margin: 0 auto; padding: 16px; background-color: #ffffff; border: 1px solid #e0e0e0; text-align: left;">
+                        <h2 style="margin: 0 0 8px 0; font-size: 18px; line-height: 24px; color: #111111; font-weight: bold;">Article Headline #{i}</h2>
+                        <p style="margin: 0 0 12px 0; font-size: 14px; line-height: 21px; color: #444444;">
+                            Summary paragraph for newsletter story #{i} with <strong style="color: #000000; font-weight: 700;">emphasized text</strong> and
+                            <a href="https://news.example/story/{i}" style="color: #1a73e8; text-decoration: underline;">read more</a>.
+                        </p>
+                        <img src="https://cdn.example/images/story-{i}.jpg" width="600" height="300" alt="Story {i}" style="display: block; width: 100%; max-width: 600px; height: auto; border: 0; outline: none;">
+                        <img src="https://track.example/pixel-{i}.gif" width="1" height="1" style="display: none; width: 1px; height: 1px;">
+                    </div>
+                </td></tr>"#
+            ));
+        }
+        html.push_str("</table></body></html>");
+        html
+    }
+
+    #[test]
+    #[ignore = "manual performance benchmark"]
+    fn benchmark_sanitize_large_styled_newsletter() {
+        let fixture = build_large_styled_newsletter_fixture();
+        // Warm up
+        let first = sanitize_html(&fixture);
+        assert!(first.contains("Article Headline #119"));
+        assert!(!first.contains("Hidden preview item"));
+        assert!(!first.contains("track.example"));
+
+        let iterations = 50;
+        let start = std::time::Instant::now();
+        let mut total_len = 0usize;
+        for _ in 0..iterations {
+            total_len += std::hint::black_box(sanitize_html(std::hint::black_box(&fixture))).len();
+        }
+        let elapsed = start.elapsed();
+        let per_iter_us = elapsed.as_secs_f64() * 1_000_000.0 / iterations as f64;
+        eprintln!(
+            "sanitize_html benchmark: input={} bytes, output={} bytes, {} iters in {:?} ({:.1} us/iter)",
+            fixture.len(),
+            total_len / iterations,
+            iterations,
+            elapsed,
+            per_iter_us
         );
     }
 }

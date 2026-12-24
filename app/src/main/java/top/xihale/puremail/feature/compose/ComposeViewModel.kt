@@ -440,6 +440,8 @@ class ComposeViewModel(
             var subject = initialParams.prefillSubject.ifBlank { parsedMailto?.subject.orEmpty() }
             var body = initialParams.prefillBody.ifBlank { parsedMailto?.body.orEmpty() }
             var quotedText: String? = initialParams.prefillQuotedText
+            var draftSignature = ""
+            var draftIncludeFooter = false
             var inReplyToId: String? = if (initialParams.restoreExactPrefill) initialParams.replyToEmailId else null
             var draftEmailId: String? = initialParams.draftEmailId
             var preferredFrom: Address? = null
@@ -474,8 +476,27 @@ class ComposeViewModel(
                 }
                 if (draftBody != null) {
                     bccList = draftBody.bcc.distinctBy { it.email.lowercase() }
-                    body = draftBody.text.takeIf { it.isNotBlank() }
-                        ?: draftBody.html?.let(::stripHtmlToPlainText).orEmpty()
+                    val draftHtml = draftBody.html?.takeIf { it.isNotBlank() }
+                    if (draftHtml != null) {
+                        val parsed = ComposeRichText.parseDraftHtml(draftHtml)
+                        val parsedHasContent =
+                            parsed.bodyMarkdown.isNotBlank() ||
+                                parsed.signature.isNotBlank() ||
+                                parsed.includeSentFromFooter ||
+                                !parsed.quotedText.isNullOrBlank()
+                        if (parsedHasContent) {
+                            body = parsed.bodyMarkdown
+                            draftSignature = parsed.signature
+                            draftIncludeFooter = parsed.includeSentFromFooter
+                            if (quotedText.isNullOrBlank() && !parsed.quotedText.isNullOrBlank()) {
+                                quotedText = parsed.quotedText
+                            }
+                        } else {
+                            body = draftBody.text.takeIf { it.isNotBlank() }.orEmpty()
+                        }
+                    } else {
+                        body = draftBody.text.takeIf { it.isNotBlank() }.orEmpty()
+                    }
                     if (draftBody.attachments.isNotEmpty()) {
                         val result =
                             extractAttachmentsToCache(
@@ -516,7 +537,12 @@ class ComposeViewModel(
                                     (refEmail.replyTo.ifEmpty { refEmail.from })
                                         .distinctBy { it.email.lowercase() }
                                 subject = prefixSubject(refEmail.subject.orEmpty(), "Re:")
-                                quotedText = buildQuotedBlock(refEmail, refBody?.text.orEmpty())
+                                quotedText =
+                                    buildQuotedBlock(
+                                        email = refEmail,
+                                        originalText = extractPlainBodyText(refBody),
+                                        timeFormat = settings.timeFormat,
+                                    )
                             }
 
                             ComposeMode.REPLY_ALL -> {
@@ -531,7 +557,12 @@ class ComposeViewModel(
                                             lower != selfEmail && lower !in toEmails
                                         }.distinctBy { it.email.lowercase() }
                                 subject = prefixSubject(refEmail.subject.orEmpty(), "Re:")
-                                quotedText = buildQuotedBlock(refEmail, refBody?.text.orEmpty())
+                                quotedText =
+                                    buildQuotedBlock(
+                                        email = refEmail,
+                                        originalText = extractPlainBodyText(refBody),
+                                        timeFormat = settings.timeFormat,
+                                    )
                             }
 
                             ComposeMode.FORWARD -> {
@@ -539,13 +570,10 @@ class ComposeViewModel(
                                 toList = emptyList()
                                 ccList = emptyList()
                                 subject = prefixSubject(refEmail.subject.orEmpty(), "Fwd:")
-                                val forwardedBodyText =
-                                    refBody?.text?.takeIf { it.isNotBlank() }
-                                        ?: refBody?.html?.let(::stripHtmlToPlainText).orEmpty()
                                 quotedText =
                                     buildForwardedBlock(
                                         email = refEmail,
-                                        originalText = forwardedBodyText,
+                                        originalText = extractPlainBodyText(refBody),
                                         timeFormat = settings.timeFormat,
                                     )
                                 if (refBody != null && refBody.attachments.isNotEmpty()) {
@@ -604,8 +632,8 @@ class ComposeViewModel(
                     baseIdentities
                 }
             val isEditDraft = initialParams.mode == ComposeMode.EDIT_DRAFT
-            val signature = if (isEditDraft) "" else accountId?.let { settings.signatures[it].orEmpty() }.orEmpty()
-            val includeFooter = if (isEditDraft) false else settings.sentFromFooter
+            val signature = if (isEditDraft) draftSignature else accountId?.let { settings.signatures[it].orEmpty() }.orEmpty()
+            val includeFooter = if (isEditDraft) draftIncludeFooter else settings.sentFromFooter
 
             val loadedAttachmentSizes = resolveAttachmentSizes(loadedAttachments, draftKnownSizes)
             val loadedTotalAttachmentBytes = loadedAttachments.sumOf { loadedAttachmentSizes[it.path] ?: 0L }
@@ -1196,6 +1224,37 @@ class ComposeViewModel(
                 canUndoBody = bodyHistory.isNotEmpty(),
                 hasUnsavedChanges = true,
                 draftSaveStatus = clearedDraftSaveStatus(it.draftSaveStatus),
+            )
+        }
+        onDraftContentMutated()
+    }
+
+    fun updateQuotedText(text: String) {
+        val normalized = text.takeIf { it.isNotEmpty() }
+        if (_uiState.value.quotedText == normalized) return
+        _uiState.update {
+            it.copy(
+                quotedText = normalized,
+                hasUnsavedChanges = true,
+                draftSaveStatus = clearedDraftSaveStatus(it.draftSaveStatus),
+                error = null,
+                errorResId = null,
+                errorArg = null,
+            )
+        }
+        onDraftContentMutated()
+    }
+
+    fun clearQuotedText() {
+        if (_uiState.value.quotedText == null) return
+        _uiState.update {
+            it.copy(
+                quotedText = null,
+                hasUnsavedChanges = true,
+                draftSaveStatus = clearedDraftSaveStatus(it.draftSaveStatus),
+                error = null,
+                errorResId = null,
+                errorArg = null,
             )
         }
         onDraftContentMutated()
@@ -1897,6 +1956,7 @@ class ComposeViewModel(
             append(state.bccInput.trim()).append('|')
             append(state.subject.trim()).append('|')
             append(state.body).append('|')
+            append(state.quotedText.orEmpty()).append('|')
             append(state.inReplyToEmailId.orEmpty()).append('|')
             append(state.attachments.joinToString(",") { "${it.path}:${it.filename}" })
         }
@@ -2281,17 +2341,11 @@ private fun resolveAttachmentSizes(
 
 private fun formatAddressForStorage(address: Address): String = address.name?.takeIf { it.isNotBlank() }?.let { "$it <${address.email}>" } ?: address.email
 
-private fun stripHtmlToPlainText(html: String): String =
-    html
-        .replace(Regex("(?i)<br\\s*/?>"), "\n")
-        .replace(Regex("(?i)</p>\\s*<p[^>]*>"), "\n\n")
-        .replace(Regex("<[^>]+>"), "")
-        .replace("&nbsp;", " ")
-        .replace("&amp;", "&")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .trim()
+private fun extractPlainBodyText(body: top.xihale.puremail.core.RenderedBody?): String =
+    body?.text?.takeIf { it.isNotBlank() }
+        ?: body?.html?.let(::stripHtmlToPlainText).orEmpty()
+
+private fun stripHtmlToPlainText(html: String): String = ComposeRichText.stripHtmlToPlainText(html)
 
 internal data class ParsedMailto(
     val to: List<String> = emptyList(),
@@ -2367,13 +2421,21 @@ private fun prefixSubject(
 private fun buildQuotedBlock(
     email: EmailSummary,
     originalText: String,
+    timeFormat: TimeFormatPreference = TimeFormatPreference.SYSTEM,
 ): String {
     val sender =
         email.from.firstOrNull()?.let { addr ->
             addr.name?.takeIf { it.isNotBlank() }?.let { "$it <${addr.email}>" } ?: addr.email
         } ?: "Unknown sender"
+    val attribution =
+        if (email.receivedAt > 0.0 && email.receivedAt.isFinite()) {
+            val date = formatFullDateTime(email.receivedAt, timeFormat = timeFormat)
+            "On $date, $sender wrote:"
+        } else {
+            "On earlier message, $sender wrote:"
+        }
     val quotedLines = originalText.lines().joinToString("\n") { "> $it" }
-    return "On earlier message, $sender wrote:\n$quotedLines"
+    return "$attribution\n$quotedLines"
 }
 
 private fun buildForwardedBlock(

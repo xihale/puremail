@@ -42,6 +42,24 @@ val isReleaseSigningConfigured =
         !releaseKeyAlias.isNullOrBlank() &&
         !releaseKeyPassword.isNullOrBlank()
 
+val resolvedVersionName =
+    providers.gradleProperty("puremailVersionName").orNull?.let { raw ->
+        raw.trim().ifEmpty {
+            throw GradleException("Gradle property 'puremailVersionName' must not be blank.")
+        }
+    } ?: "0.0.1-beta.1"
+
+val resolvedVersionCode =
+    providers.gradleProperty("puremailVersionCode").orNull?.let { raw ->
+        val parsed = raw.trim().toIntOrNull()
+        if (parsed == null || parsed <= 0 || parsed >= 2_100_000_000) {
+            throw GradleException(
+                "Gradle property 'puremailVersionCode' must be a positive integer below 2100000000, got '$raw'.",
+            )
+        }
+        parsed
+    } ?: 1
+
 android {
     namespace = "top.xihale.puremail"
     compileSdk = 37
@@ -50,8 +68,8 @@ android {
         applicationId = "top.xihale.puremail"
         minSdk = 26
         targetSdk = 37
-        versionCode = 1
-        versionName = "0.0.1-beta.1"
+        versionCode = resolvedVersionCode
+        versionName = resolvedVersionName
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
