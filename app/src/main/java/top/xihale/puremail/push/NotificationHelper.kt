@@ -10,6 +10,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.util.Log
+import androidx.annotation.StringRes
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.RemoteInput
@@ -22,6 +23,7 @@ import top.xihale.puremail.core.DeliveryMode
 import top.xihale.puremail.core.DigestItem
 import top.xihale.puremail.core.NewMessage
 import top.xihale.puremail.core.StreamRule
+import top.xihale.puremail.data.NotificationTriageAction
 import top.xihale.puremail.data.UserSettings
 import top.xihale.puremail.util.PickupCodeExtractor
 import top.xihale.puremail.util.ScheduleExtractor
@@ -563,18 +565,19 @@ class NotificationHelper(
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
                 )
 
-            val archiveIntent =
+            val triageAction = resolveTriageQuickAction(settings)
+            val triageIntent =
                 Intent(appContext, NotificationActionReceiver::class.java).apply {
-                    action = NotificationActionReceiver.ACTION_ARCHIVE
+                    action = triageAction.broadcastAction
                     putExtra(EXTRA_EMAIL_ID, email.id)
                     putExtra(EXTRA_MAILBOX_ID, message.mailboxId)
                     putExtra(EXTRA_NOTIFICATION_ID, notificationId)
                 }
-            val archivePending =
+            val triagePending =
                 PendingIntent.getBroadcast(
                     appContext,
-                    NotificationPolicy.pendingIntentRequestCode(notificationId, NotificationPolicy.ACTION_SLOT_ARCHIVE),
-                    archiveIntent,
+                    NotificationPolicy.pendingIntentRequestCode(notificationId, triageAction.actionSlot),
+                    triageIntent,
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
                 )
 
@@ -629,7 +632,7 @@ class NotificationHelper(
 
             builder
                 .addAction(0, appContext.getString(R.string.action_mark_read), markReadPending)
-                .addAction(0, appContext.getString(R.string.action_archive), archivePending)
+                .addAction(0, appContext.getString(triageAction.labelResId), triagePending)
         }
 
         val notification = builder.build()
@@ -1442,6 +1445,31 @@ class NotificationHelper(
         fun notificationIdForEmail(emailId: String): Int = NotificationPolicy.notificationIdForEmail(emailId)
 
         fun notificationIdForReminder(threadId: String): Int = NotificationPolicy.notificationIdForReminder(threadId)
+
+        internal data class TriageQuickActionConfig(
+            val broadcastAction: String,
+            val actionSlot: Int,
+            @StringRes val labelResId: Int,
+        )
+
+        internal fun resolveTriageQuickAction(settings: UserSettings): TriageQuickActionConfig =
+            when (settings.notificationPrimaryAction) {
+                NotificationTriageAction.DELETE -> {
+                    TriageQuickActionConfig(
+                        broadcastAction = NotificationActionReceiver.ACTION_DELETE,
+                        actionSlot = NotificationPolicy.ACTION_SLOT_DELETE,
+                        labelResId = R.string.action_delete,
+                    )
+                }
+
+                NotificationTriageAction.ARCHIVE -> {
+                    TriageQuickActionConfig(
+                        broadcastAction = NotificationActionReceiver.ACTION_ARCHIVE,
+                        actionSlot = NotificationPolicy.ACTION_SLOT_ARCHIVE,
+                        labelResId = R.string.action_archive,
+                    )
+                }
+            }
 
         internal data class MessageAlertConfig(
             val groupAlertBehavior: Int,
