@@ -2,7 +2,6 @@ package top.xihale.puremail.feature.settings
 
 import android.text.format.Formatter
 import android.util.Log
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -17,7 +16,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -26,12 +24,10 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -66,7 +62,8 @@ import top.xihale.puremail.ui.components.SectionCard
 import top.xihale.puremail.ui.components.SectionHeader
 import top.xihale.puremail.ui.components.SectionItem
 import top.xihale.puremail.ui.components.SettingsSubpageTopBar
-import top.xihale.puremail.ui.components.thingsDialogContainerColor
+import top.xihale.puremail.ui.components.SingleChoicePickerDialog
+import top.xihale.puremail.ui.components.StationeryDialog
 import top.xihale.puremail.ui.icons.AttachFile
 import top.xihale.puremail.ui.icons.CleaningServices
 import top.xihale.puremail.ui.icons.CloudDownload
@@ -226,25 +223,20 @@ fun StorageSettingsScreen(
                     R.string.storage_confirm_compact_title to R.string.storage_confirm_compact_body
                 }
             }
-        AlertDialog(
+        StationeryDialog(
             onDismissRequest = { pendingConfirm = null },
-            containerColor = thingsDialogContainerColor(),
-            title = { Text(stringResource(titleRes)) },
+            title = stringResource(titleRes),
             text = { Text(stringResource(bodyRes)) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        pendingConfirm = null
-                        runCacheAction(action)
-                    },
-                ) {
-                    Text(stringResource(R.string.storage_action_confirm))
-                }
+            onConfirm = {
+                pendingConfirm = null
+                runCacheAction(action)
             },
-            dismissButton = {
-                TextButton(onClick = { pendingConfirm = null }) {
-                    Text(stringResource(android.R.string.cancel))
-                }
+            confirmContent = {
+                Text(stringResource(R.string.storage_action_confirm))
+            },
+            onDismiss = { pendingConfirm = null },
+            dismissContent = {
+                Text(stringResource(android.R.string.cancel))
             },
         )
     }
@@ -257,7 +249,7 @@ fun StorageSettingsScreen(
                     title = stringResource(R.string.storage_policy_attachment_limit),
                     options = options,
                     selected = settings.attachmentCacheLimitMb,
-                    labelFor = { mb -> formatLimitMb(mb, resources) },
+                    optionLabel = { mb -> formatLimitMb(mb, resources) },
                     onSelect = { mb ->
                         viewModel.setAttachmentCacheLimitMb(mb)
                         activePicker = null
@@ -267,6 +259,7 @@ fun StorageSettingsScreen(
                         }
                     },
                     onDismiss = { activePicker = null },
+                    dismissLabel = stringResource(android.R.string.cancel),
                 )
             }
 
@@ -276,7 +269,7 @@ fun StorageSettingsScreen(
                     title = stringResource(R.string.storage_policy_body_limit),
                     options = options,
                     selected = settings.bodyCacheLimitMb,
-                    labelFor = { mb -> formatLimitMb(mb, resources) },
+                    optionLabel = { mb -> formatLimitMb(mb, resources) },
                     onSelect = { mb ->
                         viewModel.setBodyCacheLimitMb(mb)
                         activePicker = null
@@ -286,6 +279,7 @@ fun StorageSettingsScreen(
                         }
                     },
                     onDismiss = { activePicker = null },
+                    dismissLabel = stringResource(android.R.string.cancel),
                 )
             }
 
@@ -295,7 +289,7 @@ fun StorageSettingsScreen(
                     title = stringResource(R.string.storage_policy_body_retention),
                     options = options,
                     selected = settings.bodyCacheRetentionDays,
-                    labelFor = { days -> formatRetentionDays(days, resources) },
+                    optionLabel = { days -> formatRetentionDays(days, resources) },
                     onSelect = { days ->
                         viewModel.setBodyCacheRetentionDays(days)
                         activePicker = null
@@ -305,6 +299,7 @@ fun StorageSettingsScreen(
                         }
                     },
                     onDismiss = { activePicker = null },
+                    dismissLabel = stringResource(android.R.string.cancel),
                 )
             }
 
@@ -319,12 +314,13 @@ fun StorageSettingsScreen(
                     title = stringResource(R.string.storage_policy_prefetch),
                     options = options,
                     selected = settings.bodyPrefetchPolicy,
-                    labelFor = { policy -> formatPrefetchPolicy(policy, resources) },
+                    optionLabel = { policy -> formatPrefetchPolicy(policy, resources) },
                     onSelect = { policy ->
                         viewModel.setBodyPrefetchPolicy(policy)
                         activePicker = null
                     },
                     onDismiss = { activePicker = null },
+                    dismissLabel = stringResource(android.R.string.cancel),
                 )
             }
         }
@@ -616,51 +612,6 @@ private fun StorageSummaryCard(
             }
         }
     }
-}
-
-@Composable
-private fun <T> SingleChoicePickerDialog(
-    title: String,
-    options: List<T>,
-    selected: T,
-    labelFor: (T) -> String,
-    onSelect: (T) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = thingsDialogContainerColor(),
-        title = { Text(title) },
-        text = {
-            Column {
-                options.forEach { option ->
-                    Row(
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .clickable { onSelect(option) }
-                                .padding(vertical = OpenMailboxSpacing.xs),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        RadioButton(
-                            selected = option == selected,
-                            onClick = { onSelect(option) },
-                        )
-                        Spacer(modifier = Modifier.width(OpenMailboxSpacing.sm))
-                        Text(
-                            text = labelFor(option),
-                            style = MaterialTheme.typography.bodyLarge,
-                        )
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(android.R.string.cancel))
-            }
-        },
-    )
 }
 
 private fun formatLimitMb(

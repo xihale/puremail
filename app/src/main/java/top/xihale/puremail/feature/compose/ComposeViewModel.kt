@@ -15,6 +15,8 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -34,8 +36,10 @@ import top.xihale.puremail.core.Draft
 import top.xihale.puremail.core.EmailSummary
 import top.xihale.puremail.core.MailCoreException
 import top.xihale.puremail.core.OutgoingAttachment
+import top.xihale.puremail.data.DeviceContactsRepository
 import top.xihale.puremail.data.LocalFallbackDraft
 import top.xihale.puremail.data.MailRepository
+import top.xihale.puremail.data.NoOpDeviceContactsRepository
 import top.xihale.puremail.data.SerializableAddress
 import top.xihale.puremail.data.SerializableAttachment
 import top.xihale.puremail.data.SettingsRepository
@@ -47,11 +51,84 @@ import top.xihale.puremail.util.HtmlPlainText
 import top.xihale.puremail.util.UserFacingErrorMapper
 import top.xihale.puremail.util.isValidEmailAddress
 import top.xihale.puremail.util.runSuspendCatching
+import java.io.ByteArrayOutputStream
 import java.io.File
-import java.net.URLDecoder
 import java.util.UUID
 
 internal const val MAX_COMPOSE_ATTACHMENT_BYTES = 26_214_400L // Matches core mail_model::MAX_ATTACHMENTS_BYTES (25 MiB)
+internal const val MAX_RECIPIENT_SUGGESTIONS = 8
+internal const val SUGGESTION_DEBOUNCE_MS = 150L
+
+enum class RecipientSuggestionSource {
+    RECENT,
+    CONTACTS,
+}
+
+@Immutable
+data class RecipientSuggestion(
+    val address: Address,
+    val source: RecipientSuggestionSource,
+)
+
+/**
+ * Merges recent email correspondents with Android device contacts:
+ * - Preserves recent correspondent ranking ahead of never-emailed phonebook contacts.
+ * - Deduplicates by case-insensitive trimmed email address.
+ * - Enriches blank/missing correspondent display names from matching device contacts.
+ * - Caps the merged list at [limit] rows to avoid overflowing above the soft keyboard.
+ */
+internal fun mergeRecipientSuggestions(
+    recent: List<Address>,
+    deviceContacts: List<Address>,
+    limit: Int = MAX_RECIPIENT_SUGGESTIONS,
+): List<RecipientSuggestion> {
+    if (limit <= 0) return emptyList()
+
+    val contactNameByEmail = HashMap<String, String>(deviceContacts.size)
+    for (contact in deviceContacts) {
+        val emailKey = contact.email.trim().lowercase()
+        val displayName = contact.name?.trim()?.takeIf { it.isNotEmpty() }
+        if (emailKey.isNotEmpty() && displayName != null) {
+            contactNameByEmail.putIfAbsent(emailKey, displayName)
+        }
+    }
+
+    val merged = ArrayList<RecipientSuggestion>(limit)
+    val seenEmails = HashSet<String>(limit)
+
+    for (correspondent in recent) {
+        if (merged.size >= limit) break
+        val trimmedEmail = correspondent.email.trim()
+        val emailKey = trimmedEmail.lowercase()
+        if (emailKey.isEmpty() || !seenEmails.add(emailKey)) continue
+
+        val existingName = correspondent.name?.trim()?.takeIf { it.isNotEmpty() }
+        val enrichedName = existingName ?: contactNameByEmail[emailKey]
+        merged.add(
+            RecipientSuggestion(
+                address = Address(name = enrichedName, email = trimmedEmail),
+                source = RecipientSuggestionSource.RECENT,
+            ),
+        )
+    }
+
+    for (contact in deviceContacts) {
+        if (merged.size >= limit) break
+        val trimmedEmail = contact.email.trim()
+        val emailKey = trimmedEmail.lowercase()
+        if (emailKey.isEmpty() || !seenEmails.add(emailKey)) continue
+
+        val displayName = contact.name?.trim()?.takeIf { it.isNotEmpty() }
+        merged.add(
+            RecipientSuggestion(
+                address = Address(name = displayName, email = trimmedEmail),
+                source = RecipientSuggestionSource.CONTACTS,
+            ),
+        )
+    }
+
+    return merged
+}
 
 enum class ComposeMode {
     NEW,
@@ -103,6 +180,8 @@ data class ComposeInitialParams(
     val prefillBody: String = "",
     val mailtoUri: String? = null,
     val sharedAttachments: List<OutgoingAttachment> = emptyList(),
+    val oversizedFilenames: List<String> = emptyList(),
+    val unreadableFilenames: List<String> = emptyList(),
     val prefillQuotedText: String? = null,
     val prefillFromEmail: String? = null,
     val restoreExactPrefill: Boolean = false,
@@ -141,7 +220,11 @@ data class ComposeUiState(
     val bccInput: String = "",
     val activeRecipientField: RecipientField = RecipientField.TO,
     val showCcBcc: Boolean = false,
-    val suggestions: List<Address> = emptyList(),
+    val suggestions: List<RecipientSuggestion> = emptyList(),
+    val hasContactsPermission: Boolean = false,
+    val isRecipientFieldFocused: Boolean = false,
+    val contactsPermissionBannerDismissed: Boolean = false,
+    val deviceContactsSuggestionsEnabled: Boolean = true,
     val subject: String = "",
     val body: String = "",
     val bodyValue: TextFieldValue = TextFieldValue(""),
@@ -151,6 +234,7 @@ data class ComposeUiState(
     val attachments: List<OutgoingAttachment> = emptyList(),
     val attachmentSizes: Map<String, Long> = emptyMap(),
     val missingAttachmentNames: List<String> = emptyList(),
+    val isRetryingAttachments: Boolean = false,
     val inReplyToEmailId: String? = null,
     val draftEmailId: String? = null,
     val localDraftId: String? = null,
@@ -175,6 +259,15 @@ data class ComposeUiState(
         get() = totalAttachmentBytes > MAX_COMPOSE_ATTACHMENT_BYTES
     val isAutosaveBlockedByMissingAttachments: Boolean
         get() = missingAttachmentNames.isNotEmpty()
+    val canRetryDraftAttachments: Boolean
+        get() = mode == ComposeMode.EDIT_DRAFT && draftEmailId != null && isAutosaveBlockedByMissingAttachments
+
+    val showContactsPermissionBanner: Boolean
+        get() =
+            !hasContactsPermission &&
+                deviceContactsSuggestionsEnabled &&
+                !contactsPermissionBannerDismissed &&
+                (isRecipientFieldFocused || toInput.isNotBlank() || ccInput.isNotBlank() || bccInput.isNotBlank())
 
     val hasContentOrDraft: Boolean
         get() =
@@ -215,6 +308,7 @@ class ComposeViewModel(
     },
     private val attachmentCacheDir: File? = null,
     private val autosaveDebounceMs: Long = DEFAULT_AUTOSAVE_DEBOUNCE_MS,
+    private val deviceContactsRepository: DeviceContactsRepository = NoOpDeviceContactsRepository,
     private val is24HourSystem: Boolean = true,
 ) : ViewModel() {
     private val _uiState =
@@ -225,6 +319,9 @@ class ComposeViewModel(
                 localDraftId = initialParams.localDraftId,
                 attachments = initialParams.sharedAttachments,
                 attachmentSizes = resolveAttachmentSizes(initialParams.sharedAttachments),
+                hasContactsPermission = deviceContactsRepository.hasReadContactsPermission(),
+                contactsPermissionBannerDismissed = settingsRepository.settings.value.contactsPermissionBannerDismissed,
+                deviceContactsSuggestionsEnabled = settingsRepository.settings.value.deviceContactsSuggestionsEnabled,
             ),
         )
     val uiState: StateFlow<ComposeUiState> = _uiState.asStateFlow()
@@ -232,6 +329,7 @@ class ComposeViewModel(
     val localFallbackDrafts: StateFlow<List<LocalFallbackDraft>> = mailRepository.localFallbackDrafts
 
     private val bodyHistory = ArrayDeque<TextFieldValue>()
+    private val focusedRecipientFields = mutableSetOf<RecipientField>()
     private var suggestionJob: Job? = null
     private var autosaveJob: Job? = null
     private val saveMutex = Mutex()
@@ -244,20 +342,42 @@ class ComposeViewModel(
 
     init {
         observeDraftSavedEvents()
+        observeContactsSettings()
         initialize()
     }
 
     override fun onCleared() {
+        suggestionJob?.cancel()
         ComposeAttachmentStaging.clearActivePaths(sessionId)
+    }
+
+    private fun observeContactsSettings() {
+        viewModelScope.launch {
+            settingsRepository.settings.collect { settings ->
+                _uiState.update { state ->
+                    state.copy(
+                        deviceContactsSuggestionsEnabled = settings.deviceContactsSuggestionsEnabled,
+                        contactsPermissionBannerDismissed = settings.contactsPermissionBannerDismissed,
+                    )
+                }
+            }
+        }
     }
 
     private fun observeDraftSavedEvents() {
         viewModelScope.launch {
             mailRepository.draftSavedEvents.collect { event ->
                 val current = _uiState.value
+                val matchesOwnForegroundSave = event.requestToken != null && event.requestToken == sessionId
+                val matchesExistingDraft =
+                    !event.isBackground &&
+                        event.requestToken == null &&
+                        current.draftEmailId != null &&
+                        current.draftEmailId == event.emailId
                 if (current.selectedAccountId == event.accountId &&
                     current.status !is ComposeStatus.Sent &&
-                    current.status !is ComposeStatus.Discarded
+                    current.status !is ComposeStatus.Discarded &&
+                    (matchesOwnForegroundSave || matchesExistingDraft)
                 ) {
                     if (current.draftEmailId != event.emailId) {
                         _uiState.update { it.copy(draftEmailId = event.emailId) }
@@ -308,7 +428,12 @@ class ComposeViewModel(
                 val subject = savedStateHandle.get<String>(KEY_SUBJECT).orEmpty()
                 val body = savedStateHandle.get<String>(KEY_BODY).orEmpty()
                 val draftEmailId = savedStateHandle.get<String>(KEY_DRAFT_EMAIL_ID) ?: initialParams.draftEmailId
-                val localDraftId = savedStateHandle.get<String>(KEY_LOCAL_DRAFT_ID) ?: initialParams.localDraftId
+                val localDraftId =
+                    if (savedStateHandle.contains(KEY_LOCAL_DRAFT_ID)) {
+                        savedStateHandle.get<String>(KEY_LOCAL_DRAFT_ID)
+                    } else {
+                        initialParams.localDraftId
+                    }
                 val inReplyToId = savedStateHandle.get<String>(KEY_IN_REPLY_TO_EMAIL_ID)
                 val quotedText = savedStateHandle.get<String>(KEY_QUOTED_TEXT)
                 val showCcBcc =
@@ -449,6 +574,7 @@ class ComposeViewModel(
             var preferredFrom: Address? = null
             var loadedAttachments: List<OutgoingAttachment> = initialParams.sharedAttachments
             val draftKnownSizes = mutableMapOf<String, Long>()
+            var initialMissingAttachmentNames: List<String> = emptyList()
             var initialError: ErrorInfo? = null
 
             if (!initialParams.restoreExactPrefill && initialParams.mode == ComposeMode.EDIT_DRAFT && draftEmailId != null) {
@@ -504,11 +630,19 @@ class ComposeViewModel(
                             extractAttachmentsToCache(
                                 emailId = draftEmailId,
                                 attachments = draftBody.attachments,
-                                cacheSubdir = "draft-attachments",
+                                cacheSubdir = ComposeAttachmentStaging.SUBDIR_DRAFT_ATTACHMENTS,
                             )
                         if (result.attachments.isNotEmpty()) {
                             loadedAttachments = result.attachments
                             draftKnownSizes.putAll(result.knownSizes)
+                        }
+                        if (result.failedCount > 0) {
+                            initialMissingAttachmentNames =
+                                result.failedFilenames
+                                    .filter { it.isNotBlank() }
+                                    .distinct()
+                                    .ifEmpty { List(result.failedCount) { "attachment-${it + 1}" } }
+                            initialError = buildDraftAttachmentLoadError(result.failedCount)
                         }
                     }
                 }
@@ -650,7 +784,10 @@ class ComposeViewModel(
                         resId = R.string.error_attachments_too_large,
                     )
                 } else {
-                    null
+                    buildAttachmentError(
+                        rejectedOversized = initialParams.oversizedFilenames,
+                        unreadableFilenames = initialParams.unreadableFilenames,
+                    )
                 }
 
             val nextState =
@@ -671,6 +808,7 @@ class ComposeViewModel(
                     quotedText = quotedText,
                     attachments = loadedAttachments,
                     attachmentSizes = loadedAttachmentSizes,
+                    missingAttachmentNames = initialMissingAttachmentNames,
                     inReplyToEmailId = inReplyToId,
                     draftEmailId = draftEmailId,
                     draftSaveStatus =
@@ -972,7 +1110,86 @@ class ComposeViewModel(
         val field = _uiState.value.activeRecipientField
         addRecipient(field, address)
         setFieldInput(field, "")
+        suggestionJob?.cancel()
         _uiState.update { it.copy(suggestions = emptyList()) }
+        onDraftContentMutated()
+    }
+
+    fun onRecipientFieldFocusChanged(
+        field: RecipientField,
+        focused: Boolean,
+    ) {
+        if (focused) {
+            focusedRecipientFields.add(field)
+        } else {
+            focusedRecipientFields.remove(field)
+        }
+        _uiState.update { state ->
+            state.copy(
+                activeRecipientField = if (focused) field else state.activeRecipientField,
+                isRecipientFieldFocused = focusedRecipientFields.isNotEmpty(),
+            )
+        }
+    }
+
+    fun onContactsPermissionResult(granted: Boolean) {
+        val previous = _uiState.value.hasContactsPermission
+        _uiState.update { it.copy(hasContactsPermission = granted) }
+        if (granted && !previous) {
+            val activeQuery = recipientInputFor(_uiState.value, _uiState.value.activeRecipientField).trim()
+            if (activeQuery.length >= 2) {
+                querySuggestions(activeQuery, debounceMs = 0L)
+            }
+        }
+    }
+
+    fun refreshContactsPermission() {
+        val granted = deviceContactsRepository.hasReadContactsPermission()
+        val previous = _uiState.value.hasContactsPermission
+        if (granted != previous) {
+            _uiState.update { it.copy(hasContactsPermission = granted) }
+            if (granted) {
+                val activeQuery = recipientInputFor(_uiState.value, _uiState.value.activeRecipientField).trim()
+                if (activeQuery.length >= 2) {
+                    querySuggestions(activeQuery, debounceMs = 0L)
+                }
+            }
+        }
+    }
+
+    fun dismissContactsPermissionBanner() {
+        _uiState.update { it.copy(contactsPermissionBannerDismissed = true) }
+        viewModelScope.launch {
+            settingsRepository.setContactsPermissionBannerDismissed(true)
+        }
+    }
+
+    fun addPickedContact(
+        field: RecipientField,
+        address: Address?,
+    ) {
+        if (address == null) {
+            _uiState.update {
+                it.copy(
+                    error = "Selected contact does not have an email address.",
+                    errorResId = R.string.compose_error_contact_no_email,
+                    errorArg = null,
+                )
+            }
+            return
+        }
+        addRecipient(field, address)
+        setFieldInput(field, "")
+        suggestionJob?.cancel()
+        _uiState.update {
+            it.copy(
+                activeRecipientField = field,
+                suggestions = emptyList(),
+                error = null,
+                errorResId = null,
+                errorArg = null,
+            )
+        }
         onDraftContentMutated()
     }
 
@@ -1117,7 +1334,10 @@ class ComposeViewModel(
         }
     }
 
-    private fun querySuggestions(query: String) {
+    private fun querySuggestions(
+        query: String,
+        debounceMs: Long = SUGGESTION_DEBOUNCE_MS,
+    ) {
         suggestionJob?.cancel()
         if (query.length < 2) {
             _uiState.update { it.copy(suggestions = emptyList()) }
@@ -1125,23 +1345,53 @@ class ComposeViewModel(
         }
         suggestionJob =
             viewModelScope.launch {
-                delay(150)
-                val results =
-                    runSuspendCatching { mailRepository.suggestAddresses(query, limit = 6) }
-                        .getOrDefault(emptyList())
-                _uiState.update { it.copy(suggestions = results) }
+                if (debounceMs > 0L) {
+                    delay(debounceMs)
+                }
+                val merged =
+                    coroutineScope {
+                        val recentDeferred =
+                            async {
+                                runSuspendCatching {
+                                    mailRepository.suggestAddresses(query, limit = MAX_RECIPIENT_SUGGESTIONS)
+                                }.getOrDefault(emptyList())
+                            }
+                        val contactsDeferred =
+                            async {
+                                val currentState = _uiState.value
+                                if (currentState.deviceContactsSuggestionsEnabled &&
+                                    currentState.hasContactsPermission
+                                ) {
+                                    runSuspendCatching {
+                                        deviceContactsRepository.searchContacts(
+                                            query = query,
+                                            limit = MAX_RECIPIENT_SUGGESTIONS,
+                                        )
+                                    }.getOrDefault(emptyList())
+                                } else {
+                                    emptyList()
+                                }
+                            }
+                        mergeRecipientSuggestions(
+                            recent = recentDeferred.await(),
+                            deviceContacts = contactsDeferred.await(),
+                            limit = MAX_RECIPIENT_SUGGESTIONS,
+                        )
+                    }
+                _uiState.update { it.copy(suggestions = merged) }
             }
     }
 
     fun updateSubject(value: String) {
         _uiState.update {
+            val keepMissingError = it.errorResId in MISSING_ATTACHMENT_ERROR_RES_IDS
             it.copy(
                 subject = value,
                 hasUnsavedChanges = true,
                 draftSaveStatus = clearedDraftSaveStatus(it.draftSaveStatus),
-                error = null,
-                errorResId = null,
-                errorArg = null,
+                error = if (keepMissingError) it.error else null,
+                errorResId = if (keepMissingError) it.errorResId else null,
+                errorArg = if (keepMissingError) it.errorArg else null,
             )
         }
         onDraftContentMutated()
@@ -1157,15 +1407,16 @@ class ComposeViewModel(
         if (prev.text != normalized.text) {
             pushBodyHistory(prev)
             _uiState.update {
+                val keepMissingError = it.errorResId in MISSING_ATTACHMENT_ERROR_RES_IDS
                 it.copy(
                     body = normalized.text,
                     bodyValue = normalized,
                     canUndoBody = bodyHistory.isNotEmpty(),
                     hasUnsavedChanges = true,
                     draftSaveStatus = clearedDraftSaveStatus(it.draftSaveStatus),
-                    error = null,
-                    errorResId = null,
-                    errorArg = null,
+                    error = if (keepMissingError) it.error else null,
+                    errorResId = if (keepMissingError) it.errorResId else null,
+                    errorArg = if (keepMissingError) it.errorArg else null,
                 )
             }
             onDraftContentMutated()
@@ -1239,13 +1490,14 @@ class ComposeViewModel(
         val normalized = text.takeIf { it.isNotEmpty() }
         if (_uiState.value.quotedText == normalized) return
         _uiState.update {
+            val keepMissingError = it.errorResId in MISSING_ATTACHMENT_ERROR_RES_IDS
             it.copy(
                 quotedText = normalized,
                 hasUnsavedChanges = true,
                 draftSaveStatus = clearedDraftSaveStatus(it.draftSaveStatus),
-                error = null,
-                errorResId = null,
-                errorArg = null,
+                error = if (keepMissingError) it.error else null,
+                errorResId = if (keepMissingError) it.errorResId else null,
+                errorArg = if (keepMissingError) it.errorArg else null,
             )
         }
         onDraftContentMutated()
@@ -1254,13 +1506,14 @@ class ComposeViewModel(
     fun clearQuotedText() {
         if (_uiState.value.quotedText == null) return
         _uiState.update {
+            val keepMissingError = it.errorResId in MISSING_ATTACHMENT_ERROR_RES_IDS
             it.copy(
                 quotedText = null,
                 hasUnsavedChanges = true,
                 draftSaveStatus = clearedDraftSaveStatus(it.draftSaveStatus),
-                error = null,
-                errorResId = null,
-                errorArg = null,
+                error = if (keepMissingError) it.error else null,
+                errorResId = if (keepMissingError) it.errorResId else null,
+                errorArg = if (keepMissingError) it.errorArg else null,
             )
         }
         onDraftContentMutated()
@@ -1373,6 +1626,135 @@ class ComposeViewModel(
 
     fun clearError() {
         _uiState.update { it.copy(error = null, errorResId = null, errorArg = null) }
+    }
+
+    fun dismissMissingAttachmentsGuard() {
+        val current = _uiState.value
+        if (!current.isAutosaveBlockedByMissingAttachments) return
+        val clearMissingError = current.errorResId in MISSING_ATTACHMENT_ERROR_RES_IDS
+        val updated =
+            current.copy(
+                missingAttachmentNames = emptyList(),
+                error = if (clearMissingError) null else current.error,
+                errorResId = if (clearMissingError) null else current.errorResId,
+                errorArg = if (clearMissingError) null else current.errorArg,
+            )
+        _uiState.value = updated
+        persistState(updated)
+        if (isInitialized && updated.hasUnsavedChanges) {
+            scheduleAutosave()
+        }
+    }
+
+    fun retryDraftAttachmentExtraction() {
+        val current = _uiState.value
+        val draftEmailId = current.draftEmailId ?: return
+        if (current.mode != ComposeMode.EDIT_DRAFT ||
+            !current.isAutosaveBlockedByMissingAttachments ||
+            current.isRetryingAttachments ||
+            current.isLoading ||
+            current.isSubmitting
+        ) {
+            return
+        }
+        _uiState.update { it.copy(isRetryingAttachments = true) }
+        viewModelScope.launch {
+            val draftBody = runSuspendCatching { mailRepository.body(draftEmailId) }.getOrNull()
+            if (draftBody == null) {
+                _uiState.update { state ->
+                    val failedCount = state.missingAttachmentNames.size.coerceAtLeast(1)
+                    val info = buildDraftAttachmentLoadError(failedCount)
+                    state.copy(
+                        isRetryingAttachments = false,
+                        error = info.message,
+                        errorResId = info.resId,
+                        errorArg = info.arg,
+                    )
+                }
+                return@launch
+            }
+
+            val presentAttachments = _uiState.value.attachments.filter { isAttachmentFilePresent(it.path) }
+            val remainingPresent = presentAttachments.toMutableList()
+            val toExtract = mutableListOf<Attachment>()
+            for (serverAttachment in draftBody.attachments) {
+                val matchIdx =
+                    remainingPresent
+                        .indexOfFirst {
+                            it.filename == serverAttachment.filename &&
+                                it.mimeType.equals(serverAttachment.mimeType, ignoreCase = true)
+                        }.takeIf { it >= 0 }
+                        ?: remainingPresent.indexOfFirst { it.filename == serverAttachment.filename }
+                if (matchIdx >= 0) {
+                    remainingPresent.removeAt(matchIdx)
+                } else {
+                    toExtract += serverAttachment
+                }
+            }
+
+            val extracted =
+                if (toExtract.isNotEmpty()) {
+                    extractAttachmentsToCache(
+                        emailId = draftEmailId,
+                        attachments = toExtract,
+                        cacheSubdir = ComposeAttachmentStaging.SUBDIR_DRAFT_ATTACHMENTS,
+                    )
+                } else {
+                    ExtractedAttachmentsResult(emptyList(), 0)
+                }
+
+            val latest = _uiState.value
+            val latestPresent = latest.attachments.filter { isAttachmentFilePresent(it.path) }
+            val mergedAttachments = (latestPresent + extracted.attachments).distinctBy { it.path }
+            val mergedSizes = resolveAttachmentSizes(mergedAttachments, latest.attachmentSizes + extracted.knownSizes)
+            val remainingMissing =
+                if (extracted.failedCount > 0) {
+                    extracted.failedFilenames
+                        .filter { it.isNotBlank() }
+                        .distinct()
+                        .ifEmpty { List(extracted.failedCount) { "attachment-${it + 1}" } }
+                } else {
+                    emptyList()
+                }
+            val retryError =
+                if (extracted.failedCount > 0) {
+                    buildDraftAttachmentLoadError(extracted.failedCount)
+                } else {
+                    null
+                }
+            val clearMissingError = retryError == null && latest.errorResId in MISSING_ATTACHMENT_ERROR_RES_IDS
+            val updated =
+                latest.copy(
+                    attachments = mergedAttachments,
+                    attachmentSizes = mergedSizes,
+                    missingAttachmentNames = remainingMissing,
+                    isRetryingAttachments = false,
+                    error =
+                        when {
+                            retryError != null -> retryError.message
+                            clearMissingError -> null
+                            else -> latest.error
+                        },
+                    errorResId =
+                        when {
+                            retryError != null -> retryError.resId
+                            clearMissingError -> null
+                            else -> latest.errorResId
+                        },
+                    errorArg =
+                        when {
+                            retryError != null -> retryError.arg
+                            clearMissingError -> null
+                            else -> latest.errorArg
+                        },
+                )
+            _uiState.value = updated
+            syncActiveStagedPaths(updated.attachments)
+            persistState(updated)
+            if (remainingMissing.isEmpty() && isInitialized && updated.hasUnsavedChanges) {
+                scheduleAutosave()
+            }
+        }
     }
 
     private fun onDraftContentMutated() {
@@ -1586,8 +1968,16 @@ class ComposeViewModel(
         _uiState.update { it.copy(draftSaveStatus = DraftSaveStatus.SAVING) }
 
         val serverResult =
-            runSuspendCatching {
-                mailRepository.saveDraft(draft, localDraftId = state.localDraftId)
+            if (state.isAutosaveBlockedByMissingAttachments) {
+                Result.failure(IllegalStateException("Autosave paused while attachments are missing."))
+            } else {
+                runSuspendCatching {
+                    mailRepository.saveDraft(
+                        draft = draft,
+                        localDraftId = state.localDraftId,
+                        requestToken = sessionId,
+                    )
+                }
             }
         if (serverResult.isSuccess) {
             lastSavedFingerprint = fingerprint
@@ -1596,12 +1986,18 @@ class ComposeViewModel(
             if (unchangedSinceSnapshot && latest.status is ComposeStatus.Editing) {
                 val updated =
                     latest.copy(
+                        localDraftId = null,
                         draftSaveStatus = DraftSaveStatus.SAVED,
                         hasUnsavedChanges = false,
                     )
                 _uiState.value = updated
                 persistState(updated)
             } else if (!unchangedSinceSnapshot) {
+                if (latest.localDraftId != null && latest.localDraftId == state.localDraftId) {
+                    val updated = latest.copy(localDraftId = null)
+                    _uiState.value = updated
+                    persistState(updated)
+                }
                 pendingResave = true
             }
             return DraftPersistOutcome.SavedToServer
@@ -2193,7 +2589,11 @@ class ComposeViewModel(
         val toList = fallback.to.map { it.toAddress() }
         val ccList = fallback.cc.map { it.toAddress() }
         val bccList = fallback.bcc.map { it.toAddress() }
-        val attachments = fallback.attachments.map { it.toOutgoingAttachment() }
+        val rawAttachments = fallback.attachments.map { it.toOutgoingAttachment() }
+        val (presentAttachments, missingAttachments) = rawAttachments.partition { isAttachmentFilePresent(it.path) }
+        val missingNames = missingAttachments.map { it.filename }.distinct()
+        val missingError = buildMissingAttachmentError(missingNames)
+        syncActiveStagedPaths(presentAttachments)
         val resolvedMode = runCatching { ComposeMode.valueOf(fallback.mode) }.getOrDefault(ComposeMode.EDIT_DRAFT)
         return _uiState.value.copy(
             mode = resolvedMode,
@@ -2214,16 +2614,17 @@ class ComposeViewModel(
             signature = fallback.signature,
             includeSentFromFooter = fallback.includeSentFromFooter,
             quotedText = fallback.quotedText,
-            attachments = attachments,
-            attachmentSizes = resolveAttachmentSizes(attachments),
+            attachments = presentAttachments,
+            attachmentSizes = resolveAttachmentSizes(presentAttachments),
+            missingAttachmentNames = missingNames,
             inReplyToEmailId = fallback.inReplyToEmailId,
             draftEmailId = fallback.draftEmailId,
             localDraftId = fallback.id,
             draftSaveStatus = DraftSaveStatus.SAVED_LOCALLY,
             hasUnsavedChanges = false,
-            error = null,
-            errorResId = null,
-            errorArg = null,
+            error = missingError?.message,
+            errorResId = missingError?.resId,
+            errorArg = missingError?.arg,
             status = ComposeStatus.Editing,
         )
     }
@@ -2292,6 +2693,20 @@ class ComposeViewModel(
             }
         }
 
+    private fun buildDraftAttachmentLoadError(failedCount: Int): ErrorInfo =
+        if (failedCount <= 1) {
+            ErrorInfo(
+                message = "1 attachment could not be loaded for this draft. Autosave is paused to protect the server copy.",
+                resId = R.string.compose_error_draft_attachment_failed_one,
+            )
+        } else {
+            ErrorInfo(
+                message = "$failedCount attachments could not be loaded for this draft. Autosave is paused to protect the server copy.",
+                resId = R.string.compose_error_draft_attachment_failed_many,
+                arg = failedCount.toString(),
+            )
+        }
+
     private fun buildMissingAttachmentError(missingFilenames: List<String>): ErrorInfo? =
         when {
             missingFilenames.size == 1 -> {
@@ -2349,6 +2764,13 @@ class ComposeViewModel(
                 R.string.compose_error_attachment_too_large,
                 R.string.compose_error_attachments_too_large_multiple,
             )
+        private val MISSING_ATTACHMENT_ERROR_RES_IDS =
+            setOf(
+                R.string.compose_error_draft_attachment_failed_one,
+                R.string.compose_error_draft_attachment_failed_many,
+                R.string.compose_error_missing_attachment_restored,
+                R.string.compose_error_missing_attachments_restored_multiple,
+            )
 
         private const val KEY_HAS_SAVED_STATE = "compose_has_saved_state"
         private const val KEY_ACCOUNT_ID = "compose_account_id"
@@ -2363,7 +2785,7 @@ class ComposeViewModel(
         private const val KEY_SUBJECT = "compose_subject"
         private const val KEY_BODY = "compose_body"
         private const val KEY_DRAFT_EMAIL_ID = "compose_draft_email_id"
-        private const val KEY_LOCAL_DRAFT_ID = "compose_local_draft_id"
+        internal const val KEY_LOCAL_DRAFT_ID = "compose_local_draft_id"
         private const val KEY_IN_REPLY_TO_EMAIL_ID = "compose_in_reply_to_email_id"
         private const val KEY_QUOTED_TEXT = "compose_quoted_text"
         private const val KEY_HAS_UNSAVED_CHANGES = "compose_has_unsaved_changes"
@@ -2375,6 +2797,7 @@ class ComposeViewModel(
             settingsRepository: SettingsRepository,
             initialParams: ComposeInitialParams = ComposeInitialParams(),
             attachmentCacheDir: File? = null,
+            deviceContactsRepository: DeviceContactsRepository = NoOpDeviceContactsRepository,
             is24HourSystem: Boolean = true,
         ): ViewModelProvider.Factory =
             viewModelFactory {
@@ -2385,6 +2808,7 @@ class ComposeViewModel(
                         initialParams = initialParams,
                         savedStateHandle = createSavedStateHandle(),
                         attachmentCacheDir = attachmentCacheDir,
+                        deviceContactsRepository = deviceContactsRepository,
                         is24HourSystem = is24HourSystem,
                     )
                 }
@@ -2466,7 +2890,12 @@ internal fun parseMailtoUri(uri: String): ParsedMailto {
     val withoutScheme = uri.substring(7)
     val parts = withoutScheme.split("?", limit = 2)
     val toPart = decodeUrlPart(parts[0])
-    val to = toPart.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+    val to =
+        toPart
+            .split(",")
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .toMutableList()
 
     val cc = mutableListOf<String>()
     val bcc = mutableListOf<String>()
@@ -2477,9 +2906,10 @@ internal fun parseMailtoUri(uri: String): ParsedMailto {
         parts[1].split("&").forEach { pair ->
             val kv = pair.split("=", limit = 2)
             if (kv.size == 2) {
-                val key = kv[0].lowercase()
+                val key = decodeUrlPart(kv[0]).trim().lowercase()
                 val value = decodeUrlPart(kv[1])
                 when (key) {
+                    "to" -> to += value.split(",").map { it.trim() }.filter { it.isNotEmpty() }
                     "cc" -> cc += value.split(",").map { it.trim() }.filter { it.isNotEmpty() }
                     "bcc" -> bcc += value.split(",").map { it.trim() }.filter { it.isNotEmpty() }
                     "subject" -> subject = value
@@ -2491,7 +2921,42 @@ internal fun parseMailtoUri(uri: String): ParsedMailto {
     return ParsedMailto(to = to, cc = cc, bcc = bcc, subject = subject, body = body)
 }
 
-private fun decodeUrlPart(raw: String): String = runCatching { URLDecoder.decode(raw, Charsets.UTF_8.name()) }.getOrDefault(raw)
+private fun decodeUrlPart(raw: String): String {
+    if ('%' !in raw) return raw
+    val result = StringBuilder(raw.length)
+    val byteBuffer = ByteArrayOutputStream()
+    var index = 0
+    while (index < raw.length) {
+        val ch = raw[index]
+        if (ch == '%' && index + 2 < raw.length) {
+            val high = hexDigitValue(raw[index + 1])
+            val low = hexDigitValue(raw[index + 2])
+            if (high >= 0 && low >= 0) {
+                byteBuffer.write((high shl 4) or low)
+                index += 3
+                continue
+            }
+        }
+        if (byteBuffer.size() > 0) {
+            result.append(String(byteBuffer.toByteArray(), Charsets.UTF_8))
+            byteBuffer.reset()
+        }
+        result.append(ch)
+        index += 1
+    }
+    if (byteBuffer.size() > 0) {
+        result.append(String(byteBuffer.toByteArray(), Charsets.UTF_8))
+    }
+    return result.toString()
+}
+
+private fun hexDigitValue(ch: Char): Int =
+    when (ch) {
+        in '0'..'9' -> ch - '0'
+        in 'a'..'f' -> ch - 'a' + 10
+        in 'A'..'F' -> ch - 'A' + 10
+        else -> -1
+    }
 
 internal fun parseAddress(raw: String): Address? {
     val trimmed = raw.trim()

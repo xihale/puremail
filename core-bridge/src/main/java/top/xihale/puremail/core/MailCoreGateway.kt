@@ -159,7 +159,29 @@ interface MailCoreGateway {
         streamKey: String,
     ): StreamNotificationState? = null
 
+    suspend fun streamNotificationStates(keys: List<StreamStateKey>): List<StreamNotificationState> = keys.distinct().mapNotNull { key -> streamNotificationState(key.accountId, key.streamKey) }
+
     suspend fun upsertStreamNotificationState(state: StreamNotificationState) = Unit
+
+    suspend fun persistNotificationRoutingBatch(
+        streamStates: List<StreamNotificationState>,
+        digestItems: List<DigestEnqueueItem>,
+    ) {
+        for (state in streamStates) {
+            upsertStreamNotificationState(state)
+        }
+        for (item in digestItems) {
+            enqueueDigestItem(
+                accountId = item.accountId,
+                emailId = item.emailId,
+                streamKey = item.streamKey,
+                threadId = item.threadId,
+                mailboxId = item.mailboxId,
+                category = item.category,
+                scheduledFor = item.scheduledFor,
+            )
+        }
+    }
 
     suspend fun resolveStaleStreamSummaryIds(handledEmailIds: List<String>): List<Int> = emptyList()
 

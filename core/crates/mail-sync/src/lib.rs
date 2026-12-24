@@ -12,11 +12,12 @@ use std::time::Duration;
 use mail_mime::{AttachmentContent, OutgoingMessage};
 use mail_model::{
     Account, AccountConfig, Address, Authentication, BurstStreamSummary, Category, CoreEvent,
-    Credential, DeliveryMode, DigestItem, Draft, EmailSummary, Error, Keyword,
+    Credential, DeliveryMode, DigestEnqueueItem, DigestItem, Draft, EmailSummary, Error, Keyword,
     MAX_ATTACHMENTS_BYTES, Mailbox, MailboxRole, NewMessage, OutboxMessage, OutboxStatus,
     OutgoingAttachment, ParsedSearchQuery, RemoteSearchResult, RenderedBody, Result, SearchHit,
-    ServerConfig, StreamNotificationState, StreamRule, StreamScopeKind, ThreadFilter, ThreadKey,
-    ThreadPage, ThreadRelocation, ThreadScope, UnsubscribeOutcome, now_millis,
+    ServerConfig, StreamNotificationState, StreamRule, StreamScopeKind, StreamStateKey,
+    ThreadFilter, ThreadKey, ThreadPage, ThreadRelocation, ThreadScope, UnsubscribeOutcome,
+    now_millis,
 };
 use mail_store::{OutboxOperation, Store, WriteTx};
 use tokio::runtime::Handle;
@@ -2301,8 +2302,24 @@ impl Engine {
         self.store.stream_notification_state(account_id, stream_key)
     }
 
+    pub fn stream_notification_states(
+        &self,
+        keys: &[StreamStateKey],
+    ) -> Result<Vec<StreamNotificationState>> {
+        self.store.stream_notification_states(keys)
+    }
+
     pub fn upsert_stream_notification_state(&self, state: &StreamNotificationState) -> Result<()> {
         self.store.upsert_stream_notification_state(state)
+    }
+
+    pub fn persist_notification_routing_batch(
+        &self,
+        stream_states: &[StreamNotificationState],
+        digest_items: &[DigestEnqueueItem],
+    ) -> Result<()> {
+        self.store
+            .persist_notification_routing_batch(stream_states, digest_items)
     }
 
     pub fn resolve_stale_stream_summary_ids(&self, handled_email_ids: &[i64]) -> Result<Vec<i32>> {

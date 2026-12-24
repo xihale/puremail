@@ -191,6 +191,13 @@
     <string name="compose_alias_format">别名 · %1$s</string>
     <string name="compose_remove_recipient">移除 %1$s</string>
     <string name="compose_add_recipient">添加收件人</string>
+    <string name="compose_pick_contact">从通讯录选择</string>
+    <string name="compose_contacts_banner_message">在收件人联想中包含手机通讯录联系人</string>
+    <string name="compose_contacts_banner_allow">允许</string>
+    <string name="compose_contacts_banner_dismiss">忽略</string>
+    <string name="compose_suggestion_source_recent">最近</string>
+    <string name="compose_suggestion_source_contacts">通讯录</string>
+    <string name="compose_error_contact_no_email">所选联系人没有可用的邮箱地址。</string>
     <string name="compose_remove_attachment">移除附件</string>
     <string name="compose_format_bold">粗体</string>
     <string name="compose_format_italic">斜体</string>
@@ -214,6 +221,10 @@
     <string name="compose_error_attachments_unreadable_multiple">无法添加 %1$s 个文件，部分文件读取失败。</string>
     <string name="compose_error_forward_attachment_failed_one">有 1 个附件无法加载到转发邮件中。</string>
     <string name="compose_error_forward_attachment_failed_many">有 %1$s 个附件无法加载到转发邮件中。</string>
+    <string name="compose_error_draft_attachment_failed_one">有 1 个草稿附件无法加载。已暂停自动保存以保护服务器副本。</string>
+    <string name="compose_error_draft_attachment_failed_many">有 %1$s 个草稿附件无法加载。已暂停自动保存以保护服务器副本。</string>
+    <string name="compose_action_retry_attachments">重试</string>
+    <string name="compose_action_continue_without_attachments">仍要继续</string>
     <string name="compose_error_missing_attachment_restored">无法恢复附件 %1$s。已暂停自动保存，请重新添加该文件以继续。</string>
     <string name="compose_error_missing_attachments_restored_multiple">无法恢复 %1$s 个附件。已暂停自动保存，请重新添加缺失文件以继续。</string>
 
@@ -482,6 +493,7 @@
     <string name="thread_invite_sending">发送中…</string>
     <string name="thread_invite_missing_organizer">缺少组织者信息，无法发送回复。</string>
     <string name="thread_error_read_eml">读取 .eml 文件失败</string>
+    <string name="thread_error_eml_too_large">无法打开 .eml 文件，文件大小不能超过 25 MB。</string>
     <string name="thread_message_title">邮件</string>
     <string name="thread_cd_back">返回</string>
     <string name="thread_opening_message">正在打开邮件…</string>
@@ -501,6 +513,8 @@
     <string name="thread_menu_move_to_folder">移至文件夹</string>
     <string name="thread_menu_change_category">更改分类</string>
     <string name="thread_menu_remind_me">稍后提醒</string>
+    <string name="thread_menu_print_all">打印全部</string>
+    <string name="thread_menu_print">打印</string>
     <string name="thread_menu_export_source">导出邮件源码 (.eml)</string>
     <string name="thread_loading_conversation">正在加载会话…</string>
     <string name="thread_loading_body">正在加载正文…</string>
@@ -560,6 +574,7 @@
     <string name="thread_reminder_cleared">已清除提醒</string>
     <string name="thread_error_clear_reminder">清除提醒失败</string>
     <string name="thread_error_export_source">导出邮件源码失败</string>
+    <string name="thread_error_print">准备打印文档失败</string>
 
     <!-- ==================== Settings, Accounts, Backup & Security ==================== -->
 <!-- 设置中心与通用 -->
@@ -652,6 +667,7 @@
     <string name="help_diag_export_logs_title">导出日志</string>
     <string name="help_diag_export_logs_subtitle">分享脱敏 .txt 日志包（已移除凭据）</string>
     <string name="help_diag_export_button">导出</string>
+    <string name="help_diag_exporting_logs">正在导出诊断日志…</string>
     <string name="help_diag_export_chooser_title">分享诊断日志</string>
     <string name="help_diag_export_failed">无法导出诊断日志</string>
     <string name="help_diag_clear_logs_title">清除日志</string>
@@ -722,6 +738,10 @@
     <string name="settings_reading_undo_send">撤销发送</string>
     <string name="settings_reading_undo_send_dialog">撤销发送延迟</string>
     <string name="settings_undo_send_off">关闭</string>
+    <string name="settings_reading_device_contacts_title">撰写时联想通讯录联系人</string>
+    <string name="settings_reading_device_contacts_subtitle_enabled">填写收件人时联想已保存的设备通讯录联系人</string>
+    <string name="settings_reading_device_contacts_subtitle_permission_needed">需要授予通讯录读取权限以启用通讯录联想</string>
+    <string name="settings_reading_device_contacts_subtitle_disabled">仅联想已同步邮件中的历史联系人</string>
     <string name="settings_notifications_quiet_start_dialog">免打扰开始时间</string>
     <string name="settings_notifications_quiet_end_dialog">免打扰结束时间</string>
     <string name="settings_notifications_section_delivery">推送与接收</string>
@@ -1130,6 +1150,8 @@
     <string name="burst_action_delivery_cadence">送达频率</string>
     <string name="burst_digest_empty_title">已全部处理</string>
     <string name="burst_digest_empty_subtitle">暂无剩余邮件</string>
+    <string name="burst_digest_loading_subtitle">正在加载…</string>
+    <string name="burst_digest_error_title">无法加载摘要</string>
     <string name="burst_cadence_updated">已更新</string>
     <string name="burst_cadence_sheet_title">送达频率</string>
     <string name="burst_cadence_sheet_subtitle">%1$s</string>

@@ -15,6 +15,16 @@ import java.io.OutputStream
 
 internal class IncomingUriTooLargeException : IOException("Incoming URI stream exceeded maximum allowed size")
 
+internal sealed interface IncomingUriCopyResult {
+    data class Copied(
+        val sizeBytes: Long,
+    ) : IncomingUriCopyResult
+
+    data object Oversized : IncomingUriCopyResult
+
+    data object Unreadable : IncomingUriCopyResult
+}
+
 /**
  * Validates incoming external intent URIs and opened file descriptors before PureMail
  * queries metadata or copies stream contents into local temp files.
@@ -124,37 +134,73 @@ internal object IncomingIntentUriValidator {
         uri: Uri,
         target: File,
         maxBytes: Long = MAX_COMPOSE_ATTACHMENT_BYTES,
-    ): Boolean {
+    ): IncomingUriCopyResult {
         if (!isAllowedUri(context, uri)) {
             target.delete()
-            return false
+            return IncomingUriCopyResult.Unreadable
         }
         return try {
-            val afd = context.contentResolver.openAssetFileDescriptor(uri, "r") ?: return false
+            val afd = context.contentResolver.openAssetFileDescriptor(uri, "r")
+            if (afd == null) {
+                target.delete()
+                return IncomingUriCopyResult.Unreadable
+            }
             afd.use { descriptor ->
-                val declaredLength = descriptor.declaredLength
-                if (declaredLength != AssetFileDescriptor.UNKNOWN_LENGTH && declaredLength > maxBytes) {
-                    return false
+                val pfd = descriptor.parcelFileDescriptor
+                if (pfd == null || !isAllowedFileDescriptor(context, pfd)) {
+                    target.delete()
+                    return IncomingUriCopyResult.Unreadable
                 }
-                val pfd = descriptor.parcelFileDescriptor ?: return false
-                if (!isAllowedFileDescriptor(context, pfd)) {
-                    return false
-                }
-                descriptor.createInputStream().use { input ->
+                copyStreamToTempFile(
+                    target = target,
+                    maxBytes = maxBytes,
+                    declaredLength = descriptor.declaredLength,
+                    openInputStream = { descriptor.createInputStream() },
+                )
+            }
+        } catch (_: IncomingUriTooLargeException) {
+            target.delete()
+            IncomingUriCopyResult.Oversized
+        } catch (_: Exception) {
+            target.delete()
+            IncomingUriCopyResult.Unreadable
+        }
+    }
+
+    internal fun copyStreamToTempFile(
+        target: File,
+        maxBytes: Long = MAX_COMPOSE_ATTACHMENT_BYTES,
+        declaredLength: Long = AssetFileDescriptor.UNKNOWN_LENGTH,
+        openInputStream: () -> InputStream?,
+    ): IncomingUriCopyResult {
+        if (declaredLength != AssetFileDescriptor.UNKNOWN_LENGTH && declaredLength > maxBytes) {
+            target.delete()
+            return IncomingUriCopyResult.Oversized
+        }
+        return try {
+            val input = openInputStream()
+            if (input == null) {
+                target.delete()
+                return IncomingUriCopyResult.Unreadable
+            }
+            val copiedBytes =
+                input.use { stream ->
                     target.outputStream().use { output ->
                         copyStreamWithLimit(
-                            input = input,
+                            input = stream,
                             output = output,
                             maxBytes = maxBytes,
                             declaredLength = declaredLength,
                         )
                     }
                 }
-                true
-            }
+            IncomingUriCopyResult.Copied(copiedBytes)
+        } catch (_: IncomingUriTooLargeException) {
+            target.delete()
+            IncomingUriCopyResult.Oversized
         } catch (_: Exception) {
             target.delete()
-            false
+            IncomingUriCopyResult.Unreadable
         }
     }
 

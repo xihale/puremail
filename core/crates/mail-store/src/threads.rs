@@ -563,17 +563,14 @@ impl Store {
             .iter()
             .map(String::as_str)
             .collect();
-        let instant_streams: HashSet<&str> = config
-            .instant_stream_keys
-            .iter()
-            .map(String::as_str)
-            .collect();
+        let instant_streams = InstantStreamIndex::from_config(config);
         let eligible_stream = |entry: &RawBurstEntry| -> Option<(String, String)> {
-            if is_burst_bypass_entry(entry) {
+            if is_burst_bypass_thread(&entry.thread) {
                 return None;
             }
-            entry_stream_identity(entry)
-                .filter(|(stream_key, _)| !instant_streams.contains(stream_key.as_str()))
+            entry_stream_identity(entry).filter(|(stream_key, _)| {
+                !instant_streams.is_instant(&entry.thread.account_id, stream_key)
+            })
         };
 
         // Cross-account & cross-mailbox isolated active clusters keyed by (account_id, mailbox_id, stream_key)
@@ -791,11 +788,12 @@ impl Store {
         bundle_id: &str,
         config: &BurstBundleConfig,
     ) -> Result<Option<InboxListItem>> {
-        if config.unbundled_bundle_ids.iter().any(|id| id == bundle_id)
-            || config
-                .instant_stream_keys
-                .iter()
-                .any(|key| key == stream_key)
+        let unbundle_key = stream_unbundle_key(account_id, mailbox_id, stream_key);
+        if config
+            .unbundled_bundle_ids
+            .iter()
+            .any(|id| id == bundle_id || id == &unbundle_key)
+            || config.is_stream_instant(account_id, stream_key)
         {
             return Ok(None);
         }
@@ -924,6 +922,7 @@ fn get_burst_bundle_sql() -> String {
          WHERE e.account_id = ?2
            AND e.stream_key = ?3
            AND COALESCE(mt.category, 0) != 0
+           AND COALESCE(mt.bypass_signals, 0) = 0
            AND mt.last_received_at >= ?4
          ORDER BY mt.last_received_at DESC, mt.rowid DESC"
     )
@@ -940,6 +939,7 @@ fn get_burst_bundle_legacy_fallback_sql() -> String {
          WHERE mt.mailbox_id = ?1
            AND e.account_id = ?2
            AND COALESCE(mt.category, 0) != 0
+           AND COALESCE(mt.bypass_signals, 0) = 0
            AND mt.last_received_at >= ?3
          ORDER BY mt.last_received_at DESC, mt.rowid DESC"
     )
@@ -960,6 +960,7 @@ fn has_legacy_null_stream_key_rows(
                WHERE mt.mailbox_id = ?1
                  AND e.account_id = ?2
                  AND COALESCE(mt.category, 0) != 0
+                 AND COALESCE(mt.bypass_signals, 0) = 0
                  AND mt.last_received_at >= ?3
                  AND e.stream_key IS NULL
              )",
@@ -1003,7 +1004,7 @@ fn resolve_burst_bundle_from_entries(
 
     let mut clusters: Vec<BurstCluster> = Vec::new();
     for (index, entry) in entries.iter().enumerate() {
-        if is_burst_bypass_entry(entry) {
+        if is_burst_bypass_thread(&entry.thread) {
             continue;
         }
         let Some((key, label)) = entry_stream_identity(entry) else {
@@ -1135,8 +1136,34 @@ fn hydrate_thread_attachments<'a>(
     Ok(())
 }
 
-fn is_burst_bypass_entry(entry: &RawBurstEntry) -> bool {
-    let thread = &entry.thread;
+struct InstantStreamIndex<'a> {
+    global: HashSet<&'a str>,
+    by_account: HashSet<(&'a str, &'a str)>,
+}
+
+impl<'a> InstantStreamIndex<'a> {
+    fn from_config(config: &'a BurstBundleConfig) -> Self {
+        let mut global = HashSet::new();
+        let mut by_account = HashSet::new();
+        for rule in &config.instant_stream_rules {
+            match rule.account_id.as_deref() {
+                Some(account_id) => {
+                    by_account.insert((account_id, rule.stream_key.as_str()));
+                }
+                None => {
+                    global.insert(rule.stream_key.as_str());
+                }
+            }
+        }
+        Self { global, by_account }
+    }
+
+    fn is_instant(&self, account_id: &str, stream_key: &str) -> bool {
+        self.global.contains(stream_key) || self.by_account.contains(&(account_id, stream_key))
+    }
+}
+
+fn is_burst_bypass_thread(thread: &ThreadSummary) -> bool {
     let has_calendar_attachment = thread.attachments.iter().any(|att| {
         let mime = att.mime_type.to_ascii_lowercase();
         let name = att.filename.to_ascii_lowercase();

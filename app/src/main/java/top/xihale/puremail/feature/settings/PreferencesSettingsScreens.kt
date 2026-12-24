@@ -1,7 +1,14 @@
 package top.xihale.puremail.feature.settings
 
+import android.Manifest
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -20,6 +27,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -36,7 +44,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -63,6 +70,7 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -98,6 +106,7 @@ import top.xihale.puremail.ui.components.SectionItem
 import top.xihale.puremail.ui.components.SectionRadioItem
 import top.xihale.puremail.ui.components.SectionSwitchItem
 import top.xihale.puremail.ui.components.SettingsSubpageTopBar
+import top.xihale.puremail.ui.components.SingleChoicePickerDialog
 import top.xihale.puremail.ui.components.StationeryInputShape
 import top.xihale.puremail.ui.components.StationeryModalBottomSheet
 import top.xihale.puremail.ui.components.SyncIntervalSlider
@@ -114,6 +123,7 @@ import top.xihale.puremail.ui.icons.Archive
 import top.xihale.puremail.ui.icons.Bedtime
 import top.xihale.puremail.ui.icons.BrightnessAuto
 import top.xihale.puremail.ui.icons.CloudSync
+import top.xihale.puremail.ui.icons.Contacts
 import top.xihale.puremail.ui.icons.Contrast
 import top.xihale.puremail.ui.icons.DarkMode
 import top.xihale.puremail.ui.icons.DeleteOutline
@@ -194,6 +204,7 @@ fun AppearanceSettingsScreen(
                 )
             SectionCard(
                 itemCount = themes.size,
+                modifier = Modifier.selectableGroup(),
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             ) { index ->
                 val (pref, label, icon) = themes[index]
@@ -248,6 +259,7 @@ fun AppearanceSettingsScreen(
                 )
             SectionCard(
                 itemCount = formats.size,
+                modifier = Modifier.selectableGroup(),
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             ) { index ->
                 val (fmt, label) = formats[index]
@@ -280,6 +292,7 @@ fun AppearanceSettingsScreen(
                     )
                 SectionCard(
                     itemCount = languages.size,
+                    modifier = Modifier.selectableGroup(),
                     containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                 ) { index ->
                     val (lang, label, subtitle) = languages[index]
@@ -322,6 +335,30 @@ fun ReadingSettingsScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val settings = state.settings
+    val context = LocalContext.current
+    var hasContactsPermission by remember(context) {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.READ_CONTACTS,
+            ) == PackageManager.PERMISSION_GRANTED,
+        )
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        hasContactsPermission =
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.READ_CONTACTS,
+            ) == PackageManager.PERMISSION_GRANTED
+    }
+    var contactsPermissionRequested by remember { mutableStateOf(false) }
+    val contactsPermissionLauncher =
+        rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.RequestPermission(),
+        ) { granted ->
+            contactsPermissionRequested = true
+            hasContactsPermission = granted
+        }
     var pickingSwipeLeft by remember { mutableStateOf(false) }
     var pickingSwipeRight by remember { mutableStateOf(false) }
     var pickingAutoAdvance by remember { mutableStateOf(false) }
@@ -504,15 +541,57 @@ fun ReadingSettingsScreen(
 
             SectionHeader(stringResource(R.string.settings_reading_section_sending))
             SectionCard(
-                itemCount = 1,
+                itemCount = 2,
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-            ) {
-                SectionItem(
-                    title = stringResource(R.string.settings_reading_undo_send),
-                    subtitle = undoSendDelayLabel(settings.undoSendDelaySeconds),
-                    icon = Icons.Rounded.Schedule,
-                    onClick = { pickingUndoSendDelay = true },
-                )
+            ) { index ->
+                when (index) {
+                    0 -> {
+                        SectionItem(
+                            title = stringResource(R.string.settings_reading_undo_send),
+                            subtitle = undoSendDelayLabel(settings.undoSendDelaySeconds),
+                            icon = Icons.Rounded.Schedule,
+                            onClick = { pickingUndoSendDelay = true },
+                        )
+                    }
+
+                    else -> {
+                        val contactsToggleChecked = settings.deviceContactsSuggestionsEnabled && hasContactsPermission
+                        val contactsSubtitle =
+                            when {
+                                !settings.deviceContactsSuggestionsEnabled -> {
+                                    stringResource(R.string.settings_reading_device_contacts_subtitle_disabled)
+                                }
+
+                                hasContactsPermission -> {
+                                    stringResource(R.string.settings_reading_device_contacts_subtitle_enabled)
+                                }
+
+                                else -> {
+                                    stringResource(R.string.settings_reading_device_contacts_subtitle_permission_needed)
+                                }
+                            }
+                        SectionSwitchItem(
+                            title = stringResource(R.string.settings_reading_device_contacts_title),
+                            subtitle = contactsSubtitle,
+                            icon = Icons.Outlined.Contacts,
+                            checked = contactsToggleChecked,
+                            onCheckedChange = { enabled ->
+                                viewModel.setDeviceContactsSuggestionsEnabled(enabled)
+                                if (enabled && !hasContactsPermission) {
+                                    if (!contactsPermissionRequested) {
+                                        contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
+                                    } else {
+                                        val intent =
+                                            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                                data = Uri.fromParts("package", context.packageName, null)
+                                            }
+                                        runCatching { context.startActivity(intent) }
+                                    }
+                                }
+                            },
+                        )
+                    }
+                }
             }
 
             Spacer(modifier = Modifier.height(OpenMailboxSpacing.xxl))
@@ -636,41 +715,13 @@ private fun SwipeActionPickerDialog(
     onSelect: (SwipeAction) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        shape = MaterialTheme.shapes.extraLarge,
-        containerColor = thingsDialogContainerColor(),
-        title = { Text(title, style = MaterialTheme.typography.headlineSmall) },
-        text = {
-            Column {
-                SwipeAction.entries.forEach { action ->
-                    Row(
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .clickable { onSelect(action) }
-                                .padding(vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        RadioButton(
-                            selected = action == selected,
-                            onClick = { onSelect(action) },
-                        )
-                        Text(
-                            text = action.displayLabel(),
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.padding(start = OpenMailboxSpacing.sm),
-                        )
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss, shape = CircleShape) {
-                Text(stringResource(R.string.settings_close))
-            }
-        },
+    SingleChoicePickerDialog(
+        title = title,
+        options = SwipeAction.entries,
+        selected = selected,
+        optionLabel = { action -> action.displayLabel() },
+        onSelect = onSelect,
+        onDismiss = onDismiss,
     )
 }
 
@@ -691,46 +742,13 @@ private fun AutoAdvancePickerDialog(
     onSelect: (AutoAdvanceBehavior) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        shape = MaterialTheme.shapes.extraLarge,
-        containerColor = thingsDialogContainerColor(),
-        title = {
-            Text(
-                text = stringResource(R.string.settings_reading_auto_advance_dialog),
-                style = MaterialTheme.typography.headlineSmall,
-            )
-        },
-        text = {
-            Column {
-                AutoAdvanceBehavior.entries.forEach { behavior ->
-                    Row(
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .clickable { onSelect(behavior) }
-                                .padding(vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        RadioButton(
-                            selected = behavior == selected,
-                            onClick = { onSelect(behavior) },
-                        )
-                        Text(
-                            text = behavior.displayLabel(),
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.padding(start = OpenMailboxSpacing.sm),
-                        )
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss, shape = CircleShape) {
-                Text(stringResource(R.string.settings_close))
-            }
-        },
+    SingleChoicePickerDialog(
+        title = stringResource(R.string.settings_reading_auto_advance_dialog),
+        options = AutoAdvanceBehavior.entries,
+        selected = selected,
+        optionLabel = { behavior -> behavior.displayLabel() },
+        onSelect = onSelect,
+        onDismiss = onDismiss,
     )
 }
 
@@ -750,41 +768,13 @@ private fun UndoSendDelayPickerDialog(
     onSelect: (Int) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        shape = MaterialTheme.shapes.extraLarge,
-        containerColor = thingsDialogContainerColor(),
-        title = { Text(stringResource(R.string.settings_reading_undo_send_dialog), style = MaterialTheme.typography.headlineSmall) },
-        text = {
-            Column {
-                UNDO_SEND_DELAY_OPTIONS.forEach { seconds ->
-                    Row(
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .clickable { onSelect(seconds) }
-                                .padding(vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        RadioButton(
-                            selected = seconds == selectedSeconds,
-                            onClick = { onSelect(seconds) },
-                        )
-                        Text(
-                            text = undoSendDelayLabel(seconds),
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.padding(start = OpenMailboxSpacing.sm),
-                        )
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss, shape = CircleShape) {
-                Text(stringResource(R.string.settings_close))
-            }
-        },
+    SingleChoicePickerDialog(
+        title = stringResource(R.string.settings_reading_undo_send_dialog),
+        options = UNDO_SEND_DELAY_OPTIONS,
+        selected = selectedSeconds,
+        optionLabel = { seconds -> undoSendDelayLabel(seconds) },
+        onSelect = onSelect,
+        onDismiss = onDismiss,
     )
 }
 
@@ -1647,55 +1637,14 @@ private fun DeliveryModePickerDialog(
     onSelectMode: (DeliveryMode) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        shape = MaterialTheme.shapes.extraLarge,
-        containerColor = thingsDialogContainerColor(),
-        title = {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = stringResource(R.string.settings_notifications_cadence_edit_title),
-                    style = MaterialTheme.typography.headlineSmall,
-                )
-                Text(
-                    text = formatStreamScopeValue(rule.scopeKind, rule.scopeValue),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                DeliveryMode.entries.forEach { mode ->
-                    Row(
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .clickable { onSelectMode(mode) }
-                                .padding(vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        RadioButton(
-                            selected = mode == rule.deliveryMode,
-                            onClick = { onSelectMode(mode) },
-                        )
-                        Text(
-                            text = mode.displayLabel(),
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.padding(start = OpenMailboxSpacing.sm),
-                        )
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss, shape = CircleShape) {
-                Text(stringResource(R.string.settings_close))
-            }
-        },
+    SingleChoicePickerDialog(
+        title = stringResource(R.string.settings_notifications_cadence_edit_title),
+        subtitle = formatStreamScopeValue(rule.scopeKind, rule.scopeValue),
+        options = DeliveryMode.entries,
+        selected = rule.deliveryMode,
+        optionLabel = { mode -> mode.displayLabel() },
+        onSelect = onSelectMode,
+        onDismiss = onDismiss,
     )
 }
 
@@ -1706,46 +1655,15 @@ private fun HourPickerDialog(
     onSelect: (Int) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        shape = MaterialTheme.shapes.extraLarge,
-        containerColor = thingsDialogContainerColor(),
-        title = { Text(title, style = MaterialTheme.typography.headlineSmall) },
-        text = {
-            Column(
-                modifier =
-                    Modifier
-                        .heightIn(max = 320.dp)
-                        .verticalScroll(rememberScrollState()),
-            ) {
-                (0..23).forEach { hour ->
-                    Row(
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .clickable { onSelect(hour) }
-                                .padding(vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        RadioButton(
-                            selected = hour == selectedHour,
-                            onClick = { onSelect(hour) },
-                        )
-                        Text(
-                            text = NotificationPolicy.formatHour(hour),
-                            style = MaterialTheme.typography.bodyLarge.copy(fontFeatureSettings = "tnum"),
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.padding(start = OpenMailboxSpacing.sm),
-                        )
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss, shape = CircleShape) {
-                Text(stringResource(R.string.settings_close))
-            }
-        },
+    SingleChoicePickerDialog(
+        title = title,
+        options = (0..23).toList(),
+        selected = selectedHour,
+        optionLabel = { hour -> NotificationPolicy.formatHour(hour) },
+        onSelect = onSelect,
+        onDismiss = onDismiss,
+        optionTextStyle = MaterialTheme.typography.bodyLarge.copy(fontFeatureSettings = "tnum"),
+        maxListHeight = 320.dp,
     )
 }
 
@@ -1805,51 +1723,20 @@ private fun BurstWindowPickerDialog(
         remember(selectedMinutes) {
             (BURST_WINDOW_MINUTE_OPTIONS + selectedMinutes.coerceIn(1, 120)).distinct().sorted()
         }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        shape = MaterialTheme.shapes.extraLarge,
-        containerColor = thingsDialogContainerColor(),
-        title = {
-            Text(
-                text = stringResource(R.string.settings_notifications_burst_window_dialog),
-                style = MaterialTheme.typography.headlineSmall,
+    SingleChoicePickerDialog(
+        title = stringResource(R.string.settings_notifications_burst_window_dialog),
+        options = options,
+        selected = selectedMinutes,
+        optionLabel = { minutes ->
+            pluralStringResource(
+                R.plurals.settings_notifications_burst_window_minutes,
+                minutes,
+                minutes,
             )
         },
-        text = {
-            Column {
-                options.forEach { minutes ->
-                    Row(
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .clickable { onSelect(minutes) }
-                                .padding(vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        RadioButton(
-                            selected = minutes == selectedMinutes,
-                            onClick = { onSelect(minutes) },
-                        )
-                        Text(
-                            text =
-                                pluralStringResource(
-                                    R.plurals.settings_notifications_burst_window_minutes,
-                                    minutes,
-                                    minutes,
-                                ),
-                            style = MaterialTheme.typography.bodyLarge.copy(fontFeatureSettings = "tnum"),
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.padding(start = OpenMailboxSpacing.sm),
-                        )
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss, shape = CircleShape) {
-                Text(stringResource(R.string.settings_close))
-            }
-        },
+        onSelect = onSelect,
+        onDismiss = onDismiss,
+        optionTextStyle = MaterialTheme.typography.bodyLarge.copy(fontFeatureSettings = "tnum"),
     )
 }
 
@@ -1873,54 +1760,14 @@ private fun NotificationTriageActionPickerDialog(
     onSelect: (NotificationTriageAction) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        shape = MaterialTheme.shapes.extraLarge,
-        containerColor = thingsDialogContainerColor(),
-        title = {
-            Text(
-                text = stringResource(R.string.settings_notifications_triage_action_dialog),
-                style = MaterialTheme.typography.headlineSmall,
-            )
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                NotificationTriageAction.entries.forEach { action ->
-                    Row(
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .clickable { onSelect(action) }
-                                .padding(vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        RadioButton(
-                            selected = action == selectedAction,
-                            onClick = { onSelect(action) },
-                        )
-                        Column(
-                            modifier = Modifier.padding(start = OpenMailboxSpacing.sm),
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
-                        ) {
-                            Text(
-                                text = action.displayLabel(),
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                            Text(
-                                text = action.displaySubtitle(),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss, shape = CircleShape) {
-                Text(stringResource(R.string.settings_cancel))
-            }
-        },
+    SingleChoicePickerDialog(
+        title = stringResource(R.string.settings_notifications_triage_action_dialog),
+        options = NotificationTriageAction.entries,
+        selected = selectedAction,
+        optionLabel = { action -> action.displayLabel() },
+        optionSubtitle = { action -> action.displaySubtitle() },
+        onSelect = onSelect,
+        onDismiss = onDismiss,
+        dismissLabel = stringResource(R.string.settings_cancel),
     )
 }

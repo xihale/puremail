@@ -191,6 +191,13 @@
     <string name="compose_alias_format">Alias · %1$s</string>
     <string name="compose_remove_recipient">Remove %1$s</string>
     <string name="compose_add_recipient">Add recipient</string>
+    <string name="compose_pick_contact">Add from contacts</string>
+    <string name="compose_contacts_banner_message">Include Android phonebook contacts in suggestions</string>
+    <string name="compose_contacts_banner_allow">Allow</string>
+    <string name="compose_contacts_banner_dismiss">Dismiss</string>
+    <string name="compose_suggestion_source_recent">Recent</string>
+    <string name="compose_suggestion_source_contacts">Contacts</string>
+    <string name="compose_error_contact_no_email">Selected contact does not have an email address.</string>
     <string name="compose_remove_attachment">Remove attachment</string>
     <string name="compose_format_bold">Bold</string>
     <string name="compose_format_italic">Italic</string>
@@ -214,6 +221,10 @@
     <string name="compose_error_attachments_unreadable_multiple">Couldn\'t attach %1$s files. Some files could not be read.</string>
     <string name="compose_error_forward_attachment_failed_one">1 attachment could not be loaded for forwarding.</string>
     <string name="compose_error_forward_attachment_failed_many">%1$s attachments could not be loaded for forwarding.</string>
+    <string name="compose_error_draft_attachment_failed_one">1 attachment could not be loaded for this draft. Autosave is paused to protect the server copy.</string>
+    <string name="compose_error_draft_attachment_failed_many">%1$s attachments could not be loaded for this draft. Autosave is paused to protect the server copy.</string>
+    <string name="compose_action_retry_attachments">Retry</string>
+    <string name="compose_action_continue_without_attachments">Continue without</string>
     <string name="compose_error_missing_attachment_restored">Couldn\'t restore attachment %1$s. Autosave is paused—re-attach the file to continue.</string>
     <string name="compose_error_missing_attachments_restored_multiple">Couldn\'t restore %1$s attachments. Autosave is paused—re-attach the missing files to continue.</string>
 
@@ -482,6 +493,7 @@
     <string name="thread_invite_sending">Sending…</string>
     <string name="thread_invite_missing_organizer">Organizer details are missing, so RSVP cannot be sent.</string>
     <string name="thread_error_read_eml">Failed to read .eml file</string>
+    <string name="thread_error_eml_too_large">Cannot open .eml file. Files cannot exceed 25 MB.</string>
     <string name="thread_message_title">Message</string>
     <string name="thread_cd_back">Back</string>
     <string name="thread_opening_message">Opening message…</string>
@@ -501,6 +513,8 @@
     <string name="thread_menu_move_to_folder">Move to folder</string>
     <string name="thread_menu_change_category">Change category</string>
     <string name="thread_menu_remind_me">Remind me</string>
+    <string name="thread_menu_print_all">Print all</string>
+    <string name="thread_menu_print">Print</string>
     <string name="thread_menu_export_source">Export message source (.eml)</string>
     <string name="thread_loading_conversation">Loading conversation…</string>
     <string name="thread_loading_body">Loading message…</string>
@@ -560,6 +574,7 @@
     <string name="thread_reminder_cleared">Reminder cleared</string>
     <string name="thread_error_clear_reminder">Failed to clear reminder</string>
     <string name="thread_error_export_source">Failed to export message source</string>
+    <string name="thread_error_print">Failed to prepare print document</string>
 
     <!-- ==================== Settings, Accounts, Backup & Security ==================== -->
 <!-- Settings Hub & Common -->
@@ -652,6 +667,7 @@
     <string name="help_diag_export_logs_title">Export logs</string>
     <string name="help_diag_export_logs_subtitle">Share sanitized .txt bundle (credentials stripped)</string>
     <string name="help_diag_export_button">Export</string>
+    <string name="help_diag_exporting_logs">Exporting diagnostic logs…</string>
     <string name="help_diag_export_chooser_title">Share diagnostic logs</string>
     <string name="help_diag_export_failed">Unable to export diagnostic logs</string>
     <string name="help_diag_clear_logs_title">Clear logs</string>
@@ -722,6 +738,10 @@
     <string name="settings_reading_undo_send">Undo send</string>
     <string name="settings_reading_undo_send_dialog">Undo send delay</string>
     <string name="settings_undo_send_off">Off</string>
+    <string name="settings_reading_device_contacts_title">Device contacts in compose</string>
+    <string name="settings_reading_device_contacts_subtitle_enabled">Suggest saved Android contacts when addressing emails</string>
+    <string name="settings_reading_device_contacts_subtitle_permission_needed">Allow Android Contacts access to include phonebook suggestions</string>
+    <string name="settings_reading_device_contacts_subtitle_disabled">Only suggest people from your synced email history</string>
     <string name="settings_notifications_quiet_start_dialog">Quiet hours start</string>
     <string name="settings_notifications_quiet_end_dialog">Quiet hours end</string>
     <string name="settings_notifications_section_delivery">Delivery</string>
@@ -1130,6 +1150,8 @@
     <string name="burst_action_delivery_cadence">Cadence</string>
     <string name="burst_digest_empty_title">All caught up</string>
     <string name="burst_digest_empty_subtitle">No messages left</string>
+    <string name="burst_digest_loading_subtitle">Loading…</string>
+    <string name="burst_digest_error_title">Could not load digest</string>
     <string name="burst_cadence_updated">Updated</string>
     <string name="burst_cadence_sheet_title">Cadence</string>
     <string name="burst_cadence_sheet_subtitle">%1$s</string>

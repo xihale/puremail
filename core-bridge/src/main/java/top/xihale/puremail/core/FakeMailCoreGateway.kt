@@ -741,7 +741,11 @@ class FakeMailCoreGateway(
         bundleId: String,
         config: BurstBundleConfig,
     ): InboxListItem.BurstBundle? {
-        if (bundleId in config.unbundledBundleIds || streamKey in config.instantStreamKeys) {
+        val unbundleKey = BurstBundleConfig.streamUnbundleKey(accountId, mailboxId, streamKey)
+        if (bundleId in config.unbundledBundleIds ||
+            unbundleKey in config.unbundledBundleIds ||
+            config.isStreamInstant(accountId, streamKey)
+        ) {
             return null
         }
         val allItems =
@@ -776,7 +780,6 @@ class FakeMailCoreGateway(
         val windowMs = config.windowMs.coerceAtLeast(60_000.0)
         val minThreads = config.minThreads.coerceAtLeast(2)
         val unbundled = config.unbundledBundleIds.toSet()
-        val instantStreams = config.instantStreamKeys.toSet()
 
         data class Cluster(
             val streamKey: String,
@@ -862,7 +865,7 @@ class FakeMailCoreGateway(
                     }
                 }
 
-            if (streamKey in instantStreams) return@forEachIndexed
+            if (config.isStreamInstant(thread.accountId, streamKey)) return@forEachIndexed
 
             val groupKey = Triple(thread.accountId, thread.mailboxId, streamKey)
             val ts = thread.lastReceivedAt
@@ -1022,11 +1025,47 @@ class FakeMailCoreGateway(
         streamKey: String,
     ): StreamNotificationState? = fakeStreamStates[accountId to streamKey]
 
+    override suspend fun streamNotificationStates(keys: List<StreamStateKey>): List<StreamNotificationState> = keys.distinct().mapNotNull { key -> fakeStreamStates[key.accountId to key.streamKey] }
+
     override suspend fun upsertStreamNotificationState(state: StreamNotificationState) {
         fakeStreamStates[state.accountId to state.streamKey] =
             state.copy(
                 recentSubjects = state.recentSubjects.take(6),
             )
+    }
+
+    override suspend fun persistNotificationRoutingBatch(
+        streamStates: List<StreamNotificationState>,
+        digestItems: List<DigestEnqueueItem>,
+    ) {
+        for (state in streamStates) {
+            fakeStreamStates[state.accountId to state.streamKey] =
+                state.copy(
+                    recentSubjects = state.recentSubjects.take(6),
+                )
+        }
+        val enqueuedAt = System.currentTimeMillis()
+        for (item in digestItems) {
+            val msg =
+                fakeNotificationQueue[item.emailId] ?: emails[item.emailId]?.let {
+                    NewMessage(mailboxId = item.mailboxId, email = it, category = item.category)
+                } ?: continue
+            val key = item.accountId to item.emailId
+            val existing = fakeDigestQueue[key]
+            val effectiveScheduledFor =
+                if (existing != null) {
+                    minOf(existing.scheduledFor, item.scheduledFor)
+                } else {
+                    item.scheduledFor
+                }
+            fakeDigestQueue[key] =
+                DigestItem(
+                    streamKey = item.streamKey,
+                    enqueuedAt = existing?.enqueuedAt ?: enqueuedAt,
+                    scheduledFor = effectiveScheduledFor,
+                    message = msg,
+                )
+        }
     }
 
     override suspend fun resolveStaleStreamSummaryIds(handledEmailIds: List<String>): List<Int> {

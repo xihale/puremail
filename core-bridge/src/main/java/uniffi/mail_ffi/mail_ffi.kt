@@ -761,6 +761,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_pending_reminders(
     ): Int
+    external fun uniffi_mail_ffi_checksum_method_mailcore_persist_notification_routing_batch(
+    ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_probe_oauth(
     ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_read_message_file(
@@ -814,6 +816,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_mail_ffi_checksum_method_mailcore_set_threads_keywords(
     ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_stream_notification_state(
+    ): Int
+    external fun uniffi_mail_ffi_checksum_method_mailcore_stream_notification_states(
     ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_subscribe(
     ): Int
@@ -970,6 +974,8 @@ external fun uniffi_mail_ffi_fn_method_mailcore_pending_notifications(`ptr`: Lon
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_pending_reminders(`ptr`: Long,
 ): Long
+external fun uniffi_mail_ffi_fn_method_mailcore_persist_notification_routing_batch(`ptr`: Long,`streamStates`: RustBuffer.ByValue,`digestItems`: RustBuffer.ByValue,
+): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_probe_oauth(`ptr`: Long,`email`: RustBuffer.ByValue,`imap`: RustBuffer.ByValue,
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_read_message_file(`ptr`: Long,`path`: RustBuffer.ByValue,
@@ -1023,6 +1029,8 @@ external fun uniffi_mail_ffi_fn_method_mailcore_set_thread_keywords(`ptr`: Long,
 external fun uniffi_mail_ffi_fn_method_mailcore_set_threads_keywords(`ptr`: Long,`threads`: RustBuffer.ByValue,`add`: RustBuffer.ByValue,`remove`: RustBuffer.ByValue,
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_stream_notification_state(`ptr`: Long,`accountId`: RustBuffer.ByValue,`streamKey`: RustBuffer.ByValue,
+): Long
+external fun uniffi_mail_ffi_fn_method_mailcore_stream_notification_states(`ptr`: Long,`keys`: RustBuffer.ByValue,
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_subscribe(`ptr`: Long,`listener`: Long,uniffi_out_err: UniffiRustCallStatus, 
 ): Unit
@@ -1317,6 +1325,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_pending_reminders() != 50512) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_mail_ffi_checksum_method_mailcore_persist_notification_routing_batch() != 55987) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_probe_oauth() != 35009) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1396,6 +1407,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_stream_notification_state() != 27613) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_mail_ffi_checksum_method_mailcore_stream_notification_states() != 29126) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_subscribe() != 63803) {
@@ -2388,6 +2402,8 @@ public interface MailCoreInterface {
     
     suspend fun `pendingReminders`(): List<kotlin.String>
     
+    suspend fun `persistNotificationRoutingBatch`(`streamStates`: List<StreamNotificationState>, `digestItems`: List<DigestEnqueueItem>)
+    
     suspend fun `probeOauth`(`email`: kotlin.String, `imap`: ServerEndpoint): kotlin.String?
     
     suspend fun `readMessageFile`(`path`: kotlin.String): SavedMessage
@@ -2441,6 +2457,8 @@ public interface MailCoreInterface {
     suspend fun `setThreadsKeywords`(`threads`: List<ThreadKey>, `add`: List<Keyword>, `remove`: List<Keyword>): List<kotlin.String>
     
     suspend fun `streamNotificationState`(`accountId`: kotlin.String, `streamKey`: kotlin.String): StreamNotificationState?
+    
+    suspend fun `streamNotificationStates`(`keys`: List<StreamStateKey>): List<StreamNotificationState>
     
     fun `subscribe`(`listener`: EventListener)
     
@@ -3516,6 +3534,28 @@ open class MailCore: Disposable, AutoCloseable, MailCoreInterface
     
     @Throws(CoreException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `persistNotificationRoutingBatch`(`streamStates`: List<StreamNotificationState>, `digestItems`: List<DigestEnqueueItem>) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_mail_ffi_fn_method_mailcore_persist_notification_routing_batch(
+                uniffiHandle,
+                FfiConverterSequenceTypeStreamNotificationState.lower(`streamStates`),FfiConverterSequenceTypeDigestEnqueueItem.lower(`digestItems`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_mail_ffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_mail_ffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_mail_ffi_rust_future_free_void(future) },
+        // lift function
+        { Unit },
+        
+        // Error FFI converter
+        CoreException.ErrorHandler,
+    )
+    }
+
+    
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
     override suspend fun `probeOauth`(`email`: kotlin.String, `imap`: ServerEndpoint) : kotlin.String? {
         return uniffiRustCallAsync(
         callWithHandle { uniffiHandle ->
@@ -4078,6 +4118,27 @@ open class MailCore: Disposable, AutoCloseable, MailCoreInterface
         { future -> UniffiLib.ffi_mail_ffi_rust_future_free_rust_buffer(future) },
         // lift function
         { FfiConverterOptionalTypeStreamNotificationState.lift(it) },
+        // Error FFI converter
+        CoreException.ErrorHandler,
+    )
+    }
+
+    
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `streamNotificationStates`(`keys`: List<StreamStateKey>) : List<StreamNotificationState> {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_mail_ffi_fn_method_mailcore_stream_notification_states(
+                uniffiHandle,
+                FfiConverterSequenceTypeStreamStateKey.lower(`keys`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_mail_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_mail_ffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_mail_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterSequenceTypeStreamNotificationState.lift(it) },
         // Error FFI converter
         CoreException.ErrorHandler,
     )
@@ -4665,7 +4726,7 @@ data class BurstBundleConfig (
     , 
     var `unbundledBundleIds`: List<kotlin.String>
     , 
-    var `instantStreamKeys`: List<kotlin.String>
+    var `instantStreamRules`: List<InstantStreamRule>
     
 ){
     
@@ -4685,7 +4746,7 @@ public object FfiConverterTypeBurstBundleConfig: FfiConverterRustBuffer<BurstBun
             FfiConverterDouble.read(buf),
             FfiConverterUInt.read(buf),
             FfiConverterSequenceString.read(buf),
-            FfiConverterSequenceString.read(buf),
+            FfiConverterSequenceTypeInstantStreamRule.read(buf),
         )
     }
 
@@ -4693,14 +4754,14 @@ public object FfiConverterTypeBurstBundleConfig: FfiConverterRustBuffer<BurstBun
             FfiConverterDouble.allocationSize(value.`windowMs`) +
             FfiConverterUInt.allocationSize(value.`minThreads`) +
             FfiConverterSequenceString.allocationSize(value.`unbundledBundleIds`) +
-            FfiConverterSequenceString.allocationSize(value.`instantStreamKeys`)
+            FfiConverterSequenceTypeInstantStreamRule.allocationSize(value.`instantStreamRules`)
     )
 
     override fun write(value: BurstBundleConfig, buf: ByteBuffer) {
             FfiConverterDouble.write(value.`windowMs`, buf)
             FfiConverterUInt.write(value.`minThreads`, buf)
             FfiConverterSequenceString.write(value.`unbundledBundleIds`, buf)
-            FfiConverterSequenceString.write(value.`instantStreamKeys`, buf)
+            FfiConverterSequenceTypeInstantStreamRule.write(value.`instantStreamRules`, buf)
     }
 }
 
@@ -4827,6 +4888,69 @@ public object FfiConverterTypeBypassSignals: FfiConverterRustBuffer<BypassSignal
             FfiConverterBoolean.write(value.`hasCalendar`, buf)
             FfiConverterBoolean.write(value.`humanCorrespondent`, buf)
             FfiConverterBoolean.write(value.`userRepliedOrStarred`, buf)
+    }
+}
+
+
+
+data class DigestEnqueueItem (
+    var `accountId`: kotlin.String
+    , 
+    var `emailId`: kotlin.String
+    , 
+    var `streamKey`: kotlin.String
+    , 
+    var `threadId`: kotlin.String
+    , 
+    var `mailboxId`: kotlin.String
+    , 
+    var `category`: Category
+    , 
+    var `scheduledFor`: kotlin.Long
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeDigestEnqueueItem: FfiConverterRustBuffer<DigestEnqueueItem> {
+    override fun read(buf: ByteBuffer): DigestEnqueueItem {
+        return DigestEnqueueItem(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterTypeCategory.read(buf),
+            FfiConverterLong.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: DigestEnqueueItem) = (
+            FfiConverterString.allocationSize(value.`accountId`) +
+            FfiConverterString.allocationSize(value.`emailId`) +
+            FfiConverterString.allocationSize(value.`streamKey`) +
+            FfiConverterString.allocationSize(value.`threadId`) +
+            FfiConverterString.allocationSize(value.`mailboxId`) +
+            FfiConverterTypeCategory.allocationSize(value.`category`) +
+            FfiConverterLong.allocationSize(value.`scheduledFor`)
+    )
+
+    override fun write(value: DigestEnqueueItem, buf: ByteBuffer) {
+            FfiConverterString.write(value.`accountId`, buf)
+            FfiConverterString.write(value.`emailId`, buf)
+            FfiConverterString.write(value.`streamKey`, buf)
+            FfiConverterString.write(value.`threadId`, buf)
+            FfiConverterString.write(value.`mailboxId`, buf)
+            FfiConverterTypeCategory.write(value.`category`, buf)
+            FfiConverterLong.write(value.`scheduledFor`, buf)
     }
 }
 
@@ -5177,6 +5301,44 @@ public object FfiConverterTypeInboxListPage: FfiConverterRustBuffer<InboxListPag
             FfiConverterSequenceTypeInboxListItem.write(value.`items`, buf)
             FfiConverterOptionalString.write(value.`nextCursor`, buf)
             FfiConverterUInt.write(value.`rawThreadCount`, buf)
+    }
+}
+
+
+
+data class InstantStreamRule (
+    var `accountId`: kotlin.String?
+    , 
+    var `streamKey`: kotlin.String
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeInstantStreamRule: FfiConverterRustBuffer<InstantStreamRule> {
+    override fun read(buf: ByteBuffer): InstantStreamRule {
+        return InstantStreamRule(
+            FfiConverterOptionalString.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: InstantStreamRule) = (
+            FfiConverterOptionalString.allocationSize(value.`accountId`) +
+            FfiConverterString.allocationSize(value.`streamKey`)
+    )
+
+    override fun write(value: InstantStreamRule, buf: ByteBuffer) {
+            FfiConverterOptionalString.write(value.`accountId`, buf)
+            FfiConverterString.write(value.`streamKey`, buf)
     }
 }
 
@@ -5982,6 +6144,44 @@ public object FfiConverterTypeStreamRule: FfiConverterRustBuffer<StreamRule> {
             FfiConverterString.write(value.`scopeValue`, buf)
             FfiConverterTypeDeliveryMode.write(value.`deliveryMode`, buf)
             FfiConverterDouble.write(value.`updatedAt`, buf)
+    }
+}
+
+
+
+data class StreamStateKey (
+    var `accountId`: kotlin.String
+    , 
+    var `streamKey`: kotlin.String
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeStreamStateKey: FfiConverterRustBuffer<StreamStateKey> {
+    override fun read(buf: ByteBuffer): StreamStateKey {
+        return StreamStateKey(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: StreamStateKey) = (
+            FfiConverterString.allocationSize(value.`accountId`) +
+            FfiConverterString.allocationSize(value.`streamKey`)
+    )
+
+    override fun write(value: StreamStateKey, buf: ByteBuffer) {
+            FfiConverterString.write(value.`accountId`, buf)
+            FfiConverterString.write(value.`streamKey`, buf)
     }
 }
 
@@ -8234,6 +8434,34 @@ public object FfiConverterSequenceTypeBurstStreamSummary: FfiConverterRustBuffer
 /**
  * @suppress
  */
+public object FfiConverterSequenceTypeDigestEnqueueItem: FfiConverterRustBuffer<List<DigestEnqueueItem>> {
+    override fun read(buf: ByteBuffer): List<DigestEnqueueItem> {
+        val len = buf.getInt()
+        return List<DigestEnqueueItem>(len) {
+            FfiConverterTypeDigestEnqueueItem.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<DigestEnqueueItem>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeDigestEnqueueItem.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<DigestEnqueueItem>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeDigestEnqueueItem.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterSequenceTypeDigestItem: FfiConverterRustBuffer<List<DigestItem>> {
     override fun read(buf: ByteBuffer): List<DigestItem> {
         val len = buf.getInt()
@@ -8308,6 +8536,34 @@ public object FfiConverterSequenceTypeEmailSummary: FfiConverterRustBuffer<List<
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeEmailSummary.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeInstantStreamRule: FfiConverterRustBuffer<List<InstantStreamRule>> {
+    override fun read(buf: ByteBuffer): List<InstantStreamRule> {
+        val len = buf.getInt()
+        return List<InstantStreamRule>(len) {
+            FfiConverterTypeInstantStreamRule.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<InstantStreamRule>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeInstantStreamRule.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<InstantStreamRule>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeInstantStreamRule.write(it, buf)
         }
     }
 }
@@ -8486,6 +8742,34 @@ public object FfiConverterSequenceTypeSearchHit: FfiConverterRustBuffer<List<Sea
 /**
  * @suppress
  */
+public object FfiConverterSequenceTypeStreamNotificationState: FfiConverterRustBuffer<List<StreamNotificationState>> {
+    override fun read(buf: ByteBuffer): List<StreamNotificationState> {
+        val len = buf.getInt()
+        return List<StreamNotificationState>(len) {
+            FfiConverterTypeStreamNotificationState.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<StreamNotificationState>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeStreamNotificationState.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<StreamNotificationState>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeStreamNotificationState.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterSequenceTypeStreamRule: FfiConverterRustBuffer<List<StreamRule>> {
     override fun read(buf: ByteBuffer): List<StreamRule> {
         val len = buf.getInt()
@@ -8504,6 +8788,34 @@ public object FfiConverterSequenceTypeStreamRule: FfiConverterRustBuffer<List<St
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeStreamRule.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeStreamStateKey: FfiConverterRustBuffer<List<StreamStateKey>> {
+    override fun read(buf: ByteBuffer): List<StreamStateKey> {
+        val len = buf.getInt()
+        return List<StreamStateKey>(len) {
+            FfiConverterTypeStreamStateKey.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<StreamStateKey>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeStreamStateKey.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<StreamStateKey>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeStreamStateKey.write(it, buf)
         }
     }
 }
