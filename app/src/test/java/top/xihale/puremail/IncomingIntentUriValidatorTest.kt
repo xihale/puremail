@@ -10,6 +10,7 @@ import org.junit.Test
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 
 @SuppressLint("SdCardPath")
@@ -315,5 +316,92 @@ class IncomingIntentUriValidatorTest {
                 isLocked = true,
             ),
         )
+    }
+
+    @Test
+    fun copyStreamToTempFileReturnsCopiedResultAndWritesFile() {
+        val tempDir = Files.createTempDirectory("puremail-copy-result-test").toFile()
+        try {
+            val target = File(tempDir, "valid.bin")
+            val payload = ByteArray(256) { (it % 127).toByte() }
+
+            val result =
+                IncomingIntentUriValidator.copyStreamToTempFile(
+                    target = target,
+                    maxBytes = 1024L,
+                    declaredLength = payload.size.toLong(),
+                    openInputStream = { ByteArrayInputStream(payload) },
+                )
+
+            assertEquals(IncomingUriCopyResult.Copied(256L), result)
+            assertTrue(target.exists())
+            assertArrayEquals(payload, target.readBytes())
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun copyStreamToTempFileReturnsOversizedForDeclaredLengthAndStreamingOverflow() {
+        val tempDir = Files.createTempDirectory("puremail-copy-oversized-test").toFile()
+        try {
+            val declaredTarget = File(tempDir, "declared-too-large.bin").apply { writeText("stale") }
+            val declaredResult =
+                IncomingIntentUriValidator.copyStreamToTempFile(
+                    target = declaredTarget,
+                    maxBytes = 1024L,
+                    declaredLength = 1025L,
+                    openInputStream = { ByteArrayInputStream(ByteArray(16)) },
+                )
+
+            assertEquals(IncomingUriCopyResult.Oversized, declaredResult)
+            assertFalse(declaredTarget.exists())
+
+            val streamTarget = File(tempDir, "stream-too-large.bin")
+            val streamResult =
+                IncomingIntentUriValidator.copyStreamToTempFile(
+                    target = streamTarget,
+                    maxBytes = 1024L,
+                    declaredLength = -1L,
+                    openInputStream = { ByteArrayInputStream(ByteArray(1025) { 7 }) },
+                )
+
+            assertEquals(IncomingUriCopyResult.Oversized, streamResult)
+            assertFalse(streamTarget.exists())
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun copyStreamToTempFileReturnsUnreadableForNullStreamAndReadError() {
+        val tempDir = Files.createTempDirectory("puremail-copy-unreadable-test").toFile()
+        try {
+            val nullStreamTarget = File(tempDir, "null-stream.bin").apply { writeText("stale") }
+            val nullStreamResult =
+                IncomingIntentUriValidator.copyStreamToTempFile(
+                    target = nullStreamTarget,
+                    maxBytes = 1024L,
+                    declaredLength = -1L,
+                    openInputStream = { null },
+                )
+
+            assertEquals(IncomingUriCopyResult.Unreadable, nullStreamResult)
+            assertFalse(nullStreamTarget.exists())
+
+            val ioErrorTarget = File(tempDir, "io-error.bin")
+            val ioErrorResult =
+                IncomingIntentUriValidator.copyStreamToTempFile(
+                    target = ioErrorTarget,
+                    maxBytes = 1024L,
+                    declaredLength = -1L,
+                    openInputStream = { throw IOException("Permission denied") },
+                )
+
+            assertEquals(IncomingUriCopyResult.Unreadable, ioErrorResult)
+            assertFalse(ioErrorTarget.exists())
+        } finally {
+            tempDir.deleteRecursively()
+        }
     }
 }

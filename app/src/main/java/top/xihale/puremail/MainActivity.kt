@@ -5,6 +5,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
 import android.view.WindowManager
+import android.widget.Toast
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
@@ -253,17 +254,34 @@ class MainActivity : FragmentActivity() {
                             AppLaunchAction.OpenCompose(
                                 ComposeInitialParams(
                                     mode = ComposeMode.NEW,
+                                    prefillTo = intent.getStringArrayExtra(Intent.EXTRA_EMAIL)?.toList().orEmpty(),
+                                    prefillCc = intent.getStringArrayExtra(Intent.EXTRA_CC)?.toList().orEmpty(),
+                                    prefillBcc = intent.getStringArrayExtra(Intent.EXTRA_BCC)?.toList().orEmpty(),
+                                    prefillSubject = intent.getStringExtra(Intent.EXTRA_SUBJECT).orEmpty(),
+                                    prefillBody = intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty(),
                                     mailtoUri = uri.toString(),
                                 ),
                             )
                     }
 
                     intent.type == "message/rfc822" || uri.path?.endsWith(".eml", ignoreCase = true) == true -> {
-                        if (!IncomingIntentUriValidator.isAllowedUri(this, uri)) return
+                        if (!IncomingIntentUriValidator.isAllowedUri(this, uri)) {
+                            showEmlImportErrorToast(R.string.thread_error_read_eml)
+                            return
+                        }
                         launchAfterAppUnlock {
-                            val localPath = withContext(Dispatchers.IO) { copyUriToTempFile(uri, "shared.eml") }
-                            if (localPath != null) {
-                                pendingAction.value = AppLaunchAction.OpenMessageFile(localPath)
+                            when (val result = withContext(Dispatchers.IO) { copyUriToTempFile(uri, "shared.eml") }) {
+                                is TempFileCopyResult.Copied -> {
+                                    pendingAction.value = AppLaunchAction.OpenMessageFile(result.path)
+                                }
+
+                                TempFileCopyResult.Oversized -> {
+                                    showEmlImportErrorToast(R.string.thread_error_eml_too_large)
+                                }
+
+                                TempFileCopyResult.Unreadable -> {
+                                    showEmlImportErrorToast(R.string.thread_error_read_eml)
+                                }
                             }
                         }
                     }
@@ -295,13 +313,16 @@ class MainActivity : FragmentActivity() {
                 IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
             } else {
                 listOfNotNull(IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java))
-            }.filter { IncomingIntentUriValidator.isAllowedUri(this, it) }
+            }
 
         launchAfterAppUnlock {
-            val attachments =
+            val copyResults =
                 withContext(Dispatchers.IO) {
-                    uris.mapNotNull(::copyUriToOutgoingAttachment)
+                    uris.map(::copyUriToOutgoingAttachment)
                 }
+            val attachments = copyResults.filterIsInstance<SharedAttachmentCopyResult.Copied>().map { it.attachment }
+            val oversizedFilenames = copyResults.filterIsInstance<SharedAttachmentCopyResult.Oversized>().map { it.filename }
+            val unreadableFilenames = copyResults.filterIsInstance<SharedAttachmentCopyResult.Unreadable>().map { it.filename }
             pendingAction.value =
                 AppLaunchAction.OpenCompose(
                     ComposeInitialParams(
@@ -312,6 +333,8 @@ class MainActivity : FragmentActivity() {
                         prefillSubject = subject,
                         prefillBody = body,
                         sharedAttachments = attachments,
+                        oversizedFilenames = oversizedFilenames,
+                        unreadableFilenames = unreadableFilenames,
                     ),
                 )
         }
@@ -349,31 +372,88 @@ class MainActivity : FragmentActivity() {
         }.first { it }
     }
 
-    private fun copyUriToOutgoingAttachment(uri: Uri): OutgoingAttachment? {
-        if (!IncomingIntentUriValidator.isAllowedUri(this, uri)) return null
+    private fun showEmlImportErrorToast(resId: Int) {
+        Toast.makeText(this, resId, Toast.LENGTH_LONG).show()
+    }
+
+    private fun copyUriToOutgoingAttachment(uri: Uri): SharedAttachmentCopyResult {
+        if (!IncomingIntentUriValidator.isAllowedUri(this, uri)) {
+            return SharedAttachmentCopyResult.Unreadable(fallbackDisplayName(uri))
+        }
         val mimeType = runCatching { contentResolver.getType(uri) }.getOrNull() ?: "application/octet-stream"
-        val filename = resolveDisplayName(uri) ?: "attachment"
-        val path = copyUriToTempFile(uri, filename) ?: return null
-        return OutgoingAttachment(path = path, filename = filename, mimeType = mimeType)
+        val filename = resolveDisplayName(uri) ?: fallbackDisplayName(uri)
+        return when (val result = copyUriToTempFile(uri, filename)) {
+            is TempFileCopyResult.Copied -> {
+                SharedAttachmentCopyResult.Copied(
+                    OutgoingAttachment(
+                        path = result.path,
+                        filename = filename,
+                        mimeType = mimeType,
+                    ),
+                )
+            }
+
+            TempFileCopyResult.Oversized -> {
+                SharedAttachmentCopyResult.Oversized(filename)
+            }
+
+            TempFileCopyResult.Unreadable -> {
+                SharedAttachmentCopyResult.Unreadable(filename)
+            }
+        }
     }
 
     private fun copyUriToTempFile(
         uri: Uri,
         fallbackName: String,
-    ): String? {
-        if (!IncomingIntentUriValidator.isAllowedUri(this, uri)) return null
+    ): TempFileCopyResult {
+        if (!IncomingIntentUriValidator.isAllowedUri(this, uri)) return TempFileCopyResult.Unreadable
         val rawName = resolveDisplayName(uri) ?: fallbackName
         val safeName = File(rawName).name.takeIf { it.isNotBlank() && it != "." && it != ".." } ?: "shared_file"
         val dir = ComposeAttachmentStaging.sharedDir(this)
         val target = File(dir, "${UUID.randomUUID()}_$safeName")
-        val copied =
+        return when (
             IncomingIntentUriValidator.copyValidatedUriToTempFile(
                 context = this,
                 uri = uri,
                 target = target,
                 maxBytes = MAX_COMPOSE_ATTACHMENT_BYTES,
             )
-        return if (copied) target.absolutePath else null
+        ) {
+            is IncomingUriCopyResult.Copied -> TempFileCopyResult.Copied(target.absolutePath)
+            IncomingUriCopyResult.Oversized -> TempFileCopyResult.Oversized
+            IncomingUriCopyResult.Unreadable -> TempFileCopyResult.Unreadable
+        }
+    }
+
+    private fun fallbackDisplayName(uri: Uri): String =
+        uri.lastPathSegment
+            ?.let { File(it).name }
+            ?.takeIf { it.isNotBlank() && it != "." && it != ".." }
+            ?: "attachment"
+
+    private sealed interface TempFileCopyResult {
+        data class Copied(
+            val path: String,
+        ) : TempFileCopyResult
+
+        data object Oversized : TempFileCopyResult
+
+        data object Unreadable : TempFileCopyResult
+    }
+
+    private sealed interface SharedAttachmentCopyResult {
+        data class Copied(
+            val attachment: OutgoingAttachment,
+        ) : SharedAttachmentCopyResult
+
+        data class Oversized(
+            val filename: String,
+        ) : SharedAttachmentCopyResult
+
+        data class Unreadable(
+            val filename: String,
+        ) : SharedAttachmentCopyResult
     }
 
     private fun resolveDisplayName(uri: Uri): String? {

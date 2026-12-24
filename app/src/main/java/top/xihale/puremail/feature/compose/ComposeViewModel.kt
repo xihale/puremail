@@ -46,8 +46,8 @@ import top.xihale.puremail.navigation.RouteLaunchState
 import top.xihale.puremail.util.UserFacingErrorMapper
 import top.xihale.puremail.util.isValidEmailAddress
 import top.xihale.puremail.util.runSuspendCatching
+import java.io.ByteArrayOutputStream
 import java.io.File
-import java.net.URLDecoder
 import java.util.UUID
 
 internal const val MAX_COMPOSE_ATTACHMENT_BYTES = 26_214_400L // Matches core mail_model::MAX_ATTACHMENTS_BYTES (25 MiB)
@@ -102,6 +102,8 @@ data class ComposeInitialParams(
     val prefillBody: String = "",
     val mailtoUri: String? = null,
     val sharedAttachments: List<OutgoingAttachment> = emptyList(),
+    val oversizedFilenames: List<String> = emptyList(),
+    val unreadableFilenames: List<String> = emptyList(),
     val prefillQuotedText: String? = null,
     val prefillFromEmail: String? = null,
     val restoreExactPrefill: Boolean = false,
@@ -616,7 +618,10 @@ class ComposeViewModel(
                         resId = R.string.error_attachments_too_large,
                     )
                 } else {
-                    null
+                    buildAttachmentError(
+                        rejectedOversized = initialParams.oversizedFilenames,
+                        unreadableFilenames = initialParams.unreadableFilenames,
+                    )
                 }
 
             val nextState =
@@ -2306,7 +2311,12 @@ internal fun parseMailtoUri(uri: String): ParsedMailto {
     val withoutScheme = uri.substring(7)
     val parts = withoutScheme.split("?", limit = 2)
     val toPart = decodeUrlPart(parts[0])
-    val to = toPart.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+    val to =
+        toPart
+            .split(",")
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .toMutableList()
 
     val cc = mutableListOf<String>()
     val bcc = mutableListOf<String>()
@@ -2317,9 +2327,10 @@ internal fun parseMailtoUri(uri: String): ParsedMailto {
         parts[1].split("&").forEach { pair ->
             val kv = pair.split("=", limit = 2)
             if (kv.size == 2) {
-                val key = kv[0].lowercase()
+                val key = decodeUrlPart(kv[0]).trim().lowercase()
                 val value = decodeUrlPart(kv[1])
                 when (key) {
+                    "to" -> to += value.split(",").map { it.trim() }.filter { it.isNotEmpty() }
                     "cc" -> cc += value.split(",").map { it.trim() }.filter { it.isNotEmpty() }
                     "bcc" -> bcc += value.split(",").map { it.trim() }.filter { it.isNotEmpty() }
                     "subject" -> subject = value
@@ -2331,7 +2342,42 @@ internal fun parseMailtoUri(uri: String): ParsedMailto {
     return ParsedMailto(to = to, cc = cc, bcc = bcc, subject = subject, body = body)
 }
 
-private fun decodeUrlPart(raw: String): String = runCatching { URLDecoder.decode(raw, Charsets.UTF_8.name()) }.getOrDefault(raw)
+private fun decodeUrlPart(raw: String): String {
+    if ('%' !in raw) return raw
+    val result = StringBuilder(raw.length)
+    val byteBuffer = ByteArrayOutputStream()
+    var index = 0
+    while (index < raw.length) {
+        val ch = raw[index]
+        if (ch == '%' && index + 2 < raw.length) {
+            val high = hexDigitValue(raw[index + 1])
+            val low = hexDigitValue(raw[index + 2])
+            if (high >= 0 && low >= 0) {
+                byteBuffer.write((high shl 4) or low)
+                index += 3
+                continue
+            }
+        }
+        if (byteBuffer.size() > 0) {
+            result.append(String(byteBuffer.toByteArray(), Charsets.UTF_8))
+            byteBuffer.reset()
+        }
+        result.append(ch)
+        index += 1
+    }
+    if (byteBuffer.size() > 0) {
+        result.append(String(byteBuffer.toByteArray(), Charsets.UTF_8))
+    }
+    return result.toString()
+}
+
+private fun hexDigitValue(ch: Char): Int =
+    when (ch) {
+        in '0'..'9' -> ch - '0'
+        in 'a'..'f' -> ch - 'a' + 10
+        in 'A'..'F' -> ch - 'A' + 10
+        else -> -1
+    }
 
 internal fun parseAddress(raw: String): Address? {
     val trimmed = raw.trim()
