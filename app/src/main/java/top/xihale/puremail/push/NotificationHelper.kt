@@ -18,10 +18,8 @@ import top.xihale.puremail.MainActivity
 import top.xihale.puremail.R
 import top.xihale.puremail.core.Account
 import top.xihale.puremail.core.Category
-import top.xihale.puremail.core.DeliveryMode
 import top.xihale.puremail.core.DigestItem
 import top.xihale.puremail.core.NewMessage
-import top.xihale.puremail.core.StreamRule
 import top.xihale.puremail.data.UserSettings
 import top.xihale.puremail.util.PickupCodeExtractor
 import top.xihale.puremail.util.ScheduleExtractor
@@ -187,85 +185,6 @@ class NotificationHelper(
             }
         }
         return NotificationManagerCompat.from(appContext).areNotificationsEnabled()
-    }
-
-    fun notifyNewMail(
-        messages: List<NewMessage>,
-        accounts: Map<String, Account>,
-        settings: UserSettings,
-        streamRules: List<StreamRule> = emptyList(),
-        currentHour: Int = Calendar.getInstance().get(Calendar.HOUR_OF_DAY),
-    ) {
-        if (!settings.notificationsEnabled || !hasNotificationPermission()) {
-            Log.w(
-                TAG,
-                "Skipping ${messages.size} new mail notification(s): " +
-                    "enabled=${settings.notificationsEnabled}, permission=${hasNotificationPermission()}",
-            )
-            return
-        }
-        ensureChannels()
-
-        val eligible =
-            messages.filter { msg ->
-                NotificationPolicy.shouldNotifyAccount(
-                    accountId = msg.email.accountId,
-                    category = msg.category,
-                    settings = settings,
-                    bypassSignals = msg.bypassSignals,
-                )
-            }
-        if (eligible.isEmpty()) {
-            Log.i(
-                TAG,
-                "Filtered out all ${messages.size} new mail(s) by cadence/category/silence policy " +
-                    "(categories=${messages.map { it.category }}, allowed=${settings.notificationCategories})",
-            )
-            return
-        }
-        Log.i(TAG, "Posting ${eligible.size} new mail notification(s)")
-
-        val silent = NotificationPolicy.isSilentNow(settings, currentHour)
-        val grouped: Map<String, List<NewMessage>> =
-            if (settings.notificationGroupByAccount) {
-                eligible.groupBy { it.email.accountId }
-            } else {
-                mapOf(GROUP_NEW_MAIL to eligible)
-            }
-
-        for ((groupId, groupMessages) in grouped) {
-            val isPerAccount = settings.notificationGroupByAccount
-            val groupKey = NotificationPolicy.groupKeyForAccount(groupId, isPerAccount)
-            val account = if (isPerAccount) accounts[groupId] else null
-
-            val nonPromotedMessages = mutableListOf<NewMessage>()
-            for (message in groupMessages) {
-                val promoted =
-                    postMessageNotification(
-                        message = message,
-                        account = accounts[message.email.accountId],
-                        settings = settings,
-                        groupKey = groupKey,
-                        silent = silent,
-                        unreadCount = groupMessages.size,
-                    )
-                if (!promoted) {
-                    nonPromotedMessages.add(message)
-                }
-            }
-
-            if (nonPromotedMessages.size > 1) {
-                postGroupSummaryNotification(
-                    groupKey = groupKey,
-                    summaryId = NotificationPolicy.summaryNotificationIdForAccount(groupId, isPerAccount),
-                    messages = nonPromotedMessages,
-                    account = account,
-                    settings = settings,
-                    streamRules = streamRules,
-                    silent = silent,
-                )
-            }
-        }
     }
 
     private fun postMessageNotification(
@@ -656,149 +575,6 @@ class NotificationHelper(
         }
         notificationManager.notify(notificationId, notification)
         return isPromoted
-    }
-
-    private fun postGroupSummaryNotification(
-        groupKey: String,
-        summaryId: Int,
-        messages: List<NewMessage>,
-        account: Account?,
-        settings: UserSettings,
-        streamRules: List<StreamRule>,
-        silent: Boolean,
-    ) {
-        val appName = appContext.getString(R.string.app_name)
-        val summaryTitle =
-            account?.displayName?.takeIf { it.isNotBlank() }
-                ?: account?.email
-                ?: appName
-        val summaryText = appContext.resources.getQuantityString(R.plurals.notif_summary_new_messages, messages.size, messages.size)
-
-        val inboxStyle =
-            NotificationCompat
-                .InboxStyle()
-                .setBigContentTitle(summaryTitle)
-                .setSummaryText(account?.email ?: summaryText)
-
-        for (msg in messages.take(6)) {
-            val sender =
-                msg.email.from.firstOrNull()?.let { addr ->
-                    addr.name?.takeIf { it.isNotBlank() } ?: addr.email
-                } ?: appContext.getString(R.string.unknown_sender)
-            val subject =
-                msg.email.subject?.takeIf { it.isNotBlank() }
-                    ?: appContext.getString(R.string.no_subject)
-            inboxStyle.addLine("$sender: $subject")
-        }
-
-        val openAppIntent =
-            Intent(appContext, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            }
-        val openAppPending =
-            PendingIntent.getActivity(
-                appContext,
-                NotificationPolicy.pendingIntentRequestCode(summaryId, NotificationPolicy.ACTION_SLOT_OPEN),
-                openAppIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-            )
-
-        val builder =
-            NotificationCompat
-                .Builder(appContext, CHANNEL_NEW_MAIL)
-                .setSmallIcon(R.drawable.ic_stat_puremail)
-                .setContentTitle(summaryTitle)
-                .setContentText(summaryText)
-                .setStyle(inboxStyle)
-                .setCategory(NotificationCompat.CATEGORY_EMAIL)
-                .setGroup(groupKey)
-                .setGroupSummary(true)
-                .setOnlyAlertOnce(true)
-                .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_SUMMARY)
-                .setNumber(messages.size)
-                .setBadgeIconType(NotificationCompat.BADGE_ICON_SMALL)
-                .setSilent(silent)
-                .setAutoCancel(true)
-                .setContentIntent(openAppPending)
-
-        if (account != null) {
-            builder.setSubText(account.email)
-        }
-
-        if (settings.notificationPrivacyHideContent) {
-            builder
-                .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
-                .setPublicVersion(buildPublicRedactedNotification(count = messages.size))
-        }
-
-        // Attach burst stream actions (Digest stream & Mark all read) for BurstCoalesced bursts.
-        val coalescedMessages =
-            messages.filter { msg ->
-                NotificationPolicy.resolveDeliveryMode(msg, streamRules) == DeliveryMode.BURST_COALESCED
-            }
-        val burstMessages = if (coalescedMessages.isNotEmpty()) coalescedMessages else messages
-        val dominantStream =
-            burstMessages
-                .mapNotNull { msg -> NotificationPolicy.canonicalStreamKey(msg)?.let { it to msg } }
-                .groupBy({ it.first }, { it.second })
-                .maxByOrNull { it.value.size }
-
-        if (settings.notificationShowQuickActions && dominantStream != null) {
-            val (streamKey, streamMsgs) = dominantStream
-            val streamAccountId = streamMsgs.firstOrNull()?.email?.accountId ?: account?.id
-            val unreadEmailIds =
-                streamMsgs
-                    .filter { !it.email.isSeen }
-                    .map { it.email.id }
-                    .ifEmpty { streamMsgs.map { it.email.id } }
-                    .toTypedArray()
-
-            val digestIntent =
-                Intent(appContext, NotificationActionReceiver::class.java).apply {
-                    action = NotificationActionReceiver.ACTION_DIGEST_STREAM
-                    putExtra(EXTRA_ACCOUNT_ID, streamAccountId)
-                    putExtra(EXTRA_STREAM_KEY, streamKey)
-                    putExtra(EXTRA_STREAM_EMAIL_IDS, unreadEmailIds)
-                    putExtra(EXTRA_NOTIFICATION_ID, summaryId)
-                }
-            val digestPending =
-                PendingIntent.getBroadcast(
-                    appContext,
-                    summaryId + 10,
-                    digestIntent,
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-                )
-            builder.addAction(
-                0,
-                appContext.getString(R.string.notif_action_digest_stream),
-                digestPending,
-            )
-
-            val markStreamReadIntent =
-                Intent(appContext, NotificationActionReceiver::class.java).apply {
-                    action = NotificationActionReceiver.ACTION_MARK_STREAM_READ
-                    putExtra(EXTRA_ACCOUNT_ID, streamAccountId)
-                    putExtra(EXTRA_STREAM_KEY, streamKey)
-                    putExtra(EXTRA_STREAM_EMAIL_IDS, unreadEmailIds)
-                    putExtra(EXTRA_NOTIFICATION_ID, summaryId)
-                }
-            val markStreamReadPending =
-                PendingIntent.getBroadcast(
-                    appContext,
-                    summaryId + 11,
-                    markStreamReadIntent,
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-                )
-            builder.addAction(
-                0,
-                appContext.getString(R.string.notif_action_mark_stream_read),
-                markStreamReadPending,
-            )
-        }
-
-        val notification = builder.build()
-        applyLauncherBadgeCount(notification, messages.size)
-        notificationManager.notify(summaryId, notification)
     }
 
     /**
@@ -1359,7 +1135,6 @@ class NotificationHelper(
         const val CHANNEL_SEND_FAILURES = "send-failures"
 
         const val GROUP_NEW_MAIL = "top.xihale.puremail.NEW_MAIL"
-        const val SUMMARY_NOTIFICATION_ID = 2000
         const val OTP_LIVE_UPDATE_NOTIFICATION_ID = 4000
         const val REMINDER_LIVE_UPDATE_NOTIFICATION_ID = 4001
         const val PICKUP_LIVE_UPDATE_NOTIFICATION_ID = 4002
@@ -1395,7 +1170,6 @@ class NotificationHelper(
         const val EXTRA_VERIFICATION_CODE = "extra_verification_code"
         const val EXTRA_STREAM_KEY = "extra_stream_key"
         const val EXTRA_STREAM_LABEL = "extra_stream_label"
-        const val EXTRA_STREAM_EMAIL_IDS = "extra_stream_email_ids"
         const val EXTRA_WINDOW_START = "extra_window_start"
         const val EXTRA_WINDOW_END = "extra_window_end"
 

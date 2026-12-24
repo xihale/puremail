@@ -66,10 +66,9 @@ class NotificationActionReceiver : BroadcastReceiver() {
                 mailboxId = intent.getStringExtra(NotificationHelper.EXTRA_MAILBOX_ID),
                 accountId = intent.getStringExtra(NotificationHelper.EXTRA_ACCOUNT_ID),
                 streamKey = intent.getStringExtra(NotificationHelper.EXTRA_STREAM_KEY),
-                streamEmailIds = intent.getStringArrayExtra(NotificationHelper.EXTRA_STREAM_EMAIL_IDS),
                 notificationId =
                     if (intent.hasExtra(NotificationHelper.EXTRA_NOTIFICATION_ID)) {
-                        intent.getIntExtra(NotificationHelper.EXTRA_NOTIFICATION_ID, NotificationHelper.SUMMARY_NOTIFICATION_ID)
+                        intent.getIntExtra(NotificationHelper.EXTRA_NOTIFICATION_ID, -1).takeIf { it >= 0 }
                     } else {
                         null
                     },
@@ -152,8 +151,6 @@ class NotificationActionReceiver : BroadcastReceiver() {
         const val ACTION_COPY_OTP = "top.xihale.puremail.NOTIFICATION_COPY_OTP"
         const val ACTION_STREAM_TO_DIGEST = "top.xihale.puremail.NOTIFICATION_STREAM_TO_DIGEST"
         const val ACTION_STREAM_TO_SILENT = "top.xihale.puremail.NOTIFICATION_STREAM_TO_SILENT"
-        const val ACTION_DIGEST_STREAM = "top.xihale.puremail.NOTIFICATION_DIGEST_STREAM"
-        const val ACTION_MARK_STREAM_READ = "top.xihale.puremail.NOTIFICATION_MARK_STREAM_READ"
 
         internal const val KEY_ACTION = "action"
         internal const val KEY_EMAIL_ID = "email_id"
@@ -166,7 +163,6 @@ class NotificationActionReceiver : BroadcastReceiver() {
         internal const val KEY_SENDER_NAME = "sender_name"
         internal const val KEY_SUBJECT = "subject"
         internal const val KEY_REPLY_TEXT = "reply_text"
-        internal const val KEY_EMAIL_IDS = "email_ids"
 
         internal fun resolveWorkerInputData(
             action: String,
@@ -174,7 +170,6 @@ class NotificationActionReceiver : BroadcastReceiver() {
             mailboxId: String? = null,
             accountId: String? = null,
             streamKey: String? = null,
-            streamEmailIds: Array<String>? = null,
             notificationId: Int? = null,
             threadId: String? = null,
             senderEmail: String? = null,
@@ -195,23 +190,6 @@ class NotificationActionReceiver : BroadcastReceiver() {
                 )
             }
 
-            if (action == ACTION_DIGEST_STREAM || action == ACTION_MARK_STREAM_READ) {
-                val filteredIds =
-                    streamEmailIds
-                        ?.filter { it.isNotBlank() }
-                        ?.toTypedArray()
-                        ?: emptyArray()
-                if (action == ACTION_DIGEST_STREAM && streamKey.isNullOrBlank()) return null
-                if (action == ACTION_MARK_STREAM_READ && filteredIds.isEmpty()) return null
-                return buildStreamWorkData(
-                    action = action,
-                    accountId = accountId,
-                    streamKey = streamKey,
-                    emailIds = filteredIds,
-                    notificationId = notificationId ?: NotificationHelper.SUMMARY_NOTIFICATION_ID,
-                )
-            }
-
             val resolvedEmailId = emailId ?: return null
             if (action == ACTION_INLINE_REPLY && replyText.isNullOrEmpty()) return null
             return buildWorkData(
@@ -227,21 +205,6 @@ class NotificationActionReceiver : BroadcastReceiver() {
                 replyText = replyText,
             )
         }
-
-        internal fun buildStreamWorkData(
-            action: String,
-            accountId: String?,
-            streamKey: String?,
-            emailIds: Array<String>,
-            notificationId: Int,
-        ): Data =
-            workDataOf(
-                KEY_ACTION to action,
-                KEY_ACCOUNT_ID to accountId,
-                KEY_STREAM_KEY to streamKey,
-                KEY_EMAIL_IDS to emailIds,
-                KEY_NOTIFICATION_ID to notificationId,
-            )
 
         internal fun buildStreamModeWorkData(
             action: String,
@@ -340,66 +303,6 @@ class NotificationActionWorker(
             }.getOrElse { err ->
                 Log.w("NotificationAction", "NotificationActionWorker failed for stream action=$action (attempt=$runAttemptCount)", err)
                 if (runAttemptCount < 3) Result.retry() else Result.failure()
-            }
-        }
-        if (action == NotificationActionReceiver.ACTION_DIGEST_STREAM ||
-            action == NotificationActionReceiver.ACTION_MARK_STREAM_READ
-        ) {
-            val streamKey =
-                inputData
-                    .getString(NotificationActionReceiver.KEY_STREAM_KEY)
-                    ?.trim()
-                    ?.takeIf { it.isNotEmpty() }
-            val accountId = inputData.getString(NotificationActionReceiver.KEY_ACCOUNT_ID)
-            val emailIds =
-                inputData
-                    .getNullableStringArray(NotificationActionReceiver.KEY_EMAIL_IDS)
-                    ?.filterNotNull()
-                    ?.filter { it.isNotBlank() }
-                    .orEmpty()
-            val notificationId =
-                inputData.getInt(
-                    NotificationActionReceiver.KEY_NOTIFICATION_ID,
-                    NotificationHelper.SUMMARY_NOTIFICATION_ID,
-                )
-
-            return runCatching {
-                if (!container.mailRepository.isBooted.value) {
-                    container.mailRepository.boot()
-                }
-                when (action) {
-                    NotificationActionReceiver.ACTION_DIGEST_STREAM -> {
-                        if (!streamKey.isNullOrBlank()) {
-                            container.mailRepository.setStreamRule(
-                                accountId = accountId,
-                                scopeKind = StreamScopeKind.STREAM,
-                                scopeValue = streamKey,
-                                deliveryMode = DeliveryMode.SCHEDULED_DIGEST,
-                            )
-                            val settings = container.settingsRepository.settings.value
-                            if (settings.notificationsEnabled) {
-                                DigestAlarmReceiver.scheduleNext(applicationContext, settings)
-                            }
-                        }
-                    }
-
-                    NotificationActionReceiver.ACTION_MARK_STREAM_READ -> {
-                        if (emailIds.isNotEmpty()) {
-                            container.mailRepository.setKeywords(
-                                emailIds = emailIds,
-                                add = listOf(Keyword.SEEN),
-                            )
-                        }
-                    }
-                }
-                container.notificationHelper.cancelNotification(notificationId)
-                emailIds.forEach { id ->
-                    container.notificationHelper.cancelEmailNotification(id)
-                }
-                Result.success()
-            }.getOrElse { err ->
-                Log.w(TAG, "NotificationActionWorker failed for action=$action (attempt=$runAttemptCount)", err)
-                if (runAttemptCount < MAX_RETRIES) Result.retry() else Result.failure()
             }
         }
 

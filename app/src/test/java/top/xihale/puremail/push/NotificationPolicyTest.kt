@@ -7,7 +7,6 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import top.xihale.puremail.core.Address
-import top.xihale.puremail.core.BurstStreamSummary
 import top.xihale.puremail.core.BypassSignals
 import top.xihale.puremail.core.Category
 import top.xihale.puremail.core.DeliveryMode
@@ -223,9 +222,7 @@ class NotificationPolicyTest {
         val bands =
             listOf(
                 "system_service" to NotificationPolicy.SYSTEM_SERVICE_ID_RANGE,
-                "global_summary" to NotificationPolicy.GLOBAL_SUMMARY_ID_RANGE,
                 "live_update" to NotificationPolicy.LIVE_UPDATE_ID_RANGE,
-                "account_summary" to NotificationPolicy.ACCOUNT_SUMMARY_ID_RANGE,
                 "email" to NotificationPolicy.EMAIL_ID_RANGE,
                 "stream_digest" to NotificationPolicy.STREAM_DIGEST_ID_RANGE,
                 "reminder" to NotificationPolicy.REMINDER_ID_RANGE,
@@ -244,7 +241,6 @@ class NotificationPolicyTest {
         // Existing fixed IDs stay within their declared bands
         assertTrue(PushService.FOREGROUND_NOTIFICATION_ID in NotificationPolicy.SYSTEM_SERVICE_ID_RANGE)
         assertTrue(PushService.STOPPED_NOTIFICATION_ID in NotificationPolicy.SYSTEM_SERVICE_ID_RANGE)
-        assertTrue(NotificationHelper.SUMMARY_NOTIFICATION_ID in NotificationPolicy.GLOBAL_SUMMARY_ID_RANGE)
         assertTrue(NotificationHelper.OTP_LIVE_UPDATE_NOTIFICATION_ID in NotificationPolicy.LIVE_UPDATE_ID_RANGE)
         assertTrue(NotificationHelper.REMINDER_LIVE_UPDATE_NOTIFICATION_ID in NotificationPolicy.LIVE_UPDATE_ID_RANGE)
         assertTrue(NotificationHelper.PICKUP_LIVE_UPDATE_NOTIFICATION_ID in NotificationPolicy.LIVE_UPDATE_ID_RANGE)
@@ -278,17 +274,6 @@ class NotificationPolicyTest {
                 ) + (0..500).map { "item-$it-${it * 31}" }
 
         for (input in adversarialInputs) {
-            val accountSummaryId = NotificationPolicy.summaryNotificationIdForAccount(input, groupByAccount = true)
-            assertTrue(
-                "Account summary ID $accountSummaryId out of range for '$input'",
-                accountSummaryId in NotificationPolicy.ACCOUNT_SUMMARY_ID_RANGE,
-            )
-
-            assertEquals(
-                NotificationHelper.SUMMARY_NOTIFICATION_ID,
-                NotificationPolicy.summaryNotificationIdForAccount(input, groupByAccount = false),
-            )
-
             val emailId = NotificationPolicy.notificationIdForEmail(input)
             assertTrue(
                 "Email ID $emailId out of range for '$input'",
@@ -368,14 +353,11 @@ class NotificationPolicyTest {
             listOf(
                 NotificationPolicy.SYSTEM_SERVICE_ID_RANGE.first,
                 NotificationPolicy.SYSTEM_SERVICE_ID_RANGE.first + 1,
-                NotificationPolicy.GLOBAL_SUMMARY_ID_RANGE.first,
                 NotificationPolicy.LIVE_UPDATE_ID_RANGE.first,
                 NotificationPolicy.LIVE_UPDATE_ID_RANGE.first + 1,
                 NotificationPolicy.LIVE_UPDATE_ID_RANGE.first + 2,
                 NotificationPolicy.LIVE_UPDATE_ID_RANGE.first + 3,
                 NotificationPolicy.LIVE_UPDATE_ID_RANGE.first + 4,
-                NotificationPolicy.ACCOUNT_SUMMARY_ID_RANGE.first,
-                NotificationPolicy.ACCOUNT_SUMMARY_ID_RANGE.last,
                 NotificationPolicy.EMAIL_ID_RANGE.first,
                 NotificationPolicy.EMAIL_ID_RANGE.first + 1,
                 NotificationPolicy.EMAIL_ID_RANGE.first + 2,
@@ -409,48 +391,6 @@ class NotificationPolicyTest {
         assertFalse(NotificationPolicy.isMailNotificationGroup(null))
         assertFalse(NotificationPolicy.isMailNotificationGroup(""))
         assertFalse(NotificationPolicy.isMailNotificationGroup("other_group"))
-    }
-
-    @Test
-    fun streamKeyAndActiveBurstMatchingRespectsAccountMailboxAndPrimaryBypass() {
-        val email =
-            EmailSummary(
-                id = "e1",
-                accountId = "acc-1",
-                threadId = "t1",
-                subject = "[ci] Build #101 failed",
-                receivedAt = 1_700_000_000_000.0,
-                listId = "ci.example.org",
-                streamKey = "list:ci.example.org",
-            )
-        val updateMsg =
-            NewMessage(
-                mailboxId = "1",
-                email = email,
-                category = Category.UPDATES,
-            )
-        val primaryMsg = updateMsg.copy(category = Category.PRIMARY)
-        val burst =
-            BurstStreamSummary(
-                accountId = "acc-1",
-                mailboxId = "1",
-                streamKey = "list:ci.example.org",
-                listId = "ci.example.org",
-                threadIds = listOf("t1", "t2", "t3"),
-                threadCount = 3,
-                messageCount = 3,
-            )
-
-        assertEquals("list:ci.example.org", NotificationPolicy.streamKeyFor(updateMsg))
-        assertEquals("ci.example.org", NotificationPolicy.listIdFor(updateMsg))
-        assertEquals(burst, NotificationPolicy.matchingActiveBurst(updateMsg, listOf(burst)))
-        assertNull(NotificationPolicy.matchingActiveBurst(primaryMsg, listOf(burst)))
-        assertNull(
-            NotificationPolicy.matchingActiveBurst(
-                updateMsg,
-                listOf(burst.copy(accountId = "acc-2")),
-            ),
-        )
     }
 
     @Test
@@ -895,141 +835,6 @@ class NotificationPolicyTest {
         assertEquals(11, calAfter.get(Calendar.DAY_OF_MONTH))
         assertEquals(8, calAfter.get(Calendar.HOUR_OF_DAY))
         assertEquals(30, calAfter.get(Calendar.MINUTE))
-    }
-
-    @Test
-    fun resolveDeliveryMode_followsStrictPrecedenceAndDefaultsToBurstCoalesced() {
-        val msg =
-            NewMessage(
-                mailboxId = "mb-1",
-                category = Category.UPDATES,
-                email =
-                    EmailSummary(
-                        id = "e-1",
-                        threadId = "t-1",
-                        accountId = "acc-1",
-                        from = listOf(Address(name = "CI Bot", email = "Alerts@CI.Example.com")),
-                        to = emptyList(),
-                        cc = emptyList(),
-                        replyTo = emptyList(),
-                        subject = "Build passed",
-                        preview = "All checks green",
-                        receivedAt = 1000.0,
-                        streamKey = "sender:alerts@ci.example.com",
-                    ),
-                streamKey = "sender:alerts@ci.example.com",
-            )
-
-        // Default with no rules is INSTANT
-        assertEquals(
-            DeliveryMode.INSTANT,
-            NotificationPolicy.resolveDeliveryMode(msg, emptyList()),
-        )
-
-        val categoryRule = StreamRule("r-cat", "acc-1", StreamScopeKind.CATEGORY, "updates", DeliveryMode.SILENT_IN_INBOX, 1.0)
-        val domainRule = StreamRule("r-dom", "acc-1", StreamScopeKind.DOMAIN, "ci.example.com", DeliveryMode.SCHEDULED_DIGEST, 2.0)
-        val senderRule = StreamRule("r-snd", "acc-1", StreamScopeKind.SENDER, "alerts@ci.example.com", DeliveryMode.INSTANT, 3.0)
-        val streamRule =
-            StreamRule("r-str", "acc-1", StreamScopeKind.STREAM, "sender:alerts@ci.example.com", DeliveryMode.SILENT_IN_INBOX, 4.0)
-
-        // Category alone
-        assertEquals(
-            DeliveryMode.SILENT_IN_INBOX,
-            NotificationPolicy.resolveDeliveryMode(msg, listOf(categoryRule)),
-        )
-        // Domain beats category
-        assertEquals(
-            DeliveryMode.SCHEDULED_DIGEST,
-            NotificationPolicy.resolveDeliveryMode(msg, listOf(categoryRule, domainRule)),
-        )
-        // Sender beats domain and category
-        assertEquals(
-            DeliveryMode.INSTANT,
-            NotificationPolicy.resolveDeliveryMode(msg, listOf(categoryRule, domainRule, senderRule)),
-        )
-        // Stream beats sender, domain, and category
-        assertEquals(
-            DeliveryMode.SILENT_IN_INBOX,
-            NotificationPolicy.resolveDeliveryMode(msg, listOf(categoryRule, domainRule, senderRule, streamRule)),
-        )
-    }
-
-    @Test
-    fun resolveDeliveryMode_isolatesAcrossAccountsAndPrefersPerAccountOverGlobal() {
-        val msg =
-            NewMessage(
-                mailboxId = "mb-1",
-                category = Category.PRIMARY,
-                email =
-                    EmailSummary(
-                        id = "e-2",
-                        threadId = "t-2",
-                        accountId = "acc-1",
-                        from = listOf(Address(name = "Ops", email = "ops@example.com")),
-                        to = emptyList(),
-                        cc = emptyList(),
-                        replyTo = emptyList(),
-                        subject = "Alert",
-                        preview = "CPU high",
-                        receivedAt = 2000.0,
-                    ),
-            )
-
-        val otherAccountRule = StreamRule("r-other", "acc-2", StreamScopeKind.SENDER, "ops@example.com", DeliveryMode.SILENT_IN_INBOX, 1.0)
-        val globalRule = StreamRule("r-global", null, StreamScopeKind.SENDER, "ops@example.com", DeliveryMode.SCHEDULED_DIGEST, 2.0)
-        val localRule = StreamRule("r-local", "acc-1", StreamScopeKind.SENDER, "ops@example.com", DeliveryMode.INSTANT, 3.0)
-
-        // Other account rule is ignored -> falls back to default INSTANT
-        assertEquals(
-            DeliveryMode.INSTANT,
-            NotificationPolicy.resolveDeliveryMode(msg, listOf(otherAccountRule)),
-        )
-        // Global rule applies when no per-account rule exists
-        assertEquals(
-            DeliveryMode.SCHEDULED_DIGEST,
-            NotificationPolicy.resolveDeliveryMode(msg, listOf(otherAccountRule, globalRule)),
-        )
-        // Per-account rule overrides global rule at the same scope
-        assertEquals(
-            DeliveryMode.INSTANT,
-            NotificationPolicy.resolveDeliveryMode(msg, listOf(otherAccountRule, globalRule, localRule)),
-        )
-    }
-
-    @Test
-    fun shouldNotifyMessage_suppressesDigestAndSilentModes() {
-        val settings =
-            UserSettings(
-                notificationsEnabled = true,
-                notificationCategories = setOf(Category.PRIMARY),
-            )
-        val msg =
-            NewMessage(
-                mailboxId = "mb-1",
-                category = Category.PRIMARY,
-                email =
-                    EmailSummary(
-                        id = "e-3",
-                        threadId = "t-3",
-                        accountId = "acc-1",
-                        from = listOf(Address(name = "Bot", email = "bot@example.com")),
-                        to = emptyList(),
-                        cc = emptyList(),
-                        replyTo = emptyList(),
-                        subject = "Update",
-                        preview = "Body",
-                        receivedAt = 3000.0,
-                    ),
-            )
-
-        val digestRule = StreamRule("r-1", "acc-1", StreamScopeKind.SENDER, "bot@example.com", DeliveryMode.SCHEDULED_DIGEST, 1.0)
-        val silentRule = StreamRule("r-2", "acc-1", StreamScopeKind.SENDER, "bot@example.com", DeliveryMode.SILENT_IN_INBOX, 1.0)
-        val instantRule = StreamRule("r-3", "acc-1", StreamScopeKind.SENDER, "bot@example.com", DeliveryMode.INSTANT, 1.0)
-
-        assertTrue(NotificationPolicy.shouldNotifyMessage(msg, settings, emptyList()))
-        assertTrue(NotificationPolicy.shouldNotifyMessage(msg, settings, listOf(instantRule)))
-        assertFalse(NotificationPolicy.shouldNotifyMessage(msg, settings, listOf(digestRule)))
-        assertFalse(NotificationPolicy.shouldNotifyMessage(msg, settings, listOf(silentRule)))
     }
 
     @Test
