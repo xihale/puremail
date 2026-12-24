@@ -78,7 +78,7 @@ Notes:
   from `gradle.properties`:
 
 ```bash
-./gradlew :core-bridge:testDebugUnitTest :app:testDebugUnitTest :app:assembleDebug \
+./gradlew :core-bridge:testDebugUnitTest :app:testDebugUnitTest :app:assembleDebug :app:lintDebug :core-bridge:lintDebug \
   -Dorg.gradle.jvmargs="-Xmx4096m -XX:MaxMetaspaceSize=1024m -XX:+UseParallelGC -Dfile.encoding=UTF-8" \
   -Pkotlin.daemon.jvmargs="-Xmx2048m -XX:+UseParallelGC"
 ```
