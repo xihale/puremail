@@ -1051,8 +1051,9 @@ async fn background_check_reports_new_mail() {
     .await
     .unwrap();
     connection.select("INBOX").await.unwrap();
+    let message_id = format!("{token}@example.com");
     let uids = connection
-        .search_message_id(&format!("{token}@example.com"))
+        .search_message_ids(&[message_id.as_str()])
         .await
         .unwrap();
     let flags = connection
