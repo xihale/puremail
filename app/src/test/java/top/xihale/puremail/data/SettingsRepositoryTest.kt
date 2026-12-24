@@ -250,6 +250,44 @@ class SettingsRepositoryTest {
         }
 
     @Test
+    fun `rebundleBurst removes only matching UnbundledStreamRecord`() =
+        runTest {
+            val repo = InMemorySettingsRepository(clock = { 1_000_000L })
+            repo.unbundleBurst(
+                accountId = "acc-1",
+                mailboxId = "mb-1",
+                streamKey = "list:builds.example.org",
+            )
+            repo.unbundleBurst(
+                accountId = "acc-1",
+                mailboxId = "mb-1",
+                streamKey = "list:alerts.example.org",
+            )
+            assertEquals(2, repo.activeUnbundledStreamKeys().size)
+
+            repo.rebundleBurst(
+                accountId = "acc-1",
+                mailboxId = "mb-1",
+                streamKey = "list:builds.example.org",
+            )
+            assertEquals(
+                listOf("burst:acc-1:mb-1:list:alerts.example.org"),
+                repo.activeUnbundledStreamKeys(),
+            )
+
+            // Re-bundling an already absent key is a safe no-op.
+            repo.rebundleBurst(
+                accountId = "acc-1",
+                mailboxId = "mb-1",
+                streamKey = "list:builds.example.org",
+            )
+            assertEquals(
+                listOf("burst:acc-1:mb-1:list:alerts.example.org"),
+                repo.activeUnbundledStreamKeys(),
+            )
+        }
+
+    @Test
     fun `legacy unbundledBundleIds JSON decodes cleanly without crashing`() {
         val json =
             kotlinx.serialization.json.Json {
@@ -260,5 +298,59 @@ class SettingsRepositoryTest {
         val decoded = json.decodeFromString<UserSettings>(legacyJson)
         assertEquals(ThemePreference.DARK, decoded.themePreference)
         assertTrue(decoded.unbundledStreams.isEmpty())
+        assertTrue(decoded.allowedRemoteImageSenders.isEmpty())
     }
+
+    @Test
+    fun `allowedRemoteImageSenders normalizes, deduplicates, removes, clears, and round-trips JSON`() =
+        runTest {
+            val repo = InMemorySettingsRepository()
+            assertTrue(
+                repo.settings.value.allowedRemoteImageSenders
+                    .isEmpty(),
+            )
+
+            // Blank and malformed addresses are ignored
+            repo.allowRemoteImageSender("")
+            repo.allowRemoteImageSender("   ")
+            repo.allowRemoteImageSender("not-an-email")
+            repo.allowRemoteImageSender("missing-tld@localhost")
+            assertTrue(
+                repo.settings.value.allowedRemoteImageSenders
+                    .isEmpty(),
+            )
+
+            // Case-insensitive normalization and duplicate suppression
+            repo.allowRemoteImageSender("  Digest@GitHub.COM ")
+            repo.allowRemoteImageSender("digest@github.com")
+            repo.allowRemoteImageSender("NEWS@Example.Org")
+            assertEquals(
+                setOf("digest@github.com", "news@example.org"),
+                repo.settings.value.allowedRemoteImageSenders,
+            )
+
+            // JSON persistence round-trip
+            val json =
+                kotlinx.serialization.json.Json {
+                    ignoreUnknownKeys = true
+                    encodeDefaults = false
+                }
+            val encoded = json.encodeToString(UserSettings.serializer(), repo.settings.value)
+            val decoded = json.decodeFromString<UserSettings>(encoded)
+            assertEquals(
+                setOf("digest@github.com", "news@example.org"),
+                decoded.allowedRemoteImageSenders,
+            )
+
+            // Case-insensitive removal
+            repo.removeAllowedRemoteImageSender("  DIGEST@GITHUB.COM ")
+            assertEquals(setOf("news@example.org"), repo.settings.value.allowedRemoteImageSenders)
+
+            // Clear all
+            repo.clearAllowedRemoteImageSenders()
+            assertTrue(
+                repo.settings.value.allowedRemoteImageSenders
+                    .isEmpty(),
+            )
+        }
 }

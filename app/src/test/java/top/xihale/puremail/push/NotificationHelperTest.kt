@@ -104,7 +104,7 @@ class NotificationHelperTest {
                     ),
             )
         assertEquals(NotificationCompat.GROUP_ALERT_CHILDREN, initial.groupAlertBehavior)
-        assertTrue(initial.onlyAlertOnce)
+        assertFalse(initial.onlyAlertOnce)
         assertFalse(initial.silent)
 
         val followUp =
@@ -390,5 +390,16 @@ class NotificationHelperTest {
             NotificationHelper.CHANNEL_NEW_MAIL,
             NotificationHelper.resolveGroupSummaryChannelId(account = null, messages = mixedMessages),
         )
+    }
+
+    @Test
+    fun digestOpenRequestCode_usesActionSlotOpenScheme() {
+        val digestId = NotificationPolicy.digestNotificationId("acc-1")
+        val requestCode = NotificationHelper.digestOpenRequestCode(digestId)
+        assertEquals(
+            NotificationPolicy.pendingIntentRequestCode(digestId, NotificationPolicy.ACTION_SLOT_OPEN),
+            requestCode,
+        )
+        assertTrue(requestCode != digestId)
     }
 }

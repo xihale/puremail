@@ -131,7 +131,7 @@ fun SearchScreen(
     initialMailboxId: String? = null,
     viewModel: SearchViewModel =
         viewModel(
-            factory = SearchViewModel.Factory(mailRepository, settingsRepository, initialMailboxId),
+            factory = SearchViewModel.factory(mailRepository, settingsRepository, initialMailboxId),
         ),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
