@@ -1320,3 +1320,162 @@ func BenchmarkHealthyWakeupDuringActiveStoreSave(b *testing.B) {
 	close(stop)
 	wg.Wait()
 }
+
+type recordingWatcher struct {
+	mu     sync.Mutex
+	starts map[string]time.Time
+	count  atomic.Int32
+}
+
+func newRecordingWatcher() *recordingWatcher {
+	return &recordingWatcher{
+		starts: make(map[string]time.Time),
+	}
+}
+
+func (w *recordingWatcher) Watch(ctx context.Context, spec imap.AccountSpec, _ imap.WakeupHandler) error {
+	w.mu.Lock()
+	w.starts[spec.AccountID] = time.Now()
+	w.mu.Unlock()
+	w.count.Add(1)
+	<-ctx.Done()
+	return nil
+}
+
+func (w *recordingWatcher) snapshot() map[string]time.Time {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	out := make(map[string]time.Time, len(w.starts))
+	for k, v := range w.starts {
+		out[k] = v
+	}
+	return out
+}
+
+func TestLoadAndResumeStaggersPersistedAccountsWithoutBlockingAndCancelsOnRootCtx(t *testing.T) {
+	statePath := filepath.Join(t.TempDir(), "state.enc")
+	encKey := strings.Repeat("34", 32)
+	encStore, err := store.NewEncryptedStore(statePath, encKey)
+	if err != nil {
+		t.Fatalf("NewEncryptedStore: %v", err)
+	}
+	defer encStore.Close()
+
+	// Seed 2 users with 6 total persisted accounts.
+	persisted := store.PersistentState{
+		Users: map[string]store.UserState{
+			"alice": {
+				Accounts: []store.AccountRecord{
+					{ID: "a1", Email: "a1@ex.com", IMAPHost: "imap.ex.com", IMAPPort: 993, IMAPTLS: "tls", Username: "a1", Password: "pw"},
+					{ID: "a2", Email: "a2@ex.com", IMAPHost: "imap.ex.com", IMAPPort: 993, IMAPTLS: "tls", Username: "a2", Password: "pw"},
+					{ID: "a3", Email: "a3@ex.com", IMAPHost: "imap.ex.com", IMAPPort: 993, IMAPTLS: "tls", Username: "a3", Password: "pw"},
+				},
+			},
+			"bob": {
+				Accounts: []store.AccountRecord{
+					{ID: "b1", Email: "b1@ex.com", IMAPHost: "imap.ex.com", IMAPPort: 993, IMAPTLS: "tls", Username: "b1", Password: "pw"},
+					{ID: "b2", Email: "b2@ex.com", IMAPHost: "imap.ex.com", IMAPPort: 993, IMAPTLS: "tls", Username: "b2", Password: "pw"},
+					{ID: "b3", Email: "b3@ex.com", IMAPHost: "imap.ex.com", IMAPPort: 993, IMAPTLS: "tls", Username: "b3", Password: "pw"},
+				},
+			},
+		},
+	}
+	if err := encStore.Save(persisted); err != nil {
+		t.Fatalf("encStore.Save: %v", err)
+	}
+
+	// 1. Verify loadAndResume returns immediately and spreads Watch starts across bootStaggerWindow.
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	rw := newRecordingWatcher()
+	tokens := parseAuthTokens("alice:tok-alice,bob:tok-bob", "")
+	s := newRelayServer(ctx, tokens, encStore, imap.NewManager(rw), &countingProvider{})
+	s.bootStaggerWindow = 180 * time.Millisecond
+	s.randFloat64 = func() float64 { return 0.5 }
+
+	resumeStart := time.Now()
+	if err := s.loadAndResume(); err != nil {
+		t.Fatalf("loadAndResume: %v", err)
+	}
+	resumeReturnElapsed := time.Since(resumeStart)
+	if resumeReturnElapsed > 50*time.Millisecond {
+		t.Fatalf("loadAndResume blocked startup for %v (should return immediately before stagger completes)", resumeReturnElapsed)
+	}
+	if got := s.watchers.ActiveCount("alice") + s.watchers.ActiveCount("bob"); got != 6 {
+		t.Fatalf("expected 6 active watcher registrations immediately, got %d", got)
+	}
+
+	// Wait for all 6 staggered watchers to invoke Watch.
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && rw.count.Load() < 6 {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if got := rw.count.Load(); got != 6 {
+		t.Fatalf("expected all 6 watchers to start within stagger window, got %d", got)
+	}
+
+	starts := rw.snapshot()
+	var earliest, latest time.Time
+	for _, ts := range starts {
+		if earliest.IsZero() || ts.Before(earliest) {
+			earliest = ts
+		}
+		if latest.IsZero() || ts.After(latest) {
+			latest = ts
+		}
+	}
+	spread := latest.Sub(earliest)
+	// With 6 accounts over 180ms (30ms slots, r=0.5), slots are 15, 45, 75, 105, 135, 165ms -> spread ~150ms.
+	if spread < 90*time.Millisecond {
+		t.Fatalf("expected staggered boot start timestamps to spread across window, got spread=%v", spread)
+	}
+	if latest.Sub(resumeStart) > 350*time.Millisecond {
+		t.Fatalf("staggered boot resume exceeded bounded window: %v", latest.Sub(resumeStart))
+	}
+
+	// 2. Verify canceling rootCtx aborts pending staggered starts before Watch is called.
+	ctx2, cancel2 := context.WithCancel(context.Background())
+	rw2 := newRecordingWatcher()
+	s2 := newRelayServer(ctx2, tokens, encStore, imap.NewManager(rw2), &countingProvider{})
+	s2.bootStaggerWindow = 5 * time.Second
+	s2.randFloat64 = func() float64 { return 0.9 } // even slot 0 waits ~750ms
+
+	if err := s2.loadAndResume(); err != nil {
+		t.Fatalf("loadAndResume (cancel test): %v", err)
+	}
+	cancel2()
+	time.Sleep(40 * time.Millisecond)
+	if got := rw2.count.Load(); got != 0 {
+		t.Fatalf("expected 0 watchers to start after rootCtx canceled during boot stagger, got %d", got)
+	}
+}
+
+func TestHandleSyncAccountsStartsImmediatelyWithoutBootStagger(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	rw := newRecordingWatcher()
+	tokens := parseAuthTokens("alice:tok-alice", "")
+	s := newRelayServer(ctx, tokens, nil, imap.NewManager(rw), &countingProvider{})
+	s.bootStaggerWindow = 5 * time.Second
+	h := s.routes()
+
+	syncBody := bytes.NewBufferString(`{"accounts":[{"id":"live-1","email":"a@ex.com","imap_host":"imap.ex.com","imap_port":993,"imap_tls":"tls","username":"a@ex.com","password":"pw"},{"id":"live-2","email":"b@ex.com","imap_host":"imap.ex.com","imap_port":993,"imap_tls":"tls","username":"b@ex.com","password":"pw"}]}`)
+	req := httptest.NewRequest(http.MethodPost, "/v1/accounts/sync", syncBody)
+	req.Header.Set("Authorization", "Bearer tok-alice")
+	rec := httptest.NewRecorder()
+	start := time.Now()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on live sync, got %d (%s)", rec.Code, rec.Body.String())
+	}
+
+	deadline := time.Now().Add(200 * time.Millisecond)
+	for time.Now().Before(deadline) && rw.count.Load() < 2 {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if got := rw.count.Load(); got != 2 {
+		t.Fatalf("expected live handleSyncAccounts to start both watchers immediately without boot stagger, got %d in %v", got, time.Since(start))
+	}
+}
