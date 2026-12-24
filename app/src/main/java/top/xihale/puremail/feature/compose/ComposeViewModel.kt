@@ -43,6 +43,7 @@ import top.xihale.puremail.data.TimeFormatPreference
 import top.xihale.puremail.data.buildDraftPayload
 import top.xihale.puremail.feature.inbox.formatFullDateTime
 import top.xihale.puremail.navigation.RouteLaunchState
+import top.xihale.puremail.util.HtmlPlainText
 import top.xihale.puremail.util.UserFacingErrorMapper
 import top.xihale.puremail.util.isValidEmailAddress
 import top.xihale.puremail.util.runSuspendCatching
@@ -474,8 +475,16 @@ class ComposeViewModel(
                 }
                 if (draftBody != null) {
                     bccList = draftBody.bcc.distinctBy { it.email.lowercase() }
-                    body = draftBody.text.takeIf { it.isNotBlank() }
-                        ?: draftBody.html?.let(::stripHtmlToPlainText).orEmpty()
+                    body =
+                        draftBody.text.takeIf { it.isNotBlank() }
+                            ?: draftBody.html
+                                ?.let {
+                                    HtmlPlainText.stripToPlainText(
+                                        rawHtml = it,
+                                        inlineTagReplacement = "",
+                                        blockTagMode = HtmlPlainText.BlockTagMode.OPEN_AND_CLOSE,
+                                    )
+                                }.orEmpty()
                     if (draftBody.attachments.isNotEmpty()) {
                         val result =
                             extractAttachmentsToCache(
@@ -541,7 +550,15 @@ class ComposeViewModel(
                                 subject = prefixSubject(refEmail.subject.orEmpty(), "Fwd:")
                                 val forwardedBodyText =
                                     refBody?.text?.takeIf { it.isNotBlank() }
-                                        ?: refBody?.html?.let(::stripHtmlToPlainText).orEmpty()
+                                        ?: refBody
+                                            ?.html
+                                            ?.let {
+                                                HtmlPlainText.stripToPlainText(
+                                                    rawHtml = it,
+                                                    inlineTagReplacement = "",
+                                                    blockTagMode = HtmlPlainText.BlockTagMode.OPEN_AND_CLOSE,
+                                                )
+                                            }.orEmpty()
                                 quotedText =
                                     buildForwardedBlock(
                                         email = refEmail,
@@ -2280,18 +2297,6 @@ private fun resolveAttachmentSizes(
     }
 
 private fun formatAddressForStorage(address: Address): String = address.name?.takeIf { it.isNotBlank() }?.let { "$it <${address.email}>" } ?: address.email
-
-private fun stripHtmlToPlainText(html: String): String =
-    html
-        .replace(Regex("(?i)<br\\s*/?>"), "\n")
-        .replace(Regex("(?i)</p>\\s*<p[^>]*>"), "\n\n")
-        .replace(Regex("<[^>]+>"), "")
-        .replace("&nbsp;", " ")
-        .replace("&amp;", "&")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .trim()
 
 internal data class ParsedMailto(
     val to: List<String> = emptyList(),
