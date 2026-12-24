@@ -86,6 +86,19 @@ Notes:
   gitignored.
 - Do not invoke `*Release*` Gradle tasks in CI or unsigned environments; `app/build.gradle.kts`
   fails release tasks when signing secrets are not configured.
+- `app/build.gradle.kts` accepts optional `-PpuremailVersionName=<version>` and
+  `-PpuremailVersionCode=<positive-int>` Gradle properties (falling back to the checked-in defaults
+  when omitted, and failing at configuration time on blank `puremailVersionName` or non-positive /
+  non-integer / `>= 2100000000` `puremailVersionCode`).
+- To verify tagged release version derivation and APK manifest metadata locally:
+
+```bash
+RELEASE_TAG=v0.0.1-beta.1 ./tools/release-version.sh
+./gradlew :app:assembleDebug -PpuremailVersionName=0.0.1-beta.2 -PpuremailVersionCode=1202
+"$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)/aapt2" \
+  dump badging app/build/outputs/apk/debug/app-debug.apk | grep '^package: '
+```
+
 - Preserve `app/lint.xml` and `core-bridge/lint.xml` (generated UniFFI `NewApi` ignore rule).
 - In memory-constrained environments (such as GitHub-hosted runners), override the default heaps
   from `gradle.properties`:

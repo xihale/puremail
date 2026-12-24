@@ -24,6 +24,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-tags: true
           persist-credentials: false
 
       - name: Validate release signing secrets
@@ -49,6 +50,13 @@ jobs:
             echo "ERROR: Missing required release signing secret(s): ${missing[*]}" >&2
             exit 1
           fi
+
+      - name: Validate release tag and derive Android version
+        id: release-version
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: ./tools/release-version.sh
 
       - name: Set up JDK 21
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
@@ -119,14 +127,57 @@ jobs:
           PUREMAIL_KEYSTORE_PASSWORD: ${{ secrets.PUREMAIL_KEYSTORE_PASSWORD }}
           PUREMAIL_KEY_ALIAS: ${{ secrets.PUREMAIL_KEY_ALIAS }}
           PUREMAIL_KEY_PASSWORD: ${{ secrets.PUREMAIL_KEY_PASSWORD }}
+          PUREMAIL_VERSION_NAME: ${{ steps.release-version.outputs.version_name }}
+          PUREMAIL_VERSION_CODE: ${{ steps.release-version.outputs.version_code }}
         run: |
+          set -euo pipefail
+          gradle_args=()
+          if [[ -n "$PUREMAIL_VERSION_NAME" || -n "$PUREMAIL_VERSION_CODE" ]]; then
+            gradle_args+=(
+              "-PpuremailVersionName=${PUREMAIL_VERSION_NAME}"
+              "-PpuremailVersionCode=${PUREMAIL_VERSION_CODE}"
+            )
+          fi
           ./gradlew :app:assembleRelease \
+            "${gradle_args[@]}" \
             -Dorg.gradle.jvmargs="-Xmx4096m -XX:MaxMetaspaceSize=1024m -XX:+UseParallelGC -Dfile.encoding=UTF-8" \
             -Pkotlin.daemon.jvmargs="-Xmx2048m -XX:+UseParallelGC"
 
       - name: Remove temporary keystore
         if: always()
         run: rm -f "${RUNNER_TEMP}/puremail-release.keystore"
+
+      - name: Verify release APK version metadata
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        env:
+          EXPECTED_VERSION_NAME: ${{ steps.release-version.outputs.version_name }}
+          EXPECTED_VERSION_CODE: ${{ steps.release-version.outputs.version_code }}
+        run: |
+          set -euo pipefail
+          APK_SRC="app/build/outputs/apk/release/app-release.apk"
+          if [[ ! -f "$APK_SRC" ]]; then
+            echo "ERROR: Expected release APK not found at ${APK_SRC}" >&2
+            exit 1
+          fi
+          ANDROID_SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          AAPT2_BIN="$(ls -d "${ANDROID_SDK_DIR}"/build-tools/*/aapt2 2>/dev/null | sort -V | tail -1 || true)"
+          if [[ -z "$AAPT2_BIN" || ! -x "$AAPT2_BIN" ]]; then
+            echo "ERROR: aapt2 binary not found under ${ANDROID_SDK_DIR}/build-tools" >&2
+            exit 1
+          fi
+          BADGING_OUTPUT="$("$AAPT2_BIN" dump badging "$APK_SRC")"
+          PACKAGE_LINE="$(printf '%s\n' "$BADGING_OUTPUT" | grep -m1 '^package: ' || true)"
+          if [[ -z "$PACKAGE_LINE" ]]; then
+            echo "ERROR: Failed to read package metadata from ${APK_SRC} using aapt2" >&2
+            exit 1
+          fi
+          ACTUAL_VERSION_CODE="$(printf '%s\n' "$PACKAGE_LINE" | sed -nE "s/.*versionCode='([^']+)'.*/\1/p")"
+          ACTUAL_VERSION_NAME="$(printf '%s\n' "$PACKAGE_LINE" | sed -nE "s/.*versionName='([^']+)'.*/\1/p")"
+          echo "APK metadata: versionName='${ACTUAL_VERSION_NAME}', versionCode='${ACTUAL_VERSION_CODE}'"
+          if [[ "$ACTUAL_VERSION_CODE" != "$EXPECTED_VERSION_CODE" || "$ACTUAL_VERSION_NAME" != "$EXPECTED_VERSION_NAME" ]]; then
+            echo "ERROR: APK version mismatch. Expected versionName='${EXPECTED_VERSION_NAME}', versionCode='${EXPECTED_VERSION_CODE}'; got versionName='${ACTUAL_VERSION_NAME}', versionCode='${ACTUAL_VERSION_CODE}'." >&2
+            exit 1
+          fi
 
       - name: Stage release APK
         env:
