@@ -7,21 +7,29 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import top.xihale.puremail.core.Address
 import top.xihale.puremail.core.Category
+import top.xihale.puremail.core.DeliveryMode
+import top.xihale.puremail.core.DigestEnqueueItem
 import top.xihale.puremail.core.EmailSummary
 import top.xihale.puremail.core.FakeMailCoreGateway
+import top.xihale.puremail.core.MailCoreGateway
 import top.xihale.puremail.core.NewMessage
 import top.xihale.puremail.core.SendingSignals
+import top.xihale.puremail.core.StreamNotificationState
+import top.xihale.puremail.core.StreamScopeKind
+import top.xihale.puremail.core.StreamStateKey
 import top.xihale.puremail.data.InMemorySecretStore
 import top.xihale.puremail.data.InMemorySettingsRepository
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.UndoManager
 import top.xihale.puremail.data.UserSettings
+import java.util.Calendar
 
 class NotificationRouterTest {
     private fun automatedMessage(
         id: String,
         subject: String,
         receivedAt: Double,
+        streamName: String = "ci",
     ): NewMessage =
         NewMessage(
             mailboxId = "1",
@@ -31,7 +39,7 @@ class NotificationRouterTest {
                     id = id,
                     threadId = "th-$id",
                     accountId = "acc-1",
-                    from = listOf(Address(name = "CI Bot", email = "ci@alerts.example.test")),
+                    from = listOf(Address(name = "$streamName Bot", email = "$streamName@alerts.example.test")),
                     to = emptyList(),
                     cc = emptyList(),
                     replyTo = emptyList(),
@@ -39,9 +47,35 @@ class NotificationRouterTest {
                     preview = "Build notification $id",
                     receivedAt = receivedAt,
                 ),
-            listId = "<ci.example.test>",
-            streamKey = "list:ci.example.test",
+            listId = "<$streamName.example.test>",
+            streamKey = "list:$streamName.example.test",
             signals = SendingSignals(automated = true, bulk = true),
+        )
+
+    private fun humanPrimaryMessage(
+        id: String,
+        subject: String,
+        receivedAt: Double,
+    ): NewMessage =
+        NewMessage(
+            mailboxId = "1",
+            category = Category.PRIMARY,
+            email =
+                EmailSummary(
+                    id = id,
+                    threadId = "th-$id",
+                    accountId = "acc-1",
+                    from = listOf(Address(name = "Alex", email = "alex@example.test")),
+                    to = emptyList(),
+                    cc = emptyList(),
+                    replyTo = emptyList(),
+                    subject = subject,
+                    preview = "Hey, quick question $id",
+                    receivedAt = receivedAt,
+                ),
+            listId = null,
+            streamKey = null,
+            signals = SendingSignals(),
         )
 
     @Test
@@ -81,7 +115,8 @@ class NotificationRouterTest {
                     nowMsProvider = { nowMs },
                 )
 
-            // First router instance processes 4 messages in the same burst window.
+            // First router instance processes 4 messages in the same burst window -> 1 coalesced post
+            // with aggregated subjects and preserved initial-alert audibility.
             val routerBeforeRestart = createRouter()
             val batch1 =
                 (1..4).map { idx ->
@@ -91,10 +126,11 @@ class NotificationRouterTest {
             gateway.takeNewMail("acc-1")
             routerBeforeRestart.processPendingNotifications("acc-1")
 
-            assertEquals(4, postedBursts.size)
+            assertEquals(1, postedBursts.size)
             assertTrue(postedBursts[0].first.isInitialAlert)
-            assertFalse(postedBursts[1].first.isInitialAlert)
-            assertEquals(listOf("Build #4", "Build #3", "Build #2", "Build #1"), postedBursts.last().second)
+            assertFalse(postedBursts[0].first.silent)
+            assertEquals(4, postedBursts[0].first.burstCount)
+            assertEquals(listOf("Build #4", "Build #3", "Build #2", "Build #1"), postedBursts[0].second)
 
             // Simulate process death by constructing a brand-new NotificationRouter backed by the same repo/store.
             nowMs += 60_000L
@@ -107,11 +143,13 @@ class NotificationRouterTest {
             gateway.takeNewMail("acc-1")
             routerAfterRestart.processPendingNotifications("acc-1")
 
-            assertEquals(7, postedBursts.size)
-            assertFalse(postedBursts.last().first.isInitialAlert)
+            assertEquals(2, postedBursts.size)
+            assertFalse(postedBursts[1].first.isInitialAlert)
+            assertTrue(postedBursts[1].first.silent)
+            assertEquals(7, postedBursts[1].first.burstCount)
             assertEquals(
                 listOf("Build #7", "Build #6", "Build #5", "Build #4", "Build #3", "Build #2"),
-                postedBursts.last().second,
+                postedBursts[1].second,
             )
             val persistedState = repo.streamNotificationState("acc-1", "list:ci.example.test")!!
             assertEquals(
@@ -127,11 +165,271 @@ class NotificationRouterTest {
             gateway.takeNewMail("acc-1")
             routerAfterRestart.processPendingNotifications("acc-1")
 
-            assertEquals(8, postedBursts.size)
-            assertTrue(postedBursts.last().first.isInitialAlert)
-            assertEquals(listOf("Fresh Build #8"), postedBursts.last().second)
+            assertEquals(3, postedBursts.size)
+            assertTrue(postedBursts[2].first.isInitialAlert)
+            assertFalse(postedBursts[2].first.silent)
+            assertEquals(1, postedBursts[2].first.burstCount)
+            assertEquals(listOf("Fresh Build #8"), postedBursts[2].second)
             val resetState = repo.streamNotificationState("acc-1", "list:ci.example.test")!!
             assertEquals(listOf("Fresh Build #8"), resetState.recentSubjects)
             assertEquals(listOf("e-8"), resetState.burstEmailIds)
+        }
+
+    @Test
+    fun mixedBurstOf50MessagesUsesOneBatchReadOneBatchWriteAndOnePostPerStream() =
+        runTest {
+            val delegate = FakeMailCoreGateway(seedSampleData = false)
+            var singleStateReads = 0
+            var batchStateReads = 0
+            var singleStateWrites = 0
+            var singleDigestWrites = 0
+            var batchPersistWrites = 0
+            val eventOrder = mutableListOf<String>()
+
+            val countingGateway =
+                object : MailCoreGateway by delegate {
+                    override suspend fun streamNotificationState(
+                        accountId: String,
+                        streamKey: String,
+                    ): StreamNotificationState? {
+                        singleStateReads += 1
+                        return delegate.streamNotificationState(accountId, streamKey)
+                    }
+
+                    override suspend fun streamNotificationStates(keys: List<StreamStateKey>): List<StreamNotificationState> {
+                        batchStateReads += 1
+                        eventOrder += "batch_read"
+                        return delegate.streamNotificationStates(keys)
+                    }
+
+                    override suspend fun upsertStreamNotificationState(state: StreamNotificationState) {
+                        singleStateWrites += 1
+                        delegate.upsertStreamNotificationState(state)
+                    }
+
+                    override suspend fun enqueueDigestItem(
+                        accountId: String,
+                        emailId: String,
+                        streamKey: String,
+                        threadId: String,
+                        mailboxId: String,
+                        category: Category,
+                        scheduledFor: Long,
+                    ) {
+                        singleDigestWrites += 1
+                        delegate.enqueueDigestItem(
+                            accountId = accountId,
+                            emailId = emailId,
+                            streamKey = streamKey,
+                            threadId = threadId,
+                            mailboxId = mailboxId,
+                            category = category,
+                            scheduledFor = scheduledFor,
+                        )
+                    }
+
+                    override suspend fun persistNotificationRoutingBatch(
+                        streamStates: List<StreamNotificationState>,
+                        digestItems: List<DigestEnqueueItem>,
+                    ) {
+                        batchPersistWrites += 1
+                        eventOrder += "batch_write"
+                        delegate.persistNotificationRoutingBatch(streamStates, digestItems)
+                    }
+
+                    override suspend fun acknowledgeNotifications(emailIds: List<String>) {
+                        eventOrder += "acknowledge"
+                        delegate.acknowledgeNotifications(emailIds)
+                    }
+                }
+
+            // Route "digest-stream" to ScheduledDigest.
+            delegate.setStreamRule(
+                accountId = "acc-1",
+                scopeKind = StreamScopeKind.STREAM,
+                scopeValue = "list:digest-stream.example.test",
+                deliveryMode = DeliveryMode.SCHEDULED_DIGEST,
+            )
+
+            val settingsRepo =
+                InMemorySettingsRepository(
+                    UserSettings(
+                        notificationsEnabled = true,
+                        notificationCategories = setOf(Category.PRIMARY, Category.UPDATES),
+                        notificationBurstWindowMinutes = 15,
+                    ),
+                )
+            val repo =
+                MailRepository(
+                    gateway = countingGateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settingsRepo,
+                    undoManager = UndoManager(backgroundScope),
+                    scope = backgroundScope,
+                )
+
+            val nowMs = 1_700_000_000_000L
+            val postedImmediate = mutableListOf<String>()
+            val postedCoalesced = mutableListOf<Pair<NotificationDecision.CoalesceSummary, List<String>>>()
+            var scheduleDigestCalls = 0
+
+            val router =
+                NotificationRouter(
+                    mailRepository = repo,
+                    settingsRepository = settingsRepo,
+                    hasNotificationPermission = { true },
+                    postRoutedMessage = { message, _, _, _ ->
+                        postedImmediate += message.email.id
+                        eventOrder += "post_immediate"
+                        true
+                    },
+                    postCoalescedStream = { _, _, _, decision, recentLines, _ ->
+                        postedCoalesced += decision to recentLines
+                        eventOrder += "post_coalesced"
+                    },
+                    scheduleDigest = {
+                        scheduleDigestCalls += 1
+                        eventOrder += "schedule_digest"
+                    },
+                    nowMsProvider = { nowMs },
+                )
+
+            // Build a 50-message mixed burst:
+            // - 35 coalesced messages across 5 streams (7 each)
+            // - 10 scheduled digest messages
+            // - 5 urgent human primary messages
+            val batch =
+                buildList {
+                    var seq = 1
+                    for (round in 1..7) {
+                        for (streamIdx in 1..5) {
+                            add(
+                                automatedMessage(
+                                    id = "burst-$seq",
+                                    subject = "Stream $streamIdx #$round",
+                                    receivedAt = (nowMs + seq * 100L).toDouble(),
+                                    streamName = "stream-$streamIdx",
+                                ),
+                            )
+                            seq += 1
+                        }
+                    }
+                    for (idx in 1..10) {
+                        add(
+                            automatedMessage(
+                                id = "digest-$idx",
+                                subject = "Digest item #$idx",
+                                receivedAt = (nowMs + seq * 100L).toDouble(),
+                                streamName = "digest-stream",
+                            ),
+                        )
+                        seq += 1
+                    }
+                    for (idx in 1..5) {
+                        add(
+                            humanPrimaryMessage(
+                                id = "urgent-$idx",
+                                subject = "Urgent human #$idx",
+                                receivedAt = (nowMs + seq * 100L).toDouble(),
+                            ),
+                        )
+                        seq += 1
+                    }
+                }
+            assertEquals(50, batch.size)
+
+            delegate.seedPendingNewMail("acc-1", batch)
+            delegate.takeNewMail("acc-1")
+            router.processPendingNotifications("acc-1")
+
+            // O(1) FFI storage calls: 1 batch read, 1 batch write, 0 single-item calls.
+            assertEquals(1, batchStateReads)
+            assertEquals(1, batchPersistWrites)
+            assertEquals(0, singleStateReads)
+            assertEquals(0, singleStateWrites)
+            assertEquals(0, singleDigestWrites)
+
+            // At most 1 coalesced summary notification per coalesced stream (5 streams).
+            assertEquals(5, postedCoalesced.size)
+            for ((decision, recentLines) in postedCoalesced) {
+                assertTrue(decision.isInitialAlert)
+                assertFalse(decision.silent)
+                assertEquals(7, decision.burstCount)
+                assertEquals(NotificationRouter.MAX_RECENT_SUBJECTS, recentLines.size)
+            }
+
+            // All 5 urgent messages posted immediately and digest alarm scheduled once.
+            assertEquals(5, postedImmediate.size)
+            assertEquals(1, scheduleDigestCalls)
+
+            // All 10 digest items persisted and all 50 pending notifications acknowledged.
+            assertEquals(10, delegate.drainDueDigestItems(Long.MAX_VALUE).size)
+            assertTrue(delegate.pendingNotifications("acc-1").isEmpty())
+
+            // Crash-recovery ordering: batch write commits before coalesced posts and digest scheduling,
+            // and acknowledgement happens strictly last.
+            val batchWriteIdx = eventOrder.indexOf("batch_write")
+            val firstCoalescedIdx = eventOrder.indexOf("post_coalesced")
+            val scheduleDigestIdx = eventOrder.indexOf("schedule_digest")
+            val acknowledgeIdx = eventOrder.indexOf("acknowledge")
+            assertTrue(batchWriteIdx in 0 until firstCoalescedIdx)
+            assertTrue(batchWriteIdx < scheduleDigestIdx)
+            assertEquals(eventOrder.lastIndex, acknowledgeIdx)
+        }
+
+    @Test
+    fun initialAlertSilentFlagPreservedDuringQuietHoursInMultiMessageBatch() =
+        runTest {
+            val gateway = FakeMailCoreGateway(seedSampleData = false)
+            val nowMs = 1_700_000_000_000L
+            val currentHour =
+                Calendar
+                    .getInstance()
+                    .apply { timeInMillis = nowMs }
+                    .get(Calendar.HOUR_OF_DAY)
+            val settingsRepo =
+                InMemorySettingsRepository(
+                    UserSettings(
+                        notificationsEnabled = true,
+                        notificationCategories = setOf(Category.PRIMARY, Category.UPDATES),
+                        notificationBurstWindowMinutes = 15,
+                        notificationQuietHoursEnabled = true,
+                        quietHoursStartHour = currentHour,
+                        quietHoursEndHour = (currentHour + 2) % 24,
+                    ),
+                )
+            val repo =
+                MailRepository(
+                    gateway = gateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settingsRepo,
+                    undoManager = UndoManager(backgroundScope),
+                    scope = backgroundScope,
+                )
+
+            val posted = mutableListOf<NotificationDecision.CoalesceSummary>()
+            val router =
+                NotificationRouter(
+                    mailRepository = repo,
+                    settingsRepository = settingsRepo,
+                    hasNotificationPermission = { true },
+                    postRoutedMessage = { _, _, _, _ -> false },
+                    postCoalescedStream = { _, _, _, decision, _, _ -> posted += decision },
+                    scheduleDigest = {},
+                    nowMsProvider = { nowMs },
+                )
+
+            val batch =
+                (1..3).map { idx ->
+                    automatedMessage(id = "q-$idx", subject = "Quiet #$idx", receivedAt = (nowMs + idx * 1000).toDouble())
+                }
+            gateway.seedPendingNewMail("acc-1", batch)
+            gateway.takeNewMail("acc-1")
+            router.processPendingNotifications("acc-1")
+
+            assertEquals(1, posted.size)
+            assertTrue(posted[0].isInitialAlert)
+            assertTrue(posted[0].silent)
+            assertEquals(3, posted[0].burstCount)
         }
 }

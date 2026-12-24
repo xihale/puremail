@@ -26,6 +26,7 @@ import top.xihale.puremail.core.Category
 import top.xihale.puremail.core.CoreEvent
 import top.xihale.puremail.core.DeliveryMode
 import top.xihale.puremail.core.Destination
+import top.xihale.puremail.core.DigestEnqueueItem
 import top.xihale.puremail.core.DigestItem
 import top.xihale.puremail.core.Draft
 import top.xihale.puremail.core.EmailMove
@@ -48,6 +49,7 @@ import top.xihale.puremail.core.SignInRequest
 import top.xihale.puremail.core.StreamNotificationState
 import top.xihale.puremail.core.StreamRule
 import top.xihale.puremail.core.StreamScopeKind
+import top.xihale.puremail.core.StreamStateKey
 import top.xihale.puremail.core.ThreadFilter
 import top.xihale.puremail.core.ThreadKey
 import top.xihale.puremail.core.ThreadPage
@@ -422,7 +424,14 @@ internal class LazyMailCoreGateway(
         streamKey: String,
     ): StreamNotificationState? = awaitGateway().streamNotificationState(accountId, streamKey)
 
+    override suspend fun streamNotificationStates(keys: List<StreamStateKey>): List<StreamNotificationState> = awaitGateway().streamNotificationStates(keys)
+
     override suspend fun upsertStreamNotificationState(state: StreamNotificationState) = awaitGateway().upsertStreamNotificationState(state)
+
+    override suspend fun persistNotificationRoutingBatch(
+        streamStates: List<StreamNotificationState>,
+        digestItems: List<DigestEnqueueItem>,
+    ) = awaitGateway().persistNotificationRoutingBatch(streamStates, digestItems)
 
     override suspend fun resolveStaleStreamSummaryIds(handledEmailIds: List<String>): List<Int> = awaitGateway().resolveStaleStreamSummaryIds(handledEmailIds)
 

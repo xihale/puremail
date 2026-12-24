@@ -1022,11 +1022,47 @@ class FakeMailCoreGateway(
         streamKey: String,
     ): StreamNotificationState? = fakeStreamStates[accountId to streamKey]
 
+    override suspend fun streamNotificationStates(keys: List<StreamStateKey>): List<StreamNotificationState> = keys.distinct().mapNotNull { key -> fakeStreamStates[key.accountId to key.streamKey] }
+
     override suspend fun upsertStreamNotificationState(state: StreamNotificationState) {
         fakeStreamStates[state.accountId to state.streamKey] =
             state.copy(
                 recentSubjects = state.recentSubjects.take(6),
             )
+    }
+
+    override suspend fun persistNotificationRoutingBatch(
+        streamStates: List<StreamNotificationState>,
+        digestItems: List<DigestEnqueueItem>,
+    ) {
+        for (state in streamStates) {
+            fakeStreamStates[state.accountId to state.streamKey] =
+                state.copy(
+                    recentSubjects = state.recentSubjects.take(6),
+                )
+        }
+        val enqueuedAt = System.currentTimeMillis()
+        for (item in digestItems) {
+            val msg =
+                fakeNotificationQueue[item.emailId] ?: emails[item.emailId]?.let {
+                    NewMessage(mailboxId = item.mailboxId, email = it, category = item.category)
+                } ?: continue
+            val key = item.accountId to item.emailId
+            val existing = fakeDigestQueue[key]
+            val effectiveScheduledFor =
+                if (existing != null) {
+                    minOf(existing.scheduledFor, item.scheduledFor)
+                } else {
+                    item.scheduledFor
+                }
+            fakeDigestQueue[key] =
+                DigestItem(
+                    streamKey = item.streamKey,
+                    enqueuedAt = existing?.enqueuedAt ?: enqueuedAt,
+                    scheduledFor = effectiveScheduledFor,
+                    message = msg,
+                )
+        }
     }
 
     override suspend fun resolveStaleStreamSummaryIds(handledEmailIds: List<String>): List<Int> {

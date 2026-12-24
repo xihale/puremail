@@ -212,6 +212,11 @@ data class SendingSignals(
     fun hasAnyAutomatedSignal(): Boolean = bulk || automated || marketing || oneClick
 }
 
+data class StreamStateKey(
+    val accountId: String,
+    val streamKey: String,
+)
+
 data class StreamNotificationState(
     val accountId: String,
     val streamKey: String,
@@ -221,6 +226,16 @@ data class StreamNotificationState(
     val summaryNotificationId: Int = 0,
     val recentSubjects: List<String> = emptyList(),
     val burstEmailIds: List<String> = emptyList(),
+)
+
+data class DigestEnqueueItem(
+    val accountId: String,
+    val emailId: String,
+    val streamKey: String,
+    val threadId: String,
+    val mailboxId: String,
+    val category: Category,
+    val scheduledFor: Long,
 )
 
 data class NewMessage(

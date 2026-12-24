@@ -1,13 +1,70 @@
 use std::collections::HashSet;
 
 use mail_model::{
-    Category, DigestItem, NewMessage, Result, SendingSignals, StreamNotificationState, now_millis,
+    Category, DigestEnqueueItem, DigestItem, NewMessage, Result, SendingSignals,
+    StreamNotificationState, StreamStateKey, now_millis,
 };
 use rusqlite::{OptionalExtension, params, params_from_iter};
 
 use crate::{EMAIL_COLUMNS, StorageResult, Store, email_from_row, placeholders};
 
 const MAX_RECENT_SUBJECTS: usize = 6;
+const STREAM_STATE_LOOKUP_CHUNK: usize = 400;
+
+const UPSERT_STREAM_NOTIFICATION_STATE_SQL: &str = "INSERT INTO stream_notification_state
+   (account_id, stream_key, window_started_at,
+    last_alerted_at, burst_count, summary_notification_id,
+    recent_subjects_json, burst_email_ids_json)
+ VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+ ON CONFLICT(account_id, stream_key) DO UPDATE SET
+   window_started_at = excluded.window_started_at,
+   last_alerted_at = excluded.last_alerted_at,
+   burst_count = excluded.burst_count,
+   summary_notification_id = excluded.summary_notification_id,
+   recent_subjects_json = excluded.recent_subjects_json,
+   burst_email_ids_json = excluded.burst_email_ids_json";
+
+const ENQUEUE_DIGEST_ITEM_SQL: &str = "INSERT INTO digest_queue
+   (account_id, email_id, stream_key, thread_id, mailbox_id,
+    category, enqueued_at, scheduled_for, delivered_at)
+ VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, NULL)
+ ON CONFLICT(account_id, email_id) DO UPDATE SET
+   stream_key = excluded.stream_key,
+   scheduled_for = CASE
+     WHEN digest_queue.delivered_at IS NULL THEN min(digest_queue.scheduled_for, excluded.scheduled_for)
+     ELSE digest_queue.scheduled_for
+   END";
+
+fn stream_notification_state_from_row(
+    row: &rusqlite::Row<'_>,
+) -> rusqlite::Result<StreamNotificationState> {
+    let recent_subjects_json: String = row.get(6)?;
+    let burst_email_ids_json: String = row.get(7)?;
+    Ok(StreamNotificationState {
+        account_id: row.get(0)?,
+        stream_key: row.get(1)?,
+        window_started_at: row.get(2)?,
+        last_alerted_at: row.get(3)?,
+        burst_count: row.get::<_, i64>(4)?.max(0) as u32,
+        summary_notification_id: row.get(5)?,
+        recent_subjects: serde_json::from_str(&recent_subjects_json).unwrap_or_default(),
+        burst_email_ids: serde_json::from_str(&burst_email_ids_json).unwrap_or_default(),
+    })
+}
+
+fn serialize_stream_state_json(state: &StreamNotificationState) -> (String, String) {
+    let capped_subjects: Vec<&str> = state
+        .recent_subjects
+        .iter()
+        .take(MAX_RECENT_SUBJECTS)
+        .map(String::as_str)
+        .collect();
+    let recent_subjects_json =
+        serde_json::to_string(&capped_subjects).unwrap_or_else(|_| "[]".to_owned());
+    let burst_email_ids_json =
+        serde_json::to_string(&state.burst_email_ids).unwrap_or_else(|_| "[]".to_owned());
+    (recent_subjects_json, burst_email_ids_json)
+}
 
 impl Store {
     /// Returns all unacknowledged, still-unread inbox notifications persisted in
@@ -115,54 +172,67 @@ impl Store {
                  WHERE account_id = ?1 AND stream_key = ?2",
             )
             .storage()?
-            .query_row(params![account_id, stream_key], |row| {
-                let recent_subjects_json: String = row.get(6)?;
-                let burst_email_ids_json: String = row.get(7)?;
-                Ok(StreamNotificationState {
-                    account_id: row.get(0)?,
-                    stream_key: row.get(1)?,
-                    window_started_at: row.get(2)?,
-                    last_alerted_at: row.get(3)?,
-                    burst_count: row.get::<_, i64>(4)?.max(0) as u32,
-                    summary_notification_id: row.get(5)?,
-                    recent_subjects: serde_json::from_str(&recent_subjects_json)
-                        .unwrap_or_default(),
-                    burst_email_ids: serde_json::from_str(&burst_email_ids_json)
-                        .unwrap_or_default(),
-                })
-            })
+            .query_row(
+                params![account_id, stream_key],
+                stream_notification_state_from_row,
+            )
             .optional()
             .storage()
     }
 
+    /// Loads existing `StreamNotificationState` rows for a deduplicated set of
+    /// `(account_id, stream_key)` pairs in a single SQLite read query (chunked only
+    /// if a caller supplies more than 400 distinct keys).
+    pub fn stream_notification_states(
+        &self,
+        keys: &[StreamStateKey],
+    ) -> Result<Vec<StreamNotificationState>> {
+        if keys.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut seen = HashSet::with_capacity(keys.len());
+        let mut unique_keys = Vec::with_capacity(keys.len());
+        for key in keys {
+            if seen.insert((key.account_id.as_str(), key.stream_key.as_str())) {
+                unique_keys.push((key.account_id.as_str(), key.stream_key.as_str()));
+            }
+        }
+        if unique_keys.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let connection = self.read();
+        let mut results = Vec::with_capacity(unique_keys.len());
+        for chunk in unique_keys.chunks(STREAM_STATE_LOOKUP_CHUNK) {
+            let values_clause = vec!["(?, ?)"; chunk.len()].join(", ");
+            let sql = format!(
+                "SELECT account_id, stream_key, window_started_at,
+                        last_alerted_at, burst_count, summary_notification_id,
+                        recent_subjects_json, burst_email_ids_json
+                 FROM stream_notification_state
+                 WHERE (account_id, stream_key) IN (VALUES {values_clause})"
+            );
+            let mut statement = connection.prepare(&sql).storage()?;
+            let bind_values: Vec<&str> = chunk.iter().flat_map(|(a, s)| [*a, *s]).collect();
+            let rows = statement
+                .query_map(
+                    params_from_iter(bind_values),
+                    stream_notification_state_from_row,
+                )
+                .storage()?
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .storage()?;
+            results.extend(rows);
+        }
+        Ok(results)
+    }
+
     pub fn upsert_stream_notification_state(&self, state: &StreamNotificationState) -> Result<()> {
-        let capped_subjects: Vec<&str> = state
-            .recent_subjects
-            .iter()
-            .take(MAX_RECENT_SUBJECTS)
-            .map(String::as_str)
-            .collect();
-        let recent_subjects_json =
-            serde_json::to_string(&capped_subjects).unwrap_or_else(|_| "[]".to_owned());
-        let burst_email_ids_json =
-            serde_json::to_string(&state.burst_email_ids).unwrap_or_else(|_| "[]".to_owned());
+        let (recent_subjects_json, burst_email_ids_json) = serialize_stream_state_json(state);
 
         self.write(|transaction| {
             transaction
-                .prepare_cached(
-                    "INSERT INTO stream_notification_state
-                       (account_id, stream_key, window_started_at,
-                        last_alerted_at, burst_count, summary_notification_id,
-                        recent_subjects_json, burst_email_ids_json)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-                     ON CONFLICT(account_id, stream_key) DO UPDATE SET
-                       window_started_at = excluded.window_started_at,
-                       last_alerted_at = excluded.last_alerted_at,
-                       burst_count = excluded.burst_count,
-                       summary_notification_id = excluded.summary_notification_id,
-                       recent_subjects_json = excluded.recent_subjects_json,
-                       burst_email_ids_json = excluded.burst_email_ids_json",
-                )
+                .prepare_cached(UPSERT_STREAM_NOTIFICATION_STATE_SQL)
                 .storage()?
                 .execute(params![
                     state.account_id,
@@ -175,6 +245,65 @@ impl Store {
                     burst_email_ids_json,
                 ])
                 .storage()?;
+            Ok(())
+        })
+    }
+
+    /// Atomically upserts all modified `StreamNotificationState` rows and inserts all
+    /// queued `digest_queue` items inside a single SQLite write transaction.
+    pub fn persist_notification_routing_batch(
+        &self,
+        stream_states: &[StreamNotificationState],
+        digest_items: &[DigestEnqueueItem],
+    ) -> Result<()> {
+        if stream_states.is_empty() && digest_items.is_empty() {
+            return Ok(());
+        }
+        let enqueued_at = now_millis();
+
+        self.write(|transaction| {
+            if !stream_states.is_empty() {
+                let mut upsert_stmt = transaction
+                    .prepare_cached(UPSERT_STREAM_NOTIFICATION_STATE_SQL)
+                    .storage()?;
+                for state in stream_states {
+                    let (recent_subjects_json, burst_email_ids_json) =
+                        serialize_stream_state_json(state);
+                    upsert_stmt
+                        .execute(params![
+                            state.account_id,
+                            state.stream_key,
+                            state.window_started_at,
+                            state.last_alerted_at,
+                            i64::from(state.burst_count),
+                            state.summary_notification_id,
+                            recent_subjects_json,
+                            burst_email_ids_json,
+                        ])
+                        .storage()?;
+                }
+            }
+
+            if !digest_items.is_empty() {
+                let mut digest_stmt = transaction
+                    .prepare_cached(ENQUEUE_DIGEST_ITEM_SQL)
+                    .storage()?;
+                for item in digest_items {
+                    digest_stmt
+                        .execute(params![
+                            item.account_id,
+                            item.email_id,
+                            item.stream_key,
+                            item.thread_id,
+                            item.mailbox_id,
+                            item.category.code(),
+                            enqueued_at,
+                            item.scheduled_for,
+                        ])
+                        .storage()?;
+                }
+            }
+
             Ok(())
         })
     }
@@ -312,18 +441,7 @@ impl Store {
         let enqueued_at = now_millis();
         self.write(|transaction| {
             transaction
-                .prepare_cached(
-                    "INSERT INTO digest_queue
-                       (account_id, email_id, stream_key, thread_id, mailbox_id,
-                        category, enqueued_at, scheduled_for, delivered_at)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, NULL)
-                     ON CONFLICT(account_id, email_id) DO UPDATE SET
-                       stream_key = excluded.stream_key,
-                       scheduled_for = CASE
-                         WHEN digest_queue.delivered_at IS NULL THEN min(digest_queue.scheduled_for, excluded.scheduled_for)
-                         ELSE digest_queue.scheduled_for
-                       END",
-                )
+                .prepare_cached(ENQUEUE_DIGEST_ITEM_SQL)
                 .storage()?
                 .execute(params![
                     account_id,
@@ -403,10 +521,12 @@ mod tests {
     use std::path::PathBuf;
 
     use mail_model::{
-        Address, Category, DeliveryMode, FetchedMessage, Flags, MailboxRole, ParsedHeaders,
-        RemoteMailbox, SendingSignals, StreamNotificationState, StreamScopeKind, now_millis,
+        Address, Category, DeliveryMode, DigestEnqueueItem, FetchedMessage, Flags, MailboxRole,
+        ParsedHeaders, RemoteMailbox, SendingSignals, StreamNotificationState, StreamScopeKind,
+        StreamStateKey, now_millis,
     };
 
+    use super::MAX_RECENT_SUBJECTS;
     use crate::Store;
     use crate::test_support::{account, store as new_test_store};
 
@@ -844,5 +964,348 @@ mod tests {
         assert!(state_after_second.burst_email_ids.is_empty());
         assert!(state_after_second.recent_subjects.is_empty());
         assert_eq!(state_after_second.burst_count, 0);
+    }
+
+    #[test]
+    fn batch_stream_states_and_routing_persist_survive_reopen_and_preserve_conflicts() {
+        let (dir, store, inbox_id) = setup_store_with_inbox("acc-1");
+        let now = now_millis();
+
+        store
+            .insert_messages(
+                "acc-1",
+                inbox_id,
+                &[
+                    fetched(40, "Digest #1", now - 3_000, Some("<news.example.test>")),
+                    fetched(41, "Digest #2", now - 2_000, Some("<news.example.test>")),
+                    fetched(42, "Burst #1", now - 1_000, Some("<ci.example.test>")),
+                ],
+            )
+            .unwrap();
+        let taken = store.take_new_mail("acc-1").unwrap();
+        assert_eq!(taken.len(), 3);
+
+        // Empty batch calls are no-ops.
+        assert!(store.stream_notification_states(&[]).unwrap().is_empty());
+        store.persist_notification_routing_batch(&[], &[]).unwrap();
+
+        let state_ci = StreamNotificationState {
+            account_id: "acc-1".into(),
+            stream_key: "list:ci.example.test".into(),
+            window_started_at: now,
+            last_alerted_at: now,
+            burst_count: 7,
+            summary_notification_id: 210_100,
+            recent_subjects: (1..=8).map(|i| format!("CI #{i}")).collect(),
+            burst_email_ids: vec![taken[2].email.id],
+        };
+        let state_ops = StreamNotificationState {
+            account_id: "acc-1".into(),
+            stream_key: "list:ops.example.test".into(),
+            window_started_at: now - 5_000,
+            last_alerted_at: now - 5_000,
+            burst_count: 2,
+            summary_notification_id: 210_101,
+            recent_subjects: vec!["Ops #2".into(), "Ops #1".into()],
+            burst_email_ids: vec![taken[0].email.id],
+        };
+        let digest_items = vec![
+            DigestEnqueueItem {
+                account_id: "acc-1".into(),
+                email_id: taken[0].email.id,
+                stream_key: "list:news.example.test".into(),
+                thread_id: taken[0].email.thread_id,
+                mailbox_id: inbox_id,
+                category: Category::Updates,
+                scheduled_for: 5_000,
+            },
+            DigestEnqueueItem {
+                account_id: "acc-1".into(),
+                email_id: taken[1].email.id,
+                stream_key: "list:news.example.test".into(),
+                thread_id: taken[1].email.thread_id,
+                mailbox_id: inbox_id,
+                category: Category::Updates,
+                scheduled_for: 9_000,
+            },
+        ];
+
+        store
+            .persist_notification_routing_batch(&[state_ci, state_ops], &digest_items)
+            .unwrap();
+
+        // Re-enqueue first digest item with an earlier scheduled_for and a later scheduled_for
+        // to prove ON CONFLICT preserves min(scheduled_for) for undelivered rows, and upsert state_ops.
+        store
+            .persist_notification_routing_batch(
+                &[StreamNotificationState {
+                    account_id: "acc-1".into(),
+                    stream_key: "list:ops.example.test".into(),
+                    window_started_at: now - 5_000,
+                    last_alerted_at: now,
+                    burst_count: 3,
+                    summary_notification_id: 210_101,
+                    recent_subjects: vec!["Ops #3".into(), "Ops #2".into(), "Ops #1".into()],
+                    burst_email_ids: vec![taken[0].email.id, taken[1].email.id],
+                }],
+                &[
+                    DigestEnqueueItem {
+                        account_id: "acc-1".into(),
+                        email_id: taken[0].email.id,
+                        stream_key: "list:news.example.test".into(),
+                        thread_id: taken[0].email.thread_id,
+                        mailbox_id: inbox_id,
+                        category: Category::Updates,
+                        scheduled_for: 2_000,
+                    },
+                    DigestEnqueueItem {
+                        account_id: "acc-1".into(),
+                        email_id: taken[1].email.id,
+                        stream_key: "list:news.example.test".into(),
+                        thread_id: taken[1].email.thread_id,
+                        mailbox_id: inbox_id,
+                        category: Category::Updates,
+                        scheduled_for: 20_000,
+                    },
+                ],
+            )
+            .unwrap();
+
+        // Simulate reopen to verify durability across restart.
+        drop(store);
+        let reopened = Store::open(&dir.join("mail.db")).unwrap();
+
+        // Deduplicated batch lookup ignores missing keys and duplicates.
+        let loaded = reopened
+            .stream_notification_states(&[
+                StreamStateKey {
+                    account_id: "acc-1".into(),
+                    stream_key: "list:ci.example.test".into(),
+                },
+                StreamStateKey {
+                    account_id: "acc-1".into(),
+                    stream_key: "list:ci.example.test".into(),
+                },
+                StreamStateKey {
+                    account_id: "acc-1".into(),
+                    stream_key: "list:ops.example.test".into(),
+                },
+                StreamStateKey {
+                    account_id: "acc-1".into(),
+                    stream_key: "list:missing.example.test".into(),
+                },
+            ])
+            .unwrap();
+        assert_eq!(loaded.len(), 2);
+
+        let ci = loaded
+            .iter()
+            .find(|s| s.stream_key == "list:ci.example.test")
+            .unwrap();
+        assert_eq!(ci.burst_count, 7);
+        assert_eq!(
+            ci.recent_subjects,
+            vec!["CI #1", "CI #2", "CI #3", "CI #4", "CI #5", "CI #6"]
+        );
+        assert_eq!(ci.burst_email_ids, vec![taken[2].email.id]);
+
+        let ops = loaded
+            .iter()
+            .find(|s| s.stream_key == "list:ops.example.test")
+            .unwrap();
+        assert_eq!(ops.burst_count, 3);
+        assert_eq!(ops.recent_subjects, vec!["Ops #3", "Ops #2", "Ops #1"]);
+        assert_eq!(
+            ops.burst_email_ids,
+            vec![taken[0].email.id, taken[1].email.id]
+        );
+
+        // Digest conflict semantics: email 0 moved earlier to 2_000; email 1 stayed at 9_000 (not 20_000).
+        let due_at_3000 = reopened.drain_due_digest_items(3_000).unwrap();
+        assert_eq!(due_at_3000.len(), 1);
+        assert_eq!(due_at_3000[0].message.email.id, taken[0].email.id);
+        assert_eq!(due_at_3000[0].scheduled_for, 2_000);
+
+        let due_at_10000 = reopened.drain_due_digest_items(10_000).unwrap();
+        assert_eq!(due_at_10000.len(), 1);
+        assert_eq!(due_at_10000[0].message.email.id, taken[1].email.id);
+        assert_eq!(due_at_10000[0].scheduled_for, 9_000);
+    }
+
+    #[test]
+    fn persist_notification_routing_batch_rolls_back_atomically_on_error() {
+        let (_dir, store, inbox_id) = setup_store_with_inbox("acc-1");
+        let now = now_millis();
+
+        // Include a valid stream state upsert alongside a digest item referencing a nonexistent email_id
+        // (violating the foreign key constraint) to prove the entire transaction rolls back.
+        let err = store.persist_notification_routing_batch(
+            &[StreamNotificationState {
+                account_id: "acc-1".into(),
+                stream_key: "list:atomic.example.test".into(),
+                window_started_at: now,
+                last_alerted_at: now,
+                burst_count: 1,
+                summary_notification_id: 210_999,
+                recent_subjects: vec!["Should rollback".into()],
+                burst_email_ids: vec![999_999],
+            }],
+            &[DigestEnqueueItem {
+                account_id: "acc-1".into(),
+                email_id: 999_999,
+                stream_key: "list:atomic.example.test".into(),
+                thread_id: 1,
+                mailbox_id: inbox_id,
+                category: Category::Updates,
+                scheduled_for: now + 60_000,
+            }],
+        );
+        assert!(
+            err.is_err(),
+            "invalid FK in digest_queue must fail the batch"
+        );
+        assert!(
+            store
+                .stream_notification_state("acc-1", "list:atomic.example.test")
+                .unwrap()
+                .is_none(),
+            "stream state upsert must be rolled back when digest insert fails"
+        );
+    }
+
+    #[test]
+    fn benchmark_sequential_vs_batch_notification_persistence_50_messages_5_streams() {
+        let (_dir_seq, store_seq, inbox_seq) = setup_store_with_inbox("acc-1");
+        let (_dir_bat, store_bat, inbox_bat) = setup_store_with_inbox("acc-1");
+        let now = now_millis();
+
+        let make_messages = || -> Vec<FetchedMessage> {
+            (1..=50u32)
+                .map(|i| {
+                    let stream_idx = ((i - 1) % 5) + 1;
+                    fetched(
+                        100 + i,
+                        &format!("Stream {stream_idx} alert #{i}"),
+                        now + i64::from(i) * 100,
+                        Some(&format!("<stream-{stream_idx}.example.test>")),
+                    )
+                })
+                .collect()
+        };
+
+        store_seq
+            .insert_messages("acc-1", inbox_seq, &make_messages())
+            .unwrap();
+        let taken_seq = store_seq.take_new_mail("acc-1").unwrap();
+        assert_eq!(taken_seq.len(), 50);
+
+        store_bat
+            .insert_messages("acc-1", inbox_bat, &make_messages())
+            .unwrap();
+        let taken_bat = store_bat.take_new_mail("acc-1").unwrap();
+        assert_eq!(taken_bat.len(), 50);
+
+        // Baseline: sequential per-message read + per-message WAL write (50 reads + 50 writes).
+        let seq_start = std::time::Instant::now();
+        for (idx, msg) in taken_seq.iter().enumerate() {
+            let stream_key = msg.stream_key.as_deref().unwrap();
+            let existing = store_seq
+                .stream_notification_state("acc-1", stream_key)
+                .unwrap();
+            let mut subjects = existing
+                .as_ref()
+                .map(|s| s.recent_subjects.clone())
+                .unwrap_or_default();
+            subjects.insert(0, msg.email.subject.clone().unwrap_or_default());
+            subjects.truncate(MAX_RECENT_SUBJECTS);
+            let mut email_ids = existing
+                .as_ref()
+                .map(|s| s.burst_email_ids.clone())
+                .unwrap_or_default();
+            email_ids.push(msg.email.id);
+            let updated = StreamNotificationState {
+                account_id: "acc-1".into(),
+                stream_key: stream_key.into(),
+                window_started_at: existing.as_ref().map_or(now, |s| s.window_started_at),
+                last_alerted_at: now,
+                burst_count: existing.as_ref().map_or(1, |s| s.burst_count + 1),
+                summary_notification_id: 210_000 + (idx % 5) as i32,
+                recent_subjects: subjects,
+                burst_email_ids: email_ids,
+            };
+            store_seq
+                .upsert_stream_notification_state(&updated)
+                .unwrap();
+        }
+        let seq_elapsed = seq_start.elapsed();
+
+        // Batched: 1 deduplicated batch read + in-memory fold + 1 atomic WAL write.
+        let bat_start = std::time::Instant::now();
+        let keys: Vec<StreamStateKey> = taken_bat
+            .iter()
+            .map(|msg| StreamStateKey {
+                account_id: "acc-1".into(),
+                stream_key: msg.stream_key.clone().unwrap(),
+            })
+            .collect();
+        let mut states_by_key: std::collections::HashMap<String, StreamNotificationState> =
+            store_bat
+                .stream_notification_states(&keys)
+                .unwrap()
+                .into_iter()
+                .map(|s| (s.stream_key.clone(), s))
+                .collect();
+        for (idx, msg) in taken_bat.iter().enumerate() {
+            let stream_key = msg.stream_key.as_deref().unwrap();
+            let existing = states_by_key.get(stream_key);
+            let mut subjects = existing
+                .map(|s| s.recent_subjects.clone())
+                .unwrap_or_default();
+            subjects.insert(0, msg.email.subject.clone().unwrap_or_default());
+            subjects.truncate(MAX_RECENT_SUBJECTS);
+            let mut email_ids = existing
+                .map(|s| s.burst_email_ids.clone())
+                .unwrap_or_default();
+            email_ids.push(msg.email.id);
+            let updated = StreamNotificationState {
+                account_id: "acc-1".into(),
+                stream_key: stream_key.into(),
+                window_started_at: existing.map_or(now, |s| s.window_started_at),
+                last_alerted_at: now,
+                burst_count: existing.map_or(1, |s| s.burst_count + 1),
+                summary_notification_id: 210_000 + (idx % 5) as i32,
+                recent_subjects: subjects,
+                burst_email_ids: email_ids,
+            };
+            states_by_key.insert(stream_key.to_owned(), updated);
+        }
+        let folded: Vec<StreamNotificationState> = states_by_key.into_values().collect();
+        store_bat
+            .persist_notification_routing_batch(&folded, &[])
+            .unwrap();
+        let bat_elapsed = bat_start.elapsed();
+
+        eprintln!(
+            "[BENCH 50 msgs / 5 streams] sequential (50 reads + 50 WAL writes): {:?} | batched (1 read + 1 WAL write): {:?}",
+            seq_elapsed, bat_elapsed
+        );
+
+        // Verify identical final persisted state across all 5 streams.
+        for stream_idx in 1..=5 {
+            let key = format!("list:stream-{stream_idx}.example.test");
+            let s_seq = store_seq
+                .stream_notification_state("acc-1", &key)
+                .unwrap()
+                .unwrap();
+            let s_bat = store_bat
+                .stream_notification_state("acc-1", &key)
+                .unwrap()
+                .unwrap();
+            assert_eq!(s_seq.burst_count, 10);
+            assert_eq!(s_bat.burst_count, 10);
+            assert_eq!(s_seq.recent_subjects, s_bat.recent_subjects);
+            assert_eq!(s_seq.burst_email_ids.len(), 10);
+            assert_eq!(s_bat.burst_email_ids.len(), 10);
+        }
     }
 }
