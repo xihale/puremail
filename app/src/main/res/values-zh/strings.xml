@@ -1077,6 +1077,8 @@
     <string name="burst_action_mark_all_read">全部已读</string>
     <string name="burst_action_archive_bundle">归档整组</string>
     <string name="burst_action_unbundle">拆分为单条</string>
+    <string name="burst_undo_unbundled">已拆分为单条</string>
+    <string name="burst_error_unbundle">拆分合并流失败</string>
     <string name="burst_action_delivery_cadence">送达频率</string>
     <string name="burst_digest_empty_title">已全部处理</string>
     <string name="burst_digest_empty_subtitle">暂无剩余邮件</string>

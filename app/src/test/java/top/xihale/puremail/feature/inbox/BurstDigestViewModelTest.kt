@@ -1,0 +1,358 @@
+package top.xihale.puremail.feature.inbox
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import top.xihale.puremail.R
+import top.xihale.puremail.core.AccountConfig
+import top.xihale.puremail.core.Address
+import top.xihale.puremail.core.Category
+import top.xihale.puremail.core.DeliveryMode
+import top.xihale.puremail.core.EmailSummary
+import top.xihale.puremail.core.FakeMailCoreGateway
+import top.xihale.puremail.core.InboxListItem
+import top.xihale.puremail.core.Keyword
+import top.xihale.puremail.core.MailCoreException
+import top.xihale.puremail.core.MailCoreGateway
+import top.xihale.puremail.core.MailboxRole
+import top.xihale.puremail.core.Security
+import top.xihale.puremail.core.ServerEndpoint
+import top.xihale.puremail.core.ThreadKey
+import top.xihale.puremail.core.ThreadScope
+import top.xihale.puremail.data.InMemorySecretStore
+import top.xihale.puremail.data.InMemorySettingsRepository
+import top.xihale.puremail.data.MailRepository
+import top.xihale.puremail.data.SettingsRepository
+import top.xihale.puremail.data.UndoManager
+import top.xihale.puremail.data.UserSettings
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class BurstDigestViewModelTest {
+    private val testDispatcher = StandardTestDispatcher()
+
+    @Before
+    fun setUp() {
+        Dispatchers.setMain(testDispatcher)
+    }
+
+    @After
+    fun tearDown() {
+        Dispatchers.resetMain()
+    }
+
+    private suspend fun seedBurstInbox(
+        gateway: FakeMailCoreGateway,
+        count: Int = 4,
+    ): String {
+        gateway.addAccount(
+            config =
+                AccountConfig(
+                    email = "dev@example.com",
+                    displayName = "Dev",
+                    username = "dev@example.com",
+                    imap = ServerEndpoint("imap.example.com", 993, Security.TLS),
+                    smtp = ServerEndpoint("smtp.example.com", 465, Security.TLS),
+                ),
+            secret = "imap",
+            smtpSecret = "smtp",
+        )
+        val inbox = gateway.listMailboxes().first { it.role == MailboxRole.INBOX }
+        val baseTime = 1_700_000_000_000.0
+        for (i in 0 until count) {
+            gateway.seedEmail(
+                mailboxId = inbox.id,
+                category = Category.UPDATES,
+                email =
+                    EmailSummary(
+                        id = "ci-$i",
+                        accountId = inbox.accountId,
+                        threadId = "t-ci-$i",
+                        subject = "[pipeline] Build #$i",
+                        from = listOf(Address("Build System", "noreply@builds.example.org")),
+                        receivedAt = baseTime + i * 60_000.0,
+                        preview = "Workflow #$i succeeded",
+                    ),
+            )
+        }
+        return inbox.id
+    }
+
+    @Test
+    fun `unbundle is reversible via undoLastAction and emits BundleDissolved`() =
+        runTest(testDispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = false)
+            val inboxId = seedBurstInbox(gateway, count = 4)
+            val settings = InMemorySettingsRepository(clock = { 1_000_000L })
+            val undo = UndoManager(backgroundScope)
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, undo, backgroundScope, testDispatcher)
+            repo.boot()
+            advanceUntilIdle()
+
+            val bundle =
+                repo
+                    .listInboxItems(scope = ThreadScope.Mailbox(inboxId), category = Category.UPDATES)
+                    .items
+                    .filterIsInstance<InboxListItem.BurstBundle>()
+                    .single()
+
+            val vm =
+                BurstDigestViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    accountId = bundle.accountId,
+                    mailboxId = bundle.mailboxId,
+                    streamKey = bundle.streamKey,
+                    bundleId = bundle.bundleId,
+                    initialStreamLabel = bundle.streamLabel,
+                    ioDispatcher = testDispatcher,
+                )
+            val events = mutableListOf<BurstDigestEvent>()
+            val collector = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.events.collect { events.add(it) } }
+            advanceUntilIdle()
+
+            assertFalse(vm.uiState.value.isLoading)
+            assertEquals(4, vm.uiState.value.memberThreads.size)
+
+            vm.unbundle(undoMessage = "Bundle unbundled")
+            advanceUntilIdle()
+
+            assertEquals(1, settings.activeUnbundledStreamKeys().size)
+            assertEquals("Bundle unbundled", vm.activeUndo.value?.message)
+            assertTrue(events.contains(BurstDigestEvent.HapticSegmentTick))
+            assertTrue(events.contains(BurstDigestEvent.BundleDissolved))
+
+            vm.undoLastAction()
+            advanceTimeBy(200)
+            advanceUntilIdle()
+
+            assertTrue(settings.activeUnbundledStreamKeys().isEmpty())
+            collector.cancel()
+        }
+
+    @Test
+    fun `unbundle failure emits localized ShowError with retryAction and retry succeeds`() =
+        runTest(testDispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = false)
+            val inboxId = seedBurstInbox(gateway, count = 4)
+            val baseSettings = InMemorySettingsRepository(clock = { 1_000_000L })
+            val shouldFail = AtomicBoolean(true)
+            val flakySettings =
+                object : SettingsRepository by baseSettings {
+                    override suspend fun unbundleBurst(
+                        accountId: String,
+                        mailboxId: String,
+                        streamKey: String,
+                        ttlMs: Long,
+                    ) {
+                        if (shouldFail.get()) {
+                            throw IllegalStateException("storage unavailable")
+                        }
+                        baseSettings.unbundleBurst(accountId, mailboxId, streamKey, ttlMs)
+                    }
+                }
+            val undo = UndoManager(backgroundScope)
+            val repo = MailRepository(gateway, InMemorySecretStore(), flakySettings, undo, backgroundScope, testDispatcher)
+            repo.boot()
+            advanceUntilIdle()
+
+            val bundle =
+                repo
+                    .listInboxItems(scope = ThreadScope.Mailbox(inboxId), category = Category.UPDATES)
+                    .items
+                    .filterIsInstance<InboxListItem.BurstBundle>()
+                    .single()
+
+            val vm =
+                BurstDigestViewModel(
+                    mailRepository = repo,
+                    settingsRepository = flakySettings,
+                    accountId = bundle.accountId,
+                    mailboxId = bundle.mailboxId,
+                    streamKey = bundle.streamKey,
+                    bundleId = bundle.bundleId,
+                    ioDispatcher = testDispatcher,
+                )
+            val events = mutableListOf<BurstDigestEvent>()
+            val collector = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.events.collect { events.add(it) } }
+            advanceUntilIdle()
+
+            vm.unbundle(undoMessage = "Bundle unbundled")
+            advanceUntilIdle()
+
+            val errorEvent = events.filterIsInstance<BurstDigestEvent.ShowError>().single()
+            assertEquals(R.string.burst_error_unbundle, errorEvent.error.messageRes)
+            val retryAction = errorEvent.retryAction as? BurstDigestRetryAction.Unbundle
+            assertNotNull(retryAction)
+            assertFalse(events.contains(BurstDigestEvent.BundleDissolved))
+
+            shouldFail.set(false)
+            vm.retry(retryAction!!)
+            advanceUntilIdle()
+
+            assertEquals(1, baseSettings.activeUnbundledStreamKeys().size)
+            assertTrue(events.contains(BurstDigestEvent.BundleDissolved))
+            collector.cancel()
+        }
+
+    @Test
+    fun `undoLastAction failure emits mapped UserFacingError instead of swallowing exception`() =
+        runTest(testDispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = false)
+            val inboxId = seedBurstInbox(gateway, count = 3)
+            val settings = InMemorySettingsRepository()
+            val undo = UndoManager(backgroundScope)
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, undo, backgroundScope, testDispatcher)
+            repo.boot()
+            advanceUntilIdle()
+
+            val vm =
+                BurstDigestViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    accountId = "1",
+                    mailboxId = inboxId,
+                    streamKey = "sender:noreply@builds.example.org",
+                    bundleId = "burst:1:$inboxId:sender:noreply@builds.example.org:1700000000000",
+                    ioDispatcher = testDispatcher,
+                )
+            val events = mutableListOf<BurstDigestEvent>()
+            val collector = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.events.collect { events.add(it) } }
+            advanceUntilIdle()
+
+            undo.enqueue(message = "Bundle unbundled") {
+                throw MailCoreException.Storage("storage: disk full")
+            }
+            vm.undoLastAction()
+            advanceUntilIdle()
+
+            val errorEvent = events.filterIsInstance<BurstDigestEvent.ShowError>().single()
+            assertEquals(R.string.error_storage, errorEvent.error.messageRes)
+            collector.cancel()
+        }
+
+    @Test
+    fun `saveCadence INSTANT emits BundleDissolved without snackbar while Digest emits ShowSnackbarRes`() =
+        runTest(testDispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = false)
+            val inboxId = seedBurstInbox(gateway, count = 4)
+            val settings = InMemorySettingsRepository()
+            val undo = UndoManager(backgroundScope)
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, undo, backgroundScope, testDispatcher)
+            repo.boot()
+            advanceUntilIdle()
+
+            val bundle =
+                repo
+                    .listInboxItems(scope = ThreadScope.Mailbox(inboxId), category = Category.UPDATES)
+                    .items
+                    .filterIsInstance<InboxListItem.BurstBundle>()
+                    .single()
+
+            val vm =
+                BurstDigestViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    accountId = bundle.accountId,
+                    mailboxId = bundle.mailboxId,
+                    streamKey = bundle.streamKey,
+                    bundleId = bundle.bundleId,
+                    ioDispatcher = testDispatcher,
+                )
+            val events = mutableListOf<BurstDigestEvent>()
+            val collector = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.events.collect { events.add(it) } }
+            advanceUntilIdle()
+
+            vm.saveCadence(DeliveryMode.SCHEDULED_DIGEST)
+            advanceUntilIdle()
+
+            assertEquals(DeliveryMode.SCHEDULED_DIGEST, vm.uiState.value.currentCadence)
+            assertTrue("Expected ShowSnackbarRes in $events", events.contains(BurstDigestEvent.ShowSnackbarRes(R.string.burst_cadence_updated)))
+            assertFalse(events.contains(BurstDigestEvent.BundleDissolved))
+
+            events.clear()
+            vm.saveCadence(DeliveryMode.INSTANT)
+            advanceUntilIdle()
+
+            assertEquals(DeliveryMode.INSTANT, vm.uiState.value.currentCadence)
+            assertTrue(events.contains(BurstDigestEvent.BundleDissolved))
+            assertTrue(events.filterIsInstance<BurstDigestEvent.ShowSnackbarRes>().isEmpty())
+            collector.cancel()
+        }
+
+    @Test
+    fun `markAllRead performs zero repository writes when unreadCount is zero`() =
+        runTest(testDispatcher) {
+            val delegate = FakeMailCoreGateway(seedSampleData = false)
+            val inboxId = seedBurstInbox(delegate, count = 3)
+            val keywordWrites = AtomicInteger(0)
+            val countingGateway =
+                object : MailCoreGateway by delegate {
+                    override suspend fun setThreadsKeywords(
+                        threads: List<ThreadKey>,
+                        add: List<Keyword>,
+                        remove: List<Keyword>,
+                    ): List<String> {
+                        keywordWrites.incrementAndGet()
+                        return delegate.setThreadsKeywords(threads, add, remove)
+                    }
+                }
+            val settings = InMemorySettingsRepository()
+            val undo = UndoManager(backgroundScope)
+            val repo = MailRepository(countingGateway, InMemorySecretStore(), settings, undo, backgroundScope, testDispatcher)
+            repo.boot()
+            advanceUntilIdle()
+
+            // Mark all threads read before opening the ViewModel.
+            val allThreads = repo.listThreads(ThreadScope.Mailbox(inboxId)).threads
+            repo.setThreadsKeywords(allThreads, add = listOf(Keyword.SEEN))
+            advanceTimeBy(200)
+            advanceUntilIdle()
+            keywordWrites.set(0)
+
+            val bundle =
+                repo
+                    .listInboxItems(scope = ThreadScope.Mailbox(inboxId), category = Category.UPDATES)
+                    .items
+                    .filterIsInstance<InboxListItem.BurstBundle>()
+                    .single()
+            assertEquals(0, bundle.unreadCount)
+
+            val vm =
+                BurstDigestViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    accountId = bundle.accountId,
+                    mailboxId = bundle.mailboxId,
+                    streamKey = bundle.streamKey,
+                    bundleId = bundle.bundleId,
+                    ioDispatcher = testDispatcher,
+                )
+            val events = mutableListOf<BurstDigestEvent>()
+            val collector = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.events.collect { events.add(it) } }
+            advanceUntilIdle()
+
+            assertEquals(0, vm.uiState.value.unreadCount)
+            vm.markAllRead(undoMessage = "Marked as read")
+            advanceUntilIdle()
+
+            assertEquals(0, keywordWrites.get())
+            assertTrue(events.isEmpty())
+            collector.cancel()
+        }
+}

@@ -41,7 +41,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,16 +55,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.filter
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.launch
 import top.xihale.puremail.R
 import top.xihale.puremail.core.DeliveryMode
 import top.xihale.puremail.core.Destination
-import top.xihale.puremail.core.InboxListItem
 import top.xihale.puremail.core.Keyword
 import top.xihale.puremail.core.StreamRule
 import top.xihale.puremail.core.StreamScopeKind
@@ -99,14 +96,6 @@ import top.xihale.puremail.ui.icons.Tune
 import top.xihale.puremail.util.UserFacingError
 import top.xihale.puremail.util.UserFacingErrorMapper
 import top.xihale.puremail.util.runSuspendCatching
-
-private sealed interface DigestLoadState {
-    data object Loading : DigestLoadState
-
-    data class Loaded(
-        val bundle: InboxListItem.BurstBundle?,
-    ) : DigestLoadState
-}
 
 /**
  * In single-pane mode ([showBackButton] = true), [BurstDigestScreen] owns undo snackbar display.
@@ -144,7 +133,8 @@ internal suspend fun markBurstDigestAllRead(
     mailRepository: MailRepository,
     memberThreads: List<ThreadSummary>,
 ): Result<List<ThreadSummary>> {
-    val targets = memberThreads.filter { it.unreadCount > 0 }.ifEmpty { memberThreads }
+    val targets = memberThreads.filter { it.unreadCount > 0 }
+    if (targets.isEmpty()) return Result.success(memberThreads)
     return runSuspendCatching {
         mailRepository.setThreadsKeywords(
             threads = targets,
@@ -160,7 +150,7 @@ internal suspend fun markBurstDigestAllRead(
  * calm header with TopAppBar batch actions and overflow menu,
  * and a segmented [SectionCard] listing every underlying thread.
  */
-@OptIn(ExperimentalMaterial3Api::class, FlowPreview::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BurstDigestScreen(
     accountId: String,
@@ -177,52 +167,97 @@ fun BurstDigestScreen(
     initialWindowEnd: Double = 0.0,
     showBackButton: Boolean = true,
     initialMemberThreadIds: List<String> = emptyList(),
+    onBundleDissolved: () -> Unit = onBack,
+    viewModel: BurstDigestViewModel =
+        viewModel(
+            key =
+                BurstDigestViewModel.viewModelKey(
+                    accountId = accountId,
+                    mailboxId = mailboxId,
+                    streamKey = streamKey,
+                    bundleId = bundleId,
+                ),
+            factory =
+                BurstDigestViewModel.Factory(
+                    mailRepository = mailRepository,
+                    settingsRepository = settingsRepository,
+                    accountId = accountId,
+                    mailboxId = mailboxId,
+                    streamKey = streamKey,
+                    bundleId = bundleId,
+                    initialStreamLabel = initialStreamLabel,
+                    initialWindowStart = initialWindowStart,
+                    initialWindowEnd = initialWindowEnd,
+                ),
+        ),
 ) {
-    val settings by settingsRepository.settings.collectAsStateWithLifecycle()
-    val streamRules by mailRepository.streamRules.collectAsStateWithLifecycle()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
     val resources = LocalResources.current
     val haptics = rememberPureMailHaptics(enabled = settings.hapticsEnabled)
-    val coroutineScope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
 
-    LaunchedEffect(bundleId) {
-        runSuspendCatching { mailRepository.refreshStreamRules() }
-    }
-
-    val loadState by remember(mailRepository, accountId, mailboxId, streamKey, bundleId) {
-        mailRepository
-            .observeBurstBundle(
-                accountId = accountId,
-                mailboxId = mailboxId,
-                streamKey = streamKey,
-                bundleId = bundleId,
-            ).map<InboxListItem.BurstBundle?, DigestLoadState> { DigestLoadState.Loaded(it) }
-    }.collectAsStateWithLifecycle(initialValue = DigestLoadState.Loading)
-
-    val liveBundle = (loadState as? DigestLoadState.Loaded)?.bundle
-    val memberThreads = liveBundle?.threads.orEmpty()
-    val streamLabel =
-        liveBundle?.streamLabel?.takeIf { it.isNotBlank() }
-            ?: initialStreamLabel.ifBlank { streamKey }
-    val windowStart = liveBundle?.windowStart ?: initialWindowStart
-    val windowEnd = liveBundle?.windowEnd ?: initialWindowEnd
+    val memberThreads = uiState.memberThreads
+    val streamLabel = uiState.streamLabel
+    val windowStart = uiState.windowStart
+    val windowEnd = uiState.windowEnd
+    val unreadCount = uiState.unreadCount
+    val hasStreamControls = uiState.hasStreamControls
     var showOverflowMenu by remember { mutableStateOf(false) }
     var showCadenceSheet by remember { mutableStateOf(false) }
-    val hasStreamControls = streamKey.isNotBlank()
 
     UndoSnackbarEffect(
-        activeUndoFlow = mailRepository.undoManager.activeEntry,
+        activeUndoFlow = viewModel.activeUndo,
         snackbarHostState = snackbarHostState,
-        onUndo = {
-            coroutineScope.launch {
-                runSuspendCatching { mailRepository.undoManager.undo() }
-            }
-        },
-        onDismiss = { mailRepository.undoManager.dismiss() },
+        onUndo = viewModel::undoLastAction,
+        onDismiss = viewModel::dismissUndo,
         enabled = shouldShowDigestUndoSnackbar(showBackButton),
     )
 
-    val unreadCount = remember(memberThreads) { memberThreads.count { it.unreadCount > 0 } }
+    val retryLabel = stringResource(R.string.error_action_retry)
+
+    LaunchedEffect(viewModel) {
+        viewModel.events.collect { event ->
+            when (event) {
+                BurstDigestEvent.Dismiss -> {
+                    onBack()
+                }
+
+                BurstDigestEvent.BundleDissolved -> {
+                    onBundleDissolved()
+                }
+
+                BurstDigestEvent.HapticConfirm -> {
+                    haptics.confirm()
+                }
+
+                BurstDigestEvent.HapticSegmentTick -> {
+                    haptics.segmentTick()
+                }
+
+                is BurstDigestEvent.ShowSnackbarRes -> {
+                    snackbarHostState.showSnackbar(
+                        message = resources.getString(event.messageRes),
+                        duration = SnackbarDuration.Short,
+                    )
+                }
+
+                is BurstDigestEvent.ShowError -> {
+                    val retryAction = event.retryAction
+                    val result =
+                        snackbarHostState.showSnackbar(
+                            message = event.error.resolve(resources),
+                            actionLabel = if (retryAction != null) retryLabel else null,
+                            duration = if (retryAction != null) SnackbarDuration.Long else SnackbarDuration.Short,
+                        )
+                    if (result == SnackbarResult.ActionPerformed && retryAction != null) {
+                        viewModel.retry(retryAction)
+                    }
+                }
+            }
+        }
+    }
+
     val yesterdayLabel = stringResource(R.string.inbox_yesterday)
     val windowText =
         remember(windowStart, windowEnd, settings.timeFormat, yesterdayLabel) {
@@ -240,122 +275,36 @@ fun BurstDigestScreen(
             pluralStringResource(R.plurals.burst_digest_subtitle_all_read, memberThreads.size, windowText, memberThreads.size)
         }
     val archiveUndoMessage = pluralStringResource(R.plurals.inbox_undo_archived_count, memberThreads.size, memberThreads.size)
-    val undoLabel = stringResource(R.string.inbox_undo)
-    val retryLabel = stringResource(R.string.error_action_retry)
-    val cadenceSavedLabel = stringResource(R.string.burst_cadence_updated)
+    val unbundleUndoMessage = stringResource(R.string.burst_undo_unbundled)
 
-    suspend fun showErrorSnackbar(
-        error: UserFacingError,
-        onRetry: (() -> Unit)? = null,
-    ) {
-        val result =
-            snackbarHostState.showSnackbar(
-                message = error.resolve(resources),
-                actionLabel = if (onRetry != null) retryLabel else null,
-                duration = if (onRetry != null) SnackbarDuration.Long else SnackbarDuration.Short,
-            )
-        if (result == SnackbarResult.ActionPerformed) {
-            onRetry?.invoke()
-        }
-    }
-
-    lateinit var onMarkAllRead: () -> Unit
-    onMarkAllRead = {
-        haptics.confirm()
-        val targets = memberThreads.filter { it.unreadCount > 0 }.ifEmpty { memberThreads }
-        if (targets.isNotEmpty()) {
+    val onMarkAllRead: () -> Unit = {
+        if (unreadCount > 0) {
             val undoMessage =
-                if (targets.size == 1) {
+                if (unreadCount == 1) {
                     resources.getString(R.string.inbox_undo_marked_read)
                 } else {
-                    resources.getString(R.string.inbox_undo_marked_read_count, targets.size)
+                    resources.getString(R.string.inbox_undo_marked_read_count, unreadCount)
                 }
-            coroutineScope.launch {
-                runSuspendCatching {
-                    mailRepository.setThreadsKeywordsWithUndo(
-                        threads = targets,
-                        add = listOf(Keyword.SEEN),
-                        undoMessage = undoMessage,
-                    )
-                }.onFailure { err ->
-                    showErrorSnackbar(
-                        UserFacingErrorMapper.map(err, fallbackRes = R.string.error_unknown),
-                        onRetry = onMarkAllRead,
-                    )
-                }
-            }
+            viewModel.markAllRead(undoMessage = undoMessage)
         }
     }
 
-    lateinit var onArchiveBundle: () -> Unit
-    onArchiveBundle = {
-        val targets = memberThreads
-        if (targets.isNotEmpty()) {
-            coroutineScope.launch {
-                val outcome =
-                    BurstDigestActions.archiveBundle(
-                        mailRepository = mailRepository,
-                        memberThreads = targets,
-                        archiveUndoMessage = archiveUndoMessage,
-                        showBackButton = showBackButton,
-                        onConfirmHaptic = { haptics.confirm() },
-                        onBack = onBack,
-                        onClearThreads = {},
-                    )
-                if (outcome is BurstDigestActionOutcome.Failure) {
-                    showErrorSnackbar(outcome.error, onRetry = onArchiveBundle)
-                }
-            }
-        }
-    }
-
-    lateinit var saveCadence: (DeliveryMode) -> Unit
-    saveCadence = { mode ->
-        coroutineScope.launch {
-            val outcome =
-                BurstDigestActions.saveCadence(
-                    mailRepository = mailRepository,
-                    accountId = accountId,
-                    streamKey = streamKey,
-                    deliveryMode = mode,
-                    showBackButton = showBackButton,
-                    onConfirmHaptic = { haptics.confirm() },
-                    onBack = onBack,
-                )
-            when (outcome) {
-                is BurstDigestActionOutcome.Success -> {
-                    if (!(mode == DeliveryMode.INSTANT && showBackButton)) {
-                        snackbarHostState.showSnackbar(
-                            message = cadenceSavedLabel,
-                            duration = SnackbarDuration.Short,
-                        )
-                    }
-                }
-
-                is BurstDigestActionOutcome.Failure -> {
-                    showErrorSnackbar(outcome.error, onRetry = { saveCadence(mode) })
-                }
-            }
+    val onArchiveBundle: () -> Unit = {
+        if (memberThreads.isNotEmpty()) {
+            viewModel.archiveBundle(
+                undoMessage = archiveUndoMessage,
+                showBackButton = showBackButton,
+            )
         }
     }
 
     val openCadenceSheet: () -> Unit = {
         showCadenceSheet = true
-        coroutineScope.launch {
-            runSuspendCatching { mailRepository.refreshStreamRules() }
-        }
+        viewModel.refreshStreamRules()
     }
 
     val onUnbundle: () -> Unit = {
-        haptics.segmentTick()
-        coroutineScope.launch {
-            settingsRepository.unbundleBurst(
-                accountId = accountId,
-                mailboxId = mailboxId,
-                streamKey = streamKey,
-            )
-            onBack()
-        }
+        viewModel.unbundle(undoMessage = unbundleUndoMessage)
     }
 
     Scaffold(
@@ -406,7 +355,7 @@ fun BurstDigestScreen(
                 actions = {
                     IconButton(
                         onClick = onMarkAllRead,
-                        enabled = memberThreads.isNotEmpty(),
+                        enabled = unreadCount > 0,
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.MarkEmailRead,
@@ -438,6 +387,7 @@ fun BurstDigestScreen(
                                 leadingIcon = {
                                     Icon(Icons.Rounded.MarkEmailRead, contentDescription = null)
                                 },
+                                enabled = unreadCount > 0,
                                 onClick = {
                                     showOverflowMenu = false
                                     onMarkAllRead()
@@ -448,6 +398,7 @@ fun BurstDigestScreen(
                                 leadingIcon = {
                                     Icon(Icons.Outlined.Archive, contentDescription = null)
                                 },
+                                enabled = memberThreads.isNotEmpty(),
                                 onClick = {
                                     showOverflowMenu = false
                                     onArchiveBundle()
@@ -488,7 +439,7 @@ fun BurstDigestScreen(
                     .padding(innerPadding),
             contentPadding = PaddingValues(top = OpenMailboxSpacing.sm, bottom = 32.dp),
         ) {
-            if (loadState is DigestLoadState.Loaded && memberThreads.isEmpty()) {
+            if (!uiState.isLoading && memberThreads.isEmpty()) {
                 item(key = "digest_empty", contentType = "digest_empty") {
                     EmptyState(
                         icon = Icons.Rounded.Compress,
@@ -527,20 +478,12 @@ fun BurstDigestScreen(
     }
 
     if (showCadenceSheet && hasStreamControls) {
-        val currentCadence =
-            remember(accountId, streamKey, streamRules) {
-                resolveBurstDigestCadence(
-                    accountId = accountId,
-                    streamKey = streamKey,
-                    rules = streamRules,
-                )
-            }
         DeliveryCadenceSheet(
             streamLabel = streamLabel,
-            currentCadence = currentCadence,
+            currentCadence = uiState.currentCadence,
             onSelectCadence = { mode ->
                 showCadenceSheet = false
-                saveCadence(mode)
+                viewModel.saveCadence(mode)
             },
             onDismiss = { showCadenceSheet = false },
         )
@@ -584,7 +527,7 @@ internal object BurstDigestActions {
         onConfirmHaptic: () -> Unit,
         onUpdateThreads: (List<ThreadSummary>) -> Unit,
     ): BurstDigestActionOutcome {
-        if (memberThreads.isEmpty()) return BurstDigestActionOutcome.Success(confirmed = false)
+        if (memberThreads.none { it.unreadCount > 0 }) return BurstDigestActionOutcome.Success(confirmed = false)
         return markBurstDigestAllRead(mailRepository, memberThreads).fold(
             onSuccess = { updated ->
                 onConfirmHaptic()
@@ -661,9 +604,8 @@ internal object BurstDigestActions {
         accountId: String,
         streamKey: String,
         deliveryMode: DeliveryMode,
-        showBackButton: Boolean,
         onConfirmHaptic: () -> Unit,
-        onBack: () -> Unit,
+        onBundleDissolved: () -> Unit,
     ): BurstDigestActionOutcome =
         runSuspendCatching {
             mailRepository.setStreamRule(
@@ -675,14 +617,53 @@ internal object BurstDigestActions {
         }.fold(
             onSuccess = {
                 onConfirmHaptic()
-                if (deliveryMode == DeliveryMode.INSTANT && showBackButton) {
-                    onBack()
+                if (deliveryMode == DeliveryMode.INSTANT) {
+                    onBundleDissolved()
                 }
                 BurstDigestActionOutcome.Success()
             },
             onFailure = { err ->
                 BurstDigestActionOutcome.Failure(
                     UserFacingErrorMapper.map(err, fallbackRes = R.string.thread_error_update_cadence),
+                )
+            },
+        )
+
+    suspend fun unbundle(
+        mailRepository: MailRepository,
+        settingsRepository: SettingsRepository,
+        accountId: String,
+        mailboxId: String,
+        streamKey: String,
+        undoMessage: String,
+        onSegmentHaptic: () -> Unit,
+        onBundleDissolved: () -> Unit,
+    ): BurstDigestActionOutcome =
+        runSuspendCatching {
+            settingsRepository.unbundleBurst(
+                accountId = accountId,
+                mailboxId = mailboxId,
+                streamKey = streamKey,
+            )
+            mailRepository.undoManager.enqueue(
+                message = undoMessage,
+                onUndo = {
+                    settingsRepository.rebundleBurst(
+                        accountId = accountId,
+                        mailboxId = mailboxId,
+                        streamKey = streamKey,
+                    )
+                },
+            )
+        }.fold(
+            onSuccess = {
+                onSegmentHaptic()
+                onBundleDissolved()
+                BurstDigestActionOutcome.Success()
+            },
+            onFailure = { err ->
+                BurstDigestActionOutcome.Failure(
+                    UserFacingErrorMapper.map(err, fallbackRes = R.string.burst_error_unbundle),
                 )
             },
         )
