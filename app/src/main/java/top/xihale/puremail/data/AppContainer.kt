@@ -186,6 +186,9 @@ class DefaultAppContainer(
                 )
             },
             onSendFailuresCleared = { notificationHelper.cancelSendFailureNotification() },
+            onAccountsSynced = { accounts -> notificationHelper.syncAccountChannels(accounts) },
+            onAccountUpserted = { account -> notificationHelper.ensureAccountChannels(account) },
+            onAccountRemoved = { accountId -> notificationHelper.deleteAccountChannels(accountId) },
             diagnosticLogStore = diagnosticLogStore,
             localDraftFallbackStore = localDraftFallbackStore,
         )

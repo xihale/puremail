@@ -3,6 +3,7 @@ package top.xihale.puremail.push
 import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
+import android.app.NotificationChannelGroup
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
@@ -178,6 +179,110 @@ class NotificationHelper(
         )
     }
 
+    /**
+     * Synchronizes Android [NotificationChannelGroup] and per-account category [NotificationChannel]
+     * entries with the current list of connected [accounts], updating renamed group labels in place
+     * and deleting orphaned channels/groups for removed accounts.
+     */
+    fun syncAccountChannels(accounts: Collection<Account>) {
+        ensureChannels()
+        val existingGroupIds =
+            runCatching {
+                notificationManager.notificationChannelGroups.mapTo(HashSet()) { it.id }
+            }.getOrDefault(emptySet())
+        val existingChannelIds =
+            runCatching {
+                notificationManager.notificationChannels.mapTo(HashSet()) { it.id }
+            }.getOrDefault(emptySet())
+        val plan =
+            computeAccountChannelSyncPlan(
+                accounts = accounts,
+                existingGroupIds = existingGroupIds,
+                existingChannelIds = existingChannelIds,
+            )
+        applyAccountChannelSpecs(plan.groupsToUpsert, plan.channelsToUpsert)
+        for (channelId in plan.channelIdsToDelete) {
+            runCatching { notificationManager.deleteNotificationChannel(channelId) }
+        }
+        for (groupId in plan.groupIdsToDelete) {
+            runCatching { notificationManager.deleteNotificationChannelGroup(groupId) }
+        }
+    }
+
+    /**
+     * Ensures the [NotificationChannelGroup] and four category [NotificationChannel] entries exist
+     * and are up to date for a single [account] without pruning other accounts' channels.
+     */
+    fun ensureAccountChannels(account: Account) {
+        if (account.id.isBlank()) return
+        ensureChannels()
+        val plan = computeAccountChannelSyncPlan(accounts = listOf(account))
+        applyAccountChannelSpecs(plan.groupsToUpsert, plan.channelsToUpsert)
+    }
+
+    /**
+     * Deletes the [NotificationChannelGroup] and all four category [NotificationChannel] entries
+     * belonging to [accountId].
+     */
+    fun deleteAccountChannels(accountId: String) {
+        if (accountId.isBlank()) return
+        for (category in Category.entries) {
+            runCatching {
+                notificationManager.deleteNotificationChannel(channelIdForAccountCategory(accountId, category))
+            }
+        }
+        runCatching {
+            notificationManager.deleteNotificationChannelGroup(accountChannelGroupId(accountId))
+        }
+    }
+
+    private fun applyAccountChannelSpecs(
+        groups: List<AccountChannelGroupSpec>,
+        channels: List<AccountChannelSpec>,
+    ) {
+        if (groups.isNotEmpty()) {
+            runCatching {
+                notificationManager.createNotificationChannelGroups(
+                    groups.map { spec -> NotificationChannelGroup(spec.id, spec.name) },
+                )
+            }
+        }
+        if (channels.isNotEmpty()) {
+            val androidChannels =
+                channels.map { spec ->
+                    NotificationChannel(
+                        spec.id,
+                        categoryChannelName(spec.category),
+                        spec.importance,
+                    ).apply {
+                        group = spec.groupId
+                        description = categoryChannelDescription(spec.category)
+                        lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+                        setShowBadge(spec.showBadge)
+                    }
+                }
+            runCatching {
+                notificationManager.createNotificationChannels(androidChannels)
+            }
+        }
+    }
+
+    private fun categoryChannelName(category: Category): String =
+        when (category) {
+            Category.PRIMARY -> appContext.getString(R.string.channel_new_mail_primary_name)
+            Category.TRANSACTIONS -> appContext.getString(R.string.channel_new_mail_transactions_name)
+            Category.UPDATES -> appContext.getString(R.string.channel_new_mail_updates_name)
+            Category.PROMOTIONS -> appContext.getString(R.string.channel_new_mail_promotions_name)
+        }
+
+    private fun categoryChannelDescription(category: Category): String =
+        when (category) {
+            Category.PRIMARY -> appContext.getString(R.string.channel_new_mail_primary_description)
+            Category.TRANSACTIONS -> appContext.getString(R.string.channel_new_mail_transactions_description)
+            Category.UPDATES -> appContext.getString(R.string.channel_new_mail_updates_description)
+            Category.PROMOTIONS -> appContext.getString(R.string.channel_new_mail_promotions_description)
+        }
+
     fun hasNotificationPermission(): Boolean {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (ContextCompat.checkSelfPermission(appContext, Manifest.permission.POST_NOTIFICATIONS)
@@ -205,6 +310,10 @@ class NotificationHelper(
             return
         }
         ensureChannels()
+        if (accounts.isNotEmpty()) {
+            val plan = computeAccountChannelSyncPlan(accounts = accounts.values)
+            applyAccountChannelSpecs(plan.groupsToUpsert, plan.channelsToUpsert)
+        }
 
         val eligible =
             messages.filter { msg ->
@@ -421,12 +530,13 @@ class NotificationHelper(
                 silent = silent,
             )
         val channelId =
-            when {
-                promoteOtpLiveUpdate -> CHANNEL_OTP_LIVE_UPDATES
-                promotePickupLiveUpdate -> CHANNEL_PICKUP_LIVE_UPDATES
-                promoteScheduleLiveUpdate -> CHANNEL_SCHEDULE_LIVE_UPDATES
-                else -> channelIdForCategory(message.category)
-            }
+            resolveMessageChannelId(
+                category = message.category,
+                account = account,
+                promoteOtpLiveUpdate = promoteOtpLiveUpdate,
+                promotePickupLiveUpdate = promotePickupLiveUpdate,
+                promoteScheduleLiveUpdate = promoteScheduleLiveUpdate,
+            )
         val builder =
             NotificationCompat
                 .Builder(appContext, channelId)
@@ -502,7 +612,7 @@ class NotificationHelper(
         if (settings.notificationPrivacyHideContent) {
             builder
                 .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
-                .setPublicVersion(buildPublicRedactedNotification(count = 1))
+                .setPublicVersion(buildPublicRedactedNotification(count = 1, channelId = channelId))
         }
 
         if (extractedOtp != null) {
@@ -703,9 +813,10 @@ class NotificationHelper(
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
 
+        val summaryChannelId = resolveGroupSummaryChannelId(account = account, messages = messages)
         val builder =
             NotificationCompat
-                .Builder(appContext, CHANNEL_NEW_MAIL)
+                .Builder(appContext, summaryChannelId)
                 .setSmallIcon(R.drawable.ic_stat_puremail)
                 .setContentTitle(summaryTitle)
                 .setContentText(summaryText)
@@ -728,7 +839,7 @@ class NotificationHelper(
         if (settings.notificationPrivacyHideContent) {
             builder
                 .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
-                .setPublicVersion(buildPublicRedactedNotification(count = messages.size))
+                .setPublicVersion(buildPublicRedactedNotification(count = messages.size, channelId = summaryChannelId))
         }
 
         // Attach burst stream actions (Digest stream & Mark all read) for BurstCoalesced bursts.
@@ -813,6 +924,9 @@ class NotificationHelper(
     ): Boolean {
         if (!settings.notificationsEnabled || !hasNotificationPermission()) return false
         ensureChannels()
+        if (account != null) {
+            ensureAccountChannels(account)
+        }
         val groupKey =
             NotificationPolicy.groupKeyForAccount(
                 accountId = message.email.accountId,
@@ -842,6 +956,9 @@ class NotificationHelper(
     ) {
         if (!settings.notificationsEnabled || !hasNotificationPermission()) return
         ensureChannels()
+        if (account != null) {
+            ensureAccountChannels(account)
+        }
 
         val email = message.email
         val sender =
@@ -922,9 +1039,10 @@ class NotificationHelper(
                 groupByAccount = settings.notificationGroupByAccount,
             )
 
+        val burstChannelId = resolveAccountCategoryChannelId(account = account, category = message.category)
         val builder =
             NotificationCompat
-                .Builder(appContext, channelIdForCategory(message.category))
+                .Builder(appContext, burstChannelId)
                 .setSmallIcon(R.drawable.ic_stat_puremail)
                 .setContentTitle(sender)
                 .setContentText(contentText)
@@ -947,7 +1065,7 @@ class NotificationHelper(
         if (settings.notificationPrivacyHideContent) {
             builder
                 .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
-                .setPublicVersion(buildPublicRedactedNotification(count = decision.burstCount))
+                .setPublicVersion(buildPublicRedactedNotification(count = decision.burstCount, channelId = burstChannelId))
         }
 
         if (config.includeQuickActions && decision.streamKey.isNotBlank()) {
@@ -1343,6 +1461,8 @@ class NotificationHelper(
         const val CHANNEL_NEW_MAIL_UPDATES = "new-mail-updates"
         const val CHANNEL_NEW_MAIL_PROMOTIONS = "new-mail-promotions"
         const val CHANNEL_PUSH_SERVICE = "push-service"
+        const val ACCOUNT_CHANNEL_GROUP_PREFIX = "account-group:"
+        const val ACCOUNT_CHANNEL_PREFIX = "account:"
 
         fun channelIdForCategory(category: Category): String =
             when (category) {
@@ -1351,6 +1471,162 @@ class NotificationHelper(
                 Category.UPDATES -> CHANNEL_NEW_MAIL_UPDATES
                 Category.PROMOTIONS -> CHANNEL_NEW_MAIL_PROMOTIONS
             }
+
+        fun accountChannelGroupId(accountId: String): String = "$ACCOUNT_CHANNEL_GROUP_PREFIX$accountId"
+
+        fun channelIdForAccountCategory(
+            accountId: String,
+            category: Category,
+        ): String {
+            val suffix =
+                when (category) {
+                    Category.PRIMARY -> "primary"
+                    Category.TRANSACTIONS -> "transactions"
+                    Category.UPDATES -> "updates"
+                    Category.PROMOTIONS -> "promotions"
+                }
+            return "$ACCOUNT_CHANNEL_PREFIX$accountId:$suffix"
+        }
+
+        fun accountGroupLabel(account: Account): String =
+            account.displayName
+                .trim()
+                .ifBlank { account.email.trim() }
+                .ifBlank { account.id }
+
+        fun resolveAccountCategoryChannelId(
+            account: Account?,
+            category: Category,
+        ): String =
+            if (account != null && account.id.isNotBlank()) {
+                channelIdForAccountCategory(account.id, category)
+            } else {
+                channelIdForCategory(category)
+            }
+
+        internal fun resolveMessageChannelId(
+            category: Category,
+            account: Account?,
+            promoteOtpLiveUpdate: Boolean = false,
+            promotePickupLiveUpdate: Boolean = false,
+            promoteScheduleLiveUpdate: Boolean = false,
+        ): String =
+            when {
+                promoteOtpLiveUpdate -> CHANNEL_OTP_LIVE_UPDATES
+                promotePickupLiveUpdate -> CHANNEL_PICKUP_LIVE_UPDATES
+                promoteScheduleLiveUpdate -> CHANNEL_SCHEDULE_LIVE_UPDATES
+                else -> resolveAccountCategoryChannelId(account = account, category = category)
+            }
+
+        internal fun resolveGroupSummaryChannelId(
+            account: Account?,
+            messages: List<NewMessage>,
+        ): String {
+            if (account == null || account.id.isBlank()) return CHANNEL_NEW_MAIL
+            val dominantCategory =
+                messages
+                    .asSequence()
+                    .map { it.category }
+                    .minByOrNull { categoryPriorityRank(it) }
+                    ?: Category.PRIMARY
+            return channelIdForAccountCategory(account.id, dominantCategory)
+        }
+
+        private fun categoryPriorityRank(category: Category): Int =
+            when (category) {
+                Category.PRIMARY -> 0
+                Category.TRANSACTIONS -> 1
+                Category.UPDATES -> 2
+                Category.PROMOTIONS -> 3
+            }
+
+        private fun defaultImportanceForCategory(category: Category): Int =
+            when (category) {
+                Category.PRIMARY -> NotificationManager.IMPORTANCE_HIGH
+                Category.TRANSACTIONS -> NotificationManager.IMPORTANCE_DEFAULT
+                Category.UPDATES -> NotificationManager.IMPORTANCE_LOW
+                Category.PROMOTIONS -> NotificationManager.IMPORTANCE_LOW
+            }
+
+        private fun defaultShowBadgeForCategory(category: Category): Boolean =
+            when (category) {
+                Category.PRIMARY -> true
+                Category.TRANSACTIONS -> true
+                Category.UPDATES -> true
+                Category.PROMOTIONS -> false
+            }
+
+        internal data class AccountChannelGroupSpec(
+            val id: String,
+            val name: String,
+        )
+
+        internal data class AccountChannelSpec(
+            val id: String,
+            val groupId: String,
+            val category: Category,
+            val importance: Int,
+            val showBadge: Boolean,
+        )
+
+        internal data class AccountChannelSyncPlan(
+            val groupsToUpsert: List<AccountChannelGroupSpec>,
+            val channelsToUpsert: List<AccountChannelSpec>,
+            val channelIdsToDelete: List<String>,
+            val groupIdsToDelete: List<String>,
+        )
+
+        internal fun computeAccountChannelSyncPlan(
+            accounts: Collection<Account>,
+            existingGroupIds: Set<String> = emptySet(),
+            existingChannelIds: Set<String> = emptySet(),
+        ): AccountChannelSyncPlan {
+            val groupsToUpsert = mutableListOf<AccountChannelGroupSpec>()
+            val channelsToUpsert = mutableListOf<AccountChannelSpec>()
+            val expectedGroupIds = HashSet<String>()
+            val expectedChannelIds = HashSet<String>()
+
+            for (account in accounts) {
+                if (account.id.isBlank()) continue
+                val groupId = accountChannelGroupId(account.id)
+                if (!expectedGroupIds.add(groupId)) continue
+                groupsToUpsert.add(
+                    AccountChannelGroupSpec(
+                        id = groupId,
+                        name = accountGroupLabel(account),
+                    ),
+                )
+                for (category in Category.entries) {
+                    val channelId = channelIdForAccountCategory(account.id, category)
+                    expectedChannelIds.add(channelId)
+                    channelsToUpsert.add(
+                        AccountChannelSpec(
+                            id = channelId,
+                            groupId = groupId,
+                            category = category,
+                            importance = defaultImportanceForCategory(category),
+                            showBadge = defaultShowBadgeForCategory(category),
+                        ),
+                    )
+                }
+            }
+
+            val channelIdsToDelete =
+                existingChannelIds
+                    .filter { it.startsWith(ACCOUNT_CHANNEL_PREFIX) && it !in expectedChannelIds }
+                    .sorted()
+            val groupIdsToDelete =
+                existingGroupIds
+                    .filter { it.startsWith(ACCOUNT_CHANNEL_GROUP_PREFIX) && it !in expectedGroupIds }
+                    .sorted()
+
+            return AccountChannelSyncPlan(
+                groupsToUpsert = groupsToUpsert,
+                channelsToUpsert = channelsToUpsert,
+                channelIdsToDelete = channelIdsToDelete,
+                groupIdsToDelete = groupIdsToDelete,
+            )
+        }
 
         const val CHANNEL_OTP_LIVE_UPDATES = "otp-live-updates"
         const val CHANNEL_PICKUP_LIVE_UPDATES = "pickup-live-updates"
