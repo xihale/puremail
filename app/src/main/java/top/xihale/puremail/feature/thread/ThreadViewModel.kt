@@ -685,7 +685,7 @@ class ThreadViewModel(
         runSuspendCatching {
             mailRepository.moveThreadWithUndo(mailboxId, threadId, Destination.Mailbox(created.id))
         }.onSuccess {
-            _events.tryEmit(ThreadEvent.NavigateBack)
+            _events.tryEmit(ThreadEvent.ActionCompleted(ThreadTriageAction.MOVE))
         }.onFailure { err ->
             emitError(err, R.string.thread_error_move)
         }

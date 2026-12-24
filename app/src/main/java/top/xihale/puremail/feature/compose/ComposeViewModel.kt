@@ -15,6 +15,8 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -34,8 +36,10 @@ import top.xihale.puremail.core.Draft
 import top.xihale.puremail.core.EmailSummary
 import top.xihale.puremail.core.MailCoreException
 import top.xihale.puremail.core.OutgoingAttachment
+import top.xihale.puremail.data.DeviceContactsRepository
 import top.xihale.puremail.data.LocalFallbackDraft
 import top.xihale.puremail.data.MailRepository
+import top.xihale.puremail.data.NoOpDeviceContactsRepository
 import top.xihale.puremail.data.SerializableAddress
 import top.xihale.puremail.data.SerializableAttachment
 import top.xihale.puremail.data.SettingsRepository
@@ -43,6 +47,7 @@ import top.xihale.puremail.data.TimeFormatPreference
 import top.xihale.puremail.data.buildDraftPayload
 import top.xihale.puremail.feature.inbox.formatFullDateTime
 import top.xihale.puremail.navigation.RouteLaunchState
+import top.xihale.puremail.util.HtmlPlainText
 import top.xihale.puremail.util.UserFacingErrorMapper
 import top.xihale.puremail.util.isValidEmailAddress
 import top.xihale.puremail.util.runSuspendCatching
@@ -51,6 +56,79 @@ import java.net.URLDecoder
 import java.util.UUID
 
 internal const val MAX_COMPOSE_ATTACHMENT_BYTES = 26_214_400L // Matches core mail_model::MAX_ATTACHMENTS_BYTES (25 MiB)
+internal const val MAX_RECIPIENT_SUGGESTIONS = 8
+internal const val SUGGESTION_DEBOUNCE_MS = 150L
+
+enum class RecipientSuggestionSource {
+    RECENT,
+    CONTACTS,
+}
+
+@Immutable
+data class RecipientSuggestion(
+    val address: Address,
+    val source: RecipientSuggestionSource,
+)
+
+/**
+ * Merges recent email correspondents with Android device contacts:
+ * - Preserves recent correspondent ranking ahead of never-emailed phonebook contacts.
+ * - Deduplicates by case-insensitive trimmed email address.
+ * - Enriches blank/missing correspondent display names from matching device contacts.
+ * - Caps the merged list at [limit] rows to avoid overflowing above the soft keyboard.
+ */
+internal fun mergeRecipientSuggestions(
+    recent: List<Address>,
+    deviceContacts: List<Address>,
+    limit: Int = MAX_RECIPIENT_SUGGESTIONS,
+): List<RecipientSuggestion> {
+    if (limit <= 0) return emptyList()
+
+    val contactNameByEmail = HashMap<String, String>(deviceContacts.size)
+    for (contact in deviceContacts) {
+        val emailKey = contact.email.trim().lowercase()
+        val displayName = contact.name?.trim()?.takeIf { it.isNotEmpty() }
+        if (emailKey.isNotEmpty() && displayName != null) {
+            contactNameByEmail.putIfAbsent(emailKey, displayName)
+        }
+    }
+
+    val merged = ArrayList<RecipientSuggestion>(limit)
+    val seenEmails = HashSet<String>(limit)
+
+    for (correspondent in recent) {
+        if (merged.size >= limit) break
+        val trimmedEmail = correspondent.email.trim()
+        val emailKey = trimmedEmail.lowercase()
+        if (emailKey.isEmpty() || !seenEmails.add(emailKey)) continue
+
+        val existingName = correspondent.name?.trim()?.takeIf { it.isNotEmpty() }
+        val enrichedName = existingName ?: contactNameByEmail[emailKey]
+        merged.add(
+            RecipientSuggestion(
+                address = Address(name = enrichedName, email = trimmedEmail),
+                source = RecipientSuggestionSource.RECENT,
+            ),
+        )
+    }
+
+    for (contact in deviceContacts) {
+        if (merged.size >= limit) break
+        val trimmedEmail = contact.email.trim()
+        val emailKey = trimmedEmail.lowercase()
+        if (emailKey.isEmpty() || !seenEmails.add(emailKey)) continue
+
+        val displayName = contact.name?.trim()?.takeIf { it.isNotEmpty() }
+        merged.add(
+            RecipientSuggestion(
+                address = Address(name = displayName, email = trimmedEmail),
+                source = RecipientSuggestionSource.CONTACTS,
+            ),
+        )
+    }
+
+    return merged
+}
 
 enum class ComposeMode {
     NEW,
@@ -140,7 +218,11 @@ data class ComposeUiState(
     val bccInput: String = "",
     val activeRecipientField: RecipientField = RecipientField.TO,
     val showCcBcc: Boolean = false,
-    val suggestions: List<Address> = emptyList(),
+    val suggestions: List<RecipientSuggestion> = emptyList(),
+    val hasContactsPermission: Boolean = false,
+    val isRecipientFieldFocused: Boolean = false,
+    val contactsPermissionBannerDismissed: Boolean = false,
+    val deviceContactsSuggestionsEnabled: Boolean = true,
     val subject: String = "",
     val body: String = "",
     val bodyValue: TextFieldValue = TextFieldValue(""),
@@ -174,6 +256,13 @@ data class ComposeUiState(
         get() = totalAttachmentBytes > MAX_COMPOSE_ATTACHMENT_BYTES
     val isAutosaveBlockedByMissingAttachments: Boolean
         get() = missingAttachmentNames.isNotEmpty()
+
+    val showContactsPermissionBanner: Boolean
+        get() =
+            !hasContactsPermission &&
+                deviceContactsSuggestionsEnabled &&
+                !contactsPermissionBannerDismissed &&
+                (isRecipientFieldFocused || toInput.isNotBlank() || ccInput.isNotBlank() || bccInput.isNotBlank())
 
     val hasContentOrDraft: Boolean
         get() =
@@ -214,6 +303,8 @@ class ComposeViewModel(
     },
     private val attachmentCacheDir: File? = null,
     private val autosaveDebounceMs: Long = DEFAULT_AUTOSAVE_DEBOUNCE_MS,
+    private val deviceContactsRepository: DeviceContactsRepository = NoOpDeviceContactsRepository,
+    private val is24HourSystem: Boolean = true,
 ) : ViewModel() {
     private val _uiState =
         MutableStateFlow(
@@ -223,6 +314,9 @@ class ComposeViewModel(
                 localDraftId = initialParams.localDraftId,
                 attachments = initialParams.sharedAttachments,
                 attachmentSizes = resolveAttachmentSizes(initialParams.sharedAttachments),
+                hasContactsPermission = deviceContactsRepository.hasReadContactsPermission(),
+                contactsPermissionBannerDismissed = settingsRepository.settings.value.contactsPermissionBannerDismissed,
+                deviceContactsSuggestionsEnabled = settingsRepository.settings.value.deviceContactsSuggestionsEnabled,
             ),
         )
     val uiState: StateFlow<ComposeUiState> = _uiState.asStateFlow()
@@ -230,6 +324,7 @@ class ComposeViewModel(
     val localFallbackDrafts: StateFlow<List<LocalFallbackDraft>> = mailRepository.localFallbackDrafts
 
     private val bodyHistory = ArrayDeque<TextFieldValue>()
+    private val focusedRecipientFields = mutableSetOf<RecipientField>()
     private var suggestionJob: Job? = null
     private var autosaveJob: Job? = null
     private val saveMutex = Mutex()
@@ -242,11 +337,26 @@ class ComposeViewModel(
 
     init {
         observeDraftSavedEvents()
+        observeContactsSettings()
         initialize()
     }
 
     override fun onCleared() {
+        suggestionJob?.cancel()
         ComposeAttachmentStaging.clearActivePaths(sessionId)
+    }
+
+    private fun observeContactsSettings() {
+        viewModelScope.launch {
+            settingsRepository.settings.collect { settings ->
+                _uiState.update { state ->
+                    state.copy(
+                        deviceContactsSuggestionsEnabled = settings.deviceContactsSuggestionsEnabled,
+                        contactsPermissionBannerDismissed = settings.contactsPermissionBannerDismissed,
+                    )
+                }
+            }
+        }
     }
 
     private fun observeDraftSavedEvents() {
@@ -542,6 +652,7 @@ class ComposeViewModel(
                                         email = refEmail,
                                         originalText = extractPlainBodyText(refBody),
                                         timeFormat = settings.timeFormat,
+                                        is24HourSystem = is24HourSystem,
                                     )
                             }
 
@@ -562,6 +673,7 @@ class ComposeViewModel(
                                         email = refEmail,
                                         originalText = extractPlainBodyText(refBody),
                                         timeFormat = settings.timeFormat,
+                                        is24HourSystem = is24HourSystem,
                                     )
                             }
 
@@ -570,11 +682,13 @@ class ComposeViewModel(
                                 toList = emptyList()
                                 ccList = emptyList()
                                 subject = prefixSubject(refEmail.subject.orEmpty(), "Fwd:")
+
                                 quotedText =
                                     buildForwardedBlock(
                                         email = refEmail,
                                         originalText = extractPlainBodyText(refBody),
                                         timeFormat = settings.timeFormat,
+                                        is24HourSystem = is24HourSystem,
                                     )
                                 if (refBody != null && refBody.attachments.isNotEmpty()) {
                                     val result =
@@ -966,7 +1080,86 @@ class ComposeViewModel(
         val field = _uiState.value.activeRecipientField
         addRecipient(field, address)
         setFieldInput(field, "")
+        suggestionJob?.cancel()
         _uiState.update { it.copy(suggestions = emptyList()) }
+        onDraftContentMutated()
+    }
+
+    fun onRecipientFieldFocusChanged(
+        field: RecipientField,
+        focused: Boolean,
+    ) {
+        if (focused) {
+            focusedRecipientFields.add(field)
+        } else {
+            focusedRecipientFields.remove(field)
+        }
+        _uiState.update { state ->
+            state.copy(
+                activeRecipientField = if (focused) field else state.activeRecipientField,
+                isRecipientFieldFocused = focusedRecipientFields.isNotEmpty(),
+            )
+        }
+    }
+
+    fun onContactsPermissionResult(granted: Boolean) {
+        val previous = _uiState.value.hasContactsPermission
+        _uiState.update { it.copy(hasContactsPermission = granted) }
+        if (granted && !previous) {
+            val activeQuery = recipientInputFor(_uiState.value, _uiState.value.activeRecipientField).trim()
+            if (activeQuery.length >= 2) {
+                querySuggestions(activeQuery, debounceMs = 0L)
+            }
+        }
+    }
+
+    fun refreshContactsPermission() {
+        val granted = deviceContactsRepository.hasReadContactsPermission()
+        val previous = _uiState.value.hasContactsPermission
+        if (granted != previous) {
+            _uiState.update { it.copy(hasContactsPermission = granted) }
+            if (granted) {
+                val activeQuery = recipientInputFor(_uiState.value, _uiState.value.activeRecipientField).trim()
+                if (activeQuery.length >= 2) {
+                    querySuggestions(activeQuery, debounceMs = 0L)
+                }
+            }
+        }
+    }
+
+    fun dismissContactsPermissionBanner() {
+        _uiState.update { it.copy(contactsPermissionBannerDismissed = true) }
+        viewModelScope.launch {
+            settingsRepository.setContactsPermissionBannerDismissed(true)
+        }
+    }
+
+    fun addPickedContact(
+        field: RecipientField,
+        address: Address?,
+    ) {
+        if (address == null) {
+            _uiState.update {
+                it.copy(
+                    error = "Selected contact does not have an email address.",
+                    errorResId = R.string.compose_error_contact_no_email,
+                    errorArg = null,
+                )
+            }
+            return
+        }
+        addRecipient(field, address)
+        setFieldInput(field, "")
+        suggestionJob?.cancel()
+        _uiState.update {
+            it.copy(
+                activeRecipientField = field,
+                suggestions = emptyList(),
+                error = null,
+                errorResId = null,
+                errorArg = null,
+            )
+        }
         onDraftContentMutated()
     }
 
@@ -1111,7 +1304,10 @@ class ComposeViewModel(
         }
     }
 
-    private fun querySuggestions(query: String) {
+    private fun querySuggestions(
+        query: String,
+        debounceMs: Long = SUGGESTION_DEBOUNCE_MS,
+    ) {
         suggestionJob?.cancel()
         if (query.length < 2) {
             _uiState.update { it.copy(suggestions = emptyList()) }
@@ -1119,11 +1315,40 @@ class ComposeViewModel(
         }
         suggestionJob =
             viewModelScope.launch {
-                delay(150)
-                val results =
-                    runSuspendCatching { mailRepository.suggestAddresses(query, limit = 6) }
-                        .getOrDefault(emptyList())
-                _uiState.update { it.copy(suggestions = results) }
+                if (debounceMs > 0L) {
+                    delay(debounceMs)
+                }
+                val merged =
+                    coroutineScope {
+                        val recentDeferred =
+                            async {
+                                runSuspendCatching {
+                                    mailRepository.suggestAddresses(query, limit = MAX_RECIPIENT_SUGGESTIONS)
+                                }.getOrDefault(emptyList())
+                            }
+                        val contactsDeferred =
+                            async {
+                                val currentState = _uiState.value
+                                if (currentState.deviceContactsSuggestionsEnabled &&
+                                    currentState.hasContactsPermission
+                                ) {
+                                    runSuspendCatching {
+                                        deviceContactsRepository.searchContacts(
+                                            query = query,
+                                            limit = MAX_RECIPIENT_SUGGESTIONS,
+                                        )
+                                    }.getOrDefault(emptyList())
+                                } else {
+                                    emptyList()
+                                }
+                            }
+                        mergeRecipientSuggestions(
+                            recent = recentDeferred.await(),
+                            deviceContacts = contactsDeferred.await(),
+                            limit = MAX_RECIPIENT_SUGGESTIONS,
+                        )
+                    }
+                _uiState.update { it.copy(suggestions = merged) }
             }
     }
 
@@ -2277,6 +2502,8 @@ class ComposeViewModel(
             settingsRepository: SettingsRepository,
             initialParams: ComposeInitialParams = ComposeInitialParams(),
             attachmentCacheDir: File? = null,
+            deviceContactsRepository: DeviceContactsRepository = NoOpDeviceContactsRepository,
+            is24HourSystem: Boolean = true,
         ): ViewModelProvider.Factory =
             viewModelFactory {
                 initializer {
@@ -2286,6 +2513,8 @@ class ComposeViewModel(
                         initialParams = initialParams,
                         savedStateHandle = createSavedStateHandle(),
                         attachmentCacheDir = attachmentCacheDir,
+                        deviceContactsRepository = deviceContactsRepository,
+                        is24HourSystem = is24HourSystem,
                     )
                 }
             }
@@ -2343,9 +2572,15 @@ private fun formatAddressForStorage(address: Address): String = address.name?.ta
 
 private fun extractPlainBodyText(body: top.xihale.puremail.core.RenderedBody?): String =
     body?.text?.takeIf { it.isNotBlank() }
-        ?: body?.html?.let(::stripHtmlToPlainText).orEmpty()
-
-private fun stripHtmlToPlainText(html: String): String = ComposeRichText.stripHtmlToPlainText(html)
+        ?: body
+            ?.html
+            ?.let {
+                HtmlPlainText.stripToPlainText(
+                    rawHtml = it,
+                    inlineTagReplacement = "",
+                    blockTagMode = HtmlPlainText.BlockTagMode.OPEN_AND_CLOSE,
+                )
+            }.orEmpty()
 
 internal data class ParsedMailto(
     val to: List<String> = emptyList(),
@@ -2422,6 +2657,7 @@ private fun buildQuotedBlock(
     email: EmailSummary,
     originalText: String,
     timeFormat: TimeFormatPreference = TimeFormatPreference.SYSTEM,
+    is24HourSystem: Boolean,
 ): String {
     val sender =
         email.from.firstOrNull()?.let { addr ->
@@ -2429,7 +2665,12 @@ private fun buildQuotedBlock(
         } ?: "Unknown sender"
     val attribution =
         if (email.receivedAt > 0.0 && email.receivedAt.isFinite()) {
-            val date = formatFullDateTime(email.receivedAt, timeFormat = timeFormat)
+            val date =
+                formatFullDateTime(
+                    epochMillis = email.receivedAt,
+                    timeFormat = timeFormat,
+                    is24HourSystem = is24HourSystem,
+                )
             "On $date, $sender wrote:"
         } else {
             "On earlier message, $sender wrote:"
@@ -2442,11 +2683,16 @@ private fun buildForwardedBlock(
     email: EmailSummary,
     originalText: String,
     timeFormat: TimeFormatPreference = TimeFormatPreference.SYSTEM,
+    is24HourSystem: Boolean,
 ): String {
     val sender = email.from.joinToString(", ", transform = ::formatAddressForStorage)
     val date =
         if (email.receivedAt > 0.0 && email.receivedAt.isFinite()) {
-            formatFullDateTime(email.receivedAt, timeFormat = timeFormat)
+            formatFullDateTime(
+                epochMillis = email.receivedAt,
+                timeFormat = timeFormat,
+                is24HourSystem = is24HourSystem,
+            )
         } else {
             ""
         }

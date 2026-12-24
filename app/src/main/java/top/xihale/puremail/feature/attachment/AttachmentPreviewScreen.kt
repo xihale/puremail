@@ -27,14 +27,18 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -47,6 +51,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -61,6 +66,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
@@ -69,6 +75,8 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -94,6 +102,34 @@ import top.xihale.puremail.ui.icons.OpenInNew
 import top.xihale.puremail.ui.motion.PureMailMotion
 import top.xihale.puremail.util.UserFacingErrorMapper
 import java.io.File
+import java.io.Reader
+
+internal const val MAX_TEXT_PREVIEW_CHARS = 65_536
+
+internal data class TextPreviewResult(
+    val text: String,
+    val isTruncated: Boolean,
+)
+
+internal fun readTextPreview(
+    reader: Reader,
+    maxChars: Int = MAX_TEXT_PREVIEW_CHARS,
+): TextPreviewResult {
+    val safeLimit = maxChars.coerceAtLeast(0)
+    if (safeLimit == 0) {
+        return TextPreviewResult(text = "", isTruncated = reader.read() != -1)
+    }
+    val buf = CharArray(safeLimit)
+    var totalRead = 0
+    while (totalRead < safeLimit) {
+        val count = reader.read(buf, totalRead, safeLimit - totalRead)
+        if (count <= 0) break
+        totalRead += count
+    }
+    val isTruncated = totalRead == safeLimit && reader.read() != -1
+    val text = if (totalRead > 0) String(buf, 0, totalRead) else ""
+    return TextPreviewResult(text = text, isTruncated = isTruncated)
+}
 
 private sealed interface AttachmentPreviewUiState {
     data object Loading : AttachmentPreviewUiState
@@ -105,7 +141,7 @@ private sealed interface AttachmentPreviewUiState {
     data class Content(
         val savedPath: String,
         val imagePath: String?,
-        val textPreview: String?,
+        val textPreview: TextPreviewResult?,
         val isPdf: Boolean,
     ) : AttachmentPreviewUiState
 }
@@ -129,14 +165,16 @@ fun AttachmentPreviewScreen(
 ) {
     val context = LocalContext.current
     val resources = LocalResources.current
+    val reduceMotion = LocalReduceMotion.current
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
 
     var savedFilePath by remember(emailId, emlFilePath, attachmentIndex) { mutableStateOf<String?>(null) }
     var imagePreviewPath by remember(emailId, emlFilePath, attachmentIndex) { mutableStateOf<String?>(null) }
-    var textPreview by remember(emailId, emlFilePath, attachmentIndex) { mutableStateOf<String?>(null) }
+    var textPreview by remember(emailId, emlFilePath, attachmentIndex) { mutableStateOf<TextPreviewResult?>(null) }
     var pdfFallback by remember(emailId, emlFilePath, attachmentIndex) { mutableStateOf<PdfOpenFailure?>(null) }
     var isLoading by remember(emailId, emlFilePath, attachmentIndex) { mutableStateOf(true) }
+    var isSavingToDownloads by remember(emailId, emlFilePath, attachmentIndex) { mutableStateOf(false) }
     var errorMessage by remember(emailId, emlFilePath, attachmentIndex) { mutableStateOf<String?>(null) }
     var retryAttempt by remember(emailId, emlFilePath, attachmentIndex) { mutableIntStateOf(0) }
 
@@ -194,9 +232,7 @@ fun AttachmentPreviewScreen(
                 if (mimeType.startsWith("text/", ignoreCase = true) && file.exists()) {
                     withContext(Dispatchers.IO) {
                         file.inputStream().bufferedReader().use { reader ->
-                            val buf = CharArray(65_536)
-                            val count = reader.read(buf)
-                            if (count > 0) String(buf, 0, count) else ""
+                            readTextPreview(reader)
                         }
                     }
                 } else {
@@ -282,12 +318,20 @@ fun AttachmentPreviewScreen(
                 },
                 actions = {
                     savedFilePath?.let { path ->
+                        val savingDescription = stringResource(R.string.attach_saving_to_downloads)
                         IconButton(
+                            enabled = !isSavingToDownloads,
                             onClick = {
+                                if (isSavingToDownloads) return@IconButton
+                                isSavingToDownloads = true
                                 coroutineScope.launch {
                                     val saved =
-                                        withContext(Dispatchers.IO) {
-                                            saveToDownloads(context, path, filename, effectiveMimeType)
+                                        try {
+                                            withContext(Dispatchers.IO) {
+                                                saveToDownloads(context, path, filename, effectiveMimeType)
+                                            }
+                                        } finally {
+                                            isSavingToDownloads = false
                                         }
                                     saved
                                         .onSuccess { (displayName, uri) ->
@@ -313,7 +357,32 @@ fun AttachmentPreviewScreen(
                                 }
                             },
                         ) {
-                            Icon(Icons.Outlined.Download, contentDescription = stringResource(R.string.attach_save_to_downloads))
+                            if (isSavingToDownloads) {
+                                if (reduceMotion) {
+                                    CircularProgressIndicator(
+                                        progress = { 0.65f },
+                                        modifier =
+                                            Modifier
+                                                .size(20.dp)
+                                                .semantics { contentDescription = savingDescription },
+                                        strokeWidth = 2.25.dp,
+                                        strokeCap = StrokeCap.Round,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                } else {
+                                    CircularProgressIndicator(
+                                        modifier =
+                                            Modifier
+                                                .size(20.dp)
+                                                .semantics { contentDescription = savingDescription },
+                                        strokeWidth = 2.25.dp,
+                                        strokeCap = StrokeCap.Round,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+                            } else {
+                                Icon(Icons.Outlined.Download, contentDescription = stringResource(R.string.attach_save_to_downloads))
+                            }
                         }
                         IconButton(
                             onClick = {
@@ -575,25 +644,84 @@ fun AttachmentPreviewScreen(
                                         }
 
                                         screenState.textPreview != null -> {
-                                            Surface(
-                                                shape = StationeryTileShape,
-                                                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                                border = thingsPaperBorder(),
-                                                shadowElevation = thingsPaperShadowElevation(),
+                                            Column(
                                                 modifier = Modifier.fillMaxSize(),
+                                                verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
                                             ) {
-                                                SelectionContainer(
+                                                if (screenState.textPreview.isTruncated) {
+                                                    Surface(
+                                                        shape = RoundedCornerShape(12.dp),
+                                                        color = MaterialTheme.colorScheme.secondaryContainer,
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                    ) {
+                                                        Row(
+                                                            modifier =
+                                                                Modifier
+                                                                    .fillMaxWidth()
+                                                                    .padding(
+                                                                        start = OpenMailboxSpacing.md,
+                                                                        end = OpenMailboxSpacing.xs,
+                                                                        top = OpenMailboxSpacing.xs,
+                                                                        bottom = OpenMailboxSpacing.xs,
+                                                                    ),
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                        ) {
+                                                            Icon(
+                                                                imageVector = Icons.Outlined.Info,
+                                                                contentDescription = null,
+                                                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                                modifier = Modifier.size(18.dp),
+                                                            )
+                                                            Spacer(modifier = Modifier.width(OpenMailboxSpacing.sm))
+                                                            Text(
+                                                                text = stringResource(R.string.attach_text_truncated_notice),
+                                                                style = MaterialTheme.typography.bodySmall,
+                                                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                                modifier = Modifier.weight(1f),
+                                                            )
+                                                            TextButton(
+                                                                onClick = {
+                                                                    val ok = openAttachmentExternally(context, path, effectiveMimeType)
+                                                                    if (!ok) {
+                                                                        coroutineScope.launch {
+                                                                            snackbarHostState.showSnackbar(
+                                                                                resources.getString(R.string.attach_error_no_app),
+                                                                            )
+                                                                        }
+                                                                    }
+                                                                },
+                                                            ) {
+                                                                Text(
+                                                                    text = stringResource(R.string.attach_open_with),
+                                                                    style = MaterialTheme.typography.labelLarge,
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                                Surface(
+                                                    shape = StationeryTileShape,
+                                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                                    border = thingsPaperBorder(),
+                                                    shadowElevation = thingsPaperShadowElevation(),
                                                     modifier =
                                                         Modifier
-                                                            .fillMaxSize()
-                                                            .verticalScroll(rememberScrollState())
-                                                            .padding(OpenMailboxSpacing.lg),
+                                                            .weight(1f)
+                                                            .fillMaxWidth(),
                                                 ) {
-                                                    Text(
-                                                        text = screenState.textPreview,
-                                                        style = MaterialTheme.typography.bodyMedium,
-                                                        color = MaterialTheme.colorScheme.onSurface,
-                                                    )
+                                                    SelectionContainer(
+                                                        modifier =
+                                                            Modifier
+                                                                .fillMaxSize()
+                                                                .verticalScroll(rememberScrollState())
+                                                                .padding(OpenMailboxSpacing.lg),
+                                                    ) {
+                                                        Text(
+                                                            text = screenState.textPreview.text,
+                                                            style = MaterialTheme.typography.bodyMedium,
+                                                            color = MaterialTheme.colorScheme.onSurface,
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }

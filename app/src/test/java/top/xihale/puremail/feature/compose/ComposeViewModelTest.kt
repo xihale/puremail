@@ -874,7 +874,12 @@ class ComposeViewModelTest {
 
             val quoted = vm.uiState.value.quotedText
             assertNotNull(quoted)
-            val expectedDate = formatFullDateTime(receivedAt, timeFormat = TimeFormatPreference.H24)
+            val expectedDate =
+                formatFullDateTime(
+                    epochMillis = receivedAt,
+                    timeFormat = TimeFormatPreference.H24,
+                    is24HourSystem = true,
+                )
             val expectedBlock =
                 buildString {
                     append("---------- Forwarded message ---------\n")
@@ -2268,7 +2273,12 @@ class ComposeViewModelTest {
             repo.boot()
             advanceUntilIdle()
 
-            val expectedDate = formatFullDateTime(receivedAt, timeFormat = TimeFormatPreference.H24)
+            val expectedDate =
+                formatFullDateTime(
+                    receivedAt,
+                    timeFormat = TimeFormatPreference.H24,
+                    is24HourSystem = false,
+                )
             val expectedQuote =
                 "On $expectedDate, Maya Chen <maya@studio.co> wrote:\n" +
                     "> Hi Alex, it's ready!\n" +

@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -29,7 +28,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -65,7 +63,7 @@ import top.xihale.puremail.ui.components.SectionHeader
 import top.xihale.puremail.ui.components.SectionItem
 import top.xihale.puremail.ui.components.SettingsSubpageTopBar
 import top.xihale.puremail.ui.components.SingleChoicePickerDialog
-import top.xihale.puremail.ui.components.thingsDialogContainerColor
+import top.xihale.puremail.ui.components.StationeryDialog
 import top.xihale.puremail.ui.icons.AttachFile
 import top.xihale.puremail.ui.icons.CleaningServices
 import top.xihale.puremail.ui.icons.CloudDownload
@@ -225,25 +223,20 @@ fun StorageSettingsScreen(
                     R.string.storage_confirm_compact_title to R.string.storage_confirm_compact_body
                 }
             }
-        AlertDialog(
+        StationeryDialog(
             onDismissRequest = { pendingConfirm = null },
-            containerColor = thingsDialogContainerColor(),
-            title = { Text(stringResource(titleRes)) },
+            title = stringResource(titleRes),
             text = { Text(stringResource(bodyRes)) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        pendingConfirm = null
-                        runCacheAction(action)
-                    },
-                ) {
-                    Text(stringResource(R.string.storage_action_confirm))
-                }
+            onConfirm = {
+                pendingConfirm = null
+                runCacheAction(action)
             },
-            dismissButton = {
-                TextButton(onClick = { pendingConfirm = null }) {
-                    Text(stringResource(android.R.string.cancel))
-                }
+            confirmContent = {
+                Text(stringResource(R.string.storage_action_confirm))
+            },
+            onDismiss = { pendingConfirm = null },
+            dismissContent = {
+                Text(stringResource(android.R.string.cancel))
             },
         )
     }

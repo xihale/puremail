@@ -12,12 +12,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -44,6 +42,7 @@ fun <T> SingleChoicePickerDialog(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
     subtitle: String? = null,
+    optionSubtitle: (@Composable (T) -> String?)? = null,
     dismissLabel: String = stringResource(R.string.settings_close),
     optionTextStyle: TextStyle = MaterialTheme.typography.bodyLarge,
     maxListHeight: Dp = 360.dp,
@@ -100,17 +99,33 @@ fun <T> SingleChoicePickerDialog(
                             onClick = null,
                         )
                         Spacer(modifier = Modifier.width(OpenMailboxSpacing.sm))
-                        Text(
-                            text = optionLabel(option),
-                            style = optionTextStyle,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
+                        val itemSubtitle = optionSubtitle?.invoke(option)
+                        if (itemSubtitle.isNullOrBlank()) {
+                            Text(
+                                text = optionLabel(option),
+                                style = optionTextStyle,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        } else {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = optionLabel(option),
+                                    style = optionTextStyle,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                Text(
+                                    text = itemSubtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
                     }
                 }
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss, shape = CircleShape) {
+            StationeryDialogDismissButton(onClick = onDismiss) {
                 Text(dismissLabel)
             }
         },
