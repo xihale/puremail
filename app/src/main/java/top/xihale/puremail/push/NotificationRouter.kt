@@ -8,8 +8,10 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import top.xihale.puremail.core.Account
+import top.xihale.puremail.core.DigestEnqueueItem
 import top.xihale.puremail.core.NewMessage
 import top.xihale.puremail.core.StreamNotificationState
+import top.xihale.puremail.core.StreamStateKey
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SettingsRepository
 import top.xihale.puremail.data.UserSettings
@@ -72,6 +74,14 @@ class NotificationRouter internal constructor(
         },
     )
 
+    private data class PendingCoalescedPost(
+        val latestMessage: NewMessage,
+        val account: Account?,
+        val decision: NotificationDecision.CoalesceSummary,
+        val recentLines: List<String>,
+        val recentThreadIds: List<String>,
+    )
+
     private val routingMutex = Mutex()
     private val recentBurstThreadIds = LinkedHashMap<Pair<String, String>, ArrayDeque<String>>()
 
@@ -99,8 +109,32 @@ class NotificationRouter internal constructor(
                     }
                 val accountsById = accounts.associateBy { it.id }
                 val streamRules = mailRepository.listStreamRules(accountId = null)
+
+                val preloadKeys =
+                    pending
+                        .mapNotNull { message ->
+                            val streamKey = NotificationPolicy.canonicalStreamKey(message)
+                            if (!streamKey.isNullOrBlank()) {
+                                StreamStateKey(
+                                    accountId = message.email.accountId,
+                                    streamKey = streamKey,
+                                )
+                            } else {
+                                null
+                            }
+                        }.distinct()
+                val streamStatesByKey =
+                    LinkedHashMap<Pair<String, String>, StreamNotificationState>(preloadKeys.size)
+                if (preloadKeys.isNotEmpty()) {
+                    for (state in mailRepository.streamNotificationStates(preloadKeys)) {
+                        streamStatesByKey[state.accountId to state.streamKey] = state
+                    }
+                }
+
+                val dirtyStreamStates = LinkedHashMap<Pair<String, String>, StreamNotificationState>()
+                val pendingCoalescedPosts = LinkedHashMap<Pair<String, String>, PendingCoalescedPost>()
+                val digestItemsToEnqueue = mutableListOf<DigestEnqueueItem>()
                 val acknowledgedIds = mutableListOf<String>()
-                var scheduledAnyDigest = false
 
                 for (message in pending) {
                     val nowMs = nowMsProvider()
@@ -113,7 +147,7 @@ class NotificationRouter internal constructor(
                     val streamKey = NotificationPolicy.canonicalStreamKey(message)
                     val existingState =
                         if (!streamKey.isNullOrBlank()) {
-                            mailRepository.streamNotificationState(msgAccountId, streamKey)
+                            streamStatesByKey[msgAccountId to streamKey]
                         } else {
                             null
                         }
@@ -153,16 +187,18 @@ class NotificationRouter internal constructor(
                                 decision.streamKey.ifBlank {
                                     NotificationPolicy.senderEmailFor(message.email) ?: message.email.threadId
                                 }
+                            val stateKey = msgAccountId to stateStreamKey
+                            val baseState = existingState ?: streamStatesByKey[stateKey]
                             val subject = message.email.subject?.takeIf { it.isNotBlank() } ?: "(No subject)"
                             val recentLines =
                                 updateRecentSubjects(
-                                    existing = existingState?.recentSubjects.orEmpty(),
+                                    existing = baseState?.recentSubjects.orEmpty(),
                                     subject = subject,
                                     reset = decision.isInitialAlert,
                                 )
                             val burstEmailIds =
                                 updateBurstEmailIds(
-                                    existing = existingState?.burstEmailIds.orEmpty(),
+                                    existing = baseState?.burstEmailIds.orEmpty(),
                                     emailId = message.email.id,
                                     reset = decision.isInitialAlert,
                                 )
@@ -175,14 +211,15 @@ class NotificationRouter internal constructor(
                                         if (decision.isInitialAlert) {
                                             nowMs
                                         } else {
-                                            existingState?.lastAlertedAt?.takeIf { it > 0L } ?: nowMs
+                                            baseState?.lastAlertedAt?.takeIf { it > 0L } ?: nowMs
                                         },
                                     burstCount = decision.burstCount,
                                     summaryNotificationId = decision.summaryNotificationId,
                                     recentSubjects = recentLines,
                                     burstEmailIds = burstEmailIds,
                                 )
-                            mailRepository.upsertStreamNotificationState(updatedState)
+                            streamStatesByKey[stateKey] = updatedState
+                            dirtyStreamStates[stateKey] = updatedState
                             val recentThreadIds =
                                 recordRecentThreadId(
                                     accountId = msgAccountId,
@@ -190,27 +227,38 @@ class NotificationRouter internal constructor(
                                     threadId = message.email.threadId,
                                     reset = decision.isInitialAlert,
                                 )
-                            postCoalescedStream(
-                                message,
-                                accountsById[msgAccountId],
-                                settings,
-                                decision,
-                                recentLines,
-                                recentThreadIds,
-                            )
+                            val previousPost = pendingCoalescedPosts[stateKey]
+                            val mergedDecision =
+                                if (previousPost != null && previousPost.decision.isInitialAlert && !decision.isInitialAlert) {
+                                    decision.copy(
+                                        isInitialAlert = true,
+                                        silent = previousPost.decision.silent,
+                                    )
+                                } else {
+                                    decision
+                                }
+                            pendingCoalescedPosts[stateKey] =
+                                PendingCoalescedPost(
+                                    latestMessage = message,
+                                    account = accountsById[msgAccountId],
+                                    decision = mergedDecision,
+                                    recentLines = recentLines,
+                                    recentThreadIds = recentThreadIds,
+                                )
                         }
 
                         is NotificationDecision.EnqueueDigest -> {
-                            mailRepository.enqueueDigestItem(
-                                accountId = msgAccountId,
-                                emailId = message.email.id,
-                                streamKey = decision.streamKey,
-                                threadId = message.email.threadId,
-                                mailboxId = message.mailboxId,
-                                category = message.category,
-                                scheduledFor = decision.scheduledForMs,
+                            digestItemsToEnqueue.add(
+                                DigestEnqueueItem(
+                                    accountId = msgAccountId,
+                                    emailId = message.email.id,
+                                    streamKey = decision.streamKey,
+                                    threadId = message.email.threadId,
+                                    mailboxId = message.mailboxId,
+                                    category = message.category,
+                                    scheduledFor = decision.scheduledForMs,
+                                ),
                             )
-                            scheduledAnyDigest = true
                         }
 
                         is NotificationDecision.SuppressSilent -> {
@@ -224,7 +272,25 @@ class NotificationRouter internal constructor(
                     acknowledgedIds.add(message.email.id)
                 }
 
-                if (scheduledAnyDigest) {
+                if (dirtyStreamStates.isNotEmpty() || digestItemsToEnqueue.isNotEmpty()) {
+                    mailRepository.persistNotificationRoutingBatch(
+                        streamStates = dirtyStreamStates.values.toList(),
+                        digestItems = digestItemsToEnqueue,
+                    )
+                }
+
+                for (post in pendingCoalescedPosts.values) {
+                    postCoalescedStream(
+                        post.latestMessage,
+                        post.account,
+                        settings,
+                        post.decision,
+                        post.recentLines,
+                        post.recentThreadIds,
+                    )
+                }
+
+                if (digestItemsToEnqueue.isNotEmpty()) {
                     scheduleDigest(settings)
                 }
 

@@ -317,6 +317,21 @@ impl From<mail_model::SendingSignals> for SendingSignals {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Hash, uniffi::Record)]
+pub struct StreamStateKey {
+    pub account_id: String,
+    pub stream_key: String,
+}
+
+impl From<StreamStateKey> for mail_model::StreamStateKey {
+    fn from(key: StreamStateKey) -> mail_model::StreamStateKey {
+        mail_model::StreamStateKey {
+            account_id: key.account_id,
+            stream_key: key.stream_key,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct StreamNotificationState {
     pub account_id: String,
@@ -391,6 +406,33 @@ pub struct BurstStreamSummary {
     pub window_start_at: f64,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct DigestEnqueueItem {
+    pub account_id: String,
+    pub email_id: String,
+    pub stream_key: String,
+    pub thread_id: String,
+    pub mailbox_id: String,
+    pub category: Category,
+    pub scheduled_for: i64,
+}
+
+impl TryFrom<DigestEnqueueItem> for mail_model::DigestEnqueueItem {
+    type Error = CoreError;
+
+    fn try_from(item: DigestEnqueueItem) -> CoreResult<mail_model::DigestEnqueueItem> {
+        Ok(mail_model::DigestEnqueueItem {
+            account_id: item.account_id,
+            email_id: parse_id(&item.email_id)?,
+            stream_key: item.stream_key,
+            thread_id: parse_id(&item.thread_id)?,
+            mailbox_id: parse_id(&item.mailbox_id)?,
+            category: item.category.into(),
+            scheduled_for: item.scheduled_for,
+        })
+    }
+}
+
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct DigestItem {
     pub stream_key: String,
@@ -417,11 +459,26 @@ pub struct ThreadPage {
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
+pub struct InstantStreamRule {
+    pub account_id: Option<String>,
+    pub stream_key: String,
+}
+
+impl From<InstantStreamRule> for mail_model::InstantStreamRule {
+    fn from(rule: InstantStreamRule) -> Self {
+        Self {
+            account_id: rule.account_id,
+            stream_key: rule.stream_key,
+        }
+    }
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
 pub struct BurstBundleConfig {
     pub window_ms: f64,
     pub min_threads: u32,
     pub unbundled_bundle_ids: Vec<String>,
-    pub instant_stream_keys: Vec<String>,
+    pub instant_stream_rules: Vec<InstantStreamRule>,
 }
 
 impl From<BurstBundleConfig> for mail_model::BurstBundleConfig {
@@ -430,7 +487,11 @@ impl From<BurstBundleConfig> for mail_model::BurstBundleConfig {
             window_ms: config.window_ms as i64,
             min_threads: config.min_threads,
             unbundled_bundle_ids: config.unbundled_bundle_ids,
-            instant_stream_keys: config.instant_stream_keys,
+            instant_stream_rules: config
+                .instant_stream_rules
+                .into_iter()
+                .map(mail_model::InstantStreamRule::from)
+                .collect(),
         }
     }
 }
@@ -609,6 +670,7 @@ impl From<mail_model::Draft> for Draft {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum OutboxStatus {
+    Scheduled,
     Queued,
     Sending,
     Failed,
@@ -617,6 +679,7 @@ pub enum OutboxStatus {
 impl From<mail_model::OutboxStatus> for OutboxStatus {
     fn from(status: mail_model::OutboxStatus) -> OutboxStatus {
         match status {
+            mail_model::OutboxStatus::Scheduled => OutboxStatus::Scheduled,
             mail_model::OutboxStatus::Queued => OutboxStatus::Queued,
             mail_model::OutboxStatus::Sending => OutboxStatus::Sending,
             mail_model::OutboxStatus::Failed => OutboxStatus::Failed,
@@ -631,6 +694,7 @@ pub struct OutboxMessage {
     pub recipients: Vec<String>,
     pub subject: String,
     pub created_at: i64,
+    pub scheduled_at: Option<i64>,
     pub status: OutboxStatus,
     pub attempts: u32,
     pub last_error: Option<String>,
@@ -645,6 +709,7 @@ impl From<mail_model::OutboxMessage> for OutboxMessage {
             recipients: message.recipients,
             subject: message.subject,
             created_at: message.created_at,
+            scheduled_at: message.scheduled_at,
             status: message.status.into(),
             attempts: message.attempts,
             last_error: message.last_error,
@@ -1915,6 +1980,24 @@ impl MailCore {
         Ok(state.map(StreamNotificationState::from))
     }
 
+    pub async fn stream_notification_states(
+        &self,
+        keys: Vec<StreamStateKey>,
+    ) -> CoreResult<Vec<StreamNotificationState>> {
+        if keys.is_empty() {
+            return Ok(Vec::new());
+        }
+        let model_keys: Vec<mail_model::StreamStateKey> =
+            keys.into_iter().map(Into::into).collect();
+        let states = self
+            .blocking(move |engine| engine.stream_notification_states(&model_keys))
+            .await?;
+        Ok(states
+            .into_iter()
+            .map(StreamNotificationState::from)
+            .collect())
+    }
+
     pub async fn upsert_stream_notification_state(
         &self,
         state: StreamNotificationState,
@@ -1922,6 +2005,26 @@ impl MailCore {
         let model_state: mail_model::StreamNotificationState = state.into();
         self.blocking(move |engine| engine.upsert_stream_notification_state(&model_state))
             .await
+    }
+
+    pub async fn persist_notification_routing_batch(
+        &self,
+        stream_states: Vec<StreamNotificationState>,
+        digest_items: Vec<DigestEnqueueItem>,
+    ) -> CoreResult<()> {
+        if stream_states.is_empty() && digest_items.is_empty() {
+            return Ok(());
+        }
+        let model_states: Vec<mail_model::StreamNotificationState> =
+            stream_states.into_iter().map(Into::into).collect();
+        let model_digests: Vec<mail_model::DigestEnqueueItem> = digest_items
+            .into_iter()
+            .map(TryInto::try_into)
+            .collect::<CoreResult<Vec<_>>>()?;
+        self.blocking(move |engine| {
+            engine.persist_notification_routing_batch(&model_states, &model_digests)
+        })
+        .await
     }
 
     pub async fn resolve_stale_stream_summary_ids(
@@ -2363,6 +2466,16 @@ impl MailCore {
         self.blocking(move |engine| engine.send(draft)).await
     }
 
+    pub async fn schedule_send(&self, draft: Draft, scheduled_at: i64) -> CoreResult<String> {
+        let draft = model_draft(draft)?;
+        self.blocking(move |engine| {
+            engine
+                .schedule_send(draft, scheduled_at)
+                .map(|id| id.to_string())
+        })
+        .await
+    }
+
     pub async fn list_outbox(&self, account_id: Option<String>) -> CoreResult<Vec<OutboxMessage>> {
         self.blocking(move |engine| {
             engine
@@ -2370,6 +2483,38 @@ impl MailCore {
                 .map(|items| items.into_iter().map(OutboxMessage::from).collect())
         })
         .await
+    }
+
+    pub async fn reschedule_outbox_message(
+        &self,
+        op_id: String,
+        scheduled_at: i64,
+    ) -> CoreResult<()> {
+        let op_id = parse_id(&op_id)?;
+        self.blocking(move |engine| engine.reschedule_outbox_message(op_id, scheduled_at))
+            .await
+    }
+
+    pub async fn cancel_scheduled_send(
+        &self,
+        op_id: String,
+        attachment_directory: String,
+    ) -> CoreResult<()> {
+        let op_id = parse_id(&op_id)?;
+        let directory = validated_directory(&attachment_directory)?;
+        self.blocking(move |engine| engine.cancel_scheduled_send(op_id, &directory))
+            .await
+    }
+
+    pub async fn next_scheduled_send_at(&self) -> CoreResult<Option<i64>> {
+        self.blocking(move |engine| engine.next_scheduled_send_at())
+            .await
+    }
+
+    pub async fn drain_due_sends(&self, budget_ms: u32) -> CoreResult<()> {
+        let budget = Duration::from_millis(budget_ms.into());
+        self.asynchronous(async move |engine| engine.drain_due_sends(budget).await)
+            .await
     }
 
     pub async fn retry_outbox_message(&self, op_id: String) -> CoreResult<()> {

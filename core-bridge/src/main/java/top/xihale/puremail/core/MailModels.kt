@@ -212,6 +212,11 @@ data class SendingSignals(
     fun hasAnyAutomatedSignal(): Boolean = bulk || automated || marketing || oneClick
 }
 
+data class StreamStateKey(
+    val accountId: String,
+    val streamKey: String,
+)
+
 data class StreamNotificationState(
     val accountId: String,
     val streamKey: String,
@@ -221,6 +226,16 @@ data class StreamNotificationState(
     val summaryNotificationId: Int = 0,
     val recentSubjects: List<String> = emptyList(),
     val burstEmailIds: List<String> = emptyList(),
+)
+
+data class DigestEnqueueItem(
+    val accountId: String,
+    val emailId: String,
+    val streamKey: String,
+    val threadId: String,
+    val mailboxId: String,
+    val category: Category,
+    val scheduledFor: Long,
 )
 
 data class NewMessage(
@@ -257,12 +272,25 @@ data class ThreadPage(
     val nextCursor: String? = null,
 )
 
+data class InstantStreamRule(
+    val accountId: String? = null,
+    val streamKey: String,
+)
+
 data class BurstBundleConfig(
     val windowMs: Double = DEFAULT_WINDOW_MS,
     val minThreads: Int = DEFAULT_MIN_THREADS,
     val unbundledBundleIds: List<String> = emptyList(),
-    val instantStreamKeys: List<String> = emptyList(),
+    val instantStreamRules: List<InstantStreamRule> = emptyList(),
 ) {
+    fun isStreamInstant(
+        accountId: String,
+        streamKey: String,
+    ): Boolean =
+        instantStreamRules.any { rule ->
+            rule.streamKey == streamKey && (rule.accountId == null || rule.accountId == accountId)
+        }
+
     /**
      * Order-independent canonical fingerprint used to key L1 inbox page caches so unbundling
      * a stream or changing stream cadence never serves a stale [InboxListPage].
@@ -277,8 +305,13 @@ data class BurstBundleConfig(
                 unbundledBundleIds.sorted().joinTo(this, separator = "\u001F")
             }
             append('|')
-            if (instantStreamKeys.isNotEmpty()) {
-                instantStreamKeys.sorted().joinTo(this, separator = "\u001F")
+            if (instantStreamRules.isNotEmpty()) {
+                instantStreamRules
+                    .map { rule ->
+                        val scope = rule.accountId?.let { "a:$it" } ?: "*"
+                        "$scope\u001E${rule.streamKey}"
+                    }.sorted()
+                    .joinTo(this, separator = "\u001F")
             }
         }
 
@@ -511,6 +544,7 @@ data class BodyCacheStats(
 )
 
 enum class OutboxStatus {
+    SCHEDULED,
     QUEUED,
     SENDING,
     FAILED,
@@ -522,6 +556,7 @@ data class OutboxMessage(
     val recipients: List<String>,
     val subject: String,
     val createdAt: Long,
+    val scheduledAt: Long? = null,
     val status: OutboxStatus,
     val attempts: Int = 0,
     val lastError: String? = null,

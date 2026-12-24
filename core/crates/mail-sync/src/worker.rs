@@ -60,6 +60,9 @@ pub enum Command {
         reply: oneshot::Sender<Result<String>>,
     },
     DrainOperations,
+    DrainOperationsSync {
+        reply: oneshot::Sender<()>,
+    },
     Disconnect,
     SyncInboxes {
         reply: oneshot::Sender<()>,
@@ -240,6 +243,14 @@ impl Worker {
                 Ok(_) => {}
                 Err(error) => self.report(error),
             },
+            Command::DrainOperationsSync { reply } => {
+                match self.drain_operations().await {
+                    Ok(refresh) if !refresh.is_empty() => self.sync(Some(refresh), false).await,
+                    Ok(_) => {}
+                    Err(error) => self.report(error),
+                }
+                let _ = reply.send(());
+            }
             Command::Disconnect => self.disconnect().await,
             Command::SyncInboxes { reply } => {
                 let store = self.store.clone();

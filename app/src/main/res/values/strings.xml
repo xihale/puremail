@@ -221,6 +221,10 @@
     <string name="compose_error_attachments_unreadable_multiple">Couldn\'t attach %1$s files. Some files could not be read.</string>
     <string name="compose_error_forward_attachment_failed_one">1 attachment could not be loaded for forwarding.</string>
     <string name="compose_error_forward_attachment_failed_many">%1$s attachments could not be loaded for forwarding.</string>
+    <string name="compose_error_draft_attachment_failed_one">1 attachment could not be loaded for this draft. Autosave is paused to protect the server copy.</string>
+    <string name="compose_error_draft_attachment_failed_many">%1$s attachments could not be loaded for this draft. Autosave is paused to protect the server copy.</string>
+    <string name="compose_action_retry_attachments">Retry</string>
+    <string name="compose_action_continue_without_attachments">Continue without</string>
     <string name="compose_error_missing_attachment_restored">Couldn\'t restore attachment %1$s. Autosave is paused—re-attach the file to continue.</string>
     <string name="compose_error_missing_attachments_restored_multiple">Couldn\'t restore %1$s attachments. Autosave is paused—re-attach the missing files to continue.</string>
 
@@ -489,6 +493,7 @@
     <string name="thread_invite_sending">Sending…</string>
     <string name="thread_invite_missing_organizer">Organizer details are missing, so RSVP cannot be sent.</string>
     <string name="thread_error_read_eml">Failed to read .eml file</string>
+    <string name="thread_error_eml_too_large">Cannot open .eml file. Files cannot exceed 25 MB.</string>
     <string name="thread_message_title">Message</string>
     <string name="thread_cd_back">Back</string>
     <string name="thread_opening_message">Opening message…</string>
@@ -508,6 +513,8 @@
     <string name="thread_menu_move_to_folder">Move to folder</string>
     <string name="thread_menu_change_category">Change category</string>
     <string name="thread_menu_remind_me">Remind me</string>
+    <string name="thread_menu_print_all">Print all</string>
+    <string name="thread_menu_print">Print</string>
     <string name="thread_menu_export_source">Export message source (.eml)</string>
     <string name="thread_loading_conversation">Loading conversation…</string>
     <string name="thread_loading_body">Loading message…</string>
@@ -567,6 +574,7 @@
     <string name="thread_reminder_cleared">Reminder cleared</string>
     <string name="thread_error_clear_reminder">Failed to clear reminder</string>
     <string name="thread_error_export_source">Failed to export message source</string>
+    <string name="thread_error_print">Failed to prepare print document</string>
 
     <!-- ==================== Settings, Accounts, Backup & Security ==================== -->
 <!-- Settings Hub & Common -->
@@ -659,6 +667,7 @@
     <string name="help_diag_export_logs_title">Export logs</string>
     <string name="help_diag_export_logs_subtitle">Share sanitized .txt bundle (credentials stripped)</string>
     <string name="help_diag_export_button">Export</string>
+    <string name="help_diag_exporting_logs">Exporting diagnostic logs…</string>
     <string name="help_diag_export_chooser_title">Share diagnostic logs</string>
     <string name="help_diag_export_failed">Unable to export diagnostic logs</string>
     <string name="help_diag_clear_logs_title">Clear logs</string>
@@ -1207,17 +1216,34 @@
     <string name="mailbox_empty_spam_confirm">Empty Spam</string>
     <string name="mailbox_error_empty">Could not empty folder</string>
     <string name="compose_queued_snackbar">Sending…</string>
+    <string name="compose_schedule_send_options">Schedule send options</string>
+    <string name="schedule_send_title">Schedule send</string>
+    <string name="schedule_send_reschedule_title">Reschedule send</string>
+    <string name="schedule_send_local_time">Local time (%1$s)</string>
+    <string name="schedule_send_tomorrow_morning">Tomorrow morning</string>
+    <string name="schedule_send_tomorrow_afternoon">Tomorrow afternoon</string>
+    <string name="schedule_send_monday_morning">Monday morning</string>
+    <string name="schedule_send_pick_date_time">Pick date &amp; time</string>
+    <string name="schedule_send_confirm">Schedule</string>
+    <string name="schedule_send_error_past_time">Choose a future date and time.</string>
+    <string name="schedule_send_snackbar">Scheduled for %1$s</string>
+    <string name="schedule_send_snackbar_undo">Undo</string>
+    <string name="schedule_send_snackbar_undone">Scheduled send moved to Drafts</string>
     <string name="outbox_title">Outbox</string>
     <string name="outbox_back">Back</string>
     <string name="outbox_retry_all">Retry all</string>
     <string name="outbox_empty_title">Outbox is clear</string>
-    <string name="outbox_empty_subtitle">Queued and failed messages will appear here</string>
+    <string name="outbox_empty_subtitle">Scheduled, queued, and failed messages will appear here</string>
+    <string name="outbox_section_scheduled">Scheduled</string>
+    <string name="outbox_section_queued_and_failed">Queued &amp; failed</string>
+    <string name="outbox_status_scheduled">Scheduled</string>
     <string name="outbox_status_failed">Failed to send</string>
     <string name="outbox_status_sending">Sending…</string>
     <string name="outbox_status_queued">Waiting to send</string>
     <string name="outbox_to_prefix">To: %1$s</string>
     <string name="outbox_unknown_recipient">Unknown recipient</string>
     <string name="outbox_no_subject">(No subject)</string>
+    <string name="outbox_action_reschedule">Reschedule</string>
     <string name="outbox_action_retry">Retry</string>
     <string name="outbox_action_edit">Edit</string>
     <string name="outbox_action_cancel">Cancel</string>
@@ -1225,6 +1251,11 @@
     <string name="outbox_cancel_dialog_message">This message will be permanently removed from your Outbox and will not be sent.</string>
     <string name="outbox_cancel_dialog_confirm">Cancel send</string>
     <string name="outbox_cancel_dialog_keep">Keep</string>
+    <string name="outbox_cancel_scheduled_dialog_title">Cancel scheduled send?</string>
+    <string name="outbox_cancel_scheduled_dialog_message">This message will be moved back to Drafts and will not be sent.</string>
+    <string name="outbox_cancel_scheduled_dialog_confirm">Move to Drafts</string>
+    <string name="outbox_snackbar_rescheduled">Send rescheduled</string>
+    <string name="outbox_snackbar_moved_to_drafts">Moved back to Drafts</string>
     <string name="outbox_snackbar_retrying">Retrying send…</string>
     <string name="outbox_snackbar_retrying_all">Retrying all failed messages…</string>
     <string name="outbox_snackbar_cancelled">Outgoing message cancelled</string>

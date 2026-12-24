@@ -162,6 +162,10 @@
             android:exported="false" />
 
         <receiver
+            android:name=".push.ScheduledSendAlarmReceiver"
+            android:exported="false" />
+
+        <receiver
             android:name=".push.NotificationActionReceiver"
             android:exported="false" />
 

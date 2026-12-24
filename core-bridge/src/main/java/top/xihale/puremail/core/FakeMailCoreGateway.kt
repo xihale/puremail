@@ -741,7 +741,11 @@ class FakeMailCoreGateway(
         bundleId: String,
         config: BurstBundleConfig,
     ): InboxListItem.BurstBundle? {
-        if (bundleId in config.unbundledBundleIds || streamKey in config.instantStreamKeys) {
+        val unbundleKey = BurstBundleConfig.streamUnbundleKey(accountId, mailboxId, streamKey)
+        if (bundleId in config.unbundledBundleIds ||
+            unbundleKey in config.unbundledBundleIds ||
+            config.isStreamInstant(accountId, streamKey)
+        ) {
             return null
         }
         val allItems =
@@ -776,7 +780,6 @@ class FakeMailCoreGateway(
         val windowMs = config.windowMs.coerceAtLeast(60_000.0)
         val minThreads = config.minThreads.coerceAtLeast(2)
         val unbundled = config.unbundledBundleIds.toSet()
-        val instantStreams = config.instantStreamKeys.toSet()
 
         data class Cluster(
             val streamKey: String,
@@ -862,7 +865,7 @@ class FakeMailCoreGateway(
                     }
                 }
 
-            if (streamKey in instantStreams) return@forEachIndexed
+            if (config.isStreamInstant(thread.accountId, streamKey)) return@forEachIndexed
 
             val groupKey = Triple(thread.accountId, thread.mailboxId, streamKey)
             val ts = thread.lastReceivedAt
@@ -1022,11 +1025,47 @@ class FakeMailCoreGateway(
         streamKey: String,
     ): StreamNotificationState? = fakeStreamStates[accountId to streamKey]
 
+    override suspend fun streamNotificationStates(keys: List<StreamStateKey>): List<StreamNotificationState> = keys.distinct().mapNotNull { key -> fakeStreamStates[key.accountId to key.streamKey] }
+
     override suspend fun upsertStreamNotificationState(state: StreamNotificationState) {
         fakeStreamStates[state.accountId to state.streamKey] =
             state.copy(
                 recentSubjects = state.recentSubjects.take(6),
             )
+    }
+
+    override suspend fun persistNotificationRoutingBatch(
+        streamStates: List<StreamNotificationState>,
+        digestItems: List<DigestEnqueueItem>,
+    ) {
+        for (state in streamStates) {
+            fakeStreamStates[state.accountId to state.streamKey] =
+                state.copy(
+                    recentSubjects = state.recentSubjects.take(6),
+                )
+        }
+        val enqueuedAt = System.currentTimeMillis()
+        for (item in digestItems) {
+            val msg =
+                fakeNotificationQueue[item.emailId] ?: emails[item.emailId]?.let {
+                    NewMessage(mailboxId = item.mailboxId, email = it, category = item.category)
+                } ?: continue
+            val key = item.accountId to item.emailId
+            val existing = fakeDigestQueue[key]
+            val effectiveScheduledFor =
+                if (existing != null) {
+                    minOf(existing.scheduledFor, item.scheduledFor)
+                } else {
+                    item.scheduledFor
+                }
+            fakeDigestQueue[key] =
+                DigestItem(
+                    streamKey = item.streamKey,
+                    enqueuedAt = existing?.enqueuedAt ?: enqueuedAt,
+                    scheduledFor = effectiveScheduledFor,
+                    message = msg,
+                )
+        }
     }
 
     override suspend fun resolveStaleStreamSummaryIds(handledEmailIds: List<String>): List<Int> {
@@ -1815,6 +1854,7 @@ class FakeMailCoreGateway(
         status: OutboxStatus = OutboxStatus.QUEUED,
         lastError: String? = null,
         inFlight: Boolean = false,
+        scheduledAt: Long? = null,
     ): OutboxMessage {
         val id = idCounter.incrementAndGet().toString()
         val recipients = (draft.to + draft.cc + draft.bcc).map { it.email }
@@ -1825,6 +1865,7 @@ class FakeMailCoreGateway(
                 recipients = recipients,
                 subject = draft.subject,
                 createdAt = System.currentTimeMillis(),
+                scheduledAt = scheduledAt,
                 status = status,
                 attempts = if (status == OutboxStatus.FAILED) 1 else 0,
                 lastError = lastError,
@@ -1843,6 +1884,110 @@ class FakeMailCoreGateway(
             ),
         )
         return message
+    }
+
+    override suspend fun scheduleSend(
+        draft: Draft,
+        scheduledAt: Long,
+    ): String {
+        if (scheduledAt <= System.currentTimeMillis()) {
+            throw MailCoreException.InvalidInput("scheduled time must be in the future")
+        }
+        draft.draftEmailId?.let { oldId ->
+            emailMailbox.remove(oldId)
+            emails.remove(oldId)
+            bodies.remove(oldId)
+            recomputeMailboxCounts()
+        }
+        val msg =
+            enqueueFakeOutbox(
+                draft = draft,
+                status = OutboxStatus.SCHEDULED,
+                scheduledAt = scheduledAt,
+            )
+        return msg.id
+    }
+
+    override suspend fun rescheduleOutboxMessage(
+        opId: String,
+        scheduledAt: Long,
+    ) {
+        if (scheduledAt <= System.currentTimeMillis()) {
+            throw MailCoreException.InvalidInput("scheduled time must be in the future")
+        }
+        val idx = outboxEntries.indexOfFirst { it.message.id == opId }
+        if (idx < 0) throw MailCoreException.NotFound()
+        val entry = outboxEntries[idx]
+        if (entry.message.inFlight) {
+            throw MailCoreException.InvalidInput("send is currently in progress")
+        }
+        if (entry.message.status == OutboxStatus.FAILED) {
+            throw MailCoreException.InvalidInput("failed sends cannot be rescheduled")
+        }
+        outboxEntries[idx] =
+            entry.copy(
+                message =
+                    entry.message.copy(
+                        scheduledAt = scheduledAt,
+                        status = OutboxStatus.SCHEDULED,
+                    ),
+            )
+        val failedCount = outboxEntries.count { it.message.status == OutboxStatus.FAILED }
+        _events.tryEmit(
+            CoreEvent.OutboxChanged(
+                accountId = entry.message.accountId,
+                failedCount = failedCount,
+            ),
+        )
+    }
+
+    override suspend fun cancelScheduledSend(
+        opId: String,
+        attachmentDirectory: String,
+    ) {
+        val idx = outboxEntries.indexOfFirst { it.message.id == opId }
+        if (idx < 0) throw MailCoreException.NotFound()
+        val entry = outboxEntries[idx]
+        if (entry.message.inFlight) {
+            throw MailCoreException.InvalidInput("send is currently in progress")
+        }
+        outboxEntries.removeAt(idx)
+        saveDraft(entry.draft.copy(draftEmailId = null))
+        val failedCount = outboxEntries.count { it.message.status == OutboxStatus.FAILED }
+        _events.tryEmit(
+            CoreEvent.OutboxChanged(
+                accountId = entry.message.accountId,
+                failedCount = failedCount,
+            ),
+        )
+    }
+
+    override suspend fun nextScheduledSendAt(): Long? =
+        outboxEntries
+            .asSequence()
+            .map { it.message }
+            .filter { it.status == OutboxStatus.SCHEDULED && !it.inFlight }
+            .mapNotNull { it.scheduledAt }
+            .minOrNull()
+
+    override suspend fun drainDueSends(budgetMs: Int) {
+        val now = System.currentTimeMillis()
+        val due =
+            outboxEntries.filter { entry ->
+                val scheduledAt = entry.message.scheduledAt
+                entry.message.status == OutboxStatus.SCHEDULED &&
+                    !entry.message.inFlight &&
+                    scheduledAt != null &&
+                    scheduledAt <= now
+            }
+        for (entry in due) {
+            outboxEntries.remove(entry)
+            send(entry.draft)
+        }
+        if (due.isNotEmpty()) {
+            val failedCount = outboxEntries.count { it.message.status == OutboxStatus.FAILED }
+            _events.tryEmit(CoreEvent.OutboxChanged(accountId = null, failedCount = failedCount))
+        }
     }
 
     override suspend fun listOutbox(accountId: String?): List<OutboxMessage> =

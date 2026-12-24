@@ -710,6 +710,137 @@ class MailboxBurstBundleTest {
         }
 
     @Test
+    fun `account A INSTANT rule leaves same stream bundled on account B in Unified Inbox and observeBurstBundle`() =
+        runTest(testDispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = false)
+            val accA =
+                gateway.addAccount(
+                    config =
+                        AccountConfig(
+                            email = "work@example.com",
+                            displayName = "Work",
+                            username = "work@example.com",
+                            imap = ServerEndpoint("imap.example.com", 993, Security.TLS),
+                            smtp = ServerEndpoint("smtp.example.com", 465, Security.TLS),
+                        ),
+                    secret = "imap",
+                    smtpSecret = "smtp",
+                )
+            val accB =
+                gateway.addAccount(
+                    config =
+                        AccountConfig(
+                            email = "personal@example.com",
+                            displayName = "Personal",
+                            username = "personal@example.com",
+                            imap = ServerEndpoint("imap.example.com", 993, Security.TLS),
+                            smtp = ServerEndpoint("smtp.example.com", 465, Security.TLS),
+                        ),
+                    secret = "imap",
+                    smtpSecret = "smtp",
+                )
+            val inboxA = gateway.listMailboxes(accA.id).first { it.role == MailboxRole.INBOX }
+            val inboxB = gateway.listMailboxes(accB.id).first { it.role == MailboxRole.INBOX }
+            val baseTime = 1_700_000_000_000.0
+            val streamKey = "sender:noreply@builds.example.org"
+
+            for (i in 0 until 3) {
+                gateway.seedEmail(
+                    mailboxId = inboxA.id,
+                    category = Category.UPDATES,
+                    email =
+                        EmailSummary(
+                            id = "a-ci-$i",
+                            accountId = accA.id,
+                            threadId = "t-a-ci-$i",
+                            subject = "Work build #$i",
+                            from = listOf(Address("Build System", "noreply@builds.example.org")),
+                            receivedAt = baseTime + i * 60_000.0,
+                            preview = "Workflow #$i succeeded",
+                            streamKey = streamKey,
+                        ),
+                )
+                gateway.seedEmail(
+                    mailboxId = inboxB.id,
+                    category = Category.UPDATES,
+                    email =
+                        EmailSummary(
+                            id = "b-ci-$i",
+                            accountId = accB.id,
+                            threadId = "t-b-ci-$i",
+                            subject = "Personal build #$i",
+                            from = listOf(Address("Build System", "noreply@builds.example.org")),
+                            receivedAt = baseTime + i * 60_000.0 + 10_000.0,
+                            preview = "Workflow #$i succeeded",
+                            streamKey = streamKey,
+                        ),
+                )
+            }
+
+            val settings = InMemorySettingsRepository()
+            val undo = UndoManager(backgroundScope)
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, undo, backgroundScope, testDispatcher)
+            repo.boot()
+            advanceUntilIdle()
+
+            // Set INSTANT only for Account A
+            repo.setStreamRule(
+                accountId = accA.id,
+                scopeKind = StreamScopeKind.STREAM,
+                scopeValue = streamKey,
+                deliveryMode = DeliveryMode.INSTANT,
+            )
+            advanceUntilIdle()
+
+            // Unified Inbox: Account A threads are unbundled singles, Account B remains bundled
+            val unifiedPage =
+                repo.listInboxItems(
+                    scope = ThreadScope.Unified,
+                    filter = ThreadFilter(),
+                    category = Category.UPDATES,
+                    cursor = null,
+                    limit = 50,
+                    burstConfig = repo.defaultBurstBundleConfig(accountId = null),
+                )
+            val bundles = unifiedPage.items.filterIsInstance<InboxListItem.BurstBundle>()
+            assertEquals(1, bundles.size)
+            assertEquals(accB.id, bundles.single().accountId)
+            assertEquals(3, bundles.single().threads.size)
+            val accASingles =
+                unifiedPage.items
+                    .filterIsInstance<InboxListItem.SingleThread>()
+                    .filter { it.thread.accountId == accA.id }
+            assertEquals(3, accASingles.size)
+
+            // observeBurstBundle for Account B still emits the active bundle; Account A emits null
+            val bundleIdA = "burst:${accA.id}:${inboxA.id}:$streamKey:${baseTime.toLong()}"
+            val bundleIdB = "burst:${accB.id}:${inboxB.id}:$streamKey:${(baseTime + 10_000.0).toLong()}"
+
+            val emissionsA = mutableListOf<InboxListItem.BurstBundle?>()
+            val emissionsB = mutableListOf<InboxListItem.BurstBundle?>()
+            val jobA =
+                launch {
+                    repo
+                        .observeBurstBundle(accA.id, inboxA.id, streamKey, bundleIdA)
+                        .collect { emissionsA.add(it) }
+                }
+            val jobB =
+                launch {
+                    repo
+                        .observeBurstBundle(accB.id, inboxB.id, streamKey, bundleIdB)
+                        .collect { emissionsB.add(it) }
+                }
+            advanceUntilIdle()
+
+            assertEquals(null, emissionsA.lastOrNull())
+            assertNotNull(emissionsB.lastOrNull())
+            assertEquals(3, emissionsB.lastOrNull()!!.threads.size)
+
+            jobA.cancel()
+            jobB.cancel()
+        }
+
+    @Test
     fun `DetailPaneTargetSaver round-trips Burst, Thread, and null targets`() {
         val scope = SaverScope { true }
 

@@ -46,9 +46,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -243,12 +243,14 @@ fun ComposeScreen(
         ),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val settings by settingsRepository.settings.collectAsStateWithLifecycle()
     val accountAvatars by viewModel.accountAvatars.collectAsStateWithLifecycle()
     val localFallbackDrafts by viewModel.localFallbackDrafts.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
     var showDiscardDialog by remember { mutableStateOf(false) }
+    var showScheduleSheet by remember { mutableStateOf(false) }
     var closeBlockReason by remember { mutableStateOf<ComposeCloseBlockReason?>(null) }
     var invalidRecipientsForDialog by remember { mutableStateOf<List<String>>(emptyList()) }
     var isClosing by remember { mutableStateOf(false) }
@@ -372,11 +374,23 @@ fun ComposeScreen(
     BackHandler(
         enabled =
             !showDiscardDialog &&
+                !showScheduleSheet &&
                 !showLinkDialog &&
                 closeBlockReason == null &&
                 (state.isSending || isClosing || state.isSavingDraft || state.shouldConfirmDiscard),
     ) {
         handleClose()
+    }
+
+    if (showScheduleSheet) {
+        ScheduleSendSheet(
+            timeFormat = settings.timeFormat,
+            onSelectScheduledAt = { scheduledAtMillis ->
+                showScheduleSheet = false
+                viewModel.scheduleSend(scheduledAtMillis)
+            },
+            onDismiss = { showScheduleSheet = false },
+        )
     }
 
     if (showLinkDialog) {
@@ -672,40 +686,75 @@ fun ComposeScreen(
                         )
                     }
                     Spacer(modifier = Modifier.width(OpenMailboxSpacing.xs))
-                    Button(
-                        onClick = viewModel::send,
-                        enabled = !state.isSubmitting && !state.isLoading,
+                    val sendControlsEnabled = !state.isSubmitting && !state.isLoading
+                    Surface(
                         shape = CircleShape,
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
-                        colors =
-                            ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.primary,
-                                contentColor = MaterialTheme.colorScheme.onPrimary,
-                            ),
+                        color =
+                            if (sendControlsEnabled) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.38f)
+                            },
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
                         modifier =
                             Modifier
                                 .padding(end = OpenMailboxSpacing.md)
                                 .height(40.dp),
                     ) {
-                        if (state.isSending) {
-                            ExpressiveLoadingIndicator(
-                                size = 16.dp,
-                                color = MaterialTheme.colorScheme.onPrimary,
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                modifier =
+                                    Modifier
+                                        .height(40.dp)
+                                        .clickable(
+                                            enabled = sendControlsEnabled,
+                                            role = Role.Button,
+                                            onClick = viewModel::send,
+                                        ).padding(start = 16.dp, end = 12.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (state.isSending) {
+                                    ExpressiveLoadingIndicator(
+                                        size = 16.dp,
+                                        color = MaterialTheme.colorScheme.onPrimary,
+                                    )
+                                } else {
+                                    Text(
+                                        text = stringResource(R.string.compose_send),
+                                        style =
+                                            MaterialTheme.typography.labelLarge.copy(
+                                                fontWeight = FontWeight.SemiBold,
+                                            ),
+                                    )
+                                }
+                            }
+                            Box(
+                                modifier =
+                                    Modifier
+                                        .width(1.dp)
+                                        .height(20.dp)
+                                        .background(MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.3f)),
                             )
-                        } else {
-                            Text(
-                                text = stringResource(R.string.compose_send),
-                                style =
-                                    MaterialTheme.typography.labelLarge.copy(
-                                        fontWeight = FontWeight.SemiBold,
-                                    ),
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.Send,
-                                contentDescription = null,
-                                modifier = Modifier.size(15.dp),
-                            )
+                            Box(
+                                modifier =
+                                    Modifier
+                                        .height(40.dp)
+                                        .clickable(
+                                            enabled = sendControlsEnabled,
+                                            role = Role.Button,
+                                            onClickLabel = stringResource(R.string.compose_schedule_send_options),
+                                            onClick = { showScheduleSheet = true },
+                                        ).padding(start = 8.dp, end = 10.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                                    contentDescription = stringResource(R.string.compose_schedule_send_options),
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
                         }
                     }
                 },
@@ -881,33 +930,74 @@ fun ComposeScreen(
                                 .fillMaxWidth()
                                 .padding(bottom = OpenMailboxSpacing.sm),
                     ) {
-                        Row(
+                        Column(
                             modifier = Modifier.padding(OpenMailboxSpacing.md),
-                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.ErrorOutline,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onErrorContainer,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(modifier = Modifier.width(OpenMailboxSpacing.sm))
-                            Text(
-                                text = resolvedError.orEmpty(),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onErrorContainer,
-                                modifier = Modifier.weight(1f),
-                            )
-                            IconButton(
-                                onClick = viewModel::clearError,
-                                modifier = Modifier.size(24.dp),
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = stringResource(R.string.compose_dismiss_error),
+                                    imageVector = Icons.Rounded.ErrorOutline,
+                                    contentDescription = null,
                                     tint = MaterialTheme.colorScheme.onErrorContainer,
-                                    modifier = Modifier.size(16.dp),
+                                    modifier = Modifier.size(18.dp),
                                 )
+                                Spacer(modifier = Modifier.width(OpenMailboxSpacing.sm))
+                                Text(
+                                    text = resolvedError.orEmpty(),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                IconButton(
+                                    onClick = viewModel::clearError,
+                                    modifier = Modifier.size(24.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = stringResource(R.string.compose_dismiss_error),
+                                        tint = MaterialTheme.colorScheme.onErrorContainer,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                            }
+                            if (state.isAutosaveBlockedByMissingAttachments) {
+                                Row(
+                                    modifier = Modifier.padding(top = OpenMailboxSpacing.xs),
+                                    horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.xs),
+                                ) {
+                                    if (state.canRetryDraftAttachments) {
+                                        TextButton(
+                                            onClick = viewModel::retryDraftAttachmentExtraction,
+                                            enabled = !state.isRetryingAttachments,
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                            colors =
+                                                ButtonDefaults.textButtonColors(
+                                                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                                                ),
+                                        ) {
+                                            Text(
+                                                text = stringResource(R.string.compose_action_retry_attachments),
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                            )
+                                        }
+                                    }
+                                    TextButton(
+                                        onClick = viewModel::dismissMissingAttachmentsGuard,
+                                        enabled = !state.isRetryingAttachments,
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                        colors =
+                                            ButtonDefaults.textButtonColors(
+                                                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                                            ),
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.compose_action_continue_without_attachments),
+                                            style = MaterialTheme.typography.labelMedium,
+                                        )
+                                    }
+                                }
                             }
                         }
                     }

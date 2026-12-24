@@ -26,6 +26,7 @@ import top.xihale.puremail.core.Category
 import top.xihale.puremail.core.CoreEvent
 import top.xihale.puremail.core.DeliveryMode
 import top.xihale.puremail.core.Destination
+import top.xihale.puremail.core.DigestEnqueueItem
 import top.xihale.puremail.core.DigestItem
 import top.xihale.puremail.core.Draft
 import top.xihale.puremail.core.EmailMove
@@ -48,6 +49,7 @@ import top.xihale.puremail.core.SignInRequest
 import top.xihale.puremail.core.StreamNotificationState
 import top.xihale.puremail.core.StreamRule
 import top.xihale.puremail.core.StreamScopeKind
+import top.xihale.puremail.core.StreamStateKey
 import top.xihale.puremail.core.ThreadFilter
 import top.xihale.puremail.core.ThreadKey
 import top.xihale.puremail.core.ThreadPage
@@ -87,6 +89,8 @@ interface AppContainer {
     suspend fun setInstantPushEnabled(enabled: Boolean)
 
     suspend fun reconcileBackgroundSync(settings: UserSettings = settingsRepository.settings.value)
+
+    suspend fun reconcileScheduledSendAlarm()
 
     fun trimMemoryIfInitialized(clearAll: Boolean = false)
 }
@@ -190,6 +194,10 @@ class DefaultAppContainer(
                 )
             },
             onSendFailuresCleared = { notificationHelper.cancelSendFailureNotification() },
+            onScheduledSendChanged = { nextAtMs ->
+                top.xihale.puremail.push.ScheduledSendAlarmReceiver
+                    .reconcile(appContext, nextAtMs)
+            },
             onAccountsSynced = { accounts -> notificationHelper.syncAccountChannels(accounts) },
             onAccountUpserted = { account -> notificationHelper.ensureAccountChannels(account) },
             onAccountRemoved = { accountId -> notificationHelper.deleteAccountChannels(accountId) },
@@ -248,6 +256,12 @@ class DefaultAppContainer(
             mailRepository = mailRepository,
             hasDigestStreams = hasDigestStreams,
         )
+    }
+
+    override suspend fun reconcileScheduledSendAlarm() {
+        val nextAtMs = runSuspendCatching { mailRepository.nextScheduledSendAt() }.getOrNull()
+        top.xihale.puremail.push.ScheduledSendAlarmReceiver
+            .reconcile(appContext, nextAtMs)
     }
 
     override fun trimMemoryIfInitialized(clearAll: Boolean) {
@@ -433,7 +447,14 @@ internal class LazyMailCoreGateway(
         streamKey: String,
     ): StreamNotificationState? = awaitGateway().streamNotificationState(accountId, streamKey)
 
+    override suspend fun streamNotificationStates(keys: List<StreamStateKey>): List<StreamNotificationState> = awaitGateway().streamNotificationStates(keys)
+
     override suspend fun upsertStreamNotificationState(state: StreamNotificationState) = awaitGateway().upsertStreamNotificationState(state)
+
+    override suspend fun persistNotificationRoutingBatch(
+        streamStates: List<StreamNotificationState>,
+        digestItems: List<DigestEnqueueItem>,
+    ) = awaitGateway().persistNotificationRoutingBatch(streamStates, digestItems)
 
     override suspend fun resolveStaleStreamSummaryIds(handledEmailIds: List<String>): List<Int> = awaitGateway().resolveStaleStreamSummaryIds(handledEmailIds)
 
@@ -605,7 +626,26 @@ internal class LazyMailCoreGateway(
 
     override suspend fun send(draft: Draft) = awaitGateway().send(draft)
 
+    override suspend fun scheduleSend(
+        draft: Draft,
+        scheduledAt: Long,
+    ): String = awaitGateway().scheduleSend(draft, scheduledAt)
+
     override suspend fun listOutbox(accountId: String?): List<OutboxMessage> = awaitGateway().listOutbox(accountId)
+
+    override suspend fun rescheduleOutboxMessage(
+        opId: String,
+        scheduledAt: Long,
+    ) = awaitGateway().rescheduleOutboxMessage(opId, scheduledAt)
+
+    override suspend fun cancelScheduledSend(
+        opId: String,
+        attachmentDirectory: String,
+    ) = awaitGateway().cancelScheduledSend(opId, attachmentDirectory)
+
+    override suspend fun nextScheduledSendAt(): Long? = awaitGateway().nextScheduledSendAt()
+
+    override suspend fun drainDueSends(budgetMs: Int) = awaitGateway().drainDueSends(budgetMs)
 
     override suspend fun retryOutboxMessage(opId: String) = awaitGateway().retryOutboxMessage(opId)
 

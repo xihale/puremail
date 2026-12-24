@@ -23,12 +23,14 @@ import uniffi.mail_ffi.Category as FfiCategory
 import uniffi.mail_ffi.CoreEvent as FfiCoreEvent
 import uniffi.mail_ffi.DeliveryMode as FfiDeliveryMode
 import uniffi.mail_ffi.Destination as FfiDestination
+import uniffi.mail_ffi.DigestEnqueueItem as FfiDigestEnqueueItem
 import uniffi.mail_ffi.DigestItem as FfiDigestItem
 import uniffi.mail_ffi.Draft as FfiDraft
 import uniffi.mail_ffi.EmailMove as FfiEmailMove
 import uniffi.mail_ffi.EmailSummary as FfiEmailSummary
 import uniffi.mail_ffi.InboxListItem as FfiInboxListItem
 import uniffi.mail_ffi.InboxListPage as FfiInboxListPage
+import uniffi.mail_ffi.InstantStreamRule as FfiInstantStreamRule
 import uniffi.mail_ffi.Keyword as FfiKeyword
 import uniffi.mail_ffi.Mailbox as FfiMailbox
 import uniffi.mail_ffi.MailboxRole as FfiMailboxRole
@@ -49,6 +51,7 @@ import uniffi.mail_ffi.SignInRequest as FfiSignInRequest
 import uniffi.mail_ffi.StreamNotificationState as FfiStreamNotificationState
 import uniffi.mail_ffi.StreamRule as FfiStreamRule
 import uniffi.mail_ffi.StreamScopeKind as FfiStreamScopeKind
+import uniffi.mail_ffi.StreamStateKey as FfiStreamStateKey
 import uniffi.mail_ffi.SyncErrorKind as FfiSyncErrorKind
 import uniffi.mail_ffi.SyncStatus as FfiSyncStatus
 import uniffi.mail_ffi.ThreadFilter as FfiThreadFilter
@@ -312,7 +315,25 @@ class NativeMailCoreGateway private constructor(
         streamKey: String,
     ): StreamNotificationState? = withIo { core.streamNotificationState(accountId, streamKey)?.toDomain() }
 
+    override suspend fun streamNotificationStates(keys: List<StreamStateKey>): List<StreamNotificationState> {
+        if (keys.isEmpty()) return emptyList()
+        return withIo { core.streamNotificationStates(keys.map { it.toFfi() }).map { it.toDomain() } }
+    }
+
     override suspend fun upsertStreamNotificationState(state: StreamNotificationState) = withIo { core.upsertStreamNotificationState(state.toFfi()) }
+
+    override suspend fun persistNotificationRoutingBatch(
+        streamStates: List<StreamNotificationState>,
+        digestItems: List<DigestEnqueueItem>,
+    ) {
+        if (streamStates.isEmpty() && digestItems.isEmpty()) return
+        withIo {
+            core.persistNotificationRoutingBatch(
+                streamStates = streamStates.map { it.toFfi() },
+                digestItems = digestItems.map { it.toFfi() },
+            )
+        }
+    }
 
     override suspend fun resolveStaleStreamSummaryIds(handledEmailIds: List<String>): List<Int> = withIo { core.resolveStaleStreamSummaryIds(handledEmailIds) }
 
@@ -536,7 +557,26 @@ class NativeMailCoreGateway private constructor(
 
     override suspend fun send(draft: Draft) = withIo { core.send(draft.toFfi()) }
 
+    override suspend fun scheduleSend(
+        draft: Draft,
+        scheduledAt: Long,
+    ): String = withIo { core.scheduleSend(draft.toFfi(), scheduledAt) }
+
     override suspend fun listOutbox(accountId: String?): List<OutboxMessage> = withIo { core.listOutbox(accountId).map { it.toDomain() } }
+
+    override suspend fun rescheduleOutboxMessage(
+        opId: String,
+        scheduledAt: Long,
+    ) = withIo { core.rescheduleOutboxMessage(opId, scheduledAt) }
+
+    override suspend fun cancelScheduledSend(
+        opId: String,
+        attachmentDirectory: String,
+    ) = withIo { core.cancelScheduledSend(opId, attachmentDirectory) }
+
+    override suspend fun nextScheduledSendAt(): Long? = withIo { core.nextScheduledSendAt() }
+
+    override suspend fun drainDueSends(budgetMs: Int) = withIo { core.drainDueSends(budgetMs.toUInt()) }
 
     override suspend fun retryOutboxMessage(opId: String) = withIo { core.retryOutboxMessage(opId) }
 
@@ -884,7 +924,13 @@ private fun BurstBundleConfig.toFfi(): FfiBurstBundleConfig =
         windowMs = windowMs,
         minThreads = minThreads.coerceAtLeast(2).toUInt(),
         unbundledBundleIds = unbundledBundleIds,
-        instantStreamKeys = instantStreamKeys,
+        instantStreamRules =
+            instantStreamRules.map { rule ->
+                FfiInstantStreamRule(
+                    accountId = rule.accountId,
+                    streamKey = rule.streamKey,
+                )
+            },
     )
 
 private fun FfiInboxListItem.toDomain(): InboxListItem =
@@ -1065,6 +1111,23 @@ private fun FfiStreamRule.toDomain(): StreamRule =
         updatedAt = updatedAt,
     )
 
+private fun StreamStateKey.toFfi(): FfiStreamStateKey =
+    FfiStreamStateKey(
+        accountId = accountId,
+        streamKey = streamKey,
+    )
+
+private fun DigestEnqueueItem.toFfi(): FfiDigestEnqueueItem =
+    FfiDigestEnqueueItem(
+        accountId = accountId,
+        emailId = emailId,
+        streamKey = streamKey,
+        threadId = threadId,
+        mailboxId = mailboxId,
+        category = category.toFfi(),
+        scheduledFor = scheduledFor,
+    )
+
 private fun ThreadKey.toFfi(): FfiThreadKey =
     FfiThreadKey(
         mailboxId = mailboxId,
@@ -1114,6 +1177,7 @@ private fun FfiSyncStatus.toDomain(): SyncStatus =
 
 private fun FfiOutboxStatus.toDomain(): OutboxStatus =
     when (this) {
+        FfiOutboxStatus.SCHEDULED -> OutboxStatus.SCHEDULED
         FfiOutboxStatus.QUEUED -> OutboxStatus.QUEUED
         FfiOutboxStatus.SENDING -> OutboxStatus.SENDING
         FfiOutboxStatus.FAILED -> OutboxStatus.FAILED
@@ -1126,6 +1190,7 @@ private fun FfiOutboxMessage.toDomain(): OutboxMessage =
         recipients = recipients,
         subject = subject,
         createdAt = createdAt,
+        scheduledAt = scheduledAt,
         status = status.toDomain(),
         attempts = attempts.toInt(),
         lastError = lastError,
