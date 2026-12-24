@@ -6,6 +6,8 @@ import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
@@ -2109,22 +2111,6 @@ class MailboxViewModel(
             }
     }
 
-    class Factory(
-        private val mailRepository: MailRepository,
-        private val settingsRepository: SettingsRepository,
-        private val initialScope: ThreadScope = ThreadScope.Unified,
-        private val cacheManager: CacheManager? = null,
-    ) : ViewModelProvider.Factory {
-        @Suppress("UNCHECKED_CAST")
-        override fun <T : ViewModel> create(modelClass: Class<T>): T =
-            MailboxViewModel(
-                mailRepository = mailRepository,
-                settingsRepository = settingsRepository,
-                initialScope = initialScope,
-                cacheManager = cacheManager,
-            ) as T
-    }
-
     companion object {
         private const val TAG = "MailboxViewModel"
         private const val RELOAD_DEBOUNCE_MS = 80L
@@ -2137,6 +2123,23 @@ class MailboxViewModel(
         const val REFRESH_SYNC_FINISH_TIMEOUT_MS = 30_000L
         const val MIN_REFRESH_INDICATOR_MS = 350L
         const val PREFETCH_TOP_THREADS = 6
+
+        fun factory(
+            mailRepository: MailRepository,
+            settingsRepository: SettingsRepository,
+            initialScope: ThreadScope = ThreadScope.Unified,
+            cacheManager: CacheManager? = null,
+        ): ViewModelProvider.Factory =
+            viewModelFactory {
+                initializer {
+                    MailboxViewModel(
+                        mailRepository = mailRepository,
+                        settingsRepository = settingsRepository,
+                        initialScope = initialScope,
+                        cacheManager = cacheManager,
+                    )
+                }
+            }
 
         /**
          * Merges an appended cursor page into [existingItems], preserving contiguous burst
