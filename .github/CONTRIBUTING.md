@@ -59,13 +59,20 @@ Run the relevant checks locally before pushing.
 
 ### Rust core (`core/`)
 
-CI (`.github/workflows/test.yml`) runs the workspace test suite on every pull request:
+CI (`.github/workflows/test.yml`) runs formatting, Clippy, and the workspace test suite on every
+pull request:
 
 ```bash
 cd core
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
-cargo fmt --check
-cargo clippy --workspace --all-targets
+```
+
+To auto-format Rust code before re-running checks:
+
+```bash
+cd core && cargo fmt --all
 ```
 
 You can also run the host workspace tests excluding `mail-ffi` (as shown in `README.md`):
@@ -98,18 +105,36 @@ If your changes touch the Go push relay:
 
 ```bash
 cd push-relay
-go test -race ./...
-gofmt -l .
+test -z "$(gofmt -l .)"
 go vet ./...
+go test -race ./...
 ```
 
-### Secret scanning (`pre-commit`)
+To auto-format Go code before re-running checks:
 
-`.pre-commit-config.yaml` runs `gitleaks` (matching `.github/workflows/security.yml`):
+```bash
+cd push-relay && gofmt -w .
+```
+
+### Pre-commit hooks (`pre-commit`)
+
+`.pre-commit-config.yaml` runs `gitleaks` (matching `.github/workflows/security.yml`) plus local
+hooks for Rust (`cargo fmt`, `cargo clippy`) and Go (`gofmt`, `go vet`):
 
 ```bash
 pre-commit run --all-files
 ```
+
+### Required CI status check (`CI Gate`)
+
+The `main` branch ruleset requires the single **`CI Gate`** status check (`ci-gate` in
+`.github/workflows/test.yml`) to pass before merging. `CI Gate` runs with `if: always()` and
+aggregates the results of all jobs in `.github/workflows/test.yml` (`core`, `android`,
+`android-lint`, `push-relay`, and `push-relay-docker`).
+
+If you add, rename, or remove a job in `.github/workflows/test.yml`, update `ci-gate`'s `needs`
+list and result check in the same pull request so branch protection stays synchronized without
+manual repository ruleset edits.
 
 ---
 
@@ -132,7 +157,8 @@ or `BREAKING CHANGE:` for breaking changes.
 ## Pull requests
 
 1. Branch from `main` (`feat/<name>`, `fix/<name>`) and open the pull request against `main`.
-2. Verify Cargo, Gradle, Go (if `push-relay/` changed), and `pre-commit` checks pass locally.
+2. Verify Cargo, Gradle, Go (if `push-relay/` changed), and `pre-commit` checks pass locally, and
+   ensure the required `CI Gate` check passes on the pull request.
 3. Say which Android device or emulator you tested on for runtime/UI changes, not only unit tests.
 4. Explain what changed and why; link the issue (`Closes #123`).
 5. Say so when you add a native dependency or change `core/`: reviewers need to rebuild with

@@ -219,7 +219,10 @@ fn setting_a_reminder_replaces_the_previous_one_of_the_thread() {
     store.set_reminder(old.latest.id, 8_000).unwrap();
 
     assert_eq!(store.pending_reminders().unwrap(), vec![old.latest.id]);
-    assert_eq!(snoozed_thread_with(&store, "Subject 2").remind_at, Some(8_000));
+    assert_eq!(
+        snoozed_thread_with(&store, "Subject 2").remind_at,
+        Some(8_000)
+    );
 }
 
 #[test]
@@ -447,7 +450,10 @@ fn non_latest_reminder_and_equal_timestamps_keep_deterministic_latest_email_id()
 
     // Set and surface a reminder on the lower-id message; latest_email_id must remain newer_id.
     store.set_reminder(older_id, 9_500).unwrap();
-    assert_eq!(snoozed_thread_with(&store, "Subject 11").latest.id, newer_id);
+    assert_eq!(
+        snoozed_thread_with(&store, "Subject 11").latest.id,
+        newer_id
+    );
     assert_eq!(
         snoozed_thread_with(&store, "Subject 11").remind_at,
         Some(9_500)
@@ -507,7 +513,13 @@ fn snoozed_scope_orders_by_soonest_wake_time_and_supports_pagination_and_filters
 
     // Cursor pagination in ascending order
     let page1 = store
-        .list_threads(ThreadScope::Snoozed, &ThreadFilter::default(), None, None, 2)
+        .list_threads(
+            ThreadScope::Snoozed,
+            &ThreadFilter::default(),
+            None,
+            None,
+            2,
+        )
         .unwrap();
     assert_eq!(page1.threads.len(), 2);
     assert_eq!(page1.threads[0].remind_at, Some(10_000));
@@ -542,7 +554,10 @@ fn snoozed_scope_orders_by_soonest_wake_time_and_supports_pagination_and_filters
         .unwrap()
         .threads;
     assert_eq!(flagged_snoozed.len(), 1);
-    assert_eq!(flagged_snoozed[0].latest.subject.as_deref(), Some("Subject 3"));
+    assert_eq!(
+        flagged_snoozed[0].latest.subject.as_deref(),
+        Some("Subject 3")
+    );
 }
 
 #[test]
