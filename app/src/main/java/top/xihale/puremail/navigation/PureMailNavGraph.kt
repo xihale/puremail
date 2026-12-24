@@ -793,6 +793,7 @@ fun PureMailRouteContent(
                         onNavigate(Route.Thread(threadId = threadId, mailboxId = mailboxId, queueId = queueId))
                     },
                     onBack = onNavigateBack,
+                    onBundleDissolved = onNavigateBack,
                 )
             }
 

@@ -1706,6 +1706,10 @@ fun MailboxScreen(
                                             )
                                     },
                                     onBack = { selectedDetailTarget = null },
+                                    onBundleDissolved = {
+                                        lastAutoAdvancedFromTarget = null
+                                        selectedDetailTarget = null
+                                    },
                                 )
                             }
                         }

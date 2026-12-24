@@ -298,13 +298,6 @@ class MailboxViewModel(
                     loadThreads(showLoading = false, resetToHead = true)
                 }
         }
-        viewModelScope.launch {
-            mailRepository.streamRules
-                .drop(1)
-                .collect {
-                    loadThreads(showLoading = false)
-                }
-        }
         val initialFilter = currentThreadFilter()
         val initialCategory = activeCategoryOrNull()
         val initialBurstConfig = currentBurstConfig()
@@ -1472,11 +1465,15 @@ class MailboxViewModel(
         }
     }
 
-    fun unbundleBurst(bundle: InboxListItem.BurstBundle) {
+    fun unbundleBurst(
+        bundle: InboxListItem.BurstBundle,
+        undoMessage: String = DEFAULT_UNBUNDLE_UNDO_MESSAGE,
+    ) {
         unbundleBurst(
             accountId = bundle.accountId,
             mailboxId = bundle.mailboxId,
             streamKey = bundle.streamKey,
+            undoMessage = undoMessage,
         )
     }
 
@@ -1484,13 +1481,28 @@ class MailboxViewModel(
         accountId: String,
         mailboxId: String,
         streamKey: String,
+        undoMessage: String = DEFAULT_UNBUNDLE_UNDO_MESSAGE,
     ) {
         viewModelScope.launch {
-            settingsRepository.unbundleBurst(
-                accountId = accountId,
-                mailboxId = mailboxId,
-                streamKey = streamKey,
-            )
+            runSuspendCatching {
+                settingsRepository.unbundleBurst(
+                    accountId = accountId,
+                    mailboxId = mailboxId,
+                    streamKey = streamKey,
+                )
+                mailRepository.undoManager.enqueue(
+                    message = undoMessage,
+                    onUndo = {
+                        settingsRepository.rebundleBurst(
+                            accountId = accountId,
+                            mailboxId = mailboxId,
+                            streamKey = streamKey,
+                        )
+                    },
+                )
+            }.onFailure { err ->
+                reportError(err, R.string.burst_error_unbundle)
+            }
         }
     }
 
@@ -2048,8 +2060,11 @@ class MailboxViewModel(
         viewModelScope.launch {
             runSuspendCatching {
                 withContext(ioDispatcher) { mailRepository.undoManager.undo() }
+            }.onSuccess {
+                requestSoftReload()
+            }.onFailure { err ->
+                reportError(err, R.string.error_unknown)
             }
-            requestSoftReload()
         }
     }
 
@@ -2137,6 +2152,7 @@ class MailboxViewModel(
         const val REFRESH_SYNC_FINISH_TIMEOUT_MS = 30_000L
         const val MIN_REFRESH_INDICATOR_MS = 350L
         const val PREFETCH_TOP_THREADS = 6
+        const val DEFAULT_UNBUNDLE_UNDO_MESSAGE = "Bundle unbundled"
 
         /**
          * Merges an appended cursor page into [existingItems], preserving contiguous burst

@@ -1078,6 +1078,8 @@
     <string name="burst_action_mark_all_read">Mark all read</string>
     <string name="burst_action_archive_bundle">Archive bundle</string>
     <string name="burst_action_unbundle">Unbundle</string>
+    <string name="burst_undo_unbundled">Bundle unbundled</string>
+    <string name="burst_error_unbundle">Failed to unbundle stream</string>
     <string name="burst_action_delivery_cadence">Cadence</string>
     <string name="burst_digest_empty_title">All caught up</string>
     <string name="burst_digest_empty_subtitle">No messages left</string>
