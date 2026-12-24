@@ -43,6 +43,7 @@ import top.xihale.puremail.data.TimeFormatPreference
 import top.xihale.puremail.data.buildDraftPayload
 import top.xihale.puremail.feature.inbox.formatFullDateTime
 import top.xihale.puremail.navigation.RouteLaunchState
+import top.xihale.puremail.util.HtmlPlainText
 import top.xihale.puremail.util.UserFacingErrorMapper
 import top.xihale.puremail.util.isValidEmailAddress
 import top.xihale.puremail.util.runSuspendCatching
@@ -571,6 +572,7 @@ class ComposeViewModel(
                                 toList = emptyList()
                                 ccList = emptyList()
                                 subject = prefixSubject(refEmail.subject.orEmpty(), "Fwd:")
+
                                 quotedText =
                                     buildForwardedBlock(
                                         email = refEmail,
@@ -2347,9 +2349,15 @@ private fun formatAddressForStorage(address: Address): String = address.name?.ta
 
 private fun extractPlainBodyText(body: top.xihale.puremail.core.RenderedBody?): String =
     body?.text?.takeIf { it.isNotBlank() }
-        ?: body?.html?.let(::stripHtmlToPlainText).orEmpty()
-
-private fun stripHtmlToPlainText(html: String): String = ComposeRichText.stripHtmlToPlainText(html)
+        ?: body
+            ?.html
+            ?.let {
+                HtmlPlainText.stripToPlainText(
+                    rawHtml = it,
+                    inlineTagReplacement = "",
+                    blockTagMode = HtmlPlainText.BlockTagMode.OPEN_AND_CLOSE,
+                )
+            }.orEmpty()
 
 internal data class ParsedMailto(
     val to: List<String> = emptyList(),
