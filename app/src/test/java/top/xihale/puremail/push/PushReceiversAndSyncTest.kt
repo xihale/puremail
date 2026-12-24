@@ -5,9 +5,12 @@ import android.content.Intent
 import androidx.work.ListenableWorker
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import top.xihale.puremail.core.Category
@@ -643,6 +646,98 @@ class PushReceiversAndSyncTest {
                     streamKey = "list:news.example.org",
                     threadIds = listOf(first.threadId, second.threadId),
                 )
-            assertTrue(bundleId.startsWith("notif_digest:list:news.example.org:"))
+            assertTrue(bundleId.startsWith("${MailRepository.NOTIFICATION_DIGEST_BUNDLE_PREFIX}list:news.example.org:"))
+        }
+
+    @Test
+    fun observeBurstBundle_hydratesSingleStreamCoalescedBurstAndMultiStreamScheduledDigest() =
+        runBlocking {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settings = InMemorySettingsRepository()
+            val scope = CoroutineScope(SupervisorJob())
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(scope), scope)
+            repo.boot()
+
+            val unified = repo.listThreads(scope = ThreadScope.Unified, limit = 50).threads
+            assertTrue(unified.size >= 2)
+            val first = unified[0]
+            val second = unified[1]
+
+            // Single-stream coalesced burst launched from notification
+            val singleStreamKey = "list:news.example.org"
+            val singleBundleId =
+                buildDigestBundleId(
+                    accountId = first.accountId,
+                    streamKey = singleStreamKey,
+                    threadIds = listOf(first.threadId),
+                )
+            val singleBundle =
+                repo
+                    .observeBurstBundle(
+                        accountId = first.accountId,
+                        mailboxId = first.mailboxId,
+                        streamKey = singleStreamKey,
+                        bundleId = singleBundleId,
+                        memberThreadIds = listOf(first.threadId),
+                        fallbackStreamLabel = "News Digest",
+                        fallbackWindowStart = 100.0,
+                        fallbackWindowEnd = 200.0,
+                    ).first()
+
+            assertNotNull(singleBundle)
+            assertEquals(singleBundleId, singleBundle!!.bundleId)
+            assertEquals(singleStreamKey, singleBundle.streamKey)
+            assertEquals("News Digest", singleBundle.streamLabel)
+            assertEquals(1, singleBundle.totalCount)
+            assertEquals(if (first.unreadCount > 0) 1 else 0, singleBundle.unreadCount)
+            assertEquals(listOf(first.threadId), singleBundle.threads.map { it.threadId })
+            assertEquals(first.lastReceivedAt, singleBundle.windowStart, 0.0)
+            assertEquals(first.lastReceivedAt, singleBundle.windowEnd, 0.0)
+
+            // Multi-stream scheduled digest with empty streamKey and blank mailboxId
+            val multiBundleId =
+                buildDigestBundleId(
+                    accountId = "",
+                    streamKey = "",
+                    threadIds = listOf(first.threadId, second.threadId),
+                )
+            val multiBundle =
+                repo
+                    .observeBurstBundle(
+                        accountId = "",
+                        mailboxId = "",
+                        streamKey = "",
+                        bundleId = multiBundleId,
+                        memberThreadIds = listOf(first.threadId, second.threadId),
+                        fallbackStreamLabel = "Daily Digest",
+                        fallbackWindowStart = 100.0,
+                        fallbackWindowEnd = 200.0,
+                    ).first()
+
+            assertNotNull(multiBundle)
+            assertEquals(multiBundleId, multiBundle!!.bundleId)
+            assertEquals("", multiBundle.streamKey)
+            assertEquals("Daily Digest", multiBundle.streamLabel)
+            assertEquals(2, multiBundle.totalCount)
+            assertEquals(
+                listOf(first, second).count { it.unreadCount > 0 },
+                multiBundle.unreadCount,
+            )
+            assertEquals(setOf(first.threadId, second.threadId), multiBundle.threads.map { it.threadId }.toSet())
+            assertEquals(minOf(first.lastReceivedAt, second.lastReceivedAt), multiBundle.windowStart, 0.0)
+            assertEquals(maxOf(first.lastReceivedAt, second.lastReceivedAt), multiBundle.windowEnd, 0.0)
+
+            // Already-archived or missing thread IDs emit null so BurstDigestScreen renders EmptyState
+            val emptyBundle =
+                repo
+                    .observeBurstBundle(
+                        accountId = first.accountId,
+                        mailboxId = first.mailboxId,
+                        streamKey = "",
+                        bundleId = "${MailRepository.NOTIFICATION_DIGEST_BUNDLE_PREFIX}digest:missing-1",
+                        memberThreadIds = listOf("missing-1"),
+                        fallbackStreamLabel = "Daily Digest",
+                    ).first()
+            assertNull(emptyBundle)
         }
 }
