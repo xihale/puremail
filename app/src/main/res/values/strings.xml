@@ -174,6 +174,7 @@
     <string name="compose_sent_from_footer">Sent from PureMail</string>
     <string name="compose_hide_quoted">Hide quoted message</string>
     <string name="compose_show_quoted">Show quoted message</string>
+    <string name="compose_remove_quoted">Remove quoted message</string>
     <string name="compose_alias_format">Alias · %1$s</string>
     <string name="compose_remove_recipient">Remove %1$s</string>
     <string name="compose_add_recipient">Add recipient</string>
@@ -471,6 +472,8 @@
     <string name="thread_no_subject">(No subject)</string>
     <string name="thread_remote_images_blocked">Remote images blocked</string>
     <string name="thread_load_remote_images">Load</string>
+    <string name="thread_load_remote_images_once">Load once</string>
+    <string name="thread_always_show_remote_images_from_sender">Always show from this sender</string>
     <string name="thread_share_source_title">Share message source</string>
     <string name="thread_saved_source_to">Saved source to %1$s</string>
     <string name="thread_cd_archive">Archive</string>
@@ -675,6 +678,12 @@
     <string name="settings_reading_section_privacy_layout">Message privacy &amp; layout</string>
     <string name="settings_reading_remote_images_title">Load remote images</string>
     <string name="settings_reading_remote_images_subtitle">Automatically load external images in messages</string>
+    <string name="settings_reading_trusted_image_senders_title">Trusted image senders</string>
+    <string name="settings_reading_trusted_image_senders_empty">No trusted senders yet</string>
+    <string name="settings_reading_trusted_image_senders_description">Remote images from these senders load automatically even when global loading is off.</string>
+    <string name="settings_reading_trusted_image_senders_empty_detail">Tap “Always show from this sender” in a message banner to trust a sender.</string>
+    <string name="settings_reading_trusted_image_senders_clear_all">Clear all</string>
+    <string name="settings_reading_trusted_image_senders_remove_cd">Remove %1$s</string>
     <string name="settings_reading_contact_pictures_title">Contact pictures</string>
     <string name="settings_reading_contact_pictures_subtitle">Show sender avatars when available</string>
     <string name="settings_reading_categories_title">Inbox categories</string>
@@ -1080,6 +1089,8 @@
     <string name="burst_action_mark_all_read">Mark all read</string>
     <string name="burst_action_archive_bundle">Archive bundle</string>
     <string name="burst_action_unbundle">Unbundle</string>
+    <string name="burst_undo_unbundled">Bundle unbundled</string>
+    <string name="burst_error_unbundle">Failed to unbundle stream</string>
     <string name="burst_action_delivery_cadence">Cadence</string>
     <string name="burst_digest_empty_title">All caught up</string>
     <string name="burst_digest_empty_subtitle">No messages left</string>
@@ -1298,6 +1309,10 @@
     <plurals name="settings_undo_send_seconds">
         <item quantity="one">%1$d second</item>
         <item quantity="other">%1$d seconds</item>
+    </plurals>
+    <plurals name="settings_reading_trusted_image_senders_count">
+        <item quantity="one">%1$d trusted sender</item>
+        <item quantity="other">%1$d trusted senders</item>
     </plurals>
     <plurals name="storage_item_attachments_subtitle">
         <item quantity="one">%1$s · %2$d file</item>

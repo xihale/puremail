@@ -11,6 +11,8 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math"
+	"math/rand/v2"
 	"net"
 	"os"
 	"strconv"
@@ -103,10 +105,94 @@ type AccountWatcher interface {
 // strict greeting synchronization, hard command watchdogs, optional SOCKS5/HTTP proxy,
 // and automatic NOOP+STATUS fallback.
 type IDLEWatcher struct {
-	IdleRefresh  time.Duration
-	PollInterval time.Duration
-	DebugWriter  io.Writer
-	Proxy        ProxyConfig
+	IdleRefresh    time.Duration
+	PollInterval   time.Duration
+	InitialBackoff time.Duration
+	MaxBackoff     time.Duration
+	DebugWriter    io.Writer
+	Proxy          ProxyConfig
+	RandFloat64    func() float64 // optional [0.0, 1.0) random source for tests; defaults to math/rand/v2.Float64
+
+	// sessionFunc optionally overrides runSession in unit tests.
+	sessionFunc func(
+		ctx context.Context,
+		spec AccountSpec,
+		mailbox string,
+		port int,
+		refreshInterval time.Duration,
+		pollInterval time.Duration,
+		state *mailboxState,
+		onWakeup WakeupHandler,
+	) (bool, error)
+}
+
+func unitRand(fn func() float64) float64 {
+	var r float64
+	if fn != nil {
+		r = fn()
+	} else {
+		r = rand.Float64()
+	}
+	if r < 0 || math.IsNaN(r) {
+		return 0
+	}
+	if r >= 1 {
+		return math.Nextafter(1, 0)
+	}
+	return r
+}
+
+// jitterBackoff applies equal jitter in [base/2, base], capped at maxCap.
+func jitterBackoff(base, maxCap time.Duration, randFn func() float64) time.Duration {
+	if base <= 0 {
+		return 0
+	}
+	if maxCap > 0 && base > maxCap {
+		base = maxCap
+	}
+	half := base / 2
+	span := base - half
+	delay := half + time.Duration(unitRand(randFn)*float64(span))
+	if maxCap > 0 && delay > maxCap {
+		delay = maxCap
+	}
+	if delay <= 0 {
+		delay = time.Nanosecond
+	}
+	return delay
+}
+
+// jitterIdleRefresh applies downward bounded jitter in [0.75*interval, interval]
+// so IDLE refresh stays strictly at or below interval (preserving QQ Mail's 30s bound).
+func jitterIdleRefresh(interval time.Duration, randFn func() float64) time.Duration {
+	if interval <= 0 {
+		return 0
+	}
+	minInterval := interval - interval/4
+	span := interval - minInterval
+	delay := minInterval + time.Duration(unitRand(randFn)*float64(span))
+	if delay > interval {
+		delay = interval
+	}
+	if delay <= 0 {
+		delay = interval
+	}
+	return delay
+}
+
+// jitterPollInterval applies symmetric bounded jitter in [0.80*interval, 1.20*interval].
+func jitterPollInterval(interval time.Duration, randFn func() float64) time.Duration {
+	if interval <= 0 {
+		return 0
+	}
+	delta := interval / 5
+	minInterval := interval - delta
+	maxInterval := interval + delta
+	delay := minInterval + time.Duration(unitRand(randFn)*float64(maxInterval-minInterval))
+	if delay <= 0 {
+		delay = time.Nanosecond
+	}
+	return delay
 }
 
 // validateTLSMode normalizes and validates spec.TLSMode, rejecting plaintext "none".
@@ -153,35 +239,53 @@ func (w IDLEWatcher) Watch(ctx context.Context, spec AccountSpec, onWakeup Wakeu
 		pollInterval = defaultPollInterval
 	}
 
+	initBackoff := w.InitialBackoff
+	if initBackoff <= 0 {
+		initBackoff = initialBackoff
+	}
+	maxB := w.MaxBackoff
+	if maxB <= 0 {
+		maxB = maxBackoff
+	}
+	if initBackoff > maxB {
+		initBackoff = maxB
+	}
+	runSess := w.runSession
+	if w.sessionFunc != nil {
+		runSess = w.sessionFunc
+	}
+
 	accLogID := netutil.RedactAccountID(spec.AccountID)
-	backoff := initialBackoff
+	backoff := initBackoff
 	state := &mailboxState{}
 	for {
 		if ctx.Err() != nil {
 			return nil
 		}
 
-		connected, err := w.runSession(ctx, spec, mailbox, port, refreshInterval, pollInterval, state, onWakeup)
+		connected, err := runSess(ctx, spec, mailbox, port, refreshInterval, pollInterval, state, onWakeup)
 		if ctx.Err() != nil {
 			return nil
 		}
 		if connected {
-			backoff = initialBackoff
+			backoff = initBackoff
 		}
+		delay := jitterBackoff(backoff, maxB, w.RandFloat64)
 		if err != nil {
-			log.Printf("imap watcher [%s/%s]: %v (reconnecting in %s)", accLogID, spec.Host, err, backoff)
+			log.Printf("imap watcher [%s/%s]: %v (reconnecting in %s)", accLogID, spec.Host, err, delay)
 		}
 
-		timer := time.NewTimer(backoff)
+		timer := time.NewTimer(delay)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
 			return nil
 		case <-timer.C:
 		}
-		backoff *= 2
-		if backoff > maxBackoff {
-			backoff = maxBackoff
+		if backoff > maxB/2 {
+			backoff = maxB
+		} else {
+			backoff *= 2
 		}
 	}
 }
@@ -267,8 +371,8 @@ func (r *redactingDebugWriter) Write(p []byte) (int, error) {
 func (r *redactingDebugWriter) scrubLine(line string) string {
 	ending := "\n"
 	trimmed := strings.TrimSuffix(line, "\n")
-	if strings.HasSuffix(trimmed, "\r") {
-		trimmed = strings.TrimSuffix(trimmed, "\r")
+	if before, ok := strings.CutSuffix(trimmed, "\r"); ok {
+		trimmed = before
 		ending = "\r\n"
 	}
 
@@ -524,6 +628,47 @@ func (w IDLEWatcher) runSession(
 	return true, err
 }
 
+func handleUnilateralUpdate(count uint32, state *mailboxState, fireWakeup func(uid uint32)) {
+	c := count
+	if state.observe(&c, 0) && fireWakeup != nil {
+		fireWakeup(uint32(state.lastUIDNext))
+	}
+}
+
+func pollMailboxStatus(
+	ctx context.Context,
+	client *imapclient.Client,
+	abortConn func(),
+	mailbox string,
+	state *mailboxState,
+	fireWakeup func(uid uint32),
+	noopErrLabel string,
+	statusErrLabel string,
+) error {
+	var statusData *goimap.StatusData
+	if err := runWithWatchdog(ctx, pollCmdTimeout, abortConn, func() error {
+		if err := client.Noop().Wait(); err != nil {
+			return fmt.Errorf("%s: %w", noopErrLabel, err)
+		}
+		var stErr error
+		statusData, stErr = client.Status(mailbox, &goimap.StatusOptions{
+			NumMessages: true,
+			UIDNext:     true,
+		}).Wait()
+		if stErr != nil {
+			return fmt.Errorf("%s: %w", statusErrLabel, stErr)
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+
+	if statusData != nil && state.observe(statusData.NumMessages, statusData.UIDNext) && fireWakeup != nil {
+		fireWakeup(uint32(state.lastUIDNext))
+	}
+	return nil
+}
+
 func (w IDLEWatcher) runIdleLoop(
 	ctx context.Context,
 	client *imapclient.Client,
@@ -535,6 +680,7 @@ func (w IDLEWatcher) runIdleLoop(
 	fireWakeup func(uid uint32),
 ) (fallbackToPoll bool, err error) {
 	idleEnteredOnce := false
+	statusErrLabel := fmt.Sprintf("status %s after idle refresh", mailbox)
 	for {
 		if ctx.Err() != nil {
 			return false, nil
@@ -558,7 +704,7 @@ func (w IDLEWatcher) runIdleLoop(
 			idleDone <- idleCmd.Wait()
 		}()
 
-		refreshTimer := time.NewTimer(refreshInterval)
+		refreshTimer := time.NewTimer(jitterIdleRefresh(refreshInterval, w.RandFloat64))
 		refreshNeeded := false
 
 	idleLoop:
@@ -593,33 +739,22 @@ func (w IDLEWatcher) runIdleLoop(
 				break idleLoop
 
 			case count := <-updates:
-				c := count
-				if state.observe(&c, 0) {
-					fireWakeup(uint32(state.lastUIDNext))
-				}
+				handleUnilateralUpdate(count, state, fireWakeup)
 			}
 		}
 
 		if refreshNeeded {
-			var statusData *goimap.StatusData
-			if err := runWithWatchdog(ctx, pollCmdTimeout, abortConn, func() error {
-				if err := client.Noop().Wait(); err != nil {
-					return fmt.Errorf("noop after idle refresh: %w", err)
-				}
-				var stErr error
-				statusData, stErr = client.Status(mailbox, &goimap.StatusOptions{
-					NumMessages: true,
-					UIDNext:     true,
-				}).Wait()
-				if stErr != nil {
-					return fmt.Errorf("status %s after idle refresh: %w", mailbox, stErr)
-				}
-				return nil
-			}); err != nil {
+			if err := pollMailboxStatus(
+				ctx,
+				client,
+				abortConn,
+				mailbox,
+				state,
+				fireWakeup,
+				"noop after idle refresh",
+				statusErrLabel,
+			); err != nil {
 				return false, err
-			}
-			if statusData != nil && state.observe(statusData.NumMessages, statusData.UIDNext) {
-				fireWakeup(uint32(state.lastUIDNext))
 			}
 		}
 	}
@@ -635,8 +770,9 @@ func (w IDLEWatcher) runPollLoop(
 	state *mailboxState,
 	fireWakeup func(uid uint32),
 ) error {
-	ticker := time.NewTicker(pollInterval)
-	defer ticker.Stop()
+	timer := time.NewTimer(jitterPollInterval(pollInterval, w.RandFloat64))
+	defer timer.Stop()
+	statusErrLabel := fmt.Sprintf("poll status %s", mailbox)
 
 	for {
 		select {
@@ -644,33 +780,22 @@ func (w IDLEWatcher) runPollLoop(
 			return nil
 
 		case count := <-updates:
-			c := count
-			if state.observe(&c, 0) {
-				fireWakeup(uint32(state.lastUIDNext))
-			}
+			handleUnilateralUpdate(count, state, fireWakeup)
 
-		case <-ticker.C:
-			var statusData *goimap.StatusData
-			if err := runWithWatchdog(ctx, pollCmdTimeout, abortConn, func() error {
-				if err := client.Noop().Wait(); err != nil {
-					return fmt.Errorf("poll noop: %w", err)
-				}
-				var stErr error
-				statusData, stErr = client.Status(mailbox, &goimap.StatusOptions{
-					NumMessages: true,
-					UIDNext:     true,
-				}).Wait()
-				if stErr != nil {
-					return fmt.Errorf("poll status %s: %w", mailbox, stErr)
-				}
-				return nil
-			}); err != nil {
+		case <-timer.C:
+			if err := pollMailboxStatus(
+				ctx,
+				client,
+				abortConn,
+				mailbox,
+				state,
+				fireWakeup,
+				"poll noop",
+				statusErrLabel,
+			); err != nil {
 				return err
 			}
-
-			if statusData != nil && state.observe(statusData.NumMessages, statusData.UIDNext) {
-				fireWakeup(uint32(state.lastUIDNext))
-			}
+			timer.Reset(jitterPollInterval(pollInterval, w.RandFloat64))
 		}
 	}
 }
@@ -701,8 +826,31 @@ func NewManager(watcher AccountWatcher) *Manager {
 
 // SyncUser reconciles active watchers for userID with accounts.
 // Unchanged AccountSpec entries keep their existing live IMAP session; only removed
-// or modified accounts are restarted.
+// or modified accounts are restarted immediately.
 func (m *Manager) SyncUser(parentCtx context.Context, userID string, accounts []AccountSpec, onWakeup WakeupHandler) {
+	m.syncUser(parentCtx, userID, accounts, onWakeup, nil)
+}
+
+// SyncUserStaggered reconciles active watchers for userID with accounts, delaying
+// the initial Watch invocation for each newly started watcher by the duration
+// returned by delayFn while respecting context cancellation.
+func (m *Manager) SyncUserStaggered(
+	parentCtx context.Context,
+	userID string,
+	accounts []AccountSpec,
+	onWakeup WakeupHandler,
+	delayFn func() time.Duration,
+) {
+	m.syncUser(parentCtx, userID, accounts, onWakeup, delayFn)
+}
+
+func (m *Manager) syncUser(
+	parentCtx context.Context,
+	userID string,
+	accounts []AccountSpec,
+	onWakeup WakeupHandler,
+	delayFn func() time.Duration,
+) {
 	desired := make(map[string]AccountSpec, len(accounts))
 	for _, spec := range accounts {
 		if strings.TrimSpace(spec.AccountID) == "" || strings.TrimSpace(spec.Host) == "" {
@@ -741,10 +889,26 @@ func (m *Manager) SyncUser(parentCtx context.Context, userID string, accounts []
 		if _, kept := userMap[accID]; kept {
 			continue
 		}
+		var startDelay time.Duration
+		if delayFn != nil {
+			startDelay = delayFn()
+		}
 		ctx, cancel := context.WithCancel(parentCtx)
 		userMap[accID] = watcherEntry{spec: spec, cancel: cancel}
 		specCopy := spec
 		go func() {
+			if startDelay > 0 {
+				timer := time.NewTimer(startDelay)
+				select {
+				case <-ctx.Done():
+					timer.Stop()
+					return
+				case <-timer.C:
+				}
+			}
+			if ctx.Err() != nil {
+				return
+			}
 			_ = m.watcher.Watch(ctx, specCopy, onWakeup)
 		}()
 	}

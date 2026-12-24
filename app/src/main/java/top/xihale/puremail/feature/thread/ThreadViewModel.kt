@@ -6,6 +6,8 @@ import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Job
@@ -391,6 +393,13 @@ class ThreadViewModel(
 
     fun allowRemoteImages(emailId: String) {
         _uiState.update { it.copy(remoteImagesAllowedIds = it.remoteImagesAllowedIds + emailId) }
+    }
+
+    fun alwaysAllowRemoteImagesFromSender(senderEmail: String) {
+        val normalized = SettingsRepository.normalizeAllowedRemoteImageSender(senderEmail) ?: return
+        viewModelScope.launch {
+            settingsRepository.allowRemoteImageSender(normalized)
+        }
     }
 
     private fun emitError(
@@ -811,9 +820,20 @@ class ThreadViewModel(
                     }
                 }
 
+                val currentSettings = settings.value
+                val allowedEmailIds = _uiState.value.remoteImagesAllowedIds
                 val allowRemoteImages =
-                    settings.value.loadRemoteImages ||
-                        targetEmails.all { it.id in _uiState.value.remoteImagesAllowedIds }
+                    currentSettings.loadRemoteImages ||
+                        targetEmails.all { email ->
+                            email.id in allowedEmailIds ||
+                                SettingsRepository
+                                    .normalizeAllowedRemoteImageSender(
+                                        email.from
+                                            .firstOrNull()
+                                            ?.email
+                                            .orEmpty(),
+                                    )?.let { it in currentSettings.allowedRemoteImageSenders } == true
+                        }
 
                 val printableMessages =
                     targetEmails.map { email ->
@@ -845,23 +865,24 @@ class ThreadViewModel(
     companion object {
         private const val TAG = "ThreadViewModel"
         const val BODY_LOAD_TIMEOUT_MS: Long = 15_000L
-    }
 
-    class Factory(
-        private val mailRepository: MailRepository,
-        private val settingsRepository: SettingsRepository,
-        private val threadId: String,
-        private val mailboxId: String,
-        private val initiallyActive: Boolean = true,
-    ) : ViewModelProvider.Factory {
-        @Suppress("UNCHECKED_CAST")
-        override fun <T : ViewModel> create(modelClass: Class<T>): T =
-            ThreadViewModel(
-                mailRepository = mailRepository,
-                settingsRepository = settingsRepository,
-                threadId = threadId,
-                mailboxId = mailboxId,
-                initiallyActive = initiallyActive,
-            ) as T
+        fun factory(
+            mailRepository: MailRepository,
+            settingsRepository: SettingsRepository,
+            threadId: String,
+            mailboxId: String,
+            initiallyActive: Boolean = true,
+        ): ViewModelProvider.Factory =
+            viewModelFactory {
+                initializer {
+                    ThreadViewModel(
+                        mailRepository = mailRepository,
+                        settingsRepository = settingsRepository,
+                        threadId = threadId,
+                        mailboxId = mailboxId,
+                        initiallyActive = initiallyActive,
+                    )
+                }
+            }
     }
 }

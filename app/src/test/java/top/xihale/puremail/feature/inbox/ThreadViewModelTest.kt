@@ -749,6 +749,30 @@ class ThreadViewModelTest {
         }
 
     @Test
+    fun alwaysAllowRemoteImagesFromSenderPersistsNormalizedEmailAndIgnoresInvalid() =
+        runTest {
+            val (settings, repo) = createRepo(backgroundScope)
+            repo.boot()
+
+            val vm = ThreadViewModel(repo, settings, threadId = "201", mailboxId = "1")
+            advanceUntilIdle()
+
+            vm.alwaysAllowRemoteImagesFromSender("")
+            vm.alwaysAllowRemoteImagesFromSender("   ")
+            vm.alwaysAllowRemoteImagesFromSender("not-a-valid-email")
+            advanceUntilIdle()
+            assertTrue(
+                settings.settings.value.allowedRemoteImageSenders
+                    .isEmpty(),
+            )
+
+            vm.alwaysAllowRemoteImagesFromSender("  Digest@GitHub.COM ")
+            vm.alwaysAllowRemoteImagesFromSender("digest@github.com")
+            advanceUntilIdle()
+            assertEquals(setOf("digest@github.com"), settings.settings.value.allowedRemoteImageSenders)
+        }
+
+    @Test
     fun printThreadFetchesUnloadedCollapsedBodiesAndEmitsPrintDocument() =
         runTest {
             val (settings, repo) = createRepo(backgroundScope)
@@ -783,6 +807,34 @@ class ThreadViewModelTest {
             val vm = ThreadViewModel(repo, settings, threadId = "201", mailboxId = "1")
             advanceUntilIdle()
             vm.allowRemoteImages("101")
+
+            vm.events.test {
+                vm.printMessage("101")
+                advanceUntilIdle()
+
+                val event = awaitItem() as ThreadEvent.PrintDocument
+                assertEquals(1, event.messages.size)
+                assertTrue(event.allowRemoteImages)
+                cancelAndIgnoreRemainingEvents()
+            }
+        }
+
+    @Test
+    fun printMessageRespectsPersistedSenderRemoteImageAllowlist() =
+        runTest {
+            val (settings, repo) = createRepo(backgroundScope)
+            repo.boot()
+
+            val vm = ThreadViewModel(repo, settings, threadId = "201", mailboxId = "1")
+            advanceUntilIdle()
+            val senderEmail =
+                vm.uiState.value.emails
+                    .first { it.id == "101" }
+                    .from
+                    .first()
+                    .email
+            vm.alwaysAllowRemoteImagesFromSender(senderEmail)
+            advanceUntilIdle()
 
             vm.events.test {
                 vm.printMessage("101")

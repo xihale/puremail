@@ -104,7 +104,7 @@ func TestUnifiedPushProviderReusesKeepAliveConnection(t *testing.T) {
 	defer srv.Close()
 
 	p := NewUnifiedPushProvider()
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		if err := p.Send(context.Background(), srv.URL, WakeupPayload{AccountID: "acc-1", UID: uint32(i + 1)}); err != nil {
 			t.Fatalf("Send #%d failed: %v", i, err)
 		}
