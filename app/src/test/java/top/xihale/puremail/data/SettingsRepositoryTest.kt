@@ -305,6 +305,25 @@ class SettingsRepositoryTest {
     }
 
     @Test
+    fun `device contacts suggestions and banner dismissal persist and re-enabling clears dismissal`() =
+        runTest {
+            val repo = InMemorySettingsRepository()
+            assertTrue(repo.settings.value.deviceContactsSuggestionsEnabled)
+            assertFalse(repo.settings.value.contactsPermissionBannerDismissed)
+
+            repo.setContactsPermissionBannerDismissed(true)
+            assertTrue(repo.settings.value.contactsPermissionBannerDismissed)
+
+            repo.setDeviceContactsSuggestionsEnabled(false)
+            assertFalse(repo.settings.value.deviceContactsSuggestionsEnabled)
+            assertTrue(repo.settings.value.contactsPermissionBannerDismissed)
+
+            repo.setDeviceContactsSuggestionsEnabled(true)
+            assertTrue(repo.settings.value.deviceContactsSuggestionsEnabled)
+            assertFalse(repo.settings.value.contactsPermissionBannerDismissed)
+        }
+
+    @Test
     fun `allowedRemoteImageSenders normalizes, deduplicates, removes, clears, and round-trips JSON`() =
         runTest {
             val repo = InMemorySettingsRepository()

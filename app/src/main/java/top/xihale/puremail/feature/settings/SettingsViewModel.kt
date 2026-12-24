@@ -195,6 +195,10 @@ class SettingsViewModel(
         viewModelScope.launch { settingsRepository.setContactPictures(enabled) }
     }
 
+    fun setDeviceContactsSuggestionsEnabled(enabled: Boolean) {
+        viewModelScope.launch { settingsRepository.setDeviceContactsSuggestionsEnabled(enabled) }
+    }
+
     fun setCategoriesEnabled(enabled: Boolean) {
         viewModelScope.launch { settingsRepository.setCategoriesEnabled(enabled) }
     }

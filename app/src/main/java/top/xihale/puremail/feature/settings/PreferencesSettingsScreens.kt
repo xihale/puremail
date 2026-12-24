@@ -1,7 +1,14 @@
 package top.xihale.puremail.feature.settings
 
+import android.Manifest
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -63,6 +70,7 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -114,6 +122,7 @@ import top.xihale.puremail.ui.icons.Archive
 import top.xihale.puremail.ui.icons.Bedtime
 import top.xihale.puremail.ui.icons.BrightnessAuto
 import top.xihale.puremail.ui.icons.CloudSync
+import top.xihale.puremail.ui.icons.Contacts
 import top.xihale.puremail.ui.icons.Contrast
 import top.xihale.puremail.ui.icons.DarkMode
 import top.xihale.puremail.ui.icons.DeleteOutline
@@ -322,6 +331,30 @@ fun ReadingSettingsScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val settings = state.settings
+    val context = LocalContext.current
+    var hasContactsPermission by remember(context) {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.READ_CONTACTS,
+            ) == PackageManager.PERMISSION_GRANTED,
+        )
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        hasContactsPermission =
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.READ_CONTACTS,
+            ) == PackageManager.PERMISSION_GRANTED
+    }
+    var contactsPermissionRequested by remember { mutableStateOf(false) }
+    val contactsPermissionLauncher =
+        rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.RequestPermission(),
+        ) { granted ->
+            contactsPermissionRequested = true
+            hasContactsPermission = granted
+        }
     var pickingSwipeLeft by remember { mutableStateOf(false) }
     var pickingSwipeRight by remember { mutableStateOf(false) }
     var pickingAutoAdvance by remember { mutableStateOf(false) }
@@ -504,15 +537,57 @@ fun ReadingSettingsScreen(
 
             SectionHeader(stringResource(R.string.settings_reading_section_sending))
             SectionCard(
-                itemCount = 1,
+                itemCount = 2,
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-            ) {
-                SectionItem(
-                    title = stringResource(R.string.settings_reading_undo_send),
-                    subtitle = undoSendDelayLabel(settings.undoSendDelaySeconds),
-                    icon = Icons.Rounded.Schedule,
-                    onClick = { pickingUndoSendDelay = true },
-                )
+            ) { index ->
+                when (index) {
+                    0 -> {
+                        SectionItem(
+                            title = stringResource(R.string.settings_reading_undo_send),
+                            subtitle = undoSendDelayLabel(settings.undoSendDelaySeconds),
+                            icon = Icons.Rounded.Schedule,
+                            onClick = { pickingUndoSendDelay = true },
+                        )
+                    }
+
+                    else -> {
+                        val contactsToggleChecked = settings.deviceContactsSuggestionsEnabled && hasContactsPermission
+                        val contactsSubtitle =
+                            when {
+                                !settings.deviceContactsSuggestionsEnabled -> {
+                                    stringResource(R.string.settings_reading_device_contacts_subtitle_disabled)
+                                }
+
+                                hasContactsPermission -> {
+                                    stringResource(R.string.settings_reading_device_contacts_subtitle_enabled)
+                                }
+
+                                else -> {
+                                    stringResource(R.string.settings_reading_device_contacts_subtitle_permission_needed)
+                                }
+                            }
+                        SectionSwitchItem(
+                            title = stringResource(R.string.settings_reading_device_contacts_title),
+                            subtitle = contactsSubtitle,
+                            icon = Icons.Outlined.Contacts,
+                            checked = contactsToggleChecked,
+                            onCheckedChange = { enabled ->
+                                viewModel.setDeviceContactsSuggestionsEnabled(enabled)
+                                if (enabled && !hasContactsPermission) {
+                                    if (!contactsPermissionRequested) {
+                                        contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
+                                    } else {
+                                        val intent =
+                                            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                                data = Uri.fromParts("package", context.packageName, null)
+                                            }
+                                        runCatching { context.startActivity(intent) }
+                                    }
+                                }
+                            },
+                        )
+                    }
+                }
             }
 
             Spacer(modifier = Modifier.height(OpenMailboxSpacing.xxl))

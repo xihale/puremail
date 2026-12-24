@@ -82,6 +82,7 @@ interface AppContainer {
     val syncScheduler: SyncScheduler
     val appLockManager: AppLockManager
     val diagnosticLogStore: DiagnosticLogStore
+    val deviceContactsRepository: DeviceContactsRepository
 
     suspend fun setInstantPushEnabled(enabled: Boolean)
 
@@ -225,6 +226,10 @@ class DefaultAppContainer(
 
     override val appLockManager: AppLockManager by lazy {
         AppLockManager(onLocked = { secretStore.clearCache() })
+    }
+
+    override val deviceContactsRepository: DeviceContactsRepository by lazy {
+        AndroidDeviceContactsRepository(appContext)
     }
 
     override suspend fun setInstantPushEnabled(enabled: Boolean) {

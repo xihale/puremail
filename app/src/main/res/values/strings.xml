@@ -191,6 +191,13 @@
     <string name="compose_alias_format">Alias · %1$s</string>
     <string name="compose_remove_recipient">Remove %1$s</string>
     <string name="compose_add_recipient">Add recipient</string>
+    <string name="compose_pick_contact">Add from contacts</string>
+    <string name="compose_contacts_banner_message">Include Android phonebook contacts in suggestions</string>
+    <string name="compose_contacts_banner_allow">Allow</string>
+    <string name="compose_contacts_banner_dismiss">Dismiss</string>
+    <string name="compose_suggestion_source_recent">Recent</string>
+    <string name="compose_suggestion_source_contacts">Contacts</string>
+    <string name="compose_error_contact_no_email">Selected contact does not have an email address.</string>
     <string name="compose_remove_attachment">Remove attachment</string>
     <string name="compose_format_bold">Bold</string>
     <string name="compose_format_italic">Italic</string>
@@ -722,6 +729,10 @@
     <string name="settings_reading_undo_send">Undo send</string>
     <string name="settings_reading_undo_send_dialog">Undo send delay</string>
     <string name="settings_undo_send_off">Off</string>
+    <string name="settings_reading_device_contacts_title">Device contacts in compose</string>
+    <string name="settings_reading_device_contacts_subtitle_enabled">Suggest saved Android contacts when addressing emails</string>
+    <string name="settings_reading_device_contacts_subtitle_permission_needed">Allow Android Contacts access to include phonebook suggestions</string>
+    <string name="settings_reading_device_contacts_subtitle_disabled">Only suggest people from your synced email history</string>
     <string name="settings_notifications_quiet_start_dialog">Quiet hours start</string>
     <string name="settings_notifications_quiet_end_dialog">Quiet hours end</string>
     <string name="settings_notifications_section_delivery">Delivery</string>
