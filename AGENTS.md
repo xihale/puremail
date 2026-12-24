@@ -42,6 +42,20 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 ```
 
+Verify UniFFI Kotlin binding freshness (host-only, no Android NDK required):
+
+```bash
+cd core
+cargo build --locked -p mail-ffi --lib --bin uniffi-bindgen --features bindgen-cli
+tmp_dir="$(mktemp -d)"
+trap 'rm -rf "$tmp_dir"' EXIT
+./target/debug/uniffi-bindgen generate \
+  --library target/debug/libmail_ffi.so \
+  --language kotlin \
+  --out-dir "$tmp_dir"
+diff -u ../core-bridge/src/main/java/uniffi/mail_ffi/mail_ffi.kt "$tmp_dir/uniffi/mail_ffi/mail_ffi.kt"
+```
+
 To auto-format Rust code before re-running checks:
 
 ```bash
@@ -140,7 +154,7 @@ After editing `core/`, rebuild the `arm64-v8a` JNI library and UniFFI Kotlin bin
 ```
 
 Supported flags in `tools/build-core-android.sh`: `--release` (default), `--debug`, `--test-ca`,
-`--skip-bindgen`, `--force-bindgen`.
+`--skip-bindgen`, `--force-bindgen`, `--nightly-build-std`.
 
 For local integration testing against Docker GreenMail (`just greenmail`):
 
