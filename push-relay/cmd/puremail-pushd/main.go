@@ -12,6 +12,9 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
+	"math"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"net/netip"
@@ -54,6 +57,7 @@ const (
 	deviceFailurePruneAge        = 7 * 24 * time.Hour
 	maxAccountsPerUser           = 20
 	defaultWakeupDebounce        = 2 * time.Second
+	defaultBootStaggerWindow     = 10 * time.Second
 	maxWakeupFanout              = 8
 	maxAccountIDLen              = 128
 	maxAccountEmailLen           = 320
@@ -160,16 +164,18 @@ type persistWaiter struct {
 }
 
 type relayServer struct {
-	authEntries    []authEntry // precomputed token byte slices for zero-alloc constant-time auth
-	allowUnauth    bool
-	store          *store.EncryptedStore
-	saveState      func(store.PersistentState) error // optional test hook; defaults to store.Save
-	watchers       *imap.Manager
-	provider       relay.PushProvider
-	rootCtx        context.Context
-	wakeupDebounce time.Duration
-	ipLimiter      *keyRateLimiter
-	userLimiter    *keyRateLimiter
+	authEntries       []authEntry // precomputed token byte slices for zero-alloc constant-time auth
+	allowUnauth       bool
+	store             *store.EncryptedStore
+	saveState         func(store.PersistentState) error // optional test hook; defaults to store.Save
+	watchers          *imap.Manager
+	provider          relay.PushProvider
+	rootCtx           context.Context
+	wakeupDebounce    time.Duration
+	bootStaggerWindow time.Duration
+	randFloat64       func() float64 // optional [0.0, 1.0) source for deterministic tests
+	ipLimiter         *keyRateLimiter
+	userLimiter       *keyRateLimiter
 
 	mu         sync.RWMutex
 	users      map[string]store.UserState
@@ -258,7 +264,7 @@ func hasControlChars(s string) bool {
 
 func parseAuthTokens(authTokensEnv, legacyAuthTokenEnv string) map[string]string {
 	tokens := make(map[string]string)
-	for _, entry := range strings.Split(authTokensEnv, ",") {
+	for entry := range strings.SplitSeq(authTokensEnv, ",") {
 		entry = strings.TrimSpace(entry)
 		if entry == "" {
 			continue
@@ -299,17 +305,34 @@ func newRelayServer(
 		})
 	}
 	return &relayServer{
-		authEntries:    authEntries,
-		store:          encStore,
-		watchers:       watchers,
-		provider:       provider,
-		rootCtx:        rootCtx,
-		wakeupDebounce: defaultWakeupDebounce,
-		ipLimiter:      newKeyRateLimiter(defaultIPRatePerSec, defaultIPBurst),
-		userLimiter:    newKeyRateLimiter(defaultUserRatePerSec, defaultUserBurst),
-		users:          make(map[string]store.UserState),
-		lastWakeup:     make(map[string]time.Time),
+		authEntries:       authEntries,
+		store:             encStore,
+		watchers:          watchers,
+		provider:          provider,
+		rootCtx:           rootCtx,
+		wakeupDebounce:    defaultWakeupDebounce,
+		bootStaggerWindow: defaultBootStaggerWindow,
+		ipLimiter:         newKeyRateLimiter(defaultIPRatePerSec, defaultIPBurst),
+		userLimiter:       newKeyRateLimiter(defaultUserRatePerSec, defaultUserBurst),
+		users:             make(map[string]store.UserState),
+		lastWakeup:        make(map[string]time.Time),
 	}
+}
+
+func (s *relayServer) unitRand() float64 {
+	var r float64
+	if s.randFloat64 != nil {
+		r = s.randFloat64()
+	} else {
+		r = rand.Float64()
+	}
+	if r < 0 || math.IsNaN(r) {
+		return 0
+	}
+	if r >= 1 {
+		return math.Nextafter(1, 0)
+	}
+	return r
 }
 
 func (s *relayServer) loadAndResume() error {
@@ -324,12 +347,49 @@ func (s *relayServer) loadAndResume() error {
 	s.users = st.Users
 	s.mu.Unlock()
 
-	for userID, u := range st.Users {
-		if len(u.Accounts) > 0 {
-			s.syncWatchersForUser(userID, u.Accounts)
+	totalAccounts := 0
+	for _, u := range st.Users {
+		seen := make(map[string]struct{}, len(u.Accounts))
+		for _, acc := range u.Accounts {
+			if strings.TrimSpace(acc.ID) == "" || strings.TrimSpace(acc.IMAPHost) == "" {
+				continue
+			}
+			if _, dup := seen[acc.ID]; dup {
+				continue
+			}
+			seen[acc.ID] = struct{}{}
+			totalAccounts++
 		}
 	}
-	log.Printf("loaded encrypted state for %d user(s)", len(st.Users))
+
+	var delayFn func() time.Duration
+	if totalAccounts > 1 && s.bootStaggerWindow > 0 {
+		window := s.bootStaggerWindow
+		slot := window / time.Duration(totalAccounts)
+		idx := 0
+		delayFn = func() time.Duration {
+			if idx >= totalAccounts {
+				return time.Duration(s.unitRand() * float64(window))
+			}
+			delay := time.Duration(idx)*slot + time.Duration(s.unitRand()*float64(slot))
+			idx++
+			if delay > window {
+				delay = window
+			}
+			return delay
+		}
+	}
+
+	for userID, u := range st.Users {
+		if len(u.Accounts) > 0 {
+			s.syncWatchersForUserWithDelay(userID, u.Accounts, delayFn)
+		}
+	}
+	if totalAccounts > 1 && s.bootStaggerWindow > 0 {
+		log.Printf("loaded encrypted state for %d user(s) (%d account(s), staggering boot resume over %s)", len(st.Users), totalAccounts, s.bootStaggerWindow)
+	} else {
+		log.Printf("loaded encrypted state for %d user(s)", len(st.Users))
+	}
 	return nil
 }
 
@@ -400,8 +460,7 @@ func (s *relayServer) withAuth(next http.HandlerFunc) http.HandlerFunc {
 func decodeJSONBody(w http.ResponseWriter, r *http.Request, maxBytes int64, dst any) bool {
 	r.Body = http.MaxBytesReader(w, r.Body, maxBytes)
 	if err := json.NewDecoder(r.Body).Decode(dst); err != nil {
-		var maxErr *http.MaxBytesError
-		if errors.As(err, &maxErr) {
+		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 			writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "request body too large"})
 			return false
 		}
@@ -728,6 +787,10 @@ func (s *relayServer) handleDeleteAccounts(w http.ResponseWriter, r *http.Reques
 }
 
 func (s *relayServer) syncWatchersForUser(userID string, accounts []store.AccountRecord) {
+	s.syncWatchersForUserWithDelay(userID, accounts, nil)
+}
+
+func (s *relayServer) syncWatchersForUserWithDelay(userID string, accounts []store.AccountRecord, delayFn func() time.Duration) {
 	specs := make([]imap.AccountSpec, 0, len(accounts))
 	for _, acc := range accounts {
 		specs = append(specs, imap.AccountSpec{
@@ -740,9 +803,14 @@ func (s *relayServer) syncWatchersForUser(userID string, accounts []store.Accoun
 			Mailbox:   "INBOX",
 		})
 	}
-	s.watchers.SyncUser(s.rootCtx, userID, specs, func(ctx context.Context, payload relay.WakeupPayload) error {
+	onWakeup := func(ctx context.Context, payload relay.WakeupPayload) error {
 		return s.dispatchWakeup(ctx, userID, payload)
-	})
+	}
+	if delayFn != nil {
+		s.watchers.SyncUserStaggered(s.rootCtx, userID, specs, onWakeup, delayFn)
+		return
+	}
+	s.watchers.SyncUser(s.rootCtx, userID, specs, onWakeup)
 }
 
 func (s *relayServer) dispatchWakeup(ctx context.Context, userID string, payload relay.WakeupPayload) error {
@@ -815,10 +883,7 @@ func (s *relayServer) dispatchWakeup(ctx context.Context, userID string, payload
 
 	// Fan out concurrently across multiple devices with bounded parallelism so one
 	// slow or unreachable distributor endpoint cannot stall delivery to other devices.
-	concurrency := maxWakeupFanout
-	if len(devices) < concurrency {
-		concurrency = len(devices)
-	}
+	concurrency := min(len(devices), maxWakeupFanout)
 	sem := make(chan struct{}, concurrency)
 	var (
 		wg       sync.WaitGroup
@@ -992,9 +1057,7 @@ func (s *relayServer) cloneStateLocked() store.PersistentState {
 	out := store.PersistentState{Users: make(map[string]store.UserState, len(s.users))}
 	for uid, u := range s.users {
 		devs := make(map[string]store.DeviceRecord, len(u.Devices))
-		for k, v := range u.Devices {
-			devs[k] = v
-		}
+		maps.Copy(devs, u.Devices)
 		accs := append([]store.AccountRecord(nil), u.Accounts...)
 		out.Users[uid] = store.UserState{Devices: devs, Accounts: accs}
 	}
@@ -1222,7 +1285,7 @@ func main() {
 	upProvider := relay.NewUnifiedPushProvider()
 	if upAuthToken := strings.TrimSpace(os.Getenv("UP_AUTH_TOKEN")); upAuthToken != "" {
 		var upAuthHosts []string
-		for _, h := range strings.Split(os.Getenv("UP_AUTH_HOSTS"), ",") {
+		for h := range strings.SplitSeq(os.Getenv("UP_AUTH_HOSTS"), ",") {
 			if trimmed := strings.ToLower(strings.TrimSpace(h)); trimmed != "" {
 				upAuthHosts = append(upAuthHosts, trimmed)
 			}
