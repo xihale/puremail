@@ -11,7 +11,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -31,8 +30,8 @@ import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -56,6 +55,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -280,25 +287,9 @@ fun HelpDiagnosticsScreen(
                         }
 
                         2 -> {
-                            SectionItem(
-                                title = stringResource(R.string.help_diag_export_logs_title),
-                                subtitle = stringResource(R.string.help_diag_export_logs_subtitle),
-                                icon = Icons.Rounded.Share,
-                                enabled = !isExporting,
-                                onClick = triggerExport,
-                                trailing = {
-                                    FilledTonalButton(
-                                        onClick = triggerExport,
-                                        enabled = !isExporting,
-                                        shape = CircleShape,
-                                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-                                    ) {
-                                        Text(
-                                            text = stringResource(R.string.help_diag_export_button),
-                                            style = MaterialTheme.typography.labelLarge,
-                                        )
-                                    }
-                                },
+                            DiagnosticLogExportRow(
+                                isExporting = isExporting,
+                                onExport = triggerExport,
                             )
                         }
 
@@ -444,6 +435,60 @@ fun HelpDiagnosticsScreen(
             onDismiss = { showPreviewSheet = false },
         )
     }
+}
+
+@Composable
+internal fun DiagnosticLogExportRow(
+    isExporting: Boolean,
+    onExport: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val exportingLabel = stringResource(R.string.help_diag_exporting_logs)
+    SectionItem(
+        title = stringResource(R.string.help_diag_export_logs_title),
+        subtitle =
+            if (isExporting) {
+                exportingLabel
+            } else {
+                stringResource(R.string.help_diag_export_logs_subtitle)
+            },
+        icon = Icons.Rounded.Share,
+        enabled = !isExporting,
+        onClick = onExport,
+        clickRole = Role.Button,
+        interactionModifier =
+            Modifier.semantics {
+                if (isExporting) {
+                    stateDescription = exportingLabel
+                    liveRegion = LiveRegionMode.Polite
+                    progressBarRangeInfo = ProgressBarRangeInfo.Indeterminate
+                }
+            },
+        trailing = {
+            if (isExporting) {
+                CircularProgressIndicator(
+                    modifier =
+                        Modifier
+                            .size(20.dp)
+                            .clearAndSetSemantics {},
+                    strokeWidth = 2.dp,
+                )
+            } else {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                ) {
+                    Text(
+                        text = stringResource(R.string.help_diag_export_button),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    )
+                }
+            }
+        },
+        modifier = modifier,
+    )
 }
 
 @Composable

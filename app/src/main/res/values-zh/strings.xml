@@ -631,6 +631,7 @@
     <string name="help_diag_export_logs_title">导出日志</string>
     <string name="help_diag_export_logs_subtitle">分享脱敏 .txt 日志包（已移除凭据）</string>
     <string name="help_diag_export_button">导出</string>
+    <string name="help_diag_exporting_logs">正在导出诊断日志…</string>
     <string name="help_diag_export_chooser_title">分享诊断日志</string>
     <string name="help_diag_export_failed">无法导出诊断日志</string>
     <string name="help_diag_clear_logs_title">清除日志</string>
