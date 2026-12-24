@@ -23,6 +23,13 @@ data class ActiveFormatState(
     val isBulletList: Boolean = false,
 )
 
+data class ParsedDraftHtml(
+    val bodyMarkdown: String,
+    val signature: String = "",
+    val includeSentFromFooter: Boolean = false,
+    val quotedText: String? = null,
+)
+
 /**
  * Pure Kotlin rich-text formatter, WYSIWYG [OutputTransformation] (with CJK-compatible synthetic
  * italic slant via [TextGeometricTransform]), and HTML/plain-text serializer for Compose.
@@ -317,6 +324,227 @@ object ComposeRichText {
         sb.append("</div>")
         return sb.toString()
     }
+
+    /**
+     * Parses saved draft HTML into editable markdown body plus any trailing PureMail signature,
+     * footer, and `<blockquote>` so reopening a draft restores rich formatting without duplicating
+     * metadata blocks.
+     */
+    fun parseDraftHtml(html: String): ParsedDraftHtml {
+        var working =
+            stripNonContentBlocks(html)
+                .replace("\r\n", "\n")
+                .replace("\r", "\n")
+                .trim()
+
+        // Unwrap a single outer <div>...</div> wrapper (such as the one emitted by toHtml).
+        working = unwrapSingleOuterDiv(working)
+
+        var quotedText: String? = null
+        val blockquoteMatch = TRAILING_BLOCKQUOTE_REGEX.find(working)
+        if (blockquoteMatch != null) {
+            val extractedQuote = htmlFragmentToPlainText(blockquoteMatch.groupValues[1])
+            if (extractedQuote.isNotBlank()) {
+                quotedText = extractedQuote
+            }
+            working = working.substring(0, blockquoteMatch.range.first).trimEnd()
+        }
+
+        var includeSentFromFooter = false
+        val footerMatch = TRAILING_SENT_FROM_FOOTER_REGEX.find(working)
+        if (footerMatch != null) {
+            includeSentFromFooter = true
+            working = working.substring(0, footerMatch.range.first).trimEnd()
+        }
+
+        var signature = ""
+        val signatureMatch = TRAILING_SIGNATURE_REGEX.find(working)
+        if (signatureMatch != null) {
+            signature = htmlFragmentToPlainText(signatureMatch.groupValues[1])
+            working = working.substring(0, signatureMatch.range.first).trimEnd()
+        }
+
+        val bodyMarkdown = fromHtml(working)
+        return ParsedDraftHtml(
+            bodyMarkdown = bodyMarkdown,
+            signature = signature,
+            includeSentFromFooter = includeSentFromFooter,
+            quotedText = quotedText,
+        )
+    }
+
+    /**
+     * Converts email HTML (`<p>`, `<br/>`, `<strong>`/`<b>`, `<em>`/`<i>`, `<ul><li>`,
+     * `<a href>`) back into compose markdown, falling back cleanly to plain text for unsupported
+     * tags from external clients.
+     */
+    fun fromHtml(html: String): String {
+        if (html.isBlank()) return ""
+        var out =
+            stripNonContentBlocks(html)
+                .replace("\r\n", "\n")
+                .replace("\r", "\n")
+                .trim()
+
+        // Convert inline formatting before stripping tags.
+        out =
+            STRONG_EM_HTML_REGEX.replace(out) { m ->
+                val inner = m.groupValues[1]
+                if (inner.isBlank()) inner else "***$inner***"
+            }
+        out =
+            EM_STRONG_HTML_REGEX.replace(out) { m ->
+                val inner = m.groupValues[1]
+                if (inner.isBlank()) inner else "***$inner***"
+            }
+        out =
+            BOLD_HTML_REGEX.replace(out) { m ->
+                val inner = m.groupValues[1]
+                if (inner.isBlank()) inner else "**$inner**"
+            }
+        out =
+            ITALIC_HTML_REGEX.replace(out) { m ->
+                val inner = m.groupValues[1]
+                if (inner.isBlank()) inner else "*$inner*"
+            }
+        out =
+            LINK_HTML_REGEX.replace(out) { m ->
+                val rawUrl = decodeHtmlEntities(m.groupValues[1]).trim()
+                val label = m.groupValues[2].replace(HTML_TAG_REGEX, "").trim()
+                val isHttp =
+                    rawUrl.startsWith("http://", ignoreCase = true) ||
+                        rawUrl.startsWith("https://", ignoreCase = true)
+                if (isHttp && !rawUrl.any { it.isWhitespace() || it == ')' }) {
+                    val cleanLabel = label.ifBlank { rawUrl }
+                    "[$cleanLabel]($rawUrl)"
+                } else {
+                    label.ifBlank { rawUrl }
+                }
+            }
+
+        // Convert block and list structure into markdown lines/paragraphs.
+        out = out.replace(P_BOUNDARY_REGEX, "\n\n")
+        out = out.replace(DIV_BOUNDARY_REGEX, "\n")
+        out = out.replace(BLOCK_CLOSE_REGEX, "\n")
+        out =
+            UL_BLOCK_REGEX.replace(out) { m ->
+                val items =
+                    LI_ITEM_REGEX
+                        .findAll(m.groupValues[1])
+                        .map { itemMatch ->
+                            val itemText =
+                                itemMatch.groupValues[1]
+                                    .replace(BR_HTML_REGEX, "\n")
+                                    .replace(HTML_TAG_REGEX, "")
+                                    .trim()
+                            "- $itemText"
+                        }.toList()
+                if (items.isEmpty()) {
+                    ""
+                } else {
+                    val needsLeadingNewline = m.range.first > 0 && out[m.range.first - 1] != '\n'
+                    val prefix = if (needsLeadingNewline) "\n" else ""
+                    "$prefix${items.joinToString("\n")}\n\n"
+                }
+            }
+        out = out.replace(BR_HTML_REGEX, "\n")
+        out = out.replace(HTML_TAG_REGEX, "")
+        out = decodeHtmlEntities(out)
+        out = out.replace(EXCESS_NEWLINES_REGEX, "\n\n")
+        return out.trim()
+    }
+
+    internal fun stripHtmlToPlainText(html: String): String = htmlFragmentToPlainText(html)
+
+    private fun htmlFragmentToPlainText(html: String): String =
+        decodeHtmlEntities(
+            stripNonContentBlocks(html)
+                .replace("\r\n", "\n")
+                .replace("\r", "\n")
+                .replace(BR_HTML_REGEX, "\n")
+                .replace(P_BOUNDARY_REGEX, "\n\n")
+                .replace(HTML_TAG_REGEX, ""),
+        ).trim()
+
+    private fun stripNonContentBlocks(html: String): String =
+        html
+            .replace(STYLE_BLOCK_REGEX, "")
+            .replace(SCRIPT_BLOCK_REGEX, "")
+
+    private fun unwrapSingleOuterDiv(html: String): String {
+        val openMatch = LEADING_DIV_OPEN_REGEX.find(html) ?: return html
+        if (!html.endsWith("</div>", ignoreCase = true)) return html
+        val inner = html.substring(openMatch.range.last + 1, html.length - 6)
+        // Only unwrap if there are no unbalanced closing </div> tags before the end.
+        var depth = 1
+        var idx = 0
+        while (idx < inner.length) {
+            val nextOpen = DIV_OPEN_TAG_REGEX.find(inner, idx)
+            val nextClose = DIV_CLOSE_TAG_REGEX.find(inner, idx)
+            if (nextClose == null) break
+            if (nextOpen != null && nextOpen.range.first < nextClose.range.first) {
+                depth++
+                idx = nextOpen.range.last + 1
+            } else {
+                depth--
+                if (depth == 0) return html
+                idx = nextClose.range.last + 1
+            }
+        }
+        return inner.trim()
+    }
+
+    private fun decodeHtmlEntities(raw: String): String {
+        if (raw.indexOf('&') < 0) return raw
+        var out =
+            raw
+                .replace("&nbsp;", " ")
+                .replace("&lt;", "<")
+                .replace("&gt;", ">")
+                .replace("&quot;", "\"")
+                .replace("&#39;", "'")
+                .replace("&apos;", "'")
+        out =
+            NUMERIC_ENTITY_REGEX.replace(out) { m ->
+                val hex = m.groupValues[1]
+                val dec = m.groupValues[2]
+                val codePoint =
+                    if (hex.isNotEmpty()) {
+                        hex.toIntOrNull(16)
+                    } else {
+                        dec.toIntOrNull(10)
+                    }
+                if (codePoint != null && Character.isValidCodePoint(codePoint)) {
+                    String(Character.toChars(codePoint))
+                } else {
+                    m.value
+                }
+            }
+        return out.replace("&amp;", "&")
+    }
+
+    private val STYLE_BLOCK_REGEX = Regex("(?is)<style\\b[^>]*>.*?</style>")
+    private val SCRIPT_BLOCK_REGEX = Regex("(?is)<script\\b[^>]*>.*?</script>")
+    private val LEADING_DIV_OPEN_REGEX = Regex("(?is)^<div\\b[^>]*>")
+    private val DIV_OPEN_TAG_REGEX = Regex("(?is)<div\\b[^>]*>")
+    private val DIV_CLOSE_TAG_REGEX = Regex("(?is)</div>")
+    private val TRAILING_BLOCKQUOTE_REGEX = Regex("(?is)<blockquote\\b[^>]*>(.*?)</blockquote>\\s*$")
+    private val TRAILING_SENT_FROM_FOOTER_REGEX = Regex("(?is)<p\\b[^>]*>\\s*Sent from PureMail\\s*</p>\\s*$")
+    private val TRAILING_SIGNATURE_REGEX = Regex("(?is)<p\\b[^>]*>--\\s*<br\\s*/?>(.*?)</p>\\s*$")
+    private val STRONG_EM_HTML_REGEX = Regex("(?is)<(?:strong|b)\\b[^>]*>\\s*<(?:em|i)\\b[^>]*>(.*?)</(?:em|i)>\\s*</(?:strong|b)>")
+    private val EM_STRONG_HTML_REGEX = Regex("(?is)<(?:em|i)\\b[^>]*>\\s*<(?:strong|b)\\b[^>]*>(.*?)</(?:strong|b)>\\s*</(?:em|i)>")
+    private val BOLD_HTML_REGEX = Regex("(?is)<(?:strong|b)\\b[^>]*>(.*?)</(?:strong|b)>")
+    private val ITALIC_HTML_REGEX = Regex("(?is)<(?:em|i)\\b[^>]*>(.*?)</(?:em|i)>")
+    private val LINK_HTML_REGEX = Regex("(?is)<a\\b[^>]*href\\s*=\\s*[\"']([^\"']+)[\"'][^>]*>(.*?)</a>")
+    private val UL_BLOCK_REGEX = Regex("(?is)<ul\\b[^>]*>(.*?)</ul>")
+    private val LI_ITEM_REGEX = Regex("(?is)<li\\b[^>]*>(.*?)</li>")
+    private val BR_HTML_REGEX = Regex("(?i)<br\\s*/?>")
+    private val P_BOUNDARY_REGEX = Regex("(?i)</p>\\s*<p\\b[^>]*>")
+    private val DIV_BOUNDARY_REGEX = Regex("(?i)</div>\\s*<div\\b[^>]*>")
+    private val BLOCK_CLOSE_REGEX = Regex("(?i)</(?:p|div|h[1-6]|tr)>")
+    private val HTML_TAG_REGEX = Regex("<[^>]+>")
+    private val NUMERIC_ENTITY_REGEX = Regex("&#(?:x([0-9a-fA-F]+)|([0-9]+));")
+    private val EXCESS_NEWLINES_REGEX = Regex("\n{3,}")
 
     private fun formatInlineHtml(line: String): String {
         val escaped = escapeHtml(line)

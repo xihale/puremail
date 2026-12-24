@@ -174,6 +174,7 @@
     <string name="compose_sent_from_footer">发自 PureMail</string>
     <string name="compose_hide_quoted">隐藏引用邮件</string>
     <string name="compose_show_quoted">显示引用邮件</string>
+    <string name="compose_remove_quoted">移除引用邮件</string>
     <string name="compose_alias_format">别名 · %1$s</string>
     <string name="compose_remove_recipient">移除 %1$s</string>
     <string name="compose_add_recipient">添加收件人</string>
@@ -471,6 +472,8 @@
     <string name="thread_no_subject">(无主题)</string>
     <string name="thread_remote_images_blocked">已屏蔽远程图片</string>
     <string name="thread_load_remote_images">加载</string>
+    <string name="thread_load_remote_images_once">仅本次加载</string>
+    <string name="thread_always_show_remote_images_from_sender">始终显示此发件人的图片</string>
     <string name="thread_share_source_title">分享邮件源码</string>
     <string name="thread_saved_source_to">源码已保存至 %1$s</string>
     <string name="thread_cd_archive">归档</string>
@@ -672,6 +675,12 @@
     <string name="settings_reading_section_privacy_layout">邮件隐私与布局</string>
     <string name="settings_reading_remote_images_title">加载远程图片</string>
     <string name="settings_reading_remote_images_subtitle">自动加载邮件中的外部图片</string>
+    <string name="settings_reading_trusted_image_senders_title">受信任的图片发件人</string>
+    <string name="settings_reading_trusted_image_senders_empty">暂无受信任的发件人</string>
+    <string name="settings_reading_trusted_image_senders_description">即使关闭全局加载远程图片，来自这些发件人的远程图片也会自动加载。</string>
+    <string name="settings_reading_trusted_image_senders_empty_detail">在邮件顶部横幅中点击“始终显示此发件人的图片”即可添加受信任发件人。</string>
+    <string name="settings_reading_trusted_image_senders_clear_all">全部清除</string>
+    <string name="settings_reading_trusted_image_senders_remove_cd">移除 %1$s</string>
     <string name="settings_reading_contact_pictures_title">联系人头像</string>
     <string name="settings_reading_contact_pictures_subtitle">在可用时显示发件人头像</string>
     <string name="settings_reading_categories_title">收件箱分类</string>
@@ -1077,6 +1086,8 @@
     <string name="burst_action_mark_all_read">全部已读</string>
     <string name="burst_action_archive_bundle">归档整组</string>
     <string name="burst_action_unbundle">拆分为单条</string>
+    <string name="burst_undo_unbundled">已拆分为单条</string>
+    <string name="burst_error_unbundle">拆分合并流失败</string>
     <string name="burst_action_delivery_cadence">送达频率</string>
     <string name="burst_digest_empty_title">已全部处理</string>
     <string name="burst_digest_empty_subtitle">暂无剩余邮件</string>
@@ -1263,6 +1274,9 @@
     </plurals>
     <plurals name="settings_undo_send_seconds">
         <item quantity="other">%1$d 秒</item>
+    </plurals>
+    <plurals name="settings_reading_trusted_image_senders_count">
+        <item quantity="other">%1$d 位受信任发件人</item>
     </plurals>
     <plurals name="storage_item_attachments_subtitle">
         <item quantity="other">%1$s · %2$d 个文件</item>

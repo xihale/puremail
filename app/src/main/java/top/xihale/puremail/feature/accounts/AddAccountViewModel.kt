@@ -6,6 +6,8 @@ import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -803,9 +805,13 @@ class AddAccountViewModel(
             mailRepository: MailRepository,
             initialProvider: EmailProvider = EmailProvider.GOOGLE,
         ): ViewModelProvider.Factory =
-            object : ViewModelProvider.Factory {
-                @Suppress("UNCHECKED_CAST")
-                override fun <T : ViewModel> create(modelClass: Class<T>): T = AddAccountViewModel(mailRepository, initialProvider) as T
+            viewModelFactory {
+                initializer {
+                    AddAccountViewModel(
+                        mailRepository = mailRepository,
+                        initialProvider = initialProvider,
+                    )
+                }
             }
     }
 }

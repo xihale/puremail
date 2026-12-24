@@ -99,7 +99,7 @@ class NotificationHelperTest {
                     ),
             )
         assertEquals(NotificationCompat.GROUP_ALERT_CHILDREN, initial.groupAlertBehavior)
-        assertTrue(initial.onlyAlertOnce)
+        assertFalse(initial.onlyAlertOnce)
         assertFalse(initial.silent)
 
         val followUp =
@@ -221,5 +221,16 @@ class NotificationHelperTest {
         assertFalse(NotificationHelper.PICKUP_LIVE_UPDATE_NOTIFICATION_ID in targets)
         assertTrue(validStreamId in targets)
         assertFalse(outOfRangeStreamId in targets)
+    }
+
+    @Test
+    fun digestOpenRequestCode_usesActionSlotOpenScheme() {
+        val digestId = NotificationPolicy.digestNotificationId("acc-1")
+        val requestCode = NotificationHelper.digestOpenRequestCode(digestId)
+        assertEquals(
+            NotificationPolicy.pendingIntentRequestCode(digestId, NotificationPolicy.ACTION_SLOT_OPEN),
+            requestCode,
+        )
+        assertTrue(requestCode != digestId)
     }
 }
