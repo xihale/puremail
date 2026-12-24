@@ -69,12 +69,14 @@ import top.xihale.puremail.data.SettingsRepository
 import top.xihale.puremail.data.SwipeAction
 import top.xihale.puremail.data.ThemePreference
 import top.xihale.puremail.data.TimeFormatPreference
+import top.xihale.puremail.feature.inbox.resolveUse24HourClock
 import top.xihale.puremail.push.NotificationPolicy
 import top.xihale.puremail.push.canPostPromotedNotifications
 import top.xihale.puremail.push.isIgnoringBatteryOptimizations
 import top.xihale.puremail.push.isPromotedNotificationsSupported
 import top.xihale.puremail.push.openAppNotificationPromotionSettings
 import top.xihale.puremail.push.requestIgnoreBatteryOptimizations
+import top.xihale.puremail.theme.LocalIs24HourClock
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.SectionCard
 import top.xihale.puremail.ui.components.SectionHeader
@@ -712,7 +714,7 @@ fun NotificationsSettingsScreen(
         DigestTimePickerDialog(
             initialHour = settings.notificationDigestHour,
             initialMinute = settings.notificationDigestMinute,
-            is24Hour = settings.timeFormat != TimeFormatPreference.H12,
+            is24Hour = resolveUse24HourClock(settings.timeFormat, LocalIs24HourClock.current),
             onConfirm = { hour, minute ->
                 viewModel.setNotificationDigestTime(hour, minute)
                 pickingDigestTime = false

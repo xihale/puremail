@@ -3,6 +3,7 @@ package top.xihale.puremail.navigation
 import android.animation.ValueAnimator
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
+import android.text.format.DateFormat
 import android.view.WindowManager
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.ReportDrawnWhen
@@ -118,12 +119,14 @@ internal fun PureMailWindowHost(
     val focusManager = LocalFocusManager.current
 
     var systemAnimatorsEnabled by remember { mutableStateOf(ValueAnimator.areAnimatorsEnabled()) }
+    var is24HourClock by remember(activity) { mutableStateOf(DateFormat.is24HourFormat(activity)) }
     val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner) {
+    DisposableEffect(lifecycleOwner, activity) {
         val observer =
             LifecycleEventObserver { _, event ->
                 if (event == Lifecycle.Event.ON_RESUME) {
                     systemAnimatorsEnabled = ValueAnimator.areAnimatorsEnabled()
+                    is24HourClock = DateFormat.is24HourFormat(activity)
                 }
             }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -193,6 +196,7 @@ internal fun PureMailWindowHost(
         dynamicColor = windowSettings.dynamicColor,
         pureDark = windowSettings.pureDark,
         reduceMotion = windowSettings.reduceMotion || !systemAnimatorsEnabled,
+        is24HourClock = is24HourClock,
     ) {
         val surfaceColor = MaterialTheme.colorScheme.surface
         val surfaceArgb = surfaceColor.toArgb()

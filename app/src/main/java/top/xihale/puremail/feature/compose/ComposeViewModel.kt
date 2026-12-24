@@ -214,6 +214,7 @@ class ComposeViewModel(
     },
     private val attachmentCacheDir: File? = null,
     private val autosaveDebounceMs: Long = DEFAULT_AUTOSAVE_DEBOUNCE_MS,
+    private val is24HourSystem: Boolean = true,
 ) : ViewModel() {
     private val _uiState =
         MutableStateFlow(
@@ -547,6 +548,7 @@ class ComposeViewModel(
                                         email = refEmail,
                                         originalText = forwardedBodyText,
                                         timeFormat = settings.timeFormat,
+                                        is24HourSystem = is24HourSystem,
                                     )
                                 if (refBody != null && refBody.attachments.isNotEmpty()) {
                                     val result =
@@ -2217,6 +2219,7 @@ class ComposeViewModel(
             settingsRepository: SettingsRepository,
             initialParams: ComposeInitialParams = ComposeInitialParams(),
             attachmentCacheDir: File? = null,
+            is24HourSystem: Boolean = true,
         ): ViewModelProvider.Factory =
             viewModelFactory {
                 initializer {
@@ -2226,6 +2229,7 @@ class ComposeViewModel(
                         initialParams = initialParams,
                         savedStateHandle = createSavedStateHandle(),
                         attachmentCacheDir = attachmentCacheDir,
+                        is24HourSystem = is24HourSystem,
                     )
                 }
             }
@@ -2380,11 +2384,16 @@ private fun buildForwardedBlock(
     email: EmailSummary,
     originalText: String,
     timeFormat: TimeFormatPreference = TimeFormatPreference.SYSTEM,
+    is24HourSystem: Boolean,
 ): String {
     val sender = email.from.joinToString(", ", transform = ::formatAddressForStorage)
     val date =
         if (email.receivedAt > 0.0 && email.receivedAt.isFinite()) {
-            formatFullDateTime(email.receivedAt, timeFormat = timeFormat)
+            formatFullDateTime(
+                epochMillis = email.receivedAt,
+                timeFormat = timeFormat,
+                is24HourSystem = is24HourSystem,
+            )
         } else {
             ""
         }

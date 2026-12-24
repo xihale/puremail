@@ -73,6 +73,7 @@ import top.xihale.puremail.core.ThreadAttachmentPreview
 import top.xihale.puremail.core.ThreadSummary
 import top.xihale.puremail.data.SwipeAction
 import top.xihale.puremail.data.TimeFormatPreference
+import top.xihale.puremail.theme.LocalIs24HourClock
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.AccountAvatar
 import top.xihale.puremail.ui.components.StationeryIconBadgeShape
@@ -322,11 +323,13 @@ private fun ThreadRowContent(
         }
     val senderName = computed.senderName
     val senderEmail = computed.senderEmail
+    val is24HourSystem = LocalIs24HourClock.current
     val timestamp =
-        remember(thread.lastReceivedAt, timeFormat, yesterdayLabel) {
+        remember(thread.lastReceivedAt, timeFormat, is24HourSystem, yesterdayLabel) {
             formatThreadTimestamp(
                 thread.lastReceivedAt,
                 timeFormat = timeFormat,
+                is24HourSystem = is24HourSystem,
                 yesterdayLabel = yesterdayLabel,
             )
         }

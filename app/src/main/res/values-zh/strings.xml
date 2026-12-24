@@ -449,9 +449,11 @@
     <string name="remind_select_time">选择时间</string>
     <string name="remind_set">设置提醒</string>
     <string name="remind_later_today">今天稍后</string>
+    <string name="remind_this_evening">今晚</string>
     <string name="remind_tomorrow">明天</string>
     <string name="remind_this_weekend">本周末</string>
     <string name="remind_next_week">下周</string>
+    <string name="remind_past_time_error">请选择未来的时间</string>
 
     <!-- Thread / CalendarInviteCard / MessageFileScreen / ThreadScreen / ThreadViewModel -->
     <string name="thread_invite_accept">接受</string>
