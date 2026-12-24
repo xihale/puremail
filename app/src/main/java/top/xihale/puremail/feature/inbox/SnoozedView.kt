@@ -27,17 +27,10 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
-import androidx.compose.material3.SwipeToDismissBox
-import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -50,11 +43,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.launch
 import top.xihale.puremail.R
 import top.xihale.puremail.core.ThreadSummary
 import top.xihale.puremail.data.SwipeAction
 import top.xihale.puremail.data.TimeFormatPreference
+import top.xihale.puremail.theme.LocalIs24HourClock
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.haptics.rememberPureMailHaptics
 import top.xihale.puremail.ui.icons.Alarm
@@ -202,41 +195,22 @@ internal fun SnoozedThreadCard(
     isActiveDetail: Boolean = false,
 ) {
     val haptics = rememberPureMailHaptics(enabled = hapticsEnabled)
-    val coroutineScope = rememberCoroutineScope()
-    val currentOnSwipeAction by rememberUpdatedState(onSwipeAction)
-    val currentHaptics by rememberUpdatedState(haptics)
-    val currentSwipeLeftAction by rememberUpdatedState(swipeLeftAction)
-    val currentSwipeRightAction by rememberUpdatedState(swipeRightAction)
-    val dismissState =
-        rememberSwipeToDismissBoxState(
-            positionalThreshold = { totalDistance -> totalDistance * 0.40f },
-        )
-
-    val crossedThreshold by remember(dismissState) {
-        derivedStateOf { dismissState.targetValue != SwipeToDismissBoxValue.Settled }
-    }
-    if (crossedThreshold) {
-        LaunchedEffect(Unit) {
-            haptics.gestureStart()
-        }
-    }
-
-    val enableStartToEnd = !isSelectionMode && swipeRightAction != SwipeAction.NONE
-    val enableEndToStart = !isSelectionMode && swipeLeftAction != SwipeAction.NONE
 
     val unknownSender = stringResource(R.string.inbox_unknown_sender)
     val todayLabel = stringResource(R.string.snoozed_today)
     val tomorrowLabel = stringResource(R.string.snoozed_tomorrow)
+    val is24HourSystem = LocalIs24HourClock.current
     val computed =
         remember(thread.key, thread.lastReceivedAt, thread.latest.id, unknownSender) {
             ThreadRowDisplayCache.getOrCompute(thread, unknownSender)
         }
     val wakeTimeLabel =
-        remember(thread.remindAt, timeFormat, todayLabel, tomorrowLabel) {
+        remember(thread.remindAt, timeFormat, is24HourSystem, todayLabel, tomorrowLabel) {
             thread.remindAt?.let {
                 formatSnoozeWakeTime(
                     epochMillis = it,
                     timeFormat = timeFormat,
+                    is24HourSystem = is24HourSystem,
                     todayLabel = todayLabel,
                     tomorrowLabel = tomorrowLabel,
                 )
@@ -263,29 +237,12 @@ internal fun SnoozedThreadCard(
             targetContainerColor
         }
 
-    SwipeToDismissBox(
-        state = dismissState,
-        enableDismissFromStartToEnd = enableStartToEnd,
-        enableDismissFromEndToStart = enableEndToStart,
-        onDismiss = { value ->
-            val action =
-                when (value) {
-                    SwipeToDismissBoxValue.EndToStart -> currentSwipeLeftAction
-                    SwipeToDismissBoxValue.StartToEnd -> currentSwipeRightAction
-                    SwipeToDismissBoxValue.Settled -> SwipeAction.NONE
-                }
-            if (action != SwipeAction.NONE) {
-                if (action == SwipeAction.DELETE) {
-                    currentHaptics.reject()
-                } else {
-                    currentHaptics.confirm()
-                }
-                currentOnSwipeAction(action)
-            }
-            if (value != SwipeToDismissBoxValue.Settled) {
-                coroutineScope.launch { dismissState.reset() }
-            }
-        },
+    SwipeableInboxRow(
+        isSelectionMode = isSelectionMode,
+        swipeLeftAction = swipeLeftAction,
+        swipeRightAction = swipeRightAction,
+        haptics = haptics,
+        onSwipeAction = onSwipeAction,
         backgroundContent = {},
         modifier = modifier.padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.xs),
     ) {

@@ -1,6 +1,3 @@
-#[cfg(all(feature = "test-ca", not(debug_assertions)))]
-compile_error!("test-ca cannot be enabled in release builds");
-
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
@@ -16,9 +13,8 @@ use mail_model::{
     Credential, Error, Flags, MailboxRole, ParsedSearchQuery, RemoteMailbox, Result, Security,
     ServerEndpoint,
 };
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::AsyncWriteExt;
 use tokio::net::TcpStream;
-use tokio_rustls::TlsConnector;
 use tokio_rustls::client::TlsStream;
 use tokio_rustls::rustls::pki_types::ServerName;
 
@@ -46,27 +42,6 @@ static HOSTS_WITHOUT_PARTIAL_FETCH: LazyLock<std::sync::Mutex<std::collections::
 
 static HOSTS_WITHOUT_BODYSTRUCTURE: LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> =
     LazyLock::new(Default::default);
-
-static TLS_CONNECTOR: LazyLock<TlsConnector> = LazyLock::new(|| {
-    #[allow(unused_mut)]
-    let mut roots = tokio_rustls::rustls::RootCertStore {
-        roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
-    };
-    #[cfg(feature = "test-ca")]
-    if let Some(pem) = option_env!("OPENMAILBOX_TEST_CA") {
-        use tokio_rustls::rustls::pki_types::{CertificateDer, pem::PemObject};
-        for certificate in CertificateDer::pem_slice_iter(pem.as_bytes()).flatten() {
-            let _ = roots.add(certificate);
-        }
-    }
-    let provider = Arc::new(tokio_rustls::rustls::crypto::aws_lc_rs::default_provider());
-    let config = tokio_rustls::rustls::ClientConfig::builder_with_provider(provider)
-        .with_safe_default_protocol_versions()
-        .expect("aws-lc-rs supports the default protocol versions")
-        .with_root_certificates(roots)
-        .with_no_client_auth();
-    TlsConnector::from(Arc::new(config))
-});
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Capabilities {
@@ -508,7 +483,7 @@ async fn open_tls_stream(endpoint: &ServerEndpoint) -> Result<TlsStream<TcpStrea
     }
     let server_name = ServerName::try_from(endpoint.host.clone())
         .map_err(|error| Error::InvalidInput(error.to_string()))?;
-    TLS_CONNECTOR
+    proto_transport::tls_connector()
         .connect(server_name, tcp)
         .await
         .map_err(|error| {
@@ -532,102 +507,12 @@ async fn connect_tcp_stream(host: &str, port: u16) -> Result<(TcpStream, String)
         }
         Err(error) => return Err(network(error)),
     };
-    http_connect_tunnel(&mut stream, host, port).await?;
+    proto_transport::http_connect_tunnel(&mut stream, host, port).await?;
     Ok((stream, format!("proxy({}:{})", proxy.host, proxy.port)))
 }
 
-async fn http_connect_tunnel(stream: &mut TcpStream, host: &str, port: u16) -> Result<()> {
-    if host.is_empty() || host.bytes().any(|b| b <= b' ' || b == 0x7f) {
-        return Err(Error::InvalidInput("invalid proxy target host".into()));
-    }
-    let authority_host = if host.contains(':') && !host.starts_with('[') {
-        format!("[{host}]")
-    } else {
-        host.to_owned()
-    };
-    let request = format!(
-        "CONNECT {authority_host}:{port} HTTP/1.1\r\nHost: {authority_host}:{port}\r\nProxy-Connection: Keep-Alive\r\n\r\n"
-    );
-    stream
-        .write_all(request.as_bytes())
-        .await
-        .map_err(network)?;
-    // Peek chunks so we never over-read bytes belonging to the tunneled TLS/IMAP stream.
-    let response = read_until_delimiter(stream, b"\r\n\r\n", 16 * 1024, || {
-        Error::Network("proxy CONNECT response too large".into())
-    })
-    .await?;
-    let status_line = String::from_utf8_lossy(&response)
-        .lines()
-        .next()
-        .unwrap_or_default()
-        .trim_end()
-        .to_owned();
-    let status_code = status_line.split_whitespace().nth(1).unwrap_or_default();
-    if status_code != "200" {
-        return Err(Error::Network(format!(
-            "proxy CONNECT failed: {status_line}"
-        )));
-    }
-    Ok(())
-}
-
-async fn read_until_delimiter(
-    stream: &mut TcpStream,
-    delimiter: &[u8],
-    max_len: usize,
-    too_large: impl Fn() -> Error,
-) -> Result<Vec<u8>> {
-    let mut out = Vec::with_capacity(delimiter.len().max(128));
-    let mut buf = [0u8; 1024];
-    loop {
-        let peeked = stream.peek(&mut buf).await.map_err(network)?;
-        if peeked == 0 {
-            return Err(Error::Network("unexpected EOF".into()));
-        }
-        let search_start = out.len().saturating_sub(delimiter.len().saturating_sub(1));
-        let mut combined_end = None;
-        let overlap = out.len() - search_start;
-        // Check if delimiter completes within the peeked slice (including across prior boundary).
-        let take_max = peeked.min(max_len.saturating_sub(out.len()));
-        if take_max == 0 {
-            return Err(too_large());
-        }
-        if overlap > 0 {
-            let mut probe = Vec::with_capacity(overlap + take_max);
-            probe.extend_from_slice(&out[search_start..]);
-            probe.extend_from_slice(&buf[..take_max]);
-            if let Some(pos) = probe
-                .windows(delimiter.len())
-                .position(|window| window == delimiter)
-            {
-                let consumed = (pos + delimiter.len()).saturating_sub(overlap);
-                combined_end = Some(consumed);
-            }
-        } else if let Some(pos) = buf[..take_max]
-            .windows(delimiter.len())
-            .position(|window| window == delimiter)
-        {
-            combined_end = Some(pos + delimiter.len());
-        }
-        let to_read = combined_end.unwrap_or(take_max);
-        let start = out.len();
-        out.resize(start + to_read, 0);
-        stream
-            .read_exact(&mut out[start..start + to_read])
-            .await
-            .map_err(network)?;
-        if combined_end.is_some() {
-            return Ok(out);
-        }
-        if out.len() >= max_len {
-            return Err(too_large());
-        }
-    }
-}
-
 async fn read_line(tcp: &mut TcpStream) -> Result<String> {
-    let line = read_until_delimiter(tcp, b"\r\n", 8192, || {
+    let line = proto_transport::read_until_delimiter(tcp, b"\r\n", 8192, || {
         Error::Server("response line too long".into())
     })
     .await?;
@@ -3195,63 +3080,37 @@ mod regression_tests {
     }
 
     #[tokio::test]
-    async fn http_connect_tunnel_preserves_stream_and_checks_status() {
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    async fn read_line_reads_crlf_and_enforces_max_length() {
+        use tokio::io::AsyncWriteExt;
         use tokio::net::TcpListener;
 
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let server = tokio::spawn(async move {
             let (mut socket, _) = listener.accept().await.unwrap();
-            let mut req = Vec::new();
-            while !req.ends_with(b"\r\n\r\n") {
-                req.push(socket.read_u8().await.unwrap());
-            }
-            let req_text = String::from_utf8(req).unwrap();
-            assert!(req_text.starts_with("CONNECT imap.gmail.com:993 HTTP/1.1\r\n"));
-            assert!(req_text.contains("Host: imap.gmail.com:993\r\n"));
             socket
-                .write_all(b"HTTP/1.1 200 Connection established\r\n\r\n* OK Gimap ready\r\n")
+                .write_all(b"* OK Gimap ready\r\na0 OK Begin TLS\r\n")
                 .await
                 .unwrap();
         });
 
         let mut client = TcpStream::connect(addr).await.unwrap();
-        http_connect_tunnel(&mut client, "imap.gmail.com", 993)
-            .await
-            .unwrap();
-        let banner = read_line(&mut client).await.unwrap();
-        assert_eq!(banner, "* OK Gimap ready");
+        assert_eq!(read_line(&mut client).await.unwrap(), "* OK Gimap ready");
+        assert_eq!(read_line(&mut client).await.unwrap(), "a0 OK Begin TLS");
         server.await.unwrap();
 
-        let err_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let err_addr = err_listener.local_addr().unwrap();
-        let err_server = tokio::spawn(async move {
-            let (mut socket, _) = err_listener.accept().await.unwrap();
-            let mut req = Vec::new();
-            while !req.ends_with(b"\r\n\r\n") {
-                req.push(socket.read_u8().await.unwrap());
-            }
-            socket
-                .write_all(b"HTTP/1.1 403 Forbidden\r\n\r\n")
-                .await
-                .unwrap();
+        let long_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let long_addr = long_listener.local_addr().unwrap();
+        let long_server = tokio::spawn(async move {
+            let (mut socket, _) = long_listener.accept().await.unwrap();
+            let oversized = vec![b'A'; 9000];
+            let _ = socket.write_all(&oversized).await;
         });
 
-        let mut err_client = TcpStream::connect(err_addr).await.unwrap();
-        let err = http_connect_tunnel(&mut err_client, "imap.gmail.com", 993)
-            .await
-            .unwrap_err();
-        assert!(matches!(err, Error::Network(msg) if msg.contains("403")));
-        err_server.await.unwrap();
-
-        let listener2 = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr2 = listener2.local_addr().unwrap();
-        let mut client2 = TcpStream::connect(addr2).await.unwrap();
-        assert!(matches!(
-            http_connect_tunnel(&mut client2, "imap.gmail.com\r\nX-Injected: 1", 993).await,
-            Err(Error::InvalidInput(_))
-        ));
+        let mut long_client = TcpStream::connect(long_addr).await.unwrap();
+        let err = read_line(&mut long_client).await.unwrap_err();
+        assert!(matches!(err, Error::Server(msg) if msg == "response line too long"));
+        long_server.await.unwrap();
     }
 
     #[test]

@@ -70,12 +70,14 @@ import top.xihale.puremail.data.SettingsRepository
 import top.xihale.puremail.data.SwipeAction
 import top.xihale.puremail.data.ThemePreference
 import top.xihale.puremail.data.TimeFormatPreference
+import top.xihale.puremail.feature.inbox.resolveUse24HourClock
 import top.xihale.puremail.push.NotificationPolicy
 import top.xihale.puremail.push.canPostPromotedNotifications
 import top.xihale.puremail.push.isIgnoringBatteryOptimizations
 import top.xihale.puremail.push.isPromotedNotificationsSupported
 import top.xihale.puremail.push.openAppNotificationPromotionSettings
 import top.xihale.puremail.push.requestIgnoreBatteryOptimizations
+import top.xihale.puremail.theme.LocalIs24HourClock
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.SectionCard
 import top.xihale.puremail.ui.components.SectionHeader
@@ -83,13 +85,18 @@ import top.xihale.puremail.ui.components.SectionItem
 import top.xihale.puremail.ui.components.SectionRadioItem
 import top.xihale.puremail.ui.components.SectionSwitchItem
 import top.xihale.puremail.ui.components.SettingsSubpageTopBar
+import top.xihale.puremail.ui.components.StationeryInputShape
+import top.xihale.puremail.ui.components.StationeryModalBottomSheet
 import top.xihale.puremail.ui.components.SyncIntervalSlider
 import top.xihale.puremail.ui.components.displayLabel
 import top.xihale.puremail.ui.components.formatStreamScopeValue
 import top.xihale.puremail.ui.components.rememberOnResumeState
 import top.xihale.puremail.ui.components.thingsDialogContainerColor
 import top.xihale.puremail.ui.components.thingsPaperBorder
+import top.xihale.puremail.ui.components.thingsPaperShadowElevation
+import top.xihale.puremail.ui.components.thingsSheetItemContainerColor
 import top.xihale.puremail.ui.haptics.rememberPureMailHaptics
+import top.xihale.puremail.ui.icons.AlternateEmail
 import top.xihale.puremail.ui.icons.Archive
 import top.xihale.puremail.ui.icons.Bedtime
 import top.xihale.puremail.ui.icons.BrightnessAuto
@@ -304,6 +311,7 @@ fun ReadingSettingsScreen(
     var pickingSwipeRight by remember { mutableStateOf(false) }
     var pickingAutoAdvance by remember { mutableStateOf(false) }
     var pickingUndoSendDelay by remember { mutableStateOf(false) }
+    var managingTrustedImageSenders by remember { mutableStateOf(false) }
 
     if (pickingSwipeLeft) {
         SwipeActionPickerDialog(
@@ -351,6 +359,15 @@ fun ReadingSettingsScreen(
         )
     }
 
+    if (managingTrustedImageSenders) {
+        TrustedImageSendersSheet(
+            trustedSenders = settings.allowedRemoteImageSenders,
+            onRemoveSender = viewModel::removeAllowedRemoteImageSender,
+            onClearAll = viewModel::clearAllowedRemoteImageSenders,
+            onDismiss = { managingTrustedImageSenders = false },
+        )
+    }
+
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
 
     Scaffold(
@@ -376,7 +393,7 @@ fun ReadingSettingsScreen(
         ) {
             SectionHeader(stringResource(R.string.settings_reading_section_privacy_layout))
             SectionCard(
-                itemCount = 3,
+                itemCount = 4,
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             ) { index ->
                 when (index) {
@@ -391,6 +408,25 @@ fun ReadingSettingsScreen(
                     }
 
                     1 -> {
+                        val trustedCount = settings.allowedRemoteImageSenders.size
+                        SectionItem(
+                            title = stringResource(R.string.settings_reading_trusted_image_senders_title),
+                            subtitle =
+                                if (trustedCount == 0) {
+                                    stringResource(R.string.settings_reading_trusted_image_senders_empty)
+                                } else {
+                                    pluralStringResource(
+                                        R.plurals.settings_reading_trusted_image_senders_count,
+                                        trustedCount,
+                                        trustedCount,
+                                    )
+                                },
+                            icon = Icons.Rounded.AlternateEmail,
+                            onClick = { managingTrustedImageSenders = true },
+                        )
+                    }
+
+                    2 -> {
                         SectionSwitchItem(
                             title = stringResource(R.string.settings_reading_contact_pictures_title),
                             subtitle = stringResource(R.string.settings_reading_contact_pictures_subtitle),
@@ -465,6 +501,115 @@ fun ReadingSettingsScreen(
             }
 
             Spacer(modifier = Modifier.height(OpenMailboxSpacing.xxl))
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TrustedImageSendersSheet(
+    trustedSenders: Set<String>,
+    onRemoveSender: (String) -> Unit,
+    onClearAll: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val sortedSenders = remember(trustedSenders) { trustedSenders.sorted() }
+    StationeryModalBottomSheet(onDismiss = onDismiss) { _ ->
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = OpenMailboxSpacing.xl)
+                    .padding(bottom = OpenMailboxSpacing.xl),
+            verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = stringResource(R.string.settings_reading_trusted_image_senders_title),
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f),
+                )
+                if (sortedSenders.isNotEmpty()) {
+                    TextButton(onClick = onClearAll, shape = CircleShape) {
+                        Text(stringResource(R.string.settings_reading_trusted_image_senders_clear_all))
+                    }
+                }
+            }
+            Text(
+                text = stringResource(R.string.settings_reading_trusted_image_senders_description),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(modifier = Modifier.height(OpenMailboxSpacing.xs))
+            if (sortedSenders.isEmpty()) {
+                Surface(
+                    shape = StationeryInputShape,
+                    color = thingsSheetItemContainerColor(),
+                    border = thingsPaperBorder(),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = stringResource(R.string.settings_reading_trusted_image_senders_empty_detail),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(OpenMailboxSpacing.md),
+                    )
+                }
+            } else {
+                Column(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 360.dp)
+                            .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.xs),
+                ) {
+                    sortedSenders.forEach { sender ->
+                        Surface(
+                            shape = StationeryInputShape,
+                            color = thingsSheetItemContainerColor(),
+                            border = thingsPaperBorder(),
+                            shadowElevation = thingsPaperShadowElevation(),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier =
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = OpenMailboxSpacing.md, end = OpenMailboxSpacing.xs),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+                            ) {
+                                Text(
+                                    text = sender,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                IconButton(onClick = { onRemoveSender(sender) }) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.DeleteOutline,
+                                        contentDescription =
+                                            stringResource(
+                                                R.string.settings_reading_trusted_image_senders_remove_cd,
+                                                sender,
+                                            ),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -715,7 +860,7 @@ fun NotificationsSettingsScreen(
         DigestTimePickerDialog(
             initialHour = settings.notificationDigestHour,
             initialMinute = settings.notificationDigestMinute,
-            is24Hour = settings.timeFormat != TimeFormatPreference.H12,
+            is24Hour = resolveUse24HourClock(settings.timeFormat, LocalIs24HourClock.current),
             onConfirm = { hour, minute ->
                 viewModel.setNotificationDigestTime(hour, minute)
                 pickingDigestTime = false
