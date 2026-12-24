@@ -182,6 +182,14 @@ class SettingsViewModel(
         viewModelScope.launch { settingsRepository.setLoadRemoteImages(enabled) }
     }
 
+    fun removeAllowedRemoteImageSender(senderEmail: String) {
+        viewModelScope.launch { settingsRepository.removeAllowedRemoteImageSender(senderEmail) }
+    }
+
+    fun clearAllowedRemoteImageSenders() {
+        viewModelScope.launch { settingsRepository.clearAllowedRemoteImageSenders() }
+    }
+
     fun setContactPictures(enabled: Boolean) {
         viewModelScope.launch { settingsRepository.setContactPictures(enabled) }
     }

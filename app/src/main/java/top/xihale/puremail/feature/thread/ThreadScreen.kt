@@ -20,6 +20,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -514,9 +516,12 @@ fun ThreadScreen(
                                 val bodyMeta = uiState.bodyMeta[email.id]
                                 val isBodyLoading = email.id in uiState.loadingBodyIds
                                 val bodyError = uiState.bodyErrors[email.id]
+                                val normalizedSenderEmail =
+                                    SettingsRepository.normalizeAllowedRemoteImageSender(primarySenderEmail(email.from))
                                 val allowRemoteImages =
                                     settings.loadRemoteImages ||
-                                        email.id in uiState.remoteImagesAllowedIds
+                                        email.id in uiState.remoteImagesAllowedIds ||
+                                        (normalizedSenderEmail != null && normalizedSenderEmail in settings.allowedRemoteImageSenders)
 
                                 MessageCard(
                                     email = email,
@@ -540,6 +545,10 @@ fun ThreadScreen(
                                     onOpenCategory = viewModel::openCategorySheet,
                                     onOpenDeliveryCadence = viewModel::openDeliveryCadenceSheet,
                                     onAllowRemoteImages = { viewModel.allowRemoteImages(email.id) },
+                                    onAlwaysAllowRemoteImagesFromSender =
+                                        normalizedSenderEmail?.let { sender ->
+                                            { viewModel.alwaysAllowRemoteImagesFromSender(sender) }
+                                        },
                                     onUnsubscribe = { viewModel.unsubscribe(email.id) },
                                     onAnswerInvite = { answer -> viewModel.answerCalendarInvite(email.id, answer) },
                                     onAddToCalendar = { event ->
@@ -818,6 +827,7 @@ private fun MessageCard(
     onOpenCategory: () -> Unit,
     onOpenDeliveryCadence: () -> Unit,
     onAllowRemoteImages: () -> Unit,
+    onAlwaysAllowRemoteImagesFromSender: (() -> Unit)? = null,
     onUnsubscribe: () -> Unit,
     onAnswerInvite: (String) -> Unit,
     onAddToCalendar: (ParsedCalendarEvent) -> Unit = {},
@@ -1374,7 +1384,93 @@ private fun MessageCard(
                 // Lightweight inner utility strip (borderless tonal well inside paper card)
                 val showUnsubscribeStrip = body?.unsubscribe != null
                 val showRemoteImagesStrip = body != null && body.hasRemoteContent && !allowRemoteImages
-                if (showUnsubscribeStrip || showRemoteImagesStrip) {
+                if (showRemoteImagesStrip) {
+                    @OptIn(ExperimentalLayoutApi::class)
+                    Surface(
+                        shape = StationeryIconBadgeShape,
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp)
+                                .padding(bottom = OpenMailboxSpacing.xs),
+                    ) {
+                        Column(
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.HideImage,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Text(
+                                    text = stringResource(R.string.thread_remote_images_blocked),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            FlowRow(
+                                modifier =
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 20.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(0.dp),
+                            ) {
+                                TextButton(
+                                    onClick = onAllowRemoteImages,
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                    modifier = Modifier.heightIn(min = StationeryMinTouchTarget),
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.thread_load_remote_images_once),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                    )
+                                }
+                                if (onAlwaysAllowRemoteImagesFromSender != null) {
+                                    TextButton(
+                                        onClick = onAlwaysAllowRemoteImagesFromSender,
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                        modifier = Modifier.heightIn(min = StationeryMinTouchTarget),
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.thread_always_show_remote_images_from_sender),
+                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                        )
+                                    }
+                                }
+                                if (showUnsubscribeStrip && !isUnsubscribed) {
+                                    TextButton(
+                                        onClick = onUnsubscribe,
+                                        enabled = !isUnsubscribing,
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                        modifier = Modifier.heightIn(min = StationeryMinTouchTarget),
+                                    ) {
+                                        Text(
+                                            text =
+                                                stringResource(
+                                                    if (isUnsubscribing) R.string.thread_working else R.string.thread_unsubscribe,
+                                                ),
+                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else if (showUnsubscribeStrip) {
                     Surface(
                         shape = StationeryIconBadgeShape,
                         color = MaterialTheme.colorScheme.surfaceContainer,
@@ -1394,7 +1490,7 @@ private fun MessageCard(
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             Icon(
-                                imageVector = if (showRemoteImagesStrip) Icons.Outlined.HideImage else Icons.Outlined.Unsubscribe,
+                                imageVector = Icons.Outlined.Unsubscribe,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(15.dp),
@@ -1403,10 +1499,10 @@ private fun MessageCard(
                             Text(
                                 text =
                                     stringResource(
-                                        when {
-                                            showRemoteImagesStrip -> R.string.thread_remote_images_blocked
-                                            isUnsubscribed -> R.string.thread_unsubscribe_requested
-                                            else -> R.string.thread_mailing_list
+                                        if (isUnsubscribed) {
+                                            R.string.thread_unsubscribe_requested
+                                        } else {
+                                            R.string.thread_mailing_list
                                         },
                                     ),
                                 style = MaterialTheme.typography.labelMedium,
@@ -1415,19 +1511,7 @@ private fun MessageCard(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f),
                             )
-                            if (showRemoteImagesStrip) {
-                                TextButton(
-                                    onClick = onAllowRemoteImages,
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                                    modifier = Modifier.heightIn(min = StationeryMinTouchTarget),
-                                ) {
-                                    Text(
-                                        text = stringResource(R.string.thread_load_remote_images),
-                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    )
-                                }
-                            }
-                            if (showUnsubscribeStrip && !isUnsubscribed) {
+                            if (!isUnsubscribed) {
                                 TextButton(
                                     onClick = onUnsubscribe,
                                     enabled = !isUnsubscribing,
@@ -1439,16 +1523,8 @@ private fun MessageCard(
                                             stringResource(
                                                 if (isUnsubscribing) R.string.thread_working else R.string.thread_unsubscribe,
                                             ),
-                                        style =
-                                            MaterialTheme.typography.labelMedium.copy(
-                                                fontWeight = if (showRemoteImagesStrip) FontWeight.Medium else FontWeight.SemiBold,
-                                            ),
-                                        color =
-                                            if (showRemoteImagesStrip) {
-                                                MaterialTheme.colorScheme.onSurfaceVariant
-                                            } else {
-                                                MaterialTheme.colorScheme.primary
-                                            },
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color = MaterialTheme.colorScheme.primary,
                                     )
                                 }
                             }
