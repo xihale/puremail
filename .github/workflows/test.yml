@@ -17,6 +17,7 @@ jobs:
   core:
     name: Rust Core Lint & Tests
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: core
@@ -47,8 +48,9 @@ jobs:
         run: cargo test --workspace --locked
 
   android:
-    name: Android Unit Tests & Debug Build
+    name: Android Unit Tests, Debug Build & Lint
     runs-on: ubuntu-latest
+    timeout-minutes: 30
 
     steps:
       - name: Checkout
@@ -63,35 +65,16 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
 
-      - name: Run unit tests and assemble debug APK
+      - name: Run unit tests, debug build, and lint
         run: |
-          ./gradlew :core-bridge:testDebugUnitTest :app:testDebugUnitTest :app:assembleDebug \
+          ./gradlew :core-bridge:testDebugUnitTest :app:testDebugUnitTest :app:assembleDebug :app:lintDebug :core-bridge:lintDebug \
             -Dorg.gradle.jvmargs="-Xmx4096m -XX:MaxMetaspaceSize=1024m -XX:+UseParallelGC -Dfile.encoding=UTF-8" \
             -Pkotlin.daemon.jvmargs="-Xmx2048m -XX:+UseParallelGC"
-
-  android-lint:
-    name: Android Lint
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Set up JDK 21
-        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          distribution: temurin
-          java-version: '21'
-
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
-
-      - name: Run Android Lint
-        run: ./gradlew :app:lintDebug :core-bridge:lintDebug
 
   push-relay:
     name: Go Push Relay Lint & Tests
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: push-relay
@@ -125,6 +108,7 @@ jobs:
   push-relay-docker:
     name: Push Relay Docker Build
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
 
