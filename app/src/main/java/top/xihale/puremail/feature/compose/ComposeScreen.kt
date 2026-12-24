@@ -777,33 +777,74 @@ fun ComposeScreen(
                                 .fillMaxWidth()
                                 .padding(bottom = OpenMailboxSpacing.sm),
                     ) {
-                        Row(
+                        Column(
                             modifier = Modifier.padding(OpenMailboxSpacing.md),
-                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.ErrorOutline,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onErrorContainer,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(modifier = Modifier.width(OpenMailboxSpacing.sm))
-                            Text(
-                                text = resolvedError.orEmpty(),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onErrorContainer,
-                                modifier = Modifier.weight(1f),
-                            )
-                            IconButton(
-                                onClick = viewModel::clearError,
-                                modifier = Modifier.size(24.dp),
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = stringResource(R.string.compose_dismiss_error),
+                                    imageVector = Icons.Rounded.ErrorOutline,
+                                    contentDescription = null,
                                     tint = MaterialTheme.colorScheme.onErrorContainer,
-                                    modifier = Modifier.size(16.dp),
+                                    modifier = Modifier.size(18.dp),
                                 )
+                                Spacer(modifier = Modifier.width(OpenMailboxSpacing.sm))
+                                Text(
+                                    text = resolvedError.orEmpty(),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                IconButton(
+                                    onClick = viewModel::clearError,
+                                    modifier = Modifier.size(24.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = stringResource(R.string.compose_dismiss_error),
+                                        tint = MaterialTheme.colorScheme.onErrorContainer,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                            }
+                            if (state.isAutosaveBlockedByMissingAttachments) {
+                                Row(
+                                    modifier = Modifier.padding(top = OpenMailboxSpacing.xs),
+                                    horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.xs),
+                                ) {
+                                    if (state.canRetryDraftAttachments) {
+                                        TextButton(
+                                            onClick = viewModel::retryDraftAttachmentExtraction,
+                                            enabled = !state.isRetryingAttachments,
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                            colors =
+                                                ButtonDefaults.textButtonColors(
+                                                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                                                ),
+                                        ) {
+                                            Text(
+                                                text = stringResource(R.string.compose_action_retry_attachments),
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                            )
+                                        }
+                                    }
+                                    TextButton(
+                                        onClick = viewModel::dismissMissingAttachmentsGuard,
+                                        enabled = !state.isRetryingAttachments,
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                        colors =
+                                            ButtonDefaults.textButtonColors(
+                                                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                                            ),
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.compose_action_continue_without_attachments),
+                                            style = MaterialTheme.typography.labelMedium,
+                                        )
+                                    }
+                                }
                             }
                         }
                     }

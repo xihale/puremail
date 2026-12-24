@@ -13,6 +13,7 @@ import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SettingsRepository
 import top.xihale.puremail.feature.compose.ComposeAttachmentStaging
 import top.xihale.puremail.feature.thread.clearHtmlWebViewPool
+import top.xihale.puremail.util.runSuspendCatching
 import java.io.File
 
 data class CacheStorageBreakdown(
@@ -213,15 +214,18 @@ class CacheManager(
 
     /**
      * Prunes orphaned files in `filesDir/compose_staging` older than [maxAgeMs] while
-     * preserving any files currently referenced by active Compose sessions.
+     * preserving any files currently referenced by active Compose sessions or queued local drafts.
      */
     suspend fun pruneOrphanedComposeStaging(maxAgeMs: Long = ORPHANED_COMPOSE_STAGING_MAX_AGE_MS): Long =
         withContext(ioDispatcher) {
             val cutoff = System.currentTimeMillis() - maxAgeMs
+            val protectedPaths =
+                ComposeAttachmentStaging.activePaths() +
+                    runSuspendCatching { mailRepository.localFallbackAttachmentPaths() }.getOrDefault(emptySet())
             ComposeAttachmentStaging.pruneOrphanedStagingFiles(
                 stagingRoot = composeStagingDir,
                 cutoffMillis = cutoff,
-                activePaths = ComposeAttachmentStaging.activePaths(),
+                activePaths = protectedPaths,
             )
         }
 
