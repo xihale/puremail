@@ -747,4 +747,88 @@ class ThreadViewModelTest {
             assertEquals(Category.TRANSACTIONS, vm.uiState.value.threadCategory)
             assertEquals("transactions", vm.scopeValueFor(StreamScopeKind.CATEGORY))
         }
+
+    @Test
+    fun printThreadFetchesUnloadedCollapsedBodiesAndEmitsPrintDocument() =
+        runTest {
+            val (settings, repo) = createRepo(backgroundScope)
+            repo.boot()
+
+            // Thread 201 has two messages: "101" (older, collapsed/unloaded) and "102" (latest, loaded)
+            val vm = ThreadViewModel(repo, settings, threadId = "201", mailboxId = "1")
+            advanceUntilIdle()
+
+            assertNull(vm.uiState.value.bodies["101"])
+            assertNotNull(vm.uiState.value.bodies["102"])
+
+            vm.events.test {
+                vm.printThread()
+                advanceUntilIdle()
+
+                val event = awaitItem() as ThreadEvent.PrintDocument
+                assertEquals(vm.uiState.value.subject, event.jobTitle)
+                assertEquals(2, event.messages.size)
+                assertFalse(event.allowRemoteImages)
+                assertNotNull(vm.uiState.value.bodies["101"])
+                cancelAndIgnoreRemainingEvents()
+            }
+        }
+
+    @Test
+    fun printMessageRespectsRemoteImagePermissionAndEmitsSingleMessage() =
+        runTest {
+            val (settings, repo) = createRepo(backgroundScope)
+            repo.boot()
+
+            val vm = ThreadViewModel(repo, settings, threadId = "201", mailboxId = "1")
+            advanceUntilIdle()
+            vm.allowRemoteImages("101")
+
+            vm.events.test {
+                vm.printMessage("101")
+                advanceUntilIdle()
+
+                val event = awaitItem() as ThreadEvent.PrintDocument
+                assertEquals(1, event.messages.size)
+                assertTrue(event.allowRemoteImages)
+                cancelAndIgnoreRemainingEvents()
+            }
+        }
+
+    @Test
+    fun printThreadEmitsErrorSnackbarWhenBodyLoadFails() =
+        runTest {
+            val delegate = FakeMailCoreGateway(seedSampleData = true)
+            val failingBodyGateway =
+                object : MailCoreGateway by delegate {
+                    override suspend fun body(emailId: String): RenderedBody {
+                        if (emailId == "101") {
+                            throw MailCoreException.Network("offline")
+                        }
+                        return delegate.body(emailId)
+                    }
+                }
+            val settings = InMemorySettingsRepository()
+            val repo =
+                MailRepository(
+                    gateway = failingBodyGateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settings,
+                    undoManager = UndoManager(scope = backgroundScope),
+                    scope = backgroundScope,
+                )
+            repo.boot(prefetchUi = false)
+
+            val vm = ThreadViewModel(repo, settings, threadId = "201", mailboxId = "1")
+            advanceUntilIdle()
+
+            vm.events.test {
+                vm.printThread()
+                advanceUntilIdle()
+
+                val event = awaitItem() as ThreadEvent.ShowMessageRes
+                assertEquals(R.string.error_network, event.resId)
+                cancelAndIgnoreRemainingEvents()
+            }
+        }
 }

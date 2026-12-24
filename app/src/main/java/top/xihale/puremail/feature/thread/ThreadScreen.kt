@@ -8,6 +8,8 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.PersistableBundle
+import android.text.format.DateFormat
+import android.webkit.WebView
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
@@ -82,6 +84,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -170,6 +173,7 @@ import top.xihale.puremail.ui.icons.HideImage
 import top.xihale.puremail.ui.icons.Label
 import top.xihale.puremail.ui.icons.Language
 import top.xihale.puremail.ui.icons.MarkEmailUnread
+import top.xihale.puremail.ui.icons.Print
 import top.xihale.puremail.ui.icons.Reply
 import top.xihale.puremail.ui.icons.ReplyAll
 import top.xihale.puremail.ui.icons.StarOutline
@@ -229,6 +233,15 @@ fun ThreadScreen(
     val coroutineScope = rememberCoroutineScope()
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     var overflowExpanded by remember { mutableStateOf(false) }
+    var activePrintWebView by remember { mutableStateOf<WebView?>(null) }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            activePrintWebView?.stopLoading()
+            activePrintWebView?.destroy()
+            activePrintWebView = null
+        }
+    }
 
     UndoSnackbarEffect(
         activeUndoFlow = mailRepository.undoManager.activeEntry,
@@ -320,6 +333,33 @@ fun ThreadScreen(
                             resources.getString(R.string.thread_saved_source_to, event.path),
                         )
                     }
+                }
+
+                is ThreadEvent.PrintDocument -> {
+                    activePrintWebView?.let { previous ->
+                        previous.stopLoading()
+                        previous.destroy()
+                    }
+                    activePrintWebView =
+                        EmailPrintHelper.print(
+                            context = context,
+                            jobTitle = event.jobTitle,
+                            messages = event.messages,
+                            allowRemoteImages = event.allowRemoteImages,
+                            timeFormat = viewModel.settings.value.timeFormat,
+                            is24HourSystem = DateFormat.is24HourFormat(context),
+                            onError = {
+                                activePrintWebView = null
+                                coroutineScope.launch {
+                                    snackbarHostState.showSnackbar(
+                                        resources.getString(R.string.thread_error_print),
+                                    )
+                                }
+                            },
+                            onPrintStarted = {
+                                activePrintWebView = null
+                            },
+                        )
                 }
             }
         }
@@ -416,6 +456,14 @@ fun ThreadScreen(
                                     },
                                 )
                             }
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.thread_menu_print_all)) },
+                                leadingIcon = { Icon(Icons.Outlined.Print, contentDescription = null) },
+                                onClick = {
+                                    overflowExpanded = false
+                                    viewModel.printThread()
+                                },
+                            )
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.thread_menu_export_source)) },
                                 leadingIcon = { Icon(Icons.Outlined.Code, contentDescription = null) },
@@ -557,6 +605,7 @@ fun ThreadScreen(
                                     onReply = { onReply(email.id, false) },
                                     onReplyAll = { onReply(email.id, true) },
                                     onForward = { onForward(email.id) },
+                                    onPrint = { viewModel.printMessage(email.id) },
                                     onExportSource = {
                                         val dir = File(context.cacheDir, "eml")
                                         viewModel.exportSource(dir.absolutePath, emailId = email.id)
@@ -825,6 +874,7 @@ private fun MessageCard(
     onReply: () -> Unit,
     onReplyAll: () -> Unit,
     onForward: () -> Unit,
+    onPrint: () -> Unit,
     onExportSource: () -> Unit,
     onEditDraft: (() -> Unit)? = null,
     onRetryBody: () -> Unit = {},
@@ -1156,6 +1206,19 @@ private fun MessageCard(
                                             onClick = {
                                                 messageMenuExpanded = false
                                                 onForward()
+                                            },
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.thread_menu_print)) },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.Print,
+                                                    contentDescription = null,
+                                                )
+                                            },
+                                            onClick = {
+                                                messageMenuExpanded = false
+                                                onPrint()
                                             },
                                         )
                                         DropdownMenuItem(

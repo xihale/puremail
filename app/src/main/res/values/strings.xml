@@ -480,6 +480,8 @@
     <string name="thread_menu_move_to_folder">Move to folder</string>
     <string name="thread_menu_change_category">Change category</string>
     <string name="thread_menu_remind_me">Remind me</string>
+    <string name="thread_menu_print_all">Print all</string>
+    <string name="thread_menu_print">Print</string>
     <string name="thread_menu_export_source">Export message source (.eml)</string>
     <string name="thread_loading_conversation">Loading conversation…</string>
     <string name="thread_loading_body">Loading message…</string>
@@ -539,6 +541,7 @@
     <string name="thread_reminder_cleared">Reminder cleared</string>
     <string name="thread_error_clear_reminder">Failed to clear reminder</string>
     <string name="thread_error_export_source">Failed to export message source</string>
+    <string name="thread_error_print">Failed to prepare print document</string>
 
     <!-- ==================== Settings, Accounts, Backup & Security ==================== -->
 <!-- Settings Hub & Common -->
