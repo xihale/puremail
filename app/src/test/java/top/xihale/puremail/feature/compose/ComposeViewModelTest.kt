@@ -2737,16 +2737,12 @@ class ComposeViewModelTest {
             repo.boot()
             advanceUntilIdle()
 
-<<<<<<< HEAD
             val expectedDate =
                 formatFullDateTime(
                     receivedAt,
                     timeFormat = TimeFormatPreference.H24,
-                    is24HourSystem = false,
+                    is24HourSystem = true,
                 )
-=======
-            val expectedDate = formatFullDateTime(receivedAt, timeFormat = TimeFormatPreference.H24, is24HourSystem = true)
->>>>>>> origin/main
             val expectedQuote =
                 "On $expectedDate, Maya Chen <maya@studio.co> wrote:\n" +
                     "> Hi Alex, it's ready!\n" +

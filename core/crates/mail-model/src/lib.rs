@@ -635,6 +635,7 @@ pub enum SyncStatus {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OutboxStatus {
+    Scheduled,
     Queued,
     Sending,
     Failed,
@@ -647,6 +648,7 @@ pub struct OutboxMessage {
     pub recipients: Vec<String>,
     pub subject: String,
     pub created_at: i64,
+    pub scheduled_at: Option<i64>,
     pub status: OutboxStatus,
     pub attempts: u32,
     pub last_error: Option<String>,

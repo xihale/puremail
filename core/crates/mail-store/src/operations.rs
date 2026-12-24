@@ -219,15 +219,65 @@ impl Store {
     }
 
     pub fn reset_operation_retries(&self, account_id: &str) -> Result<()> {
+        let now = now_millis();
         self.write(|transaction| {
             transaction
                 .execute(
-                    "UPDATE pending_op SET next_retry_at = 0 WHERE account_id = ?1 AND failed = 0",
-                    [account_id],
+                    "UPDATE pending_op
+                     SET next_retry_at = CASE
+                         WHEN kind = 'send'
+                          AND json_valid(payload)
+                          AND json_extract(payload, '$.scheduled_at') IS NOT NULL
+                          AND CAST(json_extract(payload, '$.scheduled_at') AS INTEGER) > ?2
+                         THEN CAST(json_extract(payload, '$.scheduled_at') AS INTEGER)
+                         ELSE 0
+                     END
+                     WHERE account_id = ?1 AND failed = 0",
+                    params![account_id, now],
                 )
                 .storage()?;
             Ok(())
         })
+    }
+
+    pub fn reschedule_outbox_operation(
+        &self,
+        id: i64,
+        scheduled_at: i64,
+    ) -> Result<Option<String>> {
+        self.write(|transaction| {
+            transaction
+                .query_row(
+                    "UPDATE pending_op
+                     SET next_retry_at = ?2,
+                         payload = json_set(payload, '$.scheduled_at', ?2)
+                     WHERE id = ?1 AND kind = 'send' AND in_flight = 0 AND failed = 0 AND json_valid(payload)
+                     RETURNING account_id",
+                    params![id, scheduled_at],
+                    |row| row.get(0),
+                )
+                .optional()
+                .storage()
+        })
+    }
+
+    pub fn next_scheduled_send_at(&self) -> Result<Option<i64>> {
+        let connection = self.read();
+        connection
+            .query_row(
+                "SELECT MIN(next_retry_at)
+                 FROM pending_op
+                 WHERE kind = 'send'
+                   AND failed = 0
+                   AND in_flight = 0
+                   AND json_valid(payload)
+                   AND json_extract(payload, '$.scheduled_at') IS NOT NULL",
+                [],
+                |row| row.get(0),
+            )
+            .optional()
+            .storage()
+            .map(Option::flatten)
     }
 
     pub fn list_outbox_operations(&self, account_id: Option<&str>) -> Result<Vec<OutboxOperation>> {

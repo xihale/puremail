@@ -90,6 +90,8 @@ interface AppContainer {
 
     suspend fun reconcileBackgroundSync(settings: UserSettings = settingsRepository.settings.value)
 
+    suspend fun reconcileScheduledSendAlarm()
+
     fun trimMemoryIfInitialized(clearAll: Boolean = false)
 }
 
@@ -192,6 +194,10 @@ class DefaultAppContainer(
                 )
             },
             onSendFailuresCleared = { notificationHelper.cancelSendFailureNotification() },
+            onScheduledSendChanged = { nextAtMs ->
+                top.xihale.puremail.push.ScheduledSendAlarmReceiver
+                    .reconcile(appContext, nextAtMs)
+            },
             onAccountsSynced = { accounts -> notificationHelper.syncAccountChannels(accounts) },
             onAccountUpserted = { account -> notificationHelper.ensureAccountChannels(account) },
             onAccountRemoved = { accountId -> notificationHelper.deleteAccountChannels(accountId) },
@@ -250,6 +256,12 @@ class DefaultAppContainer(
             mailRepository = mailRepository,
             hasDigestStreams = hasDigestStreams,
         )
+    }
+
+    override suspend fun reconcileScheduledSendAlarm() {
+        val nextAtMs = runSuspendCatching { mailRepository.nextScheduledSendAt() }.getOrNull()
+        top.xihale.puremail.push.ScheduledSendAlarmReceiver
+            .reconcile(appContext, nextAtMs)
     }
 
     override fun trimMemoryIfInitialized(clearAll: Boolean) {
@@ -602,7 +614,26 @@ internal class LazyMailCoreGateway(
 
     override suspend fun send(draft: Draft) = awaitGateway().send(draft)
 
+    override suspend fun scheduleSend(
+        draft: Draft,
+        scheduledAt: Long,
+    ): String = awaitGateway().scheduleSend(draft, scheduledAt)
+
     override suspend fun listOutbox(accountId: String?): List<OutboxMessage> = awaitGateway().listOutbox(accountId)
+
+    override suspend fun rescheduleOutboxMessage(
+        opId: String,
+        scheduledAt: Long,
+    ) = awaitGateway().rescheduleOutboxMessage(opId, scheduledAt)
+
+    override suspend fun cancelScheduledSend(
+        opId: String,
+        attachmentDirectory: String,
+    ) = awaitGateway().cancelScheduledSend(opId, attachmentDirectory)
+
+    override suspend fun nextScheduledSendAt(): Long? = awaitGateway().nextScheduledSendAt()
+
+    override suspend fun drainDueSends(budgetMs: Int) = awaitGateway().drainDueSends(budgetMs)
 
     override suspend fun retryOutboxMessage(opId: String) = awaitGateway().retryOutboxMessage(opId)
 

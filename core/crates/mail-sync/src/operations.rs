@@ -74,6 +74,8 @@ pub enum Operation {
         subject: Option<String>,
         #[serde(default)]
         state: SendState,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        scheduled_at: Option<i64>,
     },
     AppendSent {
         #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -372,6 +374,7 @@ pub fn load_raw(store: &Store, op_id: i64, inline_raw: &str) -> Result<Vec<u8>> 
         .ok_or_else(|| mail_model::Error::InvalidInput("missing operation raw payload".into()))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn enqueue_send(
     store: &Store,
     account_id: &str,
@@ -380,6 +383,7 @@ pub fn enqueue_send(
     recipients: Vec<String>,
     subject: String,
     state: SendState,
+    scheduled_at: Option<i64>,
 ) -> Result<i64> {
     let operation = Operation::Send {
         raw: String::new(),
@@ -387,6 +391,7 @@ pub fn enqueue_send(
         recipients,
         subject: Some(subject),
         state,
+        scheduled_at,
     };
     store.enqueue_operation_with_blob(
         account_id,
@@ -394,7 +399,7 @@ pub fn enqueue_send(
         &serialize(&operation),
         raw,
         &[],
-        0,
+        scheduled_at.unwrap_or(0),
     )
 }
 
@@ -492,6 +497,7 @@ pub fn enqueue(store: &Store, account_id: &str, operation: &Operation) -> Result
             recipients,
             subject,
             state,
+            scheduled_at,
         } if !raw.is_empty() => {
             let resolved_subject = subject.clone().unwrap_or_else(|| {
                 mail_mime::parse_summary(raw.as_bytes(), &[])
@@ -506,6 +512,7 @@ pub fn enqueue(store: &Store, account_id: &str, operation: &Operation) -> Result
                 recipients.clone(),
                 resolved_subject,
                 *state,
+                *scheduled_at,
             )?;
         }
         Operation::AppendSent { raw } if !raw.is_empty() => {

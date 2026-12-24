@@ -109,6 +109,40 @@ class OutboxViewModel(
         }
     }
 
+    fun reschedule(
+        opId: String,
+        scheduledAtMillis: Long,
+    ) {
+        if (opId in _busyOpIds.value) return
+        viewModelScope.launch {
+            setBusy(opId, true)
+            runSuspendCatching { mailRepository.rescheduleOutboxMessage(opId, scheduledAtMillis) }
+                .onSuccess {
+                    _snackbarEvents.tryEmit(OutboxSnackbarEvent(R.string.outbox_snackbar_rescheduled))
+                }.onFailure { err ->
+                    reportActionFailure("reschedule", err)
+                }
+            setBusy(opId, false)
+        }
+    }
+
+    fun cancelScheduledToDraft(
+        opId: String,
+        attachmentDir: String,
+    ) {
+        if (opId in _busyOpIds.value) return
+        viewModelScope.launch {
+            setBusy(opId, true)
+            runSuspendCatching { mailRepository.cancelScheduledSend(opId, attachmentDir) }
+                .onSuccess {
+                    _snackbarEvents.tryEmit(OutboxSnackbarEvent(R.string.outbox_snackbar_moved_to_drafts))
+                }.onFailure { err ->
+                    reportActionFailure("cancelScheduledToDraft", err)
+                }
+            setBusy(opId, false)
+        }
+    }
+
     fun edit(
         opId: String,
         attachmentDir: String,

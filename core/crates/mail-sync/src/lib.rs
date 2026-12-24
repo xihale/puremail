@@ -1701,16 +1701,31 @@ impl Engine {
     }
 
     pub fn send(&self, draft: Draft) -> Result<()> {
-        self.queue_send(draft, true)
+        self.queue_send(draft, true, None)?;
+        Ok(())
     }
 
-    fn queue_send(&self, draft: Draft, remember_recipients: bool) -> Result<()> {
+    pub fn schedule_send(&self, draft: Draft, scheduled_at: i64) -> Result<i64> {
+        if scheduled_at <= now_millis() {
+            return Err(Error::InvalidInput(
+                "scheduled time must be in the future".into(),
+            ));
+        }
+        self.queue_send(draft, true, Some(scheduled_at))
+    }
+
+    fn queue_send(
+        &self,
+        draft: Draft,
+        remember_recipients: bool,
+        scheduled_at: Option<i64>,
+    ) -> Result<i64> {
         if draft.to.is_empty() && draft.cc.is_empty() && draft.bcc.is_empty() {
             return Err(Error::InvalidInput("no recipient".into()));
         }
         let built = self.build(&draft, false)?;
         operations::cancel_waiting_drafts(&self.store, &draft.account_id, draft.draft_email_id)?;
-        operations::enqueue_send(
+        let op_id = operations::enqueue_send(
             &self.store,
             &draft.account_id,
             built.raw.as_bytes(),
@@ -1718,6 +1733,7 @@ impl Engine {
             built.recipients,
             draft.subject.clone(),
             operations::SendState::Queued,
+            scheduled_at,
         )?;
         if let Some(email_id) = draft.in_reply_to_email_id {
             self.set_keywords(&[email_id], &[Keyword::Answered], &[])?;
@@ -1741,7 +1757,7 @@ impl Engine {
             self.store.failed_send_count(None).unwrap_or(0),
         );
         self.dispatch(&draft.account_id, Command::DrainOperations);
-        Ok(())
+        Ok(op_id)
     }
 
     pub fn list_outbox(&self, account_id: Option<&str>) -> Result<Vec<OutboxMessage>> {
@@ -1750,6 +1766,101 @@ impl Engine {
             .into_iter()
             .map(|op| parse_outbox_message(&self.store, op))
             .collect())
+    }
+
+    pub fn reschedule_outbox_message(&self, op_id: i64, scheduled_at: i64) -> Result<()> {
+        if scheduled_at <= now_millis() {
+            return Err(Error::InvalidInput(
+                "scheduled time must be in the future".into(),
+            ));
+        }
+        let Some(existing) = self.store.outbox_operation(op_id)? else {
+            return Err(Error::NotFound);
+        };
+        if existing.in_flight {
+            return Err(Error::InvalidInput("send is currently in progress".into()));
+        }
+        if existing.failed {
+            return Err(Error::InvalidInput(
+                "failed sends cannot be rescheduled".into(),
+            ));
+        }
+        let Some(account_id) = self
+            .store
+            .reschedule_outbox_operation(op_id, scheduled_at)?
+        else {
+            return Err(Error::InvalidInput("send is currently in progress".into()));
+        };
+        emit_outbox_changed(
+            &self.events,
+            Some(account_id.clone()),
+            self.store.failed_send_count(None).unwrap_or(0),
+        );
+        self.dispatch(&account_id, Command::DrainOperations);
+        Ok(())
+    }
+
+    pub fn cancel_scheduled_send(&self, op_id: i64, attachment_directory: &Path) -> Result<()> {
+        let Some(existing) = self.store.outbox_operation(op_id)? else {
+            return Err(Error::NotFound);
+        };
+        if existing.in_flight {
+            return Err(Error::InvalidInput("send is currently in progress".into()));
+        }
+        if self
+            .store
+            .mailbox_by_role(&existing.account_id, MailboxRole::Drafts)?
+            .is_none()
+        {
+            return Err(Error::InvalidInput("no drafts mailbox".into()));
+        }
+        let Some((deleted, raw_blob)) = self.store.take_outbox_operation_with_blob(op_id)? else {
+            return Err(Error::InvalidInput("send is currently in progress".into()));
+        };
+        let draft = reconstruct_draft_from_outbox(&deleted, raw_blob, attachment_directory)?;
+        let temp_attachments: Vec<String> =
+            draft.attachments.iter().map(|a| a.path.clone()).collect();
+        let save_result = self.save_draft(draft);
+        for path in temp_attachments {
+            let _ = std::fs::remove_file(path);
+        }
+        emit_outbox_changed(
+            &self.events,
+            Some(deleted.account_id),
+            self.store.failed_send_count(None).unwrap_or(0),
+        );
+        save_result
+    }
+
+    pub fn next_scheduled_send_at(&self) -> Result<Option<i64>> {
+        self.store.next_scheduled_send_at()
+    }
+
+    pub async fn drain_due_sends(&self, budget: Duration) -> Result<()> {
+        let replies: Vec<oneshot::Receiver<()>> = self
+            .accounts()
+            .values()
+            .filter_map(|handle| {
+                let (reply, receiver) = oneshot::channel();
+                handle
+                    .commands
+                    .send(Command::DrainOperationsSync { reply })
+                    .ok()
+                    .map(|_| receiver)
+            })
+            .collect();
+        let _ = tokio::time::timeout(budget, async {
+            for reply in replies {
+                let _ = reply.await;
+            }
+        })
+        .await;
+        if !self.foreground.load(Ordering::SeqCst) {
+            for handle in self.accounts().values() {
+                let _ = handle.commands.send(Command::Disconnect);
+            }
+        }
+        Ok(())
     }
 
     pub fn retry_outbox_message(&self, op_id: i64) -> Result<()> {
@@ -1918,7 +2029,7 @@ impl Engine {
             return Ok(UnsubscribeOutcome::Done);
         }
         if let Some(mailto) = unsubscribe.mailto.as_deref() {
-            self.queue_send(self.unsubscribe_draft(email_id, mailto)?, false)?;
+            self.queue_send(self.unsubscribe_draft(email_id, mailto)?, false, None)?;
             return Ok(UnsubscribeOutcome::Done);
         }
         unsubscribe
@@ -2637,26 +2748,37 @@ fn legacy_subject_from_raw(store: &Store, op_id: i64, inline_raw: &str) -> Optio
 }
 
 fn parse_outbox_message(store: &Store, op: OutboxOperation) -> OutboxMessage {
-    let (recipients, subject, send_state) = match serde_json::from_str::<Operation>(&op.payload) {
-        Ok(Operation::Send {
-            raw,
-            recipients,
-            subject,
-            state,
-            ..
-        }) => {
-            let subject = match subject {
-                Some(subject) => subject,
-                None => legacy_subject_from_raw(store, op.id, &raw).unwrap_or_default(),
-            };
-            (recipients, subject, state)
-        }
-        _ => (Vec::new(), String::new(), operations::SendState::Queued),
-    };
+    let (recipients, subject, send_state, scheduled_at) =
+        match serde_json::from_str::<Operation>(&op.payload) {
+            Ok(Operation::Send {
+                raw,
+                recipients,
+                subject,
+                state,
+                scheduled_at,
+                ..
+            }) => {
+                let subject = match subject {
+                    Some(subject) => subject,
+                    None => legacy_subject_from_raw(store, op.id, &raw).unwrap_or_default(),
+                };
+                (recipients, subject, state, scheduled_at)
+            }
+            _ => (
+                Vec::new(),
+                String::new(),
+                operations::SendState::Queued,
+                None,
+            ),
+        };
     let status = if op.failed {
         OutboxStatus::Failed
     } else if op.in_flight || send_state == operations::SendState::Sending {
         OutboxStatus::Sending
+    } else if let Some(ts) = scheduled_at
+        && ts > now_millis()
+    {
+        OutboxStatus::Scheduled
     } else {
         OutboxStatus::Queued
     };
@@ -2666,6 +2788,7 @@ fn parse_outbox_message(store: &Store, op: OutboxOperation) -> OutboxMessage {
         recipients,
         subject,
         created_at: op.created_at,
+        scheduled_at,
         status,
         attempts: op.attempts,
         last_error: op.last_error,

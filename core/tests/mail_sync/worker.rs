@@ -85,6 +85,7 @@ async fn smtp_send_marks_sent_before_append_so_retries_do_not_duplicate() {
         recipients: vec!["bob@example.com".into()],
         subject: Some("Hi".into()),
         state: operations::SendState::Queued,
+        scheduled_at: None,
     };
     operations::enqueue(&store, "alice", &op).unwrap();
     let pending = store.waiting_operations("alice", "send").unwrap();
@@ -171,6 +172,7 @@ fn crash_while_smtp_sending_does_not_requeue_duplicate_send() {
         recipients: vec!["bob@example.com".into()],
         subject: Some("Hi".into()),
         state: operations::SendState::Sending,
+        scheduled_at: None,
     };
     operations::enqueue(&store, "alice", &op).unwrap();
     let op_id = store.waiting_operations("alice", "send").unwrap()[0].id;
@@ -3656,6 +3658,7 @@ fn drain_operations_offloads_outbox_failures_and_counts_under_write_lock_content
         recipients: vec!["dave@example.com".into()],
         subject: None,
         state: operations::SendState::Queued,
+        scheduled_at: None,
     })
     .unwrap();
     let legacy_send_id = store
