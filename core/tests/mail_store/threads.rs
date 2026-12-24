@@ -3445,3 +3445,472 @@ fn get_burst_bundle_respects_bypass_unbundled_and_instant_cadence() {
             .is_none()
     );
 }
+
+#[test]
+fn get_burst_bundle_query_plan_uses_stream_index_and_mailbox_thread_pk() {
+    let (store, _directory, inbox, _) = setup();
+    let base_ts: i64 = 1_765_850_000_000;
+    let mut batch = Vec::new();
+    for stream_idx in 0..10u32 {
+        for i in 0..20u32 {
+            let uid = 1 + stream_idx * 100 + i;
+            batch.push(automated_message(
+                uid,
+                &format!("eqp-{stream_idx}-{i}@stream{stream_idx}.example.org"),
+                (
+                    &format!("Stream {stream_idx}"),
+                    &format!("notify@stream{stream_idx}.example.org"),
+                ),
+                &format!("Event {i}"),
+                base_ts + (i as i64) * 60_000,
+                Some(&format!(
+                    "Stream {stream_idx} <s{stream_idx}.lists.example.org>"
+                )),
+                false,
+            ));
+        }
+    }
+    store.insert_messages("alice", inbox, &batch).unwrap();
+
+    let sql = get_burst_bundle_sql();
+    let stream_key = "list:s0.lists.example.org";
+    let min_last_received_at = base_ts - 3_600_000;
+
+    let assert_plan = |label: &str| {
+        let connection = store.read();
+        let mut stmt = connection
+            .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+            .unwrap();
+        let plan = stmt
+            .query_map(
+                params![inbox, "alice", stream_key, min_last_received_at],
+                |row| row.get::<_, String>(3),
+            )
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap();
+
+        assert!(
+            uses_exact_index(&plan, "email_account_stream_received"),
+            "{label}: expected email_account_stream_received in plan, got: {plan:?}"
+        );
+        let email_pos = plan
+            .iter()
+            .position(|line| line.contains("email_account_stream_received"))
+            .unwrap();
+        let mt_pos = plan
+            .iter()
+            .position(|line| {
+                line.contains("SEARCH mt USING")
+                    && (line.contains("sqlite_autoindex_mailbox_thread_1")
+                        || line.contains("PRIMARY KEY"))
+            })
+            .unwrap_or_else(|| {
+                panic!("{label}: expected SEARCH mt USING primary key in plan, got: {plan:?}")
+            });
+        assert!(
+            email_pos < mt_pos,
+            "{label}: expected email index search to drive before mailbox_thread probe, got: {plan:?}"
+        );
+        assert!(
+            !plan
+                .iter()
+                .any(|line| line.contains("mailbox_thread_by_date")),
+            "{label}: unexpected mailbox_thread_by_date scan in plan: {plan:?}"
+        );
+    };
+
+    // Must hold even before ANALYZE has run (enforced via CROSS JOIN)
+    assert_plan("before ANALYZE");
+
+    store
+        .write(|tx| {
+            tx.execute_batch("ANALYZE;").storage()?;
+            Ok(())
+        })
+        .unwrap();
+    assert_plan("after ANALYZE");
+}
+
+#[test]
+fn get_burst_bundle_handles_malformed_ids_boundaries_legacy_nulls_and_chunked_attachments() {
+    let (store, _directory, inbox, _) = setup();
+    let base_ts: i64 = 1_765_850_000_000;
+    let stream_key = "list:builds.lists.example.org";
+    let config = BurstBundleConfig {
+        window_ms: 15 * 60_000,
+        min_threads: 3,
+        ..BurstBundleConfig::default()
+    };
+
+    // Seed an initial 3-thread cluster at [base_ts, base_ts + 2m]
+    // plus a newer cluster in the same stream that sits past window_ms
+    let mut batch = Vec::new();
+    for i in 0..3u32 {
+        batch.push(automated_message(
+            10 + i,
+            &format!("cluster-a-{i}@builds.example.org"),
+            ("Build Pipeline", "notifications@builds.example.org"),
+            &format!("Build A#{i}"),
+            base_ts + (i as i64) * 60_000,
+            Some("Build Pipeline <builds.lists.example.org>"),
+            false,
+        ));
+    }
+    // Newer cluster starting at base_ts + 30m (depends on no upper cap to separate correctly)
+    for i in 0..3u32 {
+        batch.push(automated_message(
+            30 + i,
+            &format!("cluster-b-{i}@builds.example.org"),
+            ("Build Pipeline", "notifications@builds.example.org"),
+            &format!("Build B#{i}"),
+            base_ts + 30 * 60_000 + (i as i64) * 60_000,
+            Some("Build Pipeline <builds.lists.example.org>"),
+            false,
+        ));
+    }
+    store.insert_messages("alice", inbox, &batch).unwrap();
+
+    // Malformed / mismatched bundle_ids return None immediately
+    for bad_id in [
+        "",
+        "not-a-burst-id",
+        &format!("burst:bob:{inbox}:{stream_key}:{base_ts}"),
+        &format!("burst:alice:{}:{stream_key}:{base_ts}", inbox + 99),
+        &format!("burst:alice:{inbox}:list:other.example.org:{base_ts}"),
+        &format!("burst:alice:{inbox}:{stream_key}:not-a-number"),
+    ] {
+        assert!(
+            store
+                .get_burst_bundle("alice", inbox, stream_key, bad_id, &config)
+                .unwrap()
+                .is_none(),
+            "expected None for invalid bundle_id {bad_id:?}"
+        );
+    }
+
+    let original_bundle_id = format!("burst:alice:{inbox}:{stream_key}:{base_ts}");
+    let loaded = store
+        .get_burst_bundle("alice", inbox, stream_key, &original_bundle_id, &config)
+        .unwrap()
+        .expect("expected initial cluster A");
+    match loaded {
+        InboxListItem::BurstBundle { total_count, .. } => assert_eq!(total_count, 3),
+        other => panic!("expected BurstBundle, got {other:?}"),
+    }
+
+    // Older-boundary sensitivity: inserting a thread slightly older than base_ts (within window_ms
+    // of window_end = base_ts + 2m) shifts the cluster's window_start earlier.
+    let shifted_start = base_ts - 60_000;
+    store
+        .insert_messages(
+            "alice",
+            inbox,
+            &[automated_message(
+                25,
+                "cluster-a-older@builds.example.org",
+                ("Build Pipeline", "notifications@builds.example.org"),
+                "Build A older",
+                shifted_start,
+                Some("Build Pipeline <builds.lists.example.org>"),
+                false,
+            )],
+        )
+        .unwrap();
+
+    assert!(
+        store
+            .get_burst_bundle("alice", inbox, stream_key, &original_bundle_id, &config)
+            .unwrap()
+            .is_none(),
+        "stale bundle_id must return None once an older thread shifts window_start"
+    );
+    let shifted_bundle_id = format!("burst:alice:{inbox}:{stream_key}:{shifted_start}");
+    let shifted = store
+        .get_burst_bundle("alice", inbox, stream_key, &shifted_bundle_id, &config)
+        .unwrap()
+        .expect("expected shifted cluster A with 4 members");
+    match shifted {
+        InboxListItem::BurstBundle { total_count, .. } => assert_eq!(total_count, 4),
+        other => panic!("expected BurstBundle, got {other:?}"),
+    }
+
+    // Legacy fallback: clearing e.stream_key to NULL simulates un-backfilled pre-migration rows.
+    store
+        .write(|tx| {
+            tx.execute("UPDATE email SET stream_key = NULL", [])
+                .storage()?;
+            Ok(())
+        })
+        .unwrap();
+    let legacy_loaded = store
+        .get_burst_bundle("alice", inbox, stream_key, &shifted_bundle_id, &config)
+        .unwrap()
+        .expect("expected legacy fallback to recover bundle with NULL stream_key");
+    match legacy_loaded {
+        InboxListItem::BurstBundle { total_count, .. } => assert_eq!(total_count, 4),
+        other => panic!("expected BurstBundle, got {other:?}"),
+    }
+
+    // Chunked attachment hydration: >500 threads with attachments in a single stream must succeed
+    // without exceeding SQLite's parameter limit.
+    let chunk_stream_key = "list:reports.lists.example.org";
+    let chunk_base_ts = base_ts + 120 * 60_000;
+    let total_chunk_threads = 520u32;
+    let mut chunk_batch = Vec::with_capacity(total_chunk_threads as usize);
+    for i in 0..total_chunk_threads {
+        let mut msg = automated_message(
+            1_000 + i,
+            &format!("report-{i}@reports.example.org"),
+            ("Reports", "noreply@reports.example.org"),
+            &format!("Daily report #{i}"),
+            chunk_base_ts + (i as i64) * 1_000,
+            Some("Reports <reports.lists.example.org>"),
+            false,
+        );
+        msg.headers.has_attachment = true;
+        chunk_batch.push(msg);
+    }
+    store.insert_messages("alice", inbox, &chunk_batch).unwrap();
+    store
+        .write(|tx| {
+            tx.execute(
+                "INSERT INTO email_body (email_id, html, text, attachments_json, has_remote_content)
+                 SELECT e.id, NULL, 'body',
+                   '[{\"index\":0,\"filename\":\"report.pdf\",\"mime_type\":\"application/pdf\",\"size\":128}]',
+                   0
+                 FROM email e
+                 WHERE e.stream_key = ?1",
+                params![chunk_stream_key],
+            )
+            .storage()?;
+            Ok(())
+        })
+        .unwrap();
+
+    let chunk_bundle_id = format!("burst:alice:{inbox}:{chunk_stream_key}:{chunk_base_ts}");
+    let chunk_bundle = store
+        .get_burst_bundle(
+            "alice",
+            inbox,
+            chunk_stream_key,
+            &chunk_bundle_id,
+            &BurstBundleConfig {
+                window_ms: 60 * 60_000,
+                min_threads: 3,
+                ..BurstBundleConfig::default()
+            },
+        )
+        .unwrap()
+        .expect("expected 520-thread bundle with chunked attachment hydration");
+    match chunk_bundle {
+        InboxListItem::BurstBundle {
+            total_count,
+            threads,
+            ..
+        } => {
+            assert_eq!(total_count, total_chunk_threads);
+            assert_eq!(threads.len(), total_chunk_threads as usize);
+            assert!(
+                threads
+                    .iter()
+                    .all(|t| t.attachments.len() == 1 && t.attachments[0].filename == "report.pdf"),
+                "every thread in the >500-thread stream should have its attachment hydrated"
+            );
+        }
+        other => panic!("expected BurstBundle, got {other:?}"),
+    }
+}
+
+#[test]
+fn get_burst_bundle_scale_correctness_and_latency() {
+    let (store, _directory, inbox, _) = setup();
+    let base_ts: i64 = 1_765_850_000_000;
+    let stream_count = 40u32;
+    let threads_per_stream = 150u32;
+    let target_stream_idx = 17u32;
+    let target_stream_key = format!("list:s{target_stream_idx}.lists.example.org");
+    let target_window_start = base_ts + 20 * 60_000;
+
+    let mut batch = Vec::with_capacity((stream_count * threads_per_stream + 10) as usize);
+    let mut uid = 1u32;
+
+    // Seed 6,000 non-primary threads across 40 streams
+    for s in 0..stream_count {
+        let list_header = format!("Stream {s} <s{s}.lists.example.org>");
+        let sender_email = format!("notify@s{s}.example.org");
+        let sender_name = format!("Stream {s}");
+        for i in 0..threads_per_stream {
+            // Keep target stream's background threads well outside the target burst window
+            let ts = if s == target_stream_idx {
+                base_ts - ((i as i64) + 10) * 60 * 60_000
+            } else {
+                base_ts + (i as i64) * 30_000
+            };
+            batch.push(automated_message(
+                uid,
+                &format!("bg-{s}-{i}@example.org"),
+                (&sender_name, &sender_email),
+                &format!("Background update {s}-{i}"),
+                ts,
+                Some(&list_header),
+                i % 3 == 0,
+            ));
+            uid += 1;
+        }
+    }
+
+    // Seed a 5-thread target burst + 1 bypassed OTP message inside the target window
+    let target_list_header =
+        format!("Stream {target_stream_idx} <s{target_stream_idx}.lists.example.org>");
+    let target_sender_email = format!("notify@s{target_stream_idx}.example.org");
+    let target_sender_name = format!("Stream {target_stream_idx}");
+    for i in 0..5u32 {
+        batch.push(automated_message(
+            uid,
+            &format!("target-burst-{i}@example.org"),
+            (&target_sender_name, &target_sender_email),
+            &format!("Target deploy #{i}"),
+            target_window_start + (i as i64) * 60_000,
+            Some(&target_list_header),
+            i == 0,
+        ));
+        uid += 1;
+    }
+    batch.push(automated_message(
+        uid,
+        "target-otp@example.org",
+        (&target_sender_name, &target_sender_email),
+        "Your verification code is 654321",
+        target_window_start + 90_000,
+        Some(&target_list_header),
+        false,
+    ));
+    uid += 1;
+    let mut flagged_bypass = automated_message(
+        uid,
+        "target-flagged@example.org",
+        (&target_sender_name, &target_sender_email),
+        "Target deploy flagged",
+        target_window_start + 150_000,
+        Some(&target_list_header),
+        false,
+    );
+    flagged_bypass.flags.flagged = true;
+    batch.push(flagged_bypass);
+
+    store.insert_messages("alice", inbox, &batch).unwrap();
+
+    let config = BurstBundleConfig {
+        window_ms: 15 * 60_000,
+        min_threads: 3,
+        ..BurstBundleConfig::default()
+    };
+    let bundle_id = format!("burst:alice:{inbox}:{target_stream_key}:{target_window_start}");
+
+    // Verify exact bundle membership and bypass exclusion
+    let bundle = store
+        .get_burst_bundle("alice", inbox, &target_stream_key, &bundle_id, &config)
+        .unwrap()
+        .expect("expected target burst bundle at scale");
+    let expected_thread_ids: Vec<i64> = match &bundle {
+        InboxListItem::BurstBundle {
+            total_count,
+            unread_count,
+            threads,
+            ..
+        } => {
+            assert_eq!(*total_count, 5);
+            assert_eq!(*unread_count, 4);
+            assert_eq!(threads.len(), 5);
+            assert!(
+                threads.iter().all(|t| !t
+                    .latest
+                    .subject
+                    .as_deref()
+                    .unwrap_or("")
+                    .contains("654321")),
+                "OTP bypass thread must be excluded from bundle"
+            );
+            threads.iter().map(|t| t.thread_id).collect()
+        }
+        other => panic!("expected BurstBundle, got {other:?}"),
+    };
+
+    // Verify identical membership against the legacy full-mailbox scan
+    let connection = store.read();
+    let legacy_sql = get_burst_bundle_legacy_fallback_sql();
+    let min_last_received_at = target_window_start.saturating_sub(config.window_ms.max(60_000));
+    let mut legacy_stmt = connection.prepare(&legacy_sql).unwrap();
+    let legacy_entries: Vec<RawBurstEntry> = legacy_stmt
+        .query_map(
+            params![inbox, "alice", min_last_received_at],
+            map_raw_burst_entry,
+        )
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    let legacy_bundle = resolve_burst_bundle_from_entries(
+        &connection,
+        legacy_entries,
+        &target_stream_key,
+        &bundle_id,
+        config.window_ms.max(60_000),
+        config.min_threads.max(2) as usize,
+    )
+    .unwrap()
+    .expect("expected legacy scan to find identical bundle");
+    match legacy_bundle {
+        InboxListItem::BurstBundle { threads, .. } => {
+            let legacy_ids: Vec<i64> = threads.iter().map(|t| t.thread_id).collect();
+            assert_eq!(expected_thread_ids, legacy_ids);
+        }
+        other => panic!("expected BurstBundle, got {other:?}"),
+    }
+
+    // Measure before-and-after SQL + row-mapping latency
+    let indexed_sql = get_burst_bundle_sql();
+    let mut indexed_stmt = connection.prepare(&indexed_sql).unwrap();
+    let mut legacy_times = Vec::new();
+    let mut indexed_times = Vec::new();
+    for _ in 0..5 {
+        let start = std::time::Instant::now();
+        let rows: Vec<RawBurstEntry> = legacy_stmt
+            .query_map(
+                params![inbox, "alice", min_last_received_at],
+                map_raw_burst_entry,
+            )
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        std::hint::black_box(rows.len());
+        legacy_times.push(start.elapsed());
+
+        let start = std::time::Instant::now();
+        let rows: Vec<RawBurstEntry> = indexed_stmt
+            .query_map(
+                params![inbox, "alice", &target_stream_key, min_last_received_at],
+                map_raw_burst_entry,
+            )
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(
+            rows.len(),
+            6,
+            "indexed query should fetch only the 6 in-window non-primary target stream rows (5 members + 1 flagged bypass)"
+        );
+        indexed_times.push(start.elapsed());
+    }
+    legacy_times.sort();
+    indexed_times.sort();
+    let legacy_median = legacy_times[legacy_times.len() / 2];
+    let indexed_median = indexed_times[indexed_times.len() / 2];
+    eprintln!(
+        "[BENCH get_burst_bundle 6000 threads] legacy_median={legacy_median:?} indexed_median={indexed_median:?}"
+    );
+    assert!(
+        indexed_median < legacy_median,
+        "expected indexed SQL ({indexed_median:?}) to be faster than legacy scan ({legacy_median:?})"
+    );
+}
