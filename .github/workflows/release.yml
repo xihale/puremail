@@ -18,6 +18,8 @@ jobs:
     name: Build Android Release APK
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    env:
+      CARGO_INCREMENTAL: "0"
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -65,16 +67,10 @@ jobs:
           (cd core && rustup show active-toolchain)
 
       - name: Cache Cargo
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            core/target
-          key: cargo-android-${{ runner.os }}-${{ hashFiles('core/rust-toolchain.toml', 'core/Cargo.lock') }}
-          restore-keys: |
-            cargo-android-${{ runner.os }}-
+          workspaces: "core -> target"
+          shared-key: "android-release"
 
       - name: Build Rust Android core
         run: ./tools/build-core-android.sh --release
