@@ -41,6 +41,7 @@ import top.xihale.puremail.R
 import top.xihale.puremail.core.InboxListItem
 import top.xihale.puremail.data.SwipeAction
 import top.xihale.puremail.data.TimeFormatPreference
+import top.xihale.puremail.theme.LocalIs24HourClock
 import top.xihale.puremail.theme.LocalReduceMotion
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.StationeryIconBadgeShape
@@ -149,12 +150,14 @@ private fun BurstBundleCardContent(
         }
 
     val yesterdayLabel = stringResource(R.string.inbox_yesterday)
+    val is24HourSystem = LocalIs24HourClock.current
     val windowText =
-        remember(bundle.windowStart, bundle.windowEnd, timeFormat, yesterdayLabel) {
+        remember(bundle.windowStart, bundle.windowEnd, timeFormat, is24HourSystem, yesterdayLabel) {
             formatTimeWindow(
                 windowStartMillis = bundle.windowStart,
                 windowEndMillis = bundle.windowEnd,
                 timeFormat = timeFormat,
+                is24HourSystem = is24HourSystem,
                 yesterdayLabel = yesterdayLabel,
             )
         }

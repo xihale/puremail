@@ -1,13 +1,26 @@
 package top.xihale.puremail.data.diagnostics
 
 import androidx.compose.runtime.Immutable
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import top.xihale.puremail.core.Account
 import top.xihale.puremail.core.SyncStatus
 import top.xihale.puremail.util.UserFacingErrorMapper
 import java.io.File
+import java.io.FileOutputStream
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
@@ -72,16 +85,38 @@ data class DiagnosticDeviceMetadata(
  * Enforces both [maxEntries] (default 500) and [maxBytes] (default 256 KiB) limits.
  * Every recorded message is sanitized via [DiagnosticRedactor.sanitizeEntry] before
  * being stored in memory or persisted to cache.
+ *
+ * All disk operations on `diagnostics/` run sequentially on a single serialized IO
+ * dispatcher so construction, [record], and [clear] never block the calling thread
+ * with file I/O.
  */
+@OptIn(ExperimentalCoroutinesApi::class)
 class DiagnosticLogStore(
     private val cacheDirectory: File? = null,
     private val maxEntries: Int = DEFAULT_MAX_ENTRIES,
     private val maxBytes: Long = DEFAULT_MAX_BYTES,
     private val clock: () -> Long = { System.currentTimeMillis() },
+    scope: CoroutineScope? = null,
+    ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val flushDelayMs: Long = DEFAULT_FLUSH_DELAY_MS,
 ) {
+    private val serializedIoDispatcher: CoroutineDispatcher = ioDispatcher.limitedParallelism(1)
+    private val storeScope: CoroutineScope =
+        scope ?: CoroutineScope(SupervisorJob() + serializedIoDispatcher)
+
     private val lock = Any()
     private val buffer = ArrayDeque<DiagnosticLogEntry>()
     private var currentBytes: Long = 0L
+    private var generation: Long = 0L
+    private val pendingWrites = ArrayDeque<DiagnosticLogEntry>()
+    private var flushScheduled: Boolean = false
+    private var activeFlushJob: Job? = null
+    private val pendingIoJobs = mutableSetOf<Job>()
+
+    // Tracked exclusively on serializedIoDispatcher.
+    private var onDiskBytes: Long = 0L
+    private var onDiskLineCount: Int = 0
+    private var needsLeadingNewline: Boolean = false
 
     @Volatile
     private var verboseEnabled: Boolean = false
@@ -89,9 +124,15 @@ class DiagnosticLogStore(
     private val _snapshot = MutableStateFlow(DiagnosticLogSnapshot())
     val snapshot: StateFlow<DiagnosticLogSnapshot> = _snapshot.asStateFlow()
 
-    init {
-        loadFromCache()
-    }
+    private val hydrationJob: Job? =
+        if (cacheDirectory != null) {
+            val loadGeneration = synchronized(lock) { generation }
+            launchTrackedIo {
+                loadFromCacheAsync(loadGeneration)
+            }
+        } else {
+            null
+        }
 
     fun isVerboseEnabled(): Boolean = verboseEnabled
 
@@ -130,29 +171,56 @@ class DiagnosticLogStore(
             )
         val entryBytes = serializedByteSize(entry)
 
+        var shouldScheduleFlush = false
+        var flushGeneration = 0L
         synchronized(lock) {
             buffer.addLast(entry)
             currentBytes += entryBytes
             trimToBoundsLocked()
-            val listCopy = buffer.toList()
             _snapshot.value =
                 DiagnosticLogSnapshot(
-                    entries = listCopy,
+                    entries = buffer.toList(),
                     totalBytes = currentBytes,
                 )
-            persistToCacheLocked(listCopy)
+            if (cacheDirectory != null && buffer.lastOrNull() === entry) {
+                pendingWrites.addLast(entry)
+                if (!flushScheduled) {
+                    flushScheduled = true
+                    shouldScheduleFlush = true
+                    flushGeneration = generation
+                }
+            }
+        }
+
+        if (shouldScheduleFlush) {
+            scheduleFlush(flushGeneration)
         }
     }
 
     /**
-     * Deletes all buffered diagnostic entries from memory and removes cached log and export files.
+     * Deletes all buffered diagnostic entries from memory immediately and removes
+     * cached log and export files asynchronously on the serialized IO dispatcher.
      */
     fun clear() {
+        val clearGeneration: Long
+        val previousFlushJob: Job?
         synchronized(lock) {
             buffer.clear()
             currentBytes = 0L
+            pendingWrites.clear()
+            flushScheduled = false
+            generation += 1L
+            clearGeneration = generation
             _snapshot.value = DiagnosticLogSnapshot()
-            clearCacheDirectoryLocked()
+            previousFlushJob = activeFlushJob
+            activeFlushJob = null
+        }
+        previousFlushJob?.cancel()
+
+        if (cacheDirectory != null) {
+            launchTrackedIo {
+                clearCacheDirectoryOnIo(clearGeneration)
+            }
         }
     }
 
@@ -249,6 +317,8 @@ class DiagnosticLogStore(
 
     /**
      * Writes the sanitized diagnostic bundle to a `.txt` file inside the diagnostics cache directory.
+     *
+     * Awaits any in-flight background cache hydration so prior-session logs are included.
      */
     fun writeExportFile(
         metadata: DiagnosticDeviceMetadata,
@@ -257,24 +327,71 @@ class DiagnosticLogStore(
         authRequiredAccountIds: Set<String>,
     ): File {
         val dir = requireNotNull(cacheDirectory) { "cacheDirectory must be configured to export logs" }
-        val diagnosticsDir = File(dir, DIR_DIAGNOSTICS).apply { mkdirs() }
-        // Remove stale export files so cache stays tidy.
-        diagnosticsDir
-            .listFiles { file ->
-                file.isFile && file.name.startsWith(EXPORT_FILE_PREFIX) && file.name.endsWith(".txt")
-            }?.forEach { it.delete() }
+        val pendingHydration = hydrationJob
+        if (pendingHydration != null && !pendingHydration.isCompleted) {
+            runBlocking { pendingHydration.join() }
+        }
+        return runBlocking(serializedIoDispatcher) {
+            val diagnosticsDir = File(dir, DIR_DIAGNOSTICS).apply { mkdirs() }
+            // Remove stale export files so cache stays tidy.
+            diagnosticsDir
+                .listFiles { file ->
+                    file.isFile && file.name.startsWith(EXPORT_FILE_PREFIX) && file.name.endsWith(".txt")
+                }?.forEach { it.delete() }
 
-        val content =
-            buildExportBundle(
-                metadata = metadata,
-                accounts = accounts,
-                syncStates = syncStates,
-                authRequiredAccountIds = authRequiredAccountIds,
-            )
-        val fileName = "${EXPORT_FILE_PREFIX}${clock()}.txt"
-        val exportFile = File(diagnosticsDir, fileName)
-        exportFile.writeText(content, Charsets.UTF_8)
-        return exportFile
+            val content =
+                buildExportBundle(
+                    metadata = metadata,
+                    accounts = accounts,
+                    syncStates = syncStates,
+                    authRequiredAccountIds = authRequiredAccountIds,
+                )
+            val fileName = "${EXPORT_FILE_PREFIX}${clock()}.txt"
+            val exportFile = File(diagnosticsDir, fileName)
+            exportFile.writeText(content, Charsets.UTF_8)
+            exportFile
+        }
+    }
+
+    /**
+     * Suspends until all in-flight background IO operations (hydration, batched appends,
+     * compactions, and asynchronous clears) have completed.
+     */
+    internal suspend fun awaitPendingIo() {
+        while (true) {
+            val jobs = synchronized(lock) { pendingIoJobs.toList() }
+            if (jobs.isEmpty()) break
+            jobs.forEach { it.join() }
+        }
+    }
+
+    private fun launchTrackedIo(block: suspend CoroutineScope.() -> Unit): Job {
+        val job = storeScope.launch(serializedIoDispatcher, start = CoroutineStart.LAZY, block = block)
+        synchronized(lock) {
+            pendingIoJobs.add(job)
+        }
+        job.invokeOnCompletion {
+            synchronized(lock) {
+                pendingIoJobs.remove(job)
+            }
+        }
+        job.start()
+        return job
+    }
+
+    private fun scheduleFlush(scheduledGeneration: Long) {
+        val job =
+            launchTrackedIo {
+                if (flushDelayMs > 0L) {
+                    delay(flushDelayMs)
+                }
+                flushPendingWritesOnIo(scheduledGeneration)
+            }
+        synchronized(lock) {
+            if (generation == scheduledGeneration) {
+                activeFlushJob = job
+            }
+        }
     }
 
     private fun trimToBoundsLocked() {
@@ -292,43 +409,165 @@ class DiagnosticLogStore(
 
     private fun ringBufferFile(): File? = cacheDirectory?.let { File(File(it, DIR_DIAGNOSTICS), RING_BUFFER_FILENAME) }
 
-    private fun loadFromCache() {
+    private fun loadFromCacheAsync(loadGeneration: Long) {
+        if (synchronized(lock) { generation != loadGeneration }) return
         val file = ringBufferFile() ?: return
         if (!file.isFile) return
-        val lines = runCatching { file.readLines(Charsets.UTF_8) }.getOrNull() ?: return
-        synchronized(lock) {
-            buffer.clear()
-            currentBytes = 0L
-            for (line in lines) {
-                val parsed = parsePersistedLine(line) ?: continue
-                buffer.addLast(parsed)
-                currentBytes += serializedByteSize(parsed)
+
+        val rawContent = runCatching { file.readText(Charsets.UTF_8) }.getOrNull() ?: return
+        val initialFileBytes = runCatching { file.length() }.getOrDefault(0L)
+        val rawLines =
+            if (rawContent.isEmpty()) {
+                emptyList()
+            } else {
+                rawContent.split('\n').let { split ->
+                    if (split.isNotEmpty() && split.last().isEmpty()) split.dropLast(1) else split
+                }
             }
-            trimToBoundsLocked()
-            _snapshot.value =
-                DiagnosticLogSnapshot(
-                    entries = buffer.toList(),
-                    totalBytes = currentBytes,
-                )
+        val parsedEntries = rawLines.mapNotNull { parsePersistedLine(it) }
+
+        var snapshotForCompaction: List<DiagnosticLogEntry>? = null
+        synchronized(lock) {
+            if (generation != loadGeneration) return
+            if (parsedEntries.isNotEmpty()) {
+                val preHydrationEntries = buffer.toList()
+                buffer.clear()
+                currentBytes = 0L
+                for (entry in parsedEntries) {
+                    buffer.addLast(entry)
+                    currentBytes += serializedByteSize(entry)
+                }
+                for (entry in preHydrationEntries) {
+                    buffer.addLast(entry)
+                    currentBytes += serializedByteSize(entry)
+                }
+                trimToBoundsLocked()
+                _snapshot.value =
+                    DiagnosticLogSnapshot(
+                        entries = buffer.toList(),
+                        totalBytes = currentBytes,
+                    )
+            }
+            if (pendingWrites.isEmpty() && (initialFileBytes > maxBytes * 2L || rawLines.size > maxEntries * 2)) {
+                snapshotForCompaction = buffer.toList()
+            }
+        }
+
+        onDiskBytes = initialFileBytes
+        onDiskLineCount = rawLines.size
+        needsLeadingNewline = rawContent.isNotEmpty() && !rawContent.endsWith('\n')
+
+        val compactEntries = snapshotForCompaction
+        if (compactEntries != null && synchronized(lock) { generation == loadGeneration }) {
+            compactFileOnIo(file, compactEntries)
         }
     }
 
-    private fun persistToCacheLocked(entries: List<DiagnosticLogEntry>) {
+    private fun flushPendingWritesOnIo(scheduledGeneration: Long) {
+        val batch: List<DiagnosticLogEntry>
+        val snapshotForCompaction: List<DiagnosticLogEntry>
+        synchronized(lock) {
+            if (generation != scheduledGeneration) return
+            flushScheduled = false
+            activeFlushJob = null
+            if (pendingWrites.isEmpty()) return
+            batch = pendingWrites.toList()
+            pendingWrites.clear()
+            snapshotForCompaction = buffer.toList()
+        }
+
         val file = ringBufferFile() ?: return
+        if (synchronized(lock) { generation != scheduledGeneration }) return
+
         runCatching {
             file.parentFile?.mkdirs()
-            val payload = entries.joinToString(separator = "\n") { it.formatLine() }
-            file.writeText(payload, Charsets.UTF_8)
+            val payload =
+                buildString {
+                    if (needsLeadingNewline && file.isFile && file.length() > 0L) {
+                        append('\n')
+                    }
+                    for (entry in batch) {
+                        append(entry.formatLine()).append('\n')
+                    }
+                }
+            val payloadBytes = payload.toByteArray(Charsets.UTF_8)
+            FileOutputStream(file, true).use { output ->
+                output.write(payloadBytes)
+            }
+            onDiskBytes += payloadBytes.size.toLong()
+            onDiskLineCount += batch.size
+            needsLeadingNewline = false
+        }
+
+        if (onDiskBytes > maxBytes * 2L || onDiskLineCount > maxEntries * 2) {
+            if (synchronized(lock) { generation == scheduledGeneration }) {
+                compactFileOnIo(file, snapshotForCompaction)
+            }
         }
     }
 
-    private fun clearCacheDirectoryLocked() {
+    private fun compactFileOnIo(
+        file: File,
+        entries: List<DiagnosticLogEntry>,
+    ) {
+        runCatching {
+            val parent = file.parentFile ?: return
+            parent.mkdirs()
+            val tempFile = File(parent, "$RING_BUFFER_FILENAME.tmp")
+            val payload =
+                if (entries.isEmpty()) {
+                    ""
+                } else {
+                    buildString {
+                        for (entry in entries) {
+                            append(entry.formatLine()).append('\n')
+                        }
+                    }
+                }
+            val bytes = payload.toByteArray(Charsets.UTF_8)
+            tempFile.writeBytes(bytes)
+            val moved =
+                runCatching {
+                    Files.move(
+                        tempFile.toPath(),
+                        file.toPath(),
+                        StandardCopyOption.REPLACE_EXISTING,
+                        StandardCopyOption.ATOMIC_MOVE,
+                    )
+                    true
+                }.getOrElse {
+                    runCatching {
+                        Files.move(
+                            tempFile.toPath(),
+                            file.toPath(),
+                            StandardCopyOption.REPLACE_EXISTING,
+                        )
+                        true
+                    }.getOrElse {
+                        tempFile.renameTo(file)
+                    }
+                }
+            if (moved) {
+                onDiskBytes = bytes.size.toLong()
+                onDiskLineCount = entries.size
+                needsLeadingNewline = false
+            } else {
+                tempFile.delete()
+            }
+        }
+    }
+
+    private fun clearCacheDirectoryOnIo(clearGeneration: Long) {
+        if (synchronized(lock) { generation != clearGeneration }) return
         val dir = cacheDirectory?.let { File(it, DIR_DIAGNOSTICS) } ?: return
         runCatching {
             if (dir.isDirectory) {
                 dir.listFiles()?.forEach { child -> child.deleteRecursively() }
             }
         }
+        onDiskBytes = 0L
+        onDiskLineCount = 0
+        needsLeadingNewline = false
     }
 
     private fun parsePersistedLine(line: String): DiagnosticLogEntry? {
@@ -355,6 +594,7 @@ class DiagnosticLogStore(
         const val EXPORT_FILE_PREFIX = "puremail-diagnostics-"
         const val DEFAULT_MAX_ENTRIES = 500
         const val DEFAULT_MAX_BYTES = 256L * 1024L
+        const val DEFAULT_FLUSH_DELAY_MS = 200L
 
         private val PERSISTED_LINE_REGEX =
             Regex("""^\[([^\]]+)]\s+\[([A-Z]+)]\s+\[([A-Z]+)]\s+(.+)$""")

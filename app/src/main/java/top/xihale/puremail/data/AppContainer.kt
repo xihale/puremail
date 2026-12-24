@@ -101,7 +101,10 @@ class DefaultAppContainer(
         CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     override val diagnosticLogStore: DiagnosticLogStore by lazy {
-        DiagnosticLogStore(cacheDirectory = appContext.cacheDir).also { store ->
+        DiagnosticLogStore(
+            cacheDirectory = appContext.cacheDir,
+            scope = applicationScope,
+        ).also { store ->
             store.setVerboseEnabled(settingsRepository.settings.value.debugLoggingEnabled)
             applicationScope.launch(Dispatchers.IO) {
                 settingsRepository.settings
@@ -192,6 +195,9 @@ class DefaultAppContainer(
                 top.xihale.puremail.push.ScheduledSendAlarmReceiver
                     .reconcile(appContext, nextAtMs)
             },
+            onAccountsSynced = { accounts -> notificationHelper.syncAccountChannels(accounts) },
+            onAccountUpserted = { account -> notificationHelper.ensureAccountChannels(account) },
+            onAccountRemoved = { accountId -> notificationHelper.deleteAccountChannels(accountId) },
             diagnosticLogStore = diagnosticLogStore,
             localDraftFallbackStore = localDraftFallbackStore,
         )

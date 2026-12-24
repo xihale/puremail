@@ -67,6 +67,7 @@ import top.xihale.puremail.data.SettingsRepository
 import top.xihale.puremail.feature.compose.ScheduleSendSheet
 import top.xihale.puremail.feature.compose.formatScheduledSendTimestamp
 import top.xihale.puremail.feature.inbox.formatThreadTimestamp
+import top.xihale.puremail.theme.LocalIs24HourClock
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.ConfirmDialog
 import top.xihale.puremail.ui.components.EmptyState
@@ -106,7 +107,7 @@ fun OutboxScreen(
     val resources = LocalResources.current
     val haptics = rememberPureMailHaptics(enabled = settings.hapticsEnabled)
     val snackbarHostState = remember { SnackbarHostState() }
-    val is24HourSystem = remember(context) { DateFormat.is24HourFormat(context) }
+    val is24HourSystem = LocalIs24HourClock.current
 
     var pendingCancelMessage by remember { mutableStateOf<OutboxMessage?>(null) }
     var reschedulingMessage by remember { mutableStateOf<OutboxMessage?>(null) }
