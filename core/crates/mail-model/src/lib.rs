@@ -368,6 +368,12 @@ pub struct BurstStreamSummary {
     pub window_start_at: i64,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct StreamStateKey {
+    pub account_id: String,
+    pub stream_key: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StreamNotificationState {
     pub account_id: String,
@@ -378,6 +384,17 @@ pub struct StreamNotificationState {
     pub summary_notification_id: i32,
     pub recent_subjects: Vec<String>,
     pub burst_email_ids: Vec<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DigestEnqueueItem {
+    pub account_id: String,
+    pub email_id: i64,
+    pub stream_key: String,
+    pub thread_id: i64,
+    pub mailbox_id: i64,
+    pub category: Category,
+    pub scheduled_for: i64,
 }
 
 #[derive(Debug, Clone)]

@@ -23,6 +23,7 @@ import uniffi.mail_ffi.Category as FfiCategory
 import uniffi.mail_ffi.CoreEvent as FfiCoreEvent
 import uniffi.mail_ffi.DeliveryMode as FfiDeliveryMode
 import uniffi.mail_ffi.Destination as FfiDestination
+import uniffi.mail_ffi.DigestEnqueueItem as FfiDigestEnqueueItem
 import uniffi.mail_ffi.DigestItem as FfiDigestItem
 import uniffi.mail_ffi.Draft as FfiDraft
 import uniffi.mail_ffi.EmailMove as FfiEmailMove
@@ -50,6 +51,7 @@ import uniffi.mail_ffi.SignInRequest as FfiSignInRequest
 import uniffi.mail_ffi.StreamNotificationState as FfiStreamNotificationState
 import uniffi.mail_ffi.StreamRule as FfiStreamRule
 import uniffi.mail_ffi.StreamScopeKind as FfiStreamScopeKind
+import uniffi.mail_ffi.StreamStateKey as FfiStreamStateKey
 import uniffi.mail_ffi.SyncErrorKind as FfiSyncErrorKind
 import uniffi.mail_ffi.SyncStatus as FfiSyncStatus
 import uniffi.mail_ffi.ThreadFilter as FfiThreadFilter
@@ -313,7 +315,25 @@ class NativeMailCoreGateway private constructor(
         streamKey: String,
     ): StreamNotificationState? = withIo { core.streamNotificationState(accountId, streamKey)?.toDomain() }
 
+    override suspend fun streamNotificationStates(keys: List<StreamStateKey>): List<StreamNotificationState> {
+        if (keys.isEmpty()) return emptyList()
+        return withIo { core.streamNotificationStates(keys.map { it.toFfi() }).map { it.toDomain() } }
+    }
+
     override suspend fun upsertStreamNotificationState(state: StreamNotificationState) = withIo { core.upsertStreamNotificationState(state.toFfi()) }
+
+    override suspend fun persistNotificationRoutingBatch(
+        streamStates: List<StreamNotificationState>,
+        digestItems: List<DigestEnqueueItem>,
+    ) {
+        if (streamStates.isEmpty() && digestItems.isEmpty()) return
+        withIo {
+            core.persistNotificationRoutingBatch(
+                streamStates = streamStates.map { it.toFfi() },
+                digestItems = digestItems.map { it.toFfi() },
+            )
+        }
+    }
 
     override suspend fun resolveStaleStreamSummaryIds(handledEmailIds: List<String>): List<Int> = withIo { core.resolveStaleStreamSummaryIds(handledEmailIds) }
 
@@ -1056,6 +1076,23 @@ private fun FfiStreamRule.toDomain(): StreamRule =
         scopeValue = scopeValue,
         deliveryMode = deliveryMode.toDomain(),
         updatedAt = updatedAt,
+    )
+
+private fun StreamStateKey.toFfi(): FfiStreamStateKey =
+    FfiStreamStateKey(
+        accountId = accountId,
+        streamKey = streamKey,
+    )
+
+private fun DigestEnqueueItem.toFfi(): FfiDigestEnqueueItem =
+    FfiDigestEnqueueItem(
+        accountId = accountId,
+        emailId = emailId,
+        streamKey = streamKey,
+        threadId = threadId,
+        mailboxId = mailboxId,
+        category = category.toFfi(),
+        scheduledFor = scheduledFor,
     )
 
 private fun ThreadKey.toFfi(): FfiThreadKey =

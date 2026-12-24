@@ -2040,7 +2040,21 @@ class MailRepository(
         streamKey: String,
     ): top.xihale.puremail.core.StreamNotificationState? = withContext(ioDispatcher) { gateway.streamNotificationState(accountId, streamKey) }
 
+    suspend fun streamNotificationStates(
+        keys: List<top.xihale.puremail.core.StreamStateKey>,
+    ): List<top.xihale.puremail.core.StreamNotificationState> = withContext(ioDispatcher) { gateway.streamNotificationStates(keys) }
+
     suspend fun upsertStreamNotificationState(state: top.xihale.puremail.core.StreamNotificationState) = withContext(ioDispatcher) { gateway.upsertStreamNotificationState(state) }
+
+    suspend fun persistNotificationRoutingBatch(
+        streamStates: List<top.xihale.puremail.core.StreamNotificationState>,
+        digestItems: List<top.xihale.puremail.core.DigestEnqueueItem>,
+    ) = withContext(ioDispatcher) {
+        gateway.persistNotificationRoutingBatch(
+            streamStates = streamStates,
+            digestItems = digestItems,
+        )
+    }
 
     suspend fun hasScheduledDigestActivity(): Boolean = withContext(ioDispatcher) { gateway.hasScheduledDigestActivity() }
 
