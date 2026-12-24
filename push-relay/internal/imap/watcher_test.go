@@ -2,12 +2,21 @@
 package imap
 
 import (
+	"bufio"
 	"bytes"
 	"context"
+	"errors"
+	"fmt"
+	"math"
+	"net"
+	"sort"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/emersion/go-imap/v2/imapclient"
 )
 
 func TestRunWithWatchdogAbortsOnTimeout(t *testing.T) {
@@ -222,5 +231,506 @@ func TestRedactingDebugWriterScrubsCredentials(t *testing.T) {
 	}
 	if !strings.Contains(got, "C: A003 EXAMINE INBOX") {
 		t.Fatalf("expected non-sensitive EXAMINE line preserved, got:\n%s", got)
+	}
+}
+
+func TestJitterHelpersRespectBounds(t *testing.T) {
+	// Reconnect backoff: equal jitter in [base/2, base], capped at maxCap.
+	for _, r := range []float64{-0.5, 0.0, 0.25, 0.5, 0.9999, 1.5, math.NaN()} {
+		fn := func() float64 { return r }
+		d := jitterBackoff(2*time.Second, 60*time.Second, fn)
+		if d < 1*time.Second || d > 2*time.Second {
+			t.Fatalf("jitterBackoff(2s, 60s, r=%v) = %v, want [1s, 2s]", r, d)
+		}
+		dCap := jitterBackoff(120*time.Second, 60*time.Second, fn)
+		if dCap < 30*time.Second || dCap > 60*time.Second {
+			t.Fatalf("jitterBackoff(120s, 60s, r=%v) = %v, want [30s, 60s]", r, dCap)
+		}
+
+		// IDLE refresh: downward jitter in [0.75*interval, interval], strictly <= 30s.
+		dr := jitterIdleRefresh(defaultIdleRefresh, fn)
+		if dr < 22500*time.Millisecond || dr > defaultIdleRefresh {
+			t.Fatalf("jitterIdleRefresh(30s, r=%v) = %v, want [22.5s, 30s]", r, dr)
+		}
+
+		// Poll interval: symmetric jitter in [0.80*interval, 1.20*interval].
+		dp := jitterPollInterval(defaultPollInterval, fn)
+		if dp < 12*time.Second || dp > 18*time.Second {
+			t.Fatalf("jitterPollInterval(15s, r=%v) = %v, want [12s, 18s]", r, dp)
+		}
+	}
+
+	// Default concurrency-safe random source produces distinct values across samples.
+	seenBackoff := make(map[time.Duration]struct{})
+	seenRefresh := make(map[time.Duration]struct{})
+	seenPoll := make(map[time.Duration]struct{})
+	for i := 0; i < 32; i++ {
+		b := jitterBackoff(2*time.Second, 60*time.Second, nil)
+		if b < 1*time.Second || b > 2*time.Second {
+			t.Fatalf("default jitterBackoff out of range: %v", b)
+		}
+		seenBackoff[b] = struct{}{}
+
+		rf := jitterIdleRefresh(defaultIdleRefresh, nil)
+		if rf < 22500*time.Millisecond || rf > defaultIdleRefresh {
+			t.Fatalf("default jitterIdleRefresh out of range: %v", rf)
+		}
+		seenRefresh[rf] = struct{}{}
+
+		pl := jitterPollInterval(defaultPollInterval, nil)
+		if pl < 12*time.Second || pl > 18*time.Second {
+			t.Fatalf("default jitterPollInterval out of range: %v", pl)
+		}
+		seenPoll[pl] = struct{}{}
+	}
+	if len(seenBackoff) < 8 || len(seenRefresh) < 8 || len(seenPoll) < 8 {
+		t.Fatalf("expected varied jitter values, got unique counts backoff=%d refresh=%d poll=%d",
+			len(seenBackoff), len(seenRefresh), len(seenPoll))
+	}
+}
+
+func TestIDLEWatcherWatchReconnectBackoffJitterResetCapAndCancel(t *testing.T) {
+	// 1. Verify exponential progression, cap at MaxBackoff, and reset after connected=true.
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	var (
+		mu         sync.Mutex
+		attemptAt  []time.Time
+		attemptNum int
+	)
+	// Fixed r=0.5 => equal jitter yields 0.75 * backoff.
+	// InitialBackoff=40ms, MaxBackoff=80ms:
+	//   attempt 0 fails (connected=false) -> sleeps 0.75*40ms = 30ms, backoff -> 80ms
+	//   attempt 1 fails (connected=false) -> sleeps 0.75*80ms = 60ms, backoff -> 80ms (capped)
+	//   attempt 2 connects then drops (connected=true) -> resets backoff to 40ms -> sleeps 30ms
+	//   attempt 3 cancels ctx.
+	w := IDLEWatcher{
+		InitialBackoff: 40 * time.Millisecond,
+		MaxBackoff:     80 * time.Millisecond,
+		RandFloat64:    func() float64 { return 0.5 },
+		sessionFunc: func(
+			_ context.Context,
+			_ AccountSpec,
+			_ string,
+			_ int,
+			_ time.Duration,
+			_ time.Duration,
+			_ *mailboxState,
+			_ WakeupHandler,
+		) (bool, error) {
+			mu.Lock()
+			idx := attemptNum
+			attemptNum++
+			attemptAt = append(attemptAt, time.Now())
+			mu.Unlock()
+			switch idx {
+			case 0, 1:
+				return false, errors.New("dial failed")
+			case 2:
+				return true, errors.New("session dropped")
+			default:
+				cancel()
+				return false, context.Canceled
+			}
+		},
+	}
+
+	err := w.Watch(ctx, AccountSpec{AccountID: "acc-1", Host: "imap.example.com", TLSMode: "tls"}, nil)
+	if err != nil {
+		t.Fatalf("Watch returned unexpected error: %v", err)
+	}
+	if len(attemptAt) != 4 {
+		t.Fatalf("expected 4 attempts, got %d", len(attemptAt))
+	}
+	gap1 := attemptAt[1].Sub(attemptAt[0]) // ~30ms
+	gap2 := attemptAt[2].Sub(attemptAt[1]) // ~60ms
+	gap3 := attemptAt[3].Sub(attemptAt[2]) // ~30ms (reset!)
+	if gap1 < 20*time.Millisecond || gap1 > 45*time.Millisecond {
+		t.Fatalf("first jittered backoff gap=%v, want ~30ms (in [20ms, 45ms])", gap1)
+	}
+	if gap2 < 45*time.Millisecond || gap2 > 95*time.Millisecond {
+		t.Fatalf("second doubled jittered backoff gap=%v, want ~60ms (in [45ms, 95ms])", gap2)
+	}
+	if gap3 < 20*time.Millisecond || gap3 > 45*time.Millisecond {
+		t.Fatalf("post-connected reset backoff gap=%v, want ~30ms (in [20ms, 45ms])", gap3)
+	}
+
+	// 2. Verify N concurrent watchers disconnect simultaneously and reconnect at distinct times
+	//    (regression test: fails if jitter is removed).
+	const nWatchers = 4
+	rVals := []float64{0.0, 0.33, 0.66, 0.99}
+	reconnectDelays := make([]time.Duration, nWatchers)
+	var wg sync.WaitGroup
+	startBarrier := make(chan struct{})
+
+	for i := 0; i < nWatchers; i++ {
+		i := i
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			wCtx, wCancel := context.WithCancel(context.Background())
+			defer wCancel()
+			var firstAt time.Time
+			calls := 0
+			watcher := IDLEWatcher{
+				InitialBackoff: 120 * time.Millisecond, // jitter range [60ms, 120ms]
+				MaxBackoff:     240 * time.Millisecond,
+				RandFloat64:    func() float64 { return rVals[i] },
+				sessionFunc: func(
+					_ context.Context,
+					_ AccountSpec,
+					_ string,
+					_ int,
+					_ time.Duration,
+					_ time.Duration,
+					_ *mailboxState,
+					_ WakeupHandler,
+				) (bool, error) {
+					calls++
+					if calls == 1 {
+						<-startBarrier
+						firstAt = time.Now()
+						return false, errors.New("outage")
+					}
+					reconnectDelays[i] = time.Since(firstAt)
+					wCancel()
+					return false, context.Canceled
+				},
+			}
+			_ = watcher.Watch(wCtx, AccountSpec{AccountID: fmt.Sprintf("acc-%d", i), Host: "imap.example.com", TLSMode: "tls"}, nil)
+		}()
+	}
+	close(startBarrier)
+	wg.Wait()
+
+	sort.Slice(reconnectDelays, func(i, j int) bool { return reconnectDelays[i] < reconnectDelays[j] })
+	spread := reconnectDelays[len(reconnectDelays)-1] - reconnectDelays[0]
+	if spread < 35*time.Millisecond {
+		t.Fatalf("expected concurrent reconnect delays to spread across jitter window, got delays=%v (spread=%v)", reconnectDelays, spread)
+	}
+	for _, d := range reconnectDelays {
+		if d > 160*time.Millisecond {
+			t.Fatalf("reconnect delay %v exceeded expected jittered bound", d)
+		}
+	}
+
+	// 3. Verify immediate exit when ctx is canceled during a long backoff sleep.
+	cancelCtx, cancelNow := context.WithCancel(context.Background())
+	sleeping := make(chan struct{})
+	longW := IDLEWatcher{
+		InitialBackoff: 10 * time.Second,
+		MaxBackoff:     60 * time.Second,
+		sessionFunc: func(
+			_ context.Context,
+			_ AccountSpec,
+			_ string,
+			_ int,
+			_ time.Duration,
+			_ time.Duration,
+			_ *mailboxState,
+			_ WakeupHandler,
+		) (bool, error) {
+			close(sleeping)
+			return false, errors.New("fail once")
+		},
+	}
+	done := make(chan error, 1)
+	go func() {
+		done <- longW.Watch(cancelCtx, AccountSpec{AccountID: "acc-cancel", Host: "imap.example.com", TLSMode: "tls"}, nil)
+	}()
+	<-sleeping
+	time.Sleep(15 * time.Millisecond)
+	cancelStart := time.Now()
+	cancelNow()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Watch after cancel returned error: %v", err)
+		}
+		if elapsed := time.Since(cancelStart); elapsed > 200*time.Millisecond {
+			t.Fatalf("Watch did not exit promptly on ctx cancel (took %v)", elapsed)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("Watch blocked after ctx cancellation during backoff sleep")
+	}
+}
+
+// fakeIMAPEvent records a command observed by the in-memory pipe IMAP server.
+type fakeIMAPEvent struct {
+	cmd string
+	at  time.Time
+}
+
+// startPipeIMAPServer starts a lightweight IMAP server over net.Pipe that handles
+// IDLE/DONE, NOOP, and STATUS and records command names and timestamps.
+func startPipeIMAPServer(t *testing.T) (client *imapclient.Client, abort func(), events func() []fakeIMAPEvent, closeSrv func()) {
+	t.Helper()
+	cConn, sConn := net.Pipe()
+
+	var (
+		mu   sync.Mutex
+		evts []fakeIMAPEvent
+	)
+	record := func(cmd string) {
+		mu.Lock()
+		evts = append(evts, fakeIMAPEvent{cmd: cmd, at: time.Now()})
+		mu.Unlock()
+	}
+
+	go func() {
+		defer sConn.Close()
+		_, _ = sConn.Write([]byte("* OK [CAPABILITY IMAP4rev1 IDLE] fake ready\r\n"))
+		reader := bufio.NewReader(sConn)
+		for {
+			line, err := reader.ReadString('\n')
+			if err != nil {
+				return
+			}
+			line = strings.TrimSpace(line)
+			fields := strings.Fields(line)
+			if len(fields) < 2 {
+				continue
+			}
+			tag := fields[0]
+			cmd := strings.ToUpper(fields[1])
+			switch cmd {
+			case "IDLE":
+				record("IDLE")
+				if _, err := sConn.Write([]byte("+ idling\r\n")); err != nil {
+					return
+				}
+				doneLine, err := reader.ReadString('\n')
+				if err != nil {
+					return
+				}
+				if strings.EqualFold(strings.TrimSpace(doneLine), "DONE") {
+					record("DONE")
+				}
+				if _, err := fmt.Fprintf(sConn, "%s OK IDLE completed\r\n", tag); err != nil {
+					return
+				}
+			case "NOOP":
+				record("NOOP")
+				if _, err := fmt.Fprintf(sConn, "%s OK NOOP completed\r\n", tag); err != nil {
+					return
+				}
+			case "STATUS":
+				record("STATUS")
+				if _, err := fmt.Fprintf(sConn, "* STATUS INBOX (MESSAGES 5 UIDNEXT 10)\r\n%s OK STATUS completed\r\n", tag); err != nil {
+					return
+				}
+			default:
+				if _, err := fmt.Fprintf(sConn, "%s OK %s completed\r\n", tag, cmd); err != nil {
+					return
+				}
+			}
+		}
+	}()
+
+	client = imapclient.New(cConn, nil)
+	if err := client.WaitGreeting(); err != nil {
+		_ = cConn.Close()
+		_ = sConn.Close()
+		t.Fatalf("WaitGreeting: %v", err)
+	}
+
+	abort = func() {
+		_ = cConn.Close()
+		_ = client.Close()
+	}
+	events = func() []fakeIMAPEvent {
+		mu.Lock()
+		defer mu.Unlock()
+		out := make([]fakeIMAPEvent, len(evts))
+		copy(out, evts)
+		return out
+	}
+	closeSrv = func() {
+		_ = cConn.Close()
+		_ = sConn.Close()
+		_ = client.Close()
+	}
+	return client, abort, events, closeSrv
+}
+
+func TestRunIdleLoopAppliesDownwardJitterAndPreservesCommandSequence(t *testing.T) {
+	const (
+		nWatchers       = 4
+		refreshInterval = 200 * time.Millisecond // downward jitter in [150ms, 200ms]
+	)
+	rVals := []float64{0.0, 0.33, 0.66, 0.99}
+	doneElapsed := make([]time.Duration, nWatchers)
+	var wg sync.WaitGroup
+
+	for i := 0; i < nWatchers; i++ {
+		i := i
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			client, abort, getEvents, closeSrv := startPipeIMAPServer(t)
+			defer closeSrv()
+
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+
+			w := IDLEWatcher{
+				RandFloat64: func() float64 { return rVals[i] },
+			}
+			updates := make(chan uint32, 4)
+			state := &mailboxState{}
+			start := time.Now()
+
+			loopDone := make(chan error, 1)
+			go func() {
+				_, err := w.runIdleLoop(ctx, client, abort, "INBOX", refreshInterval, updates, state, func(uint32) {})
+				loopDone <- err
+			}()
+
+			// Wait until the watcher has completed one refresh cycle (IDLE -> DONE -> NOOP -> STATUS -> IDLE).
+			deadline := time.Now().Add(2 * time.Second)
+			for time.Now().Before(deadline) {
+				evts := getEvents()
+				if len(evts) >= 5 {
+					break
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+			cancel()
+			<-loopDone
+
+			evts := getEvents()
+			if len(evts) < 5 {
+				t.Errorf("watcher %d: expected at least 5 IMAP commands (IDLE,DONE,NOOP,STATUS,IDLE), got %d: %+v", i, len(evts), evts)
+				return
+			}
+			wantSeq := []string{"IDLE", "DONE", "NOOP", "STATUS", "IDLE"}
+			for k, want := range wantSeq {
+				if evts[k].cmd != want {
+					t.Errorf("watcher %d: cmd[%d] = %s, want %s", i, k, evts[k].cmd, want)
+				}
+			}
+			doneElapsed[i] = evts[1].at.Sub(start)
+		}()
+	}
+	wg.Wait()
+
+	sort.Slice(doneElapsed, func(i, j int) bool { return doneElapsed[i] < doneElapsed[j] })
+	spread := doneElapsed[len(doneElapsed)-1] - doneElapsed[0]
+	if spread < 30*time.Millisecond {
+		t.Fatalf("expected IDLE refresh timestamps to spread across downward jitter window, got=%v (spread=%v)", doneElapsed, spread)
+	}
+	// Verify upper bound stays at or below refreshInterval (allowing small scheduler slack).
+	for _, d := range doneElapsed {
+		if d > refreshInterval+25*time.Millisecond {
+			t.Fatalf("IDLE refresh delay %v exceeded refreshInterval %v", d, refreshInterval)
+		}
+	}
+}
+
+func TestRunPollLoopAppliesPerCycleJitterAndPreservesCommandSequence(t *testing.T) {
+	const (
+		nWatchers    = 4
+		pollInterval = 150 * time.Millisecond // ±20% jitter in [120ms, 180ms]
+	)
+	rVals := []float64{0.0, 0.33, 0.66, 0.99}
+	firstPollElapsed := make([]time.Duration, nWatchers)
+	var wg sync.WaitGroup
+
+	for i := 0; i < nWatchers; i++ {
+		i := i
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			client, abort, getEvents, closeSrv := startPipeIMAPServer(t)
+			defer closeSrv()
+
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+
+			w := IDLEWatcher{
+				RandFloat64: func() float64 { return rVals[i] },
+			}
+			updates := make(chan uint32, 4)
+			state := &mailboxState{}
+			start := time.Now()
+
+			loopDone := make(chan error, 1)
+			go func() {
+				loopDone <- w.runPollLoop(ctx, client, abort, "INBOX", pollInterval, updates, state, func(uint32) {})
+			}()
+
+			// Wait for 2 complete poll cycles (NOOP, STATUS, NOOP, STATUS).
+			deadline := time.Now().Add(2 * time.Second)
+			for time.Now().Before(deadline) {
+				if len(getEvents()) >= 4 {
+					break
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+			cancel()
+			if err := <-loopDone; err != nil && !errors.Is(err, context.Canceled) {
+				t.Errorf("watcher %d: runPollLoop error: %v", i, err)
+				return
+			}
+
+			evts := getEvents()
+			if len(evts) < 4 {
+				t.Errorf("watcher %d: expected at least 4 poll commands (NOOP,STATUS,NOOP,STATUS), got %d", i, len(evts))
+				return
+			}
+			wantSeq := []string{"NOOP", "STATUS", "NOOP", "STATUS"}
+			for k, want := range wantSeq {
+				if evts[k].cmd != want {
+					t.Errorf("watcher %d: cmd[%d] = %s, want %s", i, k, evts[k].cmd, want)
+				}
+			}
+			firstPollElapsed[i] = evts[0].at.Sub(start)
+		}()
+	}
+	wg.Wait()
+
+	sort.Slice(firstPollElapsed, func(i, j int) bool { return firstPollElapsed[i] < firstPollElapsed[j] })
+	spread := firstPollElapsed[len(firstPollElapsed)-1] - firstPollElapsed[0]
+	if spread < 35*time.Millisecond {
+		t.Fatalf("expected poll timestamps to spread across jitter window, got=%v (spread=%v)", firstPollElapsed, spread)
+	}
+}
+
+func TestManagerSyncUserStaggeredRespectsCancellationAndEquality(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	tw := &trackingWatcher{}
+	mgr := NewManager(tw)
+
+	specA := AccountSpec{AccountID: "acc-a", Host: "imap.a.example", Port: 993}
+	specB := AccountSpec{AccountID: "acc-b", Host: "imap.b.example", Port: 993}
+
+	// Start with a long stagger delay, then cancel via StopUser before Watch runs.
+	mgr.SyncUserStaggered(ctx, "alice", []AccountSpec{specA, specB}, nil, func() time.Duration {
+		return 5 * time.Second
+	})
+	if got := mgr.ActiveCount("alice"); got != 2 {
+		t.Fatalf("expected ActiveCount=2 immediately after SyncUserStaggered, got %d", got)
+	}
+	// Re-syncing identical specs must not spawn new watchers.
+	mgr.SyncUser(ctx, "alice", []AccountSpec{specA, specB}, nil)
+	time.Sleep(20 * time.Millisecond)
+	if got := tw.starts.Load(); got != 0 {
+		t.Fatalf("expected 0 Watch starts during 5s stagger delay, got %d", got)
+	}
+
+	stopStart := time.Now()
+	mgr.StopUser("alice")
+	if elapsed := time.Since(stopStart); elapsed > 100*time.Millisecond {
+		t.Fatalf("StopUser blocked during stagger delay (%v)", elapsed)
+	}
+	if got := mgr.ActiveCount("alice"); got != 0 {
+		t.Fatalf("expected ActiveCount=0 after StopUser, got %d", got)
+	}
+	time.Sleep(30 * time.Millisecond)
+	if got := tw.starts.Load(); got != 0 {
+		t.Fatalf("canceled staggered watchers should never invoke Watch, got %d starts", got)
 	}
 }
