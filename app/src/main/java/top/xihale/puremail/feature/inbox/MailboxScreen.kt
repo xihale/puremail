@@ -301,7 +301,7 @@ fun MailboxScreen(
     viewModel: MailboxViewModel =
         viewModel(
             factory =
-                MailboxViewModel.Factory(
+                MailboxViewModel.factory(
                     mailRepository = mailRepository,
                     settingsRepository = settingsRepository,
                     initialScope = initialScope,
@@ -1706,6 +1706,10 @@ fun MailboxScreen(
                                             )
                                     },
                                     onBack = { selectedDetailTarget = null },
+                                    onBundleDissolved = {
+                                        lastAutoAdvancedFromTarget = null
+                                        selectedDetailTarget = null
+                                    },
                                 )
                             }
                         }

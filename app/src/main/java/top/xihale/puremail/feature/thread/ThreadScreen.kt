@@ -209,7 +209,7 @@ fun ThreadScreen(
         viewModel(
             key = "${threadId}_$mailboxId",
             factory =
-                ThreadViewModel.Factory(
+                ThreadViewModel.factory(
                     mailRepository = mailRepository,
                     settingsRepository = settingsRepository,
                     threadId = threadId,

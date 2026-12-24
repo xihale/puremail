@@ -875,12 +875,6 @@ impl ImapConnection {
             .map(|date| date.timestamp_millis()))
     }
 
-    pub async fn search_message_id(&mut self, message_id: &str) -> Result<Vec<u32>> {
-        let query = message_id_search_term(message_id)?;
-        let uids = search_complete(&mut self.session, &mut self.poisoned, query).await?;
-        Ok(uids.into_iter().collect())
-    }
-
     pub async fn search_message_ids(&mut self, message_ids: &[&str]) -> Result<Vec<u32>> {
         let queries = build_message_id_search_queries(message_ids, MAX_SEARCH_QUERY_BYTES)?;
         let mut all_uids = HashSet::new();
