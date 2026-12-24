@@ -6,6 +6,8 @@ import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -178,6 +180,14 @@ class SettingsViewModel(
 
     fun setLoadRemoteImages(enabled: Boolean) {
         viewModelScope.launch { settingsRepository.setLoadRemoteImages(enabled) }
+    }
+
+    fun removeAllowedRemoteImageSender(senderEmail: String) {
+        viewModelScope.launch { settingsRepository.removeAllowedRemoteImageSender(senderEmail) }
+    }
+
+    fun clearAllowedRemoteImageSenders() {
+        viewModelScope.launch { settingsRepository.clearAllowedRemoteImageSenders() }
     }
 
     fun setContactPictures(enabled: Boolean) {
@@ -604,9 +614,13 @@ class SettingsViewModel(
             mailRepository: MailRepository,
             settingsRepository: SettingsRepository,
         ): ViewModelProvider.Factory =
-            object : ViewModelProvider.Factory {
-                @Suppress("UNCHECKED_CAST")
-                override fun <T : ViewModel> create(modelClass: Class<T>): T = SettingsViewModel(mailRepository, settingsRepository) as T
+            viewModelFactory {
+                initializer {
+                    SettingsViewModel(
+                        mailRepository = mailRepository,
+                        settingsRepository = settingsRepository,
+                    )
+                }
             }
     }
 }
