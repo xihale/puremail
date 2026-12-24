@@ -773,6 +773,13 @@
     <string name="security_locked_headline">PureMail is locked</string>
     <string name="security_locked_subtitle">Verify to continue</string>
     <string name="security_unlock_button">Unlock</string>
+    <string name="security_screen_lock_required_headline">Screen lock required</string>
+    <string name="security_screen_lock_required_subtitle">Your device has no screen lock set. Add a PIN or biometric lock, or turn off App Lock to open your mail.</string>
+    <string name="security_setup_screen_lock_button">Set up screen lock</string>
+    <string name="security_turn_off_app_lock_button">Turn off App Lock</string>
+    <string name="security_turn_off_app_lock_dialog_title">Turn off App Lock?</string>
+    <string name="security_turn_off_app_lock_dialog_message">PureMail will open directly without asking for a device screen lock until you turn App Lock back on in Security settings.</string>
+    <string name="security_turn_off_app_lock_confirm">Turn off</string>
     <string name="security_biometric_title">Unlock PureMail</string>
     <string name="security_biometric_subtitle">Verify your identity to access your mail</string>
     <string name="security_biometric_not_recognized">Authentication not recognized. Try again.</string>

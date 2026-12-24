@@ -773,6 +773,13 @@
     <string name="security_locked_headline">PureMail 已锁定</string>
     <string name="security_locked_subtitle">验证身份以继续</string>
     <string name="security_unlock_button">解锁</string>
+    <string name="security_screen_lock_required_headline">需要系统锁屏</string>
+    <string name="security_screen_lock_required_subtitle">此设备尚未设置系统锁屏。请先添加 PIN 码或生物识别锁屏，或关闭应用锁以打开邮件。</string>
+    <string name="security_setup_screen_lock_button">设置系统锁屏</string>
+    <string name="security_turn_off_app_lock_button">关闭应用锁</string>
+    <string name="security_turn_off_app_lock_dialog_title">关闭应用锁？</string>
+    <string name="security_turn_off_app_lock_dialog_message">关闭后，PureMail 将直接打开而不再要求验证系统锁屏，直到你在“安全与隐私”设置中重新开启。</string>
+    <string name="security_turn_off_app_lock_confirm">关闭</string>
     <string name="security_biometric_title">解锁 PureMail</string>
     <string name="security_biometric_subtitle">请验证身份以访问您的邮件</string>
     <string name="security_biometric_not_recognized">身份验证未识别，请重试。</string>
