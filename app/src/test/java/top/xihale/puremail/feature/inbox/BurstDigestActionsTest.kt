@@ -1,10 +1,15 @@
 package top.xihale.puremail.feature.inbox
 
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import top.xihale.puremail.R
@@ -15,6 +20,7 @@ import top.xihale.puremail.core.Destination
 import top.xihale.puremail.core.EmailMove
 import top.xihale.puremail.core.EmailSummary
 import top.xihale.puremail.core.FakeMailCoreGateway
+import top.xihale.puremail.core.InboxListItem
 import top.xihale.puremail.core.Keyword
 import top.xihale.puremail.core.MailCoreException
 import top.xihale.puremail.core.MailCoreGateway
@@ -28,8 +34,11 @@ import top.xihale.puremail.core.ThreadSummary
 import top.xihale.puremail.data.InMemorySecretStore
 import top.xihale.puremail.data.InMemorySettingsRepository
 import top.xihale.puremail.data.MailRepository
+import top.xihale.puremail.data.SettingsRepository
 import top.xihale.puremail.data.UndoManager
+import top.xihale.puremail.navigation.buildDigestBundleId
 import top.xihale.puremail.push.NotificationPolicy
+import java.util.concurrent.atomic.AtomicInteger
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class BurstDigestActionsTest {
@@ -122,9 +131,8 @@ class BurstDigestActionsTest {
                     accountId = "acc-1",
                     streamKey = streamKey,
                     deliveryMode = DeliveryMode.SCHEDULED_DIGEST,
-                    showBackButton = true,
                     onConfirmHaptic = { confirmCount++ },
-                    onBack = { backCalled = true },
+                    onBundleDissolved = { backCalled = true },
                 )
 
             assertTrue(outcome is BurstDigestActionOutcome.Success)
@@ -164,23 +172,21 @@ class BurstDigestActionsTest {
                 accountId = "acc-1",
                 streamKey = streamKey,
                 deliveryMode = DeliveryMode.SILENT_IN_INBOX,
-                showBackButton = true,
                 onConfirmHaptic = { confirmCount++ },
-                onBack = { backCalled = true },
+                onBundleDissolved = { backCalled = true },
             )
             val silentMode = NotificationPolicy.resolveDeliveryMode(incoming, repo.streamRules.value)
             assertEquals(DeliveryMode.SILENT_IN_INBOX, silentMode)
             assertFalse(NotificationPolicy.shouldNotifyImmediately(silentMode))
 
-            // Updating to INSTANT with showBackButton = true navigates back.
+            // Updating to INSTANT always invokes onBundleDissolved (single-pane and two-pane).
             BurstDigestActions.saveCadence(
                 mailRepository = repo,
                 accountId = "acc-1",
                 streamKey = streamKey,
                 deliveryMode = DeliveryMode.INSTANT,
-                showBackButton = true,
                 onConfirmHaptic = { confirmCount++ },
-                onBack = { backCalled = true },
+                onBundleDissolved = { backCalled = true },
             )
             assertTrue(backCalled)
             assertEquals(3, confirmCount)
@@ -358,9 +364,8 @@ class BurstDigestActionsTest {
                     accountId = "acc-1",
                     streamKey = "sender:ci@example.org",
                     deliveryMode = DeliveryMode.INSTANT,
-                    showBackButton = true,
                     onConfirmHaptic = { confirmCount++ },
-                    onBack = { backCalled = true },
+                    onBundleDissolved = { backCalled = true },
                 )
 
             assertEquals(0, confirmCount)
@@ -431,5 +436,234 @@ class BurstDigestActionsTest {
             assertTrue(undoOutcome is BurstDigestActionOutcome.Success)
             assertEquals(3, confirmCount)
             assertEquals(initialThreads, currentThreads)
+        }
+
+    @Test
+    fun `markAllRead at zero unread performs zero repository writes and skips haptics`() =
+        runTest(testDispatcher) {
+            val delegate = FakeMailCoreGateway(seedSampleData = true)
+            val keywordWrites = AtomicInteger(0)
+            val countingGateway =
+                object : MailCoreGateway by delegate {
+                    override suspend fun setThreadsKeywords(
+                        threads: List<ThreadKey>,
+                        add: List<Keyword>,
+                        remove: List<Keyword>,
+                    ): List<String> {
+                        keywordWrites.incrementAndGet()
+                        return delegate.setThreadsKeywords(threads, add, remove)
+                    }
+
+                    override suspend fun setThreadKeywords(
+                        mailboxId: String,
+                        threadId: String,
+                        add: List<Keyword>,
+                        remove: List<Keyword>,
+                    ) {
+                        keywordWrites.incrementAndGet()
+                        delegate.setThreadKeywords(mailboxId, threadId, add, remove)
+                    }
+                }
+            val repo =
+                MailRepository(
+                    countingGateway,
+                    InMemorySecretStore(),
+                    InMemorySettingsRepository(),
+                    UndoManager(backgroundScope),
+                    backgroundScope,
+                    testDispatcher,
+                )
+
+            val allReadThreads =
+                listOf(
+                    sampleThread("t-1", unreadCount = 0),
+                    sampleThread("t-2", unreadCount = 0),
+                )
+            var confirmCount = 0
+            var updated = false
+
+            val outcome =
+                BurstDigestActions.markAllRead(
+                    mailRepository = repo,
+                    memberThreads = allReadThreads,
+                    onConfirmHaptic = { confirmCount++ },
+                    onUpdateThreads = { updated = true },
+                )
+
+            assertEquals(BurstDigestActionOutcome.Success(confirmed = false), outcome)
+            assertEquals(0, confirmCount)
+            assertFalse(updated)
+            assertEquals(0, keywordWrites.get())
+
+            val directResult = markBurstDigestAllRead(repo, allReadThreads)
+            assertTrue(directResult.isSuccess)
+            assertEquals(allReadThreads, directResult.getOrThrow())
+            assertEquals(0, keywordWrites.get())
+        }
+
+    @Test
+    fun `unbundle registers reversible undo that calls rebundleBurst and surfaces failures`() =
+        runTest(testDispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settings = InMemorySettingsRepository(clock = { 1_000_000L })
+            val undo = UndoManager(backgroundScope)
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, undo, backgroundScope, testDispatcher)
+
+            var segmentHaptics = 0
+            var dissolved = 0
+            val outcome =
+                BurstDigestActions.unbundle(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    accountId = "acc-1",
+                    mailboxId = "1",
+                    streamKey = "sender:ci@example.org",
+                    undoMessage = "Bundle unbundled",
+                    onSegmentHaptic = { segmentHaptics++ },
+                    onBundleDissolved = { dissolved++ },
+                )
+
+            assertTrue(outcome is BurstDigestActionOutcome.Success)
+            assertEquals(1, segmentHaptics)
+            assertEquals(1, dissolved)
+            assertEquals(1, settings.activeUnbundledStreamKeys().size)
+            assertEquals("Bundle unbundled", undo.activeEntry.value?.message)
+
+            // Invoking undo restores bundling by removing the UnbundledStreamRecord.
+            assertTrue(undo.undo())
+            assertTrue(settings.activeUnbundledStreamKeys().isEmpty())
+
+            // Simulated storage failure maps localized fallback and suppresses haptics & dismissal.
+            val failingSettings =
+                object : SettingsRepository by settings {
+                    override suspend fun unbundleBurst(
+                        accountId: String,
+                        mailboxId: String,
+                        streamKey: String,
+                        ttlMs: Long,
+                    ): Unit = throw IllegalStateException("prefs write failed")
+                }
+            val failedOutcome =
+                BurstDigestActions.unbundle(
+                    mailRepository = repo,
+                    settingsRepository = failingSettings,
+                    accountId = "acc-1",
+                    mailboxId = "1",
+                    streamKey = "sender:ci@example.org",
+                    undoMessage = "Bundle unbundled",
+                    onSegmentHaptic = { segmentHaptics++ },
+                    onBundleDissolved = { dissolved++ },
+                )
+            assertEquals(1, segmentHaptics)
+            assertEquals(1, dissolved)
+            val failure = failedOutcome as BurstDigestActionOutcome.Failure
+            assertEquals(R.string.burst_error_unbundle, failure.error.messageRes)
+        }
+
+    @Test
+    fun `observeBurstBundle with notif_digest updates live on setThreadsKeywordsWithUndo, moveThreadsWithUndo, and Undo`() =
+        runTest(testDispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val undo = UndoManager(backgroundScope)
+            val repo =
+                MailRepository(
+                    gateway,
+                    InMemorySecretStore(),
+                    InMemorySettingsRepository(),
+                    undo,
+                    backgroundScope,
+                    testDispatcher,
+                )
+            repo.boot()
+            advanceUntilIdle()
+
+            val targetThreads =
+                repo
+                    .listThreads(
+                        top.xihale.puremail.core.ThreadScope
+                            .Mailbox("1"),
+                    ).threads
+                    .take(2)
+            assertEquals(2, targetThreads.size)
+
+            // Ensure both target threads start unread so unreadCount transitions are deterministic.
+            repo.setThreadsKeywords(threads = targetThreads, remove = listOf(Keyword.SEEN))
+            advanceTimeBy(200)
+            advanceUntilIdle()
+
+            val memberIds = targetThreads.map { it.threadId }
+            val bundleId =
+                buildDigestBundleId(
+                    accountId = targetThreads.first().accountId,
+                    streamKey = "",
+                    threadIds = memberIds,
+                )
+
+            val emissions = mutableListOf<InboxListItem.BurstBundle?>()
+            val collectJob =
+                launch {
+                    repo
+                        .observeBurstBundle(
+                            accountId = targetThreads.first().accountId,
+                            mailboxId = "",
+                            streamKey = "",
+                            bundleId = bundleId,
+                            memberThreadIds = memberIds,
+                            fallbackStreamLabel = "Scheduled Digest",
+                        ).collect { emissions.add(it) }
+                }
+            advanceUntilIdle()
+
+            val initial = emissions.lastOrNull()
+            assertNotNull(initial)
+            assertEquals(2, initial!!.totalCount)
+            assertEquals(2, initial.unreadCount)
+            assertEquals(memberIds.toSet(), initial.threads.map { it.threadId }.toSet())
+
+            // Mark all read with undo -> live unreadCount drops to 0.
+            repo.setThreadsKeywordsWithUndo(
+                threads = initial.threads,
+                add = listOf(Keyword.SEEN),
+            )
+            advanceTimeBy(200)
+            advanceUntilIdle()
+
+            val afterMarkRead = emissions.lastOrNull()
+            assertNotNull(afterMarkRead)
+            assertEquals(2, afterMarkRead!!.totalCount)
+            assertEquals(0, afterMarkRead.unreadCount)
+
+            // Undo mark all read -> live unreadCount returns to 2.
+            repo.undoManager.undo()
+            advanceTimeBy(200)
+            advanceUntilIdle()
+
+            val afterUndoRead = emissions.lastOrNull()
+            assertNotNull(afterUndoRead)
+            assertEquals(2, afterUndoRead!!.totalCount)
+            assertEquals(2, afterUndoRead.unreadCount)
+
+            // Archive bundle with undo -> hydrated digest becomes null (EmptyState).
+            repo.moveThreadsWithUndo(
+                threads = afterUndoRead.threads,
+                destination = Destination.Archive,
+            )
+            advanceTimeBy(200)
+            advanceUntilIdle()
+
+            assertNull(emissions.last())
+
+            // Undo archive -> member threads and unreadCount are restored reactively.
+            repo.undoManager.undo()
+            advanceTimeBy(200)
+            advanceUntilIdle()
+
+            val afterUndoArchive = emissions.lastOrNull()
+            assertNotNull(afterUndoArchive)
+            assertEquals(2, afterUndoArchive!!.totalCount)
+            assertEquals(2, afterUndoArchive.unreadCount)
+            assertEquals(memberIds.toSet(), afterUndoArchive.threads.map { it.threadId }.toSet())
+
+            collectJob.cancel()
         }
 }

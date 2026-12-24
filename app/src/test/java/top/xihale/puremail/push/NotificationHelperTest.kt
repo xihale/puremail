@@ -101,7 +101,7 @@ class NotificationHelperTest {
                     ),
             )
         assertEquals(NotificationCompat.GROUP_ALERT_CHILDREN, initial.groupAlertBehavior)
-        assertTrue(initial.onlyAlertOnce)
+        assertFalse(initial.onlyAlertOnce)
         assertFalse(initial.silent)
 
         val followUp =
@@ -239,5 +239,16 @@ class NotificationHelperTest {
         assertEquals(NotificationActionReceiver.ACTION_DELETE, deleteConfig.broadcastAction)
         assertEquals(NotificationPolicy.ACTION_SLOT_DELETE, deleteConfig.actionSlot)
         assertEquals(R.string.action_delete, deleteConfig.labelResId)
+    }
+
+    @Test
+    fun digestOpenRequestCode_usesActionSlotOpenScheme() {
+        val digestId = NotificationPolicy.digestNotificationId("acc-1")
+        val requestCode = NotificationHelper.digestOpenRequestCode(digestId)
+        assertEquals(
+            NotificationPolicy.pendingIntentRequestCode(digestId, NotificationPolicy.ACTION_SLOT_OPEN),
+            requestCode,
+        )
+        assertTrue(requestCode != digestId)
     }
 }

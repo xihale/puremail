@@ -6,6 +6,8 @@ import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -609,9 +611,13 @@ class SettingsViewModel(
             mailRepository: MailRepository,
             settingsRepository: SettingsRepository,
         ): ViewModelProvider.Factory =
-            object : ViewModelProvider.Factory {
-                @Suppress("UNCHECKED_CAST")
-                override fun <T : ViewModel> create(modelClass: Class<T>): T = SettingsViewModel(mailRepository, settingsRepository) as T
+            viewModelFactory {
+                initializer {
+                    SettingsViewModel(
+                        mailRepository = mailRepository,
+                        settingsRepository = settingsRepository,
+                    )
+                }
             }
     }
 }

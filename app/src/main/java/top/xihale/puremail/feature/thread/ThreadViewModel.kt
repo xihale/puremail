@@ -6,6 +6,8 @@ import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Job
@@ -760,23 +762,24 @@ class ThreadViewModel(
     companion object {
         private const val TAG = "ThreadViewModel"
         const val BODY_LOAD_TIMEOUT_MS: Long = 15_000L
-    }
 
-    class Factory(
-        private val mailRepository: MailRepository,
-        private val settingsRepository: SettingsRepository,
-        private val threadId: String,
-        private val mailboxId: String,
-        private val initiallyActive: Boolean = true,
-    ) : ViewModelProvider.Factory {
-        @Suppress("UNCHECKED_CAST")
-        override fun <T : ViewModel> create(modelClass: Class<T>): T =
-            ThreadViewModel(
-                mailRepository = mailRepository,
-                settingsRepository = settingsRepository,
-                threadId = threadId,
-                mailboxId = mailboxId,
-                initiallyActive = initiallyActive,
-            ) as T
+        fun factory(
+            mailRepository: MailRepository,
+            settingsRepository: SettingsRepository,
+            threadId: String,
+            mailboxId: String,
+            initiallyActive: Boolean = true,
+        ): ViewModelProvider.Factory =
+            viewModelFactory {
+                initializer {
+                    ThreadViewModel(
+                        mailRepository = mailRepository,
+                        settingsRepository = settingsRepository,
+                        threadId = threadId,
+                        mailboxId = mailboxId,
+                        initiallyActive = initiallyActive,
+                    )
+                }
+            }
     }
 }

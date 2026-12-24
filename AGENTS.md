@@ -42,6 +42,20 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 ```
 
+Verify UniFFI Kotlin binding freshness (host-only, no Android NDK required):
+
+```bash
+cd core
+cargo build --locked -p mail-ffi --lib --bin uniffi-bindgen --features bindgen-cli
+tmp_dir="$(mktemp -d)"
+trap 'rm -rf "$tmp_dir"' EXIT
+./target/debug/uniffi-bindgen generate \
+  --library target/debug/libmail_ffi.so \
+  --language kotlin \
+  --out-dir "$tmp_dir"
+diff -u ../core-bridge/src/main/java/uniffi/mail_ffi/mail_ffi.kt "$tmp_dir/uniffi/mail_ffi/mail_ffi.kt"
+```
+
 To auto-format Rust code before re-running checks:
 
 ```bash
@@ -120,16 +134,27 @@ trivy fs --severity CRITICAL,HIGH --ignore-unfixed --exit-code 1 .
 
 ### Required CI Status Check (`CI Gate`)
 
-The `main` branch ruleset requires the single **`CI Gate`** status check (`ci-gate` in
-`.github/workflows/test.yml`) to pass before merge. `ci-gate` runs with `if: always()`, depends on
-all CI jobs in `.github/workflows/test.yml` (`core`, `android`, `push-relay`,
-`push-relay-docker`), and fails if any upstream job does not conclude with `success`.
+The `main` branch ruleset is declaratively defined in `.github/rulesets/main-ci-gate.json` and
+requires the single **`CI Gate`** status check (`ci-gate` in `.github/workflows/test.yml`, GitHub
+Actions integration) to pass before merge, while blocking force pushes and branch deletion.
+`ci-gate` runs with `if: always()`, depends on all CI jobs in `.github/workflows/test.yml` (`core`,
+`android`, `push-relay`, `push-relay-docker`), and fails if any upstream job does not conclude with
+`success`.
 
+- Audit workflow and ruleset governance in read-only mode with
+  `./tools/configure-github-ci.sh --check` (or `--repo OWNER/REPO`), and idempotently re-enable
+  disabled workflows and upsert the ruleset with `./tools/configure-github-ci.sh --apply`.
+- Enabling GitHub Actions workflows and creating or updating repository rulesets require repository
+  admin privileges (`actions: write` and `administration: write`) outside git; git commits alone
+  cannot activate workflows or rulesets.
+- Do not require `./tools/configure-github-ci.sh --check` inside pull request CI jobs, because the
+  default `GITHUB_TOKEN` lacks repository ruleset read permissions on some plans.
 - Whenever you add, rename, or remove a job in `.github/workflows/test.yml`, update `ci-gate`'s
   `needs` list and result check in the same pull request so `CI Gate` stays in sync without
   requiring manual GitHub ruleset changes.
-- Do not add fork-conditional jobs (such as `secrets-gitleaks` in `.github/workflows/security.yml`)
-  to the `main` required status checks, as fork pull requests would remain permanently pending.
+- Do not add fork-conditional or external score-push jobs (such as `secrets-gitleaks` in
+  `.github/workflows/security.yml` or `plumber` in `.github/workflows/plumber.yml`) to the `main`
+  required status checks, as fork pull requests or external checks could permanently block merges.
 
 ## Rebuilding the Rust Core & Local Mail Server Tests
 
@@ -140,7 +165,7 @@ After editing `core/`, rebuild the `arm64-v8a` JNI library and UniFFI Kotlin bin
 ```
 
 Supported flags in `tools/build-core-android.sh`: `--release` (default), `--debug`, `--test-ca`,
-`--skip-bindgen`, `--force-bindgen`.
+`--skip-bindgen`, `--force-bindgen`, `--nightly-build-std`.
 
 For local integration testing against Docker GreenMail (`just greenmail`):
 

@@ -414,6 +414,21 @@ interface SettingsRepository {
         }
     }
 
+    suspend fun rebundleBurst(
+        accountId: String,
+        mailboxId: String,
+        streamKey: String,
+    ) {
+        val targetKey = BurstBundleConfig.streamUnbundleKey(accountId, mailboxId, streamKey)
+        update { current ->
+            if (targetKey !in current.unbundledStreams) {
+                current
+            } else {
+                current.copy(unbundledStreams = current.unbundledStreams - targetKey)
+            }
+        }
+    }
+
     fun activeUnbundledStreamKeys(): List<String> = settings.value.activeUnbundledStreamKeys(nowMs())
 
     /**

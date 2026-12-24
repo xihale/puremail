@@ -20,15 +20,19 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import top.xihale.puremail.R
 import top.xihale.puremail.core.AccountConfig
 import top.xihale.puremail.core.Address
+import top.xihale.puremail.core.BurstBundleConfig
 import top.xihale.puremail.core.Category
 import top.xihale.puremail.core.CoreEvent
 import top.xihale.puremail.core.DeliveryMode
 import top.xihale.puremail.core.EmailSummary
 import top.xihale.puremail.core.FakeMailCoreGateway
 import top.xihale.puremail.core.InboxListItem
+import top.xihale.puremail.core.InboxListPage
 import top.xihale.puremail.core.Keyword
+import top.xihale.puremail.core.MailCoreException
 import top.xihale.puremail.core.MailCoreGateway
 import top.xihale.puremail.core.MailboxRole
 import top.xihale.puremail.core.Security
@@ -42,8 +46,10 @@ import top.xihale.puremail.core.ThreadSummary
 import top.xihale.puremail.data.InMemorySecretStore
 import top.xihale.puremail.data.InMemorySettingsRepository
 import top.xihale.puremail.data.MailRepository
+import top.xihale.puremail.data.SettingsRepository
 import top.xihale.puremail.data.SwipeAction
 import top.xihale.puremail.data.UndoManager
+import top.xihale.puremail.data.UserSettings
 import java.util.concurrent.atomic.AtomicInteger
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -1015,5 +1021,141 @@ class MailboxBurstBundleTest {
                 straddleBundles.size,
             )
             assertEquals(6, straddleBundles.first().threadCount)
+        }
+
+    @Test
+    fun `unbundleBurst registers reversible undo that restores bundle and reports failure on error`() =
+        runTest(testDispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = false)
+            val inboxId = seedBurstScenario(gateway, count = 4)
+            val settings = InMemorySettingsRepository(clock = { 1_000_000L })
+            val undo = UndoManager(backgroundScope)
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, undo, backgroundScope, testDispatcher)
+            repo.boot()
+            advanceUntilIdle()
+
+            val vm = MailboxViewModel(repo, settings, ThreadScope.Mailbox(inboxId), testDispatcher)
+            vm.selectCategory(Category.UPDATES)
+            advanceUntilIdle()
+
+            val bundle =
+                vm.uiState.value.displayItems
+                    .first() as InboxListItem.BurstBundle
+            vm.unbundleBurst(bundle, undoMessage = "Bundle unbundled")
+            advanceTimeBy(200)
+            advanceUntilIdle()
+
+            assertEquals(4, vm.uiState.value.displayItems.size)
+            assertEquals("Bundle unbundled", vm.activeUndo.value?.message)
+
+            // Undoing calls rebundleBurst and collapses threads back into a BurstBundle.
+            vm.undoLastAction()
+            advanceTimeBy(200)
+            advanceUntilIdle()
+
+            assertTrue(settings.activeUnbundledStreamKeys().isEmpty())
+            assertEquals(1, vm.uiState.value.displayItems.size)
+            assertTrue(
+                vm.uiState.value.displayItems
+                    .first() is InboxListItem.BurstBundle,
+            )
+
+            // Simulated unbundle failure reports localized errorMessageRes instead of crashing.
+            val failingSettings =
+                object : SettingsRepository by settings {
+                    override suspend fun unbundleBurst(
+                        accountId: String,
+                        mailboxId: String,
+                        streamKey: String,
+                        ttlMs: Long,
+                    ): Unit = throw IllegalStateException("disk error")
+                }
+            val failingVm = MailboxViewModel(repo, failingSettings, ThreadScope.Mailbox(inboxId), testDispatcher)
+            failingVm.selectCategory(Category.UPDATES)
+            advanceUntilIdle()
+
+            failingVm.unbundleBurst(bundle)
+            advanceUntilIdle()
+            assertEquals(R.string.burst_error_unbundle, failingVm.uiState.value.errorMessageRes)
+        }
+
+    @Test
+    fun `undoLastAction reports mapped error when undo fails`() =
+        runTest(testDispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = false)
+            val inboxId = seedBurstScenario(gateway, count = 3)
+            val settings = InMemorySettingsRepository()
+            val undo = UndoManager(backgroundScope)
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, undo, backgroundScope, testDispatcher)
+            repo.boot()
+            advanceUntilIdle()
+
+            val vm = MailboxViewModel(repo, settings, ThreadScope.Mailbox(inboxId), testDispatcher)
+            advanceUntilIdle()
+
+            undo.enqueue(message = "Bundle unbundled") {
+                throw MailCoreException.Storage("storage: failed")
+            }
+            vm.undoLastAction()
+            advanceTimeBy(200)
+            advanceUntilIdle()
+
+            assertEquals(R.string.error_storage, vm.uiState.value.errorMessageRes)
+        }
+
+    @Test
+    fun `streamRules update triggers single head-resetting reload without cancelling loadJob`() =
+        runTest(testDispatcher) {
+            val delegate = FakeMailCoreGateway(seedSampleData = false)
+            val inboxId = seedBurstScenario(delegate, count = 60)
+            val listInboxItemsCalls = AtomicInteger(0)
+            val countingGateway =
+                object : MailCoreGateway by delegate {
+                    override suspend fun listInboxItems(
+                        scope: ThreadScope,
+                        filter: ThreadFilter,
+                        category: Category?,
+                        cursor: String?,
+                        limit: Int,
+                        config: BurstBundleConfig,
+                    ): InboxListPage {
+                        listInboxItemsCalls.incrementAndGet()
+                        return delegate.listInboxItems(scope, filter, category, cursor, limit, config)
+                    }
+                }
+            val settings = InMemorySettingsRepository()
+            val undo = UndoManager(backgroundScope)
+            val repo = MailRepository(countingGateway, InMemorySecretStore(), settings, undo, backgroundScope, testDispatcher)
+            repo.boot(prefetchUi = false)
+            advanceUntilIdle()
+
+            val vm = MailboxViewModel(repo, settings, ThreadScope.Mailbox(inboxId), testDispatcher)
+            vm.selectCategory(Category.UPDATES)
+            advanceUntilIdle()
+
+            // Load page 2 so we have > 50 threads before triggering a stream rule change.
+            vm.loadMore()
+            advanceUntilIdle()
+            assertEquals(60, vm.uiState.value.rawThreadCount)
+
+            listInboxItemsCalls.set(0)
+            repo.setStreamRule(
+                accountId = null,
+                scopeKind = StreamScopeKind.STREAM,
+                scopeValue = "sender:noreply@builds.example.org",
+                deliveryMode = DeliveryMode.INSTANT,
+            )
+            advanceUntilIdle()
+
+            assertEquals(
+                "Updating streamRules must trigger exactly one loadThreads reload",
+                1,
+                listInboxItemsCalls.get(),
+            )
+            assertEquals(
+                "Stream rule reload must preserve resetToHead = true (50-thread head page)",
+                MailboxViewModel.DEFAULT_PAGE_SIZE,
+                vm.uiState.value.rawThreadCount,
+            )
         }
 }
