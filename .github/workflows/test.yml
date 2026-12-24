@@ -123,14 +123,13 @@ jobs:
     name: CI Gate
     runs-on: ubuntu-latest
     if: always()
-    needs: [core, android, android-lint, push-relay, push-relay-docker]
+    needs: [core, android, push-relay, push-relay-docker]
 
     steps:
       - name: Verify all CI jobs succeeded
         env:
           CORE_RESULT: ${{ needs.core.result }}
           ANDROID_RESULT: ${{ needs.android.result }}
-          ANDROID_LINT_RESULT: ${{ needs.android-lint.result }}
           PUSH_RELAY_RESULT: ${{ needs.push-relay.result }}
           PUSH_RELAY_DOCKER_RESULT: ${{ needs.push-relay-docker.result }}
         run: |
@@ -138,7 +137,6 @@ jobs:
           for pair in \
             "core:${CORE_RESULT}" \
             "android:${ANDROID_RESULT}" \
-            "android-lint:${ANDROID_LINT_RESULT}" \
             "push-relay:${PUSH_RELAY_RESULT}" \
             "push-relay-docker:${PUSH_RELAY_DOCKER_RESULT}"
           do

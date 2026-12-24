@@ -130,7 +130,7 @@ pre-commit run --all-files
 The `main` branch ruleset requires the single **`CI Gate`** status check (`ci-gate` in
 `.github/workflows/test.yml`) to pass before merging. `CI Gate` runs with `if: always()` and
 aggregates the results of all jobs in `.github/workflows/test.yml` (`core`, `android`,
-`android-lint`, `push-relay`, and `push-relay-docker`).
+`push-relay`, and `push-relay-docker`).
 
 If you add, rename, or remove a job in `.github/workflows/test.yml`, update `ci-gate`'s `needs`
 list and result check in the same pull request so branch protection stays synchronized without
