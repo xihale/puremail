@@ -80,9 +80,12 @@ import top.xihale.puremail.ui.icons.Visibility
 import top.xihale.puremail.ui.icons.VisibilityOff
 import top.xihale.puremail.ui.icons.WarningAmber
 import top.xihale.puremail.util.UserFacingErrorMapper
-import java.text.SimpleDateFormat
-import java.util.Date
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
 import java.util.Locale
+
+private val BACKUP_FILENAME_DATE_FORMATTER: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("yyyyMMdd", Locale.US)
 
 /**
  * Backup & Restore settings screen supporting encrypted `.ombak` export and import via Android SAF.
@@ -355,7 +358,7 @@ fun BackupSettingsScreen(
 
                             Button(
                                 onClick = {
-                                    val dateTag = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
+                                    val dateTag = LocalDate.now().format(BACKUP_FILENAME_DATE_FORMATTER)
                                     createDocumentLauncher.launch("puremail-backup-$dateTag.ombak")
                                 },
                                 enabled = canExport,

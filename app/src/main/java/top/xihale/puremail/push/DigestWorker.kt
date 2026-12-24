@@ -19,7 +19,8 @@ import top.xihale.puremail.PureMailApp
 import top.xihale.puremail.core.DigestItem
 import top.xihale.puremail.data.UserSettings
 import top.xihale.puremail.util.runSuspendCatching
-import java.util.Calendar
+import java.time.Instant
+import java.time.ZoneId
 import java.util.concurrent.TimeUnit
 
 /**
@@ -46,10 +47,10 @@ class DigestWorker(
 
             val nowMs = System.currentTimeMillis()
             val currentHour =
-                Calendar
-                    .getInstance()
-                    .apply { timeInMillis = nowMs }
-                    .get(Calendar.HOUR_OF_DAY)
+                Instant
+                    .ofEpochMilli(nowMs)
+                    .atZone(ZoneId.systemDefault())
+                    .hour
             val hasPermission = container.notificationHelper.hasNotificationPermission()
             if (shouldDeferDrain(hasPermission = hasPermission, settings = settings, currentHour = currentHour)) {
                 Log.i(

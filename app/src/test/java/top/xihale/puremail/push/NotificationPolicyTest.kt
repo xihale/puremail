@@ -18,6 +18,9 @@ import top.xihale.puremail.core.StreamNotificationState
 import top.xihale.puremail.core.StreamRule
 import top.xihale.puremail.core.StreamScopeKind
 import top.xihale.puremail.data.UserSettings
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZonedDateTime
 import java.util.Calendar
 import java.util.TimeZone
 
@@ -895,6 +898,70 @@ class NotificationPolicyTest {
         assertEquals(11, calAfter.get(Calendar.DAY_OF_MONTH))
         assertEquals(8, calAfter.get(Calendar.HOUR_OF_DAY))
         assertEquals(30, calAfter.get(Calendar.MINUTE))
+    }
+
+    @Test
+    fun nextDigestTriggerMillis_handlesMonthAndDstRollover() {
+        val settings =
+            sampleSettings(digestEnabled = true).copy(
+                notificationDigestHour = 8,
+                notificationDigestMinute = 30,
+            )
+
+        // Month rollover in UTC: Jan 31 09:00 -> Feb 1 08:30
+        val utc = TimeZone.getTimeZone("UTC")
+        val utcZone = ZoneId.of("UTC")
+        val jan31Ms = ZonedDateTime.of(2026, 1, 31, 9, 0, 0, 0, utcZone).toInstant().toEpochMilli()
+        val feb1Trigger =
+            Instant
+                .ofEpochMilli(NotificationPolicy.nextDigestTriggerMillis(settings, jan31Ms, utc))
+                .atZone(utcZone)
+        assertEquals(2026, feb1Trigger.year)
+        assertEquals(2, feb1Trigger.monthValue)
+        assertEquals(1, feb1Trigger.dayOfMonth)
+        assertEquals(8, feb1Trigger.hour)
+        assertEquals(30, feb1Trigger.minute)
+        assertEquals(0, feb1Trigger.second)
+
+        // DST spring-forward in America/New_York: 2026-03-07 09:00 EST -> 2026-03-08 08:30 EDT (22.5h later)
+        val nyTz = TimeZone.getTimeZone("America/New_York")
+        val nyZone = ZoneId.of("America/New_York")
+        val beforeSpringDst = ZonedDateTime.of(2026, 3, 7, 9, 0, 0, 0, nyZone)
+        val springTriggerMs =
+            NotificationPolicy.nextDigestTriggerMillis(
+                settings = settings,
+                nowMs = beforeSpringDst.toInstant().toEpochMilli(),
+                timeZone = nyTz,
+            )
+        val springTrigger = Instant.ofEpochMilli(springTriggerMs).atZone(nyZone)
+        assertEquals(2026, springTrigger.year)
+        assertEquals(3, springTrigger.monthValue)
+        assertEquals(8, springTrigger.dayOfMonth)
+        assertEquals(8, springTrigger.hour)
+        assertEquals(30, springTrigger.minute)
+        assertEquals(
+            beforeSpringDst.toInstant().toEpochMilli() + (22 * 60 + 30) * 60_000L,
+            springTriggerMs,
+        )
+
+        // DST fall-back in America/New_York: 2026-10-31 09:00 EDT -> 2026-11-01 08:30 EST (24.5h later)
+        val beforeFallDst = ZonedDateTime.of(2026, 10, 31, 9, 0, 0, 0, nyZone)
+        val fallTriggerMs =
+            NotificationPolicy.nextDigestTriggerMillis(
+                settings = settings,
+                nowMs = beforeFallDst.toInstant().toEpochMilli(),
+                timeZone = nyTz,
+            )
+        val fallTrigger = Instant.ofEpochMilli(fallTriggerMs).atZone(nyZone)
+        assertEquals(2026, fallTrigger.year)
+        assertEquals(11, fallTrigger.monthValue)
+        assertEquals(1, fallTrigger.dayOfMonth)
+        assertEquals(8, fallTrigger.hour)
+        assertEquals(30, fallTrigger.minute)
+        assertEquals(
+            beforeFallDst.toInstant().toEpochMilli() + (24 * 60 + 30) * 60_000L,
+            fallTriggerMs,
+        )
     }
 
     @Test

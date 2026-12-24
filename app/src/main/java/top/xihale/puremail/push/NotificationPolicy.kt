@@ -13,7 +13,7 @@ import top.xihale.puremail.data.UserSettings
 import top.xihale.puremail.util.PickupCodeExtractor
 import top.xihale.puremail.util.ScheduleExtractor
 import top.xihale.puremail.util.VerificationCodeExtractor
-import java.util.Calendar
+import java.time.Instant
 import java.util.Locale
 import java.util.TimeZone
 
@@ -480,18 +480,21 @@ object NotificationPolicy {
         nowMs: Long,
         timeZone: TimeZone = TimeZone.getDefault(),
     ): Long {
-        val cal =
-            Calendar.getInstance(timeZone).apply {
-                timeInMillis = nowMs
-                set(Calendar.HOUR_OF_DAY, settings.notificationDigestHour.coerceIn(0, 23))
-                set(Calendar.MINUTE, settings.notificationDigestMinute.coerceIn(0, 59))
-                set(Calendar.SECOND, 0)
-                set(Calendar.MILLISECOND, 0)
-                if (timeInMillis <= nowMs) {
-                    add(Calendar.DAY_OF_YEAR, 1)
-                }
+        val zoneId = timeZone.toZoneId()
+        val nowZdt = Instant.ofEpochMilli(nowMs).atZone(zoneId)
+        val candidate =
+            nowZdt
+                .withHour(settings.notificationDigestHour.coerceIn(0, 23))
+                .withMinute(settings.notificationDigestMinute.coerceIn(0, 59))
+                .withSecond(0)
+                .withNano(0)
+        val next =
+            if (candidate.toInstant().toEpochMilli() <= nowMs) {
+                candidate.plusDays(1)
+            } else {
+                candidate
             }
-        return cal.timeInMillis
+        return next.toInstant().toEpochMilli()
     }
 
     /**
