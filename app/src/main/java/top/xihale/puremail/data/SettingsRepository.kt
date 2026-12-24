@@ -125,6 +125,8 @@ data class UserSettings(
     val reduceMotion: Boolean = false,
     val loadRemoteImages: Boolean = false,
     val contactPictures: Boolean = true,
+    val deviceContactsSuggestionsEnabled: Boolean = true,
+    val contactsPermissionBannerDismissed: Boolean = false,
     val sentFromFooter: Boolean = false,
     val defaultAccountId: String? = null,
     val signatures: Map<String, String> = emptyMap(),
@@ -219,6 +221,16 @@ interface SettingsRepository {
     suspend fun setLoadRemoteImages(enabled: Boolean) = update { it.copy(loadRemoteImages = enabled) }
 
     suspend fun setContactPictures(enabled: Boolean) = update { it.copy(contactPictures = enabled) }
+
+    suspend fun setDeviceContactsSuggestionsEnabled(enabled: Boolean) =
+        update {
+            it.copy(
+                deviceContactsSuggestionsEnabled = enabled,
+                contactsPermissionBannerDismissed = if (enabled) false else it.contactsPermissionBannerDismissed,
+            )
+        }
+
+    suspend fun setContactsPermissionBannerDismissed(dismissed: Boolean) = update { it.copy(contactsPermissionBannerDismissed = dismissed) }
 
     suspend fun setSentFromFooter(enabled: Boolean) = update { it.copy(sentFromFooter = enabled) }
 

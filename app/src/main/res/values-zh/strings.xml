@@ -177,6 +177,13 @@
     <string name="compose_alias_format">别名 · %1$s</string>
     <string name="compose_remove_recipient">移除 %1$s</string>
     <string name="compose_add_recipient">添加收件人</string>
+    <string name="compose_pick_contact">从通讯录选择</string>
+    <string name="compose_contacts_banner_message">在收件人联想中包含手机通讯录联系人</string>
+    <string name="compose_contacts_banner_allow">允许</string>
+    <string name="compose_contacts_banner_dismiss">忽略</string>
+    <string name="compose_suggestion_source_recent">最近</string>
+    <string name="compose_suggestion_source_contacts">通讯录</string>
+    <string name="compose_error_contact_no_email">所选联系人没有可用的邮箱地址。</string>
     <string name="compose_remove_attachment">移除附件</string>
     <string name="compose_format_bold">粗体</string>
     <string name="compose_format_italic">斜体</string>
@@ -695,6 +702,10 @@
     <string name="settings_reading_undo_send">撤销发送</string>
     <string name="settings_reading_undo_send_dialog">撤销发送延迟</string>
     <string name="settings_undo_send_off">关闭</string>
+    <string name="settings_reading_device_contacts_title">撰写时联想通讯录联系人</string>
+    <string name="settings_reading_device_contacts_subtitle_enabled">填写收件人时联想已保存的设备通讯录联系人</string>
+    <string name="settings_reading_device_contacts_subtitle_permission_needed">需要授予通讯录读取权限以启用通讯录联想</string>
+    <string name="settings_reading_device_contacts_subtitle_disabled">仅联想已同步邮件中的历史联系人</string>
     <string name="settings_notifications_quiet_start_dialog">免打扰开始时间</string>
     <string name="settings_notifications_quiet_end_dialog">免打扰结束时间</string>
     <string name="settings_notifications_section_delivery">推送与接收</string>
