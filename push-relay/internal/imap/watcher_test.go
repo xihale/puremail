@@ -83,6 +83,56 @@ func TestMailboxStateTracksAcrossReconnects(t *testing.T) {
 	}
 }
 
+func TestHandleUnilateralUpdate(t *testing.T) {
+	var st mailboxState
+	var wakeups []uint32
+	fireWakeup := func(uid uint32) {
+		wakeups = append(wakeups, uid)
+	}
+
+	// First observation initializes baseline without triggering wakeup.
+	handleUnilateralUpdate(10, &st, fireWakeup)
+	if !st.initialized || st.lastCount != 10 {
+		t.Fatalf("expected initialized baseline count=10, got initialized=%v lastCount=%d", st.initialized, st.lastCount)
+	}
+	if len(wakeups) != 0 {
+		t.Fatalf("initial unilateral update should not trigger wakeup, got %v", wakeups)
+	}
+
+	// Unchanged count does not trigger wakeup.
+	handleUnilateralUpdate(10, &st, fireWakeup)
+	if len(wakeups) != 0 {
+		t.Fatalf("unchanged count should not trigger wakeup, got %v", wakeups)
+	}
+
+	// Seed lastUIDNext as EXAMINE/STATUS would, then verify unilateral updates preserve it.
+	count := uint32(10)
+	if st.observe(&count, 42) {
+		t.Fatal("setting initial uidNext without count increase should not trigger wakeup")
+	}
+
+	// Decreased count updates baseline without waking.
+	handleUnilateralUpdate(9, &st, fireWakeup)
+	if st.lastCount != 9 {
+		t.Fatalf("expected lastCount=9 after decrease, got %d", st.lastCount)
+	}
+	if len(wakeups) != 0 {
+		t.Fatalf("decreased count should not trigger wakeup, got %v", wakeups)
+	}
+
+	// Increased count triggers wakeup with preserved lastUIDNext.
+	handleUnilateralUpdate(11, &st, fireWakeup)
+	if st.lastCount != 11 {
+		t.Fatalf("expected lastCount=11 after increase, got %d", st.lastCount)
+	}
+	if st.lastUIDNext != 42 {
+		t.Fatalf("expected lastUIDNext=42 to be preserved, got %d", st.lastUIDNext)
+	}
+	if len(wakeups) != 1 || wakeups[0] != 42 {
+		t.Fatalf("expected single wakeup with uid=42, got %v", wakeups)
+	}
+}
+
 type trackingWatcher struct {
 	active atomic.Int32
 	starts atomic.Int32
@@ -97,8 +147,7 @@ func (w *trackingWatcher) Watch(ctx context.Context, _ AccountSpec, _ WakeupHand
 }
 
 func TestManagerSyncUserCancelsDuplicateAccountID(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 
 	tw := &trackingWatcher{}
 	mgr := NewManager(tw)
@@ -138,8 +187,7 @@ func TestManagerSyncUserCancelsDuplicateAccountID(t *testing.T) {
 }
 
 func TestManagerSyncUserKeepsUnchangedWatchers(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 
 	tw := &trackingWatcher{}
 	mgr := NewManager(tw)
