@@ -334,8 +334,8 @@ fn migration_0035_rebuilds_fts5_with_prefixes_and_resets_cjk_reindex() {
 }
 
 #[test]
-fn migration_0039_removes_fts5_prefix_indexes_and_resets_cjk_reindex() {
-    let directory = std::env::temp_dir().join(format!("mail-store-mig39-{}", std::process::id()));
+fn migration_0040_removes_fts5_prefix_indexes_and_resets_cjk_reindex() {
+    let directory = std::env::temp_dir().join(format!("mail-store-mig40-{}", std::process::id()));
     std::fs::create_dir_all(&directory).unwrap();
     let path = directory.join("mail.db");
     let _ = std::fs::remove_file(&path);
@@ -346,7 +346,7 @@ fn migration_0039_removes_fts5_prefix_indexes_and_resets_cjk_reindex() {
     let key_latin = ((ts + 1_000) << 20) | 8;
     {
         let connection = Connection::open(&path).unwrap();
-        migrate_with(&connection, &MIGRATIONS[..38]).unwrap();
+        migrate_with(&connection, &MIGRATIONS[..39]).unwrap();
         let pre_fts_sql: String = connection
             .query_row(
                 "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'email_fts'",
@@ -356,7 +356,7 @@ fn migration_0039_removes_fts5_prefix_indexes_and_resets_cjk_reindex() {
             .unwrap();
         assert!(
             pre_fts_sql.contains("prefix = '2 3 4 5'"),
-            "expected prefix option before migration 39, got: {pre_fts_sql}"
+            "expected prefix option before migration 40, got: {pre_fts_sql}"
         );
         connection
             .execute_batch(&format!(
@@ -390,13 +390,13 @@ fn migration_0039_removes_fts5_prefix_indexes_and_resets_cjk_reindex() {
             .unwrap();
         assert!(
             !fts_sql.contains("prefix"),
-            "expected email_fts to omit prefix option after migration 39, got: {fts_sql}"
+            "expected email_fts to omit prefix option after migration 40, got: {fts_sql}"
         );
         assert!(
             fts_sql.contains("content = ''")
                 && fts_sql.contains("contentless_delete = 1")
                 && fts_sql.contains("unicode61 remove_diacritics 2"),
-            "unexpected email_fts definition after migration 39: {fts_sql}"
+            "unexpected email_fts definition after migration 40: {fts_sql}"
         );
         for index_name in [
             "email_flagged_by_search_key",

@@ -14,6 +14,7 @@ use crate::{SCOPED_EMAIL_COLUMNS, StorageResult, Store, email_from_row};
 const NO_MAILBOX: i64 = -1;
 const MAX_THREAD_ATTACHMENT_PREVIEWS: usize = 10;
 const MAX_BURST_LOOKAHEAD_ROWS: u32 = 50;
+const ATTACHMENT_HYDRATION_CHUNK_SIZE: usize = 500;
 
 #[derive(Deserialize)]
 struct StoredAttachmentMeta {
@@ -1072,113 +1073,69 @@ impl Store {
             return Ok(None);
         }
 
-        let sql = format!(
-            "SELECT mt.thread_id, mt.mailbox_id, mt.message_count, mt.unread_count, mt.is_flagged,
-               mt.has_attachment, mt.last_received_at, mt.category, mt.remind_at, mt.reminded,
-               mt.bypass_signals, COALESCE(e.signals, 0), e.list_id, {SCOPED_EMAIL_COLUMNS}
-             FROM mailbox_thread mt
-             JOIN email e ON e.id = mt.latest_email_id
-             LEFT JOIN email_mailbox em ON em.mailbox_id = mt.mailbox_id AND em.email_id = e.id
-             WHERE mt.mailbox_id = ?1
-               AND e.account_id = ?2
-               AND COALESCE(mt.category, 0) != 0
-             ORDER BY mt.last_received_at DESC, mt.rowid DESC"
-        );
+        let expected_prefix = format!("burst:{account_id}:{mailbox_id}:{stream_key}:");
+        let Some(target_window_start) = bundle_id
+            .strip_prefix(&expected_prefix)
+            .and_then(|ts| ts.parse::<i64>().ok())
+        else {
+            return Ok(None);
+        };
+
+        let window_ms = config.window_ms.max(60_000);
+        let min_threads = config.min_threads.max(2) as usize;
+        let min_last_received_at = target_window_start.saturating_sub(window_ms);
 
         let connection = self.read();
+        let sql = get_burst_bundle_sql();
         let mut statement = connection.prepare_cached(&sql).storage()?;
-        let mut entries: Vec<RawBurstEntry> = statement
-            .query_map(params![mailbox_id, account_id], |row| {
-                let last_received_at: i64 = row.get(6)?;
-                let remind_at: Option<i64> = row.get(8)?;
-                let bypass_signals = BypassSignals::from_bits(row.get(10)?);
-                let signals_bits: i64 = row.get(11)?;
-                let list_id: Option<String> = row.get(12)?;
-                let latest = email_from_row(row, 13)?;
-                Ok(RawBurstEntry {
-                    thread: ThreadSummary {
-                        thread_id: row.get(0)?,
-                        mailbox_id: row.get(1)?,
-                        account_id: latest.account_id.clone(),
-                        message_count: row.get(2)?,
-                        unread_count: row.get(3)?,
-                        is_flagged: row.get(4)?,
-                        has_attachment: row.get(5)?,
-                        attachments: Vec::new(),
-                        last_received_at,
-                        category: Category::from_code(row.get(7)?),
-                        remind_at,
-                        reminded: row.get(9)?,
-                        bypass_signals,
-                        latest,
-                    },
-                    signals: SendingSignals::from_bits(signals_bits),
-                    list_id,
-                })
-            })
+        let entries: Vec<RawBurstEntry> = statement
+            .query_map(
+                params![mailbox_id, account_id, stream_key, min_last_received_at],
+                map_raw_burst_entry,
+            )
             .storage()?
             .collect::<rusqlite::Result<_>>()
             .storage()?;
 
-        // Filter to rows belonging to the requested stream_key before hydrating attachments.
-        entries
-            .retain(|entry| entry_stream_identity(entry).is_some_and(|(key, _)| key == stream_key));
-        if entries.is_empty() {
+        if let Some(bundle) = resolve_burst_bundle_from_entries(
+            &connection,
+            entries,
+            stream_key,
+            bundle_id,
+            window_ms,
+            min_threads,
+        )? {
+            return Ok(Some(bundle));
+        }
+
+        if !has_legacy_null_stream_key_rows(
+            &connection,
+            mailbox_id,
+            account_id,
+            min_last_received_at,
+        )? {
             return Ok(None);
         }
 
-        hydrate_raw_burst_attachments(&connection, &mut entries)?;
+        let fallback_sql = get_burst_bundle_legacy_fallback_sql();
+        let mut fallback_stmt = connection.prepare_cached(&fallback_sql).storage()?;
+        let fallback_entries: Vec<RawBurstEntry> = fallback_stmt
+            .query_map(
+                params![mailbox_id, account_id, min_last_received_at],
+                map_raw_burst_entry,
+            )
+            .storage()?
+            .collect::<rusqlite::Result<_>>()
+            .storage()?;
 
-        let window_ms = config.window_ms.max(60_000);
-        let min_threads = config.min_threads.max(2) as usize;
-        let mut clusters: Vec<BurstCluster> = Vec::new();
-
-        for (index, entry) in entries.iter().enumerate() {
-            if is_burst_bypass_entry(entry) {
-                continue;
-            }
-            let Some((key, label)) = entry_stream_identity(entry) else {
-                continue;
-            };
-            if key != stream_key {
-                continue;
-            }
-
-            let thread = &entry.thread;
-            let ts = thread.last_received_at;
-            if let Some(cluster) = clusters.last_mut()
-                && cluster.window_end.saturating_sub(ts) <= window_ms
-            {
-                cluster.window_start = cluster.window_start.min(ts);
-                cluster.indices.push(index);
-                continue;
-            }
-
-            clusters.push(BurstCluster {
-                stream_key: key,
-                stream_label: label,
-                account_id: thread.account_id.clone(),
-                mailbox_id: thread.mailbox_id,
-                window_end: ts,
-                window_start: ts,
-                indices: vec![index],
-            });
-        }
-
-        for cluster in clusters {
-            if cluster.indices.len() < min_threads {
-                continue;
-            }
-            let candidate_id = format!(
-                "burst:{}:{}:{}:{}",
-                cluster.account_id, cluster.mailbox_id, cluster.stream_key, cluster.window_start
-            );
-            if candidate_id == bundle_id {
-                return Ok(Some(build_burst_bundle(candidate_id, cluster, &entries)));
-            }
-        }
-
-        Ok(None)
+        resolve_burst_bundle_from_entries(
+            &connection,
+            fallback_entries,
+            stream_key,
+            bundle_id,
+            window_ms,
+            min_threads,
+        )
     }
 
     pub fn thread_emails(
@@ -1225,6 +1182,163 @@ struct BurstCluster {
     indices: Vec<usize>,
 }
 
+fn get_burst_bundle_sql() -> String {
+    format!(
+        "SELECT mt.thread_id, mt.mailbox_id, mt.message_count, mt.unread_count, mt.is_flagged,
+           mt.has_attachment, mt.last_received_at, mt.category, mt.remind_at, mt.reminded,
+           mt.bypass_signals, COALESCE(e.signals, 0), e.list_id, {SCOPED_EMAIL_COLUMNS}
+         FROM email e
+         CROSS JOIN mailbox_thread mt
+           ON mt.mailbox_id = ?1
+          AND mt.thread_id = e.thread_id
+          AND mt.latest_email_id = e.id
+         LEFT JOIN email_mailbox em ON em.mailbox_id = mt.mailbox_id AND em.email_id = e.id
+         WHERE e.account_id = ?2
+           AND e.stream_key = ?3
+           AND COALESCE(mt.category, 0) != 0
+           AND mt.last_received_at >= ?4
+         ORDER BY mt.last_received_at DESC, mt.rowid DESC"
+    )
+}
+
+fn get_burst_bundle_legacy_fallback_sql() -> String {
+    format!(
+        "SELECT mt.thread_id, mt.mailbox_id, mt.message_count, mt.unread_count, mt.is_flagged,
+           mt.has_attachment, mt.last_received_at, mt.category, mt.remind_at, mt.reminded,
+           mt.bypass_signals, COALESCE(e.signals, 0), e.list_id, {SCOPED_EMAIL_COLUMNS}
+         FROM mailbox_thread mt
+         JOIN email e ON e.id = mt.latest_email_id
+         LEFT JOIN email_mailbox em ON em.mailbox_id = mt.mailbox_id AND em.email_id = e.id
+         WHERE mt.mailbox_id = ?1
+           AND e.account_id = ?2
+           AND COALESCE(mt.category, 0) != 0
+           AND mt.last_received_at >= ?3
+         ORDER BY mt.last_received_at DESC, mt.rowid DESC"
+    )
+}
+
+fn has_legacy_null_stream_key_rows(
+    connection: &rusqlite::Connection,
+    mailbox_id: i64,
+    account_id: &str,
+    min_last_received_at: i64,
+) -> Result<bool> {
+    let mut statement = connection
+        .prepare_cached(
+            "SELECT EXISTS (
+               SELECT 1
+               FROM mailbox_thread mt
+               JOIN email e ON e.id = mt.latest_email_id
+               WHERE mt.mailbox_id = ?1
+                 AND e.account_id = ?2
+                 AND COALESCE(mt.category, 0) != 0
+                 AND mt.last_received_at >= ?3
+                 AND e.stream_key IS NULL
+             )",
+        )
+        .storage()?;
+    statement
+        .query_row(
+            params![mailbox_id, account_id, min_last_received_at],
+            |row| row.get::<_, bool>(0),
+        )
+        .storage()
+}
+
+fn map_raw_burst_entry(row: &rusqlite::Row<'_>) -> rusqlite::Result<RawBurstEntry> {
+    let last_received_at: i64 = row.get(6)?;
+    let remind_at: Option<i64> = row.get(8)?;
+    let bypass_signals = BypassSignals::from_bits(row.get(10)?);
+    let signals_bits: i64 = row.get(11)?;
+    let list_id: Option<String> = row.get(12)?;
+    let latest = email_from_row(row, 13)?;
+    Ok(RawBurstEntry {
+        thread: ThreadSummary {
+            thread_id: row.get(0)?,
+            mailbox_id: row.get(1)?,
+            account_id: latest.account_id.clone(),
+            message_count: row.get(2)?,
+            unread_count: row.get(3)?,
+            is_flagged: row.get(4)?,
+            has_attachment: row.get(5)?,
+            attachments: Vec::new(),
+            last_received_at,
+            category: Category::from_code(row.get(7)?),
+            remind_at,
+            reminded: row.get(9)?,
+            bypass_signals,
+            latest,
+        },
+        signals: SendingSignals::from_bits(signals_bits),
+        list_id,
+    })
+}
+
+fn resolve_burst_bundle_from_entries(
+    connection: &rusqlite::Connection,
+    mut entries: Vec<RawBurstEntry>,
+    stream_key: &str,
+    bundle_id: &str,
+    window_ms: i64,
+    min_threads: usize,
+) -> Result<Option<InboxListItem>> {
+    // Filter to rows belonging to the requested stream_key before hydrating attachments.
+    entries.retain(|entry| entry_stream_identity(entry).is_some_and(|(key, _)| key == stream_key));
+    if entries.is_empty() {
+        return Ok(None);
+    }
+
+    hydrate_raw_burst_attachments(connection, &mut entries)?;
+
+    let mut clusters: Vec<BurstCluster> = Vec::new();
+    for (index, entry) in entries.iter().enumerate() {
+        if is_burst_bypass_entry(entry) {
+            continue;
+        }
+        let Some((key, label)) = entry_stream_identity(entry) else {
+            continue;
+        };
+        if key != stream_key {
+            continue;
+        }
+
+        let thread = &entry.thread;
+        let ts = thread.last_received_at;
+        if let Some(cluster) = clusters.last_mut()
+            && cluster.window_end.saturating_sub(ts) <= window_ms
+        {
+            cluster.window_start = cluster.window_start.min(ts);
+            cluster.indices.push(index);
+            continue;
+        }
+
+        clusters.push(BurstCluster {
+            stream_key: key,
+            stream_label: label,
+            account_id: thread.account_id.clone(),
+            mailbox_id: thread.mailbox_id,
+            window_end: ts,
+            window_start: ts,
+            indices: vec![index],
+        });
+    }
+
+    for cluster in clusters {
+        if cluster.indices.len() < min_threads {
+            continue;
+        }
+        let candidate_id = format!(
+            "burst:{}:{}:{}:{}",
+            cluster.account_id, cluster.mailbox_id, cluster.stream_key, cluster.window_start
+        );
+        if candidate_id == bundle_id {
+            return Ok(Some(build_burst_bundle(candidate_id, cluster, &entries)));
+        }
+    }
+
+    Ok(None)
+}
+
 fn hydrate_raw_burst_attachments(
     connection: &rusqlite::Connection,
     entries: &mut [RawBurstEntry],
@@ -1239,63 +1353,65 @@ fn hydrate_raw_burst_attachments(
     if attachment_thread_ids.is_empty() {
         return Ok(());
     }
-    let placeholders = (1..=attachment_thread_ids.len())
-        .map(|index| format!("?{index}"))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let mut attach_stmt = connection
-        .prepare(&format!(
-            "SELECT e.thread_id, e.id, eb.attachments_json
-             FROM email e
-             JOIN email_body eb ON eb.email_id = e.id
-             WHERE e.thread_id IN ({placeholders})
-               AND e.has_attachment = 1
-             ORDER BY e.received_at DESC, e.id DESC"
-        ))
-        .storage()?;
     let mut by_thread: HashMap<i64, Vec<ThreadAttachmentPreview>> = HashMap::new();
     let mut seen_by_thread: HashMap<i64, HashSet<(String, String)>> = HashMap::new();
-    let rows = attach_stmt
-        .query_map(params_from_iter(attachment_thread_ids.iter()), |row| {
-            Ok((
-                row.get::<_, i64>(0)?,
-                row.get::<_, i64>(1)?,
-                row.get::<_, String>(2)?,
+    for chunk in attachment_thread_ids.chunks(ATTACHMENT_HYDRATION_CHUNK_SIZE) {
+        let placeholders = (1..=chunk.len())
+            .map(|index| format!("?{index}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let mut attach_stmt = connection
+            .prepare(&format!(
+                "SELECT e.thread_id, e.id, eb.attachments_json
+                 FROM email e
+                 JOIN email_body eb ON eb.email_id = e.id
+                 WHERE e.thread_id IN ({placeholders})
+                   AND e.has_attachment = 1
+                 ORDER BY e.received_at DESC, e.id DESC"
             ))
-        })
-        .storage()?;
-    for row in rows {
-        let (thread_id, email_id, json) = row.storage()?;
-        let list = by_thread.entry(thread_id).or_default();
-        if list.len() >= MAX_THREAD_ATTACHMENT_PREVIEWS {
-            continue;
-        }
-        let seen = seen_by_thread.entry(thread_id).or_default();
-        if let Ok(parsed) = serde_json::from_str::<Vec<StoredAttachmentMeta>>(&json) {
-            for (pos, item) in parsed.into_iter().enumerate() {
-                if list.len() >= MAX_THREAD_ATTACHMENT_PREVIEWS {
-                    break;
-                }
-                if is_ignored_signature_mime(&item.mime_type) {
-                    continue;
-                }
-                let filename = item.filename.trim().to_owned();
-                let mime_type = item.mime_type.trim().to_owned();
-                if filename.is_empty() && mime_type.is_empty() {
-                    continue;
-                }
-                let dedup_key = (
-                    filename.to_ascii_lowercase(),
-                    mime_type.to_ascii_lowercase(),
-                );
-                if seen.insert(dedup_key) {
-                    list.push(ThreadAttachmentPreview {
-                        email_id,
-                        index: item.index.unwrap_or(pos as u32),
-                        filename,
-                        mime_type,
-                        size: item.size,
-                    });
+            .storage()?;
+        let rows = attach_stmt
+            .query_map(params_from_iter(chunk.iter()), |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            })
+            .storage()?;
+        for row in rows {
+            let (thread_id, email_id, json) = row.storage()?;
+            let list = by_thread.entry(thread_id).or_default();
+            if list.len() >= MAX_THREAD_ATTACHMENT_PREVIEWS {
+                continue;
+            }
+            let seen = seen_by_thread.entry(thread_id).or_default();
+            if let Ok(parsed) = serde_json::from_str::<Vec<StoredAttachmentMeta>>(&json) {
+                for (pos, item) in parsed.into_iter().enumerate() {
+                    if list.len() >= MAX_THREAD_ATTACHMENT_PREVIEWS {
+                        break;
+                    }
+                    if is_ignored_signature_mime(&item.mime_type) {
+                        continue;
+                    }
+                    let filename = item.filename.trim().to_owned();
+                    let mime_type = item.mime_type.trim().to_owned();
+                    if filename.is_empty() && mime_type.is_empty() {
+                        continue;
+                    }
+                    let dedup_key = (
+                        filename.to_ascii_lowercase(),
+                        mime_type.to_ascii_lowercase(),
+                    );
+                    if seen.insert(dedup_key) {
+                        list.push(ThreadAttachmentPreview {
+                            email_id,
+                            index: item.index.unwrap_or(pos as u32),
+                            filename,
+                            mime_type,
+                            size: item.size,
+                        });
+                    }
                 }
             }
         }

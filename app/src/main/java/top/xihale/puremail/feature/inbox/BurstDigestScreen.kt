@@ -189,13 +189,27 @@ fun BurstDigestScreen(
         runSuspendCatching { mailRepository.refreshStreamRules() }
     }
 
-    val loadState by remember(mailRepository, accountId, mailboxId, streamKey, bundleId) {
+    val loadState by remember(
+        mailRepository,
+        accountId,
+        mailboxId,
+        streamKey,
+        bundleId,
+        initialMemberThreadIds,
+        initialStreamLabel,
+        initialWindowStart,
+        initialWindowEnd,
+    ) {
         mailRepository
             .observeBurstBundle(
                 accountId = accountId,
                 mailboxId = mailboxId,
                 streamKey = streamKey,
                 bundleId = bundleId,
+                memberThreadIds = initialMemberThreadIds,
+                fallbackStreamLabel = initialStreamLabel,
+                fallbackWindowStart = initialWindowStart,
+                fallbackWindowEnd = initialWindowEnd,
             ).map<InboxListItem.BurstBundle?, DigestLoadState> { DigestLoadState.Loaded(it) }
     }.collectAsStateWithLifecycle(initialValue = DigestLoadState.Loading)
 
@@ -929,67 +943,12 @@ internal suspend fun hydrateDigestMemberThreads(
     accountId: String,
     mailboxId: String,
     memberThreadIds: Set<String>,
-): List<ThreadSummary> {
-    if (memberThreadIds.isEmpty()) return emptyList()
-    val limit = maxOf(100, memberThreadIds.size * 4)
-    val byThreadId = LinkedHashMap<String, ThreadSummary>()
-
-    if (mailboxId.isNotBlank()) {
-        val page =
-            runSuspendCatching {
-                mailRepository.listThreads(
-                    scope = ThreadScope.Mailbox(mailboxId),
-                    limit = limit,
-                )
-            }.getOrNull()
-        page?.threads?.forEach { thread ->
-            if (thread.threadId in memberThreadIds && (accountId.isBlank() || thread.accountId == accountId)) {
-                byThreadId.putIfAbsent(thread.threadId, thread)
-            }
-        }
-    }
-
-    if (byThreadId.size < memberThreadIds.size) {
-        val unifiedPage =
-            runSuspendCatching {
-                mailRepository.listThreads(
-                    scope = ThreadScope.Unified,
-                    limit = limit,
-                )
-            }.getOrNull()
-        unifiedPage?.threads?.forEach { thread ->
-            if (thread.threadId in memberThreadIds && (accountId.isBlank() || thread.accountId == accountId)) {
-                byThreadId.putIfAbsent(thread.threadId, thread)
-            }
-        }
-    }
-
-    if (byThreadId.size < memberThreadIds.size && accountId.isNotBlank()) {
-        val extraMailboxes =
-            mailRepository.mailboxes.value
-                .asSequence()
-                .filter { it.accountId == accountId && it.id != mailboxId }
-                .map { it.id }
-                .toList()
-        for (otherMailboxId in extraMailboxes) {
-            if (byThreadId.size >= memberThreadIds.size) break
-            val page =
-                runSuspendCatching {
-                    mailRepository.listThreads(
-                        scope = ThreadScope.Mailbox(otherMailboxId),
-                        limit = limit,
-                    )
-                }.getOrNull() ?: continue
-            page.threads.forEach { thread ->
-                if (thread.threadId in memberThreadIds && thread.accountId == accountId) {
-                    byThreadId.putIfAbsent(thread.threadId, thread)
-                }
-            }
-        }
-    }
-
-    return byThreadId.values.sortedByDescending { it.lastReceivedAt }
-}
+): List<ThreadSummary> =
+    mailRepository.hydrateDigestMemberThreads(
+        accountId = accountId,
+        mailboxId = mailboxId,
+        memberThreadIds = memberThreadIds,
+    )
 
 private data class CadenceOptionUi(
     val cadence: DeliveryMode,

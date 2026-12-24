@@ -116,7 +116,7 @@ func TestEncryptedStoreConcurrentSaveAtomic(t *testing.T) {
 	const workers = 8
 	var wg sync.WaitGroup
 	errCh := make(chan error, workers)
-	for i := 0; i < workers; i++ {
+	for i := range workers {
 		wg.Add(1)
 		go func(id int) {
 			defer wg.Done()
@@ -767,9 +767,7 @@ func BenchmarkEncryptedStoreEnabledDuringSave(b *testing.B) {
 	stop := make(chan struct{})
 	started := make(chan struct{}, 1)
 	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		select {
 		case started <- struct{}{}:
 		default:
@@ -782,7 +780,7 @@ func BenchmarkEncryptedStoreEnabledDuringSave(b *testing.B) {
 				_ = st.Save(sample)
 			}
 		}
-	}()
+	})
 	<-started
 
 	b.ReportAllocs()

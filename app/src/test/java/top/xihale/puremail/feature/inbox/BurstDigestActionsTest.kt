@@ -1,10 +1,15 @@
 package top.xihale.puremail.feature.inbox
 
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import top.xihale.puremail.R
@@ -15,6 +20,7 @@ import top.xihale.puremail.core.Destination
 import top.xihale.puremail.core.EmailMove
 import top.xihale.puremail.core.EmailSummary
 import top.xihale.puremail.core.FakeMailCoreGateway
+import top.xihale.puremail.core.InboxListItem
 import top.xihale.puremail.core.Keyword
 import top.xihale.puremail.core.MailCoreException
 import top.xihale.puremail.core.MailCoreGateway
@@ -29,6 +35,7 @@ import top.xihale.puremail.data.InMemorySecretStore
 import top.xihale.puremail.data.InMemorySettingsRepository
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.UndoManager
+import top.xihale.puremail.navigation.buildDigestBundleId
 import top.xihale.puremail.push.NotificationPolicy
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -431,5 +438,112 @@ class BurstDigestActionsTest {
             assertTrue(undoOutcome is BurstDigestActionOutcome.Success)
             assertEquals(3, confirmCount)
             assertEquals(initialThreads, currentThreads)
+        }
+
+    @Test
+    fun `observeBurstBundle with notif_digest updates live on setThreadsKeywordsWithUndo, moveThreadsWithUndo, and Undo`() =
+        runTest(testDispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val undo = UndoManager(backgroundScope)
+            val repo =
+                MailRepository(
+                    gateway,
+                    InMemorySecretStore(),
+                    InMemorySettingsRepository(),
+                    undo,
+                    backgroundScope,
+                    testDispatcher,
+                )
+            repo.boot()
+            advanceUntilIdle()
+
+            val targetThreads =
+                repo
+                    .listThreads(
+                        top.xihale.puremail.core.ThreadScope
+                            .Mailbox("1"),
+                    ).threads
+                    .take(2)
+            assertEquals(2, targetThreads.size)
+
+            // Ensure both target threads start unread so unreadCount transitions are deterministic.
+            repo.setThreadsKeywords(threads = targetThreads, remove = listOf(Keyword.SEEN))
+            advanceTimeBy(200)
+            advanceUntilIdle()
+
+            val memberIds = targetThreads.map { it.threadId }
+            val bundleId =
+                buildDigestBundleId(
+                    accountId = targetThreads.first().accountId,
+                    streamKey = "",
+                    threadIds = memberIds,
+                )
+
+            val emissions = mutableListOf<InboxListItem.BurstBundle?>()
+            val collectJob =
+                launch {
+                    repo
+                        .observeBurstBundle(
+                            accountId = targetThreads.first().accountId,
+                            mailboxId = "",
+                            streamKey = "",
+                            bundleId = bundleId,
+                            memberThreadIds = memberIds,
+                            fallbackStreamLabel = "Scheduled Digest",
+                        ).collect { emissions.add(it) }
+                }
+            advanceUntilIdle()
+
+            val initial = emissions.lastOrNull()
+            assertNotNull(initial)
+            assertEquals(2, initial!!.totalCount)
+            assertEquals(2, initial.unreadCount)
+            assertEquals(memberIds.toSet(), initial.threads.map { it.threadId }.toSet())
+
+            // Mark all read with undo -> live unreadCount drops to 0.
+            repo.setThreadsKeywordsWithUndo(
+                threads = initial.threads,
+                add = listOf(Keyword.SEEN),
+            )
+            advanceTimeBy(200)
+            advanceUntilIdle()
+
+            val afterMarkRead = emissions.lastOrNull()
+            assertNotNull(afterMarkRead)
+            assertEquals(2, afterMarkRead!!.totalCount)
+            assertEquals(0, afterMarkRead.unreadCount)
+
+            // Undo mark all read -> live unreadCount returns to 2.
+            repo.undoManager.undo()
+            advanceTimeBy(200)
+            advanceUntilIdle()
+
+            val afterUndoRead = emissions.lastOrNull()
+            assertNotNull(afterUndoRead)
+            assertEquals(2, afterUndoRead!!.totalCount)
+            assertEquals(2, afterUndoRead.unreadCount)
+
+            // Archive bundle with undo -> hydrated digest becomes null (EmptyState).
+            repo.moveThreadsWithUndo(
+                threads = afterUndoRead.threads,
+                destination = Destination.Archive,
+            )
+            advanceTimeBy(200)
+            advanceUntilIdle()
+
+            assertNull(emissions.last())
+
+            // Undo archive -> member threads and unreadCount are restored reactively.
+            repo.undoManager.undo()
+            advanceTimeBy(200)
+            advanceUntilIdle()
+
+            val afterUndoArchive = emissions.lastOrNull()
+            assertNotNull(afterUndoArchive)
+            assertEquals(2, afterUndoArchive!!.totalCount)
+            assertEquals(2, afterUndoArchive.unreadCount)
+            assertEquals(memberIds.toSet(), afterUndoArchive.threads.map { it.threadId }.toSet())
+
+            collectJob.cancel()
         }
 }
