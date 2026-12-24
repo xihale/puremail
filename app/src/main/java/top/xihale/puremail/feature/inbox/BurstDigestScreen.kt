@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -77,9 +79,9 @@ import top.xihale.puremail.data.TimeFormatPreference
 import top.xihale.puremail.feature.thread.ThreadNavQueue
 import top.xihale.puremail.feature.thread.ThreadQueueItem
 import top.xihale.puremail.theme.OpenMailboxSpacing
+import top.xihale.puremail.theme.segmentedItemShape
 import top.xihale.puremail.ui.components.EmptyState
 import top.xihale.puremail.ui.components.PureMailSnackbarHost
-import top.xihale.puremail.ui.components.SectionCard
 import top.xihale.puremail.ui.components.StationeryIconBadgeShape
 import top.xihale.puremail.ui.components.StationeryInputShape
 import top.xihale.puremail.ui.components.StationeryModalBottomSheet
@@ -158,7 +160,7 @@ internal suspend fun markBurstDigestAllRead(
  * Dedicated Unified Digest Reader for a virtual burst bundle.
  * Adapts the Things 3 × PureMail paper-on-tray surface hierarchy:
  * calm header with TopAppBar batch actions and overflow menu,
- * and a segmented [SectionCard] listing every underlying thread.
+ * and a segmented lazy card list showing every underlying thread.
  */
 @OptIn(ExperimentalMaterial3Api::class, FlowPreview::class)
 @Composable
@@ -223,6 +225,10 @@ fun BurstDigestScreen(
     )
 
     val unreadCount = remember(memberThreads) { memberThreads.count { it.unreadCount > 0 } }
+    val queueItems =
+        remember(memberThreads) {
+            memberThreads.map { ThreadQueueItem(threadId = it.threadId, mailboxId = it.mailboxId) }
+        }
     val yesterdayLabel = stringResource(R.string.inbox_yesterday)
     val windowText =
         remember(windowStart, windowEnd, settings.timeFormat, yesterdayLabel) {
@@ -487,6 +493,7 @@ fun BurstDigestScreen(
                     .fillMaxSize()
                     .padding(innerPadding),
             contentPadding = PaddingValues(top = OpenMailboxSpacing.sm, bottom = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.segmentedGap),
         ) {
             if (loadState is DigestLoadState.Loaded && memberThreads.isEmpty()) {
                 item(key = "digest_empty", contentType = "digest_empty") {
@@ -501,27 +508,12 @@ fun BurstDigestScreen(
                     )
                 }
             } else if (memberThreads.isNotEmpty()) {
-                item(key = "digest_threads", contentType = "digest_threads") {
-                    SectionCard(itemCount = memberThreads.size) { index ->
-                        val thread = memberThreads[index]
-                        DigestThreadRow(
-                            thread = thread,
-                            timeFormat = settings.timeFormat,
-                            onClick = {
-                                val queue =
-                                    ThreadNavQueue.fromItems(
-                                        items =
-                                            memberThreads.map {
-                                                ThreadQueueItem(threadId = it.threadId, mailboxId = it.mailboxId)
-                                            },
-                                        selectedThreadId = thread.threadId,
-                                        selectedMailboxId = thread.mailboxId,
-                                    )
-                                onOpenThread(thread.threadId, thread.mailboxId, queue)
-                            },
-                        )
-                    }
-                }
+                burstDigestThreadItems(
+                    memberThreads = memberThreads,
+                    queueItems = queueItems,
+                    timeFormat = settings.timeFormat,
+                    onOpenThread = onOpenThread,
+                )
             }
         }
     }
@@ -686,6 +678,48 @@ internal object BurstDigestActions {
                 )
             },
         )
+}
+
+internal fun LazyListScope.burstDigestThreadItems(
+    memberThreads: List<ThreadSummary>,
+    queueItems: List<ThreadQueueItem>,
+    timeFormat: TimeFormatPreference,
+    onOpenThread: (threadId: String, mailboxId: String, queue: ThreadNavQueue) -> Unit,
+) {
+    itemsIndexed(
+        items = memberThreads,
+        key = { _, thread -> "digest_thread_${thread.key}" },
+        contentType = { _, _ -> "digest_thread" },
+    ) { index, thread ->
+        val onRowClick =
+            remember(thread.threadId, thread.mailboxId, queueItems, onOpenThread) {
+                {
+                    val queue =
+                        ThreadNavQueue.fromItems(
+                            items = queueItems,
+                            selectedThreadId = thread.threadId,
+                            selectedMailboxId = thread.mailboxId,
+                        )
+                    onOpenThread(thread.threadId, thread.mailboxId, queue)
+                }
+            }
+        Surface(
+            shape = segmentedItemShape(index, memberThreads.size),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = thingsPaperBorder(),
+            shadowElevation = thingsPaperShadowElevation(),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = OpenMailboxSpacing.lg),
+        ) {
+            DigestThreadRow(
+                thread = thread,
+                timeFormat = timeFormat,
+                onClick = onRowClick,
+            )
+        }
+    }
 }
 
 @Composable

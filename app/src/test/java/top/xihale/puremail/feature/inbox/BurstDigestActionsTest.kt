@@ -1,5 +1,10 @@
 package top.xihale.puremail.feature.inbox
 
+import androidx.compose.foundation.lazy.LazyItemScope
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
@@ -28,8 +33,12 @@ import top.xihale.puremail.core.ThreadSummary
 import top.xihale.puremail.data.InMemorySecretStore
 import top.xihale.puremail.data.InMemorySettingsRepository
 import top.xihale.puremail.data.MailRepository
+import top.xihale.puremail.data.TimeFormatPreference
 import top.xihale.puremail.data.UndoManager
+import top.xihale.puremail.feature.thread.ThreadNavQueue
+import top.xihale.puremail.feature.thread.ThreadQueueItem
 import top.xihale.puremail.push.NotificationPolicy
+import top.xihale.puremail.theme.segmentedItemShape
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class BurstDigestActionsTest {
@@ -432,4 +441,82 @@ class BurstDigestActionsTest {
             assertEquals(3, confirmCount)
             assertEquals(initialThreads, currentThreads)
         }
+
+    @Test
+    fun `burstDigestThreadItems registers 200 individual keyed lazy items instead of one eager block`() {
+        val threads = List(200) { index -> sampleThread(id = "t-$index") }
+        val queueItems = threads.map { ThreadQueueItem(threadId = it.threadId, mailboxId = it.mailboxId) }
+        var singleItemCalls = 0
+        var lazyItemsCount = 0
+        var keyProvider: ((Int) -> Any)? = null
+        var contentTypeProvider: ((Int) -> Any?)? = null
+
+        val recordingScope =
+            object : LazyListScope {
+                override fun item(
+                    key: Any?,
+                    contentType: Any?,
+                    content: @Composable LazyItemScope.() -> Unit,
+                ) {
+                    singleItemCalls++
+                }
+
+                override fun items(
+                    count: Int,
+                    key: ((index: Int) -> Any)?,
+                    contentType: (index: Int) -> Any?,
+                    itemContent: @Composable LazyItemScope.(index: Int) -> Unit,
+                ) {
+                    lazyItemsCount += count
+                    keyProvider = key
+                    contentTypeProvider = contentType
+                }
+            }
+
+        recordingScope.burstDigestThreadItems(
+            memberThreads = threads,
+            queueItems = queueItems,
+            timeFormat = TimeFormatPreference.SYSTEM,
+            onOpenThread = { _, _, _ -> },
+        )
+
+        assertEquals(0, singleItemCalls)
+        assertEquals(200, lazyItemsCount)
+
+        val keys = (0 until 200).map { index -> keyProvider?.invoke(index) }
+        assertEquals(200, keys.toSet().size)
+        assertEquals("digest_thread_1:t-0", keys.first())
+        assertEquals("digest_thread_1:t-199", keys.last())
+        assertTrue((0 until 200).all { index -> contentTypeProvider?.invoke(index) == "digest_thread" })
+
+        val navQueue =
+            ThreadNavQueue.fromItems(
+                items = queueItems,
+                selectedThreadId = "t-123",
+                selectedMailboxId = "1",
+            )
+        assertEquals(200, navQueue.items.size)
+        assertEquals(123, navQueue.initialIndex)
+    }
+
+    @Test
+    fun `segmentedItemShape applies expected outer and inner corners for single and 200-thread digests`() {
+        assertEquals(RoundedCornerShape(20.dp), segmentedItemShape(index = 0, count = 1))
+        assertEquals(
+            RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 4.dp, bottomEnd = 4.dp),
+            segmentedItemShape(index = 0, count = 200),
+        )
+        assertEquals(
+            RoundedCornerShape(4.dp),
+            segmentedItemShape(index = 1, count = 200),
+        )
+        assertEquals(
+            RoundedCornerShape(4.dp),
+            segmentedItemShape(index = 198, count = 200),
+        )
+        assertEquals(
+            RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp, bottomStart = 20.dp, bottomEnd = 20.dp),
+            segmentedItemShape(index = 199, count = 200),
+        )
+    }
 }
