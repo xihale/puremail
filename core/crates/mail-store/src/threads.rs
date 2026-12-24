@@ -141,6 +141,57 @@ fn parse_cursor(scope: ThreadScope, cursor: Option<&str>) -> (i64, i64) {
         .unwrap_or(default)
 }
 
+fn cursor_key_for_scope(scope: ThreadScope, last_received_at: i64, remind_at: Option<i64>) -> i64 {
+    if scope == ThreadScope::Snoozed {
+        remind_at.unwrap_or(last_received_at)
+    } else {
+        last_received_at
+    }
+}
+
+fn format_cursor(pos: (i64, i64)) -> String {
+    format!("{}:{}", pos.0, pos.1)
+}
+
+fn thread_summary_from_row(
+    row: &rusqlite::Row<'_>,
+    offset: usize,
+    email_offset: usize,
+) -> rusqlite::Result<ThreadSummary> {
+    let latest = email_from_row(row, email_offset)?;
+    Ok(ThreadSummary {
+        thread_id: row.get(offset)?,
+        mailbox_id: row.get(offset + 1)?,
+        account_id: latest.account_id.clone(),
+        message_count: row.get(offset + 2)?,
+        unread_count: row.get(offset + 3)?,
+        is_flagged: row.get(offset + 4)?,
+        has_attachment: row.get(offset + 5)?,
+        attachments: Vec::new(),
+        last_received_at: row.get(offset + 6)?,
+        category: Category::from_code(row.get(offset + 7)?),
+        remind_at: row.get(offset + 8)?,
+        reminded: row.get(offset + 9)?,
+        bypass_signals: BypassSignals::from_bits(row.get(offset + 10)?),
+        latest,
+    })
+}
+
+fn with_filtered_statement<T>(
+    connection: &rusqlite::Connection,
+    filter: &ThreadFilter,
+    sql: &str,
+    run: impl FnOnce(&mut rusqlite::Statement<'_>) -> Result<T>,
+) -> Result<T> {
+    if !filter.account_ids.is_empty() || !filter.keep_thread_ids.is_empty() {
+        let mut statement = connection.prepare(sql).storage()?;
+        run(&mut statement)
+    } else {
+        let mut statement = connection.prepare_cached(sql).storage()?;
+        run(&mut statement)
+    }
+}
+
 fn scope_predicate(scope: ThreadScope) -> (&'static str, i64) {
     match scope {
         ThreadScope::Unified => ("mt.unified = 1 AND mt.remind_at IS NULL", 0),
@@ -372,20 +423,13 @@ impl Store {
     ) -> Result<Vec<Category>> {
         let (sql, values) = unread_categories_query(scope, filter);
         let connection = self.read();
-        let query_flags = |statement: &mut rusqlite::Statement<'_>| -> Result<[bool; 4]> {
+        let flags: [bool; 4] = with_filtered_statement(&connection, filter, &sql, |statement| {
             statement
                 .query_row(params_from_iter(values.iter()), |row| {
                     Ok([row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?])
                 })
                 .storage()
-        };
-        let flags = if !filter.account_ids.is_empty() || !filter.keep_thread_ids.is_empty() {
-            let mut statement = connection.prepare(&sql).storage()?;
-            query_flags(&mut statement)?
-        } else {
-            let mut statement = connection.prepare_cached(&sql).storage()?;
-            query_flags(&mut statement)?
-        };
+        })?;
         let categories = [
             Category::Primary,
             Category::Transactions,
@@ -410,131 +454,28 @@ impl Store {
         let (sql, values) = list_threads_query(scope, filter, category, cursor, limit);
         let connection = self.read();
         let mut last_position = None;
-        let query_threads = |statement: &mut rusqlite::Statement<'_>,
-                             last_position: &mut Option<(i64, i64)>|
-         -> Result<Vec<ThreadSummary>> {
-            statement
-                .query_map(params_from_iter(values.iter()), |row| {
-                    let row_id: i64 = row.get(0)?;
-                    let last_received_at: i64 = row.get(7)?;
-                    let remind_at: Option<i64> = row.get(9)?;
-                    let cursor_key = if scope == ThreadScope::Snoozed {
-                        remind_at.unwrap_or(last_received_at)
-                    } else {
-                        last_received_at
-                    };
-                    *last_position = Some((cursor_key, row_id));
-                    let latest = email_from_row(row, 12)?;
-                    Ok(ThreadSummary {
-                        thread_id: row.get(1)?,
-                        mailbox_id: row.get(2)?,
-                        account_id: latest.account_id.clone(),
-                        message_count: row.get(3)?,
-                        unread_count: row.get(4)?,
-                        is_flagged: row.get(5)?,
-                        has_attachment: row.get(6)?,
-                        attachments: Vec::new(),
-                        last_received_at,
-                        category: Category::from_code(row.get(8)?),
-                        remind_at,
-                        reminded: row.get(10)?,
-                        bypass_signals: BypassSignals::from_bits(row.get(11)?),
-                        latest,
-                    })
-                })
-                .storage()?
-                .collect::<rusqlite::Result<_>>()
-                .storage()
-        };
         let mut threads: Vec<ThreadSummary> =
-            if !filter.account_ids.is_empty() || !filter.keep_thread_ids.is_empty() {
-                let mut statement = connection.prepare(&sql).storage()?;
-                query_threads(&mut statement, &mut last_position)?
-            } else {
-                let mut statement = connection.prepare_cached(&sql).storage()?;
-                query_threads(&mut statement, &mut last_position)?
-            };
+            with_filtered_statement(&connection, filter, &sql, |statement| {
+                statement
+                    .query_map(params_from_iter(values.iter()), |row| {
+                        let row_id: i64 = row.get(0)?;
+                        let thread = thread_summary_from_row(row, 1, 12)?;
+                        let cursor_key =
+                            cursor_key_for_scope(scope, thread.last_received_at, thread.remind_at);
+                        last_position = Some((cursor_key, row_id));
+                        Ok(thread)
+                    })
+                    .storage()?
+                    .collect::<rusqlite::Result<_>>()
+                    .storage()
+            })?;
 
-        let attachment_thread_ids: Vec<i64> = threads
-            .iter()
-            .filter(|thread| thread.has_attachment)
-            .map(|thread| thread.thread_id)
-            .collect::<HashSet<_>>()
-            .into_iter()
-            .collect();
-        if !attachment_thread_ids.is_empty() {
-            let placeholders = (1..=attachment_thread_ids.len())
-                .map(|index| format!("?{index}"))
-                .collect::<Vec<_>>()
-                .join(", ");
-            let mut attach_stmt = connection
-                .prepare(&format!(
-                    "SELECT e.thread_id, e.id, eb.attachments_json
-                     FROM email e
-                     JOIN email_body eb ON eb.email_id = e.id
-                     WHERE e.thread_id IN ({placeholders})
-                       AND e.has_attachment = 1
-                     ORDER BY e.received_at DESC, e.id DESC"
-                ))
-                .storage()?;
-            let mut by_thread: HashMap<i64, Vec<ThreadAttachmentPreview>> = HashMap::new();
-            let mut seen_by_thread: HashMap<i64, HashSet<(String, String)>> = HashMap::new();
-            let rows = attach_stmt
-                .query_map(params_from_iter(attachment_thread_ids.iter()), |row| {
-                    Ok((
-                        row.get::<_, i64>(0)?,
-                        row.get::<_, i64>(1)?,
-                        row.get::<_, String>(2)?,
-                    ))
-                })
-                .storage()?;
-            for row in rows {
-                let (thread_id, email_id, json) = row.storage()?;
-                let list = by_thread.entry(thread_id).or_default();
-                if list.len() >= MAX_THREAD_ATTACHMENT_PREVIEWS {
-                    continue;
-                }
-                let seen = seen_by_thread.entry(thread_id).or_default();
-                if let Ok(parsed) = serde_json::from_str::<Vec<StoredAttachmentMeta>>(&json) {
-                    for (pos, item) in parsed.into_iter().enumerate() {
-                        if list.len() >= MAX_THREAD_ATTACHMENT_PREVIEWS {
-                            break;
-                        }
-                        if is_ignored_signature_mime(&item.mime_type) {
-                            continue;
-                        }
-                        let filename = item.filename.trim().to_owned();
-                        let mime_type = item.mime_type.trim().to_owned();
-                        if filename.is_empty() && mime_type.is_empty() {
-                            continue;
-                        }
-                        let dedup_key = (
-                            filename.to_ascii_lowercase(),
-                            mime_type.to_ascii_lowercase(),
-                        );
-                        if seen.insert(dedup_key) {
-                            list.push(ThreadAttachmentPreview {
-                                email_id,
-                                index: item.index.unwrap_or(pos as u32),
-                                filename,
-                                mime_type,
-                                size: item.size,
-                            });
-                        }
-                    }
-                }
-            }
-            for thread in &mut threads {
-                if let Some(previews) = by_thread.get(&thread.thread_id) {
-                    thread.attachments = previews.clone();
-                }
-            }
-        }
+        hydrate_thread_attachments(&connection, &mut threads)?;
 
         let next_cursor = (threads.len() as u32 == limit)
             .then_some(last_position)
             .flatten()
-            .map(|(received_at, row_id)| format!("{received_at}:{row_id}"));
+            .map(format_cursor);
         Ok(ThreadPage {
             threads,
             next_cursor,
@@ -577,62 +518,24 @@ impl Store {
             ));
         }
 
-        struct RawBurstEntry {
-            cursor_pos: (i64, i64),
-            thread: ThreadSummary,
-            signals: SendingSignals,
-            list_id: Option<String>,
-        }
-
-        struct BurstCluster {
-            stream_key: String,
-            stream_label: String,
-            account_id: String,
-            mailbox_id: i64,
-            window_end: i64,
-            window_start: i64,
-            indices: Vec<usize>,
-        }
-
         let query_inbox_entries = |connection: &rusqlite::Connection,
                                    cursor_pos: (i64, i64),
                                    fetch_limit: u32|
          -> Result<Vec<RawBurstEntry>> {
             let (sql, values) =
                 list_inbox_items_query_from_pos(scope, filter, category, cursor_pos, fetch_limit);
-            let map_rows = |statement: &mut rusqlite::Statement<'_>| -> Result<Vec<RawBurstEntry>> {
+            with_filtered_statement(connection, filter, &sql, |statement| {
                 statement
                     .query_map(params_from_iter(values.iter()), |row| {
                         let row_id: i64 = row.get(0)?;
-                        let last_received_at: i64 = row.get(7)?;
-                        let remind_at: Option<i64> = row.get(9)?;
-                        let cursor_key = if scope == ThreadScope::Snoozed {
-                            remind_at.unwrap_or(last_received_at)
-                        } else {
-                            last_received_at
-                        };
-                        let bypass_signals = BypassSignals::from_bits(row.get(11)?);
                         let signals_bits: i64 = row.get(12)?;
                         let list_id: Option<String> = row.get(13)?;
-                        let latest = email_from_row(row, 14)?;
+                        let thread = thread_summary_from_row(row, 1, 14)?;
+                        let cursor_key =
+                            cursor_key_for_scope(scope, thread.last_received_at, thread.remind_at);
                         Ok(RawBurstEntry {
                             cursor_pos: (cursor_key, row_id),
-                            thread: ThreadSummary {
-                                thread_id: row.get(1)?,
-                                mailbox_id: row.get(2)?,
-                                account_id: latest.account_id.clone(),
-                                message_count: row.get(3)?,
-                                unread_count: row.get(4)?,
-                                is_flagged: row.get(5)?,
-                                has_attachment: row.get(6)?,
-                                attachments: Vec::new(),
-                                last_received_at,
-                                category: Category::from_code(row.get(8)?),
-                                remind_at,
-                                reminded: row.get(10)?,
-                                bypass_signals,
-                                latest,
-                            },
+                            thread,
                             signals: SendingSignals::from_bits(signals_bits),
                             list_id,
                         })
@@ -640,164 +543,8 @@ impl Store {
                     .storage()?
                     .collect::<rusqlite::Result<_>>()
                     .storage()
-            };
-
-            if !filter.account_ids.is_empty() || !filter.keep_thread_ids.is_empty() {
-                let mut statement = connection.prepare(&sql).storage()?;
-                map_rows(&mut statement)
-            } else {
-                let mut statement = connection.prepare_cached(&sql).storage()?;
-                map_rows(&mut statement)
-            }
+            })
         };
-
-        let hydrate_entry_attachments =
-            |connection: &rusqlite::Connection, entries: &mut [RawBurstEntry]| -> Result<()> {
-                let attachment_thread_ids: Vec<i64> = entries
-                    .iter()
-                    .filter(|entry| entry.thread.has_attachment)
-                    .map(|entry| entry.thread.thread_id)
-                    .collect::<HashSet<_>>()
-                    .into_iter()
-                    .collect();
-                if attachment_thread_ids.is_empty() {
-                    return Ok(());
-                }
-                let placeholders = (1..=attachment_thread_ids.len())
-                    .map(|index| format!("?{index}"))
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                let mut attach_stmt = connection
-                    .prepare(&format!(
-                        "SELECT e.thread_id, e.id, eb.attachments_json
-                         FROM email e
-                         JOIN email_body eb ON eb.email_id = e.id
-                         WHERE e.thread_id IN ({placeholders})
-                           AND e.has_attachment = 1
-                         ORDER BY e.received_at DESC, e.id DESC"
-                    ))
-                    .storage()?;
-                let mut by_thread: HashMap<i64, Vec<ThreadAttachmentPreview>> = HashMap::new();
-                let mut seen_by_thread: HashMap<i64, HashSet<(String, String)>> = HashMap::new();
-                let rows = attach_stmt
-                    .query_map(params_from_iter(attachment_thread_ids.iter()), |row| {
-                        Ok((
-                            row.get::<_, i64>(0)?,
-                            row.get::<_, i64>(1)?,
-                            row.get::<_, String>(2)?,
-                        ))
-                    })
-                    .storage()?;
-                for row in rows {
-                    let (thread_id, email_id, json) = row.storage()?;
-                    let list = by_thread.entry(thread_id).or_default();
-                    if list.len() >= MAX_THREAD_ATTACHMENT_PREVIEWS {
-                        continue;
-                    }
-                    let seen = seen_by_thread.entry(thread_id).or_default();
-                    if let Ok(parsed) = serde_json::from_str::<Vec<StoredAttachmentMeta>>(&json) {
-                        for (pos, item) in parsed.into_iter().enumerate() {
-                            if list.len() >= MAX_THREAD_ATTACHMENT_PREVIEWS {
-                                break;
-                            }
-                            if is_ignored_signature_mime(&item.mime_type) {
-                                continue;
-                            }
-                            let filename = item.filename.trim().to_owned();
-                            let mime_type = item.mime_type.trim().to_owned();
-                            if filename.is_empty() && mime_type.is_empty() {
-                                continue;
-                            }
-                            let dedup_key = (
-                                filename.to_ascii_lowercase(),
-                                mime_type.to_ascii_lowercase(),
-                            );
-                            if seen.insert(dedup_key) {
-                                list.push(ThreadAttachmentPreview {
-                                    email_id,
-                                    index: item.index.unwrap_or(pos as u32),
-                                    filename,
-                                    mime_type,
-                                    size: item.size,
-                                });
-                            }
-                        }
-                    }
-                }
-                for entry in entries {
-                    if let Some(previews) = by_thread.get(&entry.thread.thread_id) {
-                        entry.thread.attachments = previews.clone();
-                    }
-                }
-                Ok(())
-            };
-
-        let entry_burst_identity =
-            |entry: &RawBurstEntry, instant_streams: &HashSet<&str>| -> Option<(String, String)> {
-                let thread = &entry.thread;
-                let has_calendar_attachment = thread.attachments.iter().any(|att| {
-                    let mime = att.mime_type.to_ascii_lowercase();
-                    let name = att.filename.to_ascii_lowercase();
-                    mime == "text/calendar" || mime == "application/ics" || name.ends_with(".ics")
-                });
-
-                // Strict bypass rules: never bundle Primary, persisted bypass signals
-                // (OTP/verification, security alerts, calendar invites, human correspondents,
-                // flagged, or user-replied threads), reminded threads, or calendar attachments.
-                let bypass = thread.category == Category::Primary
-                    || thread.bypass_signals.any()
-                    || thread.is_flagged
-                    || thread.remind_at.is_some()
-                    || thread.reminded
-                    || thread.latest.is_answered
-                    || has_calendar_attachment
-                    || is_burst_bypass_subject_or_preview(
-                        thread.latest.subject.as_deref(),
-                        thread.latest.preview.as_deref(),
-                    );
-                if bypass {
-                    return None;
-                }
-
-                let primary_from = thread.latest.from.first();
-                let sender_email = thread
-                    .latest
-                    .original_sender
-                    .as_deref()
-                    .or_else(|| primary_from.map(|addr| addr.email.as_str()));
-                let sender_name = primary_from.and_then(|addr| addr.name.as_deref());
-
-                let stream_key = thread
-                    .latest
-                    .stream_key
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|value| !value.is_empty())
-                    .map(str::to_owned)
-                    .or_else(|| {
-                        StreamKey::derive(
-                            entry.list_id.as_deref(),
-                            None,
-                            sender_email,
-                            thread.latest.subject.as_deref(),
-                            entry.signals,
-                        )
-                        .map(StreamKey::into_string)
-                    })?;
-
-                if instant_streams.contains(stream_key.as_str()) {
-                    return None;
-                }
-
-                let stream_label = stream_display_label(
-                    &stream_key,
-                    entry.list_id.as_deref(),
-                    sender_name,
-                    sender_email,
-                );
-
-                Some((stream_key, stream_label))
-            };
 
         let connection = self.read();
         let initial_cursor = parse_cursor(scope, cursor);
@@ -806,7 +553,7 @@ impl Store {
         let mut has_more = entries.len() > limit as usize;
         let peeked_row = if has_more { entries.pop() } else { None };
 
-        hydrate_entry_attachments(&connection, &mut entries)?;
+        hydrate_thread_attachments(&connection, entries.iter_mut().map(|e| &mut e.thread))?;
 
         let window_ms = config.window_ms.max(60_000);
         let min_threads = config.min_threads.max(2) as usize;
@@ -820,14 +567,20 @@ impl Store {
             .iter()
             .map(String::as_str)
             .collect();
+        let eligible_stream = |entry: &RawBurstEntry| -> Option<(String, String)> {
+            if is_burst_bypass_entry(entry) {
+                return None;
+            }
+            entry_stream_identity(entry)
+                .filter(|(stream_key, _)| !instant_streams.contains(stream_key.as_str()))
+        };
 
         // Cross-account & cross-mailbox isolated active clusters keyed by (account_id, mailbox_id, stream_key)
         let mut active_clusters: HashMap<(String, i64, String), usize> = HashMap::new();
         let mut clusters: Vec<BurstCluster> = Vec::new();
 
         for (index, entry) in entries.iter().enumerate() {
-            let Some((stream_key, stream_label)) = entry_burst_identity(entry, &instant_streams)
-            else {
+            let Some((stream_key, stream_label)) = eligible_stream(entry) else {
                 continue;
             };
             let thread = &entry.thread;
@@ -894,7 +647,10 @@ impl Store {
                     .into_iter()
                     .take(MAX_BURST_LOOKAHEAD_ROWS.saturating_sub(1) as usize),
             );
-            hydrate_entry_attachments(&connection, &mut lookahead_candidates)?;
+            hydrate_thread_attachments(
+                &connection,
+                lookahead_candidates.iter_mut().map(|e| &mut e.thread),
+            )?;
 
             let base_len = entries.len();
             let lookahead_total = lookahead_candidates.len();
@@ -906,7 +662,7 @@ impl Store {
                 if ts < min_cutoff {
                     break;
                 }
-                let matches_open = entry_burst_identity(candidate, &instant_streams)
+                let matches_open = eligible_stream(candidate)
                     .and_then(|(stream_key, _)| {
                         let group_key = (
                             candidate.thread.account_id.clone(),
@@ -925,9 +681,7 @@ impl Store {
                 if matches_open {
                     for (j, entry) in lookahead_candidates[consumed_len..=i].iter().enumerate() {
                         let entry_idx = base_len + consumed_len + j;
-                        if let Some((stream_key, stream_label)) =
-                            entry_burst_identity(entry, &instant_streams)
-                        {
+                        if let Some((stream_key, stream_label)) = eligible_stream(entry) {
                             let group_key = (
                                 entry.thread.account_id.clone(),
                                 entry.thread.mailbox_id,
@@ -974,11 +728,7 @@ impl Store {
 
         let raw_thread_count = entries.len() as u32;
         let next_cursor = has_more
-            .then(|| {
-                entries
-                    .last()
-                    .map(|entry| format!("{}:{}", entry.cursor_pos.0, entry.cursor_pos.1))
-            })
+            .then(|| entries.last().map(|entry| format_cursor(entry.cursor_pos)))
             .flatten();
 
         // Map anchor index -> finalized BurstBundle, and mark non-anchor members as absorbed
@@ -1001,30 +751,7 @@ impl Store {
             for &member_idx in &cluster.indices[1..] {
                 absorbed.insert(member_idx);
             }
-            let member_threads: Vec<ThreadSummary> = cluster
-                .indices
-                .iter()
-                .map(|&idx| entries[idx].thread.clone())
-                .collect();
-            let unread_count = member_threads.iter().filter(|t| t.unread_count > 0).count() as u32;
-            let total_count = member_threads.len() as u32;
-            let summary_rollup = build_burst_summary_rollup(&member_threads);
-            bundle_by_anchor.insert(
-                anchor,
-                InboxListItem::BurstBundle {
-                    bundle_id,
-                    stream_key: cluster.stream_key,
-                    stream_label: cluster.stream_label,
-                    account_id: cluster.account_id,
-                    mailbox_id: cluster.mailbox_id,
-                    window_start: cluster.window_start,
-                    window_end: cluster.window_end,
-                    unread_count,
-                    total_count,
-                    summary_rollup,
-                    threads: member_threads,
-                },
-            );
+            bundle_by_anchor.insert(anchor, build_burst_bundle(bundle_id, cluster, &entries));
         }
 
         let mut items = Vec::with_capacity(entries.len().saturating_sub(absorbed.len()));
@@ -1089,29 +816,12 @@ impl Store {
         let mut statement = connection.prepare_cached(&sql).storage()?;
         let mut entries: Vec<RawBurstEntry> = statement
             .query_map(params![mailbox_id, account_id], |row| {
-                let last_received_at: i64 = row.get(6)?;
-                let remind_at: Option<i64> = row.get(8)?;
-                let bypass_signals = BypassSignals::from_bits(row.get(10)?);
                 let signals_bits: i64 = row.get(11)?;
                 let list_id: Option<String> = row.get(12)?;
-                let latest = email_from_row(row, 13)?;
+                let thread = thread_summary_from_row(row, 0, 13)?;
                 Ok(RawBurstEntry {
-                    thread: ThreadSummary {
-                        thread_id: row.get(0)?,
-                        mailbox_id: row.get(1)?,
-                        account_id: latest.account_id.clone(),
-                        message_count: row.get(2)?,
-                        unread_count: row.get(3)?,
-                        is_flagged: row.get(4)?,
-                        has_attachment: row.get(5)?,
-                        attachments: Vec::new(),
-                        last_received_at,
-                        category: Category::from_code(row.get(7)?),
-                        remind_at,
-                        reminded: row.get(9)?,
-                        bypass_signals,
-                        latest,
-                    },
+                    cursor_pos: (0, 0),
+                    thread,
                     signals: SendingSignals::from_bits(signals_bits),
                     list_id,
                 })
@@ -1127,7 +837,7 @@ impl Store {
             return Ok(None);
         }
 
-        hydrate_raw_burst_attachments(&connection, &mut entries)?;
+        hydrate_thread_attachments(&connection, entries.iter_mut().map(|e| &mut e.thread))?;
 
         let window_ms = config.window_ms.max(60_000);
         let min_threads = config.min_threads.max(2) as usize;
@@ -1169,10 +879,9 @@ impl Store {
             if cluster.indices.len() < min_threads {
                 continue;
             }
-            let candidate_id = format!(
-                "burst:{}:{}:{}:{}",
-                cluster.account_id, cluster.mailbox_id, cluster.stream_key, cluster.window_start
-            );
+            let unbundle_key =
+                stream_unbundle_key(&cluster.account_id, cluster.mailbox_id, &cluster.stream_key);
+            let candidate_id = format!("{unbundle_key}:{}", cluster.window_start);
             if candidate_id == bundle_id {
                 return Ok(Some(build_burst_bundle(candidate_id, cluster, &entries)));
             }
@@ -1210,6 +919,7 @@ impl Store {
 }
 
 struct RawBurstEntry {
+    cursor_pos: (i64, i64),
     thread: ThreadSummary,
     signals: SendingSignals,
     list_id: Option<String>,
@@ -1225,14 +935,15 @@ struct BurstCluster {
     indices: Vec<usize>,
 }
 
-fn hydrate_raw_burst_attachments(
+fn hydrate_thread_attachments<'a>(
     connection: &rusqlite::Connection,
-    entries: &mut [RawBurstEntry],
+    threads: impl IntoIterator<Item = &'a mut ThreadSummary>,
 ) -> Result<()> {
-    let attachment_thread_ids: Vec<i64> = entries
+    let mut threads: Vec<&mut ThreadSummary> = threads.into_iter().collect();
+    let attachment_thread_ids: Vec<i64> = threads
         .iter()
-        .filter(|entry| entry.thread.has_attachment)
-        .map(|entry| entry.thread.thread_id)
+        .filter(|thread| thread.has_attachment)
+        .map(|thread| thread.thread_id)
         .collect::<HashSet<_>>()
         .into_iter()
         .collect();
@@ -1300,9 +1011,9 @@ fn hydrate_raw_burst_attachments(
             }
         }
     }
-    for entry in entries {
-        if let Some(previews) = by_thread.get(&entry.thread.thread_id) {
-            entry.thread.attachments = previews.clone();
+    for thread in &mut threads {
+        if let Some(previews) = by_thread.get(&thread.thread_id) {
+            thread.attachments = previews.clone();
         }
     }
     Ok(())
@@ -1316,15 +1027,15 @@ fn is_burst_bypass_entry(entry: &RawBurstEntry) -> bool {
         mime == "text/calendar" || mime == "application/ics" || name.ends_with(".ics")
     });
 
-    // Strict bypass rules: never bundle Primary, OTP/verification, security alerts,
-    // calendar invites, flagged, reminded, or user-replied threads.
+    // Strict bypass rules: never bundle Primary, persisted bypass signals
+    // (OTP/verification, security alerts, calendar invites, human correspondents,
+    // flagged, or user-replied threads), reminded threads, or calendar attachments.
     thread.category == Category::Primary
+        || thread.bypass_signals.any()
         || thread.is_flagged
         || thread.remind_at.is_some()
         || thread.reminded
-        || thread.bypass_signals.user_replied_or_starred
         || thread.latest.is_answered
-        || thread.bypass_signals.has_calendar
         || has_calendar_attachment
         || is_burst_bypass_subject_or_preview(
             thread.latest.subject.as_deref(),
