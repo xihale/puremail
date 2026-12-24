@@ -106,6 +106,37 @@ fun openAppNotificationPromotionSettings(context: Context) {
 }
 
 /**
+ * Builds an intent targeting Android's system notification channel settings screen for [channelId].
+ */
+fun buildNotificationChannelSettingsIntent(
+    packageName: String,
+    channelId: String,
+): Intent =
+    Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).apply {
+        putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+        putExtra(Settings.EXTRA_CHANNEL_ID, channelId)
+    }
+
+/**
+ * Opens Android's system notification channel settings for [channelId], falling back to app-level
+ * notification settings if the channel settings intent cannot be resolved.
+ */
+fun openNotificationChannelSettings(
+    context: Context,
+    channelId: String,
+) {
+    val intent = buildNotificationChannelSettingsIntent(context.packageName, channelId)
+    val launched =
+        runCatching {
+            context.startActivity(intent)
+            true
+        }.getOrDefault(false)
+    if (!launched) {
+        openAppNotificationSettings(context)
+    }
+}
+
+/**
  * Opens system notification settings for PureMail.
  */
 fun openAppNotificationSettings(context: Context) {

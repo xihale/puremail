@@ -50,6 +50,7 @@ import top.xihale.puremail.R
 import top.xihale.puremail.core.ThreadSummary
 import top.xihale.puremail.data.SwipeAction
 import top.xihale.puremail.data.TimeFormatPreference
+import top.xihale.puremail.theme.LocalIs24HourClock
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.StationeryMinTouchTarget
 import top.xihale.puremail.ui.components.StationeryPaperCard
@@ -203,16 +204,18 @@ internal fun SnoozedThreadCard(
     val unknownSender = stringResource(R.string.inbox_unknown_sender)
     val todayLabel = stringResource(R.string.snoozed_today)
     val tomorrowLabel = stringResource(R.string.snoozed_tomorrow)
+    val is24HourSystem = LocalIs24HourClock.current
     val computed =
         remember(thread.key, thread.lastReceivedAt, thread.latest.id, unknownSender) {
             ThreadRowDisplayCache.getOrCompute(thread, unknownSender)
         }
     val wakeTimeLabel =
-        remember(thread.remindAt, timeFormat, todayLabel, tomorrowLabel) {
+        remember(thread.remindAt, timeFormat, is24HourSystem, todayLabel, tomorrowLabel) {
             thread.remindAt?.let {
                 formatSnoozeWakeTime(
                     epochMillis = it,
                     timeFormat = timeFormat,
+                    is24HourSystem = is24HourSystem,
                     todayLabel = todayLabel,
                     tomorrowLabel = tomorrowLabel,
                 )
