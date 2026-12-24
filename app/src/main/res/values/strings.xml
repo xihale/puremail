@@ -1141,6 +1141,8 @@
     <string name="burst_action_delivery_cadence">Cadence</string>
     <string name="burst_digest_empty_title">All caught up</string>
     <string name="burst_digest_empty_subtitle">No messages left</string>
+    <string name="burst_digest_loading_subtitle">Loading…</string>
+    <string name="burst_digest_error_title">Could not load digest</string>
     <string name="burst_cadence_updated">Updated</string>
     <string name="burst_cadence_sheet_title">Cadence</string>
     <string name="burst_cadence_sheet_subtitle">%1$s</string>

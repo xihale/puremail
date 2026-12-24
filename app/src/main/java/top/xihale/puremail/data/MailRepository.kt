@@ -1041,15 +1041,13 @@ class MailRepository(
             }.distinctUntilChanged()
         return combine(mailboxTriggers, configFlow) { _, config -> config }
             .mapLatest { config ->
-                runSuspendCatching {
-                    gateway.getBurstBundle(
-                        accountId = accountId,
-                        mailboxId = mailboxId,
-                        streamKey = streamKey,
-                        bundleId = bundleId,
-                        config = config,
-                    )
-                }.getOrNull()
+                gateway.getBurstBundle(
+                    accountId = accountId,
+                    mailboxId = mailboxId,
+                    streamKey = streamKey,
+                    bundleId = bundleId,
+                    config = config,
+                )
             }.flowOn(ioDispatcher)
     }
 
@@ -1065,13 +1063,11 @@ class MailRepository(
 
             if (mailboxId.isNotBlank()) {
                 val page =
-                    runSuspendCatching {
-                        listThreads(
-                            scope = ThreadScope.Mailbox(mailboxId),
-                            limit = limit,
-                        )
-                    }.getOrNull()
-                page?.threads?.forEach { thread ->
+                    listThreads(
+                        scope = ThreadScope.Mailbox(mailboxId),
+                        limit = limit,
+                    )
+                page.threads.forEach { thread ->
                     if (thread.threadId in memberThreadIds && (accountId.isBlank() || thread.accountId == accountId)) {
                         byThreadId.putIfAbsent(thread.threadId, thread)
                     }
@@ -1080,13 +1076,11 @@ class MailRepository(
 
             if (byThreadId.size < memberThreadIds.size) {
                 val unifiedPage =
-                    runSuspendCatching {
-                        listThreads(
-                            scope = ThreadScope.Unified,
-                            limit = limit,
-                        )
-                    }.getOrNull()
-                unifiedPage?.threads?.forEach { thread ->
+                    listThreads(
+                        scope = ThreadScope.Unified,
+                        limit = limit,
+                    )
+                unifiedPage.threads.forEach { thread ->
                     if (thread.threadId in memberThreadIds && (accountId.isBlank() || thread.accountId == accountId)) {
                         byThreadId.putIfAbsent(thread.threadId, thread)
                     }
@@ -1106,12 +1100,10 @@ class MailRepository(
                 for (otherMailboxId in extraMailboxes) {
                     if (byThreadId.size >= memberThreadIds.size) break
                     val page =
-                        runSuspendCatching {
-                            listThreads(
-                                scope = ThreadScope.Mailbox(otherMailboxId),
-                                limit = limit,
-                            )
-                        }.getOrNull() ?: continue
+                        listThreads(
+                            scope = ThreadScope.Mailbox(otherMailboxId),
+                            limit = limit,
+                        )
                     page.threads.forEach { thread ->
                         if (thread.threadId in memberThreadIds && thread.accountId == accountId) {
                             byThreadId.putIfAbsent(thread.threadId, thread)
