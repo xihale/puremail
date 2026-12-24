@@ -732,72 +732,53 @@ impl Store {
                 Ok(())
             };
 
-        let entry_burst_identity =
-            |entry: &RawBurstEntry, instant_streams: &HashSet<&str>| -> Option<(String, String)> {
-                let thread = &entry.thread;
-                let has_calendar_attachment = thread.attachments.iter().any(|att| {
-                    let mime = att.mime_type.to_ascii_lowercase();
-                    let name = att.filename.to_ascii_lowercase();
-                    mime == "text/calendar" || mime == "application/ics" || name.ends_with(".ics")
-                });
+        let entry_burst_identity = |entry: &RawBurstEntry,
+                                    instant_streams: &InstantStreamIndex<'_>|
+         -> Option<(String, String)> {
+            let thread = &entry.thread;
+            if is_burst_bypass_thread(thread) {
+                return None;
+            }
 
-                // Strict bypass rules: never bundle Primary, persisted bypass signals
-                // (OTP/verification, security alerts, calendar invites, human correspondents,
-                // flagged, or user-replied threads), reminded threads, or calendar attachments.
-                let bypass = thread.category == Category::Primary
-                    || thread.bypass_signals.any()
-                    || thread.is_flagged
-                    || thread.remind_at.is_some()
-                    || thread.reminded
-                    || thread.latest.is_answered
-                    || has_calendar_attachment
-                    || is_burst_bypass_subject_or_preview(
+            let primary_from = thread.latest.from.first();
+            let sender_email = thread
+                .latest
+                .original_sender
+                .as_deref()
+                .or_else(|| primary_from.map(|addr| addr.email.as_str()));
+            let sender_name = primary_from.and_then(|addr| addr.name.as_deref());
+
+            let stream_key = thread
+                .latest
+                .stream_key
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_owned)
+                .or_else(|| {
+                    StreamKey::derive(
+                        entry.list_id.as_deref(),
+                        None,
+                        sender_email,
                         thread.latest.subject.as_deref(),
-                        thread.latest.preview.as_deref(),
-                    );
-                if bypass {
-                    return None;
-                }
+                        entry.signals,
+                    )
+                    .map(StreamKey::into_string)
+                })?;
 
-                let primary_from = thread.latest.from.first();
-                let sender_email = thread
-                    .latest
-                    .original_sender
-                    .as_deref()
-                    .or_else(|| primary_from.map(|addr| addr.email.as_str()));
-                let sender_name = primary_from.and_then(|addr| addr.name.as_deref());
+            if instant_streams.is_instant(&thread.account_id, &stream_key) {
+                return None;
+            }
 
-                let stream_key = thread
-                    .latest
-                    .stream_key
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|value| !value.is_empty())
-                    .map(str::to_owned)
-                    .or_else(|| {
-                        StreamKey::derive(
-                            entry.list_id.as_deref(),
-                            None,
-                            sender_email,
-                            thread.latest.subject.as_deref(),
-                            entry.signals,
-                        )
-                        .map(StreamKey::into_string)
-                    })?;
+            let stream_label = stream_display_label(
+                &stream_key,
+                entry.list_id.as_deref(),
+                sender_name,
+                sender_email,
+            );
 
-                if instant_streams.contains(stream_key.as_str()) {
-                    return None;
-                }
-
-                let stream_label = stream_display_label(
-                    &stream_key,
-                    entry.list_id.as_deref(),
-                    sender_name,
-                    sender_email,
-                );
-
-                Some((stream_key, stream_label))
-            };
+            Some((stream_key, stream_label))
+        };
 
         let connection = self.read();
         let initial_cursor = parse_cursor(scope, cursor);
@@ -815,11 +796,7 @@ impl Store {
             .iter()
             .map(String::as_str)
             .collect();
-        let instant_streams: HashSet<&str> = config
-            .instant_stream_keys
-            .iter()
-            .map(String::as_str)
-            .collect();
+        let instant_streams = InstantStreamIndex::from_config(config);
 
         // Cross-account & cross-mailbox isolated active clusters keyed by (account_id, mailbox_id, stream_key)
         let mut active_clusters: HashMap<(String, i64, String), usize> = HashMap::new();
@@ -1063,38 +1040,28 @@ impl Store {
         bundle_id: &str,
         config: &BurstBundleConfig,
     ) -> Result<Option<InboxListItem>> {
-        if config.unbundled_bundle_ids.iter().any(|id| id == bundle_id)
-            || config
-                .instant_stream_keys
-                .iter()
-                .any(|key| key == stream_key)
+        let unbundle_key = stream_unbundle_key(account_id, mailbox_id, stream_key);
+        if config
+            .unbundled_bundle_ids
+            .iter()
+            .any(|id| id == bundle_id || id == &unbundle_key)
+            || config.is_stream_instant(account_id, stream_key)
         {
             return Ok(None);
         }
 
-        let sql = format!(
-            "SELECT mt.thread_id, mt.mailbox_id, mt.message_count, mt.unread_count, mt.is_flagged,
-               mt.has_attachment, mt.last_received_at, mt.category, mt.remind_at, mt.reminded,
-               mt.bypass_signals, COALESCE(e.signals, 0), e.list_id, {SCOPED_EMAIL_COLUMNS}
-             FROM mailbox_thread mt
-             JOIN email e ON e.id = mt.latest_email_id
-             LEFT JOIN email_mailbox em ON em.mailbox_id = mt.mailbox_id AND em.email_id = e.id
-             WHERE mt.mailbox_id = ?1
-               AND e.account_id = ?2
-               AND COALESCE(mt.category, 0) != 0
-             ORDER BY mt.last_received_at DESC, mt.rowid DESC"
-        );
+        let sql = get_burst_bundle_query_sql();
 
         let connection = self.read();
         let mut statement = connection.prepare_cached(&sql).storage()?;
         let mut entries: Vec<RawBurstEntry> = statement
-            .query_map(params![mailbox_id, account_id], |row| {
+            .query_map(params![mailbox_id, account_id, stream_key], |row| {
                 let last_received_at: i64 = row.get(6)?;
                 let remind_at: Option<i64> = row.get(8)?;
                 let bypass_signals = BypassSignals::from_bits(row.get(10)?);
                 let signals_bits: i64 = row.get(11)?;
                 let list_id: Option<String> = row.get(12)?;
-                let latest = email_from_row(row, 13)?;
+                let latest = email_from_row(row, 14)?;
                 Ok(RawBurstEntry {
                     thread: ThreadSummary {
                         thread_id: row.get(0)?,
@@ -1120,7 +1087,8 @@ impl Store {
             .collect::<rusqlite::Result<_>>()
             .storage()?;
 
-        // Filter to rows belonging to the requested stream_key before hydrating attachments.
+        // Filter any legacy NULL stream_key fallback rows to the requested stream_key before
+        // hydrating attachments.
         entries
             .retain(|entry| entry_stream_identity(entry).is_some_and(|(key, _)| key == stream_key));
         if entries.is_empty() {
@@ -1134,7 +1102,7 @@ impl Store {
         let mut clusters: Vec<BurstCluster> = Vec::new();
 
         for (index, entry) in entries.iter().enumerate() {
-            if is_burst_bypass_entry(entry) {
+            if is_burst_bypass_thread(&entry.thread) {
                 continue;
             }
             let Some((key, label)) = entry_stream_identity(entry) else {
@@ -1308,23 +1276,81 @@ fn hydrate_raw_burst_attachments(
     Ok(())
 }
 
-fn is_burst_bypass_entry(entry: &RawBurstEntry) -> bool {
-    let thread = &entry.thread;
+struct InstantStreamIndex<'a> {
+    global: HashSet<&'a str>,
+    by_account: HashSet<(&'a str, &'a str)>,
+}
+
+impl<'a> InstantStreamIndex<'a> {
+    fn from_config(config: &'a BurstBundleConfig) -> Self {
+        let mut global = HashSet::new();
+        let mut by_account = HashSet::new();
+        for rule in &config.instant_stream_rules {
+            match rule.account_id.as_deref() {
+                Some(account_id) => {
+                    by_account.insert((account_id, rule.stream_key.as_str()));
+                }
+                None => {
+                    global.insert(rule.stream_key.as_str());
+                }
+            }
+        }
+        Self { global, by_account }
+    }
+
+    fn is_instant(&self, account_id: &str, stream_key: &str) -> bool {
+        self.global.contains(stream_key) || self.by_account.contains(&(account_id, stream_key))
+    }
+}
+
+fn get_burst_bundle_query_sql() -> String {
+    format!(
+        "SELECT mt.thread_id, mt.mailbox_id, mt.message_count, mt.unread_count, mt.is_flagged,
+                mt.has_attachment, mt.last_received_at, mt.category, mt.remind_at, mt.reminded,
+                mt.bypass_signals, COALESCE(e.signals, 0), e.list_id, mt.rowid, {SCOPED_EMAIL_COLUMNS}
+         FROM email e
+         CROSS JOIN mailbox_thread mt
+           ON mt.mailbox_id = ?1
+          AND mt.thread_id = e.thread_id
+          AND mt.latest_email_id = e.id
+         LEFT JOIN email_mailbox em ON em.mailbox_id = mt.mailbox_id AND em.email_id = e.id
+         WHERE e.account_id = ?2
+           AND e.stream_key = ?3
+           AND e.stream_key IS NOT NULL
+           AND COALESCE(mt.category, 0) != 0
+           AND COALESCE(mt.bypass_signals, 0) = 0
+         UNION ALL
+         SELECT mt.thread_id, mt.mailbox_id, mt.message_count, mt.unread_count, mt.is_flagged,
+                mt.has_attachment, mt.last_received_at, mt.category, mt.remind_at, mt.reminded,
+                mt.bypass_signals, COALESCE(e.signals, 0), e.list_id, mt.rowid, {SCOPED_EMAIL_COLUMNS}
+         FROM mailbox_thread mt
+         JOIN email e ON e.id = mt.latest_email_id
+         LEFT JOIN email_mailbox em ON em.mailbox_id = mt.mailbox_id AND em.email_id = e.id
+         WHERE mt.mailbox_id = ?1
+           AND e.account_id = ?2
+           AND e.stream_key IS NULL
+           AND COALESCE(mt.category, 0) != 0
+           AND COALESCE(mt.bypass_signals, 0) = 0
+         ORDER BY 7 DESC, 14 DESC"
+    )
+}
+
+fn is_burst_bypass_thread(thread: &ThreadSummary) -> bool {
     let has_calendar_attachment = thread.attachments.iter().any(|att| {
         let mime = att.mime_type.to_ascii_lowercase();
         let name = att.filename.to_ascii_lowercase();
         mime == "text/calendar" || mime == "application/ics" || name.ends_with(".ics")
     });
 
-    // Strict bypass rules: never bundle Primary, OTP/verification, security alerts,
-    // calendar invites, flagged, reminded, or user-replied threads.
+    // Strict bypass rules: never bundle Primary, persisted bypass signals
+    // (OTP/verification, security alerts, calendar invites, human correspondents,
+    // flagged, or user-replied threads), reminded threads, or calendar attachments.
     thread.category == Category::Primary
+        || thread.bypass_signals.any()
         || thread.is_flagged
         || thread.remind_at.is_some()
         || thread.reminded
-        || thread.bypass_signals.user_replied_or_starred
         || thread.latest.is_answered
-        || thread.bypass_signals.has_calendar
         || has_calendar_attachment
         || is_burst_bypass_subject_or_preview(
             thread.latest.subject.as_deref(),

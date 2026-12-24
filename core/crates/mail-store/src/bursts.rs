@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use mail_model::{
     BurstStreamSummary, DEFAULT_BURST_THRESHOLD, DEFAULT_BURST_WINDOW_MINUTES,
-    MAX_BURST_WINDOW_MINUTES, MIN_BURST_WINDOW_MINUTES, Result, is_burst_bypass_subject,
+    MAX_BURST_WINDOW_MINUTES, MIN_BURST_WINDOW_MINUTES, Result, is_burst_bypass_subject_or_preview,
     now_millis,
 };
 use rusqlite::params;
@@ -35,10 +35,11 @@ impl Store {
         let connection = self.read();
 
         // Fetch candidate emails in the sliding window scoped strictly to (account_id, mailbox_id),
-        // excluding any thread that contains a Primary, answered, flagged, or calendar email.
+        // excluding any thread that contains a Primary, persisted bypass signal, answered, flagged,
+        // or calendar email.
         let mut statement = connection
             .prepare_cached(
-                "SELECT e.stream_key, e.list_id, e.thread_id, e.received_at, e.subject
+                "SELECT e.stream_key, e.list_id, e.thread_id, e.received_at, e.subject, e.preview
                  FROM email e
                  JOIN email_mailbox em ON em.email_id = e.id
                  JOIN mailbox m ON m.id = em.mailbox_id
@@ -52,6 +53,7 @@ impl Store {
                    AND e.received_at <= ?4
                    AND COALESCE(e.category, 0) != 0
                    AND COALESCE(mt.category, 0) != 0
+                   AND COALESCE(mt.bypass_signals, 0) = 0
                    AND mt.is_flagged = 0
                    AND COALESCE(em.is_flagged, e.is_flagged) = 0
                    AND COALESCE(em.is_answered, e.is_answered) = 0
@@ -84,6 +86,7 @@ impl Store {
             thread_id: i64,
             received_at: i64,
             subject: Option<String>,
+            preview: Option<String>,
         }
 
         let rows: Vec<CandidateRow> = statement
@@ -94,6 +97,7 @@ impl Store {
                     thread_id: row.get(2)?,
                     received_at: row.get(3)?,
                     subject: row.get(4)?,
+                    preview: row.get(5)?,
                 })
             })
             .storage()?
@@ -104,18 +108,18 @@ impl Store {
             return Ok(Vec::new());
         }
 
-        // Also check ALL subjects in any candidate thread (in this mailbox) so a thread containing
-        // an OTP or time-sensitive security alert is completely excluded from burst grouping.
+        // Also check ALL subjects and previews in any candidate thread (in this mailbox) so a
+        // thread containing an OTP or time-sensitive security alert is completely excluded.
         let candidate_threads: HashSet<i64> = rows.iter().map(|row| row.thread_id).collect();
         let mut bypassed_threads: HashSet<i64> = HashSet::new();
         for row in &rows {
-            if is_burst_bypass_subject(row.subject.as_deref()) {
+            if is_burst_bypass_subject_or_preview(row.subject.as_deref(), row.preview.as_deref()) {
                 bypassed_threads.insert(row.thread_id);
             }
         }
         let mut thread_subject_stmt = connection
             .prepare_cached(
-                "SELECT e.subject
+                "SELECT e.subject, e.preview
                  FROM email e
                  JOIN email_mailbox em ON em.email_id = e.id
                  WHERE e.thread_id = ?1 AND em.mailbox_id = ?2",
@@ -125,14 +129,17 @@ impl Store {
             if bypassed_threads.contains(&thread_id) {
                 continue;
             }
-            let subjects = thread_subject_stmt
+            let messages = thread_subject_stmt
                 .query_map(params![thread_id, mailbox_id], |row| {
-                    row.get::<_, Option<String>>(0)
+                    Ok((
+                        row.get::<_, Option<String>>(0)?,
+                        row.get::<_, Option<String>>(1)?,
+                    ))
                 })
                 .storage()?;
-            for subject in subjects {
-                let subject = subject.storage()?;
-                if is_burst_bypass_subject(subject.as_deref()) {
+            for message in messages {
+                let (subject, preview) = message.storage()?;
+                if is_burst_bypass_subject_or_preview(subject.as_deref(), preview.as_deref()) {
                     bypassed_threads.insert(thread_id);
                     break;
                 }

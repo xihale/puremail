@@ -402,12 +402,30 @@ pub fn stream_unbundle_key(account_id: &str, mailbox_id: i64, stream_key: &str) 
     format!("burst:{account_id}:{mailbox_id}:{stream_key}")
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct InstantStreamRule {
+    pub account_id: Option<String>,
+    pub stream_key: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BurstBundleConfig {
     pub window_ms: i64,
     pub min_threads: u32,
     pub unbundled_bundle_ids: Vec<String>,
-    pub instant_stream_keys: Vec<String>,
+    pub instant_stream_rules: Vec<InstantStreamRule>,
+}
+
+impl BurstBundleConfig {
+    pub fn is_stream_instant(&self, account_id: &str, stream_key: &str) -> bool {
+        self.instant_stream_rules.iter().any(|rule| {
+            rule.stream_key == stream_key
+                && rule
+                    .account_id
+                    .as_deref()
+                    .is_none_or(|rule_account_id| rule_account_id == account_id)
+        })
+    }
 }
 
 impl Default for BurstBundleConfig {
@@ -416,7 +434,7 @@ impl Default for BurstBundleConfig {
             window_ms: DEFAULT_BURST_WINDOW_MS,
             min_threads: DEFAULT_BURST_MIN_THREADS,
             unbundled_bundle_ids: Vec::new(),
-            instant_stream_keys: Vec::new(),
+            instant_stream_rules: Vec::new(),
         }
     }
 }

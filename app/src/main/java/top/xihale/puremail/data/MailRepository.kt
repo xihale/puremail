@@ -49,6 +49,7 @@ import top.xihale.puremail.core.EmailMove
 import top.xihale.puremail.core.EmailSummary
 import top.xihale.puremail.core.InboxListItem
 import top.xihale.puremail.core.InboxListPage
+import top.xihale.puremail.core.InstantStreamRule
 import top.xihale.puremail.core.Keyword
 import top.xihale.puremail.core.MailCoreGateway
 import top.xihale.puremail.core.Mailbox
@@ -920,10 +921,10 @@ class MailRepository(
         settings: UserSettings,
         accountId: String? = null,
     ): BurstBundleConfig {
-        val instantStreams = instantStreamKeysFrom(_streamRules.value, accountId)
+        val instantRules = instantStreamRulesFrom(_streamRules.value, accountId)
         return BurstBundleConfig(
             unbundledBundleIds = settings.activeUnbundledStreamKeys(settingsRepository.nowMs()),
-            instantStreamKeys = instantStreams,
+            instantStreamRules = instantRules,
         )
     }
 
@@ -932,7 +933,7 @@ class MailRepository(
         mailboxId: String,
         streamKey: String,
         bundleId: String,
-        burstConfig: BurstBundleConfig = defaultBurstBundleConfig(),
+        burstConfig: BurstBundleConfig = defaultBurstBundleConfig(accountId),
     ): InboxListItem.BurstBundle? =
         withContext(ioDispatcher) {
             gateway.getBurstBundle(
@@ -958,7 +959,7 @@ class MailRepository(
                 .onStart { emit(Unit) }
         val configFlow =
             combine(settingsRepository.settings, _streamRules) { settings, _ ->
-                burstBundleConfigFrom(settings)
+                burstBundleConfigFrom(settings, accountId)
             }.distinctUntilChanged()
         return combine(mailboxTriggers, configFlow) { _, config -> config }
             .mapLatest { config ->
@@ -1913,10 +1914,10 @@ class MailRepository(
             }
         }
 
-        internal fun instantStreamKeysFrom(
+        internal fun instantStreamRulesFrom(
             rules: List<StreamRule>,
             accountId: String? = null,
-        ): List<String> {
+        ): List<InstantStreamRule> {
             val streamRules = rules.filter { it.scopeKind == StreamScopeKind.STREAM }
             if (accountId != null) {
                 val effective = LinkedHashMap<String, DeliveryMode>()
@@ -1932,14 +1933,22 @@ class MailRepository(
                         if (key.isNotEmpty()) effective[key] = rule.deliveryMode
                     }
                 }
-                return effective.filterValues { it == DeliveryMode.INSTANT }.keys.toList()
+                return effective
+                    .filterValues { it == DeliveryMode.INSTANT }
+                    .keys
+                    .map { key -> InstantStreamRule(accountId = accountId, streamKey = key) }
             }
             return streamRules
                 .asSequence()
                 .filter { it.deliveryMode == DeliveryMode.INSTANT }
-                .map { it.scopeValue.trim() }
-                .filter { it.isNotEmpty() }
-                .distinct()
+                .mapNotNull { rule ->
+                    val key = rule.scopeValue.trim()
+                    if (key.isEmpty()) {
+                        null
+                    } else {
+                        InstantStreamRule(accountId = rule.accountId, streamKey = key)
+                    }
+                }.distinct()
                 .toList()
         }
     }

@@ -34,6 +34,7 @@ import top.xihale.puremail.core.Draft
 import top.xihale.puremail.core.EmailMove
 import top.xihale.puremail.core.FakeMailCoreGateway
 import top.xihale.puremail.core.InboxListPage
+import top.xihale.puremail.core.InstantStreamRule
 import top.xihale.puremail.core.Keyword
 import top.xihale.puremail.core.MailCoreGateway
 import top.xihale.puremail.core.Mailbox
@@ -679,7 +680,19 @@ class MailRepositoryTest {
 
             val config = repo.defaultBurstBundleConfig()
             assertEquals(listOf(unbundleRecord.key), config.unbundledBundleIds)
-            assertEquals(listOf("stream:ci-alerts"), config.instantStreamKeys)
+            assertEquals(
+                listOf(
+                    InstantStreamRule(accountId = null, streamKey = "stream:ci-alerts"),
+                    InstantStreamRule(accountId = "acc-1", streamKey = "stream:ci-alerts"),
+                ),
+                config.instantStreamRules,
+            )
+
+            val scopedConfig = repo.defaultBurstBundleConfig(accountId = "acc-1")
+            assertEquals(
+                listOf(InstantStreamRule(accountId = "acc-1", streamKey = "stream:ci-alerts")),
+                scopedConfig.instantStreamRules,
+            )
         }
 
     @Test
@@ -1691,7 +1704,8 @@ class MailRepositoryTest {
             val expectedConfig =
                 BurstBundleConfig(
                     unbundledBundleIds = listOf(unbundleRecord.key),
-                    instantStreamKeys = listOf("stream-instant"),
+                    instantStreamRules =
+                        listOf(InstantStreamRule(accountId = null, streamKey = "stream-instant")),
                 )
             assertEquals(1, listInboxItemsCalls.get())
             assertEquals(0, listThreadsCalls.get())

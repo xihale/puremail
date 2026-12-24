@@ -524,3 +524,96 @@ fn canonical_stream_key_matches_across_email_bursts_inbox_items_and_new_message(
         .collect();
     assert_eq!(inbox_bundle_keys, expected_keys);
 }
+
+#[test]
+fn list_active_bursts_excludes_persisted_bypass_signals_and_preview_alerts() {
+    let (store, _dir) = test_support::store();
+    let inbox = setup_account(&store, "alice");
+    let now = 1_765_900_000_000i64;
+    let minute = 60_000i64;
+
+    let mut messages = Vec::new();
+    for i in 0..4u32 {
+        let mut msg = automated_message(
+            500 + i,
+            now - (4 - i as i64) * minute,
+            "ci@builds.example.org",
+            &format!("Pipeline run #{i} finished"),
+            Some("Builds <ci.lists.example.org>"),
+            AUTOMATED,
+        );
+        if i == 3 {
+            // Benign subject, but preview contains an OTP verification code
+            msg.headers.preview = Some("Your verification code is 482910".into());
+        }
+        messages.push(msg);
+    }
+    // Add 3 more messages in another stream where we will set persisted bypass_signals bits
+    for i in 0..3u32 {
+        messages.push(automated_message(
+            600 + i,
+            now - (3 - i as i64) * minute,
+            "updates@service.example.org",
+            &format!("Routine digest item #{i}"),
+            Some("Service <service.lists.example.org>"),
+            AUTOMATED,
+        ));
+    }
+    store.insert_messages("alice", inbox, &messages).unwrap();
+
+    // Set persisted bypass_signals (otp_code, security_alert, human_correspondent) on the 3 threads
+    // of service.lists.example.org so none of them are eligible for burst detection.
+    store
+        .write(|tx| {
+            let service_threads: Vec<i64> = {
+                let mut stmt = tx
+                    .prepare(
+                        "SELECT DISTINCT e.thread_id
+                         FROM email e
+                         WHERE e.account_id = 'alice' AND e.stream_key = 'list:service.lists.example.org'
+                         ORDER BY e.thread_id ASC",
+                    )
+                    .storage()?;
+                stmt.query_map([], |row| row.get(0))
+                    .storage()?
+                    .collect::<rusqlite::Result<_>>()
+                    .storage()?
+            };
+            assert_eq!(service_threads.len(), 3);
+            let bits = [
+                mail_model::BypassSignals {
+                    otp_code: true,
+                    ..mail_model::BypassSignals::default()
+                }
+                .bits(),
+                mail_model::BypassSignals {
+                    security_alert: true,
+                    ..mail_model::BypassSignals::default()
+                }
+                .bits(),
+                mail_model::BypassSignals {
+                    human_correspondent: true,
+                    ..mail_model::BypassSignals::default()
+                }
+                .bits(),
+            ];
+            for (tid, b) in service_threads.into_iter().zip(bits) {
+                tx.execute(
+                    "UPDATE mailbox_thread SET bypass_signals = ?1 WHERE mailbox_id = ?2 AND thread_id = ?3",
+                    rusqlite::params![b, inbox, tid],
+                )
+                .storage()?;
+            }
+            Ok(())
+        })
+        .unwrap();
+
+    let bursts = store
+        .list_active_bursts("alice", inbox, Some(20), Some(3), Some(now))
+        .unwrap();
+    // ci.lists.example.org has 4 threads, 1 excluded via preview OTP -> 3 threads remain
+    // service.lists.example.org has all 3 threads excluded via persisted mt.bypass_signals -> 0 remain
+    assert_eq!(bursts.len(), 1);
+    assert_eq!(bursts[0].stream_key, "list:ci.lists.example.org");
+    assert_eq!(bursts[0].thread_count, 3);
+}
