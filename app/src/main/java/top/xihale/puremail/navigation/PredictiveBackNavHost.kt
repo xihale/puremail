@@ -106,6 +106,20 @@ internal class PureMailBackStackController(
         notifyStackChanged()
     }
 
+    fun popTo(predicate: (Route) -> Boolean): Boolean {
+        val targetIndex = entries.indexOfLast { predicate(it.route) }
+        if (targetIndex < 0) return false
+        if (targetIndex == entries.lastIndex) return true
+        val from = entries.last()
+        val to = entries[targetIndex]
+        val intermediateEntries = entries.subList(targetIndex + 1, entries.lastIndex)
+        entries = entries.take(targetIndex + 1)
+        intermediateEntries.forEach { releaseEntry(it.id) }
+        lastTransition = StackTransition.Pop(from = from, to = to)
+        notifyStackChanged()
+        return true
+    }
+
     fun commitPredictivePop() {
         if (entries.size <= 1) return
         val popped = entries.last()

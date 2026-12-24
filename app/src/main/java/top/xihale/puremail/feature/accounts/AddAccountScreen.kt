@@ -84,6 +84,7 @@ import top.xihale.puremail.R
 import top.xihale.puremail.core.Account
 import top.xihale.puremail.core.Security
 import top.xihale.puremail.data.MailRepository
+import top.xihale.puremail.navigation.RouteLaunchState
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.theme.segmentedItemShape
 import top.xihale.puremail.ui.components.ExpressiveLoadingIndicator
@@ -228,6 +229,7 @@ fun AddAccountCredentialsScreen(
 
     LaunchedEffect(oauthCallbackUrl) {
         val callback = oauthCallbackUrl ?: return@LaunchedEffect
+        RouteLaunchState.pendingOAuthProviderName = null
         onOAuthCallbackConsumed()
         viewModel.completeOAuthCallback(callback)
     }

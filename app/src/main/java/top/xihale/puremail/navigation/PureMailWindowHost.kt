@@ -57,6 +57,9 @@ object RouteLaunchState {
     val pendingReauthCallback = MutableStateFlow<Pair<String, String>?>(null)
 
     @Volatile
+    var pendingOAuthProviderName: String? = null
+
+    @Volatile
     var pendingReauthAccountId: String? = null
 
     @Volatile
