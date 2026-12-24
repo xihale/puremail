@@ -1081,8 +1081,6 @@
     <string name="storage_toast_action_failed">Cache operation failed</string>
 
     <!-- Delivery Cadence & Stream Rules -->
-    <string name="notif_action_digest_stream">Digest stream</string>
-    <string name="notif_action_mark_stream_read">Mark all read</string>
     <string name="inbox_undo_marked_read">Marked as read</string>
     <string name="inbox_undo_marked_read_count">Marked %1$d as read</string>
     <string name="inbox_undo_marked_unread">Marked as unread</string>

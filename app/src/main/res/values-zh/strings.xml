@@ -1081,8 +1081,6 @@
     <string name="storage_toast_action_failed">缓存操作失败</string>
 
     <!-- 送达频率与消息流规则 -->
-    <string name="notif_action_digest_stream">归入摘要</string>
-    <string name="notif_action_mark_stream_read">全部标为已读</string>
     <string name="inbox_undo_marked_read">已标为已读</string>
     <string name="inbox_undo_marked_read_count">已将 %1$d 封标为已读</string>
     <string name="inbox_undo_marked_unread">已标为未读</string>

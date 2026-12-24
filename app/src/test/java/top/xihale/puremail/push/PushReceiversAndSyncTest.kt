@@ -312,45 +312,6 @@ class PushReceiversAndSyncTest {
     }
 
     @Test
-    fun notificationActionReceiver_buildsStreamWorkDataForDigestAndMarkRead() {
-        val digestData =
-            NotificationActionReceiver.buildStreamWorkData(
-                action = NotificationActionReceiver.ACTION_DIGEST_STREAM,
-                accountId = "acc-1",
-                streamKey = "stream:alerts@ci.example.com",
-                emailIds = arrayOf("e-1", "e-2"),
-                notificationId = 9001,
-            )
-        assertEquals(
-            NotificationActionReceiver.ACTION_DIGEST_STREAM,
-            digestData.getString(NotificationActionReceiver.KEY_ACTION),
-        )
-        assertEquals("acc-1", digestData.getString(NotificationActionReceiver.KEY_ACCOUNT_ID))
-        assertEquals(
-            "stream:alerts@ci.example.com",
-            digestData.getString(NotificationActionReceiver.KEY_STREAM_KEY),
-        )
-        assertEquals(
-            listOf("e-1", "e-2"),
-            digestData.getNullableStringArray(NotificationActionReceiver.KEY_EMAIL_IDS)?.filterNotNull()?.toList(),
-        )
-        assertEquals(9001, digestData.getInt(NotificationActionReceiver.KEY_NOTIFICATION_ID, -1))
-
-        val markReadData =
-            NotificationActionReceiver.buildStreamWorkData(
-                action = NotificationActionReceiver.ACTION_MARK_STREAM_READ,
-                accountId = "acc-1",
-                streamKey = "stream:alerts@ci.example.com",
-                emailIds = arrayOf("e-1", "e-2"),
-                notificationId = 9001,
-            )
-        assertEquals(
-            NotificationActionReceiver.ACTION_MARK_STREAM_READ,
-            markReadData.getString(NotificationActionReceiver.KEY_ACTION),
-        )
-    }
-
-    @Test
     fun notificationActionWorker_savesDraftAndNotifiesAfterExhaustedInlineReplyRetries() =
         runBlocking {
             val draft =
@@ -433,62 +394,55 @@ class PushReceiversAndSyncTest {
         }
 
     @Test
-    fun notificationActionReceiver_routesDigestStreamAndMarkStreamReadWithoutEmailId() {
+    fun notificationActionReceiver_routesStreamModeActionsAndDropsMissingExtras() {
         val digestWork =
             NotificationActionReceiver.resolveWorkerInputData(
-                action = NotificationActionReceiver.ACTION_DIGEST_STREAM,
-                emailId = null,
+                action = NotificationActionReceiver.ACTION_STREAM_TO_DIGEST,
                 accountId = "acc-1",
                 streamKey = "list:ci.example.com",
-                streamEmailIds = arrayOf("e-1", "e-2"),
                 notificationId = 205_001,
             )
-        assertTrue("Expected ACTION_DIGEST_STREAM to produce worker data without EXTRA_EMAIL_ID", digestWork != null)
+        assertTrue("Expected ACTION_STREAM_TO_DIGEST to produce worker data without EXTRA_EMAIL_ID", digestWork != null)
         assertEquals(
-            NotificationActionReceiver.ACTION_DIGEST_STREAM,
+            NotificationActionReceiver.ACTION_STREAM_TO_DIGEST,
             digestWork!!.getString(NotificationActionReceiver.KEY_ACTION),
         )
         assertEquals("acc-1", digestWork.getString(NotificationActionReceiver.KEY_ACCOUNT_ID))
         assertEquals("list:ci.example.com", digestWork.getString(NotificationActionReceiver.KEY_STREAM_KEY))
         assertEquals(205_001, digestWork.getInt(NotificationActionReceiver.KEY_NOTIFICATION_ID, -1))
 
-        val markStreamReadWork =
+        val silentWork =
             NotificationActionReceiver.resolveWorkerInputData(
-                action = NotificationActionReceiver.ACTION_MARK_STREAM_READ,
-                emailId = null,
+                action = NotificationActionReceiver.ACTION_STREAM_TO_SILENT,
                 accountId = "acc-1",
                 streamKey = "list:ci.example.com",
-                streamEmailIds = arrayOf("e-1", "e-2"),
-                notificationId = 205_001,
             )
-        assertTrue(
-            "Expected ACTION_MARK_STREAM_READ to produce worker data without EXTRA_EMAIL_ID",
-            markStreamReadWork != null,
+        assertTrue("Expected ACTION_STREAM_TO_SILENT to produce worker data without EXTRA_EMAIL_ID", silentWork != null)
+        assertEquals(
+            NotificationActionReceiver.ACTION_STREAM_TO_SILENT,
+            silentWork!!.getString(NotificationActionReceiver.KEY_ACTION),
         )
         assertEquals(
-            NotificationActionReceiver.ACTION_MARK_STREAM_READ,
-            markStreamReadWork!!.getString(NotificationActionReceiver.KEY_ACTION),
-        )
-        assertEquals(
-            listOf("e-1", "e-2"),
-            markStreamReadWork.getNullableStringArray(NotificationActionReceiver.KEY_EMAIL_IDS)?.filterNotNull()?.toList(),
+            NotificationPolicy.streamSummaryNotificationId("acc-1", "list:ci.example.com"),
+            silentWork.getInt(NotificationActionReceiver.KEY_NOTIFICATION_ID, -1),
         )
 
-        // Missing required extras should still be dropped safely.
+        // Missing required extras or unknown actions without emailId should be dropped safely.
         assertEquals(
             null,
             NotificationActionReceiver.resolveWorkerInputData(
-                action = NotificationActionReceiver.ACTION_DIGEST_STREAM,
-                emailId = null,
+                action = NotificationActionReceiver.ACTION_STREAM_TO_DIGEST,
+                accountId = "acc-1",
                 streamKey = null,
             ),
         )
         assertEquals(
             null,
             NotificationActionReceiver.resolveWorkerInputData(
-                action = NotificationActionReceiver.ACTION_MARK_STREAM_READ,
+                action = "top.xihale.puremail.NOTIFICATION_UNKNOWN_LEGACY",
                 emailId = null,
-                streamEmailIds = emptyArray(),
+                accountId = "acc-1",
+                streamKey = "list:ci.example.com",
             ),
         )
     }
