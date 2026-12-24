@@ -2984,4 +2984,144 @@ class ComposeViewModelTest {
             assertEquals(1, Regex("Sent from PureMail").findAll(resaved.bodyText).count())
             assertEquals(1, Regex("<blockquote").findAll(resaved.bodyHtml.orEmpty()).count())
         }
+
+    @Test
+    fun `parseMailtoUri preserves plus signs, merges to query parameter, and avoids double-decoding`() {
+        val parsed =
+            parseMailtoUri(
+                "mailto:alice+tag@example.com,bob%2Bnews@example.com" +
+                    "?to=carol+work@example.com" +
+                    "&cc=dave+cc@example.com" +
+                    "&bcc=erin%2Bbcc@example.com" +
+                    "&subject=A+B%20%2B%20C%20%252B" +
+                    "&body=Hello%20%E4%B8%96%E7%95%8C%201+1=2%2050%",
+            )
+
+        assertEquals(
+            listOf("alice+tag@example.com", "bob+news@example.com", "carol+work@example.com"),
+            parsed.to,
+        )
+        assertEquals(listOf("dave+cc@example.com"), parsed.cc)
+        assertEquals(listOf("erin+bcc@example.com"), parsed.bcc)
+        assertEquals("A+B + C %2B", parsed.subject)
+        assertEquals("Hello 世界 1+1=2 50%", parsed.body)
+
+        val queryOnly = parseMailtoUri("mailto:?to=support+urgent@example.com&subject=Ping+Pong")
+        assertEquals(listOf("support+urgent@example.com"), queryOnly.to)
+        assertEquals("Ping+Pong", queryOnly.subject)
+    }
+
+    @Test
+    fun `mailto URI merges plus-tagged recipients, to query, and ACTION_SENDTO intent extras`() =
+        runTest(testDispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settings = InMemorySettingsRepository()
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+            repo.boot()
+            advanceUntilIdle()
+
+            val vm =
+                ComposeViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    initialParams =
+                        ComposeInitialParams(
+                            mode = ComposeMode.NEW,
+                            prefillTo = listOf("extra+to@example.com"),
+                            prefillCc = listOf("extra+cc@example.com"),
+                            prefillBcc = listOf("extra+bcc@example.com"),
+                            prefillSubject = "Intent Subject +1",
+                            prefillBody = "Intent Body +2",
+                            mailtoUri = "mailto:alice+tag@example.com?to=bob+query@example.com&cc=carol+cc@example.com",
+                        ),
+                    savedStateHandle = SavedStateHandle(),
+                )
+            advanceUntilIdle()
+
+            val state = vm.uiState.value
+            assertEquals(
+                listOf("extra+to@example.com", "alice+tag@example.com", "bob+query@example.com"),
+                state.to.map { it.email },
+            )
+            assertEquals(
+                listOf("extra+cc@example.com", "carol+cc@example.com"),
+                state.cc.map { it.email },
+            )
+            assertEquals(listOf("extra+bcc@example.com"), state.bcc.map { it.email })
+            assertEquals("Intent Subject +1", state.subject)
+            assertEquals("Intent Body +2", state.body)
+        }
+
+    @Test
+    fun `initial shared attachment errors surface oversized and unreadable filenames while keeping valid attachments`() =
+        runTest(testDispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settings = InMemorySettingsRepository()
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+            repo.boot()
+            advanceUntilIdle()
+
+            val tempDir = createTempDirectory("compose-shared-att-test").toFile()
+            try {
+                val validFile = File(tempDir, "notes.txt").apply { writeText("hello") }
+                val validAttachment =
+                    OutgoingAttachment(
+                        path = validFile.absolutePath,
+                        filename = "notes.txt",
+                        mimeType = "text/plain",
+                    )
+
+                val mixedOversizedVm =
+                    ComposeViewModel(
+                        mailRepository = repo,
+                        settingsRepository = settings,
+                        initialParams =
+                            ComposeInitialParams(
+                                mode = ComposeMode.NEW,
+                                sharedAttachments = listOf(validAttachment),
+                                oversizedFilenames = listOf("video.mp4"),
+                            ),
+                        savedStateHandle = SavedStateHandle(),
+                    )
+                advanceUntilIdle()
+
+                assertEquals(listOf(validAttachment), mixedOversizedVm.uiState.value.attachments)
+                assertEquals(R.string.compose_error_attachment_too_large, mixedOversizedVm.uiState.value.errorResId)
+                assertEquals("video.mp4", mixedOversizedVm.uiState.value.errorArg)
+
+                val multiOversizedVm =
+                    ComposeViewModel(
+                        mailRepository = repo,
+                        settingsRepository = settings,
+                        initialParams =
+                            ComposeInitialParams(
+                                mode = ComposeMode.NEW,
+                                oversizedFilenames = listOf("a.zip", "b.zip"),
+                            ),
+                        savedStateHandle = SavedStateHandle(),
+                    )
+                advanceUntilIdle()
+
+                assertEquals(R.string.compose_error_attachments_too_large_multiple, multiOversizedVm.uiState.value.errorResId)
+                assertEquals("2", multiOversizedVm.uiState.value.errorArg)
+
+                val unreadableVm =
+                    ComposeViewModel(
+                        mailRepository = repo,
+                        settingsRepository = settings,
+                        initialParams =
+                            ComposeInitialParams(
+                                mode = ComposeMode.NEW,
+                                unreadableFilenames = listOf("locked.pdf"),
+                            ),
+                        savedStateHandle = SavedStateHandle(),
+                    )
+                advanceUntilIdle()
+
+                assertEquals(R.string.compose_error_attachment_unreadable, unreadableVm.uiState.value.errorResId)
+                assertEquals("locked.pdf", unreadableVm.uiState.value.errorArg)
+            } finally {
+                tempDir.deleteRecursively()
+            }
+        }
 }

@@ -493,6 +493,7 @@
     <string name="thread_invite_sending">发送中…</string>
     <string name="thread_invite_missing_organizer">缺少组织者信息，无法发送回复。</string>
     <string name="thread_error_read_eml">读取 .eml 文件失败</string>
+    <string name="thread_error_eml_too_large">无法打开 .eml 文件，文件大小不能超过 25 MB。</string>
     <string name="thread_message_title">邮件</string>
     <string name="thread_cd_back">返回</string>
     <string name="thread_opening_message">正在打开邮件…</string>

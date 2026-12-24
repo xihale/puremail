@@ -493,6 +493,7 @@
     <string name="thread_invite_sending">Sending…</string>
     <string name="thread_invite_missing_organizer">Organizer details are missing, so RSVP cannot be sent.</string>
     <string name="thread_error_read_eml">Failed to read .eml file</string>
+    <string name="thread_error_eml_too_large">Cannot open .eml file. Files cannot exceed 25 MB.</string>
     <string name="thread_message_title">Message</string>
     <string name="thread_cd_back">Back</string>
     <string name="thread_opening_message">Opening message…</string>
