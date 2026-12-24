@@ -239,4 +239,68 @@ class ComposeRichTextTest {
         assertTrue(ComposeUiState(ccInput = "bob").shouldConfirmDiscard)
         assertTrue(ComposeUiState(bccInput = "carol").shouldConfirmDiscard)
     }
+
+    @Test
+    fun fromHtml_roundTripsParagraphsInlineStylesListsLinksAndEntities() {
+        val original =
+            "Thanks Maya — I reviewed the **updated slides** and added *two* notes:\n" +
+                "- Ship the mobile prototype on Friday\n" +
+                "- Share the [design specs](https://puremail.app/specs) with engineering\n\n" +
+                "Second paragraph with ***bold italic*** & <script>literal</script> & it's ready."
+        val html = ComposeRichText.toHtml(original)
+        val restored = ComposeRichText.fromHtml(html)
+
+        assertEquals(original, restored)
+    }
+
+    @Test
+    fun parseDraftHtml_extractsTrailingSignatureFooterAndBlockquoteWithoutDuplication() {
+        val originalBody = "Hi **team**,\nLine 2 with *emphasis*.\n- Item 1\n- [Docs](https://example.com)"
+        val originalSignature = "Alex Rivera\nDesign Lead"
+        val originalQuote = "On Dec 23, 2026, 2:15 PM, Maya Chen <maya@studio.co> wrote:\n> Hello & welcome!"
+
+        val html =
+            ComposeRichText.toHtml(
+                bodyMarkdown = originalBody,
+                signature = originalSignature,
+                includeSentFromFooter = true,
+                quotedText = originalQuote,
+            )
+
+        val parsed = ComposeRichText.parseDraftHtml(html)
+        assertEquals(originalBody, parsed.bodyMarkdown)
+        assertEquals(originalSignature, parsed.signature)
+        assertTrue(parsed.includeSentFromFooter)
+        assertEquals(originalQuote, parsed.quotedText)
+
+        // Re-serializing produces identical HTML without duplicating signature/footer/quote.
+        val reserialized =
+            ComposeRichText.toHtml(
+                bodyMarkdown = parsed.bodyMarkdown,
+                signature = parsed.signature,
+                includeSentFromFooter = parsed.includeSentFromFooter,
+                quotedText = parsed.quotedText,
+            )
+        assertEquals(html, reserialized)
+    }
+
+    @Test
+    fun fromHtml_handlesExternalClientComplexHtmlAndStripsStyleAndScriptBlocks() {
+        val externalHtml =
+            """
+            <html>
+            <head><style>.body { color: red; }</style><script>alert('xss')</script></head>
+            <body>
+            <table><tr><td><span style="color:#111">It&#39;s <b>bold</b> and <i>italic</i> &apos;quoted&apos;</span></td></tr></table>
+            <p>Visit <a href="https://puremail.app">PureMail</a> or <a href="mailto:hi@puremail.app">email us</a>.</p>
+            </body>
+            </html>
+            """.trimIndent()
+
+        val markdown = ComposeRichText.fromHtml(externalHtml)
+        assertFalse(markdown.contains("color: red"))
+        assertFalse(markdown.contains("alert"))
+        assertTrue(markdown.contains("It's **bold** and *italic* 'quoted'"))
+        assertTrue(markdown.contains("Visit [PureMail](https://puremail.app) or email us."))
+    }
 }

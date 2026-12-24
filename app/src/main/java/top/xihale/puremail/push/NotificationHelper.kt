@@ -833,7 +833,7 @@ class NotificationHelper(
         val openAppPending =
             PendingIntent.getActivity(
                 appContext,
-                digestId,
+                digestOpenRequestCode(digestId),
                 openAppIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
@@ -1246,6 +1246,12 @@ class NotificationHelper(
             )
         }
 
+        internal fun digestOpenRequestCode(digestId: Int): Int =
+            NotificationPolicy.pendingIntentRequestCode(
+                digestId,
+                NotificationPolicy.ACTION_SLOT_OPEN,
+            )
+
         internal fun buildCoalescedStreamConfig(
             message: NewMessage,
             settings: UserSettings,
@@ -1258,7 +1264,7 @@ class NotificationHelper(
             val showQuickActions = settings.notificationShowQuickActions
             return CoalescedStreamConfig(
                 groupAlertBehavior = NotificationCompat.GROUP_ALERT_CHILDREN,
-                onlyAlertOnce = true,
+                onlyAlertOnce = !decision.isInitialAlert,
                 silent = effectiveSilent,
                 openRequestCode =
                     NotificationPolicy.pendingIntentRequestCode(

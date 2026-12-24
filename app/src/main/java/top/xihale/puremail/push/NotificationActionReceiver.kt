@@ -294,7 +294,7 @@ class NotificationActionWorker(
                 )
                 if (targetMode == DeliveryMode.SCHEDULED_DIGEST) {
                     val settings = container.settingsRepository.settings.value
-                    if (settings.notificationsEnabled) {
+                    if (settings.notificationsEnabled && settings.notificationDigestEnabled) {
                         DigestAlarmReceiver.scheduleNext(applicationContext, settings)
                     }
                 }
@@ -332,11 +332,10 @@ class NotificationActionWorker(
 
                 NotificationActionReceiver.ACTION_ARCHIVE -> {
                     if (mailboxId != null) {
-                        container.mailRepository.gateway.moveEmails(
+                        container.mailRepository.moveEmails(
                             emailIds = listOf(emailId),
                             fromMailboxId = mailboxId,
                             destination = Destination.Archive,
-                            holdMs = 0,
                         )
                     }
                 }

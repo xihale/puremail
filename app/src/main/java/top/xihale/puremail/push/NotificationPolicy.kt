@@ -197,9 +197,15 @@ object NotificationPolicy {
                 category = message.category,
                 rules = streamRules,
             )
-        val effectiveMode =
+        val rawEffectiveMode =
             matchedRuleMode
                 ?: if (isAutomatedStream) DeliveryMode.BURST_COALESCED else DeliveryMode.INSTANT
+        val effectiveMode =
+            if (rawEffectiveMode == DeliveryMode.SCHEDULED_DIGEST && !settings.notificationDigestEnabled) {
+                if (isAutomatedStream) DeliveryMode.BURST_COALESCED else DeliveryMode.INSTANT
+            } else {
+                rawEffectiveMode
+            }
         when (effectiveMode) {
             DeliveryMode.SILENT_IN_INBOX -> {
                 return NotificationDecision.SuppressSilent(
@@ -470,25 +476,72 @@ object NotificationPolicy {
     fun digestNotificationId(accountId: String): Int = notificationIdForStream("digest\u0000$accountId")
 
     /**
-     * Computes the next scheduled digest trigger timestamp strictly after [nowMs].
+     * Advances [timestampMs] to the end of the active quiet-hours window (`quietHoursEndHour:00`)
+     * in [timeZone] when [timestampMs] falls inside quiet hours; otherwise returns [timestampMs]
+     * unchanged.
+     */
+    fun advancePastQuietHours(
+        timestampMs: Long,
+        settings: UserSettings,
+        timeZone: TimeZone = TimeZone.getDefault(),
+    ): Long {
+        if (!settings.notificationQuietHoursEnabled) return timestampMs
+        val cal = Calendar.getInstance(timeZone).apply { timeInMillis = timestampMs }
+        val hour = cal.get(Calendar.HOUR_OF_DAY)
+        if (!isSilentNow(settings, hour)) return timestampMs
+
+        val startHour = settings.quietHoursStartHour.coerceIn(0, 23)
+        val endHour = settings.quietHoursEndHour.coerceIn(0, 23)
+        if (startHour > endHour && hour >= startHour) {
+            cal.add(Calendar.DAY_OF_YEAR, 1)
+        }
+        cal.set(Calendar.HOUR_OF_DAY, endHour)
+        cal.set(Calendar.MINUTE, 0)
+        cal.set(Calendar.SECOND, 0)
+        cal.set(Calendar.MILLISECOND, 0)
+        return cal.timeInMillis
+    }
+
+    /**
+     * Computes the next scheduled digest trigger timestamp strictly after [nowMs],
+     * shifting any trigger inside active quiet hours to `quietHoursEndHour:00` in [timeZone].
      */
     fun nextDigestTriggerMillis(
         settings: UserSettings,
         nowMs: Long,
         timeZone: TimeZone = TimeZone.getDefault(),
     ): Long {
-        val cal =
-            Calendar.getInstance(timeZone).apply {
-                timeInMillis = nowMs
-                set(Calendar.HOUR_OF_DAY, settings.notificationDigestHour.coerceIn(0, 23))
-                set(Calendar.MINUTE, settings.notificationDigestMinute.coerceIn(0, 59))
-                set(Calendar.SECOND, 0)
-                set(Calendar.MILLISECOND, 0)
-                if (timeInMillis <= nowMs) {
-                    add(Calendar.DAY_OF_YEAR, 1)
-                }
+        val digestHour = settings.notificationDigestHour.coerceIn(0, 23)
+        val digestMinute = settings.notificationDigestMinute.coerceIn(0, 59)
+        for (dayOffset in -1..1) {
+            val candidateMs =
+                Calendar
+                    .getInstance(timeZone)
+                    .apply {
+                        timeInMillis = nowMs
+                        add(Calendar.DAY_OF_YEAR, dayOffset)
+                        set(Calendar.HOUR_OF_DAY, digestHour)
+                        set(Calendar.MINUTE, digestMinute)
+                        set(Calendar.SECOND, 0)
+                        set(Calendar.MILLISECOND, 0)
+                    }.timeInMillis
+            val adjustedMs = advancePastQuietHours(candidateMs, settings, timeZone)
+            if (adjustedMs > nowMs) {
+                return adjustedMs
             }
-        return cal.timeInMillis
+        }
+        val fallbackMs =
+            Calendar
+                .getInstance(timeZone)
+                .apply {
+                    timeInMillis = nowMs
+                    add(Calendar.DAY_OF_YEAR, 2)
+                    set(Calendar.HOUR_OF_DAY, digestHour)
+                    set(Calendar.MINUTE, digestMinute)
+                    set(Calendar.SECOND, 0)
+                    set(Calendar.MILLISECOND, 0)
+                }.timeInMillis
+        return advancePastQuietHours(fallbackMs, settings, timeZone)
     }
 
     /**
