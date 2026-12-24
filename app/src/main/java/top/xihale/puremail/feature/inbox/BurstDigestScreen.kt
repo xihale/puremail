@@ -101,6 +101,7 @@ import top.xihale.puremail.theme.segmentedItemShape
 import top.xihale.puremail.ui.components.EmptyState
 import top.xihale.puremail.ui.components.ErrorState
 import top.xihale.puremail.ui.components.PureMailSnackbarHost
+import top.xihale.puremail.ui.components.SectionCard
 import top.xihale.puremail.ui.components.StationeryIconBadgeShape
 import top.xihale.puremail.ui.components.StationeryInputShape
 import top.xihale.puremail.ui.components.StationeryModalBottomSheet
