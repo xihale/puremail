@@ -1321,26 +1321,66 @@ impl Engine {
         add: &[Keyword],
         remove: &[Keyword],
     ) -> Result<()> {
-        let mut by_account: HashMap<String, Vec<i64>> = HashMap::new();
-        for email_id in email_ids {
-            by_account
-                .entry(self.store.account_of_email(*email_id)?)
-                .or_default()
-                .push(*email_id);
+        self.set_keywords_for_emails(email_ids, add, remove)?;
+        Ok(())
+    }
+
+    fn set_keywords_for_emails(
+        &self,
+        email_ids: &[i64],
+        add: &[Keyword],
+        remove: &[Keyword],
+    ) -> Result<Vec<i64>> {
+        if email_ids.is_empty() {
+            return Ok(Vec::new());
         }
-        for (account_id, ids) in by_account {
-            let changed_mailboxes = self.store.set_keywords(&ids, add, remove)?;
+        let mut seen_ids = HashSet::with_capacity(email_ids.len());
+        let mut unique_ids = Vec::with_capacity(email_ids.len());
+        for &email_id in email_ids {
+            if seen_ids.insert(email_id) {
+                unique_ids.push(email_id);
+            }
+        }
+        let accounts = self.store.accounts_of_emails(&unique_ids)?;
+        let mut by_account: BTreeMap<String, Vec<i64>> = BTreeMap::new();
+        for email_id in unique_ids {
+            let account_id = accounts.get(&email_id).ok_or(Error::NotFound)?.clone();
+            by_account.entry(account_id).or_default().push(email_id);
+        }
+        if add.is_empty() && remove.is_empty() {
+            return Ok(Vec::new());
+        }
+        let (changed_mailboxes, changed_email_ids, changed_accounts) =
+            self.store.write_tx(|tx| {
+                let mut changed = BTreeSet::new();
+                let mut changed_ids = Vec::new();
+                let mut changed_accounts = Vec::new();
+                for (account_id, ids) in &by_account {
+                    let (mailboxes, emails) =
+                        tx.set_keywords_returning_changed(ids, add, remove)?;
+                    if emails.is_empty() {
+                        continue;
+                    }
+                    changed.extend(mailboxes);
+                    operations::enqueue_keywords_tx(
+                        tx,
+                        account_id,
+                        emails.clone(),
+                        add.to_vec(),
+                        remove.to_vec(),
+                    )?;
+                    changed_ids.extend(emails);
+                    changed_accounts.push(account_id.clone());
+                }
+                Ok((changed, changed_ids, changed_accounts))
+            })?;
+        if !changed_mailboxes.is_empty() {
             self.events.mailboxes_changed(changed_mailboxes);
-            operations::enqueue_keywords(
-                &self.store,
-                &account_id,
-                ids,
-                add.to_vec(),
-                remove.to_vec(),
-            )?;
+        }
+        for account_id in changed_accounts {
             self.dispatch(&account_id, Command::DrainOperations);
         }
-        Ok(())
+        Ok(changed_email_ids)
     }
 
     pub fn set_reminder(&self, email_id: i64, remind_at: i64) -> Result<()> {
@@ -1427,52 +1467,13 @@ impl Engine {
                 thread_id: key.thread_id,
             })
             .collect();
-        let thread_emails = self.store.threads_email_ids(&refs)?;
-        let mut seen_ids = HashSet::new();
-        let mut all_email_ids = Vec::new();
-        for ids in thread_emails {
-            for email_id in ids {
-                if seen_ids.insert(email_id) {
-                    all_email_ids.push(email_id);
-                }
-            }
-        }
-        if all_email_ids.is_empty() {
-            return Ok(Vec::new());
-        }
-        let accounts = self.store.accounts_of_emails(&all_email_ids)?;
-        let mut by_account: BTreeMap<String, Vec<i64>> = BTreeMap::new();
-        for email_id in all_email_ids {
-            let account_id = accounts.get(&email_id).ok_or(Error::NotFound)?.clone();
-            by_account.entry(account_id).or_default().push(email_id);
-        }
-        let (changed_mailboxes, changed_email_ids) = self.store.write_tx(|tx| {
-            let mut changed = BTreeSet::new();
-            let mut changed_ids = Vec::new();
-            for (account_id, ids) in &by_account {
-                let (mailboxes, emails) = tx.set_keywords_returning_changed(ids, add, remove)?;
-                if emails.is_empty() {
-                    continue;
-                }
-                changed.extend(mailboxes);
-                operations::enqueue_keywords_tx(
-                    tx,
-                    account_id,
-                    emails.clone(),
-                    add.to_vec(),
-                    remove.to_vec(),
-                )?;
-                changed_ids.extend(emails);
-            }
-            Ok((changed, changed_ids))
-        })?;
-        if !changed_mailboxes.is_empty() {
-            self.events.mailboxes_changed(changed_mailboxes);
-        }
-        for account_id in by_account.keys() {
-            self.dispatch(account_id, Command::DrainOperations);
-        }
-        Ok(changed_email_ids)
+        let all_email_ids: Vec<i64> = self
+            .store
+            .threads_email_ids(&refs)?
+            .into_iter()
+            .flatten()
+            .collect();
+        self.set_keywords_for_emails(&all_email_ids, add, remove)
     }
 
     pub fn move_thread(

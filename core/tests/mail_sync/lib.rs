@@ -2069,6 +2069,235 @@ fn batch_set_threads_keywords_commits_one_transaction_and_one_event_across_accou
 }
 
 #[test]
+fn batch_set_keywords_commits_one_transaction_and_one_event_across_accounts() {
+    let fixture = Fixture::with_accounts(&["alice", "bob"]);
+    let alice_inbox = fixture
+        .engine
+        .store
+        .mailbox_by_role("alice", MailboxRole::Inbox)
+        .unwrap()
+        .unwrap()
+        .id;
+    let bob_inbox = fixture
+        .engine
+        .store
+        .mailbox_by_role("bob", MailboxRole::Inbox)
+        .unwrap()
+        .unwrap()
+        .id;
+    let alice_refs = deliver_many(&fixture.engine.store, "alice", alice_inbox, 5);
+    let bob_refs = deliver_many(&fixture.engine.store, "bob", bob_inbox, 5);
+
+    let alice_ids: Vec<i64> = alice_refs
+        .iter()
+        .flat_map(|key| {
+            fixture
+                .engine
+                .store
+                .thread_email_ids(key.mailbox_id, key.thread_id)
+                .unwrap()
+        })
+        .collect();
+    let bob_ids: Vec<i64> = bob_refs
+        .iter()
+        .flat_map(|key| {
+            fixture
+                .engine
+                .store
+                .thread_email_ids(key.mailbox_id, key.thread_id)
+                .unwrap()
+        })
+        .collect();
+
+    // Include duplicate IDs across both accounts to verify order-preserving deduplication.
+    let mut input_ids = Vec::new();
+    input_ids.extend_from_slice(&alice_ids);
+    input_ids.extend_from_slice(&bob_ids);
+    input_ids.push(alice_ids[0]);
+    input_ids.push(bob_ids[0]);
+
+    let events = fixture.capture_events();
+    let tx_before = fixture.engine.store.write_transaction_count();
+    let emit_before = fixture.engine.events.mailboxes_changed_emit_count();
+
+    fixture
+        .engine
+        .set_keywords(&input_ids, &[Keyword::Seen, Keyword::Flagged], &[])
+        .unwrap();
+
+    assert_eq!(
+        fixture.engine.store.write_transaction_count() - tx_before,
+        1
+    );
+    assert_eq!(
+        fixture.engine.events.mailboxes_changed_emit_count() - emit_before,
+        1
+    );
+    wait_for(|| !events.lock().unwrap().is_empty());
+    let captured = events.lock().unwrap().clone();
+    assert_eq!(captured.len(), 1);
+    match &captured[0] {
+        CoreEvent::MailboxesChanged { mailbox_ids } => {
+            let mut expected = vec![alice_inbox, bob_inbox];
+            expected.sort_unstable();
+            assert_eq!(mailbox_ids, &expected);
+        }
+        other => panic!("unexpected event: {other:?}"),
+    }
+
+    assert_eq!(
+        fixture
+            .engine
+            .store
+            .mailbox(alice_inbox)
+            .unwrap()
+            .unread_count,
+        0
+    );
+    assert_eq!(
+        fixture
+            .engine
+            .store
+            .mailbox(bob_inbox)
+            .unwrap()
+            .unread_count,
+        0
+    );
+
+    let alice_ops = fixture
+        .engine
+        .store
+        .waiting_operations("alice", "set_keywords")
+        .unwrap();
+    let bob_ops = fixture
+        .engine
+        .store
+        .waiting_operations("bob", "set_keywords")
+        .unwrap();
+    assert_eq!(alice_ops.len(), 1);
+    assert_eq!(bob_ops.len(), 1);
+
+    let alice_op: operations::Operation = serde_json::from_str(&alice_ops[0].payload).unwrap();
+    assert_eq!(
+        alice_op,
+        operations::Operation::SetKeywords {
+            email_ids: alice_ids.clone(),
+            add: vec![Keyword::Seen, Keyword::Flagged],
+            remove: vec![],
+        }
+    );
+    let bob_op: operations::Operation = serde_json::from_str(&bob_ops[0].payload).unwrap();
+    assert_eq!(
+        bob_op,
+        operations::Operation::SetKeywords {
+            email_ids: bob_ids.clone(),
+            add: vec![Keyword::Seen, Keyword::Flagged],
+            remove: vec![],
+        }
+    );
+
+    // Calling again with no effective local flag changes must not enqueue new operations or emit events.
+    let emit_after_first = fixture.engine.events.mailboxes_changed_emit_count();
+    fixture
+        .engine
+        .set_keywords(&input_ids, &[Keyword::Seen, Keyword::Flagged], &[])
+        .unwrap();
+    assert_eq!(
+        fixture.engine.events.mailboxes_changed_emit_count(),
+        emit_after_first
+    );
+    assert_eq!(
+        fixture
+            .engine
+            .store
+            .waiting_operations("alice", "set_keywords")
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        fixture
+            .engine
+            .store
+            .waiting_operations("bob", "set_keywords")
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn set_keywords_handles_empty_noop_and_missing_email_ids() {
+    let fixture = Fixture::new(STANDARD);
+    let inbox = fixture.id(MailboxRole::Inbox);
+    let (thread_id, valid_ids) = fixture.deliver(inbox, 1);
+    let valid_id = valid_ids[0];
+    let missing_id = valid_id + 99_999;
+
+    // Empty email_ids is a complete no-op.
+    let tx_before = fixture.engine.store.write_transaction_count();
+    let emit_before = fixture.engine.events.mailboxes_changed_emit_count();
+    fixture
+        .engine
+        .set_keywords(&[], &[Keyword::Seen], &[])
+        .unwrap();
+    assert_eq!(fixture.engine.store.write_transaction_count(), tx_before);
+    assert_eq!(
+        fixture.engine.events.mailboxes_changed_emit_count(),
+        emit_before
+    );
+
+    // Empty add & remove with valid IDs does not open a write transaction or emit events.
+    fixture.engine.set_keywords(&[valid_id], &[], &[]).unwrap();
+    assert_eq!(fixture.engine.store.write_transaction_count(), tx_before);
+    assert_eq!(
+        fixture.engine.events.mailboxes_changed_emit_count(),
+        emit_before
+    );
+
+    // Missing ID mixed with valid IDs returns NotFound without mutating valid emails.
+    let err = fixture
+        .engine
+        .set_keywords(&[valid_id, missing_id], &[Keyword::Seen], &[])
+        .unwrap_err();
+    assert!(
+        matches!(err, Error::NotFound),
+        "expected NotFound, got {err:?}"
+    );
+    assert_eq!(fixture.engine.store.write_transaction_count(), tx_before);
+    assert_eq!(
+        fixture.engine.events.mailboxes_changed_emit_count(),
+        emit_before
+    );
+    assert!(
+        !fixture
+            .engine
+            .store
+            .thread_emails(thread_id, Some(inbox))
+            .unwrap()[0]
+            .is_seen
+    );
+    assert!(
+        fixture
+            .engine
+            .store
+            .waiting_operations("alice", "set_keywords")
+            .unwrap()
+            .is_empty()
+    );
+
+    // Missing ID with empty add & remove still returns NotFound.
+    let err = fixture
+        .engine
+        .set_keywords(&[missing_id], &[], &[])
+        .unwrap_err();
+    assert!(
+        matches!(err, Error::NotFound),
+        "expected NotFound, got {err:?}"
+    );
+}
+
+#[test]
 fn batch_move_threads_and_bulk_undo_across_multiple_accounts_use_one_transaction_and_cancel_pending_moves()
  {
     let runtime = tokio::runtime::Runtime::new().unwrap();
@@ -2447,7 +2676,7 @@ fn benchmark_sequential_vs_batch_mutations_50_and_500_threads() {
             "[BENCH {count} threads] undo:     batch={batch_undo_ms:.2}ms ({batch_undo_tx} tx, {batch_undo_events} events)"
         );
 
-        assert_eq!(seq_kw_tx, u64::from(count) * 2);
+        assert_eq!(seq_kw_tx, u64::from(count));
         assert_eq!(seq_kw_events, u64::from(count));
         assert_eq!(batch_kw_tx, 1);
         assert_eq!(batch_kw_events, 1);
