@@ -104,6 +104,19 @@ cd push-relay && gofmt -w .
 pre-commit run --all-files
 ```
 
+### Required CI Status Check (`CI Gate`)
+
+The `main` branch ruleset requires the single **`CI Gate`** status check (`ci-gate` in
+`.github/workflows/test.yml`) to pass before merge. `ci-gate` runs with `if: always()`, depends on
+all CI jobs in `.github/workflows/test.yml` (`core`, `android`, `push-relay`,
+`push-relay-docker`), and fails if any upstream job does not conclude with `success`.
+
+- Whenever you add, rename, or remove a job in `.github/workflows/test.yml`, update `ci-gate`'s
+  `needs` list and result check in the same pull request so `CI Gate` stays in sync without
+  requiring manual GitHub ruleset changes.
+- Do not add fork-conditional jobs (such as `secrets-gitleaks` in `.github/workflows/security.yml`)
+  to the `main` required status checks, as fork pull requests would remain permanently pending.
+
 ## Rebuilding the Rust Core & Local Mail Server Tests
 
 After editing `core/`, rebuild the `arm64-v8a` JNI library and UniFFI Kotlin bindings:
