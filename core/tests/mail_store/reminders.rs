@@ -673,3 +673,134 @@ fn syncing_a_newer_reply_wakes_a_snoozed_thread_to_top_of_inbox() {
     assert!(woken.reminded);
     assert_eq!(woken.last_received_at, 12_000);
 }
+
+#[test]
+fn list_mailboxes_uses_covering_snoozed_unread_index() {
+    use crate::StorageResult;
+    use rusqlite::params;
+
+    let (store, _directory) = test_support::store();
+    store
+        .insert_account(&test_support::account("alice"))
+        .unwrap();
+    store
+        .replace_mailboxes(
+            "alice",
+            &[RemoteMailbox {
+                remote_name: "INBOX".into(),
+                name: "INBOX".into(),
+                depth: 0,
+                role: Some(MailboxRole::Inbox),
+                selectable: true,
+            }],
+        )
+        .unwrap();
+    let inbox = store
+        .mailbox_by_role("alice", MailboxRole::Inbox)
+        .unwrap()
+        .unwrap()
+        .id;
+
+    let total: i64 = 1_000;
+    store
+        .write(|tx| {
+            let mut ins_thread = tx
+                .prepare("INSERT INTO thread (id, account_id, root) VALUES (?1, 'alice', ?2)")
+                .storage()?;
+            let mut ins_email = tx
+                .prepare(
+                    "INSERT INTO email (id, account_id, thread_id, message_id, subject, from_json, to_json, cc_json, reply_to_json, received_at, is_seen, category)
+                     VALUES (?1, 'alice', ?1, ?2, ?3, '[{\"name\":\"Bob\",\"email\":\"bob@example.com\"}]', '[]', '[]', '[]', ?4, ?5, 0)",
+                )
+                .storage()?;
+            let mut ins_em = tx
+                .prepare(
+                    "INSERT INTO email_mailbox (mailbox_id, email_id, uid, is_seen) VALUES (?1, ?2, ?2, ?3)",
+                )
+                .storage()?;
+            let mut ins_mt = tx
+                .prepare(
+                    "INSERT INTO mailbox_thread (mailbox_id, thread_id, account_id, unified, latest_email_id, last_received_at, message_count, unread_count, is_flagged, has_attachment, category)
+                     VALUES (?1, ?2, 'alice', 1, ?2, ?3, 1, ?4, 0, 0, 0)",
+                )
+                .storage()?;
+            for i in 1..=total {
+                let is_seen = i64::from(i % 2 == 0);
+                let unread_count = 1 - is_seen;
+                let received_at = i * 1_000;
+                let msg_id = format!("m{i}@x");
+                let subject = format!("Subject {i}");
+                ins_thread.execute(params![i, msg_id]).storage()?;
+                ins_email
+                    .execute(params![i, msg_id, subject, received_at, is_seen])
+                    .storage()?;
+                ins_em.execute(params![inbox, i, is_seen]).storage()?;
+                ins_mt
+                    .execute(params![inbox, i, received_at, unread_count])
+                    .storage()?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    store.set_mailbox_counts(inbox, 1_000, 500).unwrap();
+
+    // Snooze 5 unread threads (odd IDs have is_seen = 0, unread_count = 1).
+    let snoozed_ids = [101, 201, 301, 401, 501];
+    for (idx, email_id) in snoozed_ids.iter().enumerate() {
+        store
+            .set_reminder(*email_id, 10_000_000 + idx as i64 * 1_000)
+            .unwrap();
+    }
+    store
+        .write(|tx| {
+            tx.execute_batch("ANALYZE;").storage()?;
+            Ok(())
+        })
+        .unwrap();
+
+    let inbox_mailbox = store
+        .list_mailboxes(Some("alice"))
+        .unwrap()
+        .into_iter()
+        .find(|m| m.id == inbox)
+        .unwrap();
+    assert_eq!(inbox_mailbox.unread_count, 495);
+    assert_eq!(store.mailbox(inbox).unwrap().unread_count, 495);
+
+    let explain_list_mailboxes = |account_id: Option<&str>| -> Vec<String> {
+        let sql = crate::mailboxes::list_mailboxes_sql();
+        let connection = store.read();
+        let mut stmt = connection
+            .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+            .unwrap();
+        stmt.query_map([account_id], |row| row.get::<_, String>(3))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap()
+    };
+
+    for account_id in [Some("alice"), None] {
+        let plan = explain_list_mailboxes(account_id);
+        assert!(
+            plan.iter()
+                .any(|line| line.contains("COVERING INDEX mailbox_thread_snoozed_unread")),
+            "list_mailboxes({account_id:?}) should use COVERING INDEX mailbox_thread_snoozed_unread, got: {plan:?}"
+        );
+        assert!(
+            !plan.iter().any(|line| line.contains("SCAN mt")),
+            "list_mailboxes({account_id:?}) must not scan mt, got: {plan:?}"
+        );
+    }
+
+    // Clearing all reminders leaves the partial index empty and restores unread count.
+    for thread_id in snoozed_ids {
+        store.clear_thread_reminders(thread_id).unwrap();
+    }
+    let inbox_after = store
+        .list_mailboxes(Some("alice"))
+        .unwrap()
+        .into_iter()
+        .find(|m| m.id == inbox)
+        .unwrap();
+    assert_eq!(inbox_after.unread_count, 500);
+}

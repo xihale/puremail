@@ -732,3 +732,39 @@ fn migration_0038_migrates_legacy_stream_notification_state_and_drops_delivery_m
     drop(store);
     std::fs::remove_dir_all(&directory).ok();
 }
+
+#[test]
+fn migration_0039_adds_snoozed_thread_partial_indexes() {
+    let directory = std::env::temp_dir().join(format!("mail-store-mig39-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&directory);
+    std::fs::create_dir_all(&directory).unwrap();
+    let path = directory.join("mail.db");
+
+    {
+        let connection = Connection::open(&path).unwrap();
+        migrate_with(&connection, &MIGRATIONS[..38]).unwrap();
+    }
+
+    let store = Store::open(&path).unwrap();
+    let conn = store.read();
+    let user_version: i64 = conn
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .unwrap();
+    assert!(user_version >= 39);
+    for expected_index in [
+        "mailbox_thread_snoozed_unread",
+        "mailbox_thread_snoozed_by_remind_at",
+    ] {
+        let exists: bool = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = ?1)",
+                [expected_index],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(exists, "missing expected index {expected_index}");
+    }
+    drop(conn);
+    drop(store);
+    std::fs::remove_dir_all(&directory).ok();
+}
