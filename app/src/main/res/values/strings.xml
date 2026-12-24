@@ -221,6 +221,10 @@
     <string name="compose_error_attachments_unreadable_multiple">Couldn\'t attach %1$s files. Some files could not be read.</string>
     <string name="compose_error_forward_attachment_failed_one">1 attachment could not be loaded for forwarding.</string>
     <string name="compose_error_forward_attachment_failed_many">%1$s attachments could not be loaded for forwarding.</string>
+    <string name="compose_error_draft_attachment_failed_one">1 attachment could not be loaded for this draft. Autosave is paused to protect the server copy.</string>
+    <string name="compose_error_draft_attachment_failed_many">%1$s attachments could not be loaded for this draft. Autosave is paused to protect the server copy.</string>
+    <string name="compose_action_retry_attachments">Retry</string>
+    <string name="compose_action_continue_without_attachments">Continue without</string>
     <string name="compose_error_missing_attachment_restored">Couldn\'t restore attachment %1$s. Autosave is paused—re-attach the file to continue.</string>
     <string name="compose_error_missing_attachments_restored_multiple">Couldn\'t restore %1$s attachments. Autosave is paused—re-attach the missing files to continue.</string>
 
@@ -489,6 +493,7 @@
     <string name="thread_invite_sending">Sending…</string>
     <string name="thread_invite_missing_organizer">Organizer details are missing, so RSVP cannot be sent.</string>
     <string name="thread_error_read_eml">Failed to read .eml file</string>
+    <string name="thread_error_eml_too_large">Cannot open .eml file. Files cannot exceed 25 MB.</string>
     <string name="thread_message_title">Message</string>
     <string name="thread_cd_back">Back</string>
     <string name="thread_opening_message">Opening message…</string>
@@ -508,6 +513,8 @@
     <string name="thread_menu_move_to_folder">Move to folder</string>
     <string name="thread_menu_change_category">Change category</string>
     <string name="thread_menu_remind_me">Remind me</string>
+    <string name="thread_menu_print_all">Print all</string>
+    <string name="thread_menu_print">Print</string>
     <string name="thread_menu_export_source">Export message source (.eml)</string>
     <string name="thread_loading_conversation">Loading conversation…</string>
     <string name="thread_loading_body">Loading message…</string>
@@ -567,6 +574,7 @@
     <string name="thread_reminder_cleared">Reminder cleared</string>
     <string name="thread_error_clear_reminder">Failed to clear reminder</string>
     <string name="thread_error_export_source">Failed to export message source</string>
+    <string name="thread_error_print">Failed to prepare print document</string>
 
     <!-- ==================== Settings, Accounts, Backup & Security ==================== -->
 <!-- Settings Hub & Common -->
@@ -1142,6 +1150,8 @@
     <string name="burst_action_delivery_cadence">Cadence</string>
     <string name="burst_digest_empty_title">All caught up</string>
     <string name="burst_digest_empty_subtitle">No messages left</string>
+    <string name="burst_digest_loading_subtitle">Loading…</string>
+    <string name="burst_digest_error_title">Could not load digest</string>
     <string name="burst_cadence_updated">Updated</string>
     <string name="burst_cadence_sheet_title">Cadence</string>
     <string name="burst_cadence_sheet_subtitle">%1$s</string>

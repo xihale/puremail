@@ -221,6 +221,10 @@
     <string name="compose_error_attachments_unreadable_multiple">无法添加 %1$s 个文件，部分文件读取失败。</string>
     <string name="compose_error_forward_attachment_failed_one">有 1 个附件无法加载到转发邮件中。</string>
     <string name="compose_error_forward_attachment_failed_many">有 %1$s 个附件无法加载到转发邮件中。</string>
+    <string name="compose_error_draft_attachment_failed_one">有 1 个草稿附件无法加载。已暂停自动保存以保护服务器副本。</string>
+    <string name="compose_error_draft_attachment_failed_many">有 %1$s 个草稿附件无法加载。已暂停自动保存以保护服务器副本。</string>
+    <string name="compose_action_retry_attachments">重试</string>
+    <string name="compose_action_continue_without_attachments">仍要继续</string>
     <string name="compose_error_missing_attachment_restored">无法恢复附件 %1$s。已暂停自动保存，请重新添加该文件以继续。</string>
     <string name="compose_error_missing_attachments_restored_multiple">无法恢复 %1$s 个附件。已暂停自动保存，请重新添加缺失文件以继续。</string>
 
@@ -489,6 +493,7 @@
     <string name="thread_invite_sending">发送中…</string>
     <string name="thread_invite_missing_organizer">缺少组织者信息，无法发送回复。</string>
     <string name="thread_error_read_eml">读取 .eml 文件失败</string>
+    <string name="thread_error_eml_too_large">无法打开 .eml 文件，文件大小不能超过 25 MB。</string>
     <string name="thread_message_title">邮件</string>
     <string name="thread_cd_back">返回</string>
     <string name="thread_opening_message">正在打开邮件…</string>
@@ -508,6 +513,8 @@
     <string name="thread_menu_move_to_folder">移至文件夹</string>
     <string name="thread_menu_change_category">更改分类</string>
     <string name="thread_menu_remind_me">稍后提醒</string>
+    <string name="thread_menu_print_all">打印全部</string>
+    <string name="thread_menu_print">打印</string>
     <string name="thread_menu_export_source">导出邮件源码 (.eml)</string>
     <string name="thread_loading_conversation">正在加载会话…</string>
     <string name="thread_loading_body">正在加载正文…</string>
@@ -567,6 +574,7 @@
     <string name="thread_reminder_cleared">已清除提醒</string>
     <string name="thread_error_clear_reminder">清除提醒失败</string>
     <string name="thread_error_export_source">导出邮件源码失败</string>
+    <string name="thread_error_print">准备打印文档失败</string>
 
     <!-- ==================== Settings, Accounts, Backup & Security ==================== -->
 <!-- 设置中心与通用 -->
@@ -1142,6 +1150,8 @@
     <string name="burst_action_delivery_cadence">送达频率</string>
     <string name="burst_digest_empty_title">已全部处理</string>
     <string name="burst_digest_empty_subtitle">暂无剩余邮件</string>
+    <string name="burst_digest_loading_subtitle">正在加载…</string>
+    <string name="burst_digest_error_title">无法加载摘要</string>
     <string name="burst_cadence_updated">已更新</string>
     <string name="burst_cadence_sheet_title">送达频率</string>
     <string name="burst_cadence_sheet_subtitle">%1$s</string>

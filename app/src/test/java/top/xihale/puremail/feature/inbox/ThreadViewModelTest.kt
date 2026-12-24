@@ -16,6 +16,7 @@ import org.junit.Test
 import top.xihale.puremail.R
 import top.xihale.puremail.core.Address
 import top.xihale.puremail.core.Category
+import top.xihale.puremail.core.DeliveryMode
 import top.xihale.puremail.core.Destination
 import top.xihale.puremail.core.Draft
 import top.xihale.puremail.core.EmailSummary
@@ -749,6 +750,68 @@ class ThreadViewModelTest {
         }
 
     @Test
+    fun resetDeliveryCadenceDeletesAccountScopedRuleBeforeGlobalRule() =
+        runTest {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            gateway.seedEmail(
+                email =
+                    EmailSummary(
+                        id = "902",
+                        accountId = "acc-1",
+                        threadId = "300",
+                        subject = "CI build alert",
+                        from = listOf(Address("CI", "alerts@ci.example")),
+                        receivedAt = 1_765_850_200_000.0,
+                        streamKey = "sender:alerts@ci.example|updates|auto",
+                    ),
+                mailboxId = "1",
+                category = Category.UPDATES,
+            )
+            val settings = InMemorySettingsRepository()
+            val repo =
+                MailRepository(
+                    gateway = gateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settings,
+                    undoManager = UndoManager(scope = backgroundScope),
+                    scope = backgroundScope,
+                )
+            repo.boot()
+
+            val vm = ThreadViewModel(repo, settings, threadId = "300", mailboxId = "1")
+            advanceUntilIdle()
+
+            val latestEmail = vm.uiState.value.latestEmail!!
+            val streamScope = vm.scopeValueFor(StreamScopeKind.STREAM)!!
+
+            val globalRule =
+                repo.setStreamRule(
+                    accountId = null,
+                    scopeKind = StreamScopeKind.STREAM,
+                    scopeValue = "  ${streamScope.uppercase()}  ",
+                    deliveryMode = DeliveryMode.SCHEDULED_DIGEST,
+                )
+            val accountRule =
+                repo.setStreamRule(
+                    accountId = latestEmail.accountId,
+                    scopeKind = StreamScopeKind.STREAM,
+                    scopeValue = streamScope,
+                    deliveryMode = DeliveryMode.SILENT_IN_INBOX,
+                )
+
+            // First reset deletes the account-scoped rule while preserving the global rule.
+            vm.resetDeliveryCadence(StreamScopeKind.STREAM)
+            advanceUntilIdle()
+            assertEquals(listOf(globalRule.id), repo.streamRules.value.map { it.id })
+
+            // Second reset falls back to deleting the global rule.
+            vm.resetDeliveryCadence(StreamScopeKind.STREAM)
+            advanceUntilIdle()
+            assertTrue(repo.streamRules.value.isEmpty())
+            assertFalse(repo.streamRules.value.any { it.id == accountRule.id || it.id == globalRule.id })
+        }
+
+    @Test
     fun createMailboxAndMoveThreadEmitsActionCompletedMove() =
         runTest {
             val (settings, repo) = createRepo(backgroundScope)
@@ -791,5 +854,117 @@ class ThreadViewModelTest {
             vm.alwaysAllowRemoteImagesFromSender("digest@github.com")
             advanceUntilIdle()
             assertEquals(setOf("digest@github.com"), settings.settings.value.allowedRemoteImageSenders)
+        }
+
+    @Test
+    fun printThreadFetchesUnloadedCollapsedBodiesAndEmitsPrintDocument() =
+        runTest {
+            val (settings, repo) = createRepo(backgroundScope)
+            repo.boot()
+
+            // Thread 201 has two messages: "101" (older, collapsed/unloaded) and "102" (latest, loaded)
+            val vm = ThreadViewModel(repo, settings, threadId = "201", mailboxId = "1")
+            advanceUntilIdle()
+
+            assertNull(vm.uiState.value.bodies["101"])
+            assertNotNull(vm.uiState.value.bodies["102"])
+
+            vm.events.test {
+                vm.printThread()
+                advanceUntilIdle()
+
+                val event = awaitItem() as ThreadEvent.PrintDocument
+                assertEquals(vm.uiState.value.subject, event.jobTitle)
+                assertEquals(2, event.messages.size)
+                assertFalse(event.allowRemoteImages)
+                assertNotNull(vm.uiState.value.bodies["101"])
+                cancelAndIgnoreRemainingEvents()
+            }
+        }
+
+    @Test
+    fun printMessageRespectsRemoteImagePermissionAndEmitsSingleMessage() =
+        runTest {
+            val (settings, repo) = createRepo(backgroundScope)
+            repo.boot()
+
+            val vm = ThreadViewModel(repo, settings, threadId = "201", mailboxId = "1")
+            advanceUntilIdle()
+            vm.allowRemoteImages("101")
+
+            vm.events.test {
+                vm.printMessage("101")
+                advanceUntilIdle()
+
+                val event = awaitItem() as ThreadEvent.PrintDocument
+                assertEquals(1, event.messages.size)
+                assertTrue(event.allowRemoteImages)
+                cancelAndIgnoreRemainingEvents()
+            }
+        }
+
+    @Test
+    fun printMessageRespectsPersistedSenderRemoteImageAllowlist() =
+        runTest {
+            val (settings, repo) = createRepo(backgroundScope)
+            repo.boot()
+
+            val vm = ThreadViewModel(repo, settings, threadId = "201", mailboxId = "1")
+            advanceUntilIdle()
+            val senderEmail =
+                vm.uiState.value.emails
+                    .first { it.id == "101" }
+                    .from
+                    .first()
+                    .email
+            vm.alwaysAllowRemoteImagesFromSender(senderEmail)
+            advanceUntilIdle()
+
+            vm.events.test {
+                vm.printMessage("101")
+                advanceUntilIdle()
+
+                val event = awaitItem() as ThreadEvent.PrintDocument
+                assertEquals(1, event.messages.size)
+                assertTrue(event.allowRemoteImages)
+                cancelAndIgnoreRemainingEvents()
+            }
+        }
+
+    @Test
+    fun printThreadEmitsErrorSnackbarWhenBodyLoadFails() =
+        runTest {
+            val delegate = FakeMailCoreGateway(seedSampleData = true)
+            val failingBodyGateway =
+                object : MailCoreGateway by delegate {
+                    override suspend fun body(emailId: String): RenderedBody {
+                        if (emailId == "101") {
+                            throw MailCoreException.Network("offline")
+                        }
+                        return delegate.body(emailId)
+                    }
+                }
+            val settings = InMemorySettingsRepository()
+            val repo =
+                MailRepository(
+                    gateway = failingBodyGateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settings,
+                    undoManager = UndoManager(scope = backgroundScope),
+                    scope = backgroundScope,
+                )
+            repo.boot(prefetchUi = false)
+
+            val vm = ThreadViewModel(repo, settings, threadId = "201", mailboxId = "1")
+            advanceUntilIdle()
+
+            vm.events.test {
+                vm.printThread()
+                advanceUntilIdle()
+
+                val event = awaitItem() as ThreadEvent.ShowMessageRes
+                assertEquals(R.string.error_network, event.resId)
+                cancelAndIgnoreRemainingEvents()
+            }
         }
 }

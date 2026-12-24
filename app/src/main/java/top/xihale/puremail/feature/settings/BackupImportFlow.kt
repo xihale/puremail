@@ -298,6 +298,12 @@ class BackupImportController internal constructor(
     ) {
         when (hint.authentication) {
             Authentication.GOOGLE, Authentication.MICROSOFT -> {
+                val providerName =
+                    if (hint.authentication == Authentication.MICROSOFT) {
+                        EmailProvider.MICROSOFT.name
+                    } else {
+                        EmailProvider.GOOGLE.name
+                    }
                 scope.launch {
                     runSuspendCatching {
                         mailRepository.beginSignIn(
@@ -305,6 +311,7 @@ class BackupImportController internal constructor(
                             loginHint = hint.email,
                         )
                     }.onSuccess { request ->
+                        top.xihale.puremail.navigation.RouteLaunchState.pendingOAuthProviderName = providerName
                         launchCustomTab(context, request.url)
                     }.onFailure { err ->
                         Log.w(TAG, "Backup OAuth sign-in start failed for ${hint.email}: ${err.message}", err)
