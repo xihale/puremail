@@ -38,11 +38,21 @@ class PureMailWidgetTest {
                     ),
                 useDynamicColor = true,
                 pureDark = false,
+                isSyncing = true,
             )
 
         val encoded = PureMailWidgetUpdater.encodeSnapshot(original)
         val decoded = PureMailWidgetUpdater.decodeSnapshot(encoded)
         assertEquals(original, decoded)
+    }
+
+    @Test
+    fun decodeSnapshotDefaultsIsSyncingToFalseForLegacyJson() {
+        val legacyJson =
+            """{"isLocked":false,"hasAccounts":true,"unreadCount":3,"threads":[],"useDynamicColor":false,"pureDark":false}"""
+        val decoded = PureMailWidgetUpdater.decodeSnapshot(legacyJson)
+        assertNotNull(decoded)
+        assertFalse(decoded!!.isSyncing)
     }
 
     @Test
@@ -71,11 +81,16 @@ class PureMailWidgetTest {
         val zone = ZoneId.of("UTC")
         val now = ZonedDateTime.of(2026, 12, 18, 15, 30, 0, 0, zone).toInstant()
 
-        val todayEpoch = ZonedDateTime.of(2026, 12, 18, 9, 5, 0, 0, zone).toEpochSecond().toDouble()
+        val todayEpochMillis =
+            ZonedDateTime
+                .of(2026, 12, 18, 9, 5, 0, 0, zone)
+                .toInstant()
+                .toEpochMilli()
+                .toDouble()
         assertEquals(
             "09:05",
             PureMailWidgetUpdater.formatWidgetTimestamp(
-                epochSeconds = todayEpoch,
+                epochMillis = todayEpochMillis,
                 nowInstant = now,
                 zoneId = zone,
                 is24Hour = true,
@@ -84,11 +99,16 @@ class PureMailWidgetTest {
             ),
         )
 
-        val yesterdayEpoch = ZonedDateTime.of(2026, 12, 17, 18, 0, 0, 0, zone).toEpochSecond().toDouble()
+        val yesterdayEpochMillis =
+            ZonedDateTime
+                .of(2026, 12, 17, 18, 0, 0, 0, zone)
+                .toInstant()
+                .toEpochMilli()
+                .toDouble()
         assertEquals(
             "Yesterday",
             PureMailWidgetUpdater.formatWidgetTimestamp(
-                epochSeconds = yesterdayEpoch,
+                epochMillis = yesterdayEpochMillis,
                 nowInstant = now,
                 zoneId = zone,
                 is24Hour = true,
@@ -97,22 +117,28 @@ class PureMailWidgetTest {
             ),
         )
 
-        val earlierThisYear = ZonedDateTime.of(2026, 11, 3, 10, 0, 0, 0, zone).toEpochSecond().toDouble()
-        assertEquals(
-            "Nov 3",
+        val earlierThisYearMillis =
+            ZonedDateTime
+                .of(2026, 11, 3, 10, 0, 0, 0, zone)
+                .toInstant()
+                .toEpochMilli()
+                .toDouble()
+        val formattedEarlierThisYear =
             PureMailWidgetUpdater.formatWidgetTimestamp(
-                epochSeconds = earlierThisYear,
+                epochMillis = earlierThisYearMillis,
                 nowInstant = now,
                 zoneId = zone,
                 is24Hour = true,
                 yesterdayLabel = "Yesterday",
                 locale = Locale.US,
-            ),
-        )
+            )
+        assertEquals("Nov 3", formattedEarlierThisYear)
+        assertFalse(formattedEarlierThisYear.contains("57947"))
+
         assertEquals(
             "11月3日",
             PureMailWidgetUpdater.formatWidgetTimestamp(
-                epochSeconds = earlierThisYear,
+                epochMillis = earlierThisYearMillis,
                 nowInstant = now,
                 zoneId = zone,
                 is24Hour = true,
@@ -121,11 +147,16 @@ class PureMailWidgetTest {
             ),
         )
 
-        val previousYear = ZonedDateTime.of(2025, 4, 9, 12, 0, 0, 0, zone).toEpochSecond().toDouble()
+        val previousYearMillis =
+            ZonedDateTime
+                .of(2025, 4, 9, 12, 0, 0, 0, zone)
+                .toInstant()
+                .toEpochMilli()
+                .toDouble()
         assertEquals(
             "2025/04/09",
             PureMailWidgetUpdater.formatWidgetTimestamp(
-                epochSeconds = previousYear,
+                epochMillis = previousYearMillis,
                 nowInstant = now,
                 zoneId = zone,
                 is24Hour = true,
@@ -137,7 +168,47 @@ class PureMailWidgetTest {
         assertEquals(
             "",
             PureMailWidgetUpdater.formatWidgetTimestamp(
-                epochSeconds = 0.0,
+                epochMillis = 0.0,
+                nowInstant = now,
+                zoneId = zone,
+                is24Hour = true,
+                yesterdayLabel = "Yesterday",
+            ),
+        )
+        assertEquals(
+            "",
+            PureMailWidgetUpdater.formatWidgetTimestamp(
+                epochMillis = -1_000.0,
+                nowInstant = now,
+                zoneId = zone,
+                is24Hour = true,
+                yesterdayLabel = "Yesterday",
+            ),
+        )
+        assertEquals(
+            "",
+            PureMailWidgetUpdater.formatWidgetTimestamp(
+                epochMillis = Double.NaN,
+                nowInstant = now,
+                zoneId = zone,
+                is24Hour = true,
+                yesterdayLabel = "Yesterday",
+            ),
+        )
+        assertEquals(
+            "",
+            PureMailWidgetUpdater.formatWidgetTimestamp(
+                epochMillis = Double.POSITIVE_INFINITY,
+                nowInstant = now,
+                zoneId = zone,
+                is24Hour = true,
+                yesterdayLabel = "Yesterday",
+            ),
+        )
+        assertEquals(
+            "",
+            PureMailWidgetUpdater.formatWidgetTimestamp(
+                epochMillis = Double.NEGATIVE_INFINITY,
                 nowInstant = now,
                 zoneId = zone,
                 is24Hour = true,
@@ -149,7 +220,7 @@ class PureMailWidgetTest {
     @Test
     fun toWidgetThreadItemFallsBackCleanlyWhenSenderOrSubjectBlank() {
         val zone = ZoneId.of("UTC")
-        val now = Instant.ofEpochSecond(1_797_600_000L)
+        val now = Instant.ofEpochMilli(1_797_600_000_000L)
         val thread =
             ThreadSummary(
                 key = "k-1",
@@ -163,13 +234,13 @@ class PureMailWidgetTest {
                         threadId = "thread-42",
                         subject = "   ",
                         from = listOf(Address(name = " ", email = "noreply@puremail.dev")),
-                        receivedAt = 1_797_600_000.0,
+                        receivedAt = 1_797_600_000_000.0,
                     ),
                 messageCount = 1,
                 unreadCount = 2,
                 isFlagged = false,
                 hasAttachment = false,
-                lastReceivedAt = 1_797_600_000.0,
+                lastReceivedAt = 1_797_600_000_000.0,
                 category = Category.PRIMARY,
             )
 
@@ -189,6 +260,7 @@ class PureMailWidgetTest {
         assertEquals("mb-inbox", item.mailboxId)
         assertEquals("noreply@puremail.dev", item.sender)
         assertEquals("(No subject)", item.subject)
+        assertEquals("13:20", item.timestampLabel)
         assertTrue(item.isUnread)
     }
 

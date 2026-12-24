@@ -403,6 +403,31 @@ class NotificationPolicyTest {
     }
 
     @Test
+    fun actionSlotDeleteIsDistinctFromAllOtherNamedSlots() {
+        val namedSlots =
+            listOf(
+                NotificationPolicy.ACTION_SLOT_OPEN,
+                NotificationPolicy.ACTION_SLOT_MARK_READ,
+                NotificationPolicy.ACTION_SLOT_ARCHIVE,
+                NotificationPolicy.ACTION_SLOT_INLINE_REPLY,
+                NotificationPolicy.ACTION_SLOT_COPY_CODE,
+                NotificationPolicy.ACTION_SLOT_STREAM_TO_DIGEST,
+                NotificationPolicy.ACTION_SLOT_STREAM_TO_SILENT,
+                NotificationPolicy.ACTION_SLOT_DELETE,
+            )
+        assertEquals(8, namedSlots.toSet().size)
+        assertEquals(7, NotificationPolicy.ACTION_SLOT_DELETE)
+
+        val notificationId = NotificationPolicy.notificationIdForEmail("email-delete-slot")
+        val codes = namedSlots.map { NotificationPolicy.pendingIntentRequestCode(notificationId, it) }
+        assertEquals(namedSlots.size, codes.toSet().size)
+        assertNotEquals(
+            NotificationPolicy.pendingIntentRequestCode(notificationId, NotificationPolicy.ACTION_SLOT_ARCHIVE),
+            NotificationPolicy.pendingIntentRequestCode(notificationId, NotificationPolicy.ACTION_SLOT_DELETE),
+        )
+    }
+
+    @Test
     fun isMailNotificationGroupMatchesOnlyMailGroups() {
         assertTrue(NotificationPolicy.isMailNotificationGroup(NotificationHelper.GROUP_NEW_MAIL))
         assertTrue(NotificationPolicy.isMailNotificationGroup("puremail_acc_acc1"))

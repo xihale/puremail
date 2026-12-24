@@ -43,6 +43,7 @@ import top.xihale.puremail.data.TimeFormatPreference
 import top.xihale.puremail.data.buildDraftPayload
 import top.xihale.puremail.feature.inbox.formatFullDateTime
 import top.xihale.puremail.navigation.RouteLaunchState
+import top.xihale.puremail.util.HtmlPlainText
 import top.xihale.puremail.util.UserFacingErrorMapper
 import top.xihale.puremail.util.isValidEmailAddress
 import top.xihale.puremail.util.runSuspendCatching
@@ -214,6 +215,7 @@ class ComposeViewModel(
     },
     private val attachmentCacheDir: File? = null,
     private val autosaveDebounceMs: Long = DEFAULT_AUTOSAVE_DEBOUNCE_MS,
+    private val is24HourSystem: Boolean = true,
 ) : ViewModel() {
     private val _uiState =
         MutableStateFlow(
@@ -570,11 +572,13 @@ class ComposeViewModel(
                                 toList = emptyList()
                                 ccList = emptyList()
                                 subject = prefixSubject(refEmail.subject.orEmpty(), "Fwd:")
+
                                 quotedText =
                                     buildForwardedBlock(
                                         email = refEmail,
                                         originalText = extractPlainBodyText(refBody),
                                         timeFormat = settings.timeFormat,
+                                        is24HourSystem = is24HourSystem,
                                     )
                                 if (refBody != null && refBody.attachments.isNotEmpty()) {
                                     val result =
@@ -2277,6 +2281,7 @@ class ComposeViewModel(
             settingsRepository: SettingsRepository,
             initialParams: ComposeInitialParams = ComposeInitialParams(),
             attachmentCacheDir: File? = null,
+            is24HourSystem: Boolean = true,
         ): ViewModelProvider.Factory =
             viewModelFactory {
                 initializer {
@@ -2286,6 +2291,7 @@ class ComposeViewModel(
                         initialParams = initialParams,
                         savedStateHandle = createSavedStateHandle(),
                         attachmentCacheDir = attachmentCacheDir,
+                        is24HourSystem = is24HourSystem,
                     )
                 }
             }
@@ -2343,9 +2349,15 @@ private fun formatAddressForStorage(address: Address): String = address.name?.ta
 
 private fun extractPlainBodyText(body: top.xihale.puremail.core.RenderedBody?): String =
     body?.text?.takeIf { it.isNotBlank() }
-        ?: body?.html?.let(::stripHtmlToPlainText).orEmpty()
-
-private fun stripHtmlToPlainText(html: String): String = ComposeRichText.stripHtmlToPlainText(html)
+        ?: body
+            ?.html
+            ?.let {
+                HtmlPlainText.stripToPlainText(
+                    rawHtml = it,
+                    inlineTagReplacement = "",
+                    blockTagMode = HtmlPlainText.BlockTagMode.OPEN_AND_CLOSE,
+                )
+            }.orEmpty()
 
 internal data class ParsedMailto(
     val to: List<String> = emptyList(),
@@ -2442,11 +2454,16 @@ private fun buildForwardedBlock(
     email: EmailSummary,
     originalText: String,
     timeFormat: TimeFormatPreference = TimeFormatPreference.SYSTEM,
+    is24HourSystem: Boolean,
 ): String {
     val sender = email.from.joinToString(", ", transform = ::formatAddressForStorage)
     val date =
         if (email.receivedAt > 0.0 && email.receivedAt.isFinite()) {
-            formatFullDateTime(email.receivedAt, timeFormat = timeFormat)
+            formatFullDateTime(
+                epochMillis = email.receivedAt,
+                timeFormat = timeFormat,
+                is24HourSystem = is24HourSystem,
+            )
         } else {
             ""
         }
