@@ -607,6 +607,7 @@ fun ThreadScreen(
                                                 resources.getString(R.string.inbox_undo_marked_not_spam),
                                             )
                                         },
+                                        modifier = Modifier.padding(horizontal = 16.dp),
                                     )
                                 }
                             }
@@ -2707,56 +2708,48 @@ private fun SpamWarningBanner(
     modifier: Modifier = Modifier,
 ) {
     Surface(
-        shape = StationeryInputShape,
-        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.25f)),
-        modifier = modifier.fillMaxWidth(),
+        shape = StationeryIconBadgeShape,
+        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.6f),
+        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.22f)),
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .heightIn(min = 42.dp),
     ) {
         Row(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                    .padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Surface(
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.error.copy(alpha = 0.14f),
-                modifier = Modifier.size(36.dp),
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Outlined.ReportGmailerrorred,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-            }
-
+            Icon(
+                imageVector = Icons.Outlined.ReportGmailerrorred,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.error,
+                modifier = Modifier.size(16.dp),
+            )
+            Spacer(modifier = Modifier.width(8.dp))
             Text(
                 text = stringResource(R.string.spam_banner_message),
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
+                style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onErrorContainer,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-
-            FilledTonalButton(
-                onClick = onNotSpam,
-                shape = CircleShape,
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                colors =
-                    ButtonDefaults.filledTonalButtonColors(
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        contentColor = MaterialTheme.colorScheme.onSurface,
-                    ),
-            ) {
-                Text(
-                    text = stringResource(R.string.spam_action_not_spam),
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                )
-            }
+            Spacer(modifier = Modifier.width(4.dp))
+            Text(
+                text = stringResource(R.string.spam_action_not_spam),
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.error,
+                maxLines = 1,
+                modifier =
+                    Modifier
+                        .clip(CircleShape)
+                        .clickable(onClick = onNotSpam)
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+            )
         }
     }
 }
