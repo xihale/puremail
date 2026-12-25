@@ -1765,6 +1765,26 @@ internal val LAYOUT_NORMALIZE_AND_MEASURE_JS: String =
         if (cSnap.btW > 0) el.style.setProperty('border-top-color', 'var(--om-outline-variant)', 'important');
         if (cSnap.bbW > 0) el.style.setProperty('border-bottom-color', 'var(--om-outline-variant)', 'important');
       }
+      // Strip residual bgcolor attributes and inline background/box-shadow styles (including !important)
+      // after CTA and callout-card classification so embedded light card surfaces cannot defeat CLEAN theme.
+      var bgNodes = root.querySelectorAll('[bgcolor], [style*="background" i], [style*="box-shadow" i]');
+      for (var bgI = 0; bgI < bgNodes.length; bgI++) {
+        var bgEl = bgNodes[bgI];
+        if (bgEl.classList.contains('om-cta-btn') ||
+            bgEl.classList.contains('om-callout-card') ||
+            bgEl.classList.contains('om-data-table') ||
+            bgEl.classList.contains('om-kv-table') ||
+            bgEl.classList.contains('om-table-scroll') ||
+            bgEl.classList.contains('om-mono')) {
+          continue;
+        }
+        if (bgEl.closest('.om-cta-btn, .om-mono, pre, code, summary')) continue;
+        bgEl.removeAttribute('bgcolor');
+        bgEl.style.removeProperty('background');
+        bgEl.style.removeProperty('background-color');
+        bgEl.style.removeProperty('background-image');
+        bgEl.style.removeProperty('box-shadow');
+      }
 
       // 6. Recursive bottom-up empty-void pruning, <br> collapsing, and redundant <hr> cleanup.
       //    Uses in-memory hiddenSet & visibleImgSet with zero getComputedStyle calls.
@@ -2473,18 +2493,31 @@ internal fun buildStyledHtmlDocument(
               #puremail-body-root > :first-child {
                 margin-top: 0 !important;
               }
-              table, thead, tbody, tfoot, tr, td, th,
-              div, section, article, header, footer, main, center,
-              span, p, font, h1, h2, h3, h4, h5, h6, li, ul, ol {
+              #puremail-body-root table:not(.om-data-table):not(.om-kv-table),
+              #puremail-body-root thead, #puremail-body-root tbody, #puremail-body-root tfoot,
+              #puremail-body-root tr, #puremail-body-root td, #puremail-body-root th,
+              #puremail-body-root div:not(.om-callout-card):not(.om-table-scroll),
+              #puremail-body-root section:not(.om-callout-card),
+              #puremail-body-root article, #puremail-body-root header, #puremail-body-root footer,
+              #puremail-body-root main, #puremail-body-root aside, #puremail-body-root nav,
+              #puremail-body-root figure, #puremail-body-root form, #puremail-body-root fieldset,
+              #puremail-body-root center:not(.om-callout-card),
+              #puremail-body-root span:not(.om-mono),
+              #puremail-body-root p, #puremail-body-root font,
+              #puremail-body-root b, #puremail-body-root strong, #puremail-body-root em,
+              #puremail-body-root i, #puremail-body-root small, #puremail-body-root label,
+              #puremail-body-root h1, #puremail-body-root h2, #puremail-body-root h3,
+              #puremail-body-root h4, #puremail-body-root h5, #puremail-body-root h6,
+              #puremail-body-root li, #puremail-body-root ul, #puremail-body-root ol {
                 background-color: transparent !important;
                 background-image: none !important;
                 color: inherit !important;
                 border-color: ${palette.outlineVariantHex} !important;
                 box-shadow: none !important;
               }
-              div:not(.om-callout-card):not(.om-table-scroll),
-              section:not(.om-callout-card),
-              center:not(.om-callout-card) {
+              #puremail-body-root div:not(.om-callout-card):not(.om-table-scroll),
+              #puremail-body-root section:not(.om-callout-card),
+              #puremail-body-root center:not(.om-callout-card) {
                 border: none !important;
               }
               h1 {
@@ -2589,7 +2622,7 @@ internal fun buildStyledHtmlDocument(
                 padding: 14px 16px !important;
                 margin: 14px 0 !important;
               }
-              table.om-data-table {
+              #puremail-body-root table.om-data-table {
                 display: table !important;
                 width: 100% !important;
                 border-collapse: separate !important;
@@ -2601,8 +2634,8 @@ internal fun buildStyledHtmlDocument(
                 overflow: hidden !important;
                 font-variant-numeric: tabular-nums !important;
               }
-              table.om-data-table th,
-              table.om-data-table td {
+              #puremail-body-root table.om-data-table th,
+              #puremail-body-root table.om-data-table td {
                 padding: 9px 12px !important;
                 border-top: none !important;
                 border-left: none !important;
@@ -2613,14 +2646,14 @@ internal fun buildStyledHtmlDocument(
                 font-size: 14px !important;
                 line-height: 1.45 !important;
               }
-              table.om-data-table th,
-              table.om-data-table thead td {
+              #puremail-body-root table.om-data-table th,
+              #puremail-body-root table.om-data-table thead td {
                 background-color: ${palette.surfaceContainerLowHex} !important;
                 color: ${palette.onSurfaceVariantHex} !important;
                 font-weight: 600 !important;
                 font-size: 12.5px !important;
               }
-              table.om-data-table tr:last-child td {
+              #puremail-body-root table.om-data-table tr:last-child td {
                 border-bottom: none !important;
               }
               #puremail-body-root .om-table-scroll {
@@ -2653,7 +2686,7 @@ internal fun buildStyledHtmlDocument(
                 word-break: normal !important;
                 overflow-wrap: break-word !important;
               }
-              table.om-kv-table {
+              #puremail-body-root table.om-kv-table {
                 display: table !important;
                 width: 100% !important;
                 border-collapse: separate !important;
@@ -2665,8 +2698,8 @@ internal fun buildStyledHtmlDocument(
                 overflow: hidden !important;
                 font-variant-numeric: tabular-nums !important;
               }
-              table.om-kv-table td,
-              table.om-kv-table th {
+              #puremail-body-root table.om-kv-table td,
+              #puremail-body-root table.om-kv-table th {
                 padding: 10px 14px !important;
                 border: none !important;
                 border-bottom: 0.5px solid ${palette.outlineVariantHex} !important;
@@ -2674,19 +2707,19 @@ internal fun buildStyledHtmlDocument(
                 font-size: 14px !important;
                 line-height: 1.45 !important;
               }
-              table.om-kv-table tr:last-child td,
-              table.om-kv-table tr:last-child th {
+              #puremail-body-root table.om-kv-table tr:last-child td,
+              #puremail-body-root table.om-kv-table tr:last-child th {
                 border-bottom: none !important;
               }
-              table.om-kv-table td:first-child,
-              table.om-kv-table th:first-child {
+              #puremail-body-root table.om-kv-table td:first-child,
+              #puremail-body-root table.om-kv-table th:first-child {
                 color: ${palette.onSurfaceVariantHex} !important;
                 width: 38% !important;
                 text-align: left !important;
                 font-weight: 500 !important;
               }
-              table.om-kv-table td:last-child,
-              table.om-kv-table th:last-child {
+              #puremail-body-root table.om-kv-table td:last-child,
+              #puremail-body-root table.om-kv-table th:last-child {
                 color: ${palette.onSurfaceHex} !important;
                 text-align: right !important;
                 font-weight: 500 !important;

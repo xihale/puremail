@@ -638,4 +638,31 @@ class HtmlBodyWebViewTest {
         // Original dark pass must live after // 8. so Clean-mode passes 6 & 7 stay untouched.
         assertTrue(js.indexOf("if (mode === 'original' && isDark)") > js.indexOf("// 8."))
     }
+
+    @Test
+    fun cleanModeDark_scopesResetToPuremailRootAndStripsResidualBackgrounds() {
+        val doc =
+            buildStyledHtmlDocument(
+                bodyHtml =
+                    """
+                    <style>.posthog-card { background-color: #ffffff !important; box-shadow: 0 2px 8px rgba(0,0,0,.1) !important; }</style>
+                    <table class="posthog-card" bgcolor="#ffffff"><tr><td><p>Web analytics weekly digest</p></td></tr></table>
+                    """.trimIndent(),
+                allowRemoteImages = false,
+                renderMode = HtmlRenderMode.CLEAN,
+                palette = darkPalette,
+            )
+
+        assertTrue(doc.contains("#puremail-body-root table:not(.om-data-table):not(.om-kv-table)"))
+        assertTrue(doc.contains("#puremail-body-root div:not(.om-callout-card):not(.om-table-scroll)"))
+        assertTrue(doc.contains("#puremail-body-root span:not(.om-mono)"))
+        assertTrue(doc.contains("#puremail-body-root table.om-data-table thead td"))
+        assertTrue(doc.contains("#puremail-body-root table.om-kv-table td:first-child"))
+
+        val js = LAYOUT_NORMALIZE_AND_MEASURE_JS
+        assertTrue(js.contains("querySelectorAll('[bgcolor], [style*=\"background\" i], [style*=\"box-shadow\" i]')"))
+        assertTrue(js.contains("bgEl.removeAttribute('bgcolor')"))
+        assertTrue(js.contains("bgEl.style.removeProperty('background-color')"))
+        assertTrue(js.contains("bgEl.style.removeProperty('box-shadow')"))
+    }
 }
