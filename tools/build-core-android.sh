@@ -210,6 +210,8 @@ if [[ "$need_bindgen" == true ]]; then
     --library "$host_so" \
     --language kotlin \
     --out-dir "$kotlin_out"
+  # Ensure libmail_ffi.so is not older than the bindings just generated from the same sources.
+  touch "$jni_dir/arm64-v8a/libmail_ffi.so"
 fi
 
 echo "==> Done:"
