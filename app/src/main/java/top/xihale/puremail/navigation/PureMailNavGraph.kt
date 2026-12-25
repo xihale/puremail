@@ -17,6 +17,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.serialization.Serializable
+import top.xihale.puremail.core.Category
 import top.xihale.puremail.core.InboxListItem
 import top.xihale.puremail.core.OutgoingAttachment
 import top.xihale.puremail.data.MailRepository
@@ -30,7 +31,6 @@ import top.xihale.puremail.feature.attachment.AttachmentPreviewScreen
 import top.xihale.puremail.feature.compose.ComposeInitialParams
 import top.xihale.puremail.feature.compose.ComposeMode
 import top.xihale.puremail.feature.compose.ComposeScreen
-import top.xihale.puremail.core.Category
 import top.xihale.puremail.feature.inbox.BurstDigestScreen
 import top.xihale.puremail.feature.inbox.MailboxScreen
 import top.xihale.puremail.feature.onboarding.OnboardingScreen

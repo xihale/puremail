@@ -293,8 +293,7 @@ fun HtmlBodyWebView(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .height(contentHeightDp)
-                    .graphicsLayer { alpha = contentAlphaState.value },
+                    .height(contentHeightDp),
             factory = { ctx ->
                 HtmlWebViewPool.acquire(ctx).apply {
                     webViewRef = this
@@ -451,6 +450,18 @@ fun HtmlBodyWebView(
                 HtmlWebViewPool.release(webView)
             },
         )
+        // Fade a solid cover above the WebView instead of applying alpha/graphicsLayer
+        // directly to AndroidView, which forces an offscreen HWUI RenderLayer and can
+        // SIGSEGV inside GLFunctorDrawable::onDraw / SkSurface::getCanvas().
+        if (contentAlphaState.value < 1f) {
+            Box(
+                modifier =
+                    Modifier
+                        .matchParentSize()
+                        .graphicsLayer { alpha = 1f - contentAlphaState.value }
+                        .background(containerBgColor),
+            )
+        }
     }
 
     val suspiciousLink = pendingSuspiciousLink
