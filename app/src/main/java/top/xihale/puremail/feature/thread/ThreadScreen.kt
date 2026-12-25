@@ -22,8 +22,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -180,6 +178,7 @@ import top.xihale.puremail.ui.icons.DriveFileMove
 import top.xihale.puremail.ui.icons.ExpandMore
 import top.xihale.puremail.ui.icons.Forward
 import top.xihale.puremail.ui.icons.HideImage
+import top.xihale.puremail.ui.icons.Image
 import top.xihale.puremail.ui.icons.Inbox
 import top.xihale.puremail.ui.icons.Label
 import top.xihale.puremail.ui.icons.Language
@@ -1682,7 +1681,9 @@ private fun MessageCard(
                 val showUnsubscribeStrip = body?.unsubscribe != null
                 val showRemoteImagesStrip = body != null && body.hasRemoteContent && !allowRemoteImages
                 if (showRemoteImagesStrip) {
-                    @OptIn(ExperimentalLayoutApi::class)
+                    val hasMoreActions =
+                        onAlwaysAllowRemoteImagesFromSender != null || (showUnsubscribeStrip && !isUnsubscribed)
+                    var remoteImagesMenuExpanded by remember(email.id) { mutableStateOf(false) }
                     Surface(
                         shape = StationeryIconBadgeShape,
                         color = MaterialTheme.colorScheme.surfaceContainer,
@@ -1690,78 +1691,104 @@ private fun MessageCard(
                             Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 14.dp)
-                                .padding(bottom = OpenMailboxSpacing.xs),
+                                .padding(bottom = OpenMailboxSpacing.xs)
+                                .heightIn(min = 40.dp),
                     ) {
-                        Column(
+                        Row(
                             modifier =
                                 Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                                    .padding(start = 10.dp, end = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.HideImage,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                                Text(
-                                    text = stringResource(R.string.thread_remote_images_blocked),
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            FlowRow(
+                            Icon(
+                                imageVector = Icons.Outlined.HideImage,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(15.dp),
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = stringResource(R.string.thread_remote_images_blocked),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                text = stringResource(R.string.thread_load_remote_images),
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
                                 modifier =
                                     Modifier
-                                        .fillMaxWidth()
-                                        .padding(start = 20.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(0.dp),
-                            ) {
-                                TextButton(
-                                    onClick = onAllowRemoteImages,
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                                    modifier = Modifier.heightIn(min = StationeryMinTouchTarget),
-                                ) {
-                                    Text(
-                                        text = stringResource(R.string.thread_load_remote_images_once),
-                                        style = MaterialTheme.typography.bodyMedium,
-                                    )
-                                }
-                                if (onAlwaysAllowRemoteImagesFromSender != null) {
-                                    TextButton(
-                                        onClick = onAlwaysAllowRemoteImagesFromSender,
-                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                                        modifier = Modifier.heightIn(min = StationeryMinTouchTarget),
+                                        .clip(CircleShape)
+                                        .clickable(onClick = onAllowRemoteImages)
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                            )
+                            if (hasMoreActions) {
+                                Box {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier =
+                                            Modifier
+                                                .size(32.dp)
+                                                .clip(CircleShape)
+                                                .clickable { remoteImagesMenuExpanded = true },
                                     ) {
-                                        Text(
-                                            text = stringResource(R.string.thread_always_show_remote_images_from_sender),
-                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                        Icon(
+                                            imageVector = Icons.Outlined.KeyboardArrowDown,
+                                            contentDescription = stringResource(R.string.thread_cd_more_options),
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp),
                                         )
                                     }
-                                }
-                                if (showUnsubscribeStrip && !isUnsubscribed) {
-                                    TextButton(
-                                        onClick = onUnsubscribe,
-                                        enabled = !isUnsubscribing,
-                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                                        modifier = Modifier.heightIn(min = StationeryMinTouchTarget),
+                                    DropdownMenu(
+                                        expanded = remoteImagesMenuExpanded,
+                                        onDismissRequest = { remoteImagesMenuExpanded = false },
                                     ) {
-                                        Text(
-                                            text =
-                                                stringResource(
-                                                    if (isUnsubscribing) R.string.thread_working else R.string.thread_unsubscribe,
-                                                ),
-                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
+                                        if (onAlwaysAllowRemoteImagesFromSender != null) {
+                                            DropdownMenuItem(
+                                                text = {
+                                                    Text(stringResource(R.string.thread_always_show_remote_images_from_sender))
+                                                },
+                                                leadingIcon = {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Image,
+                                                        contentDescription = null,
+                                                        modifier = Modifier.size(18.dp),
+                                                    )
+                                                },
+                                                onClick = {
+                                                    remoteImagesMenuExpanded = false
+                                                    onAlwaysAllowRemoteImagesFromSender()
+                                                },
+                                            )
+                                        }
+                                        if (showUnsubscribeStrip && !isUnsubscribed) {
+                                            DropdownMenuItem(
+                                                text = {
+                                                    Text(
+                                                        stringResource(
+                                                            if (isUnsubscribing) R.string.thread_working else R.string.thread_unsubscribe,
+                                                        ),
+                                                    )
+                                                },
+                                                enabled = !isUnsubscribing,
+                                                leadingIcon = {
+                                                    Icon(
+                                                        imageVector = Icons.Outlined.Unsubscribe,
+                                                        contentDescription = null,
+                                                        modifier = Modifier.size(18.dp),
+                                                    )
+                                                },
+                                                onClick = {
+                                                    remoteImagesMenuExpanded = false
+                                                    onUnsubscribe()
+                                                },
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -1776,7 +1803,7 @@ private fun MessageCard(
                                 .fillMaxWidth()
                                 .padding(horizontal = 14.dp)
                                 .padding(bottom = OpenMailboxSpacing.xs)
-                                .heightIn(min = StationeryMinTouchTarget),
+                                .heightIn(min = 40.dp),
                     ) {
                         Row(
                             modifier =
@@ -1784,7 +1811,6 @@ private fun MessageCard(
                                     .fillMaxWidth()
                                     .padding(start = 10.dp, end = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.Unsubscribe,
@@ -1792,7 +1818,7 @@ private fun MessageCard(
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(15.dp),
                             )
-                            Spacer(modifier = Modifier.width(4.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
                             Text(
                                 text =
                                     stringResource(
@@ -1809,21 +1835,25 @@ private fun MessageCard(
                                 modifier = Modifier.weight(1f),
                             )
                             if (!isUnsubscribed) {
-                                TextButton(
-                                    onClick = onUnsubscribe,
-                                    enabled = !isUnsubscribing,
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                                    modifier = Modifier.heightIn(min = StationeryMinTouchTarget),
-                                ) {
-                                    Text(
-                                        text =
-                                            stringResource(
-                                                if (isUnsubscribing) R.string.thread_working else R.string.thread_unsubscribe,
-                                            ),
-                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                        color = MaterialTheme.colorScheme.primary,
-                                    )
-                                }
+                                Text(
+                                    text =
+                                        stringResource(
+                                            if (isUnsubscribing) R.string.thread_working else R.string.thread_unsubscribe,
+                                        ),
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color =
+                                        if (isUnsubscribing) {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        } else {
+                                            MaterialTheme.colorScheme.primary
+                                        },
+                                    maxLines = 1,
+                                    modifier =
+                                        Modifier
+                                            .clip(CircleShape)
+                                            .clickable(enabled = !isUnsubscribing, onClick = onUnsubscribe)
+                                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                                )
                             }
                         }
                     }

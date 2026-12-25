@@ -502,7 +502,6 @@
     <string name="thread_no_subject">(无主题)</string>
     <string name="thread_remote_images_blocked">已屏蔽远程图片</string>
     <string name="thread_load_remote_images">加载</string>
-    <string name="thread_load_remote_images_once">仅本次加载</string>
     <string name="thread_always_show_remote_images_from_sender">始终显示此发件人的图片</string>
     <string name="thread_share_source_title">分享邮件源码</string>
     <string name="thread_saved_source_to">源码已保存至 %1$s</string>

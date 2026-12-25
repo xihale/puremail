@@ -502,7 +502,6 @@
     <string name="thread_no_subject">(No subject)</string>
     <string name="thread_remote_images_blocked">Remote images blocked</string>
     <string name="thread_load_remote_images">Load</string>
-    <string name="thread_load_remote_images_once">Load once</string>
     <string name="thread_always_show_remote_images_from_sender">Always show from this sender</string>
     <string name="thread_share_source_title">Share message source</string>
     <string name="thread_saved_source_to">Saved source to %1$s</string>
