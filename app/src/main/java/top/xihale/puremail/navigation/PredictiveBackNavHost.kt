@@ -32,9 +32,16 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelStoreOwner
+import androidx.lifecycle.enableSavedStateHandles
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
+import androidx.savedstate.SavedStateRegistry
+import androidx.savedstate.SavedStateRegistryController
+import androidx.savedstate.SavedStateRegistryOwner
+import androidx.savedstate.compose.LocalSavedStateRegistryOwner
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import top.xihale.puremail.ui.motion.PureMailMotion
@@ -46,10 +53,43 @@ internal data class BackStackEntry(
     val route: Route,
 )
 
-internal class RouteViewModelStoreOwner : ViewModelStoreOwner {
+internal class RouteViewModelStoreOwner :
+    ViewModelStoreOwner,
+    SavedStateRegistryOwner {
+    private var lifecycleRegistry: LifecycleRegistry? = null
+    private var savedStateRegistryController: SavedStateRegistryController? = null
+    private var savedStateInitialized = false
+
     override val viewModelStore = ViewModelStore()
 
-    fun clear() = viewModelStore.clear()
+    override val lifecycle: Lifecycle
+        get() = ensureSavedStateInitialized().let { checkNotNull(lifecycleRegistry) }
+
+    override val savedStateRegistry: SavedStateRegistry
+        get() = ensureSavedStateInitialized().savedStateRegistry
+
+    fun ensureSavedStateInitialized(): SavedStateRegistryController {
+        val existing = savedStateRegistryController
+        if (existing != null && savedStateInitialized) return existing
+        val registry = lifecycleRegistry ?: LifecycleRegistry(this).also { lifecycleRegistry = it }
+        val controller = existing ?: SavedStateRegistryController.create(this).also { savedStateRegistryController = it }
+        if (!savedStateInitialized) {
+            savedStateInitialized = true
+            controller.performAttach()
+            enableSavedStateHandles()
+            controller.performRestore(null)
+            registry.currentState = Lifecycle.State.CREATED
+        }
+        return controller
+    }
+
+    fun clear() {
+        val registry = lifecycleRegistry
+        if (registry != null && registry.currentState != Lifecycle.State.DESTROYED) {
+            registry.currentState = Lifecycle.State.DESTROYED
+        }
+        viewModelStore.clear()
+    }
 }
 
 internal class PureMailBackStackController(
@@ -452,9 +492,17 @@ private fun EntrySlot(
     content: @Composable (Route) -> Unit,
 ) {
     key(entry.id) {
-        val owner = remember(entry.id) { controller.ownerFor(entry.id) }
-        CompositionLocalProvider(LocalViewModelStoreOwner provides owner) {
-            saveableStateHolder.SaveableStateProvider(key = entry.id) {
+        val owner =
+            remember(entry.id) {
+                controller.ownerFor(entry.id).apply {
+                    ensureSavedStateInitialized()
+                }
+            }
+        saveableStateHolder.SaveableStateProvider(key = entry.id) {
+            CompositionLocalProvider(
+                LocalViewModelStoreOwner provides owner,
+                LocalSavedStateRegistryOwner provides owner,
+            ) {
                 content(entry.route)
             }
         }
