@@ -994,6 +994,7 @@ class MailRepository(
         mailboxId: String,
         streamKey: String,
         bundleId: String,
+        category: Category? = null,
         burstConfig: BurstBundleConfig = defaultBurstBundleConfig(accountId),
     ): InboxListItem.BurstBundle? =
         withContext(ioDispatcher) {
@@ -1002,6 +1003,7 @@ class MailRepository(
                 mailboxId = mailboxId,
                 streamKey = streamKey,
                 bundleId = bundleId,
+                category = category,
                 config = burstConfig,
             )
         }
@@ -1012,6 +1014,7 @@ class MailRepository(
         mailboxId: String,
         streamKey: String,
         bundleId: String,
+        category: Category? = null,
         memberThreadIds: List<String> = emptyList(),
         fallbackStreamLabel: String = "",
         fallbackWindowStart: Double = 0.0,
@@ -1091,6 +1094,7 @@ class MailRepository(
                     mailboxId = mailboxId,
                     streamKey = streamKey,
                     bundleId = bundleId,
+                    category = category,
                     config = config,
                 )
             }.flowOn(ioDispatcher)

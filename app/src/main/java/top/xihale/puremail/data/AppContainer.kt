@@ -21,6 +21,7 @@ import top.xihale.puremail.core.AccountConfig
 import top.xihale.puremail.core.Address
 import top.xihale.puremail.core.Authentication
 import top.xihale.puremail.core.BodyCacheStats
+import top.xihale.puremail.core.BurstBundleConfig
 import top.xihale.puremail.core.BurstStreamSummary
 import top.xihale.puremail.core.Category
 import top.xihale.puremail.core.CoreEvent
@@ -32,6 +33,8 @@ import top.xihale.puremail.core.Draft
 import top.xihale.puremail.core.EmailMove
 import top.xihale.puremail.core.EmailSummary
 import top.xihale.puremail.core.FakeMailCoreGateway
+import top.xihale.puremail.core.InboxListItem
+import top.xihale.puremail.core.InboxListPage
 import top.xihale.puremail.core.Keyword
 import top.xihale.puremail.core.MailCoreGateway
 import top.xihale.puremail.core.Mailbox
@@ -420,6 +423,40 @@ internal class LazyMailCoreGateway(
             mailboxId = mailboxId,
             windowMinutes = windowMinutes,
             minThreads = minThreads,
+        )
+
+    override suspend fun listInboxItems(
+        scope: ThreadScope,
+        filter: ThreadFilter,
+        category: Category?,
+        cursor: String?,
+        limit: Int,
+        config: BurstBundleConfig,
+    ): InboxListPage =
+        awaitGateway().listInboxItems(
+            scope = scope,
+            filter = filter,
+            category = category,
+            cursor = cursor,
+            limit = limit,
+            config = config,
+        )
+
+    override suspend fun getBurstBundle(
+        accountId: String,
+        mailboxId: String,
+        streamKey: String,
+        bundleId: String,
+        category: Category?,
+        config: BurstBundleConfig,
+    ): InboxListItem.BurstBundle? =
+        awaitGateway().getBurstBundle(
+            accountId = accountId,
+            mailboxId = mailboxId,
+            streamKey = streamKey,
+            bundleId = bundleId,
+            category = category,
+            config = config,
         )
 
     override suspend fun threadEmails(

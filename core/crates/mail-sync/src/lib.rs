@@ -1073,10 +1073,12 @@ impl Engine {
         mailbox_id: i64,
         stream_key: &str,
         bundle_id: &str,
+        category: Option<Category>,
         config: &mail_model::BurstBundleConfig,
     ) -> Result<Option<mail_model::InboxListItem>> {
-        self.store
-            .get_burst_bundle(account_id, mailbox_id, stream_key, bundle_id, config)
+        self.store.get_burst_bundle(
+            account_id, mailbox_id, stream_key, bundle_id, category, config,
+        )
     }
 
     pub fn set_sender_category(&self, sender: &str, category: Category) -> Result<()> {

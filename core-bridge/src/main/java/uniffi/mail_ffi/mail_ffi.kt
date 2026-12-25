@@ -942,7 +942,7 @@ external fun uniffi_mail_ffi_fn_method_mailcore_enqueue_digest_item(`ptr`: Long,
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_evict_bodies(`ptr`: Long,`maxBytes`: RustBuffer.ByValue,`maxAgeDays`: RustBuffer.ByValue,`preserveFlaggedAndUnread`: Byte,
 ): Long
-external fun uniffi_mail_ffi_fn_method_mailcore_get_burst_bundle(`ptr`: Long,`accountId`: RustBuffer.ByValue,`mailboxId`: RustBuffer.ByValue,`streamKey`: RustBuffer.ByValue,`bundleId`: RustBuffer.ByValue,`config`: RustBuffer.ByValue,
+external fun uniffi_mail_ffi_fn_method_mailcore_get_burst_bundle(`ptr`: Long,`accountId`: RustBuffer.ByValue,`mailboxId`: RustBuffer.ByValue,`streamKey`: RustBuffer.ByValue,`bundleId`: RustBuffer.ByValue,`category`: RustBuffer.ByValue,`config`: RustBuffer.ByValue,
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_has_scheduled_digest_activity(`ptr`: Long,
 ): Long
@@ -1280,7 +1280,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_evict_bodies() != 8041) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_mail_ffi_checksum_method_mailcore_get_burst_bundle() != 30212) {
+    if (lib.uniffi_mail_ffi_checksum_method_mailcore_get_burst_bundle() != 20698) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_has_scheduled_digest_activity() != 3735) {
@@ -2385,7 +2385,7 @@ public interface MailCoreInterface {
     
     suspend fun `evictBodies`(`maxBytes`: kotlin.ULong?, `maxAgeDays`: kotlin.UInt?, `preserveFlaggedAndUnread`: kotlin.Boolean): kotlin.ULong
     
-    suspend fun `getBurstBundle`(`accountId`: kotlin.String, `mailboxId`: kotlin.String, `streamKey`: kotlin.String, `bundleId`: kotlin.String, `config`: BurstBundleConfig): InboxListItem?
+    suspend fun `getBurstBundle`(`accountId`: kotlin.String, `mailboxId`: kotlin.String, `streamKey`: kotlin.String, `bundleId`: kotlin.String, `category`: Category?, `config`: BurstBundleConfig): InboxListItem?
     
     suspend fun `hasScheduledDigestActivity`(): kotlin.Boolean
     
@@ -3178,12 +3178,12 @@ open class MailCore: Disposable, AutoCloseable, MailCoreInterface
     
     @Throws(CoreException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
-    override suspend fun `getBurstBundle`(`accountId`: kotlin.String, `mailboxId`: kotlin.String, `streamKey`: kotlin.String, `bundleId`: kotlin.String, `config`: BurstBundleConfig) : InboxListItem? {
+    override suspend fun `getBurstBundle`(`accountId`: kotlin.String, `mailboxId`: kotlin.String, `streamKey`: kotlin.String, `bundleId`: kotlin.String, `category`: Category?, `config`: BurstBundleConfig) : InboxListItem? {
         return uniffiRustCallAsync(
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_mail_ffi_fn_method_mailcore_get_burst_bundle(
                 uniffiHandle,
-                FfiConverterString.lower(`accountId`),FfiConverterString.lower(`mailboxId`),FfiConverterString.lower(`streamKey`),FfiConverterString.lower(`bundleId`),FfiConverterTypeBurstBundleConfig.lower(`config`),
+                FfiConverterString.lower(`accountId`),FfiConverterString.lower(`mailboxId`),FfiConverterString.lower(`streamKey`),FfiConverterString.lower(`bundleId`),FfiConverterOptionalTypeCategory.lower(`category`),FfiConverterTypeBurstBundleConfig.lower(`config`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_mail_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },

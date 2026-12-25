@@ -271,6 +271,7 @@ class NativeMailCoreGateway private constructor(
         mailboxId: String,
         streamKey: String,
         bundleId: String,
+        category: Category?,
         config: BurstBundleConfig,
     ): InboxListItem.BurstBundle? =
         withIo {
@@ -280,6 +281,7 @@ class NativeMailCoreGateway private constructor(
                     mailboxId = mailboxId,
                     streamKey = streamKey,
                     bundleId = bundleId,
+                    category = category?.toFfi(),
                     config = config.toFfi(),
                 )?.toDomain() as? InboxListItem.BurstBundle
         }

@@ -191,12 +191,13 @@ class BurstDigestLoadStateTest {
                         mailboxId: String,
                         streamKey: String,
                         bundleId: String,
+                        category: Category?,
                         config: BurstBundleConfig,
                     ): InboxListItem.BurstBundle? {
                         if (shouldFail.get()) {
                             throw MailCoreException.Network("network: connection reset")
                         }
-                        return delegate.getBurstBundle(accountId, mailboxId, streamKey, bundleId, config)
+                        return delegate.getBurstBundle(accountId, mailboxId, streamKey, bundleId, category, config)
                     }
                 }
             val repo =
@@ -457,12 +458,13 @@ class BurstDigestLoadStateTest {
                         mailboxId: String,
                         streamKey: String,
                         bundleId: String,
+                        category: Category?,
                         config: BurstBundleConfig,
                     ): InboxListItem.BurstBundle? {
                         if (shouldFail.get()) {
                             throw MailCoreException.Network("network: timeout")
                         }
-                        return delegate.getBurstBundle(accountId, mailboxId, streamKey, bundleId, config)
+                        return delegate.getBurstBundle(accountId, mailboxId, streamKey, bundleId, category, config)
                     }
                 }
             val settings = InMemorySettingsRepository()

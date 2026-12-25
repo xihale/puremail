@@ -80,6 +80,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
 import top.xihale.puremail.R
+import top.xihale.puremail.core.Category
 import top.xihale.puremail.core.DeliveryMode
 import top.xihale.puremail.core.Destination
 import top.xihale.puremail.core.InboxListItem
@@ -143,6 +144,7 @@ internal fun observeDigestLoadState(
     mailboxId: String,
     streamKey: String,
     bundleId: String,
+    category: Category? = null,
     memberThreadIds: List<String> = emptyList(),
     fallbackStreamLabel: String = "",
     fallbackWindowStart: Double = 0.0,
@@ -156,6 +158,7 @@ internal fun observeDigestLoadState(
                 mailboxId = mailboxId,
                 streamKey = streamKey,
                 bundleId = bundleId,
+                category = category,
                 memberThreadIds = memberThreadIds,
                 fallbackStreamLabel = fallbackStreamLabel,
                 fallbackWindowStart = fallbackWindowStart,
@@ -272,6 +275,7 @@ fun BurstDigestScreen(
     initialStreamLabel: String = "",
     initialWindowStart: Double = 0.0,
     initialWindowEnd: Double = 0.0,
+    category: Category? = null,
     showBackButton: Boolean = true,
     initialMemberThreadIds: List<String> = emptyList(),
     onBundleDissolved: () -> Unit = onBack,
@@ -283,6 +287,7 @@ fun BurstDigestScreen(
                     mailboxId = mailboxId,
                     streamKey = streamKey,
                     bundleId = bundleId,
+                    category = category,
                 ),
             factory =
                 BurstDigestViewModel.Factory(
@@ -292,6 +297,7 @@ fun BurstDigestScreen(
                     mailboxId = mailboxId,
                     streamKey = streamKey,
                     bundleId = bundleId,
+                    category = category,
                     initialStreamLabel = initialStreamLabel,
                     initialWindowStart = initialWindowStart,
                     initialWindowEnd = initialWindowEnd,

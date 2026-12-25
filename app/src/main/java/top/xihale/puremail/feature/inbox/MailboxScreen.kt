@@ -203,6 +203,7 @@ internal sealed interface DetailPaneTarget {
         val streamLabel: String = "",
         val windowStart: Double = 0.0,
         val windowEnd: Double = 0.0,
+        val category: Category? = null,
     ) : DetailPaneTarget
 }
 
@@ -232,6 +233,7 @@ internal val DetailPaneTargetSaver: Saver<DetailPaneTarget?, List<String>> =
                         target.streamLabel,
                         target.windowStart.toString(),
                         target.windowEnd.toString(),
+                        target.category?.name.orEmpty(),
                     )
                 }
             }
@@ -259,6 +261,7 @@ internal val DetailPaneTargetSaver: Saver<DetailPaneTarget?, List<String>> =
                             streamLabel = saved.getOrElse(5) { "" },
                             windowStart = saved.getOrNull(6)?.toDoubleOrNull() ?: 0.0,
                             windowEnd = saved.getOrNull(7)?.toDoubleOrNull() ?: 0.0,
+                            category = Category.entries.firstOrNull { it.name == saved.getOrNull(8) },
                         )
                     } else {
                         null
@@ -286,7 +289,7 @@ fun MailboxScreen(
     modifier: Modifier = Modifier,
     initialScope: ThreadScope = ThreadScope.Unified,
     onOpenThread: (threadId: String, mailboxId: String, queue: ThreadNavQueue) -> Unit,
-    onOpenBurstDigest: (InboxListItem.BurstBundle) -> Unit = {},
+    onOpenBurstDigest: (InboxListItem.BurstBundle, Category?) -> Unit = { _, _ -> },
     onOpenSearch: (mailboxId: String?) -> Unit,
     onOpenCompose: (accountId: String?) -> Unit,
     onEditDraft: ((draftEmailId: String, accountId: String, threadId: String, mailboxId: String) -> Unit)? = null,
@@ -1293,9 +1296,10 @@ fun MailboxScreen(
                                                                             streamLabel = item.streamLabel,
                                                                             windowStart = item.windowStart,
                                                                             windowEnd = item.windowEnd,
+                                                                            category = viewModel.activeCategoryOrNull(),
                                                                         )
                                                                 } else {
-                                                                    onOpenBurstDigest(item)
+                                                                    onOpenBurstDigest(item, viewModel.activeCategoryOrNull())
                                                                 }
                                                             }
                                                         }
@@ -1779,12 +1783,13 @@ fun MailboxScreen(
                         }
 
                         is DetailPaneTarget.Burst -> {
-                            key(detail.accountId, detail.mailboxId, detail.streamKey, detail.bundleId) {
+                            key(detail.accountId, detail.mailboxId, detail.streamKey, detail.bundleId, detail.category) {
                                 BurstDigestScreen(
                                     accountId = detail.accountId,
                                     mailboxId = detail.mailboxId,
                                     streamKey = detail.streamKey,
                                     bundleId = detail.bundleId,
+                                    category = detail.category,
                                     initialStreamLabel = detail.streamLabel,
                                     initialWindowStart = detail.windowStart,
                                     initialWindowEnd = detail.windowEnd,

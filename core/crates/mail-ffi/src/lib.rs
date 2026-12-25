@@ -1891,13 +1891,21 @@ impl MailCore {
         mailbox_id: String,
         stream_key: String,
         bundle_id: String,
+        category: Option<Category>,
         config: BurstBundleConfig,
     ) -> CoreResult<Option<InboxListItem>> {
         let mailbox_id = parse_id(&mailbox_id)?;
         let config = mail_model::BurstBundleConfig::from(config);
         let item = self
             .blocking(move |engine| {
-                engine.get_burst_bundle(&account_id, mailbox_id, &stream_key, &bundle_id, &config)
+                engine.get_burst_bundle(
+                    &account_id,
+                    mailbox_id,
+                    &stream_key,
+                    &bundle_id,
+                    category.map(Into::into),
+                    &config,
+                )
             })
             .await?;
         Ok(item.map(Into::into))

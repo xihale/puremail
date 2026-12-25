@@ -786,6 +786,7 @@ impl Store {
         mailbox_id: i64,
         stream_key: &str,
         bundle_id: &str,
+        category: Option<Category>,
         config: &BurstBundleConfig,
     ) -> Result<Option<InboxListItem>> {
         let unbundle_key = stream_unbundle_key(account_id, mailbox_id, stream_key);
@@ -811,16 +812,27 @@ impl Store {
         let min_last_received_at = target_window_start.saturating_sub(window_ms);
 
         let connection = self.read();
-        let sql = get_burst_bundle_sql();
+        let sql = get_burst_bundle_sql(category);
         let mut statement = connection.prepare_cached(&sql).storage()?;
-        let entries: Vec<RawBurstEntry> = statement
-            .query_map(
+        let entries: Vec<RawBurstEntry> = match category {
+            Some(cat) => statement.query_map(
+                params![
+                    mailbox_id,
+                    account_id,
+                    stream_key,
+                    min_last_received_at,
+                    cat.code()
+                ],
+                map_raw_burst_entry,
+            ),
+            None => statement.query_map(
                 params![mailbox_id, account_id, stream_key, min_last_received_at],
                 map_raw_burst_entry,
-            )
-            .storage()?
-            .collect::<rusqlite::Result<_>>()
-            .storage()?;
+            ),
+        }
+        .storage()?
+        .collect::<rusqlite::Result<_>>()
+        .storage()?;
 
         if let Some(bundle) = resolve_burst_bundle_from_entries(
             &connection,
@@ -838,20 +850,26 @@ impl Store {
             mailbox_id,
             account_id,
             min_last_received_at,
+            category,
         )? {
             return Ok(None);
         }
 
-        let fallback_sql = get_burst_bundle_legacy_fallback_sql();
+        let fallback_sql = get_burst_bundle_legacy_fallback_sql(category);
         let mut fallback_stmt = connection.prepare_cached(&fallback_sql).storage()?;
-        let fallback_entries: Vec<RawBurstEntry> = fallback_stmt
-            .query_map(
+        let fallback_entries: Vec<RawBurstEntry> = match category {
+            Some(cat) => fallback_stmt.query_map(
+                params![mailbox_id, account_id, min_last_received_at, cat.code()],
+                map_raw_burst_entry,
+            ),
+            None => fallback_stmt.query_map(
                 params![mailbox_id, account_id, min_last_received_at],
                 map_raw_burst_entry,
-            )
-            .storage()?
-            .collect::<rusqlite::Result<_>>()
-            .storage()?;
+            ),
+        }
+        .storage()?
+        .collect::<rusqlite::Result<_>>()
+        .storage()?;
 
         resolve_burst_bundle_from_entries(
             &connection,
@@ -908,7 +926,15 @@ struct BurstCluster {
     indices: Vec<usize>,
 }
 
-fn get_burst_bundle_sql() -> String {
+fn burst_category_sql(category: Option<Category>, param_index: usize) -> String {
+    match category {
+        Some(_) => format!("mt.category = ?{param_index}"),
+        None => "COALESCE(mt.category, 0) != 0".to_owned(),
+    }
+}
+
+fn get_burst_bundle_sql(category: Option<Category>) -> String {
+    let category_sql = burst_category_sql(category, 5);
     format!(
         "SELECT mt.thread_id, mt.mailbox_id, mt.message_count, mt.unread_count, mt.is_flagged,
            mt.has_attachment, mt.last_received_at, mt.category, mt.remind_at, mt.reminded,
@@ -921,14 +947,15 @@ fn get_burst_bundle_sql() -> String {
          LEFT JOIN email_mailbox em ON em.mailbox_id = mt.mailbox_id AND em.email_id = e.id
          WHERE e.account_id = ?2
            AND e.stream_key = ?3
-           AND COALESCE(mt.category, 0) != 0
+           AND {category_sql}
            AND COALESCE(mt.bypass_signals, 0) = 0
            AND mt.last_received_at >= ?4
          ORDER BY mt.last_received_at DESC, mt.rowid DESC"
     )
 }
 
-fn get_burst_bundle_legacy_fallback_sql() -> String {
+fn get_burst_bundle_legacy_fallback_sql(category: Option<Category>) -> String {
+    let category_sql = burst_category_sql(category, 4);
     format!(
         "SELECT mt.thread_id, mt.mailbox_id, mt.message_count, mt.unread_count, mt.is_flagged,
            mt.has_attachment, mt.last_received_at, mt.category, mt.remind_at, mt.reminded,
@@ -938,7 +965,7 @@ fn get_burst_bundle_legacy_fallback_sql() -> String {
          LEFT JOIN email_mailbox em ON em.mailbox_id = mt.mailbox_id AND em.email_id = e.id
          WHERE mt.mailbox_id = ?1
            AND e.account_id = ?2
-           AND COALESCE(mt.category, 0) != 0
+           AND {category_sql}
            AND COALESCE(mt.bypass_signals, 0) = 0
            AND mt.last_received_at >= ?3
          ORDER BY mt.last_received_at DESC, mt.rowid DESC"
@@ -950,28 +977,34 @@ fn has_legacy_null_stream_key_rows(
     mailbox_id: i64,
     account_id: &str,
     min_last_received_at: i64,
+    category: Option<Category>,
 ) -> Result<bool> {
-    let mut statement = connection
-        .prepare_cached(
-            "SELECT EXISTS (
-               SELECT 1
-               FROM mailbox_thread mt
-               JOIN email e ON e.id = mt.latest_email_id
-               WHERE mt.mailbox_id = ?1
-                 AND e.account_id = ?2
-                 AND COALESCE(mt.category, 0) != 0
-                 AND COALESCE(mt.bypass_signals, 0) = 0
-                 AND mt.last_received_at >= ?3
-                 AND e.stream_key IS NULL
-             )",
-        )
-        .storage()?;
-    statement
-        .query_row(
+    let category_sql = burst_category_sql(category, 4);
+    let sql = format!(
+        "SELECT EXISTS (
+           SELECT 1
+           FROM mailbox_thread mt
+           JOIN email e ON e.id = mt.latest_email_id
+           WHERE mt.mailbox_id = ?1
+             AND e.account_id = ?2
+             AND {category_sql}
+             AND COALESCE(mt.bypass_signals, 0) = 0
+             AND mt.last_received_at >= ?3
+             AND e.stream_key IS NULL
+         )"
+    );
+    let mut statement = connection.prepare_cached(&sql).storage()?;
+    match category {
+        Some(cat) => statement.query_row(
+            params![mailbox_id, account_id, min_last_received_at, cat.code()],
+            |row| row.get::<_, bool>(0),
+        ),
+        None => statement.query_row(
             params![mailbox_id, account_id, min_last_received_at],
             |row| row.get::<_, bool>(0),
-        )
-        .storage()
+        ),
+    }
+    .storage()
 }
 
 fn map_raw_burst_entry(row: &rusqlite::Row<'_>) -> rusqlite::Result<RawBurstEntry> {

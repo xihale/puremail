@@ -3372,6 +3372,7 @@ fn get_burst_bundle_reloads_beyond_100_newer_threads_and_reflects_live_updates()
             inbox,
             stream_key,
             &bundle_id,
+            None,
             &BurstBundleConfig::default(),
         )
         .unwrap()
@@ -3418,6 +3419,7 @@ fn get_burst_bundle_reloads_beyond_100_newer_threads_and_reflects_live_updates()
             inbox,
             stream_key,
             &bundle_id,
+            None,
             &BurstBundleConfig::default(),
         )
         .unwrap()
@@ -3475,6 +3477,7 @@ fn get_burst_bundle_respects_bypass_unbundled_and_instant_cadence() {
             inbox,
             stream_key,
             &bundle_id,
+            None,
             &BurstBundleConfig::default(),
         )
         .unwrap()
@@ -3498,6 +3501,7 @@ fn get_burst_bundle_respects_bypass_unbundled_and_instant_cadence() {
             inbox,
             stream_key,
             &bundle_id,
+            None,
             &BurstBundleConfig {
                 unbundled_bundle_ids: vec![bundle_id.clone()],
                 ..BurstBundleConfig::default()
@@ -3514,6 +3518,7 @@ fn get_burst_bundle_respects_bypass_unbundled_and_instant_cadence() {
             inbox,
             stream_key,
             &bundle_id,
+            None,
             &BurstBundleConfig {
                 unbundled_bundle_ids: vec![canonical_unbundle_key],
                 ..BurstBundleConfig::default()
@@ -3529,6 +3534,7 @@ fn get_burst_bundle_respects_bypass_unbundled_and_instant_cadence() {
             inbox,
             stream_key,
             &bundle_id,
+            None,
             &BurstBundleConfig {
                 instant_stream_rules: vec![mail_model::InstantStreamRule {
                     account_id: Some("alice".into()),
@@ -3547,6 +3553,7 @@ fn get_burst_bundle_respects_bypass_unbundled_and_instant_cadence() {
             inbox,
             stream_key,
             &bundle_id,
+            None,
             &BurstBundleConfig {
                 instant_stream_rules: vec![mail_model::InstantStreamRule {
                     account_id: Some("bob".into()),
@@ -3566,6 +3573,7 @@ fn get_burst_bundle_respects_bypass_unbundled_and_instant_cadence() {
                 inbox,
                 stream_key,
                 &bundle_id,
+                None,
                 &BurstBundleConfig::default(),
             )
             .unwrap()
@@ -3578,6 +3586,7 @@ fn get_burst_bundle_respects_bypass_unbundled_and_instant_cadence() {
                 inbox,
                 stream_key,
                 "burst:alice:1:list:builds.lists.example.org:999",
+                None,
                 &BurstBundleConfig::default(),
             )
             .unwrap()
@@ -3697,6 +3706,7 @@ fn burst_paths_exclude_all_persisted_bypass_signal_bits() {
             inbox,
             stream_key,
             &bundle_id,
+            None,
             &BurstBundleConfig::default(),
         )
         .unwrap()
@@ -3962,6 +3972,7 @@ fn get_burst_bundle_excludes_non_latest_otp_security_and_human_correspondent_byp
             inbox,
             &stream_key,
             &bundle_id,
+            None,
             &BurstBundleConfig::default(),
         )
         .unwrap()
@@ -4009,7 +4020,7 @@ fn get_burst_bundle_query_plan_uses_stream_index_and_mailbox_thread_pk() {
     }
     store.insert_messages("alice", inbox, &batch).unwrap();
 
-    let sql = get_burst_bundle_sql();
+    let sql = get_burst_bundle_sql(None);
     let stream_key = "list:s0.lists.example.org";
     let min_last_received_at = base_ts - 3_600_000;
 
@@ -4119,7 +4130,7 @@ fn get_burst_bundle_handles_malformed_ids_boundaries_legacy_nulls_and_chunked_at
     ] {
         assert!(
             store
-                .get_burst_bundle("alice", inbox, stream_key, bad_id, &config)
+                .get_burst_bundle("alice", inbox, stream_key, bad_id, None, &config)
                 .unwrap()
                 .is_none(),
             "expected None for invalid bundle_id {bad_id:?}"
@@ -4128,7 +4139,14 @@ fn get_burst_bundle_handles_malformed_ids_boundaries_legacy_nulls_and_chunked_at
 
     let original_bundle_id = format!("burst:alice:{inbox}:{stream_key}:{base_ts}");
     let loaded = store
-        .get_burst_bundle("alice", inbox, stream_key, &original_bundle_id, &config)
+        .get_burst_bundle(
+            "alice",
+            inbox,
+            stream_key,
+            &original_bundle_id,
+            None,
+            &config,
+        )
         .unwrap()
         .expect("expected initial cluster A");
     match loaded {
@@ -4157,14 +4175,28 @@ fn get_burst_bundle_handles_malformed_ids_boundaries_legacy_nulls_and_chunked_at
 
     assert!(
         store
-            .get_burst_bundle("alice", inbox, stream_key, &original_bundle_id, &config)
+            .get_burst_bundle(
+                "alice",
+                inbox,
+                stream_key,
+                &original_bundle_id,
+                None,
+                &config,
+            )
             .unwrap()
             .is_none(),
         "stale bundle_id must return None once an older thread shifts window_start"
     );
     let shifted_bundle_id = format!("burst:alice:{inbox}:{stream_key}:{shifted_start}");
     let shifted = store
-        .get_burst_bundle("alice", inbox, stream_key, &shifted_bundle_id, &config)
+        .get_burst_bundle(
+            "alice",
+            inbox,
+            stream_key,
+            &shifted_bundle_id,
+            None,
+            &config,
+        )
         .unwrap()
         .expect("expected shifted cluster A with 4 members");
     match shifted {
@@ -4181,7 +4213,14 @@ fn get_burst_bundle_handles_malformed_ids_boundaries_legacy_nulls_and_chunked_at
         })
         .unwrap();
     let legacy_loaded = store
-        .get_burst_bundle("alice", inbox, stream_key, &shifted_bundle_id, &config)
+        .get_burst_bundle(
+            "alice",
+            inbox,
+            stream_key,
+            &shifted_bundle_id,
+            None,
+            &config,
+        )
         .unwrap()
         .expect("expected legacy fallback to recover bundle with NULL stream_key");
     match legacy_loaded {
@@ -4232,6 +4271,7 @@ fn get_burst_bundle_handles_malformed_ids_boundaries_legacy_nulls_and_chunked_at
             inbox,
             chunk_stream_key,
             &chunk_bundle_id,
+            None,
             &BurstBundleConfig {
                 window_ms: 60 * 60_000,
                 min_threads: 3,
@@ -4347,7 +4387,14 @@ fn get_burst_bundle_scale_correctness_and_latency() {
 
     // Verify exact bundle membership and bypass exclusion
     let bundle = store
-        .get_burst_bundle("alice", inbox, &target_stream_key, &bundle_id, &config)
+        .get_burst_bundle(
+            "alice",
+            inbox,
+            &target_stream_key,
+            &bundle_id,
+            None,
+            &config,
+        )
         .unwrap()
         .expect("expected target burst bundle at scale");
     let expected_thread_ids: Vec<i64> = match &bundle {
@@ -4376,7 +4423,7 @@ fn get_burst_bundle_scale_correctness_and_latency() {
 
     // Verify identical membership against the legacy full-mailbox scan
     let connection = store.read();
-    let legacy_sql = get_burst_bundle_legacy_fallback_sql();
+    let legacy_sql = get_burst_bundle_legacy_fallback_sql(None);
     let min_last_received_at = target_window_start.saturating_sub(config.window_ms.max(60_000));
     let mut legacy_stmt = connection.prepare(&legacy_sql).unwrap();
     let legacy_entries: Vec<RawBurstEntry> = legacy_stmt
@@ -4406,7 +4453,7 @@ fn get_burst_bundle_scale_correctness_and_latency() {
     }
 
     // Measure before-and-after SQL + row-mapping latency
-    let indexed_sql = get_burst_bundle_sql();
+    let indexed_sql = get_burst_bundle_sql(None);
     let mut indexed_stmt = connection.prepare(&indexed_sql).unwrap();
     let mut legacy_times = Vec::new();
     let mut indexed_times = Vec::new();
@@ -4450,4 +4497,125 @@ fn get_burst_bundle_scale_correctness_and_latency() {
         indexed_median < legacy_median,
         "expected indexed SQL ({indexed_median:?}) to be faster than legacy scan ({legacy_median:?})"
     );
+}
+
+#[test]
+fn get_burst_bundle_scopes_to_category_matching_list_inbox_items() {
+    let (store, _directory, inbox, _) = setup();
+    let base_ts: i64 = 1_765_880_000_000;
+    let mut batch = Vec::new();
+    for i in 0..3u32 {
+        batch.push(automated_message(
+            10 + i,
+            &format!("upd-{i}@stitch.example.org"),
+            ("google-labs-stitch[bot]", "notifications@github.com"),
+            &format!("Re: [repo] feat #{i}"),
+            base_ts + (i as i64) * 60_000,
+            Some("repo <repo.github.com>"),
+            false,
+        ));
+    }
+    // Same stream within the burst window, but categorized as Promotions instead of Updates.
+    batch.push(automated_message(
+        99,
+        "promo-bridge@stitch.example.org",
+        ("google-labs-stitch[bot]", "notifications@github.com"),
+        "Weekly digest promo",
+        base_ts - 60_000,
+        Some("repo <repo.github.com>"),
+        false,
+    ));
+    store.insert_messages("alice", inbox, &batch).unwrap();
+
+    // Force the 3 threads into Updates and the older bridging thread into Promotions.
+    store
+        .write(|tx| {
+            tx.execute(
+                "UPDATE email SET category = ?1 WHERE message_id LIKE 'upd-%'",
+                [Category::Updates.code()],
+            )
+            .storage()?;
+            tx.execute(
+                "UPDATE email SET category = ?1 WHERE message_id = 'promo-bridge@stitch.example.org'",
+                [Category::Promotions.code()],
+            )
+            .storage()?;
+            tx.execute(
+                "UPDATE mailbox_thread SET category = ?1
+                 WHERE latest_email_id IN (SELECT id FROM email WHERE message_id LIKE 'upd-%')",
+                [Category::Updates.code()],
+            )
+            .storage()?;
+            tx.execute(
+                "UPDATE mailbox_thread SET category = ?1
+                 WHERE latest_email_id IN (SELECT id FROM email WHERE message_id = 'promo-bridge@stitch.example.org')",
+                [Category::Promotions.code()],
+            )
+            .storage()?;
+            Ok(())
+        })
+        .unwrap();
+
+    let config = BurstBundleConfig::default();
+    let page = store
+        .list_inbox_items(
+            ThreadScope::Mailbox(inbox),
+            &ThreadFilter::default(),
+            Some(Category::Updates),
+            None,
+            50,
+            &config,
+        )
+        .unwrap();
+    let (bundle_id, stream_key) = page
+        .items
+        .into_iter()
+        .find_map(|item| match item {
+            InboxListItem::BurstBundle {
+                bundle_id,
+                stream_key,
+                total_count,
+                ..
+            } => {
+                assert_eq!(total_count, 3);
+                Some((bundle_id, stream_key))
+            }
+            _ => None,
+        })
+        .expect("expected Updates burst bundle");
+
+    // Without category filtering, the Promotions thread shifts window_start and breaks the lookup.
+    assert!(
+        store
+            .get_burst_bundle("alice", inbox, &stream_key, &bundle_id, None, &config)
+            .unwrap()
+            .is_none()
+    );
+
+    // Passing the originating category matches list_inbox_items identically.
+    let loaded = store
+        .get_burst_bundle(
+            "alice",
+            inbox,
+            &stream_key,
+            &bundle_id,
+            Some(Category::Updates),
+            &config,
+        )
+        .unwrap()
+        .expect("expected Updates burst bundle when category is passed");
+    match loaded {
+        InboxListItem::BurstBundle {
+            bundle_id: loaded_id,
+            total_count,
+            threads,
+            ..
+        } => {
+            assert_eq!(loaded_id, bundle_id);
+            assert_eq!(total_count, 3);
+            assert_eq!(threads.len(), 3);
+            assert!(threads.iter().all(|t| t.category == Category::Updates));
+        }
+        other => panic!("expected BurstBundle, got {other:?}"),
+    }
 }

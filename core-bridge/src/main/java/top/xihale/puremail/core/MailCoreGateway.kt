@@ -131,6 +131,7 @@ interface MailCoreGateway {
         mailboxId: String,
         streamKey: String,
         bundleId: String,
+        category: Category? = null,
         config: BurstBundleConfig = BurstBundleConfig(),
     ): InboxListItem.BurstBundle? = null
 

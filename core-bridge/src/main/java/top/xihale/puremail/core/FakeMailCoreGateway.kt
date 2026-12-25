@@ -739,6 +739,7 @@ class FakeMailCoreGateway(
         mailboxId: String,
         streamKey: String,
         bundleId: String,
+        category: Category?,
         config: BurstBundleConfig,
     ): InboxListItem.BurstBundle? {
         val unbundleKey = BurstBundleConfig.streamUnbundleKey(accountId, mailboxId, streamKey)
@@ -752,7 +753,7 @@ class FakeMailCoreGateway(
             listInboxItems(
                 scope = ThreadScope.Mailbox(mailboxId),
                 filter = ThreadFilter(accountIds = listOf(accountId)),
-                category = null,
+                category = category,
                 cursor = null,
                 limit = Int.MAX_VALUE,
                 config = config,

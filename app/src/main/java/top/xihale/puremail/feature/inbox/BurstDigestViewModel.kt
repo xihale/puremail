@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.xihale.puremail.R
+import top.xihale.puremail.core.Category
 import top.xihale.puremail.core.DeliveryMode
 import top.xihale.puremail.core.InboxListItem
 import top.xihale.puremail.core.Keyword
@@ -92,6 +93,7 @@ class BurstDigestViewModel(
     val mailboxId: String,
     val streamKey: String,
     val bundleId: String,
+    val category: Category? = null,
     private val initialStreamLabel: String = "",
     private val initialWindowStart: Double = 0.0,
     private val initialWindowEnd: Double = 0.0,
@@ -135,6 +137,7 @@ class BurstDigestViewModel(
                 mailboxId = mailboxId,
                 streamKey = streamKey,
                 bundleId = bundleId,
+                category = category,
                 memberThreadIds = initialMemberThreadIds,
                 fallbackStreamLabel = initialStreamLabel,
                 fallbackWindowStart = initialWindowStart,
@@ -344,7 +347,8 @@ class BurstDigestViewModel(
             mailboxId: String,
             streamKey: String,
             bundleId: String,
-        ): String = "burst_digest_${accountId}_${mailboxId}_${streamKey}_$bundleId"
+            category: Category? = null,
+        ): String = "burst_digest_${accountId}_${mailboxId}_${streamKey}_${bundleId}_${category?.name.orEmpty()}"
     }
 
     class Factory(
@@ -354,6 +358,7 @@ class BurstDigestViewModel(
         private val mailboxId: String,
         private val streamKey: String,
         private val bundleId: String,
+        private val category: Category? = null,
         private val initialStreamLabel: String = "",
         private val initialWindowStart: Double = 0.0,
         private val initialWindowEnd: Double = 0.0,
@@ -368,6 +373,7 @@ class BurstDigestViewModel(
                 mailboxId = mailboxId,
                 streamKey = streamKey,
                 bundleId = bundleId,
+                category = category,
                 initialStreamLabel = initialStreamLabel,
                 initialWindowStart = initialWindowStart,
                 initialWindowEnd = initialWindowEnd,

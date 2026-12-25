@@ -30,6 +30,7 @@ import top.xihale.puremail.feature.attachment.AttachmentPreviewScreen
 import top.xihale.puremail.feature.compose.ComposeInitialParams
 import top.xihale.puremail.feature.compose.ComposeMode
 import top.xihale.puremail.feature.compose.ComposeScreen
+import top.xihale.puremail.core.Category
 import top.xihale.puremail.feature.inbox.BurstDigestScreen
 import top.xihale.puremail.feature.inbox.MailboxScreen
 import top.xihale.puremail.feature.onboarding.OnboardingScreen
@@ -112,6 +113,7 @@ sealed interface Route {
         val mailboxId: String,
         val windowStart: Double,
         val windowEnd: Double,
+        val categoryName: String? = null,
         val memberThreadIds: List<String> = emptyList(),
     ) : Route
 
@@ -577,7 +579,7 @@ fun PureMailRouteContent(
                         val queueId = RouteLaunchState.registerThreadQueue(queue)
                         onNavigate(Route.Thread(threadId = threadId, mailboxId = mailboxId, queueId = queueId))
                     },
-                    onOpenBurstDigest = { bundle ->
+                    onOpenBurstDigest = { bundle, category ->
                         onNavigate(
                             Route.BurstDigest(
                                 bundleId = bundle.bundleId,
@@ -587,6 +589,7 @@ fun PureMailRouteContent(
                                 mailboxId = bundle.mailboxId,
                                 windowStart = bundle.windowStart,
                                 windowEnd = bundle.windowEnd,
+                                categoryName = category?.name,
                             ),
                         )
                     },
@@ -799,6 +802,7 @@ fun PureMailRouteContent(
                     mailboxId = route.mailboxId,
                     streamKey = route.streamKey,
                     bundleId = route.bundleId,
+                    category = Category.entries.firstOrNull { it.name == route.categoryName },
                     initialStreamLabel = fallbackLabel,
                     initialWindowStart = route.windowStart,
                     initialWindowEnd = route.windowEnd,

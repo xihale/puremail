@@ -1144,7 +1144,7 @@ class MailboxViewModel(
             ThreadFilter()
         }
 
-    private fun activeCategoryOrNull(): Category? = activeCategoryFor(_uiState.value.scope, _uiState.value.selectedCategory)
+    internal fun activeCategoryOrNull(): Category? = activeCategoryFor(_uiState.value.scope, _uiState.value.selectedCategory)
 
     private fun currentBurstConfig(): BurstBundleConfig {
         val scopedAccountId =
@@ -2437,7 +2437,6 @@ class MailboxViewModel(
                         rebuildBundle(
                             template = template,
                             threads = remaining,
-                            keepBundleId = false,
                         )
                     val newIdx = result.size
                     result.add(newBundle)
@@ -2506,7 +2505,6 @@ class MailboxViewModel(
                                         rebuildBundle(
                                             template = item,
                                             threads = combined,
-                                            keepBundleId = false,
                                         )
                                     matchingSingleIndices.drop(1).forEach { removedIndices.add(it) }
                                     trailingSingles.remove(groupKey)
@@ -2623,22 +2621,16 @@ class MailboxViewModel(
         private fun rebuildBundle(
             template: InboxListItem.BurstBundle,
             threads: List<ThreadSummary>,
-            keepBundleId: Boolean = true,
         ): InboxListItem.BurstBundle {
             val windowStart = threads.minOf { it.lastReceivedAt }
             val windowEnd = threads.maxOf { it.lastReceivedAt }
-            val bundleId =
-                if (keepBundleId) {
-                    template.bundleId
-                } else {
-                    val prefix =
-                        BurstBundleConfig.streamUnbundleKey(
-                            accountId = template.accountId,
-                            mailboxId = template.mailboxId,
-                            streamKey = template.streamKey,
-                        )
-                    "$prefix:${windowStart.toLong()}"
-                }
+            val prefix =
+                BurstBundleConfig.streamUnbundleKey(
+                    accountId = template.accountId,
+                    mailboxId = template.mailboxId,
+                    streamKey = template.streamKey,
+                )
+            val bundleId = "$prefix:${windowStart.toLong()}"
             return template.copy(
                 bundleId = bundleId,
                 windowStart = windowStart,
@@ -2685,12 +2677,11 @@ class MailboxViewModel(
                     subjLower.contains("otp") ||
                     subjLower.contains("2fa")
             if (thread.category == Category.PRIMARY ||
+                thread.bypassSignals.any() ||
                 thread.isFlagged ||
                 thread.remindAt != null ||
                 thread.reminded ||
-                thread.bypassSignals.userRepliedOrStarred ||
                 thread.latest.isAnswered ||
-                thread.bypassSignals.hasCalendar ||
                 hasCalendarAttachment ||
                 isOtpOrAlert
             ) {
