@@ -15,6 +15,7 @@ const NO_MAILBOX: i64 = -1;
 const MAX_THREAD_ATTACHMENT_PREVIEWS: usize = 10;
 const MAX_BURST_LOOKAHEAD_ROWS: u32 = 50;
 const ATTACHMENT_HYDRATION_CHUNK_SIZE: usize = 500;
+const THREAD_LOOKUP_CHUNK_SIZE: usize = 500;
 
 #[derive(Deserialize)]
 struct StoredAttachmentMeta {
@@ -482,6 +483,102 @@ impl Store {
             threads,
             next_cursor,
         })
+    }
+
+    pub fn thread_summaries_by_ids(
+        &self,
+        thread_ids: &[i64],
+        account_id: Option<&str>,
+        preferred_mailbox_id: Option<i64>,
+    ) -> Result<Vec<ThreadSummary>> {
+        if thread_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let mut seen_ids = HashSet::with_capacity(thread_ids.len());
+        let unique_thread_ids: Vec<i64> = thread_ids
+            .iter()
+            .copied()
+            .filter(|id| seen_ids.insert(*id))
+            .collect();
+        if unique_thread_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let account_id = account_id.map(str::trim).filter(|id| !id.is_empty());
+        let connection = self.read();
+        let mut by_thread: HashMap<i64, (u8, ThreadSummary)> =
+            HashMap::with_capacity(unique_thread_ids.len());
+
+        for chunk in unique_thread_ids.chunks(THREAD_LOOKUP_CHUNK_SIZE) {
+            let mut values: Vec<Box<dyn ToSql>> = Vec::with_capacity(chunk.len() + 1);
+            let placeholders = bound_list(chunk, &mut values);
+            let account_sql = match account_id {
+                Some(account_id) => {
+                    let index = values.len() + 1;
+                    values.push(Box::new(account_id.to_owned()));
+                    format!("\n               AND mt.account_id = ?{index}")
+                }
+                None => String::new(),
+            };
+            let sql = format!(
+                "SELECT mt.thread_id, mt.mailbox_id, mt.message_count, mt.unread_count, mt.is_flagged,
+                   mt.has_attachment, mt.last_received_at, mt.category, mt.remind_at, mt.reminded,
+                   mt.bypass_signals, mt.unified, {SCOPED_EMAIL_COLUMNS}
+                 FROM mailbox_thread mt
+                 JOIN mailbox m ON m.id = mt.mailbox_id
+                 JOIN email e ON e.id = mt.latest_email_id
+                 LEFT JOIN email_mailbox em ON em.mailbox_id = mt.mailbox_id AND em.email_id = e.id
+                 WHERE mt.thread_id IN ({placeholders})
+                   AND (m.role IS NULL OR m.role = 'inbox')
+                   AND (mt.unified = 0 OR mt.remind_at IS NULL){account_sql}"
+            );
+            let mut statement = connection.prepare(&sql).storage()?;
+            let rows = statement
+                .query_map(params_from_iter(values.iter()), |row| {
+                    let unified: bool = row.get(11)?;
+                    let summary = thread_summary_from_row(row, 0, 12)?;
+                    Ok((unified, summary))
+                })
+                .storage()?;
+
+            for row in rows {
+                let (unified, summary) = row.storage()?;
+                let priority = if preferred_mailbox_id == Some(summary.mailbox_id) {
+                    0
+                } else if unified {
+                    1
+                } else {
+                    2
+                };
+                match by_thread.get_mut(&summary.thread_id) {
+                    Some((existing_priority, existing_summary)) => {
+                        if priority < *existing_priority
+                            || (priority == *existing_priority
+                                && summary.mailbox_id < existing_summary.mailbox_id)
+                        {
+                            *existing_priority = priority;
+                            *existing_summary = summary;
+                        }
+                    }
+                    None => {
+                        by_thread.insert(summary.thread_id, (priority, summary));
+                    }
+                }
+            }
+        }
+
+        let mut threads: Vec<ThreadSummary> = by_thread
+            .into_values()
+            .map(|(_, summary)| summary)
+            .collect();
+        threads.sort_by(|a, b| {
+            b.last_received_at
+                .cmp(&a.last_received_at)
+                .then_with(|| b.thread_id.cmp(&a.thread_id))
+        });
+        hydrate_thread_attachments(&connection, &mut threads)?;
+        Ok(threads)
     }
 
     /// Projects read-time virtual burst bundles over `mailbox_thread` without mutating

@@ -5189,3 +5189,549 @@ fn get_burst_bundle_bounded_stream_benchmark_5000_messages_21_active() {
         "expected bounded SQL ({bounded_median:?}) to be faster than unbounded SQL ({unbounded_median:?})"
     );
 }
+
+#[test]
+fn thread_summaries_by_ids_hydrates_attachments_unread_counts_and_respects_mailbox_preference() {
+    let (store, _directory) = test_support::store();
+    store
+        .insert_account(&test_support::account("alice"))
+        .unwrap();
+    store.insert_account(&test_support::account("bob")).unwrap();
+    let mb = |name: &str, role| RemoteMailbox {
+        remote_name: name.into(),
+        name: name.into(),
+        depth: 0,
+        role,
+        selectable: true,
+    };
+    store
+        .replace_mailboxes(
+            "alice",
+            &[
+                mb("INBOX", Some(MailboxRole::Inbox)),
+                mb("Projects", None),
+                mb("Receipts", None),
+                mb("Archive", Some(MailboxRole::Archive)),
+                mb("Trash", Some(MailboxRole::Trash)),
+                mb("Junk", Some(MailboxRole::Junk)),
+                mb("Sent", Some(MailboxRole::Sent)),
+                mb("Drafts", Some(MailboxRole::Drafts)),
+            ],
+        )
+        .unwrap();
+    store
+        .replace_mailboxes("bob", &[mb("INBOX", Some(MailboxRole::Inbox))])
+        .unwrap();
+
+    let alice_mailboxes = store.list_mailboxes(Some("alice")).unwrap();
+    let id_of = |name: &str| {
+        alice_mailboxes
+            .iter()
+            .find(|m| m.remote_name == name)
+            .unwrap()
+            .id
+    };
+    let inbox = id_of("INBOX");
+    let projects = id_of("Projects");
+    let receipts = id_of("Receipts");
+    let archive = id_of("Archive");
+    let trash = id_of("Trash");
+    let junk = id_of("Junk");
+    let sent = id_of("Sent");
+    let drafts = id_of("Drafts");
+    let bob_inbox = store
+        .mailbox_by_role("bob", MailboxRole::Inbox)
+        .unwrap()
+        .unwrap()
+        .id;
+
+    // Thread 1: exists in both INBOX (with attachment + 1 unread) and Projects (custom folder)
+    let mut msg_inbox = message(1, "shared@x", &[], 2_000, true);
+    msg_inbox.headers.has_attachment = true;
+    let msg_inbox_reply = message(2, "shared-reply@x", &["shared@x"], 3_000, false);
+    store
+        .insert_messages("alice", inbox, &[msg_inbox, msg_inbox_reply])
+        .unwrap();
+    let shared_inbox_email = store
+        .list_threads(
+            ThreadScope::Mailbox(inbox),
+            &ThreadFilter::default(),
+            None,
+            None,
+            10,
+        )
+        .unwrap()
+        .threads[0]
+        .thread_id;
+    let shared_emails = store
+        .thread_emails(shared_inbox_email, Some(inbox))
+        .unwrap();
+    let root_email_id = shared_emails
+        .iter()
+        .find(|e| e.subject.as_deref() == Some("Subject 1"))
+        .unwrap()
+        .id;
+    store
+        .save_body(
+            root_email_id,
+            &RenderedBody {
+                html: None,
+                text: "see attached".into(),
+                attachments: vec![mail_model::Attachment {
+                    index: 0,
+                    filename: "spec.pdf".into(),
+                    mime_type: "application/pdf".into(),
+                    size: 2048,
+                }],
+                has_remote_content: false,
+                bcc: Vec::new(),
+                calendar: None,
+                unsubscribe: None,
+            },
+        )
+        .unwrap();
+    // Copy same thread message into Projects custom folder so thread lives in both INBOX and Projects
+    let mut msg_projects = message(10, "shared@x", &[], 2_000, false);
+    msg_projects.headers.has_attachment = true;
+    store
+        .insert_messages("alice", projects, &[msg_projects])
+        .unwrap();
+
+    // Thread 2: lives only in Receipts custom folder
+    store
+        .insert_messages(
+            "alice",
+            receipts,
+            &[message(20, "receipt@x", &[], 4_000, false)],
+        )
+        .unwrap();
+    let receipt_thread_id = store
+        .list_threads(
+            ThreadScope::Mailbox(receipts),
+            &ThreadFilter::default(),
+            None,
+            None,
+            10,
+        )
+        .unwrap()
+        .threads[0]
+        .thread_id;
+
+    // Threads in excluded roles: Archive, Trash, Junk, Sent, Drafts
+    let mut excluded_thread_ids = Vec::new();
+    for (idx, mb_id) in [archive, trash, junk, sent, drafts].into_iter().enumerate() {
+        let uid = 100 + idx as u32;
+        store
+            .insert_messages(
+                "alice",
+                mb_id,
+                &[message(
+                    uid,
+                    &format!("excluded-{idx}@x"),
+                    &[],
+                    5_000 + idx as i64,
+                    false,
+                )],
+            )
+            .unwrap();
+        let tid = store
+            .list_threads(
+                ThreadScope::Mailbox(mb_id),
+                &ThreadFilter::default(),
+                None,
+                None,
+                10,
+            )
+            .unwrap()
+            .threads[0]
+            .thread_id;
+        excluded_thread_ids.push(tid);
+    }
+
+    // Snoozed inbox thread should be excluded (matches list_threads Unified / Inbox visibility)
+    store
+        .insert_messages(
+            "alice",
+            inbox,
+            &[message(30, "snoozed@x", &[], 6_000, false)],
+        )
+        .unwrap();
+    let snoozed_thread = store
+        .list_threads(
+            ThreadScope::Mailbox(inbox),
+            &ThreadFilter::default(),
+            None,
+            None,
+            10,
+        )
+        .unwrap()
+        .threads
+        .into_iter()
+        .find(|t| t.latest.subject.as_deref() == Some("Subject 30"))
+        .unwrap();
+    store
+        .set_reminder(snoozed_thread.latest.id, 9_999_999_999)
+        .unwrap();
+
+    // Bob's inbox thread
+    store
+        .insert_messages("bob", bob_inbox, &[message(40, "bob@x", &[], 7_000, false)])
+        .unwrap();
+    let bob_thread_id = store
+        .list_threads(
+            ThreadScope::Mailbox(bob_inbox),
+            &ThreadFilter::default(),
+            None,
+            None,
+            10,
+        )
+        .unwrap()
+        .threads[0]
+        .thread_id;
+
+    // Empty input returns empty immediately
+    assert!(
+        store
+            .thread_summaries_by_ids(&[], Some("alice"), Some(inbox))
+            .unwrap()
+            .is_empty()
+    );
+
+    // Query all IDs for alice with no preferred mailbox -> INBOX preferred over Projects;
+    // excluded folders, snoozed inbox, and Bob's thread are omitted.
+    let mut query_ids = vec![
+        shared_inbox_email,
+        shared_inbox_email, // duplicate ID should deduplicate cleanly
+        receipt_thread_id,
+        snoozed_thread.thread_id,
+        bob_thread_id,
+        999_999, // deleted / non-existent thread ID
+    ];
+    query_ids.extend_from_slice(&excluded_thread_ids);
+
+    let results = store
+        .thread_summaries_by_ids(&query_ids, Some("alice"), None)
+        .unwrap();
+    assert_eq!(results.len(), 2);
+    // Sorted by last_received_at descending: receipt (4_000) then shared (3_000)
+    assert_eq!(results[0].thread_id, receipt_thread_id);
+    assert_eq!(results[0].mailbox_id, receipts);
+    assert_eq!(results[0].unread_count, 1);
+
+    assert_eq!(results[1].thread_id, shared_inbox_email);
+    assert_eq!(
+        results[1].mailbox_id, inbox,
+        "should prefer unified INBOX over custom folder"
+    );
+    assert_eq!(results[1].unread_count, 1);
+    assert_eq!(results[1].message_count, 2);
+    assert!(results[1].has_attachment);
+    assert_eq!(results[1].attachments.len(), 1);
+    assert_eq!(results[1].attachments[0].filename, "spec.pdf");
+
+    // Passing preferred_mailbox_id = Some(projects) prefers Projects over INBOX
+    let preferred_projects = store
+        .thread_summaries_by_ids(&[shared_inbox_email], Some("alice"), Some(projects))
+        .unwrap();
+    assert_eq!(preferred_projects.len(), 1);
+    assert_eq!(preferred_projects[0].mailbox_id, projects);
+
+    // Passing preferred_mailbox_id = Some(archive) still excludes Archive threads
+    let archived_only = store
+        .thread_summaries_by_ids(&excluded_thread_ids, Some("alice"), Some(archive))
+        .unwrap();
+    assert!(archived_only.is_empty());
+
+    // Passing account_id = None returns matching threads across accounts
+    let cross_account = store
+        .thread_summaries_by_ids(&[shared_inbox_email, bob_thread_id], None, None)
+        .unwrap();
+    assert_eq!(cross_account.len(), 2);
+    assert_eq!(cross_account[0].thread_id, bob_thread_id);
+    assert_eq!(cross_account[1].thread_id, shared_inbox_email);
+}
+
+#[test]
+fn thread_summaries_by_ids_chunks_large_inputs_and_uses_thread_index() {
+    let (store, _directory, inbox, _) = setup();
+    let total = 620usize;
+    let messages: Vec<FetchedMessage> = (1..=total)
+        .map(|i| {
+            message(
+                i as u32,
+                &format!("bulk-{i}@x"),
+                &[],
+                10_000 + i as i64,
+                false,
+            )
+        })
+        .collect();
+    store.insert_messages("alice", inbox, &messages).unwrap();
+
+    let all_ids: Vec<i64> = {
+        let conn = store.read();
+        let mut stmt = conn
+            .prepare("SELECT thread_id FROM mailbox_thread WHERE mailbox_id = ?1")
+            .unwrap();
+        stmt.query_map([inbox], |row| row.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap()
+    };
+    assert_eq!(all_ids.len(), total);
+
+    // Verify EXPLAIN QUERY PLAN uses mailbox_thread_by_thread index
+    let plan: Vec<String> = {
+        let conn = store.read();
+        let mut stmt = conn
+            .prepare(
+                "EXPLAIN QUERY PLAN
+                 SELECT mt.thread_id
+                 FROM mailbox_thread mt
+                 JOIN mailbox m ON m.id = mt.mailbox_id
+                 JOIN email e ON e.id = mt.latest_email_id
+                 LEFT JOIN email_mailbox em ON em.mailbox_id = mt.mailbox_id AND em.email_id = e.id
+                 WHERE mt.thread_id IN (?1, ?2)
+                   AND (m.role IS NULL OR m.role = 'inbox')
+                   AND (mt.unified = 0 OR mt.remind_at IS NULL)
+                   AND mt.account_id = ?3",
+            )
+            .unwrap();
+        stmt.query_map(params![all_ids[0], all_ids[1], "alice"], |row| {
+            row.get::<_, String>(3)
+        })
+        .unwrap()
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .unwrap()
+    };
+    assert!(
+        plan.iter()
+            .any(|line| line.contains("mailbox_thread_by_thread")),
+        "expected query plan to use mailbox_thread_by_thread index, got: {plan:?}"
+    );
+
+    let results = store
+        .thread_summaries_by_ids(&all_ids, Some("alice"), Some(inbox))
+        .unwrap();
+    assert_eq!(results.len(), total);
+    assert!(
+        results
+            .windows(2)
+            .all(|pair| pair[0].last_received_at >= pair[1].last_received_at)
+    );
+}
+
+#[test]
+fn benchmark_digest_hydration_waterfall_vs_batch_thread_lookup() {
+    let (store, _directory) = test_support::store();
+    store
+        .insert_account(&test_support::account("alice"))
+        .unwrap();
+    let custom_folder_count = 20usize;
+    let mut remote_mailboxes = vec![
+        RemoteMailbox {
+            remote_name: "INBOX".into(),
+            name: "INBOX".into(),
+            depth: 0,
+            role: Some(MailboxRole::Inbox),
+            selectable: true,
+        },
+        RemoteMailbox {
+            remote_name: "Archive".into(),
+            name: "Archive".into(),
+            depth: 0,
+            role: Some(MailboxRole::Archive),
+            selectable: true,
+        },
+    ];
+    for idx in 0..custom_folder_count {
+        remote_mailboxes.push(RemoteMailbox {
+            remote_name: format!("Folder-{idx:02}"),
+            name: format!("Folder-{idx:02}"),
+            depth: 0,
+            role: None,
+            selectable: true,
+        });
+    }
+    store.replace_mailboxes("alice", &remote_mailboxes).unwrap();
+
+    let mailboxes = store.list_mailboxes(Some("alice")).unwrap();
+    let inbox = mailboxes
+        .iter()
+        .find(|m| m.role == Some(MailboxRole::Inbox))
+        .unwrap()
+        .id;
+    let archive = mailboxes
+        .iter()
+        .find(|m| m.role == Some(MailboxRole::Archive))
+        .unwrap()
+        .id;
+    let custom_ids: Vec<i64> = mailboxes
+        .iter()
+        .filter(|m| m.role.is_none())
+        .map(|m| m.id)
+        .collect();
+    assert_eq!(custom_ids.len(), custom_folder_count);
+
+    // Seed 120 threads in INBOX and 120 threads in each of the 20 custom folders
+    let inbox_msgs: Vec<FetchedMessage> = (0..120)
+        .map(|i| {
+            message(
+                1 + i as u32,
+                &format!("inbox-{i}@x"),
+                &[],
+                1_700_000_000_000 + i as i64 * 1_000,
+                false,
+            )
+        })
+        .collect();
+    store.insert_messages("alice", inbox, &inbox_msgs).unwrap();
+
+    for (folder_idx, &folder_id) in custom_ids.iter().enumerate() {
+        let msgs: Vec<FetchedMessage> = (0..120)
+            .map(|i| {
+                message(
+                    1 + i as u32,
+                    &format!("f{folder_idx}-{i}@x"),
+                    &[],
+                    1_700_000_000_000 + (folder_idx * 200 + i) as i64 * 1_000,
+                    false,
+                )
+            })
+            .collect();
+        store.insert_messages("alice", folder_id, &msgs).unwrap();
+    }
+
+    // Seed 1 archived member thread so the legacy waterfall cannot short-circuit early
+    store
+        .insert_messages(
+            "alice",
+            archive,
+            &[message(
+                1,
+                "archived-digest@x",
+                &[],
+                1_700_000_999_000,
+                false,
+            )],
+        )
+        .unwrap();
+
+    let inbox_threads = store
+        .list_threads(
+            ThreadScope::Mailbox(inbox),
+            &ThreadFilter::default(),
+            None,
+            None,
+            5,
+        )
+        .unwrap()
+        .threads;
+    let archived_thread_id = store
+        .list_threads(
+            ThreadScope::Mailbox(archive),
+            &ThreadFilter::default(),
+            None,
+            None,
+            5,
+        )
+        .unwrap()
+        .threads[0]
+        .thread_id;
+    let last_folder_thread_id = store
+        .list_threads(
+            ThreadScope::Mailbox(*custom_ids.last().unwrap()),
+            &ThreadFilter::default(),
+            None,
+            None,
+            5,
+        )
+        .unwrap()
+        .threads[0]
+        .thread_id;
+
+    let member_ids = vec![
+        inbox_threads[0].thread_id,
+        inbox_threads[1].thread_id,
+        last_folder_thread_id,
+        archived_thread_id,
+    ];
+    let member_set: HashSet<i64> = member_ids.iter().copied().collect();
+
+    let mut waterfall_queries = 0usize;
+    let mut batch_queries = 0usize;
+    let mut waterfall_times = Vec::with_capacity(10);
+    let mut batch_times = Vec::with_capacity(10);
+
+    for _ in 0..10 {
+        // Legacy 2 + N list_threads waterfall
+        let start = std::time::Instant::now();
+        let mut by_id = HashMap::new();
+        let limit = 100u32.max((member_ids.len() * 4) as u32);
+        let mut queries = 0usize;
+        for scope in [ThreadScope::Mailbox(inbox), ThreadScope::Unified] {
+            queries += 1;
+            let page = store
+                .list_threads(scope, &ThreadFilter::default(), None, None, limit)
+                .unwrap();
+            for thread in page.threads {
+                if member_set.contains(&thread.thread_id) {
+                    by_id.entry(thread.thread_id).or_insert(thread);
+                }
+            }
+        }
+        if by_id.len() < member_set.len() {
+            for &folder_id in &custom_ids {
+                if by_id.len() >= member_set.len() {
+                    break;
+                }
+                queries += 1;
+                let page = store
+                    .list_threads(
+                        ThreadScope::Mailbox(folder_id),
+                        &ThreadFilter::default(),
+                        None,
+                        None,
+                        limit,
+                    )
+                    .unwrap();
+                for thread in page.threads {
+                    if member_set.contains(&thread.thread_id) {
+                        by_id.entry(thread.thread_id).or_insert(thread);
+                    }
+                }
+            }
+        }
+        waterfall_times.push(start.elapsed());
+        waterfall_queries = queries;
+
+        // New single batch lookup
+        let start = std::time::Instant::now();
+        batch_queries = 1;
+        let batch_result = store
+            .thread_summaries_by_ids(&member_ids, Some("alice"), Some(inbox))
+            .unwrap();
+        batch_times.push(start.elapsed());
+
+        assert_eq!(by_id.len(), 3);
+        assert_eq!(batch_result.len(), 3);
+        let batch_ids: HashSet<i64> = batch_result.iter().map(|t| t.thread_id).collect();
+        let waterfall_ids: HashSet<i64> = by_id.keys().copied().collect();
+        assert_eq!(batch_ids, waterfall_ids);
+    }
+
+    waterfall_times.sort();
+    batch_times.sort();
+    let waterfall_median = waterfall_times[waterfall_times.len() / 2];
+    let batch_median = batch_times[batch_times.len() / 2];
+    let speedup = waterfall_median.as_secs_f64() / batch_median.as_secs_f64().max(1e-9);
+    eprintln!(
+        "[BENCH digest hydration 20 custom folders] waterfall_queries={waterfall_queries} batch_queries={batch_queries} waterfall_median={waterfall_median:?} batch_median={batch_median:?} speedup={speedup:.1}x"
+    );
+    assert_eq!(waterfall_queries, 2 + custom_folder_count);
+    assert_eq!(batch_queries, 1);
+    assert!(
+        batch_median < waterfall_median,
+        "expected batch lookup ({batch_median:?}) to be faster than waterfall ({waterfall_median:?})"
+    );
+}

@@ -5,6 +5,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
@@ -37,6 +38,7 @@ import top.xihale.puremail.core.StreamScopeKind
 import top.xihale.puremail.core.ThreadFilter
 import top.xihale.puremail.core.ThreadPage
 import top.xihale.puremail.core.ThreadScope
+import top.xihale.puremail.core.ThreadSummary
 import top.xihale.puremail.data.InMemorySecretStore
 import top.xihale.puremail.data.InMemorySettingsRepository
 import top.xihale.puremail.data.MailRepository
@@ -253,13 +255,11 @@ class BurstDigestLoadStateTest {
             val delegate = FakeMailCoreGateway(seedSampleData = true)
             val failingGateway =
                 object : MailCoreGateway by delegate {
-                    override suspend fun listThreads(
-                        scope: ThreadScope,
-                        filter: ThreadFilter,
-                        category: Category?,
-                        cursor: String?,
-                        limit: Int,
-                    ): ThreadPage = throw MailCoreException.Storage("storage: database locked")
+                    override suspend fun threadSummariesByIds(
+                        threadIds: List<String>,
+                        accountId: String?,
+                        preferredMailboxId: String?,
+                    ): List<ThreadSummary> = throw MailCoreException.Storage("storage: database locked")
                 }
             val repo =
                 MailRepository(
@@ -510,5 +510,311 @@ class BurstDigestLoadStateTest {
             val loadedState = vm.uiState.value.loadState as DigestLoadState.Loaded
             assertNotNull(loadedState.bundle)
             assertEquals(3, vm.uiState.value.memberThreads.size)
+        }
+
+    @Test
+    fun `hydrateDigestMemberThreads uses single batch lookup and never calls listThreads across 20 custom folders`() =
+        runTest(testDispatcher) {
+            val delegate = FakeMailCoreGateway(seedSampleData = false)
+            val (accountId, inboxId) = seedAccount(delegate)
+            val archiveId = delegate.listMailboxes(accountId).first { it.role == MailboxRole.ARCHIVE }.id
+            val trashId = delegate.listMailboxes(accountId).first { it.role == MailboxRole.TRASH }.id
+            val customMailboxes =
+                (0 until 20).map { idx ->
+                    delegate.createMailbox(accountId, "Custom-$idx")
+                }
+            val baseTime = 1_700_000_000_000.0
+            delegate.seedEmail(
+                mailboxId = inboxId,
+                email =
+                    EmailSummary(
+                        id = "e-inbox",
+                        accountId = accountId,
+                        threadId = "t-inbox",
+                        subject = "Inbox digest thread",
+                        from = listOf(Address("News", "news@example.org")),
+                        receivedAt = baseTime + 1_000.0,
+                        isSeen = false,
+                    ),
+            )
+            delegate.seedEmail(
+                mailboxId = customMailboxes.last().id,
+                email =
+                    EmailSummary(
+                        id = "e-custom-19",
+                        accountId = accountId,
+                        threadId = "t-custom-19",
+                        subject = "Custom folder thread",
+                        from = listOf(Address("News", "news@example.org")),
+                        receivedAt = baseTime + 2_000.0,
+                        isSeen = false,
+                    ),
+            )
+            delegate.seedEmail(
+                mailboxId = archiveId,
+                email =
+                    EmailSummary(
+                        id = "e-archived",
+                        accountId = accountId,
+                        threadId = "t-archived",
+                        subject = "Archived thread",
+                        from = listOf(Address("News", "news@example.org")),
+                        receivedAt = baseTime + 3_000.0,
+                        isSeen = true,
+                    ),
+            )
+            delegate.seedEmail(
+                mailboxId = trashId,
+                email =
+                    EmailSummary(
+                        id = "e-trashed",
+                        accountId = accountId,
+                        threadId = "t-trashed",
+                        subject = "Trashed thread",
+                        from = listOf(Address("News", "news@example.org")),
+                        receivedAt = baseTime + 4_000.0,
+                        isSeen = true,
+                    ),
+            )
+
+            val listThreadsCalls = AtomicInteger(0)
+            val batchLookupCalls = AtomicInteger(0)
+            val countingGateway =
+                object : MailCoreGateway by delegate {
+                    override suspend fun listThreads(
+                        scope: ThreadScope,
+                        filter: ThreadFilter,
+                        category: Category?,
+                        cursor: String?,
+                        limit: Int,
+                    ): ThreadPage {
+                        listThreadsCalls.incrementAndGet()
+                        return delegate.listThreads(scope, filter, category, cursor, limit)
+                    }
+
+                    override suspend fun threadSummariesByIds(
+                        threadIds: List<String>,
+                        accountId: String?,
+                        preferredMailboxId: String?,
+                    ): List<ThreadSummary> {
+                        batchLookupCalls.incrementAndGet()
+                        return delegate.threadSummariesByIds(threadIds, accountId, preferredMailboxId)
+                    }
+                }
+            val repo =
+                MailRepository(
+                    gateway = countingGateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = InMemorySettingsRepository(),
+                    undoManager = UndoManager(backgroundScope),
+                    scope = backgroundScope,
+                    ioDispatcher = testDispatcher,
+                )
+            repo.boot()
+            advanceUntilIdle()
+            listThreadsCalls.set(0)
+            batchLookupCalls.set(0)
+
+            val hydrated =
+                hydrateDigestMemberThreads(
+                    mailRepository = repo,
+                    accountId = accountId,
+                    mailboxId = inboxId,
+                    memberThreadIds = setOf("t-inbox", "t-custom-19", "t-archived", "t-trashed", "t-deleted"),
+                )
+
+            assertEquals(listOf("t-custom-19", "t-inbox"), hydrated.map { it.threadId })
+            assertEquals("Expected exactly 1 batch lookup call", 1, batchLookupCalls.get())
+            assertEquals("Digest hydration must not fall back to listThreads", 0, listThreadsCalls.get())
+        }
+
+    @Test
+    fun `observeBurstBundle tracks returned custom folder mailboxes and rehydrates on change`() =
+        runTest(testDispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = false)
+            val (accountId, inboxId) = seedAccount(gateway)
+            val customMailbox = gateway.createMailbox(accountId, "Alerts")
+            gateway.seedEmail(
+                mailboxId = customMailbox.id,
+                email =
+                    EmailSummary(
+                        id = "e-alert-1",
+                        accountId = accountId,
+                        threadId = "t-alert-1",
+                        subject = "Alert #1",
+                        from = listOf(Address("Alerts", "alerts@example.org")),
+                        receivedAt = 1_700_000_000_000.0,
+                        isSeen = false,
+                    ),
+            )
+            val repo =
+                MailRepository(
+                    gateway = gateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = InMemorySettingsRepository(),
+                    undoManager = UndoManager(backgroundScope),
+                    scope = backgroundScope,
+                    ioDispatcher = testDispatcher,
+                )
+            repo.boot()
+            advanceUntilIdle()
+
+            val bundles = mutableListOf<InboxListItem.BurstBundle?>()
+            val job =
+                launch {
+                    repo
+                        .observeBurstBundle(
+                            accountId = accountId,
+                            mailboxId = inboxId,
+                            streamKey = "sender:alerts@example.org",
+                            bundleId = "${MailRepository.NOTIFICATION_DIGEST_BUNDLE_PREFIX}sender:alerts@example.org:1",
+                            memberThreadIds = listOf("t-alert-1"),
+                        ).collect { bundles.add(it) }
+                }
+            advanceUntilIdle()
+
+            assertEquals(1, bundles.last()?.unreadCount)
+
+            // Mark thread read in the custom folder; trackedMailboxIds must trigger re-hydration
+            gateway.setThreadKeywords(
+                mailboxId = customMailbox.id,
+                threadId = "t-alert-1",
+                add = listOf(top.xihale.puremail.core.Keyword.SEEN),
+            )
+            advanceTimeBy(200)
+            advanceUntilIdle()
+
+            assertEquals(0, bundles.last()?.unreadCount)
+            job.cancel()
+        }
+
+    @Test
+    fun `benchmark digest hydration drops from 2+N listThreads queries to 1 batch lookup on 20 custom folders`() =
+        runTest(testDispatcher) {
+            val delegate = FakeMailCoreGateway(seedSampleData = false)
+            val (accountId, inboxId) = seedAccount(delegate)
+            val archiveId = delegate.listMailboxes(accountId).first { it.role == MailboxRole.ARCHIVE }.id
+            val customCount = 20
+            val customMailboxes = (0 until customCount).map { idx -> delegate.createMailbox(accountId, "Folder-$idx") }
+            val baseTime = 1_700_000_000_000.0
+
+            for (i in 0 until 100) {
+                delegate.seedEmail(
+                    mailboxId = inboxId,
+                    email =
+                        EmailSummary(
+                            id = "inbox-$i",
+                            accountId = accountId,
+                            threadId = "t-inbox-$i",
+                            subject = "Inbox #$i",
+                            from = listOf(Address("Sender", "sender@example.org")),
+                            receivedAt = baseTime + i * 1_000.0,
+                            isSeen = false,
+                        ),
+                )
+            }
+            for ((folderIdx, folder) in customMailboxes.withIndex()) {
+                for (i in 0 until 50) {
+                    delegate.seedEmail(
+                        mailboxId = folder.id,
+                        email =
+                            EmailSummary(
+                                id = "f-$folderIdx-$i",
+                                accountId = accountId,
+                                threadId = "t-f-$folderIdx-$i",
+                                subject = "Folder $folderIdx #$i",
+                                from = listOf(Address("Sender", "sender@example.org")),
+                                receivedAt = baseTime + (folderIdx * 100 + i) * 1_000.0,
+                                isSeen = false,
+                            ),
+                    )
+                }
+            }
+            delegate.seedEmail(
+                mailboxId = archiveId,
+                email =
+                    EmailSummary(
+                        id = "archived-1",
+                        accountId = accountId,
+                        threadId = "t-archived-1",
+                        subject = "Archived digest member",
+                        from = listOf(Address("Sender", "sender@example.org")),
+                        receivedAt = baseTime + 999_000.0,
+                        isSeen = true,
+                    ),
+            )
+
+            val memberIds = setOf("t-inbox-99", "t-f-19-49", "t-archived-1")
+            val repo =
+                MailRepository(
+                    gateway = delegate,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = InMemorySettingsRepository(),
+                    undoManager = UndoManager(backgroundScope),
+                    scope = backgroundScope,
+                    ioDispatcher = testDispatcher,
+                )
+            repo.boot()
+            advanceUntilIdle()
+
+            // Legacy 2 + N listThreads waterfall
+            var waterfallQueries = 0
+            val waterfallDurationsNs = mutableListOf<Long>()
+            val batchDurationsNs = mutableListOf<Long>()
+            repeat(10) {
+                val t0 = System.nanoTime()
+                val limit = maxOf(100, memberIds.size * 4)
+                val byThreadId = LinkedHashMap<String, ThreadSummary>()
+                var queries = 0
+                for (scope in listOf(ThreadScope.Mailbox(inboxId), ThreadScope.Unified)) {
+                    queries += 1
+                    delegate.listThreads(scope = scope, limit = limit).threads.forEach { thread ->
+                        if (thread.threadId in memberIds && thread.accountId == accountId) {
+                            byThreadId.putIfAbsent(thread.threadId, thread)
+                        }
+                    }
+                }
+                if (byThreadId.size < memberIds.size) {
+                    for (folder in customMailboxes) {
+                        if (byThreadId.size >= memberIds.size) break
+                        queries += 1
+                        delegate.listThreads(scope = ThreadScope.Mailbox(folder.id), limit = limit).threads.forEach { thread ->
+                            if (thread.threadId in memberIds && thread.accountId == accountId) {
+                                byThreadId.putIfAbsent(thread.threadId, thread)
+                            }
+                        }
+                    }
+                }
+                waterfallDurationsNs.add(System.nanoTime() - t0)
+                waterfallQueries = queries
+
+                val t1 = System.nanoTime()
+                val batchThreads =
+                    hydrateDigestMemberThreads(
+                        mailRepository = repo,
+                        accountId = accountId,
+                        mailboxId = inboxId,
+                        memberThreadIds = memberIds,
+                    )
+                batchDurationsNs.add(System.nanoTime() - t1)
+
+                assertEquals(setOf("t-inbox-99", "t-f-19-49"), byThreadId.keys)
+                assertEquals(setOf("t-inbox-99", "t-f-19-49"), batchThreads.map { it.threadId }.toSet())
+            }
+
+            waterfallDurationsNs.sort()
+            batchDurationsNs.sort()
+            val waterfallMedianUs = waterfallDurationsNs[waterfallDurationsNs.size / 2] / 1_000.0
+            val batchMedianUs = batchDurationsNs[batchDurationsNs.size / 2] / 1_000.0
+            println(
+                "[BENCH Kotlin digest hydration 20 custom folders] " +
+                    "waterfall_queries=$waterfallQueries batch_queries=1 " +
+                    "waterfall_median_us=$waterfallMedianUs batch_median_us=$batchMedianUs",
+            )
+            assertEquals(2 + customCount, waterfallQueries)
+            assertTrue(
+                "Expected batch lookup ($batchMedianUs us) to be faster than waterfall ($waterfallMedianUs us)",
+                batchMedianUs < waterfallMedianUs,
+            )
         }
 }
