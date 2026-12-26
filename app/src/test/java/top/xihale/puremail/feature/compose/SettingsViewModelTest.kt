@@ -69,6 +69,7 @@ class SettingsViewModelTest {
             vm.setAccountSilenced("acc-1", silenced = true)
             vm.setReduceMotion(true)
             vm.setHapticsEnabled(false)
+            vm.setContactsPermissionRequested(true)
             advanceUntilIdle()
 
             val updated = settings.settings.value
@@ -86,6 +87,7 @@ class SettingsViewModelTest {
             assertTrue("acc-1" in updated.silencedAccountIds)
             assertTrue(updated.reduceMotion)
             assertFalse(updated.hapticsEnabled)
+            assertTrue(updated.contactsPermissionRequested)
         }
 
     @Test
