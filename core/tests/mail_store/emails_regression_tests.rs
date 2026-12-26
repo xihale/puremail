@@ -1,4 +1,7 @@
-use mail_model::{FetchedMessage, Flags, MailboxRole, ParsedHeaders, RemoteMailbox};
+use mail_model::{
+    Attachment, FetchedMessage, Flags, MailboxRole, ParsedHeaders, RemoteMailbox, RenderedBody,
+    Unsubscribe,
+};
 
 use super::test_support::{account, store};
 
@@ -886,6 +889,293 @@ fn email_message_ids_batches_non_null_lookups_in_single_query() {
     assert_eq!(map.get(&id2), None);
     assert_eq!(map.get(&id3).map(String::as_str), Some("m3@example.com"));
     assert_eq!(map.get(&999_999), None);
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn body_attachment_and_unsubscribe_handle_missing_null_malformed_and_matching_records() {
+    let (store, dir) = store();
+    store.insert_account(&account("alice")).unwrap();
+    store
+        .replace_mailboxes("alice", &[mailbox("INBOX", MailboxRole::Inbox)])
+        .unwrap();
+    let inbox = store
+        .mailbox_by_role("alice", MailboxRole::Inbox)
+        .unwrap()
+        .unwrap()
+        .id;
+    store
+        .insert_messages(
+            "alice",
+            inbox,
+            &[FetchedMessage {
+                uid: 1,
+                flags: Flags::default(),
+                internal_date: Some(1000),
+                size: 100,
+                headers: ParsedHeaders {
+                    message_id: Some("meta@example.com".into()),
+                    subject: Some("Meta".into()),
+                    ..ParsedHeaders::default()
+                },
+            }],
+        )
+        .unwrap();
+    let email_id = store.locations(&[1]).unwrap()[0].email_id;
+
+    // Missing email_body row returns Ok(None) without error.
+    assert!(store.body_attachment(email_id, 0).unwrap().is_none());
+    assert_eq!(store.body_unsubscribe(email_id).unwrap(), None);
+    assert!(store.body_attachment(999_999, 0).unwrap().is_none());
+    assert_eq!(store.body_unsubscribe(999_999).unwrap(), None);
+
+    let att_fields = |att: &Attachment| {
+        (
+            att.index,
+            att.filename.clone(),
+            att.mime_type.clone(),
+            att.size,
+        )
+    };
+    let att1 = Attachment {
+        index: 1,
+        filename: "report.pdf".into(),
+        mime_type: "application/pdf".into(),
+        size: 12_345,
+    };
+    let att3 = Attachment {
+        index: 3,
+        filename: "data.csv".into(),
+        mime_type: "text/csv".into(),
+        size: 678,
+    };
+    let unsub = Unsubscribe {
+        https_url: Some("https://lists.example.com/unsub?id=42".into()),
+        mailto: Some("mailto:leave@lists.example.com".into()),
+        one_click: true,
+    };
+    store
+        .save_body(
+            email_id,
+            &RenderedBody {
+                html: Some("<p>Hello</p>".into()),
+                text: "Hello".into(),
+                bcc: vec![],
+                attachments: vec![att1.clone(), att3.clone()],
+                has_remote_content: false,
+                unsubscribe: Some(unsub.clone()),
+                calendar: None,
+            },
+        )
+        .unwrap();
+
+    // Matching records and missing attachment index.
+    let body_reads_before = store.body_read_count();
+    assert_eq!(
+        store
+            .body_attachment(email_id, 1)
+            .unwrap()
+            .as_ref()
+            .map(att_fields),
+        Some(att_fields(&att1))
+    );
+    assert_eq!(
+        store
+            .body_attachment(email_id, 3)
+            .unwrap()
+            .as_ref()
+            .map(att_fields),
+        Some(att_fields(&att3))
+    );
+    assert!(store.body_attachment(email_id, 2).unwrap().is_none());
+    assert_eq!(
+        store.body_unsubscribe(email_id).unwrap(),
+        Some(unsub.clone())
+    );
+    assert_eq!(store.body_read_count(), body_reads_before);
+
+    // Narrow readers must not read html or text columns (non-UTF-8 blobs break Store::body
+    // while body_attachment and body_unsubscribe continue to succeed).
+    store
+        .write(|tx| {
+            use crate::StorageResult;
+            tx.execute(
+                "UPDATE email_body SET html = X'FFFE', text = X'FFFE' WHERE email_id = ?1",
+                [email_id],
+            )
+            .storage()?;
+            Ok(())
+        })
+        .unwrap();
+    assert!(store.body(email_id).is_err());
+    assert_eq!(
+        store
+            .body_attachment(email_id, 3)
+            .unwrap()
+            .as_ref()
+            .map(att_fields),
+        Some(att_fields(&att3))
+    );
+    assert_eq!(store.body_unsubscribe(email_id).unwrap(), Some(unsub));
+
+    // SQL NULL unsubscribe_json returns Ok(None).
+    store
+        .write(|tx| {
+            use crate::StorageResult;
+            tx.execute(
+                "UPDATE email_body SET unsubscribe_json = NULL WHERE email_id = ?1",
+                [email_id],
+            )
+            .storage()?;
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(store.body_unsubscribe(email_id).unwrap(), None);
+
+    // JSON "null" and malformed JSON return Ok(None) instead of storage errors.
+    for bad_json in ["null", "{not valid json", ""] {
+        store
+            .write(|tx| {
+                use crate::StorageResult;
+                tx.execute(
+                    "UPDATE email_body SET attachments_json = ?1, unsubscribe_json = ?1 WHERE email_id = ?2",
+                    rusqlite::params![bad_json, email_id],
+                )
+                .storage()?;
+                Ok(())
+            })
+            .unwrap();
+        assert!(
+            store.body_attachment(email_id, 1).unwrap().is_none(),
+            "expected None for attachments_json={bad_json:?}"
+        );
+        assert_eq!(
+            store.body_unsubscribe(email_id).unwrap(),
+            None,
+            "expected None for unsubscribe_json={bad_json:?}"
+        );
+    }
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+#[ignore = "benchmark"]
+fn benchmark_body_metadata_queries_on_large_html_body() {
+    use std::time::Instant;
+
+    let (store, dir) = store();
+    store.insert_account(&account("alice")).unwrap();
+    store
+        .replace_mailboxes("alice", &[mailbox("INBOX", MailboxRole::Inbox)])
+        .unwrap();
+    let inbox = store
+        .mailbox_by_role("alice", MailboxRole::Inbox)
+        .unwrap()
+        .unwrap()
+        .id;
+    store
+        .insert_messages(
+            "alice",
+            inbox,
+            &[FetchedMessage {
+                uid: 1,
+                flags: Flags::default(),
+                internal_date: Some(1000),
+                size: 4 * 1024 * 1024,
+                headers: ParsedHeaders {
+                    message_id: Some("big@example.com".into()),
+                    subject: Some("Large Newsletter".into()),
+                    ..ParsedHeaders::default()
+                },
+            }],
+        )
+        .unwrap();
+    let email_id = store.locations(&[1]).unwrap()[0].email_id;
+
+    let large_html = format!("<html><body>{}</body></html>", "A".repeat(4 * 1024 * 1024));
+    let large_text = "B".repeat(512 * 1024);
+    store
+        .save_body(
+            email_id,
+            &RenderedBody {
+                html: Some(large_html),
+                text: large_text,
+                bcc: vec![],
+                attachments: vec![
+                    Attachment {
+                        index: 0,
+                        filename: "brochure.pdf".into(),
+                        mime_type: "application/pdf".into(),
+                        size: 250_000,
+                    },
+                    Attachment {
+                        index: 1,
+                        filename: "invoice.pdf".into(),
+                        mime_type: "application/pdf".into(),
+                        size: 42_000,
+                    },
+                ],
+                has_remote_content: true,
+                unsubscribe: Some(Unsubscribe {
+                    https_url: Some("https://lists.example.com/unsub/123".into()),
+                    mailto: Some("mailto:unsub@lists.example.com".into()),
+                    one_click: true,
+                }),
+                calendar: None,
+            },
+        )
+        .unwrap();
+
+    let median_us = |mut samples: Vec<f64>| -> f64 {
+        samples.sort_by(|a, b| a.total_cmp(b));
+        samples[samples.len() / 2]
+    };
+    let runs = 30;
+
+    // Warm up caches.
+    assert!(store.body(email_id).unwrap().is_some());
+    assert!(store.body_attachment(email_id, 1).unwrap().is_some());
+    assert!(store.body_unsubscribe(email_id).unwrap().is_some());
+
+    let mut full_times = Vec::with_capacity(runs);
+    let mut att_times = Vec::with_capacity(runs);
+    let mut unsub_times = Vec::with_capacity(runs);
+
+    for _ in 0..runs {
+        let start = Instant::now();
+        let body = store.body(email_id).unwrap().unwrap();
+        assert_eq!(body.attachments.len(), 2);
+        full_times.push(start.elapsed().as_secs_f64() * 1_000_000.0);
+
+        let start = Instant::now();
+        let att = store.body_attachment(email_id, 1).unwrap().unwrap();
+        assert_eq!(att.filename, "invoice.pdf");
+        att_times.push(start.elapsed().as_secs_f64() * 1_000_000.0);
+
+        let start = Instant::now();
+        let unsub = store.body_unsubscribe(email_id).unwrap().unwrap();
+        assert!(unsub.one_click);
+        unsub_times.push(start.elapsed().as_secs_f64() * 1_000_000.0);
+    }
+
+    let full_us = median_us(full_times);
+    let att_us = median_us(att_times);
+    let unsub_us = median_us(unsub_times);
+    println!(
+        "[BENCH email_body 4 MiB html ({runs} runs)] Store::body={full_us:.1}us | body_attachment={att_us:.1}us ({:.1}x) | body_unsubscribe={unsub_us:.1}us ({:.1}x)",
+        full_us / att_us.max(1e-9),
+        full_us / unsub_us.max(1e-9),
+    );
+    assert!(
+        att_us < full_us,
+        "expected body_attachment ({att_us:.1}us) to be faster than Store::body ({full_us:.1}us)"
+    );
+    assert!(
+        unsub_us < full_us,
+        "expected body_unsubscribe ({unsub_us:.1}us) to be faster than Store::body ({full_us:.1}us)"
+    );
 
     std::fs::remove_dir_all(&dir).ok();
 }
