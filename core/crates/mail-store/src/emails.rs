@@ -21,6 +21,12 @@ use crate::{
 const INDEXED_BODY_LIMIT: usize = 20_000;
 const SQLITE_IN_CHUNK_SIZE: usize = 500;
 
+pub(crate) const UNVERIFIED_ATTACHMENT_UIDS_SQL: &str = "SELECT em.uid
+     FROM email e
+     CROSS JOIN email_mailbox em ON em.email_id = e.id
+     WHERE em.mailbox_id = ?1 AND e.attachment_verified = 0
+     ORDER BY em.uid DESC";
+
 // Allow a small 10-second clock-skew / SMTP transit tolerance on received_at while still
 // relying on `e.id > a.notified_email_id` to guarantee every email is notified at most once
 // and preventing old historical emails (loaded via LoadOlder) from triggering notifications.
@@ -952,13 +958,7 @@ impl Store {
     pub fn unverified_attachment_uids(&self, mailbox_id: i64) -> Result<Vec<u32>> {
         let connection = self.read();
         let mut statement = connection
-            .prepare_cached(
-                "SELECT em.uid
-                 FROM email_mailbox em
-                 JOIN email e ON e.id = em.email_id
-                 WHERE em.mailbox_id = ?1 AND e.attachment_verified = 0
-                 ORDER BY em.uid DESC",
-            )
+            .prepare_cached(UNVERIFIED_ATTACHMENT_UIDS_SQL)
             .storage()?;
         statement
             .query_map([mailbox_id], |row| row.get(0))

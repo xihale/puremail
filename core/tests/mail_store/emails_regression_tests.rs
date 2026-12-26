@@ -505,3 +505,307 @@ fn evict_bodies_batches_more_than_500_evictions() {
 
     std::fs::remove_dir_all(&dir).ok();
 }
+
+#[test]
+fn unverified_attachment_uids_uses_partial_index_and_preserves_order() {
+    let (store, dir) = store();
+    store.insert_account(&account("alice")).unwrap();
+    store
+        .replace_mailboxes(
+            "alice",
+            &[
+                mailbox("INBOX", MailboxRole::Inbox),
+                mailbox("Archive", MailboxRole::Archive),
+            ],
+        )
+        .unwrap();
+    let inbox = store
+        .mailbox_by_role("alice", MailboxRole::Inbox)
+        .unwrap()
+        .unwrap()
+        .id;
+    let archive = store
+        .mailbox_by_role("alice", MailboxRole::Archive)
+        .unwrap()
+        .unwrap()
+        .id;
+
+    let batch: Vec<FetchedMessage> = (1..=500u32)
+        .map(|uid| FetchedMessage {
+            uid,
+            flags: Flags::default(),
+            internal_date: Some(1_000 + i64::from(uid)),
+            size: 100,
+            headers: ParsedHeaders {
+                message_id: Some(format!("<attach-{uid}@example.com>")),
+                subject: Some(format!("Attach {uid}")),
+                ..ParsedHeaders::default()
+            },
+        })
+        .collect();
+    store.insert_messages("alice", inbox, &batch).unwrap();
+    store
+        .insert_messages(
+            "alice",
+            archive,
+            &[FetchedMessage {
+                uid: 999,
+                flags: Flags::default(),
+                internal_date: Some(2_000),
+                size: 100,
+                headers: ParsedHeaders {
+                    message_id: Some("<attach-archive@example.com>".into()),
+                    subject: Some("Archive attach".into()),
+                    ..ParsedHeaders::default()
+                },
+            }],
+        )
+        .unwrap();
+
+    // Mark all rows verified except UIDs 15, 220, 480 in inbox and UID 999 in archive,
+    // then run ANALYZE so SQLite has realistic statistics.
+    store
+        .write(|tx| {
+            tx.execute_batch("UPDATE email SET attachment_verified = 1")
+                .unwrap();
+            tx.execute(
+                "UPDATE email SET attachment_verified = 0
+                 WHERE id IN (
+                   SELECT email_id FROM email_mailbox
+                   WHERE mailbox_id = ?1 AND uid IN (15, 220, 480)
+                 )",
+                [inbox],
+            )
+            .unwrap();
+            tx.execute(
+                "UPDATE email SET attachment_verified = 0
+                 WHERE id IN (
+                   SELECT email_id FROM email_mailbox WHERE mailbox_id = ?1
+                 )",
+                [archive],
+            )
+            .unwrap();
+            tx.execute_batch("ANALYZE").unwrap();
+            Ok(())
+        })
+        .unwrap();
+
+    let explain = || -> Vec<String> {
+        let conn = store.read();
+        let mut stmt = conn
+            .prepare(&format!(
+                "EXPLAIN QUERY PLAN {}",
+                crate::emails::UNVERIFIED_ATTACHMENT_UIDS_SQL
+            ))
+            .unwrap();
+        stmt.query_map([inbox], |row| row.get::<_, String>(3))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    };
+
+    let plan = explain();
+    assert!(
+        plan.iter()
+            .any(|detail| detail.contains("email_unverified_attachment")),
+        "expected email_unverified_attachment partial index scan, got: {plan:?}"
+    );
+    assert!(
+        !plan
+            .iter()
+            .any(|detail| detail.contains("email_mailbox_by_uid")),
+        "unexpected email_mailbox_by_uid scan: {plan:?}"
+    );
+
+    assert_eq!(
+        store.unverified_attachment_uids(inbox).unwrap(),
+        vec![480, 220, 15]
+    );
+
+    // Clearing via set_attachment_flags removes rows from the partial index; steady state stays indexed.
+    store
+        .set_attachment_flags(inbox, &[(480, true), (220, false), (15, false)])
+        .unwrap();
+    store
+        .write(|tx| {
+            tx.execute_batch("ANALYZE").unwrap();
+            Ok(())
+        })
+        .unwrap();
+
+    let steady_plan = explain();
+    assert!(
+        steady_plan
+            .iter()
+            .any(|detail| detail.contains("email_unverified_attachment")),
+        "expected email_unverified_attachment partial index scan in steady state, got: {steady_plan:?}"
+    );
+    assert!(
+        !steady_plan
+            .iter()
+            .any(|detail| detail.contains("email_mailbox_by_uid")),
+        "unexpected email_mailbox_by_uid scan in steady state: {steady_plan:?}"
+    );
+    assert!(store.unverified_attachment_uids(inbox).unwrap().is_empty());
+    // Archive's unverified row is still intact.
+    assert_eq!(
+        store.unverified_attachment_uids(archive).unwrap(),
+        vec![999]
+    );
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+#[ignore = "benchmark"]
+fn benchmark_sync_partial_index_queries() {
+    use std::time::Instant;
+
+    let (store, dir) = store();
+    store.insert_account(&account("alice")).unwrap();
+    store
+        .replace_mailboxes("alice", &[mailbox("INBOX", MailboxRole::Inbox)])
+        .unwrap();
+    let inbox = store
+        .mailbox_by_role("alice", MailboxRole::Inbox)
+        .unwrap()
+        .unwrap()
+        .id;
+
+    let total: i64 = 20_000;
+    store
+        .write(|tx| {
+            use crate::StorageResult;
+            let mut insert_thread = tx
+                .prepare("INSERT INTO thread (id, account_id, root) VALUES (?1, 'alice', ?2)")
+                .storage()?;
+            let mut insert_email = tx
+                .prepare(
+                    "INSERT INTO email (id, account_id, thread_id, message_id, subject, from_json,
+                       to_json, cc_json, reply_to_json, received_at, signals, attachment_verified)
+                     VALUES (?1, 'alice', ?1, ?2, ?3, '[]', '[]', '[]', '[]', ?4, 0, 1)",
+                )
+                .storage()?;
+            let mut insert_em = tx
+                .prepare(
+                    "INSERT INTO email_mailbox (mailbox_id, email_id, uid) VALUES (?1, ?2, ?3)",
+                )
+                .storage()?;
+            for i in 1..=total {
+                insert_thread
+                    .execute(rusqlite::params![i, format!("r{i}@x")])
+                    .storage()?;
+                insert_email
+                    .execute(rusqlite::params![
+                        i,
+                        format!("m{i}@x"),
+                        format!("Subj {i}"),
+                        1_000 + i
+                    ])
+                    .storage()?;
+                insert_em
+                    .execute(rusqlite::params![inbox, i, i])
+                    .storage()?;
+            }
+            tx.execute_batch("ANALYZE").storage()?;
+            Ok(())
+        })
+        .unwrap();
+
+    let old_unknown_sql = "SELECT em.uid FROM email e JOIN email_mailbox em ON em.email_id = e.id
+         WHERE e.signals IS NULL AND em.mailbox_id = ?1 AND em.uid IS NOT NULL
+         ORDER BY em.uid DESC LIMIT ?2";
+    let new_unknown_sql =
+        "SELECT em.uid FROM email e CROSS JOIN email_mailbox em ON em.email_id = e.id
+         WHERE e.signals IS NULL AND em.mailbox_id = ?1 AND em.uid IS NOT NULL
+         ORDER BY em.uid DESC LIMIT ?2";
+    let old_attach_sql = "SELECT em.uid FROM email_mailbox em JOIN email e ON e.id = em.email_id
+         WHERE em.mailbox_id = ?1 AND e.attachment_verified = 0
+         ORDER BY em.uid DESC";
+    let new_attach_sql = crate::emails::UNVERIFIED_ATTACHMENT_UIDS_SQL;
+
+    let median_ms = |mut samples: Vec<f64>| -> f64 {
+        samples.sort_by(|a, b| a.total_cmp(b));
+        samples[samples.len() / 2]
+    };
+
+    let bench_unknown = |sql: &str, runs: usize| -> (f64, usize) {
+        let conn = store.read();
+        let mut stmt = conn.prepare(sql).unwrap();
+        let mut times = Vec::with_capacity(runs);
+        let mut count = 0;
+        for _ in 0..runs {
+            let start = Instant::now();
+            let rows: Vec<u32> = stmt
+                .query_map(rusqlite::params![inbox, 100_i64], |r| r.get(0))
+                .unwrap()
+                .map(|r| r.unwrap())
+                .collect();
+            times.push(start.elapsed().as_secs_f64() * 1000.0);
+            count = rows.len();
+        }
+        (median_ms(times), count)
+    };
+
+    let bench_attach = |sql: &str, runs: usize| -> (f64, usize) {
+        let conn = store.read();
+        let mut stmt = conn.prepare(sql).unwrap();
+        let mut times = Vec::with_capacity(runs);
+        let mut count = 0;
+        for _ in 0..runs {
+            let start = Instant::now();
+            let rows: Vec<u32> = stmt
+                .query_map([inbox], |r| r.get(0))
+                .unwrap()
+                .map(|r| r.unwrap())
+                .collect();
+            times.push(start.elapsed().as_secs_f64() * 1000.0);
+            count = rows.len();
+        }
+        (median_ms(times), count)
+    };
+
+    // Steady-state: 0 pending rows out of 20,000.
+    let (old_u_0, _) = bench_unknown(old_unknown_sql, 20);
+    let (new_u_0, _) = bench_unknown(new_unknown_sql, 20);
+    let (old_a_0, _) = bench_attach(old_attach_sql, 20);
+    let (new_a_0, _) = bench_attach(new_attach_sql, 20);
+    println!(
+        "Steady-state (0/20000 pending): unknown_signals old={old_u_0:.4}ms new={new_u_0:.4}ms ({:.1}x) | unverified_attach old={old_a_0:.4}ms new={new_a_0:.4}ms ({:.1}x)",
+        old_u_0 / new_u_0.max(1e-9),
+        old_a_0 / new_a_0.max(1e-9),
+    );
+    assert!(
+        new_u_0 < 0.05,
+        "steady-state unknown_signals too slow: {new_u_0}ms"
+    );
+    assert!(
+        new_a_0 < 0.05,
+        "steady-state unverified_attach too slow: {new_a_0}ms"
+    );
+
+    // Backfill: 5,000 pending rows out of 20,000.
+    store
+        .write(|tx| {
+            use crate::StorageResult;
+            tx.execute_batch(
+                "UPDATE email SET signals = NULL, attachment_verified = 0 WHERE id <= 5000; ANALYZE;",
+            )
+            .storage()?;
+            Ok(())
+        })
+        .unwrap();
+    let (old_u_5k, cu) = bench_unknown(old_unknown_sql, 20);
+    let (new_u_5k, cu2) = bench_unknown(new_unknown_sql, 20);
+    let (old_a_5k, ca) = bench_attach(old_attach_sql, 20);
+    let (new_a_5k, ca2) = bench_attach(new_attach_sql, 20);
+    assert_eq!(cu, 100);
+    assert_eq!(cu2, 100);
+    assert_eq!(ca, 5000);
+    assert_eq!(ca2, 5000);
+    println!(
+        "Backfill (5000/20000 pending): unknown_signals old={old_u_5k:.4}ms new={new_u_5k:.4}ms | unverified_attach old={old_a_5k:.4}ms new={new_a_5k:.4}ms"
+    );
+
+    std::fs::remove_dir_all(&dir).ok();
+}
