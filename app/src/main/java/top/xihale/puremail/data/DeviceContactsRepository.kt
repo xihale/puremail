@@ -10,12 +10,14 @@ import android.provider.ContactsContract
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import top.xihale.puremail.core.Address
 import top.xihale.puremail.util.isValidEmailAddress
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Local-only reader for Android device contacts (`ContactsContract`).
@@ -71,25 +73,27 @@ class AndroidDeviceContactsRepository(
         }
         return withContext(ioDispatcher) {
             val cancellationSignal = CancellationSignal()
-            val handle =
-                currentCoroutineContext().job.invokeOnCompletion { cause ->
-                    if (cause is CancellationException) {
-                        cancellationSignal.cancel()
+            val queryFinished = AtomicBoolean(false)
+            val cancelWatcher =
+                launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
+                    suspendCancellableCoroutine<Nothing> { cont ->
+                        cont.invokeOnCancellation {
+                            if (!queryFinished.get()) {
+                                cancellationSignal.cancel()
+                            }
+                        }
                     }
                 }
             try {
-                val pattern = "%${escapeLikeQuery(trimmed)}%"
+                val queryUri = buildContactFilterUri(trimmed, limit)
                 val projection =
                     arrayOf(
                         ContactsContract.CommonDataKinds.Email.ADDRESS,
                         ContactsContract.Contacts.DISPLAY_NAME_PRIMARY,
                     )
                 val selection =
-                    "(${ContactsContract.CommonDataKinds.Email.ADDRESS} LIKE ? ESCAPE '\\' " +
-                        "OR ${ContactsContract.Contacts.DISPLAY_NAME_PRIMARY} LIKE ? ESCAPE '\\') " +
-                        "AND ${ContactsContract.CommonDataKinds.Email.ADDRESS} IS NOT NULL " +
+                    "${ContactsContract.CommonDataKinds.Email.ADDRESS} IS NOT NULL " +
                         "AND ${ContactsContract.CommonDataKinds.Email.ADDRESS} != ''"
-                val selectionArgs = arrayOf(pattern, pattern)
                 val sortOrder =
                     "${ContactsContract.CommonDataKinds.Email.IS_SUPER_PRIMARY} DESC, " +
                         "${ContactsContract.CommonDataKinds.Email.IS_PRIMARY} DESC, " +
@@ -100,10 +104,10 @@ class AndroidDeviceContactsRepository(
 
                 val cursor =
                     appContext.contentResolver.query(
-                        ContactsContract.CommonDataKinds.Email.CONTENT_URI,
+                        queryUri,
                         projection,
                         selection,
-                        selectionArgs,
+                        null,
                         sortOrder,
                         cancellationSignal,
                     )
@@ -140,7 +144,8 @@ class AndroidDeviceContactsRepository(
             } catch (_: SecurityException) {
                 emptyList()
             } finally {
-                handle.dispose()
+                queryFinished.set(true)
+                cancelWatcher.cancel()
             }
         }
     }
@@ -246,12 +251,21 @@ class AndroidDeviceContactsRepository(
         }
 }
 
-internal fun escapeLikeQuery(query: String): String =
-    buildString(query.length) {
-        for (ch in query) {
-            if (ch == '\\' || ch == '%' || ch == '_') {
-                append('\\')
-            }
-            append(ch)
-        }
-    }
+private const val CONTACT_SEARCH_OVERSAMPLE_FACTOR = 4L
+private const val MIN_CONTACT_SEARCH_SQL_LIMIT = 32L
+
+internal fun buildContactFilterUri(
+    trimmedQuery: String,
+    limit: Int,
+): Uri {
+    val sqlLimit =
+        maxOf(
+            limit.toLong() * CONTACT_SEARCH_OVERSAMPLE_FACTOR,
+            MIN_CONTACT_SEARCH_SQL_LIMIT,
+        ).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+    return ContactsContract.CommonDataKinds.Email.CONTENT_FILTER_URI
+        .buildUpon()
+        .appendEncodedPath(Uri.encode(trimmedQuery))
+        .appendQueryParameter(ContactsContract.LIMIT_PARAM_KEY, sqlLimit.toString())
+        .build()
+}
