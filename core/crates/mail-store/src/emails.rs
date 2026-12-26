@@ -742,6 +742,34 @@ impl Store {
             .map(Option::flatten)
     }
 
+    pub fn email_message_ids(&self, email_ids: &[i64]) -> Result<HashMap<i64, String>> {
+        if email_ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let ids_json =
+            serde_json::to_string(email_ids).map_err(|error| Error::Storage(error.to_string()))?;
+        let connection = self.read();
+        let mut statement = connection
+            .prepare_cached(
+                "SELECT DISTINCT e.id, e.message_id
+                 FROM email e
+                 JOIN json_each(?1) ids ON e.id = ids.value
+                 WHERE e.message_id IS NOT NULL",
+            )
+            .storage()?;
+        let rows = statement
+            .query_map([ids_json], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+            })
+            .storage()?;
+        let mut result = HashMap::with_capacity(email_ids.len());
+        for row in rows {
+            let (id, message_id) = row.storage()?;
+            result.insert(id, message_id);
+        }
+        Ok(result)
+    }
+
     pub fn email_id_by_message_id(
         &self,
         account_id: &str,

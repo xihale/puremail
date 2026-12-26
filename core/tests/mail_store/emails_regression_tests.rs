@@ -505,3 +505,83 @@ fn evict_bodies_batches_more_than_500_evictions() {
 
     std::fs::remove_dir_all(&dir).ok();
 }
+
+#[test]
+fn email_message_ids_batches_non_null_lookups_in_single_query() {
+    let (store, dir) = store();
+    store.insert_account(&account("alice")).unwrap();
+    store
+        .replace_mailboxes("alice", &[mailbox("INBOX", MailboxRole::Inbox)])
+        .unwrap();
+    let inbox = store
+        .mailbox_by_role("alice", MailboxRole::Inbox)
+        .unwrap()
+        .unwrap()
+        .id;
+    store
+        .insert_messages(
+            "alice",
+            inbox,
+            &[
+                FetchedMessage {
+                    uid: 1,
+                    flags: Flags::default(),
+                    internal_date: Some(1000),
+                    size: 10,
+                    headers: ParsedHeaders {
+                        message_id: Some("m1@example.com".into()),
+                        subject: Some("One".into()),
+                        ..ParsedHeaders::default()
+                    },
+                },
+                FetchedMessage {
+                    uid: 2,
+                    flags: Flags::default(),
+                    internal_date: Some(2000),
+                    size: 10,
+                    headers: ParsedHeaders {
+                        message_id: None,
+                        subject: Some("No message id".into()),
+                        ..ParsedHeaders::default()
+                    },
+                },
+                FetchedMessage {
+                    uid: 3,
+                    flags: Flags::default(),
+                    internal_date: Some(3000),
+                    size: 10,
+                    headers: ParsedHeaders {
+                        message_id: Some("m3@example.com".into()),
+                        subject: Some("Three".into()),
+                        ..ParsedHeaders::default()
+                    },
+                },
+            ],
+        )
+        .unwrap();
+
+    let locs = store.locations(&[1, 2, 3]).unwrap();
+    let id_for_uid = |uid: u32| locs.iter().find(|l| l.uid == Some(uid)).unwrap().email_id;
+    let id1 = id_for_uid(1);
+    let id2 = id_for_uid(2);
+    let id3 = id_for_uid(3);
+
+    // Empty input skips SQLite completely.
+    let before_empty = store.read_query_count();
+    assert!(store.email_message_ids(&[]).unwrap().is_empty());
+    assert_eq!(store.read_query_count() - before_empty, 0);
+
+    // Batched lookup handles duplicates, NULL message_id, and missing email IDs in 1 read query.
+    let before = store.read_query_count();
+    let map = store
+        .email_message_ids(&[id1, id1, id2, id3, 999_999])
+        .unwrap();
+    assert_eq!(store.read_query_count() - before, 1);
+    assert_eq!(map.len(), 2);
+    assert_eq!(map.get(&id1).map(String::as_str), Some("m1@example.com"));
+    assert_eq!(map.get(&id2), None);
+    assert_eq!(map.get(&id3).map(String::as_str), Some("m3@example.com"));
+    assert_eq!(map.get(&999_999), None);
+
+    std::fs::remove_dir_all(&dir).ok();
+}
