@@ -48,6 +48,8 @@ fun ThreadPagerScreen(
     onOpenAttachment: (emailId: String, attachment: Attachment) -> Unit,
     modifier: Modifier = Modifier,
     onEditDraft: ((draftEmailId: String, accountId: String, threadId: String, mailboxId: String) -> Unit)? = null,
+    isTwoPaneDetail: Boolean = false,
+    onTwoPaneTriageCompleted: ((ThreadQueueItem, ThreadTriageAction) -> Unit)? = null,
 ) {
     val settings by settingsRepository.settings.collectAsStateWithLifecycle()
     val pagerUiState by pagerViewModel.uiState.collectAsStateWithLifecycle()
@@ -124,11 +126,13 @@ fun ThreadPagerScreen(
             pagerViewModel.clearLastRemovedForUndo()
             mailRepository.undoManager.dismiss()
         },
-        enabled = true,
+        enabled = !isTwoPaneDetail,
     )
 
-    val handleTriageAction: (ThreadQueueItem, ThreadTriageAction) -> Unit = { item, _ ->
-        if (!isAdvancing) {
+    val handleTriageAction: (ThreadQueueItem, ThreadTriageAction) -> Unit = { item, action ->
+        if (isTwoPaneDetail && onTwoPaneTriageCompleted != null) {
+            onTwoPaneTriageCompleted(item, action)
+        } else if (!isAdvancing) {
             val currentQueue = pagerViewModel.uiState.value.queueItems
             val removedIndex = currentQueue.indexOfFirst { it.key == item.key }
             val resolution =
@@ -184,6 +188,7 @@ fun ThreadPagerScreen(
             state = pagerState,
             beyondViewportPageCount = 1,
             flingBehavior = flingBehavior,
+            userScrollEnabled = !isTwoPaneDetail,
             key = { index -> queueItems[index].key },
             modifier = Modifier.fillMaxSize(),
         ) { page ->
@@ -208,7 +213,8 @@ fun ThreadPagerScreen(
                         }
                     },
                 onOpenAttachment = onOpenAttachment,
-                showBackButton = true,
+                showBackButton = !isTwoPaneDetail,
+                showCloseButton = isTwoPaneDetail,
                 showUndoSnackbar = false,
                 isActivePage = isActivePage,
                 onTriageActionCompleted = { action -> handleTriageAction(item, action) },

@@ -32,6 +32,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -277,6 +278,7 @@ fun BurstDigestScreen(
     initialWindowEnd: Double = 0.0,
     category: Category? = null,
     showBackButton: Boolean = true,
+    showCloseButton: Boolean = false,
     initialMemberThreadIds: List<String> = emptyList(),
     onBundleDissolved: () -> Unit = onBack,
     viewModel: BurstDigestViewModel =
@@ -460,6 +462,24 @@ fun BurstDigestScreen(
                                 imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                                 contentDescription = stringResource(R.string.settings_back),
                             )
+                        }
+                    } else if (showCloseButton) {
+                        IconButton(onClick = onBack) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier =
+                                    Modifier
+                                        .size(36.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.surfaceContainer),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = stringResource(R.string.burst_digest_cd_close),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
                         }
                     }
                 },

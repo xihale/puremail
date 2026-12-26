@@ -21,7 +21,6 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
@@ -43,7 +42,6 @@ import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.compose.LocalSavedStateRegistryOwner
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.launch
 import top.xihale.puremail.ui.motion.PureMailMotion
 import java.util.UUID
 
@@ -92,6 +90,31 @@ internal class RouteViewModelStoreOwner :
     }
 }
 
+internal fun Route.isMailboxDetailRoute(): Boolean = this is Route.Thread || this is Route.BurstDigest
+
+@Immutable
+internal data class TwoPaneStackLayout(
+    val masterEntry: BackStackEntry,
+    val detailEntry: BackStackEntry?,
+    val previousDetailEntry: BackStackEntry?,
+)
+
+internal fun resolveTwoPaneStackLayout(
+    entries: List<BackStackEntry>,
+    isTwoPane: Boolean,
+): TwoPaneStackLayout? {
+    if (!isTwoPane || entries.isEmpty()) return null
+    val mailboxIndex = entries.indexOfLast { it.route is Route.Mailbox }
+    if (mailboxIndex < 0) return null
+    val aboveMailbox = entries.drop(mailboxIndex + 1)
+    if (aboveMailbox.any { !it.route.isMailboxDetailRoute() }) return null
+    return TwoPaneStackLayout(
+        masterEntry = entries[mailboxIndex],
+        detailEntry = aboveMailbox.lastOrNull(),
+        previousDetailEntry = aboveMailbox.getOrNull(aboveMailbox.lastIndex - 1),
+    )
+}
+
 internal class PureMailBackStackController(
     initialRoutes: List<Route>,
     private val onStackChanged: (List<Route>) -> Unit = {},
@@ -119,8 +142,18 @@ internal class PureMailBackStackController(
     val previous: BackStackEntry? get() = entries.getOrNull(entries.lastIndex - 1)
 
     internal val viewModelStores = mutableMapOf<String, RouteViewModelStoreOwner>()
+    private val pendingStateCleanups = mutableListOf<String>()
+    internal var releaseVersion by mutableIntStateOf(0)
+        private set
 
     internal fun ownerFor(entryId: String): RouteViewModelStoreOwner = viewModelStores.getOrPut(entryId) { RouteViewModelStoreOwner() }
+
+    internal fun drainReleasedEntryIds(): List<String> {
+        if (pendingStateCleanups.isEmpty()) return emptyList()
+        val drained = pendingStateCleanups.toList()
+        pendingStateCleanups.clear()
+        return drained
+    }
 
     private fun notifyStackChanged() {
         onStackChanged(entries.map(BackStackEntry::route))
@@ -136,6 +169,47 @@ internal class PureMailBackStackController(
             lastTransition = StackTransition.Push(from = from, to = next)
         }
         notifyStackChanged()
+    }
+
+    fun openDetailAboveMailbox(
+        detailRoute: Route,
+        animate: Boolean = true,
+    ) {
+        val mailboxIndex = entries.indexOfLast { it.route is Route.Mailbox }
+        if (mailboxIndex < 0) {
+            push(detailRoute)
+            return
+        }
+        val baseEntries = entries.take(mailboxIndex + 1)
+        val removedEntries = entries.drop(mailboxIndex + 1)
+        if (removedEntries.size == 1 && removedEntries.first().route == detailRoute) {
+            return
+        }
+        val next = BackStackEntry(route = detailRoute)
+        entries = baseEntries + next
+        removedEntries.forEach { releaseEntry(it.id) }
+        lastTransition =
+            if (animate) {
+                StackTransition.Push(from = baseEntries.last(), to = next)
+            } else {
+                null
+            }
+        notifyStackChanged()
+    }
+
+    fun clearDetailAboveMailbox(animate: Boolean = false): Boolean {
+        val mailboxIndex = entries.indexOfLast { it.route is Route.Mailbox }
+        if (mailboxIndex < 0 || mailboxIndex == entries.lastIndex) return false
+        val aboveMailbox = entries.drop(mailboxIndex + 1)
+        if (aboveMailbox.any { !it.route.isMailboxDetailRoute() }) return false
+        if (animate) {
+            return popTo { it is Route.Mailbox }
+        }
+        entries = entries.take(mailboxIndex + 1)
+        aboveMailbox.forEach { releaseEntry(it.id) }
+        lastTransition = null
+        notifyStackChanged()
+        return true
     }
 
     fun pop() {
@@ -181,11 +255,14 @@ internal class PureMailBackStackController(
 
     fun releaseEntry(entryId: String) {
         viewModelStores.remove(entryId)?.clear()
+        pendingStateCleanups.add(entryId)
+        releaseVersion++
     }
 
     fun clearAll() {
         viewModelStores.values.forEach(RouteViewModelStoreOwner::clear)
         viewModelStores.clear()
+        pendingStateCleanups.clear()
     }
 }
 
@@ -212,15 +289,18 @@ internal sealed interface StackTransition {
  * - Soft black scrim over the revealed previous screen (`0.22f -> 0f`).
  * - Spring cancel recovery and smooth commit fade-out.
  * - Per-entry `SaveableStateHolder` + `ViewModelStoreOwner`.
+ * - Two-pane pairing for `[Route.Mailbox, Route.Thread]` and `[Route.Mailbox, Route.BurstDigest]`
+ *   with predictive-back animation scoped to the right detail pane.
  */
 @Composable
 internal fun PredictiveBackNavContainer(
     controller: PureMailBackStackController,
     reduceMotion: Boolean,
     modifier: Modifier = Modifier,
-    content: @Composable (Route) -> Unit,
+    isTwoPane: Boolean = false,
+    emptyDetailContent: @Composable () -> Unit = {},
+    content: @Composable (route: Route, isInTwoPaneDetail: Boolean, twoPaneDetailPane: (@Composable () -> Unit)?) -> Unit,
 ) {
-    val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val saveableStateHolder = rememberSaveableStateHolder()
     val surfaceColor = MaterialTheme.colorScheme.surface
@@ -235,6 +315,12 @@ internal fun PredictiveBackNavContainer(
     var swipeEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
     var startTouchY by remember { mutableFloatStateOf(0f) }
     var currentTouchY by remember { mutableFloatStateOf(0f) }
+
+    androidx.compose.runtime.LaunchedEffect(controller.releaseVersion) {
+        controller.drainReleasedEntryIds().forEach { releasedId ->
+            saveableStateHolder.removeState(releasedId)
+        }
+    }
 
     // Tap/push transition state: keyed by activeTransition so Frame 1 ALWAYS starts at 0f
     // (avoids the 1-frame flash where LaunchedEffect hasn't snapped Animatable from 1f to 0f yet).
@@ -260,7 +346,6 @@ internal fun PredictiveBackNavContainer(
         }
         if (transition is StackTransition.Pop) {
             controller.releaseEntry(transition.from.id)
-            saveableStateHolder.removeState(transition.from.id)
         }
         if (controller.lastTransition === transition) {
             controller.lastTransition = null
@@ -323,9 +408,7 @@ internal fun PredictiveBackNavContainer(
                 animationSpec = tween(durationMillis = 190, easing = FastOutSlowInEasing),
             )
         }
-        val poppedId = controller.current.id
         controller.commitPredictivePop()
-        saveableStateHolder.removeState(poppedId)
         backProgress.snapTo(0f)
         commitProgress.snapTo(0f)
         startTouchY = 0f
@@ -342,18 +425,73 @@ internal fun PredictiveBackNavContainer(
     val predictiveActive = (isPredictiveDragging || isPredictiveCommitting) && previousEntry != null
     val direction = if (swipeEdge == BackEventCompat.EDGE_RIGHT) -1f else 1f
 
-    val isPushTransition = activeTransition is StackTransition.Push
+    val topTwoPane = resolveTwoPaneStackLayout(controller.entries, isTwoPane)
+    val underEntriesForOverlay =
+        when {
+            predictiveActive -> controller.entries.dropLast(1)
+            activeTransition is StackTransition.Push -> controller.entries.dropLast(1)
+            activeTransition is StackTransition.Pop -> controller.entries
+            else -> emptyList()
+        }
+    val underTwoPane = resolveTwoPaneStackLayout(underEntriesForOverlay, isTwoPane)
+
+    val isOverlayPop =
+        isTwoPane &&
+            activeTransition is StackTransition.Pop &&
+            !activeTransition.from.route.isMailboxDetailRoute() &&
+            topTwoPane != null
+    val isTwoPaneDetailPredictive =
+        isTwoPane && predictiveActive && topTwoPane?.detailEntry != null
+    val isTwoPaneDetailTransition =
+        isTwoPane &&
+            !predictiveActive &&
+            activeTransition != null &&
+            topTwoPane != null &&
+            !isOverlayPop &&
+            (
+                (activeTransition is StackTransition.Pop && activeTransition.from.route.isMailboxDetailRoute()) ||
+                    (activeTransition is StackTransition.Push && activeTransition.to.route.isMailboxDetailRoute())
+            )
+
+    val outerPredictiveActive = predictiveActive && !isTwoPaneDetailPredictive
+    val outerActiveTransition = if (isTwoPaneDetailTransition) null else activeTransition
+    val isOuterPushTransition = outerActiveTransition is StackTransition.Push
+
     val underEntry: BackStackEntry? =
         when {
-            predictiveActive -> previousEntry
-            activeTransition != null -> if (isPushTransition) activeTransition.from else activeTransition.to
-            else -> null
+            outerPredictiveActive -> {
+                underTwoPane?.masterEntry ?: previousEntry
+            }
+
+            outerActiveTransition != null -> {
+                if (isOuterPushTransition) {
+                    underTwoPane?.masterEntry ?: outerActiveTransition.from
+                } else {
+                    topTwoPane?.masterEntry ?: outerActiveTransition.to
+                }
+            }
+
+            else -> {
+                null
+            }
         }
     val overEntry: BackStackEntry =
         when {
-            predictiveActive -> currentEntry
-            activeTransition != null -> if (isPushTransition) activeTransition.to else activeTransition.from
-            else -> currentEntry
+            outerPredictiveActive -> {
+                currentEntry
+            }
+
+            outerActiveTransition != null -> {
+                if (isOuterPushTransition) {
+                    outerActiveTransition.to
+                } else {
+                    outerActiveTransition.from
+                }
+            }
+
+            else -> {
+                topTwoPane?.masterEntry ?: currentEntry
+            }
         }
 
     val visibleEntries =
@@ -361,6 +499,13 @@ internal fun PredictiveBackNavContainer(
             listOf(underEntry, overEntry)
         } else {
             listOf(overEntry)
+        }
+
+    val activeTwoPaneLayout =
+        when {
+            topTwoPane != null -> topTwoPane
+            underTwoPane != null -> underTwoPane
+            else -> null
         }
 
     Box(
@@ -374,6 +519,35 @@ internal fun PredictiveBackNavContainer(
         // EntrySlot & WebView subtrees are never torn down when transitions start or finish.
         visibleEntries.forEach { entry ->
             val isUnder = underEntry != null && entry.id == underEntry.id
+            val pairedTwoPane = activeTwoPaneLayout?.takeIf { it.masterEntry.id == entry.id }
+            val detailPaneComposable: (@Composable () -> Unit)? =
+                pairedTwoPane?.let { layout ->
+                    {
+                        TwoPaneDetailSlot(
+                            layout = layout,
+                            controller = controller,
+                            saveableStateHolder = saveableStateHolder,
+                            surfaceColor = surfaceColor,
+                            reduceMotion = reduceMotion,
+                            predictiveActive = isTwoPaneDetailPredictive,
+                            isPredictiveCommitting = isPredictiveCommitting,
+                            backProgress = backProgress.value,
+                            commitProgress = commitProgress.value,
+                            direction = direction,
+                            startTouchY = startTouchY,
+                            currentTouchY = currentTouchY,
+                            detailTransition = if (isTwoPaneDetailTransition) activeTransition else null,
+                            detailTransitionProgress = transitionProgress.value,
+                            cornerMaxPx = cornerMaxPx,
+                            shadowMaxPx = shadowMaxPx,
+                            edgeGapPx = edgeGapPx,
+                            maxYShiftPx = maxYShiftPx,
+                            parallaxMaxPx = parallaxMaxPx,
+                            emptyDetailContent = emptyDetailContent,
+                            content = content,
+                        )
+                    }
+                }
             key(entry.id) {
                 Box(
                     modifier =
@@ -381,7 +555,7 @@ internal fun PredictiveBackNavContainer(
                             .fillMaxSize()
                             .zIndex(if (isUnder) 0f else 1f)
                             .graphicsLayer {
-                                if (predictiveActive) {
+                                if (outerPredictiveActive) {
                                     val p = backProgress.value
                                     val c = commitProgress.value
                                     if (isUnder) {
@@ -417,9 +591,9 @@ internal fun PredictiveBackNavContainer(
                                         shape = RoundedCornerShape(cornerPx)
                                         clip = cornerPx > 0.5f
                                     }
-                                } else if (activeTransition != null) {
+                                } else if (outerActiveTransition != null) {
                                     val t = transitionProgress.value
-                                    val slideFraction = if (isPushTransition) 1f - t else t
+                                    val slideFraction = if (isOuterPushTransition) 1f - t else t
                                     scaleX = 1f
                                     scaleY = 1f
                                     translationY = 0f
@@ -431,7 +605,7 @@ internal fun PredictiveBackNavContainer(
                                     } else {
                                         if (reduceMotion) {
                                             translationX = 0f
-                                            alpha = if (isPushTransition) t else 1f - t
+                                            alpha = if (isOuterPushTransition) t else 1f - t
                                         } else {
                                             translationX = containerWidthPx * slideFraction
                                             alpha = 1f
@@ -448,7 +622,226 @@ internal fun PredictiveBackNavContainer(
                                 }
                             }.background(surfaceColor),
                 ) {
-                    EntrySlot(entry, controller, saveableStateHolder, content)
+                    EntrySlot(
+                        entry = entry,
+                        controller = controller,
+                        saveableStateHolder = saveableStateHolder,
+                        isInTwoPaneDetail = false,
+                        twoPaneDetailPane = detailPaneComposable,
+                        content = content,
+                    )
+                    if (isUnder) {
+                        Box(
+                            modifier =
+                                Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer {
+                                        alpha =
+                                            when {
+                                                outerPredictiveActive -> {
+                                                    computePredictiveBackUnderScrimAlpha(
+                                                        backProgress = backProgress.value,
+                                                        commitProgress = commitProgress.value,
+                                                        reduceMotion = reduceMotion,
+                                                    )
+                                                }
+
+                                                outerActiveTransition != null && !reduceMotion -> {
+                                                    val t = transitionProgress.value
+                                                    val slideFraction = if (isOuterPushTransition) 1f - t else t
+                                                    0.16f * (1f - slideFraction).coerceIn(0f, 1f)
+                                                }
+
+                                                else -> {
+                                                    0f
+                                                }
+                                            }
+                                    }.background(Color.Black),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TwoPaneDetailSlot(
+    layout: TwoPaneStackLayout,
+    controller: PureMailBackStackController,
+    saveableStateHolder: androidx.compose.runtime.saveable.SaveableStateHolder,
+    surfaceColor: Color,
+    reduceMotion: Boolean,
+    predictiveActive: Boolean,
+    isPredictiveCommitting: Boolean,
+    backProgress: Float,
+    commitProgress: Float,
+    direction: Float,
+    startTouchY: Float,
+    currentTouchY: Float,
+    detailTransition: StackTransition?,
+    detailTransitionProgress: Float,
+    cornerMaxPx: Float,
+    shadowMaxPx: Float,
+    edgeGapPx: Float,
+    maxYShiftPx: Float,
+    parallaxMaxPx: Float,
+    emptyDetailContent: @Composable () -> Unit,
+    content: @Composable (route: Route, isInTwoPaneDetail: Boolean, twoPaneDetailPane: (@Composable () -> Unit)?) -> Unit,
+) {
+    var detailWidthPx by remember { mutableFloatStateOf(0f) }
+    val isDetailPush = detailTransition is StackTransition.Push
+    val underDetailEntry: BackStackEntry? =
+        when {
+            predictiveActive -> {
+                layout.previousDetailEntry
+            }
+
+            detailTransition != null -> {
+                if (isDetailPush) {
+                    detailTransition.from.takeIf { it.route.isMailboxDetailRoute() }
+                } else {
+                    detailTransition.to.takeIf { it.route.isMailboxDetailRoute() }
+                }
+            }
+
+            else -> {
+                null
+            }
+        }
+    val overDetailEntry: BackStackEntry? =
+        when {
+            predictiveActive -> {
+                layout.detailEntry
+            }
+
+            detailTransition != null -> {
+                if (isDetailPush) {
+                    detailTransition.to
+                } else {
+                    detailTransition.from
+                }
+            }
+
+            else -> {
+                layout.detailEntry
+            }
+        }
+
+    val showEmptyUnder =
+        overDetailEntry == null ||
+            ((predictiveActive || detailTransition != null) && underDetailEntry == null)
+
+    Box(
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .background(surfaceColor)
+                .onSizeChanged { detailWidthPx = it.width.toFloat() },
+    ) {
+        if (showEmptyUnder) {
+            Box(
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .zIndex(0f),
+            ) {
+                emptyDetailContent()
+            }
+        }
+
+        val visibleDetailEntries =
+            buildList {
+                if (underDetailEntry != null && underDetailEntry.id != overDetailEntry?.id) {
+                    add(underDetailEntry)
+                }
+                if (overDetailEntry != null) {
+                    add(overDetailEntry)
+                }
+            }
+
+        visibleDetailEntries.forEach { detailEntry ->
+            val isUnder = underDetailEntry != null && detailEntry.id == underDetailEntry.id
+            key(detailEntry.id) {
+                Box(
+                    modifier =
+                        Modifier
+                            .fillMaxSize()
+                            .zIndex(if (isUnder) 0f else 1f)
+                            .graphicsLayer {
+                                if (predictiveActive) {
+                                    if (isUnder) {
+                                        translationX =
+                                            computePredictiveBackUnderTranslationX(
+                                                backProgress = backProgress,
+                                                commitProgress = commitProgress,
+                                                direction = direction,
+                                                parallaxMaxPx = parallaxMaxPx,
+                                                reduceMotion = reduceMotion,
+                                            )
+                                        scaleX = 1f
+                                        scaleY = 1f
+                                        translationY = 0f
+                                        alpha = 1f
+                                        shadowElevation = 0f
+                                        clip = false
+                                    } else {
+                                        val dragScale = 1f - 0.10f * backProgress
+                                        val commitScale = 1f - 0.06f * commitProgress
+                                        val maxHorizontalShift = ((detailWidthPx / 20f) - edgeGapPx).coerceAtLeast(0f)
+                                        val dragX = direction * maxHorizontalShift * backProgress
+                                        val commitX = direction * (detailWidthPx * 0.18f) * commitProgress
+                                        val rawY = (currentTouchY - startTouchY) / 20f
+                                        val cornerPx = if (reduceMotion) 0f else cornerMaxPx * backProgress
+
+                                        scaleX = if (reduceMotion) 1f else dragScale * commitScale
+                                        scaleY = if (reduceMotion) 1f else dragScale * commitScale
+                                        translationX = if (reduceMotion) 0f else dragX + commitX
+                                        translationY = if (reduceMotion) 0f else rawY.coerceIn(-maxYShiftPx, maxYShiftPx) * backProgress
+                                        alpha = if (isPredictiveCommitting) (1f - commitProgress).coerceIn(0f, 1f) else 1f
+                                        shadowElevation = if (reduceMotion) 0f else shadowMaxPx * backProgress
+                                        shape = RoundedCornerShape(cornerPx)
+                                        clip = cornerPx > 0.5f
+                                    }
+                                } else if (detailTransition != null) {
+                                    val t = detailTransitionProgress
+                                    val slideFraction = if (isDetailPush) 1f - t else t
+                                    scaleX = 1f
+                                    scaleY = 1f
+                                    translationY = 0f
+                                    shadowElevation = 0f
+                                    clip = false
+                                    if (isUnder) {
+                                        alpha = 1f
+                                        translationX = if (reduceMotion) 0f else -parallaxMaxPx * 1.4f * (1f - slideFraction)
+                                    } else {
+                                        if (reduceMotion) {
+                                            translationX = 0f
+                                            alpha = if (isDetailPush) t else 1f - t
+                                        } else {
+                                            translationX = detailWidthPx * slideFraction
+                                            alpha = 1f
+                                        }
+                                    }
+                                } else {
+                                    scaleX = 1f
+                                    scaleY = 1f
+                                    translationX = 0f
+                                    translationY = 0f
+                                    alpha = 1f
+                                    shadowElevation = 0f
+                                    clip = false
+                                }
+                            }.background(surfaceColor),
+                ) {
+                    EntrySlot(
+                        entry = detailEntry,
+                        controller = controller,
+                        saveableStateHolder = saveableStateHolder,
+                        isInTwoPaneDetail = true,
+                        twoPaneDetailPane = null,
+                        content = content,
+                    )
                     if (isUnder) {
                         Box(
                             modifier =
@@ -459,15 +852,14 @@ internal fun PredictiveBackNavContainer(
                                             when {
                                                 predictiveActive -> {
                                                     computePredictiveBackUnderScrimAlpha(
-                                                        backProgress = backProgress.value,
-                                                        commitProgress = commitProgress.value,
+                                                        backProgress = backProgress,
+                                                        commitProgress = commitProgress,
                                                         reduceMotion = reduceMotion,
                                                     )
                                                 }
 
-                                                activeTransition != null && !reduceMotion -> {
-                                                    val t = transitionProgress.value
-                                                    val slideFraction = if (isPushTransition) 1f - t else t
+                                                detailTransition != null && !reduceMotion -> {
+                                                    val slideFraction = if (isDetailPush) 1f - detailTransitionProgress else detailTransitionProgress
                                                     0.16f * (1f - slideFraction).coerceIn(0f, 1f)
                                                 }
 
@@ -489,7 +881,9 @@ private fun EntrySlot(
     entry: BackStackEntry,
     controller: PureMailBackStackController,
     saveableStateHolder: androidx.compose.runtime.saveable.SaveableStateHolder,
-    content: @Composable (Route) -> Unit,
+    isInTwoPaneDetail: Boolean,
+    twoPaneDetailPane: (@Composable () -> Unit)?,
+    content: @Composable (route: Route, isInTwoPaneDetail: Boolean, twoPaneDetailPane: (@Composable () -> Unit)?) -> Unit,
 ) {
     key(entry.id) {
         val owner =
@@ -503,7 +897,7 @@ private fun EntrySlot(
                 LocalViewModelStoreOwner provides owner,
                 LocalSavedStateRegistryOwner provides owner,
             ) {
-                content(entry.route)
+                content(entry.route, isInTwoPaneDetail, twoPaneDetailPane)
             }
         }
     }

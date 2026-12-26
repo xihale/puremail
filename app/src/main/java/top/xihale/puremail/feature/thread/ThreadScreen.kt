@@ -55,6 +55,8 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -222,6 +224,7 @@ fun ThreadScreen(
     modifier: Modifier = Modifier,
     onEditDraft: ((draftEmailId: String, accountId: String) -> Unit)? = null,
     showBackButton: Boolean = true,
+    showCloseButton: Boolean = false,
     showUndoSnackbar: Boolean = showBackButton,
     isActivePage: Boolean = true,
     onTriageActionCompleted: ((ThreadTriageAction) -> Unit)? = null,
@@ -400,6 +403,24 @@ fun ThreadScreen(
                                 imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
                                 contentDescription = stringResource(R.string.thread_cd_back),
                             )
+                        }
+                    } else if (showCloseButton) {
+                        IconButton(onClick = onBack) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier =
+                                    Modifier
+                                        .size(36.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.surfaceContainer),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = stringResource(R.string.thread_cd_close_conversation),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
                         }
                     }
                 },
