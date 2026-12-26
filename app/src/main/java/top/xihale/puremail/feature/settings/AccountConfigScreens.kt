@@ -56,9 +56,11 @@ import top.xihale.puremail.R
 import top.xihale.puremail.core.Security
 import top.xihale.puremail.core.ServerConfig
 import top.xihale.puremail.core.ServerEndpoint
+import top.xihale.puremail.data.AccountIdentity
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SettingsRepository
 import top.xihale.puremail.theme.OpenMailboxSpacing
+import top.xihale.puremail.ui.components.ConfirmDialog
 import top.xihale.puremail.ui.components.EmptyState
 import top.xihale.puremail.ui.components.ExpressiveLoadingIndicator
 import top.xihale.puremail.ui.components.SectionCard
@@ -101,6 +103,7 @@ fun IdentitySettingsScreen(
         mutableStateOf(savedSignature)
     }
     var showAddAliasDialog by remember { mutableStateOf(false) }
+    var pendingDeleteAlias by remember { mutableStateOf<AccountIdentity?>(null) }
 
     if (showAddAliasDialog) {
         AddAliasDialog(
@@ -112,6 +115,21 @@ fun IdentitySettingsScreen(
                     showAddAliasDialog = false
                 }
             },
+        )
+    }
+
+    pendingDeleteAlias?.let { alias ->
+        ConfirmDialog(
+            title = stringResource(R.string.account_remove_alias_dialog_title),
+            message = stringResource(R.string.account_remove_alias_dialog_message, alias.email),
+            confirmLabel = stringResource(R.string.account_remove_confirm),
+            isDestructive = true,
+            icon = Icons.Rounded.DeleteOutline,
+            onConfirm = {
+                pendingDeleteAlias = null
+                viewModel.removeIdentity(accountId, alias.id)
+            },
+            onDismiss = { pendingDeleteAlias = null },
         )
     }
 
@@ -226,7 +244,7 @@ fun IdentitySettingsScreen(
                         subtitle = alias.email,
                         icon = Icons.Rounded.AlternateEmail,
                         trailing = {
-                            IconButton(onClick = { viewModel.removeIdentity(accountId, alias.id) }) {
+                            IconButton(onClick = { pendingDeleteAlias = alias }) {
                                 Icon(
                                     imageVector = Icons.Rounded.DeleteOutline,
                                     contentDescription = stringResource(R.string.account_remove_alias_cd),

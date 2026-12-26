@@ -96,6 +96,12 @@ fun BlockedSendersScreen(
         onDismiss = mailRepository.undoManager::dismiss,
     )
 
+    SettingsFeedbackHost(
+        state = state,
+        snackbarHostState = snackbarHostState,
+        onClearFeedback = viewModel::clearStatusAndError,
+    )
+
     val blockedRules =
         remember(state.streamRules) {
             state.streamRules

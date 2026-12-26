@@ -123,13 +123,19 @@ class SettingsViewModel(
                 )
             }.onSuccess {
                 transientState.update {
-                    it.copy(statusMessageRes = R.string.settings_notifications_cadence_updated)
+                    it.copy(
+                        statusMessageRes = R.string.settings_notifications_cadence_updated,
+                        error = null,
+                        errorRes = null,
+                    )
                 }
             }.onFailure { err ->
+                Log.w(TAG, "Failed to update stream rule mode: ${err.message}", err)
+                val mapped = UserFacingErrorMapper.map(err, fallbackRes = R.string.thread_error_update_cadence)
                 transientState.update {
                     it.copy(
-                        error = err.message,
-                        errorRes = if (err.message == null) R.string.thread_error_update_cadence else null,
+                        error = null,
+                        errorRes = mapped.messageRes,
                     )
                 }
             }
@@ -142,13 +148,19 @@ class SettingsViewModel(
                 mailRepository.deleteStreamRule(ruleId)
             }.onSuccess {
                 transientState.update {
-                    it.copy(statusMessageRes = R.string.settings_notifications_cadence_deleted)
+                    it.copy(
+                        statusMessageRes = R.string.settings_notifications_cadence_deleted,
+                        error = null,
+                        errorRes = null,
+                    )
                 }
             }.onFailure { err ->
+                Log.w(TAG, "Failed to delete stream rule: ${err.message}", err)
+                val mapped = UserFacingErrorMapper.map(err, fallbackRes = R.string.thread_error_update_cadence)
                 transientState.update {
                     it.copy(
-                        error = err.message,
-                        errorRes = if (err.message == null) R.string.thread_error_update_cadence else null,
+                        error = null,
+                        errorRes = mapped.messageRes,
                     )
                 }
             }
@@ -163,10 +175,12 @@ class SettingsViewModel(
             runSuspendCatching {
                 mailRepository.unblockRuleWithUndo(rule = rule, undoMessage = undoMessage)
             }.onFailure { err ->
+                Log.w(TAG, "Failed to unblock sender rule: ${err.message}", err)
+                val mapped = UserFacingErrorMapper.map(err, fallbackRes = R.string.thread_error_unblock_sender)
                 transientState.update {
                     it.copy(
-                        error = err.message,
-                        errorRes = if (err.message == null) R.string.thread_error_unblock_sender else null,
+                        error = null,
+                        errorRes = mapped.messageRes,
                     )
                 }
             }
@@ -206,7 +220,16 @@ class SettingsViewModel(
     }
 
     fun clearAllowedRemoteImageSenders() {
-        viewModelScope.launch { settingsRepository.clearAllowedRemoteImageSenders() }
+        viewModelScope.launch {
+            settingsRepository.clearAllowedRemoteImageSenders()
+            transientState.update {
+                it.copy(
+                    statusMessageRes = R.string.settings_status_trusted_image_senders_cleared,
+                    error = null,
+                    errorRes = null,
+                )
+            }
+        }
     }
 
     fun setContactPictures(enabled: Boolean) {
@@ -576,6 +599,13 @@ class SettingsViewModel(
                 settingsRepository.settings.value.identities[accountId]
                     .orEmpty()
             settingsRepository.setIdentities(accountId, current.filterNot { it.id == identityId })
+            transientState.update {
+                it.copy(
+                    statusMessageRes = R.string.settings_status_alias_removed,
+                    error = null,
+                    errorRes = null,
+                )
+            }
         }
     }
 
