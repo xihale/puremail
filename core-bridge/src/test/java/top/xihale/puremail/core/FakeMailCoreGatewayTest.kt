@@ -277,4 +277,131 @@ class FakeMailCoreGatewayTest {
                 cancelAndIgnoreRemainingEvents()
             }
         }
+
+    @Test
+    fun threadSummariesByIdsRespectsPreferenceExcludesNonActiveRolesAndHydratesAttachments() =
+        runTest {
+            val gateway = FakeMailCoreGateway(seedSampleData = false)
+            val account =
+                gateway.addAccount(
+                    config =
+                        AccountConfig(
+                            email = "dev@example.com",
+                            displayName = "Dev",
+                            username = "dev@example.com",
+                            imap = ServerEndpoint("imap.example.com", 993, Security.TLS),
+                            smtp = ServerEndpoint("smtp.example.com", 465, Security.TLS),
+                        ),
+                    secret = "s",
+                    smtpSecret = "s",
+                )
+            val inbox = gateway.listMailboxes(account.id).first { it.role == MailboxRole.INBOX }
+            val archive = gateway.listMailboxes(account.id).first { it.role == MailboxRole.ARCHIVE }
+            val trash = gateway.listMailboxes(account.id).first { it.role == MailboxRole.TRASH }
+            val custom = gateway.createMailbox(account.id, "Projects")
+
+            gateway.seedEmail(
+                mailboxId = inbox.id,
+                email =
+                    EmailSummary(
+                        id = "e-inbox-1",
+                        accountId = account.id,
+                        threadId = "t-shared",
+                        subject = "Shared thread",
+                        from = listOf(Address("Alice", "alice@example.com")),
+                        receivedAt = 2_000.0,
+                        isSeen = false,
+                        hasAttachment = true,
+                    ),
+                body =
+                    RenderedBody(
+                        html = null,
+                        text = "Body",
+                        attachments =
+                            listOf(
+                                Attachment(
+                                    index = 0,
+                                    filename = "plan.pdf",
+                                    mimeType = "application/pdf",
+                                    size = 1024.0,
+                                ),
+                            ),
+                        hasRemoteContent = false,
+                    ),
+            )
+            gateway.seedEmail(
+                mailboxId = custom.id,
+                email =
+                    EmailSummary(
+                        id = "e-custom-copy",
+                        accountId = account.id,
+                        threadId = "t-shared",
+                        subject = "Shared thread",
+                        from = listOf(Address("Alice", "alice@example.com")),
+                        receivedAt = 2_000.0,
+                        isSeen = false,
+                    ),
+            )
+            gateway.seedEmail(
+                mailboxId = custom.id,
+                email =
+                    EmailSummary(
+                        id = "e-custom-only",
+                        accountId = account.id,
+                        threadId = "t-custom",
+                        subject = "Custom folder thread",
+                        from = listOf(Address("Bob", "bob@example.com")),
+                        receivedAt = 3_000.0,
+                        isSeen = false,
+                    ),
+            )
+            gateway.seedEmail(
+                mailboxId = archive.id,
+                email =
+                    EmailSummary(
+                        id = "e-archived",
+                        accountId = account.id,
+                        threadId = "t-archived",
+                        subject = "Archived thread",
+                        from = listOf(Address("Carol", "carol@example.com")),
+                        receivedAt = 4_000.0,
+                        isSeen = true,
+                    ),
+            )
+            gateway.seedEmail(
+                mailboxId = trash.id,
+                email =
+                    EmailSummary(
+                        id = "e-trashed",
+                        accountId = account.id,
+                        threadId = "t-trashed",
+                        subject = "Trashed thread",
+                        from = listOf(Address("Dan", "dan@example.com")),
+                        receivedAt = 5_000.0,
+                        isSeen = true,
+                    ),
+            )
+
+            assertTrue(gateway.threadSummariesByIds(emptyList(), account.id, inbox.id).isEmpty())
+
+            val results =
+                gateway.threadSummariesByIds(
+                    threadIds = listOf("t-shared", "t-custom", "t-archived", "t-trashed", "t-missing"),
+                    accountId = account.id,
+                    preferredMailboxId = null,
+                )
+            assertEquals(listOf("t-custom", "t-shared"), results.map { it.threadId })
+            assertEquals(inbox.id, results[1].mailboxId)
+            assertEquals(1, results[1].attachments.size)
+            assertEquals("plan.pdf", results[1].attachments.first().filename)
+
+            val preferredCustom =
+                gateway.threadSummariesByIds(
+                    threadIds = listOf("t-shared"),
+                    accountId = account.id,
+                    preferredMailboxId = custom.id,
+                )
+            assertEquals(1, preferredCustom.size)
+            assertEquals(custom.id, preferredCustom.first().mailboxId)
+        }
 }

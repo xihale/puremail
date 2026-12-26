@@ -582,44 +582,7 @@ class FakeMailCoreGateway(
                 .filter { emailMailbox[it.id] in targetMailboxIds }
                 .groupBy { "${emailMailbox[it.id]}:${it.threadId}" }
 
-        val rawThreads =
-            grouped.map { (key, msgs) ->
-                val sorted = msgs.sortedBy { it.receivedAt }
-                val latest = sorted.last()
-                val mbId = emailMailbox[latest.id]!!
-                val remindAt = sorted.mapNotNull { reminders[it.id] }.minOrNull()
-                val reminded = sorted.any { it.id in remindedEmailIds }
-                ThreadSummary(
-                    key = key,
-                    threadId = latest.threadId,
-                    mailboxId = mbId,
-                    accountId = latest.accountId,
-                    latest = latest,
-                    messageCount = sorted.size,
-                    unreadCount = sorted.count { !it.isSeen },
-                    isFlagged = sorted.any { it.isFlagged },
-                    hasAttachment = sorted.any { it.hasAttachment },
-                    attachments =
-                        sorted
-                            .asReversed()
-                            .flatMap { email ->
-                                bodies[email.id]?.attachments.orEmpty().map { att ->
-                                    ThreadAttachmentPreview(
-                                        emailId = email.id,
-                                        index = att.index,
-                                        filename = att.filename,
-                                        mimeType = att.mimeType,
-                                        size = att.size,
-                                    )
-                                }
-                            }.distinctBy { it.filename.lowercase() to it.mimeType.lowercase() }
-                            .take(10),
-                    lastReceivedAt = latest.receivedAt,
-                    category = categoryFor(sorted.first()),
-                    remindAt = remindAt,
-                    reminded = reminded,
-                )
-            }
+        val rawThreads = grouped.map { (key, msgs) -> buildThreadSummary(key, msgs) }
         val scopedThreads =
             when (scope) {
                 is ThreadScope.Unified -> {
@@ -673,6 +636,92 @@ class FakeMailCoreGateway(
         val pageSlice = allThreads.drop(offset).take(limit)
         val nextCursor = if (offset + pageSlice.size < allThreads.size) (offset + pageSlice.size).toString() else null
         return ThreadPage(threads = pageSlice, nextCursor = nextCursor)
+    }
+
+    private fun buildThreadSummary(
+        key: String,
+        msgs: List<EmailSummary>,
+    ): ThreadSummary {
+        val sorted = msgs.sortedBy { it.receivedAt }
+        val latest = sorted.last()
+        val mbId = emailMailbox[latest.id]!!
+        val remindAt = sorted.mapNotNull { reminders[it.id] }.minOrNull()
+        val reminded = sorted.any { it.id in remindedEmailIds }
+        return ThreadSummary(
+            key = key,
+            threadId = latest.threadId,
+            mailboxId = mbId,
+            accountId = latest.accountId,
+            latest = latest,
+            messageCount = sorted.size,
+            unreadCount = sorted.count { !it.isSeen },
+            isFlagged = sorted.any { it.isFlagged },
+            hasAttachment = sorted.any { it.hasAttachment },
+            attachments =
+                sorted
+                    .asReversed()
+                    .flatMap { email ->
+                        bodies[email.id]?.attachments.orEmpty().map { att ->
+                            ThreadAttachmentPreview(
+                                emailId = email.id,
+                                index = att.index,
+                                filename = att.filename,
+                                mimeType = att.mimeType,
+                                size = att.size,
+                            )
+                        }
+                    }.distinctBy { it.filename.lowercase() to it.mimeType.lowercase() }
+                    .take(10),
+            lastReceivedAt = latest.receivedAt,
+            category = categoryFor(sorted.first()),
+            remindAt = remindAt,
+            reminded = reminded,
+        )
+    }
+
+    override suspend fun threadSummariesByIds(
+        threadIds: List<String>,
+        accountId: String?,
+        preferredMailboxId: String?,
+    ): List<ThreadSummary> {
+        if (threadIds.isEmpty()) return emptyList()
+        val targetThreadIds = threadIds.toSet()
+        val normalizedAccountId = accountId?.trim()?.takeIf { it.isNotEmpty() }
+        val normalizedPreferredMailboxId = preferredMailboxId?.trim()?.takeIf { it.isNotEmpty() }
+        val activeMailboxes = mailboxes.filter { it.role == null || it.role == MailboxRole.INBOX }
+        val allowedMailboxIds = activeMailboxes.mapTo(HashSet()) { it.id }
+        val inboxMailboxIds = activeMailboxes.filter { it.role == MailboxRole.INBOX }.mapTo(HashSet()) { it.id }
+
+        val grouped =
+            emails.values
+                .filter { email ->
+                    email.threadId in targetThreadIds &&
+                        emailMailbox[email.id] in allowedMailboxIds &&
+                        (normalizedAccountId == null || email.accountId == normalizedAccountId)
+                }.groupBy { "${emailMailbox[it.id]}:${it.threadId}" }
+
+        val bestByThreadId = HashMap<String, Pair<Int, ThreadSummary>>()
+        for ((key, msgs) in grouped) {
+            val summary = buildThreadSummary(key, msgs)
+            val isInbox = summary.mailboxId in inboxMailboxIds
+            if (isInbox && summary.remindAt != null) continue
+            val priority =
+                when {
+                    normalizedPreferredMailboxId != null && summary.mailboxId == normalizedPreferredMailboxId -> 0
+                    isInbox -> 1
+                    else -> 2
+                }
+            val existing = bestByThreadId[summary.threadId]
+            if (existing == null ||
+                priority < existing.first ||
+                (priority == existing.first && summary.mailboxId < existing.second.mailboxId)
+            ) {
+                bestByThreadId[summary.threadId] = priority to summary
+            }
+        }
+        return bestByThreadId.values
+            .map { it.second }
+            .sortedWith(compareByDescending<ThreadSummary> { it.lastReceivedAt }.thenByDescending { it.threadId })
     }
 
     override suspend fun unreadCategories(
