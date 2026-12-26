@@ -1942,6 +1942,69 @@ fn list_inbox_items_uses_dedicated_category_and_unread_indexes_without_correlate
 }
 
 #[test]
+fn list_threads_and_inbox_items_queries_share_clause_and_bindings() {
+    let default_filter = ThreadFilter::default();
+    let rich_filter = ThreadFilter {
+        unread: true,
+        flagged: true,
+        to_me: true,
+        cc_me: false,
+        with_attachment: true,
+        since: Some(1_765_000_000_000),
+        account_ids: vec!["alice".into(), "bob".into()],
+        keep_thread_ids: vec![7, 9],
+    };
+
+    for scope in [
+        ThreadScope::Unified,
+        ThreadScope::Mailbox(42),
+        ThreadScope::Snoozed,
+    ] {
+        for filter in [&default_filter, &rich_filter] {
+            for category in [None, Some(Category::Primary), Some(Category::Promotions)] {
+                for cursor in [None, Some("500000:500")] {
+                    let (threads_sql, threads_values) =
+                        list_threads_query(scope, filter, category, cursor, 50);
+                    let (inbox_sql, inbox_values) =
+                        list_inbox_items_query(scope, filter, category, cursor, 50);
+
+                    let (threads_select, threads_tail) = threads_sql
+                        .split_once("\n         FROM mailbox_thread mt")
+                        .expect("threads query should contain FROM clause");
+                    let (inbox_select, inbox_tail) = inbox_sql
+                        .split_once("\n         FROM mailbox_thread mt")
+                        .expect("inbox query should contain FROM clause");
+
+                    assert_eq!(
+                        threads_tail, inbox_tail,
+                        "FROM..LIMIT SQL diverged for scope={scope:?}, category={category:?}, cursor={cursor:?}"
+                    );
+                    assert!(
+                        threads_tail.ends_with("LIMIT ?4"),
+                        "expected shared SQL tail to end with LIMIT ?4: {threads_tail}"
+                    );
+                    assert_eq!(
+                        threads_values.len(),
+                        inbox_values.len(),
+                        "parameter count diverged for scope={scope:?}, category={category:?}, cursor={cursor:?}"
+                    );
+                    assert!(
+                        !threads_select.contains("COALESCE(e.signals, 0), e.list_id,"),
+                        "list_threads_query must not project inbox-only columns"
+                    );
+                    assert!(
+                        inbox_select.contains(&format!(
+                            "COALESCE(e.signals, 0), e.list_id, {SCOPED_EMAIL_COLUMNS}"
+                        )),
+                        "list_inbox_items_query must project inbox-only columns before SCOPED_EMAIL_COLUMNS"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn stream_unbundle_key_survives_archiving_oldest_thread_and_inserting_newer_thread() {
     let (store, _directory, inbox, archive) = setup();
     let base_ts: i64 = 1_765_880_000_000;
