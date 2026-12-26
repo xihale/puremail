@@ -48,7 +48,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -130,10 +129,12 @@ import top.xihale.puremail.ui.components.AdaptiveReaderMaxWidth
 import top.xihale.puremail.ui.components.ConfirmDialog
 import top.xihale.puremail.ui.components.ExpressiveLoadingIndicator
 import top.xihale.puremail.ui.components.FullScreenExpressiveLoading
+import top.xihale.puremail.ui.components.StationeryCompactTonalIconButton
 import top.xihale.puremail.ui.components.StationeryIconBadgeShape
 import top.xihale.puremail.ui.components.StationeryIconButton
 import top.xihale.puremail.ui.components.StationeryInputShape
 import top.xihale.puremail.ui.components.StationeryMinTouchTarget
+import top.xihale.puremail.ui.components.StationeryPillButton
 import top.xihale.puremail.ui.components.StationeryTileShape
 import top.xihale.puremail.ui.components.horizontalCutoutPadding
 import top.xihale.puremail.ui.components.rememberSyncedTextFieldState
@@ -152,6 +153,7 @@ import top.xihale.puremail.ui.icons.FormatItalic
 import top.xihale.puremail.ui.icons.FormatListBulleted
 import top.xihale.puremail.ui.icons.Link
 import top.xihale.puremail.ui.icons.PersonAdd
+import top.xihale.puremail.ui.icons.Schedule
 import top.xihale.puremail.ui.icons.Undo
 import top.xihale.puremail.ui.motion.PureMailMotion
 import java.io.File
@@ -675,88 +677,14 @@ fun ComposeScreen(
                     }
                 },
                 actions = {
-                    IconButton(
-                        onClick = { showDiscardDialog = true },
-                        enabled = !state.isSending && !state.isLoading && state.hasContentOrDraft,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.DeleteOutline,
-                            contentDescription = stringResource(R.string.compose_discard_draft),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(OpenMailboxSpacing.xs))
-                    val sendControlsEnabled = !state.isSubmitting && !state.isLoading
-                    Surface(
-                        shape = CircleShape,
-                        color =
-                            if (sendControlsEnabled) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.38f)
-                            },
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                        modifier =
-                            Modifier
-                                .padding(end = OpenMailboxSpacing.md)
-                                .height(40.dp),
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Box(
-                                modifier =
-                                    Modifier
-                                        .height(40.dp)
-                                        .clickable(
-                                            enabled = sendControlsEnabled,
-                                            role = Role.Button,
-                                            onClick = viewModel::send,
-                                        ).padding(start = 16.dp, end = 12.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                if (state.isSending) {
-                                    ExpressiveLoadingIndicator(
-                                        size = 16.dp,
-                                        color = MaterialTheme.colorScheme.onPrimary,
-                                    )
-                                } else {
-                                    Text(
-                                        text = stringResource(R.string.compose_send),
-                                        style =
-                                            MaterialTheme.typography.labelLarge.copy(
-                                                fontWeight = FontWeight.SemiBold,
-                                            ),
-                                    )
-                                }
-                            }
-                            Box(
-                                modifier =
-                                    Modifier
-                                        .width(1.dp)
-                                        .height(20.dp)
-                                        .background(MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.3f)),
-                            )
-                            Box(
-                                modifier =
-                                    Modifier
-                                        .height(40.dp)
-                                        .clickable(
-                                            enabled = sendControlsEnabled,
-                                            role = Role.Button,
-                                            onClickLabel = stringResource(R.string.compose_schedule_send_options),
-                                            onClick = { showScheduleSheet = true },
-                                        ).padding(start = 8.dp, end = 10.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.KeyboardArrowDown,
-                                    contentDescription = stringResource(R.string.compose_schedule_send_options),
-                                    modifier = Modifier.size(20.dp),
-                                )
-                            }
-                        }
-                    }
+                    ComposeTopBarActions(
+                        discardEnabled = !state.isSending && !state.isLoading && state.hasContentOrDraft,
+                        sendControlsEnabled = !state.isSubmitting && !state.isLoading,
+                        isSending = state.isSending,
+                        onDiscard = { showDiscardDialog = true },
+                        onScheduleSend = { showScheduleSheet = true },
+                        onSend = viewModel::send,
+                    )
                 },
             )
         },
@@ -1094,41 +1022,33 @@ fun ComposeScreen(
                         },
                         onPickContact = { launchContactPicker(RecipientField.TO) },
                         trailingAction = {
-                            Surface(
+                            StationeryCompactTonalIconButton(
                                 onClick = { viewModel.setShowCcBcc(!state.showCcBcc) },
-                                shape = CircleShape,
-                                color =
+                                imageVector =
+                                    if (state.showCcBcc) {
+                                        Icons.Rounded.ExpandLess
+                                    } else {
+                                        Icons.Rounded.ExpandMore
+                                    },
+                                contentDescription =
+                                    if (state.showCcBcc) {
+                                        stringResource(R.string.compose_hide_cc_bcc)
+                                    } else {
+                                        stringResource(R.string.compose_show_cc_bcc)
+                                    },
+                                containerColor =
                                     if (state.showCcBcc) {
                                         MaterialTheme.colorScheme.primaryContainer
                                     } else {
                                         MaterialTheme.colorScheme.surfaceContainer
                                     },
-                            ) {
-                                Icon(
-                                    imageVector =
-                                        if (state.showCcBcc) {
-                                            Icons.Rounded.ExpandLess
-                                        } else {
-                                            Icons.Rounded.ExpandMore
-                                        },
-                                    contentDescription =
-                                        if (state.showCcBcc) {
-                                            stringResource(R.string.compose_hide_cc_bcc)
-                                        } else {
-                                            stringResource(R.string.compose_show_cc_bcc)
-                                        },
-                                    tint =
-                                        if (state.showCcBcc) {
-                                            MaterialTheme.colorScheme.onPrimaryContainer
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        },
-                                    modifier =
-                                        Modifier
-                                            .padding(6.dp)
-                                            .size(18.dp),
-                                )
-                            }
+                                contentColor =
+                                    if (state.showCcBcc) {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                            )
                         },
                     )
 
@@ -1514,7 +1434,7 @@ private fun FromIdentityDropdownMenu(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun RecipientChipRow(
+internal fun RecipientChipRow(
     label: String,
     recipients: List<Address>,
     input: String,
@@ -1628,32 +1548,75 @@ private fun RecipientChipRow(
             }
         }
         if (onPickContact != null) {
-            Spacer(modifier = Modifier.width(4.dp))
-            Surface(
+            Spacer(modifier = Modifier.width(OpenMailboxSpacing.xs))
+            StationeryCompactTonalIconButton(
                 onClick = onPickContact,
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceContainer,
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.PersonAdd,
-                    contentDescription = stringResource(R.string.compose_pick_contact),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier =
-                        Modifier
-                            .padding(6.dp)
-                            .size(18.dp),
-                )
-            }
+                imageVector = Icons.Outlined.PersonAdd,
+                contentDescription = stringResource(R.string.compose_pick_contact),
+            )
         }
         if (trailingAction != null) {
-            Spacer(modifier = Modifier.width(6.dp))
+            Spacer(modifier = Modifier.width(OpenMailboxSpacing.xs))
             trailingAction()
         }
     }
 }
 
 @Composable
-private fun ContactsPermissionBanner(
+internal fun ComposeTopBarActions(
+    discardEnabled: Boolean,
+    sendControlsEnabled: Boolean,
+    isSending: Boolean,
+    onDiscard: () -> Unit,
+    onScheduleSend: () -> Unit,
+    onSend: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        StationeryIconButton(
+            onClick = onDiscard,
+            imageVector = Icons.Rounded.DeleteOutline,
+            contentDescription = stringResource(R.string.compose_discard_draft),
+            enabled = discardEnabled,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(modifier = Modifier.width(OpenMailboxSpacing.xs))
+        StationeryCompactTonalIconButton(
+            onClick = onScheduleSend,
+            imageVector = Icons.Outlined.Schedule,
+            contentDescription = stringResource(R.string.compose_schedule_send_options),
+            enabled = sendControlsEnabled,
+        )
+        Spacer(modifier = Modifier.width(OpenMailboxSpacing.sm))
+        StationeryPillButton(
+            onClick = onSend,
+            enabled = sendControlsEnabled,
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+            modifier = Modifier.padding(end = OpenMailboxSpacing.md),
+        ) {
+            if (isSending) {
+                ExpressiveLoadingIndicator(
+                    size = 16.dp,
+                    color = MaterialTheme.colorScheme.onPrimary,
+                )
+            } else {
+                Text(
+                    text = stringResource(R.string.compose_send),
+                    style =
+                        MaterialTheme.typography.labelLarge.copy(
+                            fontWeight = FontWeight.SemiBold,
+                        ),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ContactsPermissionBanner(
     onAllow: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
@@ -1689,29 +1652,25 @@ private fun ContactsPermissionBanner(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                TextButton(
+                StationeryPillButton(
                     onClick = onAllow,
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                    modifier = Modifier.defaultMinSize(minWidth = 1.dp, minHeight = 32.dp),
+                    containerColor = Color.Transparent,
+                    contentColor = MaterialTheme.colorScheme.primary,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                 ) {
                     Text(
                         text = stringResource(R.string.compose_contacts_banner_allow),
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.primary,
                     )
                 }
-                IconButton(
+                StationeryIconButton(
                     onClick = onDismiss,
-                    modifier = Modifier.size(32.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = stringResource(R.string.compose_contacts_banner_dismiss),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(16.dp),
-                    )
-                }
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = stringResource(R.string.compose_contacts_banner_dismiss),
+                    iconSize = 18.dp,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
     }
