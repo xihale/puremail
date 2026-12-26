@@ -1053,21 +1053,31 @@ class ComposeViewModel(
                 attachmentCacheDir ?: File(System.getProperty("java.io.tmpdir"), "puremail"),
                 "$cacheSubdir/$emailId",
             ).apply { mkdirs() }
+        val batchResults =
+            runSuspendCatching {
+                mailRepository.saveAttachments(
+                    emailId = emailId,
+                    indices = attachments.map { it.index },
+                    directory = cacheDir.absolutePath,
+                )
+            }.onFailure { error ->
+                Log.w(TAG, "Failed to extract attachments for email $emailId", error)
+            }.getOrNull()
+        if (batchResults == null) {
+            return ExtractedAttachmentsResult(
+                attachments = emptyList(),
+                failedCount = attachments.size,
+                knownSizes = emptyMap(),
+                failedFilenames = attachments.map { it.filename },
+            )
+        }
         val extracted = mutableListOf<OutgoingAttachment>()
         val knownSizes = mutableMapOf<String, Long>()
         val failedFilenames = mutableListOf<String>()
         var failedCount = 0
-        for (att in attachments) {
-            val savedPath =
-                runSuspendCatching {
-                    mailRepository.saveAttachment(
-                        emailId = emailId,
-                        index = att.index,
-                        directory = cacheDir.absolutePath,
-                    )
-                }.onFailure { error ->
-                    Log.w(TAG, "Failed to extract attachment ${att.filename} for email $emailId", error)
-                }.getOrNull()
+        attachments.forEachIndexed { position, att ->
+            val result = batchResults.getOrNull(position)
+            val savedPath = result?.path
             if (savedPath != null) {
                 extracted +=
                     OutgoingAttachment(
@@ -1078,6 +1088,10 @@ class ComposeViewModel(
                 val diskSize = resolveAttachmentSize(savedPath)
                 knownSizes[savedPath] = if (diskSize > 0L) diskSize else att.size.toLong().coerceAtLeast(0L)
             } else {
+                Log.w(
+                    TAG,
+                    "Failed to extract attachment ${att.filename} for email $emailId: ${result?.error ?: "missing result"}",
+                )
                 failedCount++
                 failedFilenames += att.filename
             }

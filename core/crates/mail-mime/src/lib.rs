@@ -620,6 +620,36 @@ pub fn attachment(raw: &[u8], index: u32) -> Option<(String, Vec<u8>)> {
     ))
 }
 
+pub fn attachments(raw: &[u8], indices: &[u32]) -> Vec<Option<(String, Vec<u8>)>> {
+    if indices.is_empty() {
+        return Vec::new();
+    }
+    if let Some(tnef) = tnef::read(raw) {
+        return indices
+            .iter()
+            .map(|&index| {
+                tnef.files
+                    .get(index as usize)
+                    .map(|file| (file.filename.clone(), file.data.clone()))
+            })
+            .collect();
+    }
+    let Some(message) = charsets::parse(raw) else {
+        return vec![None; indices.len()];
+    };
+    let parts: Vec<_> = message.attachments().collect();
+    indices
+        .iter()
+        .map(|&index| {
+            let part = parts.get(index as usize)?;
+            Some((
+                attachment_filename(part, index as usize),
+                part.decoded().into_owned(),
+            ))
+        })
+        .collect()
+}
+
 pub fn decode_transfer_encoding(raw: &[u8], transfer_encoding: &str) -> Result<Vec<u8>> {
     let normalized = transfer_encoding.trim();
     if normalized.is_empty()
@@ -998,5 +1028,39 @@ mod regression_tests {
             b"BEGIN:VCALENDAR\r\nEND:VCALENDAR",
         );
         assert!(parsed.has_calendar);
+    }
+
+    #[test]
+    fn attachments_extracts_multiple_indices_in_order_with_duplicates_and_missing() {
+        let raw = concat!(
+            "From: a@example.com\r\n",
+            "MIME-Version: 1.0\r\n",
+            "Content-Type: multipart/mixed; boundary=\"mix\"\r\n",
+            "\r\n",
+            "--mix\r\n",
+            "Content-Type: text/plain\r\n",
+            "\r\n",
+            "Body\r\n",
+            "--mix\r\n",
+            "Content-Type: application/pdf; name=\"first.pdf\"\r\n",
+            "Content-Disposition: attachment; filename=\"first.pdf\"\r\n",
+            "Content-Transfer-Encoding: base64\r\n",
+            "\r\n",
+            "JVBERi0xLjQK\r\n",
+            "--mix\r\n",
+            "Content-Type: text/plain; name=\"second.txt\"\r\n",
+            "Content-Disposition: attachment; filename=\"second.txt\"\r\n",
+            "\r\n",
+            "hello world\r\n",
+            "--mix--\r\n"
+        );
+        assert!(attachments(raw.as_bytes(), &[]).is_empty());
+
+        let extracted = attachments(raw.as_bytes(), &[1, 0, 99, 1]);
+        assert_eq!(extracted.len(), 4);
+        assert_eq!(extracted[0], attachment(raw.as_bytes(), 1));
+        assert_eq!(extracted[1], attachment(raw.as_bytes(), 0));
+        assert_eq!(extracted[2], None);
+        assert_eq!(extracted[3], attachment(raw.as_bytes(), 1));
     }
 }

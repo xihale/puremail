@@ -1321,6 +1321,92 @@ impl Engine {
         .await
     }
 
+    pub async fn save_attachments(
+        &self,
+        email_id: i64,
+        indices: Vec<u32>,
+        directory: PathBuf,
+    ) -> Result<Vec<Result<String>>> {
+        if indices.is_empty() {
+            return Ok(Vec::new());
+        }
+        enum AttachmentBatchLookup {
+            AllCached(HashMap<u32, String>),
+            Fetch {
+                account_id: String,
+                cached: HashMap<u32, String>,
+                uncached: Vec<u32>,
+            },
+        }
+        let mut seen = HashSet::with_capacity(indices.len());
+        let mut unique_indices = Vec::with_capacity(indices.len());
+        for &index in &indices {
+            if seen.insert(index) {
+                unique_indices.push(index);
+            }
+        }
+        let store = self.store.clone();
+        let dir_for_lookup = directory.clone();
+        let lookup = run_blocking(move || {
+            let mut cached = HashMap::new();
+            let mut uncached = Vec::new();
+            for index in unique_indices {
+                let subdir = format!("{email_id}-{index}");
+                if let Some(path) = find_cached_contained_file(&dir_for_lookup, &subdir) {
+                    cached.insert(index, path);
+                } else {
+                    uncached.push(index);
+                }
+            }
+            if uncached.is_empty() {
+                return Ok(AttachmentBatchLookup::AllCached(cached));
+            }
+            let account_id = store.account_of_email(email_id)?;
+            Ok(AttachmentBatchLookup::Fetch {
+                account_id,
+                cached,
+                uncached,
+            })
+        })
+        .await?;
+        match lookup {
+            AttachmentBatchLookup::AllCached(cached) => Ok(indices
+                .into_iter()
+                .map(|index| cached.get(&index).cloned().ok_or(Error::NotFound))
+                .collect()),
+            AttachmentBatchLookup::Fetch {
+                account_id,
+                cached,
+                uncached,
+            } => {
+                let requested = uncached.clone();
+                let fetched = self
+                    .request(&account_id, |reply| Command::SaveAttachments {
+                        email_id,
+                        indices: uncached,
+                        directory,
+                        reply,
+                    })
+                    .await?;
+                let fetched_map: HashMap<u32, Result<String>> =
+                    requested.into_iter().zip(fetched).collect();
+                Ok(indices
+                    .into_iter()
+                    .map(|index| {
+                        if let Some(path) = cached.get(&index) {
+                            Ok(path.clone())
+                        } else {
+                            fetched_map
+                                .get(&index)
+                                .cloned()
+                                .unwrap_or(Err(Error::NotFound))
+                        }
+                    })
+                    .collect())
+            }
+        }
+    }
+
     pub async fn save_source(&self, email_id: i64, directory: PathBuf) -> Result<String> {
         let store = self.store.clone();
         let account_id = run_blocking(move || store.account_of_email(email_id)).await?;

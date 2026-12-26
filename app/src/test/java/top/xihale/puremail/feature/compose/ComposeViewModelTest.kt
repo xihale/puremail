@@ -32,6 +32,7 @@ import top.xihale.puremail.core.MailCoreGateway
 import top.xihale.puremail.core.MailboxRole
 import top.xihale.puremail.core.OutgoingAttachment
 import top.xihale.puremail.core.RenderedBody
+import top.xihale.puremail.core.SavedAttachmentResult
 import top.xihale.puremail.data.AccountIdentity
 import top.xihale.puremail.data.FileLocalDraftFallbackStore
 import top.xihale.puremail.data.InMemoryLocalDraftFallbackStore
@@ -986,6 +987,22 @@ class ComposeViewModelTest {
                         if (index == 1) throw MailCoreException.NotFound()
                         return baseGateway.saveAttachment(emailId, index, directory)
                     }
+
+                    override suspend fun saveAttachments(
+                        emailId: String,
+                        indices: List<Int>,
+                        directory: String,
+                    ): List<SavedAttachmentResult> =
+                        indices.map { index ->
+                            if (index == 1) {
+                                SavedAttachmentResult(index = index, error = "not found")
+                            } else {
+                                SavedAttachmentResult(
+                                    index = index,
+                                    path = baseGateway.saveAttachment(emailId, index, directory),
+                                )
+                            }
+                        }
                 }
             val cacheRoot = createTempDirectory("puremail-forward-partial-fail").toFile()
             try {
@@ -2289,6 +2306,22 @@ class ComposeViewModelTest {
                             }
                             return delegate.saveAttachment(emailId, index, directory)
                         }
+
+                        override suspend fun saveAttachments(
+                            emailId: String,
+                            indices: List<Int>,
+                            directory: String,
+                        ): List<SavedAttachmentResult> =
+                            indices.map { index ->
+                                if (emailId == draftId && index == 1 && failSecondAttachment) {
+                                    SavedAttachmentResult(index = index, error = "Timeout downloading attachment")
+                                } else {
+                                    SavedAttachmentResult(
+                                        index = index,
+                                        path = delegate.saveAttachment(emailId, index, directory),
+                                    )
+                                }
+                            }
                     }
 
                 val settings = InMemorySettingsRepository(UserSettings(undoSendDelaySeconds = 0))
@@ -2409,6 +2442,17 @@ class ComposeViewModelTest {
                                 throw MailCoreException.Network("Offline")
                             }
                             return delegate.saveAttachment(emailId, index, directory)
+                        }
+
+                        override suspend fun saveAttachments(
+                            emailId: String,
+                            indices: List<Int>,
+                            directory: String,
+                        ): List<SavedAttachmentResult> {
+                            if (emailId == draftId) {
+                                throw MailCoreException.Network("Offline")
+                            }
+                            return delegate.saveAttachments(emailId, indices, directory)
                         }
                     }
 
@@ -3506,6 +3550,248 @@ class ComposeViewModelTest {
                 assertFalse(stagedFile.exists())
             } finally {
                 tempDir.deleteRecursively()
+            }
+        }
+
+    @Test
+    fun `FORWARD dispatches single saveAttachments batch, preserves order, and reports partial failure`() =
+        runTest(testDispatcher) {
+            val baseGateway = FakeMailCoreGateway(seedSampleData = true)
+            val emailId = "batch-forward-5"
+            val fiveAttachments =
+                listOf(
+                    Attachment(0, "alpha.pdf", "application/pdf", 10_000.0),
+                    Attachment(1, "beta.csv", "text/csv", 20_000.0),
+                    Attachment(2, "gamma.png", "image/png", 30_000.0),
+                    Attachment(3, "delta.txt", "text/plain", 40_000.0),
+                    Attachment(4, "epsilon.zip", "application/zip", 50_000.0),
+                )
+            baseGateway.seedEmail(
+                email =
+                    EmailSummary(
+                        id = emailId,
+                        accountId = "acc-1",
+                        threadId = "9910",
+                        subject = "Five Attachments",
+                        from = listOf(Address("Sender", "sender@example.com")),
+                        to = listOf(Address("Alex", "alex@example.com")),
+                        preview = "Five files.",
+                        receivedAt = 1_765_850_000_000.0,
+                        hasAttachment = true,
+                    ),
+                mailboxId = "11",
+                body = RenderedBody(html = null, text = "Five files.", attachments = fiveAttachments),
+            )
+            var singleCalls = 0
+            val batchCalls = mutableListOf<List<Int>>()
+            val trackingGateway =
+                object : MailCoreGateway by baseGateway {
+                    override suspend fun saveAttachment(
+                        emailId: String,
+                        index: Int,
+                        directory: String,
+                    ): String {
+                        singleCalls++
+                        return baseGateway.saveAttachment(emailId, index, directory)
+                    }
+
+                    override suspend fun saveAttachments(
+                        emailId: String,
+                        indices: List<Int>,
+                        directory: String,
+                    ): List<SavedAttachmentResult> {
+                        batchCalls += indices
+                        return indices.map { index ->
+                            if (index == 2) {
+                                SavedAttachmentResult(index = index, error = "attachment exceeds maximum size")
+                            } else {
+                                SavedAttachmentResult(
+                                    index = index,
+                                    path = baseGateway.saveAttachment(emailId, index, directory),
+                                )
+                            }
+                        }
+                    }
+                }
+            val cacheRoot = createTempDirectory("puremail-forward-batch").toFile()
+            try {
+                val settings = InMemorySettingsRepository()
+                val repo = MailRepository(trackingGateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+                repo.boot()
+                advanceUntilIdle()
+
+                val vm =
+                    ComposeViewModel(
+                        mailRepository = repo,
+                        settingsRepository = settings,
+                        initialParams =
+                            ComposeInitialParams(
+                                mode = ComposeMode.FORWARD,
+                                replyToEmailId = emailId,
+                                threadId = "9910",
+                                mailboxId = "11",
+                            ),
+                        savedStateHandle = SavedStateHandle(),
+                        attachmentCacheDir = cacheRoot,
+                    )
+                advanceUntilIdle()
+
+                assertEquals(0, singleCalls)
+                assertEquals(listOf(listOf(0, 1, 2, 3, 4)), batchCalls)
+                assertEquals(ComposeStatus.Editing, vm.uiState.value.status)
+                assertEquals(
+                    listOf("alpha.pdf", "beta.csv", "delta.txt", "epsilon.zip"),
+                    vm.uiState.value.attachments
+                        .map { it.filename },
+                )
+                assertEquals(R.string.compose_error_forward_attachment_failed_one, vm.uiState.value.errorResId)
+            } finally {
+                cacheRoot.deleteRecursively()
+            }
+        }
+
+    @Test
+    fun `EDIT_DRAFT, retry, and process-death recovery each dispatch one saveAttachments batch`() =
+        runTest(testDispatcher) {
+            val delegate = FakeMailCoreGateway(seedSampleData = true)
+            val draftsMailbox = delegate.listMailboxes("acc-1").first { it.role == MailboxRole.DRAFTS }
+            val stagingRoot = createTempDirectory("puremail-draft-batch-flows").toFile()
+            try {
+                val pickedDir = File(stagingRoot, ComposeAttachmentStaging.SUBDIR_PICKED).apply { mkdirs() }
+                val files =
+                    listOf("a.pdf", "b.pdf", "c.pdf").map { name ->
+                        File(pickedDir, name).apply { writeBytes(ByteArray(64)) }
+                    }
+                delegate.saveDraft(
+                    Draft(
+                        accountId = "acc-1",
+                        to = listOf(Address(null, "bob@example.com")),
+                        subject = "Batch Draft",
+                        bodyText = "Body",
+                        attachments =
+                            files.map { file ->
+                                OutgoingAttachment(file.absolutePath, file.name, "application/pdf")
+                            },
+                    ),
+                )
+                val draftThread =
+                    delegate
+                        .listThreads(
+                            scope =
+                                top.xihale.puremail.core.ThreadScope
+                                    .Mailbox(draftsMailbox.id),
+                        ).threads
+                        .first()
+                val draftId = draftThread.latest.id
+
+                var singleCalls = 0
+                val batchCalls = mutableListOf<List<Int>>()
+                var failIndexOne = true
+                val trackingGateway =
+                    object : MailCoreGateway by delegate {
+                        override suspend fun saveAttachment(
+                            emailId: String,
+                            index: Int,
+                            directory: String,
+                        ): String {
+                            singleCalls++
+                            return delegate.saveAttachment(emailId, index, directory)
+                        }
+
+                        override suspend fun saveAttachments(
+                            emailId: String,
+                            indices: List<Int>,
+                            directory: String,
+                        ): List<SavedAttachmentResult> {
+                            batchCalls += indices
+                            return indices.map { index ->
+                                if (emailId == draftId && index == 1 && failIndexOne) {
+                                    SavedAttachmentResult(index = index, error = "not found")
+                                } else {
+                                    val path = delegate.saveAttachment(emailId, index, directory)
+                                    File(path).apply {
+                                        parentFile?.mkdirs()
+                                        writeBytes(ByteArray(64))
+                                    }
+                                    SavedAttachmentResult(index = index, path = path)
+                                }
+                            }
+                        }
+                    }
+
+                val settings = InMemorySettingsRepository(UserSettings(undoSendDelaySeconds = 0))
+                val repo = MailRepository(trackingGateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+                repo.boot()
+                advanceUntilIdle()
+
+                val savedState = SavedStateHandle()
+                val vm =
+                    ComposeViewModel(
+                        mailRepository = repo,
+                        settingsRepository = settings,
+                        initialParams =
+                            ComposeInitialParams(
+                                mode = ComposeMode.EDIT_DRAFT,
+                                accountId = "acc-1",
+                                draftEmailId = draftId,
+                                threadId = draftThread.threadId,
+                                mailboxId = draftsMailbox.id,
+                            ),
+                        savedStateHandle = savedState,
+                        attachmentCacheDir = stagingRoot,
+                        autosaveDebounceMs = 500L,
+                    )
+                advanceUntilIdle()
+
+                // 1. EDIT_DRAFT issued a single batch for all 3 attachments and isolated failure on index 1.
+                assertEquals(0, singleCalls)
+                assertEquals(listOf(listOf(0, 1, 2)), batchCalls)
+                assertEquals(
+                    listOf("a.pdf", "c.pdf"),
+                    vm.uiState.value.attachments
+                        .map { it.filename },
+                )
+                assertEquals(R.string.compose_error_draft_attachment_failed_one, vm.uiState.value.errorResId)
+
+                // 2. Manual retry dispatches one batch for the missing attachment and restores order.
+                failIndexOne = false
+                vm.retryDraftAttachmentExtraction()
+                advanceUntilIdle()
+                assertEquals(2, batchCalls.size)
+                assertEquals(
+                    listOf("a.pdf", "c.pdf", "b.pdf").sorted(),
+                    vm.uiState.value.attachments
+                        .map { it.filename }
+                        .sorted(),
+                )
+                assertNull(vm.uiState.value.errorResId)
+
+                // 3. Process-death recovery deletes cached files and recovers via a single batch call.
+                vm.uiState.value.attachments
+                    .forEach { File(it.path).delete() }
+                val recoveredVm =
+                    ComposeViewModel(
+                        mailRepository = repo,
+                        settingsRepository = settings,
+                        initialParams =
+                            ComposeInitialParams(
+                                mode = ComposeMode.EDIT_DRAFT,
+                                accountId = "acc-1",
+                                draftEmailId = draftId,
+                                threadId = draftThread.threadId,
+                                mailboxId = draftsMailbox.id,
+                            ),
+                        savedStateHandle = savedState,
+                        attachmentCacheDir = stagingRoot,
+                        autosaveDebounceMs = 500L,
+                    )
+                advanceUntilIdle()
+                assertEquals(0, singleCalls)
+                assertEquals(3, batchCalls.size)
+                assertEquals(3, recoveredVm.uiState.value.attachments.size)
+                assertNull(recoveredVm.uiState.value.errorResId)
+            } finally {
+                stagingRoot.deleteRecursively()
             }
         }
 }

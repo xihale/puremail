@@ -1,5 +1,6 @@
 package top.xihale.puremail.core
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.SharedFlow
 
 /**
@@ -219,6 +220,27 @@ interface MailCoreGateway {
         index: Int,
         directory: String,
     ): String
+
+    suspend fun saveAttachments(
+        emailId: String,
+        indices: List<Int>,
+        directory: String,
+    ): List<SavedAttachmentResult> =
+        indices.map { index ->
+            try {
+                SavedAttachmentResult(
+                    index = index,
+                    path = saveAttachment(emailId = emailId, index = index, directory = directory),
+                )
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Throwable) {
+                SavedAttachmentResult(
+                    index = index,
+                    error = error.message ?: error::class.simpleName ?: "Unknown error",
+                )
+            }
+        }
 
     suspend fun saveSource(
         emailId: String,

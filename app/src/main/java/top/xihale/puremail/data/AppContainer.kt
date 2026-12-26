@@ -44,6 +44,7 @@ import top.xihale.puremail.core.OutboxMessage
 import top.xihale.puremail.core.Relocation
 import top.xihale.puremail.core.RemoteSearchResult
 import top.xihale.puremail.core.RenderedBody
+import top.xihale.puremail.core.SavedAttachmentResult
 import top.xihale.puremail.core.SavedMessage
 import top.xihale.puremail.core.SearchHit
 import top.xihale.puremail.core.ServerConfig
@@ -536,6 +537,12 @@ internal class LazyMailCoreGateway(
         index: Int,
         directory: String,
     ): String = awaitGateway().saveAttachment(emailId, index, directory)
+
+    override suspend fun saveAttachments(
+        emailId: String,
+        indices: List<Int>,
+        directory: String,
+    ): List<SavedAttachmentResult> = awaitGateway().saveAttachments(emailId, indices, directory)
 
     override suspend fun saveSource(
         emailId: String,

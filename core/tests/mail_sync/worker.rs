@@ -1935,6 +1935,332 @@ Content-Transfer-Encoding: base64\r\n\r\n"
     let _ = std::fs::remove_dir_all(&opt_dir);
 }
 
+#[tokio::test]
+async fn save_attachments_batches_five_attachments_and_short_circuits_disk_cache() {
+    use std::time::Instant;
+
+    let (store, _events, inbox, _) = setup_fake_sync();
+
+    let mut raw = Vec::new();
+    raw.extend_from_slice(
+        b"From: sender@example.com\r\nTo: alice@example.com\r\nSubject: Five attachments\r\nMIME-Version: 1.0\r\n\
+Content-Type: multipart/mixed; boundary=\"five\"\r\n\r\n\
+--five\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\nFive files attached.\r\n",
+    );
+    let mut sections = std::collections::HashMap::new();
+    let mut bs_parts = vec![
+        "(\"TEXT\" \"PLAIN\" (\"CHARSET\" \"UTF-8\") NIL NIL \"7BIT\" 20 1 NIL NIL NIL NIL)"
+            .to_owned(),
+    ];
+    let payloads = [
+        ("one.txt", b"first file payload\r\n".as_slice()),
+        ("two.txt", b"second file payload\r\n".as_slice()),
+        ("three.txt", b"third file payload\r\n".as_slice()),
+        ("four.txt", b"fourth file payload\r\n".as_slice()),
+        ("five.txt", b"fifth file payload\r\n".as_slice()),
+    ];
+    for (idx, (filename, data)) in payloads.iter().enumerate() {
+        raw.extend_from_slice(
+            format!(
+                "--five\r\nContent-Type: text/plain; name=\"{filename}\"\r\n\
+Content-Disposition: attachment; filename=\"{filename}\"\r\n\
+Content-Transfer-Encoding: 8bit\r\n\r\n"
+            )
+            .as_bytes(),
+        );
+        raw.extend_from_slice(data);
+        raw.extend_from_slice(b"\r\n");
+        bs_parts.push(format!(
+            "(\"TEXT\" \"PLAIN\" (\"NAME\" \"{filename}\") NIL NIL \"8BIT\" {} 1 NIL (\"ATTACHMENT\" (\"FILENAME\" \"{filename}\")) NIL NIL)",
+            data.len()
+        ));
+        sections.insert((idx + 2).to_string(), data.to_vec());
+    }
+    raw.extend_from_slice(b"--five--\r\n");
+
+    let bodystructure = format!(
+        "({} \"MIXED\" (\"BOUNDARY\" \"five\") NIL NIL NIL)",
+        bs_parts.join("")
+    );
+    let uid = 401;
+    let email_id = seed_email_for_attachment_test(&store, &inbox, uid, &raw, true);
+
+    // Compare sequential save_attachment_with vs batched save_attachments_with on 5 attachments.
+    let mut seq_messages = std::collections::HashMap::new();
+    seq_messages.insert(
+        uid,
+        MockImapMessage {
+            raw: raw.clone(),
+            bodystructure_reply: bodystructure.clone(),
+            sections: sections.clone(),
+        },
+    );
+    let mut seq_client = spawn_mock_imap_server(seq_messages).await;
+    let seq_dir = temp_attachment_dir("five-seq");
+    let seq_start = Instant::now();
+    for idx in 0..5u32 {
+        save_attachment_with(&mut seq_client, &store, email_id, idx, &seq_dir)
+            .await
+            .unwrap();
+    }
+    let seq_elapsed = seq_start.elapsed();
+    let seq_stats = seq_client.finish().await;
+
+    let mut batch_messages = std::collections::HashMap::new();
+    batch_messages.insert(
+        uid,
+        MockImapMessage {
+            raw: raw.clone(),
+            bodystructure_reply: bodystructure,
+            sections,
+        },
+    );
+    let mut batch_client = spawn_mock_imap_server(batch_messages).await;
+    let batch_dir = temp_attachment_dir("five-batch");
+    let batch_start = Instant::now();
+    let batch_results = save_attachments_with(
+        &mut batch_client,
+        &store,
+        email_id,
+        &[4, 1, 0, 3, 2],
+        &batch_dir,
+    )
+    .await
+    .unwrap();
+    let batch_elapsed = batch_start.elapsed();
+    assert_eq!(batch_results.len(), 5);
+    for (&idx, outcome) in [4u32, 1, 0, 3, 2].iter().zip(&batch_results) {
+        let path = outcome.as_ref().unwrap();
+        let (expected_name, expected_bytes) = mail_mime::attachment(&raw, idx).unwrap();
+        assert_eq!(
+            std::path::Path::new(path)
+                .file_name()
+                .unwrap()
+                .to_string_lossy(),
+            crate::safe_file_name(&expected_name)
+        );
+        assert_eq!(std::fs::read(path).unwrap(), expected_bytes);
+    }
+
+    // Re-running on the same directory must short-circuit disk cache with zero IMAP commands.
+    let cached_results = save_attachments_with(
+        &mut batch_client,
+        &store,
+        email_id,
+        &[0, 1, 2, 3, 4, 2],
+        &batch_dir,
+    )
+    .await
+    .unwrap();
+    assert_eq!(cached_results.len(), 6);
+    assert_eq!(
+        cached_results[2].as_ref().unwrap(),
+        cached_results[5].as_ref().unwrap()
+    );
+
+    let batch_stats = batch_client.finish().await;
+    eprintln!(
+        "\n[5-attachment comparison]\n\
+         sequential: bs_fetches={}, section_fetches={}, raw_fetches={}, elapsed={:?}\n\
+         batched   : bs_fetches={}, section_fetches={}, raw_fetches={}, elapsed={:?}",
+        seq_stats.bodystructure_fetches,
+        seq_stats.section_fetches,
+        seq_stats.raw_fetches,
+        seq_elapsed,
+        batch_stats.bodystructure_fetches,
+        batch_stats.section_fetches,
+        batch_stats.raw_fetches,
+        batch_elapsed,
+    );
+    assert_eq!(batch_stats.bodystructure_fetches, 1);
+    assert_eq!(batch_stats.section_fetches, 5);
+    assert_eq!(batch_stats.raw_fetches, 0);
+
+    let _ = std::fs::remove_dir_all(&seq_dir);
+    let _ = std::fs::remove_dir_all(&batch_dir);
+}
+
+#[tokio::test]
+async fn save_attachments_falls_back_to_single_fetch_raw_with_order_duplicates_and_not_found() {
+    let (store, _events, inbox, _) = setup_fake_sync();
+    let raw = b"From: a@example.com\r\nTo: alice@example.com\r\nSubject: Malformed BS Batch\r\nMIME-Version: 1.0\r\n\
+Content-Type: multipart/mixed; boundary=\"m\"\r\n\r\n\
+--m\r\nContent-Type: text/plain\r\n\r\nBody\r\n\
+--m\r\nContent-Type: application/pdf; name=\"doc1.pdf\"\r\nContent-Disposition: attachment; filename=\"doc1.pdf\"\r\nContent-Transfer-Encoding: base64\r\n\r\nJVBERi0xLjQK\r\n\
+--m\r\nContent-Type: text/plain; name=\"doc2.txt\"\r\nContent-Disposition: attachment; filename=\"doc2.txt\"\r\n\r\nsecond\r\n\
+--m--\r\n";
+
+    let uid = 402;
+    let email_id = seed_email_for_attachment_test(&store, &inbox, uid, raw, true);
+    let mut messages = std::collections::HashMap::new();
+    messages.insert(
+        uid,
+        MockImapMessage {
+            raw: raw.to_vec(),
+            bodystructure_reply: "(((BROKEN".to_owned(),
+            sections: std::collections::HashMap::new(),
+        },
+    );
+    let mut client = spawn_mock_imap_server(messages).await;
+    let dir = temp_attachment_dir("batch-raw-fallback");
+
+    // Pre-cache index 0 so mixed cached + uncached + duplicate + missing index are all exercised.
+    let pre_cached =
+        crate::write_contained_file(&dir, &format!("{email_id}-0"), "doc1.pdf", b"%PDF-1.4\n")
+            .unwrap();
+
+    let results = save_attachments_with(&mut client, &store, email_id, &[1, 99, 0, 1], &dir)
+        .await
+        .unwrap();
+    assert_eq!(results.len(), 4);
+    assert_eq!(
+        std::fs::read(results[0].as_ref().unwrap()).unwrap(),
+        b"second"
+    );
+    assert!(matches!(results[1], Err(Error::NotFound)));
+    assert_eq!(results[2].as_ref().unwrap(), &pre_cached);
+    assert_eq!(results[0].as_ref().unwrap(), results[3].as_ref().unwrap());
+
+    let stats = client.finish().await;
+    assert_eq!(stats.bodystructure_fetches, 1);
+    assert_eq!(stats.section_fetches, 0);
+    assert_eq!(stats.raw_fetches, 1);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn save_attachments_isolates_max_size_and_propagates_auth_and_network_errors() {
+    struct StubAttachmentClient {
+        bs_result: Option<Result<Option<Vec<BodyPart>>>>,
+        section_results: HashMap<String, Result<Vec<u8>>>,
+        raw_result: Option<Result<Vec<u8>>>,
+        bs_calls: usize,
+        raw_calls: usize,
+    }
+
+    impl AttachmentFetchClient for StubAttachmentClient {
+        async fn fetch_body_structure(
+            &mut self,
+            _remote_name: &str,
+            _uid: u32,
+        ) -> Result<Option<Vec<BodyPart>>> {
+            self.bs_calls += 1;
+            self.bs_result.clone().unwrap_or(Ok(None))
+        }
+
+        async fn fetch_section(
+            &mut self,
+            _remote_name: &str,
+            _uid: u32,
+            section: &str,
+        ) -> Result<Vec<u8>> {
+            self.section_results
+                .get(section)
+                .cloned()
+                .unwrap_or(Err(Error::NotFound))
+        }
+
+        async fn fetch_raw(&mut self, _remote_name: &str, _uid: u32) -> Result<Vec<u8>> {
+            self.raw_calls += 1;
+            self.raw_result.clone().unwrap_or(Err(Error::NotFound))
+        }
+    }
+
+    let (store, _events, inbox, _) = setup_fake_sync();
+    let raw = b"From: a@example.com\r\nTo: alice@example.com\r\nSubject: Errors\r\nMIME-Version: 1.0\r\n\
+Content-Type: multipart/mixed; boundary=\"e\"\r\n\r\n\
+--e\r\nContent-Type: text/plain\r\n\r\nBody\r\n\
+--e\r\nContent-Type: text/plain; name=\"ok.txt\"\r\nContent-Disposition: attachment; filename=\"ok.txt\"\r\n\r\nok-data\r\n\
+--e\r\nContent-Type: application/pdf; name=\"huge.pdf\"\r\nContent-Disposition: attachment; filename=\"huge.pdf\"\r\n\r\nhuge-data\r\n\
+--e--\r\n";
+    let email_id = seed_email_for_attachment_test(&store, &inbox, 403, raw, true);
+    let dir = temp_attachment_dir("batch-errors");
+
+    let parts = vec![
+        BodyPart {
+            section: "2".into(),
+            mime_type: "text/plain".into(),
+            filename: Some("ok.txt".into()),
+            transfer_encoding: "8bit".into(),
+            disposition: Some("attachment".into()),
+            content_id: None,
+            octets: 7,
+            is_attachment: true,
+        },
+        BodyPart {
+            section: "3".into(),
+            mime_type: "application/pdf".into(),
+            filename: Some("huge.pdf".into()),
+            transfer_encoding: "8bit".into(),
+            disposition: Some("attachment".into()),
+            content_id: None,
+            octets: 9,
+            is_attachment: true,
+        },
+    ];
+
+    // 1. Per-file "maximum size" error stays isolated to index 1 while index 0 succeeds.
+    let mut max_size_client = StubAttachmentClient {
+        bs_result: Some(Ok(Some(parts.clone()))),
+        section_results: HashMap::from([
+            ("2".into(), Ok(b"ok-data".to_vec())),
+            (
+                "3".into(),
+                Err(Error::Server("attachment exceeds maximum size".into())),
+            ),
+        ]),
+        raw_result: None,
+        bs_calls: 0,
+        raw_calls: 0,
+    };
+    let outcomes = save_attachments_with(&mut max_size_client, &store, email_id, &[0, 1], &dir)
+        .await
+        .unwrap();
+    assert_eq!(outcomes.len(), 2);
+    assert_eq!(
+        std::fs::read(outcomes[0].as_ref().unwrap()).unwrap(),
+        b"ok-data"
+    );
+    assert!(matches!(&outcomes[1], Err(Error::Server(msg)) if msg.contains("maximum size")));
+    assert_eq!(max_size_client.bs_calls, 1);
+    assert_eq!(max_size_client.raw_calls, 0);
+
+    // 2. Auth error propagates out of save_attachments_with.
+    let dir_auth = temp_attachment_dir("batch-auth");
+    let mut auth_client = StubAttachmentClient {
+        bs_result: Some(Err(Error::Auth)),
+        section_results: HashMap::new(),
+        raw_result: None,
+        bs_calls: 0,
+        raw_calls: 0,
+    };
+    assert!(matches!(
+        save_attachments_with(&mut auth_client, &store, email_id, &[0, 1], &dir_auth).await,
+        Err(Error::Auth)
+    ));
+
+    // 3. Network error during section fetch propagates out of save_attachments_with.
+    let dir_net = temp_attachment_dir("batch-net");
+    let mut net_client = StubAttachmentClient {
+        bs_result: Some(Ok(Some(parts))),
+        section_results: HashMap::from([
+            ("2".into(), Ok(b"ok-data".to_vec())),
+            ("3".into(), Err(Error::Network("connection reset".into()))),
+        ]),
+        raw_result: None,
+        bs_calls: 0,
+        raw_calls: 0,
+    };
+    assert!(matches!(
+        save_attachments_with(&mut net_client, &store, email_id, &[0, 1], &dir_net).await,
+        Err(Error::Network(_))
+    ));
+
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&dir_auth);
+    let _ = std::fs::remove_dir_all(&dir_net);
+}
+
 #[test]
 fn defer_selected_target_moves_selected_mailbox_off_first_when_multiple_targeted() {
     let make = |id, remote_name: &str| Mailbox {

@@ -799,6 +799,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_save_attachment_from_file(
     ): Int
+    external fun uniffi_mail_ffi_checksum_method_mailcore_save_attachments(
+    ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_save_draft(
     ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_save_source(
@@ -1025,6 +1027,8 @@ external fun uniffi_mail_ffi_fn_method_mailcore_retry_outbox_message(`ptr`: Long
 external fun uniffi_mail_ffi_fn_method_mailcore_save_attachment(`ptr`: Long,`emailId`: RustBuffer.ByValue,`index`: Int,`directory`: RustBuffer.ByValue,
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_save_attachment_from_file(`ptr`: Long,`path`: RustBuffer.ByValue,`index`: Int,`directory`: RustBuffer.ByValue,
+): Long
+external fun uniffi_mail_ffi_fn_method_mailcore_save_attachments(`ptr`: Long,`emailId`: RustBuffer.ByValue,`indices`: RustBuffer.ByValue,`directory`: RustBuffer.ByValue,
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_save_draft(`ptr`: Long,`draft`: RustBuffer.ByValue,
 ): Long
@@ -1408,6 +1412,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_save_attachment_from_file() != 48092) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_mail_ffi_checksum_method_mailcore_save_attachments() != 30869) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_save_draft() != 14425) {
@@ -2488,6 +2495,8 @@ public interface MailCoreInterface {
     suspend fun `saveAttachment`(`emailId`: kotlin.String, `index`: kotlin.UInt, `directory`: kotlin.String): kotlin.String
     
     suspend fun `saveAttachmentFromFile`(`path`: kotlin.String, `index`: kotlin.UInt, `directory`: kotlin.String): kotlin.String
+    
+    suspend fun `saveAttachments`(`emailId`: kotlin.String, `indices`: List<kotlin.UInt>, `directory`: kotlin.String): List<SavedAttachmentResult>
     
     suspend fun `saveDraft`(`draft`: Draft)
     
@@ -3997,6 +4006,27 @@ open class MailCore: Disposable, AutoCloseable, MailCoreInterface
         { future -> UniffiLib.ffi_mail_ffi_rust_future_free_rust_buffer(future) },
         // lift function
         { FfiConverterString.lift(it) },
+        // Error FFI converter
+        CoreException.ErrorHandler,
+    )
+    }
+
+    
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `saveAttachments`(`emailId`: kotlin.String, `indices`: List<kotlin.UInt>, `directory`: kotlin.String) : List<SavedAttachmentResult> {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_mail_ffi_fn_method_mailcore_save_attachments(
+                uniffiHandle,
+                FfiConverterString.lower(`emailId`),FfiConverterSequenceUInt.lower(`indices`),FfiConverterString.lower(`directory`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_mail_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_mail_ffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_mail_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterSequenceTypeSavedAttachmentResult.lift(it) },
         // Error FFI converter
         CoreException.ErrorHandler,
     )
@@ -5958,6 +5988,49 @@ public object FfiConverterTypeRenderedBody: FfiConverterRustBuffer<RenderedBody>
             FfiConverterSequenceTypeAttachment.write(value.`attachments`, buf)
             FfiConverterOptionalTypeUnsubscribe.write(value.`unsubscribe`, buf)
             FfiConverterOptionalString.write(value.`calendar`, buf)
+    }
+}
+
+
+
+data class SavedAttachmentResult (
+    var `index`: kotlin.UInt
+    , 
+    var `path`: kotlin.String?
+    , 
+    var `error`: kotlin.String?
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeSavedAttachmentResult: FfiConverterRustBuffer<SavedAttachmentResult> {
+    override fun read(buf: ByteBuffer): SavedAttachmentResult {
+        return SavedAttachmentResult(
+            FfiConverterUInt.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: SavedAttachmentResult) = (
+            FfiConverterUInt.allocationSize(value.`index`) +
+            FfiConverterOptionalString.allocationSize(value.`path`) +
+            FfiConverterOptionalString.allocationSize(value.`error`)
+    )
+
+    override fun write(value: SavedAttachmentResult, buf: ByteBuffer) {
+            FfiConverterUInt.write(value.`index`, buf)
+            FfiConverterOptionalString.write(value.`path`, buf)
+            FfiConverterOptionalString.write(value.`error`, buf)
     }
 }
 
@@ -8480,6 +8553,34 @@ public object FfiConverterOptionalTypeMailboxRole: FfiConverterRustBuffer<Mailbo
 /**
  * @suppress
  */
+public object FfiConverterSequenceUInt: FfiConverterRustBuffer<List<kotlin.UInt>> {
+    override fun read(buf: ByteBuffer): List<kotlin.UInt> {
+        val len = buf.getInt()
+        return List<kotlin.UInt>(len) {
+            FfiConverterUInt.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<kotlin.UInt>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterUInt.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<kotlin.UInt>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterUInt.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterSequenceInt: FfiConverterRustBuffer<List<kotlin.Int>> {
     override fun read(buf: ByteBuffer): List<kotlin.Int> {
         val len = buf.getInt()
@@ -8918,6 +9019,34 @@ public object FfiConverterSequenceTypeRelocation: FfiConverterRustBuffer<List<Re
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeRelocation.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeSavedAttachmentResult: FfiConverterRustBuffer<List<SavedAttachmentResult>> {
+    override fun read(buf: ByteBuffer): List<SavedAttachmentResult> {
+        val len = buf.getInt()
+        return List<SavedAttachmentResult>(len) {
+            FfiConverterTypeSavedAttachmentResult.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<SavedAttachmentResult>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeSavedAttachmentResult.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<SavedAttachmentResult>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeSavedAttachmentResult.write(it, buf)
         }
     }
 }

@@ -126,6 +126,13 @@ pub enum MailboxRole {
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
+pub struct SavedAttachmentResult {
+    pub index: u32,
+    pub path: Option<String>,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
 pub struct Mailbox {
     pub id: String,
     pub account_id: String,
@@ -2146,6 +2153,38 @@ impl MailCore {
             engine.save_attachment(email_id, index, directory).await
         })
         .await
+    }
+
+    pub async fn save_attachments(
+        &self,
+        email_id: String,
+        indices: Vec<u32>,
+        directory: String,
+    ) -> CoreResult<Vec<SavedAttachmentResult>> {
+        let email_id = parse_id(&email_id)?;
+        let directory = validated_directory(&directory)?;
+        let requested = indices.clone();
+        let outcomes = self
+            .asynchronous(async move |engine| {
+                engine.save_attachments(email_id, indices, directory).await
+            })
+            .await?;
+        Ok(requested
+            .into_iter()
+            .zip(outcomes)
+            .map(|(index, outcome)| match outcome {
+                Ok(path) => SavedAttachmentResult {
+                    index,
+                    path: Some(path),
+                    error: None,
+                },
+                Err(error) => SavedAttachmentResult {
+                    index,
+                    path: None,
+                    error: Some(error.to_string()),
+                },
+            })
+            .collect())
     }
 
     pub async fn save_source(&self, email_id: String, directory: String) -> CoreResult<String> {

@@ -1172,6 +1172,28 @@ class FakeMailCoreGateway(
         return "$directory/${att.filename}"
     }
 
+    override suspend fun saveAttachments(
+        emailId: String,
+        indices: List<Int>,
+        directory: String,
+    ): List<SavedAttachmentResult> {
+        val attachmentsByIndex = bodies[emailId]?.attachments?.associateBy { it.index }.orEmpty()
+        return indices.map { index ->
+            val att = attachmentsByIndex[index]
+            if (att != null) {
+                SavedAttachmentResult(
+                    index = index,
+                    path = "$directory/${att.filename}",
+                )
+            } else {
+                SavedAttachmentResult(
+                    index = index,
+                    error = "not found",
+                )
+            }
+        }
+    }
+
     override suspend fun saveSource(
         emailId: String,
         directory: String,
