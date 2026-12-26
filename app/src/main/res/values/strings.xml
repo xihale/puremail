@@ -784,6 +784,10 @@
     <string name="settings_notifications_quiet_start">Start time</string>
     <string name="settings_notifications_quiet_end">End time</string>
     <string name="settings_notifications_section_categories">Notify for categories</string>
+    <string name="settings_notifications_categories_caption">Toggles apply to all accounts. Tap a category to customize its system sound and importance.</string>
+    <string name="settings_notifications_category_subtitle_format">%1$s · Tap to customize</string>
+    <string name="settings_notifications_category_pick_account_title">Choose account</string>
+    <string name="settings_notifications_category_pick_account_subtitle">Customize %1$s notification sound and importance</string>
     <string name="settings_notifications_section_per_account">Per-account notifications</string>
     <string name="settings_notifications_account_muted">Muted</string>
     <string name="settings_notifications_account_channels_active">Channel group active</string>
