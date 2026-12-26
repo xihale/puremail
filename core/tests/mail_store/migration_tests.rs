@@ -128,7 +128,6 @@ fn migration_0022_creates_perf_indexes_and_has_local_uids_works() {
     for expected_index in [
         "email_unverified_attachment",
         "email_unknown_signals",
-        "email_unseen_by_account",
         "correspondent_by_rank",
     ] {
         let exists: bool = conn
@@ -764,6 +763,79 @@ fn migration_0039_adds_snoozed_thread_partial_indexes() {
             .unwrap();
         assert!(exists, "missing expected index {expected_index}");
     }
+    drop(conn);
+    drop(store);
+    std::fs::remove_dir_all(&directory).ok();
+}
+
+#[test]
+fn migration_0042_drops_redundant_email_indexes() {
+    let directory = std::env::temp_dir().join(format!("mail-store-mig42-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&directory);
+    std::fs::create_dir_all(&directory).unwrap();
+    let path = directory.join("mail.db");
+
+    {
+        let connection = Connection::open(&path).unwrap();
+        migrate_with(&connection, &MIGRATIONS[..41]).unwrap();
+        for redundant_index in [
+            "email_signals_unknown",
+            "email_by_sender",
+            "email_unseen_by_account",
+        ] {
+            let exists: bool = connection
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = ?1)",
+                    [redundant_index],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert!(
+                exists,
+                "expected {redundant_index} to exist before migration 0042"
+            );
+        }
+    }
+
+    let store = Store::open(&path).unwrap();
+    let conn = store.read();
+    let user_version: i64 = conn
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .unwrap();
+    assert!(user_version >= 42);
+
+    for dropped_index in [
+        "email_signals_unknown",
+        "email_by_sender",
+        "email_unseen_by_account",
+    ] {
+        let exists: bool = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = ?1)",
+                [dropped_index],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(
+            !exists,
+            "expected redundant index {dropped_index} to be dropped"
+        );
+    }
+
+    for retained_index in ["email_unknown_signals", "email_by_effective_sender"] {
+        let exists: bool = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = ?1)",
+                [retained_index],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(
+            exists,
+            "expected active index {retained_index} to remain present"
+        );
+    }
+
     drop(conn);
     drop(store);
     std::fs::remove_dir_all(&directory).ok();

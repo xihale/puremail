@@ -148,6 +148,7 @@ class StationeryTouchTargetsAndTokensTest {
                         },
                     )
                     ContactsPermissionBanner(
+                        permanentlyDenied = false,
                         onAllow = {},
                         onDismiss = {},
                     )

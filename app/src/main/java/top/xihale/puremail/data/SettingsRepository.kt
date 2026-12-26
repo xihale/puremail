@@ -22,6 +22,7 @@ import kotlinx.serialization.json.Json
 import top.xihale.puremail.core.BurstBundleConfig
 import top.xihale.puremail.core.Category
 import top.xihale.puremail.core.ThreadFilter
+import top.xihale.puremail.core.ThreadScope
 import top.xihale.puremail.push.PushTransportMode
 import top.xihale.puremail.util.isValidEmailAddress
 import java.util.Locale
@@ -110,6 +111,12 @@ data class FilterCriteria(
 ) {
     fun isEmpty(): Boolean = !unread && !flagged && !toMe && !ccMe && !withAttachment && since == null && accountIds.isEmpty()
 
+    fun scopedFor(scope: ThreadScope): FilterCriteria =
+        when (scope) {
+            is ThreadScope.Mailbox -> copy(accountIds = emptyList())
+            is ThreadScope.Unified, is ThreadScope.Snoozed -> this
+        }
+
     fun toThreadFilter(keepThreadIds: List<String> = emptyList()): ThreadFilter =
         ThreadFilter(
             unread = unread,
@@ -137,6 +144,7 @@ data class UserSettings(
     val contactPictures: Boolean = true,
     val deviceContactsSuggestionsEnabled: Boolean = true,
     val contactsPermissionBannerDismissed: Boolean = false,
+    val contactsPermissionRequested: Boolean = false,
     val sentFromFooter: Boolean = false,
     val defaultAccountId: String? = null,
     val signatures: Map<String, String> = emptyMap(),
@@ -274,6 +282,8 @@ interface SettingsRepository {
         }
 
     suspend fun setContactsPermissionBannerDismissed(dismissed: Boolean) = update { it.copy(contactsPermissionBannerDismissed = dismissed) }
+
+    suspend fun setContactsPermissionRequested(requested: Boolean = true) = update { it.copy(contactsPermissionRequested = requested) }
 
     suspend fun setSentFromFooter(enabled: Boolean) = update { it.copy(sentFromFooter = enabled) }
 

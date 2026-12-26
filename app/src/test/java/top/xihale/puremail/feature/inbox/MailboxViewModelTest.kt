@@ -171,6 +171,53 @@ class MailboxViewModelTest {
         }
 
     @Test
+    fun switchingFromUnifiedWithAccountFilterToOtherAccountMailboxIgnoresAccountFilter() =
+        runTest {
+            val (_, settings, repo) = createEnv(backgroundScope)
+            repo.boot()
+
+            val vm = MailboxViewModel(repo, settings)
+            advanceUntilIdle()
+
+            // Filter Unified Inbox to Personal account ("acc-1") only.
+            vm.applyFilter(FilterCriteria(accountIds = listOf("acc-1")))
+            advanceUntilIdle()
+            assertTrue(
+                vm.uiState.value.threads
+                    .isNotEmpty(),
+            )
+            assertTrue(
+                vm.uiState.value.threads
+                    .all { it.accountId == "acc-1" },
+            )
+
+            // Switch to Work Inbox ("11", belonging to "acc-2"); accountIds filter must be ignored.
+            vm.selectScope(ThreadScope.Mailbox("11"))
+            advanceUntilIdle()
+            assertEquals(ThreadScope.Mailbox("11"), vm.uiState.value.scope)
+            assertTrue(
+                vm.uiState.value.threads
+                    .isNotEmpty(),
+            )
+            assertTrue(
+                vm.uiState.value.threads
+                    .all { it.mailboxId == "11" && it.accountId == "acc-2" },
+            )
+
+            // Switching back to Unified Inbox re-applies the saved account filter.
+            vm.selectScope(ThreadScope.Unified)
+            advanceUntilIdle()
+            assertTrue(
+                vm.uiState.value.threads
+                    .isNotEmpty(),
+            )
+            assertTrue(
+                vm.uiState.value.threads
+                    .all { it.accountId == "acc-1" },
+            )
+        }
+
+    @Test
     fun initLoadsOnceCachesUnreadCategoriesAndIgnoresUnrelatedMailboxChanges() =
         runTest {
             val delegate = FakeMailCoreGateway(seedSampleData = true)

@@ -130,8 +130,8 @@ pre-commit run --all-files
 The `main` branch ruleset is codified in `.github/rulesets/main-ci-gate.json` and requires the
 single **`CI Gate`** status check (`ci-gate` in `.github/workflows/test.yml`) to pass before
 merging, while blocking force pushes and branch deletion. `CI Gate` runs with `if: always()` and
-aggregates the results of all jobs in `.github/workflows/test.yml` (`core`, `android`,
-`push-relay`, and `push-relay-docker`).
+aggregates the results of all 5 upstream jobs in `.github/workflows/test.yml` (`core`,
+`core-integration`, `android`, `push-relay`, and `push-relay-docker`).
 
 - If you add, rename, or remove a job in `.github/workflows/test.yml`, update `ci-gate`'s `needs`
   list and result check in the same pull request so branch protection stays synchronized without
@@ -139,43 +139,83 @@ aggregates the results of all jobs in `.github/workflows/test.yml` (`core`, `and
 - Do not add `secrets-gitleaks` or `plumber` to the required status checks in
   `.github/rulesets/main-ci-gate.json`, as fork pull requests or external score-push checks could
   permanently block merges.
+- `.github/workflows/ci-governance.yml` runs a daily read-only governance drift audit on `main` (and
+  via `workflow_dispatch`). When the optional repository secret `CI_GOVERNANCE_READ_TOKEN` (a
+  read-only fine-grained token with `actions: read` and `administration: read`) is configured, it
+  audits both workflow activation and the `main-ci-gate` ruleset. When unset, it falls back to
+  `--workflows-only` with `GITHUB_TOKEN` and emits a warning that ruleset checks require the
+  read-only token. Never store an admin write token in GitHub Actions secrets.
 - To audit that `test.yml`, `security.yml`, and `plumber.yml` are active and that the `main`
   ruleset matches `.github/rulesets/main-ci-gate.json` (read-only):
 
 ```bash
-./tools/configure-github-ci.sh --check
+./tools/configure-github-ci.sh --check --repo xihale/puremail
+```
+
+- To audit workflow activation only (without calling the rulesets endpoint, requiring only
+  `actions: read`):
+
+```bash
+./tools/configure-github-ci.sh --check --workflows-only --repo xihale/puremail
 ```
 
 - To re-enable disabled workflows and idempotently create or update the `main` ruleset on GitHub:
 
 ```bash
-./tools/configure-github-ci.sh --apply
+./tools/configure-github-ci.sh --apply --repo xihale/puremail
 ```
 
 > **Note:** Enabling GitHub Actions workflows and creating or updating repository rulesets require
 > repository admin privileges (`actions: write` and `administration: write`) outside git—committing
 > `.github/rulesets/main-ci-gate.json` alone does not activate workflows or rulesets.
 
-### Post-recovery CI verification
+### Admin activation checklist & post-recovery CI verification
 
-After a repository admin runs `./tools/configure-github-ci.sh --apply` and confirms
-`./tools/configure-github-ci.sh --check` exits `0`, verify end-to-end execution:
+After merging governance changes (or whenever `.github/workflows/ci-governance.yml` reports drift),
+a repository administrator should run the following checklist:
 
-1. **Run a smoke test of `test.yml` on `main`**:
+1. **Enable workflows and apply the `main-ci-gate` ruleset**:
+   ```bash
+   ./tools/configure-github-ci.sh --apply --repo xihale/puremail
+   ./tools/configure-github-ci.sh --check --repo xihale/puremail
+   ```
+   Confirm `--check` exits `0` with `Test`, `Security Checks`, and `Plumber` active and
+   `main-ci-gate` enforced on `main`.
+2. **Optional: configure `CI_GOVERNANCE_READ_TOKEN` for daily ruleset drift checks**:
+   Create a read-only fine-grained personal access token scoped to `xihale/puremail` with only
+   `Actions: Read-only` and `Administration: Read-only`, and save it as the repository Actions
+   secret `CI_GOVERNANCE_READ_TOKEN` so `.github/workflows/ci-governance.yml` audits both workflows
+   and the `main-ci-gate` ruleset daily.
+3. **Run a smoke test of `test.yml` on `main`**:
    ```bash
    gh workflow run test.yml --ref main
    ```
-   Confirm all upstream jobs (`core`, `android`, `push-relay`, `push-relay-docker`) and `CI Gate`
-   succeed.
-2. **Triage `plumber.yml` if prior failures recur**:
+   Confirm all 5 upstream jobs (`core`, `core-integration`, `android`, `push-relay`, and
+   `push-relay-docker`) and `CI Gate` succeed.
+   - **Note on `VerifyNativeCoreTask` (`core-bridge/build.gradle.kts`)**: Debug CI builds run
+     `:app:assembleDebug` without `core-bridge/src/main/jniLibs/arm64-v8a/libmail_ffi.so`
+     (which is gitignored). If the `android` job fails in `:core-bridge:verifyDebugNativeCore`
+     because `VerifyNativeCoreTask` expects `libmail_ffi.so` on debug builds, apply the
+     `VerifyNativeCoreTask` debug build fix in `core-bridge/build.gradle.kts` rather than disabling
+     `test.yml`.
+4. **Triage `plumber.yml` if prior failures recur**:
    Inspect the latest `Plumber` workflow run on `main` or pull requests. If the failure previously
    observed in run `50601498597` recurs, diagnose and fix the underlying workflow/configuration
    issue rather than disabling `.github/workflows/plumber.yml`.
-3. **Trigger fresh CI runs on open Dependabot PRs (`#102`–`#106`)**:
-   Open Dependabot pull requests created while workflows were disabled (PRs `#102` through `#106`)
-   will not have `CI Gate` results until re-triggered. Comment `@dependabot rebase` on each open
-   Dependabot PR (or close and reopen the PR) so `Test` (`CI Gate`), `Security Checks`, and
-   `Plumber` run and report status before merge.
+5. **Trigger fresh CI runs on open Dependabot PRs**:
+   Open Dependabot pull requests created while workflows were disabled will not have `CI Gate`
+   results until re-triggered. List all currently open Dependabot PRs dynamically and comment
+   `@dependabot rebase` on each (or close and reopen the PR) so `Test` (`CI Gate`), `Security
+   Checks`, and `Plumber` run and report status before merge:
+   ```bash
+   gh pr list --repo xihale/puremail --state open --author "app/dependabot" --json number,title
+   ```
+   To trigger a rebase on each open Dependabot PR:
+   ```bash
+   for pr in $(gh pr list --repo xihale/puremail --state open --author "app/dependabot" --json number --jq '.[].number'); do
+     gh pr comment "$pr" --repo xihale/puremail --body "@dependabot rebase"
+   done
+   ```
 
 ---
 

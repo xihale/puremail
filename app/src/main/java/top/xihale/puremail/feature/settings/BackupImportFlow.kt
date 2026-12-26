@@ -8,6 +8,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.foundation.verticalScroll
@@ -36,6 +38,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -52,11 +55,17 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
+import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.xihale.puremail.R
+import top.xihale.puremail.core.Account
 import top.xihale.puremail.core.Authentication
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SecretStore
@@ -89,6 +98,10 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
+internal class BackupImportStateViewModel : ViewModel() {
+    val importResultState: MutableState<BackupImportResult?> = mutableStateOf(null)
+}
+
 /**
  * Shared state holder driving encrypted `.ombak` file picking, validation, passphrase decryption,
  * preview/conflict confirmation, and restore execution — reusable on both Onboarding (in-place
@@ -104,7 +117,11 @@ class BackupImportController internal constructor(
     private val snackbarHostState: SnackbarHostState,
     private val onRestoreCompletedWithAccounts: (() -> Unit)?,
     private val launchOpenDocument: (Array<String>) -> Unit,
+    private val importResultState: MutableState<BackupImportResult?> = mutableStateOf(null),
 ) {
+    internal val accounts: StateFlow<List<Account>>
+        get() = mailRepository.accounts
+
     var pendingImportUri by mutableStateOf<Uri?>(null)
         internal set
     var isValidatingFile by mutableStateOf(false)
@@ -128,15 +145,18 @@ class BackupImportController internal constructor(
         internal set
     var isImporting by mutableStateOf(false)
         internal set
-    var importResult by mutableStateOf<BackupImportResult?>(null)
-        internal set
+    var importResult: BackupImportResult?
+        get() = importResultState.value
+        internal set(value) {
+            importResultState.value = value
+        }
 
     val isBusy: Boolean
         get() = isValidatingFile || isDecrypting || isImporting
 
     fun launchPicker() {
         if (isBusy) return
-        launchOpenDocument(arrayOf(BackupFileValidator.BACKUP_MIME_TYPE))
+        launchOpenDocument(arrayOf("*/*"))
     }
 
     internal fun onDocumentSelected(uri: Uri?) {
@@ -312,8 +332,10 @@ class BackupImportController internal constructor(
                         )
                     }.onSuccess { request ->
                         top.xihale.puremail.navigation.RouteLaunchState.pendingOAuthProviderName = providerName
+                        top.xihale.puremail.navigation.RouteLaunchState.pendingOAuthReturnToCaller = true
                         launchCustomTab(context, request.url)
                     }.onFailure { err ->
+                        top.xihale.puremail.navigation.RouteLaunchState.pendingOAuthReturnToCaller = false
                         Log.w(TAG, "Backup OAuth sign-in start failed for ${hint.email}: ${err.message}", err)
                         snackbarHostState.showSnackbar(
                             UserFacingErrorMapper
@@ -354,6 +376,16 @@ fun rememberBackupImportController(
             BackupManager(mailRepository, settingsRepository, secretStore)
         }
 
+    val viewModelStoreOwner = LocalViewModelStoreOwner.current
+    val stateViewModel =
+        if (viewModelStoreOwner != null) {
+            viewModel<BackupImportStateViewModel>(viewModelStoreOwner = viewModelStoreOwner)
+        } else {
+            null
+        }
+    val importResultState =
+        stateViewModel?.importResultState ?: remember { mutableStateOf<BackupImportResult?>(null) }
+
     var controllerRef by remember { mutableStateOf<BackupImportController?>(null) }
     val openDocumentLauncher =
         rememberLauncherForActivityResult(
@@ -372,6 +404,7 @@ fun rememberBackupImportController(
             snackbarHostState,
             onRestoreCompletedWithAccounts,
             openDocumentLauncher,
+            importResultState,
         ) {
             BackupImportController(
                 context = context,
@@ -382,6 +415,7 @@ fun rememberBackupImportController(
                 snackbarHostState = snackbarHostState,
                 onRestoreCompletedWithAccounts = onRestoreCompletedWithAccounts,
                 launchOpenDocument = { mimes -> openDocumentLauncher.launch(mimes) },
+                importResultState = importResultState,
             )
         }
     controllerRef = controller
@@ -462,6 +496,14 @@ fun BackupImportDialogs(
                             KeyboardOptions(
                                 keyboardType = KeyboardType.Password,
                                 imeAction = ImeAction.Done,
+                            ),
+                        keyboardActions =
+                            KeyboardActions(
+                                onDone = {
+                                    if (controller.importPassphrase.isNotEmpty() && !controller.isDecrypting) {
+                                        controller.decryptPreview()
+                                    }
+                                },
                             ),
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -648,6 +690,20 @@ fun BackupImportDialogs(
     // --- Optional In-Place Import Summary Dialog (used on Onboarding) ---
     val activeResult = controller.importResult
     if (showResultInDialog && activeResult != null) {
+        val liveAccounts by controller.accounts.collectAsStateWithLifecycle()
+        val signedInEmails =
+            remember(liveAccounts) {
+                liveAccounts.mapTo(HashSet()) { it.email.trim().lowercase(Locale.ROOT) }
+            }
+        val continueAction =
+            if (hasExistingAccounts && onContinueToInbox != null) {
+                {
+                    controller.dismissResult()
+                    onContinueToInbox()
+                }
+            } else {
+                null
+            }
         AlertDialog(
             onDismissRequest = controller::dismissResult,
             shape = MaterialTheme.shapes.extraLarge,
@@ -659,16 +715,42 @@ fun BackupImportDialogs(
                         controller.startOAuthSignIn(hint, onOpenAddAccount)
                     },
                     onDismiss = controller::dismissResult,
-                    onContinueToInbox =
-                        if (hasExistingAccounts && onContinueToInbox != null) {
-                            onContinueToInbox
-                        } else {
-                            null
-                        },
-                    modifier = Modifier,
+                    signedInEmails = signedInEmails,
+                    showActions = false,
+                    contentPadding = PaddingValues(0.dp),
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
                 )
             },
-            confirmButton = {},
+            confirmButton = {
+                if (continueAction != null) {
+                    Button(
+                        shape = CircleShape,
+                        onClick = continueAction,
+                    ) {
+                        Text(stringResource(R.string.backup_continue_to_inbox))
+                    }
+                } else {
+                    TextButton(
+                        shape = CircleShape,
+                        onClick = controller::dismissResult,
+                    ) {
+                        Text(stringResource(R.string.backup_dismiss_button))
+                    }
+                }
+            },
+            dismissButton =
+                if (continueAction != null) {
+                    {
+                        TextButton(
+                            shape = CircleShape,
+                            onClick = controller::dismissResult,
+                        ) {
+                            Text(stringResource(R.string.backup_dismiss_button))
+                        }
+                    }
+                } else {
+                    null
+                },
         )
     }
 }
@@ -680,9 +762,12 @@ internal fun ImportResultSummaryContent(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
     onContinueToInbox: (() -> Unit)? = null,
+    signedInEmails: Set<String> = emptySet(),
+    showActions: Boolean = true,
+    contentPadding: PaddingValues = PaddingValues(OpenMailboxSpacing.lg),
 ) {
     Column(
-        modifier = modifier.fillMaxWidth().padding(OpenMailboxSpacing.lg),
+        modifier = modifier.fillMaxWidth().padding(contentPadding),
         verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -734,6 +819,7 @@ internal fun ImportResultSummaryContent(
                         style = MaterialTheme.typography.titleSmall,
                     )
                     result.oauthHints.forEach { hint ->
+                        val isSignedIn = hint.email.trim().lowercase(Locale.ROOT) in signedInEmails
                         val authLabel =
                             when (hint.authentication) {
                                 Authentication.GOOGLE -> stringResource(R.string.account_auth_type_google)
@@ -755,17 +841,36 @@ internal fun ImportResultSummaryContent(
                                 )
                             }
                             Spacer(modifier = Modifier.width(OpenMailboxSpacing.sm))
-                            FilledTonalButton(
-                                shape = CircleShape,
-                                onClick = { onSignInOAuth(hint) },
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.OpenInBrowser,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                                Spacer(modifier = Modifier.width(OpenMailboxSpacing.xs))
-                                Text(stringResource(R.string.backup_sign_in_button))
+                            if (isSignedIn) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.xs),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.CheckCircle,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.backup_signed_in_label),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+                            } else {
+                                FilledTonalButton(
+                                    shape = CircleShape,
+                                    onClick = { onSignInOAuth(hint) },
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.OpenInBrowser,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(OpenMailboxSpacing.xs))
+                                    Text(stringResource(R.string.backup_sign_in_button))
+                                }
                             }
                         }
                     }
@@ -801,23 +906,25 @@ internal fun ImportResultSummaryContent(
             }
         }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm, Alignment.End),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            TextButton(
-                shape = CircleShape,
-                onClick = onDismiss,
+        if (showActions) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(stringResource(R.string.backup_dismiss_button))
-            }
-            if (onContinueToInbox != null) {
-                Button(
+                TextButton(
                     shape = CircleShape,
-                    onClick = onContinueToInbox,
+                    onClick = onDismiss,
                 ) {
-                    Text(stringResource(R.string.backup_continue_to_inbox))
+                    Text(stringResource(R.string.backup_dismiss_button))
+                }
+                if (onContinueToInbox != null) {
+                    Button(
+                        shape = CircleShape,
+                        onClick = onContinueToInbox,
+                    ) {
+                        Text(stringResource(R.string.backup_continue_to_inbox))
+                    }
                 }
             }
         }

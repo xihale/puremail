@@ -3,12 +3,10 @@ package top.xihale.puremail.feature.compose
 import android.Manifest
 import android.app.Activity
 import android.content.Context
-import android.content.ContextWrapper
 import android.content.Intent
 import android.net.Uri
 import android.provider.ContactsContract
 import android.provider.OpenableColumns
-import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContract
@@ -56,7 +54,6 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -70,6 +67,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -95,7 +93,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.app.ActivityCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.SAVED_STATE_REGISTRY_OWNER_KEY
 import androidx.lifecycle.VIEW_MODEL_STORE_OWNER_KEY
@@ -134,6 +131,7 @@ import top.xihale.puremail.ui.components.StationeryIconBadgeShape
 import top.xihale.puremail.ui.components.StationeryIconButton
 import top.xihale.puremail.ui.components.StationeryInputShape
 import top.xihale.puremail.ui.components.StationeryMinTouchTarget
+import top.xihale.puremail.ui.components.StationeryPaperCard
 import top.xihale.puremail.ui.components.StationeryPillButton
 import top.xihale.puremail.ui.components.StationeryTileShape
 import top.xihale.puremail.ui.components.horizontalCutoutPadding
@@ -156,6 +154,8 @@ import top.xihale.puremail.ui.icons.PersonAdd
 import top.xihale.puremail.ui.icons.Schedule
 import top.xihale.puremail.ui.icons.Undo
 import top.xihale.puremail.ui.motion.PureMailMotion
+import top.xihale.puremail.util.isContactsPermissionPermanentlyDenied
+import top.xihale.puremail.util.openAppDetailsSettings
 import java.io.File
 import java.util.UUID
 
@@ -201,13 +201,6 @@ private fun rememberDeviceContactsRepository(): DeviceContactsRepository {
             ?: AndroidDeviceContactsRepository(context)
     }
 }
-
-private tailrec fun Context.findActivity(): Activity? =
-    when (this) {
-        is Activity -> this
-        is ContextWrapper -> baseContext.findActivity()
-        else -> null
-    }
 
 /**
  * Open, full-bleed unboxed Compose writing canvas:
@@ -263,14 +256,28 @@ fun ComposeScreen(
     var showFromMenu by remember { mutableStateOf(false) }
     var showQuoted by remember { mutableStateOf(false) }
     var pendingContactPickField by remember { mutableStateOf(RecipientField.TO) }
-    var hasRequestedContactsPermission by remember { mutableStateOf(false) }
+    var permissionCheckVersion by remember { mutableIntStateOf(0) }
 
     val contactsPermissionLauncher =
         rememberLauncherForActivityResult(
             contract = ActivityResultContracts.RequestPermission(),
         ) { granted ->
-            hasRequestedContactsPermission = true
+            permissionCheckVersion++
             viewModel.onContactsPermissionResult(granted)
+        }
+
+    val isContactsPermanentlyDenied =
+        remember(
+            context,
+            state.hasContactsPermission,
+            state.contactsPermissionRequested,
+            permissionCheckVersion,
+        ) {
+            isContactsPermissionPermanentlyDenied(
+                context = context,
+                hasPermission = state.hasContactsPermission,
+                permissionRequested = state.contactsPermissionRequested,
+            )
         }
 
     val contactPickerLauncher =
@@ -291,20 +298,14 @@ fun ComposeScreen(
     }
 
     val requestContactsPermission: () -> Unit = {
-        val activity = context.findActivity()
         val permanentlyDenied =
-            hasRequestedContactsPermission &&
-                activity != null &&
-                !ActivityCompat.shouldShowRequestPermissionRationale(
-                    activity,
-                    Manifest.permission.READ_CONTACTS,
-                )
+            isContactsPermissionPermanentlyDenied(
+                context = context,
+                hasPermission = state.hasContactsPermission,
+                permissionRequested = state.contactsPermissionRequested,
+            )
         if (permanentlyDenied) {
-            val intent =
-                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                    data = Uri.fromParts("package", context.packageName, null)
-                }
-            runCatching { context.startActivity(intent) }
+            openAppDetailsSettings(context)
         } else {
             contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
         }
@@ -333,6 +334,7 @@ fun ComposeScreen(
         }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        permissionCheckVersion++
         viewModel.refreshContactsPermission()
     }
 
@@ -682,7 +684,11 @@ fun ComposeScreen(
                         sendControlsEnabled = !state.isSubmitting && !state.isLoading,
                         isSending = state.isSending,
                         onDiscard = { showDiscardDialog = true },
-                        onScheduleSend = { showScheduleSheet = true },
+                        onScheduleSend = {
+                            if (viewModel.prepareScheduleSend()) {
+                                showScheduleSheet = true
+                            }
+                        },
                         onSend = viewModel::send,
                     )
                 },
@@ -1094,6 +1100,7 @@ fun ComposeScreen(
                     exit = PureMailMotion.fadeExit(),
                 ) {
                     ContactsPermissionBanner(
+                        permanentlyDenied = isContactsPermanentlyDenied,
                         onAllow = requestContactsPermission,
                         onDismiss = viewModel::dismissContactsPermissionBanner,
                         modifier = Modifier.padding(top = 6.dp),
@@ -1106,27 +1113,16 @@ fun ComposeScreen(
                     enter = PureMailMotion.fadeEnter(),
                     exit = PureMailMotion.fadeExit(),
                 ) {
-                    Surface(
-                        shape = StationeryIconBadgeShape,
-                        color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                        border =
-                            BorderStroke(
-                                width = 1.dp,
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
-                            ),
-                        shadowElevation = 2.dp,
+                    StationeryPaperCard(
                         modifier =
                             Modifier
                                 .fillMaxWidth()
                                 .padding(top = 8.dp),
                     ) {
-                        Column {
-                            state.suggestions.forEachIndexed { index, suggestion ->
-                                if (index > 0) {
-                                    HorizontalDivider(
-                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f),
-                                    )
-                                }
+                        Column(
+                            modifier = Modifier.padding(vertical = 4.dp),
+                        ) {
+                            state.suggestions.forEach { suggestion ->
                                 RecipientSuggestionRow(
                                     suggestion = suggestion,
                                     onClick = { viewModel.selectSuggestion(suggestion.address) },
@@ -1617,10 +1613,23 @@ internal fun ComposeTopBarActions(
 
 @Composable
 internal fun ContactsPermissionBanner(
+    permanentlyDenied: Boolean,
     onAllow: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val bannerMessage =
+        if (permanentlyDenied) {
+            stringResource(R.string.compose_contacts_banner_settings_message)
+        } else {
+            stringResource(R.string.compose_contacts_banner_message)
+        }
+    val actionLabel =
+        if (permanentlyDenied) {
+            stringResource(R.string.compose_contacts_banner_open_settings)
+        } else {
+            stringResource(R.string.compose_contacts_banner_allow)
+        }
     Surface(
         shape = StationeryIconBadgeShape,
         color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
@@ -1632,7 +1641,7 @@ internal fun ContactsPermissionBanner(
         modifier = modifier.fillMaxWidth(),
     ) {
         Row(
-            modifier = Modifier.padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+            modifier = Modifier.padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -1643,14 +1652,15 @@ internal fun ContactsPermissionBanner(
                 modifier = Modifier.size(20.dp),
             )
             Text(
-                text = stringResource(R.string.compose_contacts_banner_message),
+                text = bannerMessage,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 StationeryPillButton(
                     onClick = onAllow,
@@ -1659,7 +1669,7 @@ internal fun ContactsPermissionBanner(
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                 ) {
                     Text(
-                        text = stringResource(R.string.compose_contacts_banner_allow),
+                        text = actionLabel,
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
                     )
