@@ -54,6 +54,13 @@ object ComposeAttachmentStaging {
     ): Boolean {
         val root = stagingRoot ?: return false
         val rootCanonical = canonicalPathOrNull(root.path) ?: return false
+        return isManagedPath(path, rootCanonical)
+    }
+
+    private fun isManagedPath(
+        path: String,
+        rootCanonical: String,
+    ): Boolean {
         val fileCanonical = canonicalPathOrNull(path) ?: return false
         val prefix = if (rootCanonical.endsWith(File.separator)) rootCanonical else "$rootCanonical${File.separator}"
         return fileCanonical.startsWith(prefix)
@@ -67,7 +74,7 @@ object ComposeAttachmentStaging {
         val rootCanonical = canonicalPathOrNull(root.path) ?: return 0L
         var freedBytes = 0L
         for (path in paths) {
-            if (!isManagedPath(path, root)) continue
+            if (!isManagedPath(path, rootCanonical)) continue
             runCatching {
                 val file = File(path)
                 if (file.exists() && file.isFile) {
