@@ -18,6 +18,7 @@ object ComposeAttachmentStaging {
     const val SUBDIR_SHARED = "shared_intents"
     const val SUBDIR_DRAFT_ATTACHMENTS = "draft-attachments"
     const val SUBDIR_FORWARD_ATTACHMENTS = "forward-attachments"
+    const val SUBDIR_OUTBOX_EDIT_ATTACHMENTS = "outbox-edit-attachments"
 
     private val activeSessionPaths = ConcurrentHashMap<String, Set<String>>()
 
@@ -26,6 +27,8 @@ object ComposeAttachmentStaging {
     fun pickedDir(context: Context): File = File(rootDir(context), SUBDIR_PICKED).apply { mkdirs() }
 
     fun sharedDir(context: Context): File = File(rootDir(context), SUBDIR_SHARED).apply { mkdirs() }
+
+    fun outboxEditDir(context: Context): File = File(rootDir(context), SUBDIR_OUTBOX_EDIT_ATTACHMENTS).apply { mkdirs() }
 
     fun updateActivePaths(
         sessionId: String,

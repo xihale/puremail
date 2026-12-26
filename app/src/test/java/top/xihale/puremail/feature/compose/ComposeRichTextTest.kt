@@ -303,4 +303,37 @@ class ComposeRichTextTest {
         assertTrue(markdown.contains("It's **bold** and *italic* 'quoted'"))
         assertTrue(markdown.contains("Visit [PureMail](https://puremail.app) or email us."))
     }
+
+    @Test
+    fun parseDraftPlainText_extractsSignatureFooterAndReplyQuoteWithoutDuplication() {
+        val originalBody = "Hi team,\nHere is the plain text update."
+        val originalSignature = "Alex Rivera\nDesign Lead"
+        val originalQuote = "On Dec 23, 2026, 2:15 PM, Maya Chen <maya@studio.co> wrote:\n> Hello & welcome!\n> Second line"
+        val plain =
+            "$originalBody\n\n-- \n$originalSignature\n\nSent from PureMail\n\n$originalQuote"
+
+        val parsed = ComposeRichText.parseDraftPlainText(plain)
+        assertEquals(originalBody, parsed.bodyMarkdown)
+        assertEquals(originalSignature, parsed.signature)
+        assertTrue(parsed.includeSentFromFooter)
+        assertEquals(originalQuote, parsed.quotedText)
+    }
+
+    @Test
+    fun parseDraftPlainText_extractsForwardedBlockAndHandlesPlainBodyWithoutMetadata() {
+        val forwarded =
+            "---------- Forwarded message ---------\nFrom: Maya <maya@studio.co>\nSubject: Specs\n\nBody of forwarded mail"
+        val withForward = "FYI below\n\n-- \nAlex\n\n$forwarded"
+        val parsedForward = ComposeRichText.parseDraftPlainText(withForward)
+        assertEquals("FYI below", parsedForward.bodyMarkdown)
+        assertEquals("Alex", parsedForward.signature)
+        assertFalse(parsedForward.includeSentFromFooter)
+        assertEquals(forwarded, parsedForward.quotedText)
+
+        val plainOnly = ComposeRichText.parseDraftPlainText("Just a quick note.")
+        assertEquals("Just a quick note.", plainOnly.bodyMarkdown)
+        assertEquals("", plainOnly.signature)
+        assertFalse(plainOnly.includeSentFromFooter)
+        assertEquals(null, plainOnly.quotedText)
+    }
 }

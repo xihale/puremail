@@ -374,6 +374,75 @@ object ComposeRichText {
     }
 
     /**
+     * Parses a plain-text draft/outbox body into editable body text plus any trailing PureMail
+     * signature, `Sent from PureMail` footer, and quoted/forwarded block so reopening a plain-text
+     * message does not duplicate account defaults.
+     */
+    fun parseDraftPlainText(text: String): ParsedDraftHtml {
+        var working =
+            text
+                .replace("\r\n", "\n")
+                .replace("\r", "\n")
+                .trimEnd()
+        if (working.isEmpty()) {
+            return ParsedDraftHtml(bodyMarkdown = "")
+        }
+
+        var quotedText: String? = null
+        val forwardedMatch = PLAIN_TRAILING_FORWARDED_REGEX.find(working)
+        if (forwardedMatch != null) {
+            val extracted = forwardedMatch.groupValues[1].trimEnd()
+            if (extracted.isNotBlank()) {
+                quotedText = extracted
+            }
+            working = working.substring(0, forwardedMatch.range.first).trimEnd()
+        } else {
+            val replyQuoteMatch = PLAIN_TRAILING_REPLY_QUOTE_REGEX.find(working)
+            if (replyQuoteMatch != null) {
+                val extracted = replyQuoteMatch.groupValues[1].trimEnd()
+                if (extracted.isNotBlank()) {
+                    quotedText = extracted
+                }
+                working = working.substring(0, replyQuoteMatch.range.first).trimEnd()
+            }
+        }
+
+        var includeSentFromFooter = false
+        val footerMatch = PLAIN_TRAILING_SENT_FROM_FOOTER_REGEX.find(working)
+        if (footerMatch != null) {
+            includeSentFromFooter = true
+            working = working.substring(0, footerMatch.range.first).trimEnd()
+        }
+
+        var signature = ""
+        val sigIdxWithSpace = working.lastIndexOf("\n\n-- \n")
+        val sigIdxNoSpace = working.lastIndexOf("\n\n--\n")
+        val sigIdx = maxOf(sigIdxWithSpace, sigIdxNoSpace)
+        if (sigIdx >= 0) {
+            val sepLen = if (sigIdx == sigIdxWithSpace) 6 else 5
+            val candidate = working.substring(sigIdx + sepLen).trim()
+            if (candidate.isNotEmpty()) {
+                signature = candidate
+                working = working.substring(0, sigIdx).trimEnd()
+            }
+        } else if (working.startsWith("-- \n") || working.startsWith("--\n")) {
+            val sepLen = if (working.startsWith("-- \n")) 4 else 3
+            val candidate = working.substring(sepLen).trim()
+            if (candidate.isNotEmpty()) {
+                signature = candidate
+                working = ""
+            }
+        }
+
+        return ParsedDraftHtml(
+            bodyMarkdown = working.trimEnd(),
+            signature = signature,
+            includeSentFromFooter = includeSentFromFooter,
+            quotedText = quotedText,
+        )
+    }
+
+    /**
      * Converts email HTML (`<p>`, `<br/>`, `<strong>`/`<b>`, `<em>`/`<i>`, `<ul><li>`,
      * `<a href>`) back into compose markdown, falling back cleanly to plain text for unsupported
      * tags from external clients.
@@ -531,6 +600,9 @@ object ComposeRichText {
     private val TRAILING_BLOCKQUOTE_REGEX = Regex("(?is)<blockquote\\b[^>]*>(.*?)</blockquote>\\s*$")
     private val TRAILING_SENT_FROM_FOOTER_REGEX = Regex("(?is)<p\\b[^>]*>\\s*Sent from PureMail\\s*</p>\\s*$")
     private val TRAILING_SIGNATURE_REGEX = Regex("(?is)<p\\b[^>]*>--\\s*<br\\s*/?>(.*?)</p>\\s*$")
+    private val PLAIN_TRAILING_FORWARDED_REGEX = Regex("(?s)(?:^|\n\n)(---------- Forwarded message ---------[\n\\s\\S]*)$")
+    private val PLAIN_TRAILING_REPLY_QUOTE_REGEX = Regex("(?:^|\n\n)(On [^\n]+ wrote:\n(?:>.*(?:\n|$))+)$")
+    private val PLAIN_TRAILING_SENT_FROM_FOOTER_REGEX = Regex("(?i)(?:^|\n\n)Sent from PureMail$")
     private val STRONG_EM_HTML_REGEX = Regex("(?is)<(?:strong|b)\\b[^>]*>\\s*<(?:em|i)\\b[^>]*>(.*?)</(?:em|i)>\\s*</(?:strong|b)>")
     private val EM_STRONG_HTML_REGEX = Regex("(?is)<(?:em|i)\\b[^>]*>\\s*<(?:strong|b)\\b[^>]*>(.*?)</(?:strong|b)>\\s*</(?:em|i)>")
     private val BOLD_HTML_REGEX = Regex("(?is)<(?:strong|b)\\b[^>]*>(.*?)</(?:strong|b)>")

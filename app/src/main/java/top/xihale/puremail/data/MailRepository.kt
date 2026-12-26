@@ -1902,9 +1902,14 @@ class MailRepository(
     suspend fun send(
         draft: Draft,
         localDraftId: String? = null,
+        replaceOutboxOpId: String? = null,
     ) = withContext(ioDispatcher) {
         awaitSecretsUnlocked()
-        gateway.send(draft)
+        if (replaceOutboxOpId != null) {
+            gateway.commitOutboxEditSend(replaceOutboxOpId, draft)
+        } else {
+            gateway.send(draft)
+        }
         runSuspendCatching {
             localDraftFallbackStore.removeMatching(
                 localDraftId = localDraftId,
@@ -1913,6 +1918,9 @@ class MailRepository(
             )
         }
         refreshOutboxInternal()
+        if (replaceOutboxOpId != null) {
+            notifyScheduledSendAlarm()
+        }
         _sendQueuedEvents.tryEmit(Unit)
     }
 
@@ -1921,6 +1929,7 @@ class MailRepository(
         holdMs: Long = UndoManager.DEFAULT_HOLD_MS,
         undoMessage: String = DEFAULT_SENDING_UNDO_MESSAGE,
         localDraftId: String? = null,
+        replaceOutboxOpId: String? = null,
         onCommitted: suspend () -> Unit = {},
         onUndo: suspend () -> Unit = {},
     ): UndoEntry {
@@ -1938,7 +1947,11 @@ class MailRepository(
             holdMs = holdMs,
             showProgress = true,
             onCommit = {
-                send(draft, localDraftId = localDraftId)
+                send(
+                    draft = draft,
+                    localDraftId = localDraftId,
+                    replaceOutboxOpId = replaceOutboxOpId,
+                )
                 onCommitted()
             },
             onUndo = onUndo,
@@ -1949,10 +1962,16 @@ class MailRepository(
         draft: Draft,
         scheduledAtMillis: Long,
         localDraftId: String? = null,
+        replaceOutboxOpId: String? = null,
     ): String =
         withContext(ioDispatcher) {
             awaitSecretsUnlocked()
-            val opId = gateway.scheduleSend(draft, scheduledAtMillis)
+            val opId =
+                if (replaceOutboxOpId != null) {
+                    gateway.commitOutboxEditScheduleSend(replaceOutboxOpId, draft, scheduledAtMillis)
+                } else {
+                    gateway.scheduleSend(draft, scheduledAtMillis)
+                }
             runSuspendCatching {
                 localDraftFallbackStore.removeMatching(
                     localDraftId = localDraftId,
@@ -2026,6 +2045,13 @@ class MailRepository(
             draft
         }
 
+    suspend fun releaseOutboxEdit(opId: String) =
+        withContext(ioDispatcher) {
+            gateway.releaseOutboxEdit(opId)
+            refreshOutboxInternal()
+            notifyScheduledSendAlarm()
+        }
+
     private suspend fun notifyScheduledSendAlarm() {
         val callback = onScheduledSendChanged ?: return
         val nextAt = runSuspendCatching { gateway.nextScheduledSendAt() }.getOrNull()
@@ -2055,12 +2081,18 @@ class MailRepository(
         draft: Draft,
         localDraftId: String? = null,
         requestToken: String? = null,
+        replaceOutboxOpId: String? = null,
     ) = withContext(ioDispatcher) {
         saveDraftThroughGateway(
             draft = draft,
             origin = DraftSaveOrigin.FOREGROUND,
             requestToken = requestToken,
+            replaceOutboxOpId = replaceOutboxOpId,
         )
+        if (replaceOutboxOpId != null) {
+            refreshOutboxInternal()
+            notifyScheduledSendAlarm()
+        }
         if (localDraftId != null || draft.draftEmailId != null) {
             runSuspendCatching {
                 localDraftFallbackStore.removeMatching(
@@ -2076,6 +2108,7 @@ class MailRepository(
         draft: Draft,
         origin: DraftSaveOrigin,
         requestToken: String?,
+        replaceOutboxOpId: String? = null,
     ) {
         draftSaveMutex.withLock {
             val pending =
@@ -2088,7 +2121,11 @@ class MailRepository(
                 pendingDraftSaves.addLast(pending)
             }
             try {
-                gateway.saveDraft(draft)
+                if (replaceOutboxOpId != null) {
+                    gateway.commitOutboxEditSaveDraft(replaceOutboxOpId, draft)
+                } else {
+                    gateway.saveDraft(draft)
+                }
             } catch (err: Throwable) {
                 synchronized(pendingDraftSavesLock) {
                     val idx = pendingDraftSaves.indexOfLast { it === pending }

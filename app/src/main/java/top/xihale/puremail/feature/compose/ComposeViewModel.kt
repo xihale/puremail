@@ -184,6 +184,11 @@ data class ComposeInitialParams(
     val unreadableFilenames: List<String> = emptyList(),
     val prefillQuotedText: String? = null,
     val prefillFromEmail: String? = null,
+    val prefillFromName: String? = null,
+    val prefillBodyHtml: String? = null,
+    val prefillSignature: String? = null,
+    val prefillIncludeSentFromFooter: Boolean? = null,
+    val outboxOpId: String? = null,
     val restoreExactPrefill: Boolean = false,
 )
 
@@ -239,6 +244,7 @@ data class ComposeUiState(
     val inReplyToEmailId: String? = null,
     val draftEmailId: String? = null,
     val localDraftId: String? = null,
+    val outboxOpId: String? = null,
     val draftSaveStatus: DraftSaveStatus = DraftSaveStatus.IDLE,
     val canUndoBody: Boolean = false,
     val status: ComposeStatus = ComposeStatus.Editing,
@@ -292,7 +298,7 @@ data class ComposeUiState(
     val shouldConfirmDiscard: Boolean
         get() =
             (hasUnsavedChanges && draftSaveStatus != DraftSaveStatus.SAVED && draftSaveStatus != DraftSaveStatus.SAVED_LOCALLY) ||
-                attachments.isNotEmpty() ||
+                (attachments.isNotEmpty() && (outboxOpId == null || hasUnsavedChanges)) ||
                 toInput.isNotBlank() ||
                 ccInput.isNotBlank() ||
                 bccInput.isNotBlank()
@@ -318,6 +324,7 @@ class ComposeViewModel(
                 mode = initialParams.mode,
                 draftEmailId = initialParams.draftEmailId,
                 localDraftId = initialParams.localDraftId,
+                outboxOpId = initialParams.outboxOpId,
                 attachments = initialParams.sharedAttachments,
                 attachmentSizes = resolveAttachmentSizes(initialParams.sharedAttachments),
                 hasContactsPermission = deviceContactsRepository.hasReadContactsPermission(),
@@ -341,8 +348,13 @@ class ComposeViewModel(
     private var isInitialized = false
     private val sessionId: String = UUID.randomUUID().toString()
     private val sessionStagedPaths = mutableSetOf<String>()
+    private val outboxStagedAttachmentPaths = mutableSetOf<String>()
+    private var outboxCommitHandedOffToUndo = false
 
     init {
+        if (initialParams.outboxOpId != null) {
+            outboxStagedAttachmentPaths += initialParams.sharedAttachments.map { it.path }
+        }
         observeDraftSavedEvents()
         observeContactsSettings()
         initialize()
@@ -350,7 +362,17 @@ class ComposeViewModel(
 
     override fun onCleared() {
         suggestionJob?.cancel()
-        ComposeAttachmentStaging.clearActivePaths(sessionId)
+        val state = _uiState.value
+        val pendingOutboxOpId = state.outboxOpId
+        if (pendingOutboxOpId != null && !outboxCommitHandedOffToUndo) {
+            _uiState.update { it.copy(outboxOpId = null) }
+            releaseOutboxEditAsync(pendingOutboxOpId, state.attachments)
+        } else {
+            ComposeAttachmentStaging.clearActivePaths(sessionId)
+            if (!outboxCommitHandedOffToUndo && outboxStagedAttachmentPaths.isNotEmpty()) {
+                deleteOutboxStagedFiles()
+            }
+        }
     }
 
     private fun observeContactsSettings() {
@@ -437,6 +459,12 @@ class ComposeViewModel(
                     } else {
                         initialParams.localDraftId
                     }
+                val outboxOpId =
+                    if (savedStateHandle.contains(KEY_OUTBOX_OP_ID)) {
+                        savedStateHandle.get<String>(KEY_OUTBOX_OP_ID)
+                    } else {
+                        initialParams.outboxOpId
+                    }
                 val inReplyToId = savedStateHandle.get<String>(KEY_IN_REPLY_TO_EMAIL_ID)
                 val quotedText = savedStateHandle.get<String>(KEY_QUOTED_TEXT)
                 val showCcBcc =
@@ -444,8 +472,20 @@ class ComposeViewModel(
                         ?: (ccList.isNotEmpty() || bccList.isNotEmpty() || ccInput.isNotBlank() || bccInput.isNotBlank())
                 val hasUnsaved = savedStateHandle.get<Boolean>(KEY_HAS_UNSAVED_CHANGES) ?: false
                 val isEditDraft = initialParams.mode == ComposeMode.EDIT_DRAFT
-                val signature = if (isEditDraft) "" else accountId?.let { settings.signatures[it].orEmpty() }.orEmpty()
-                val includeFooter = if (isEditDraft) false else settings.sentFromFooter
+                val signature =
+                    savedStateHandle.get<String>(KEY_SIGNATURE)
+                        ?: if (isEditDraft || outboxOpId != null) {
+                            ""
+                        } else {
+                            accountId?.let { settings.signatures[it].orEmpty() }.orEmpty()
+                        }
+                val includeFooter =
+                    savedStateHandle.get<Boolean>(KEY_INCLUDE_SENT_FROM_FOOTER)
+                        ?: if (isEditDraft || outboxOpId != null) {
+                            false
+                        } else {
+                            settings.sentFromFooter
+                        }
                 val hasSavedAttachmentsKey = savedStateHandle.contains(KEY_ATTACHMENTS)
                 val restoredAttachments =
                     if (hasSavedAttachmentsKey) {
@@ -489,6 +529,7 @@ class ComposeViewModel(
                         inReplyToEmailId = inReplyToId,
                         draftEmailId = draftEmailId,
                         localDraftId = localDraftId,
+                        outboxOpId = outboxOpId,
                         draftSaveStatus =
                             when {
                                 isBlockedByMissing -> DraftSaveStatus.SAVED_LOCALLY
@@ -580,7 +621,40 @@ class ComposeViewModel(
             var initialMissingAttachmentNames: List<String> = emptyList()
             var initialError: ErrorInfo? = null
 
-            if (!initialParams.restoreExactPrefill && initialParams.mode == ComposeMode.EDIT_DRAFT && draftEmailId != null) {
+            val isOutboxEdit = initialParams.outboxOpId != null && !initialParams.restoreExactPrefill
+            if (isOutboxEdit) {
+                val outboxHtml = initialParams.prefillBodyHtml?.takeIf { it.isNotBlank() }
+                val parsed =
+                    if (outboxHtml != null) {
+                        val htmlParsed = ComposeRichText.parseDraftHtml(outboxHtml)
+                        val htmlHasContent =
+                            htmlParsed.bodyMarkdown.isNotBlank() ||
+                                htmlParsed.signature.isNotBlank() ||
+                                htmlParsed.includeSentFromFooter ||
+                                !htmlParsed.quotedText.isNullOrBlank()
+                        if (htmlHasContent) {
+                            htmlParsed
+                        } else {
+                            ComposeRichText.parseDraftPlainText(initialParams.prefillBody)
+                        }
+                    } else {
+                        ComposeRichText.parseDraftPlainText(initialParams.prefillBody)
+                    }
+                body = parsed.bodyMarkdown
+                draftSignature = parsed.signature
+                draftIncludeFooter = parsed.includeSentFromFooter
+                if (quotedText.isNullOrBlank() && !parsed.quotedText.isNullOrBlank()) {
+                    quotedText = parsed.quotedText
+                }
+                val prefillEmail = initialParams.prefillFromEmail?.trim()?.takeIf { it.isNotEmpty() }
+                if (prefillEmail != null) {
+                    preferredFrom =
+                        Address(
+                            name = initialParams.prefillFromName?.trim()?.takeIf { it.isNotEmpty() },
+                            email = prefillEmail,
+                        )
+                }
+            } else if (!initialParams.restoreExactPrefill && initialParams.mode == ComposeMode.EDIT_DRAFT && draftEmailId != null) {
                 val threadEmails =
                     if (initialParams.threadId != null) {
                         runSuspendCatching {
@@ -767,6 +841,10 @@ class ComposeViewModel(
                     baseIdentities.firstOrNull { it.email.equals(target.email, ignoreCase = true) } ?: target
                 } ?: initialParams.prefillFromEmail?.let { email ->
                     baseIdentities.firstOrNull { it.email.equals(email, ignoreCase = true) }
+                        ?: Address(
+                            name = initialParams.prefillFromName?.trim()?.takeIf { it.isNotEmpty() },
+                            email = email,
+                        )
                 } ?: baseIdentities.firstOrNull()
             val fromIdentities =
                 if (selectedFrom != null && baseIdentities.none { it.email.equals(selectedFrom.email, ignoreCase = true) }) {
@@ -775,8 +853,27 @@ class ComposeViewModel(
                     baseIdentities
                 }
             val isEditDraft = initialParams.mode == ComposeMode.EDIT_DRAFT
-            val signature = if (isEditDraft) draftSignature else accountId?.let { settings.signatures[it].orEmpty() }.orEmpty()
-            val includeFooter = if (isEditDraft) draftIncludeFooter else settings.sentFromFooter
+            val preserveParsedMetadata = isEditDraft || isOutboxEdit
+            val signature =
+                when {
+                    initialParams.restoreExactPrefill && initialParams.prefillSignature != null -> initialParams.prefillSignature
+                    preserveParsedMetadata -> draftSignature
+                    else -> accountId?.let { settings.signatures[it].orEmpty() }.orEmpty()
+                }
+            val includeFooter =
+                when {
+                    initialParams.restoreExactPrefill && initialParams.prefillIncludeSentFromFooter != null -> {
+                        initialParams.prefillIncludeSentFromFooter
+                    }
+
+                    preserveParsedMetadata -> {
+                        draftIncludeFooter
+                    }
+
+                    else -> {
+                        settings.sentFromFooter
+                    }
+                }
 
             val loadedAttachmentSizes = resolveAttachmentSizes(loadedAttachments, draftKnownSizes)
             val loadedTotalAttachmentBytes = loadedAttachments.sumOf { loadedAttachmentSizes[it.path] ?: 0L }
@@ -814,6 +911,7 @@ class ComposeViewModel(
                     missingAttachmentNames = initialMissingAttachmentNames,
                     inReplyToEmailId = inReplyToId,
                     draftEmailId = draftEmailId,
+                    outboxOpId = initialParams.outboxOpId,
                     draftSaveStatus =
                         if (isEditDraft && draftEmailId != null && !initialParams.restoreExactPrefill) {
                             DraftSaveStatus.SAVED
@@ -1844,6 +1942,14 @@ class ComposeViewModel(
             if (state.status !is ComposeStatus.Editing) {
                 return@withLock ComposeCloseResult.ReadyToClose
             }
+            val pendingOutboxOpId = state.outboxOpId
+            if (pendingOutboxOpId != null && !state.hasUnsavedChanges) {
+                clearSavedState()
+                _uiState.update { it.copy(outboxOpId = null) }
+                runSuspendCatching { mailRepository.releaseOutboxEdit(pendingOutboxOpId) }
+                cleanupStagedAttachments(state.attachments)
+                return@withLock ComposeCloseResult.ReadyToClose
+            }
             if (!hasMeaningfulDraftContent(state)) {
                 return@withLock ComposeCloseResult.ReadyToClose
             }
@@ -1987,25 +2093,34 @@ class ComposeViewModel(
                         draft = draft,
                         localDraftId = state.localDraftId,
                         requestToken = sessionId,
+                        replaceOutboxOpId = state.outboxOpId,
                     )
                 }
             }
         if (serverResult.isSuccess) {
             lastSavedFingerprint = fingerprint
             val latest = _uiState.value
+            val clearedOutboxOpId = if (latest.outboxOpId == state.outboxOpId) null else latest.outboxOpId
             val unchangedSinceSnapshot = computeFingerprint(latest) == fingerprint
             if (unchangedSinceSnapshot && latest.status is ComposeStatus.Editing) {
                 val updated =
                     latest.copy(
                         localDraftId = null,
+                        outboxOpId = clearedOutboxOpId,
                         draftSaveStatus = DraftSaveStatus.SAVED,
                         hasUnsavedChanges = false,
                     )
                 _uiState.value = updated
                 persistState(updated)
             } else if (!unchangedSinceSnapshot) {
-                if (latest.localDraftId != null && latest.localDraftId == state.localDraftId) {
-                    val updated = latest.copy(localDraftId = null)
+                if ((latest.localDraftId != null && latest.localDraftId == state.localDraftId) ||
+                    clearedOutboxOpId != latest.outboxOpId
+                ) {
+                    val updated =
+                        latest.copy(
+                            localDraftId = if (latest.localDraftId == state.localDraftId) null else latest.localDraftId,
+                            outboxOpId = clearedOutboxOpId,
+                        )
                     _uiState.value = updated
                     persistState(updated)
                 }
@@ -2159,16 +2274,19 @@ class ComposeViewModel(
                             draft = lockedDraft,
                             holdMs = undoDelaySeconds * 1_000L,
                             localDraftId = lockedState.localDraftId,
+                            replaceOutboxOpId = lockedState.outboxOpId,
                             onUndo = { onUndoSend(restoreParams) },
                             onCommitted = { cleanupStagedAttachments(lockedAttachmentsSnapshot) },
                         )
                     }.onSuccess {
+                        outboxCommitHandedOffToUndo = lockedState.outboxOpId != null
                         clearSavedState()
                         _uiState.update {
                             it.copy(
                                 status = ComposeStatus.Sent,
                                 hasUnsavedChanges = false,
                                 localDraftId = null,
+                                outboxOpId = null,
                             )
                         }
                     }.onFailure { err ->
@@ -2191,28 +2309,34 @@ class ComposeViewModel(
                 val lockedState = _uiState.value
                 val lockedDraft = buildDraft(lockedState, accountId)
                 val attachmentsSnapshot = lockedState.attachments
-                runSuspendCatching { mailRepository.send(lockedDraft, localDraftId = lockedState.localDraftId) }
-                    .onSuccess {
-                        clearSavedState()
-                        cleanupStagedAttachments(attachmentsSnapshot)
-                        _uiState.update {
-                            it.copy(
-                                status = ComposeStatus.Queued,
-                                hasUnsavedChanges = false,
-                                localDraftId = null,
-                            )
-                        }
-                    }.onFailure { err ->
-                        val info = friendlyError(err, R.string.compose_error_send_failed, "Failed to send message.")
-                        _uiState.update {
-                            it.copy(
-                                status = ComposeStatus.Editing,
-                                error = info.message,
-                                errorResId = info.resId,
-                                errorArg = info.arg,
-                            )
-                        }
+                runSuspendCatching {
+                    mailRepository.send(
+                        draft = lockedDraft,
+                        localDraftId = lockedState.localDraftId,
+                        replaceOutboxOpId = lockedState.outboxOpId,
+                    )
+                }.onSuccess {
+                    clearSavedState()
+                    cleanupStagedAttachments(attachmentsSnapshot)
+                    _uiState.update {
+                        it.copy(
+                            status = ComposeStatus.Queued,
+                            hasUnsavedChanges = false,
+                            localDraftId = null,
+                            outboxOpId = null,
+                        )
                     }
+                }.onFailure { err ->
+                    val info = friendlyError(err, R.string.compose_error_send_failed, "Failed to send message.")
+                    _uiState.update {
+                        it.copy(
+                            status = ComposeStatus.Editing,
+                            error = info.message,
+                            errorResId = info.resId,
+                            errorArg = info.arg,
+                        )
+                    }
+                }
             }
         }
     }
@@ -2250,6 +2374,7 @@ class ComposeViewModel(
                         draft = lockedDraft,
                         scheduledAtMillis = scheduledAtMillis,
                         localDraftId = lockedState.localDraftId,
+                        replaceOutboxOpId = lockedState.outboxOpId,
                     )
                 }.onSuccess {
                     clearSavedState()
@@ -2259,6 +2384,7 @@ class ComposeViewModel(
                             status = ComposeStatus.Queued,
                             hasUnsavedChanges = false,
                             localDraftId = null,
+                            outboxOpId = null,
                         )
                     }
                 }.onFailure { err ->
@@ -2295,6 +2421,10 @@ class ComposeViewModel(
             sharedAttachments = state.attachments,
             prefillQuotedText = state.quotedText,
             prefillFromEmail = state.selectedFrom?.email,
+            prefillFromName = state.selectedFrom?.name,
+            prefillSignature = state.signature,
+            prefillIncludeSentFromFooter = state.includeSentFromFooter,
+            outboxOpId = state.outboxOpId,
             restoreExactPrefill = true,
         )
 
@@ -2344,6 +2474,7 @@ class ComposeViewModel(
         val accountId = state.selectedAccountId
         val draftId = state.draftEmailId
         val localDraftId = state.localDraftId
+        val outboxOpId = state.outboxOpId
         val attachmentsSnapshot = state.attachments
         clearSavedState()
         _uiState.update {
@@ -2352,13 +2483,17 @@ class ComposeViewModel(
                 hasUnsavedChanges = false,
                 draftEmailId = null,
                 localDraftId = null,
+                outboxOpId = null,
                 draftSaveStatus = DraftSaveStatus.IDLE,
                 missingAttachmentNames = emptyList(),
             )
         }
-        if ((accountId != null && draftId != null) || localDraftId != null) {
+        if ((accountId != null && draftId != null) || localDraftId != null || outboxOpId != null) {
             operationScope.launch(start = CoroutineStart.UNDISPATCHED) {
                 saveMutex.withLock {
+                    if (outboxOpId != null) {
+                        runSuspendCatching { mailRepository.releaseOutboxEdit(outboxOpId) }
+                    }
                     if (accountId != null && draftId != null) {
                         runSuspendCatching {
                             mailRepository.deleteDraft(
@@ -2375,6 +2510,8 @@ class ComposeViewModel(
                                 draftEmailId = draftId,
                             )
                         }.onSuccess { cleanupStagedAttachments(attachmentsSnapshot) }
+                    } else {
+                        cleanupStagedAttachments(attachmentsSnapshot)
                     }
                 }
             }
@@ -2477,8 +2614,11 @@ class ComposeViewModel(
         savedStateHandle[KEY_BODY] = state.body
         savedStateHandle[KEY_DRAFT_EMAIL_ID] = state.draftEmailId
         savedStateHandle[KEY_LOCAL_DRAFT_ID] = state.localDraftId
+        savedStateHandle[KEY_OUTBOX_OP_ID] = state.outboxOpId
         savedStateHandle[KEY_IN_REPLY_TO_EMAIL_ID] = state.inReplyToEmailId
         savedStateHandle[KEY_QUOTED_TEXT] = state.quotedText
+        savedStateHandle[KEY_SIGNATURE] = state.signature
+        savedStateHandle[KEY_INCLUDE_SENT_FROM_FOOTER] = state.includeSentFromFooter
         savedStateHandle[KEY_HAS_UNSAVED_CHANGES] = state.hasUnsavedChanges
         savedStateHandle[KEY_ATTACHMENTS] = encodePersistedAttachments(state.attachments)
         savedStateHandle[KEY_MISSING_ATTACHMENTS] = ArrayList(state.missingAttachmentNames)
@@ -2499,8 +2639,11 @@ class ComposeViewModel(
         savedStateHandle.remove<String>(KEY_BODY)
         savedStateHandle.remove<String>(KEY_DRAFT_EMAIL_ID)
         savedStateHandle.remove<String>(KEY_LOCAL_DRAFT_ID)
+        savedStateHandle.remove<String>(KEY_OUTBOX_OP_ID)
         savedStateHandle.remove<String>(KEY_IN_REPLY_TO_EMAIL_ID)
         savedStateHandle.remove<String>(KEY_QUOTED_TEXT)
+        savedStateHandle.remove<String>(KEY_SIGNATURE)
+        savedStateHandle.remove<Boolean>(KEY_INCLUDE_SENT_FROM_FOOTER)
         savedStateHandle.remove<Boolean>(KEY_HAS_UNSAVED_CHANGES)
         savedStateHandle.remove<String>(KEY_ATTACHMENTS)
         savedStateHandle.remove<ArrayList<String>>(KEY_MISSING_ATTACHMENTS)
@@ -2516,10 +2659,33 @@ class ComposeViewModel(
         ComposeAttachmentStaging.updateActivePaths(sessionId, paths)
     }
 
+    private fun releaseOutboxEditAsync(
+        opId: String,
+        attachments: List<OutgoingAttachment>,
+    ) {
+        operationScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            runSuspendCatching { mailRepository.releaseOutboxEdit(opId) }
+            cleanupStagedAttachments(attachments)
+        }
+    }
+
+    private fun deleteOutboxStagedFiles() {
+        for (path in outboxStagedAttachmentPaths.toList()) {
+            runCatching {
+                val file = File(path)
+                if (file.isFile) {
+                    file.delete()
+                }
+            }
+        }
+        outboxStagedAttachmentPaths.clear()
+    }
+
     private fun cleanupStagedAttachments(attachments: List<OutgoingAttachment>) {
         val pathsToDelete = (sessionStagedPaths + attachments.map { it.path }).toSet()
         ComposeAttachmentStaging.clearActivePaths(sessionId)
         ComposeAttachmentStaging.deleteManagedFiles(pathsToDelete, attachmentCacheDir)
+        deleteOutboxStagedFiles()
         sessionStagedPaths.clear()
     }
 
@@ -2792,8 +2958,11 @@ class ComposeViewModel(
         private const val KEY_BODY = "compose_body"
         private const val KEY_DRAFT_EMAIL_ID = "compose_draft_email_id"
         internal const val KEY_LOCAL_DRAFT_ID = "compose_local_draft_id"
+        private const val KEY_OUTBOX_OP_ID = "compose_outbox_op_id"
         private const val KEY_IN_REPLY_TO_EMAIL_ID = "compose_in_reply_to_email_id"
         private const val KEY_QUOTED_TEXT = "compose_quoted_text"
+        private const val KEY_SIGNATURE = "compose_signature"
+        private const val KEY_INCLUDE_SENT_FROM_FOOTER = "compose_include_sent_from_footer"
         private const val KEY_HAS_UNSAVED_CHANGES = "compose_has_unsaved_changes"
         internal const val KEY_ATTACHMENTS = "compose_attachments"
         internal const val KEY_MISSING_ATTACHMENTS = "compose_missing_attachments"
@@ -2982,7 +3151,7 @@ internal fun parseAddress(raw: String): Address? {
     return if (isValidEmailAddress(trimmed)) Address(name = null, email = trimmed) else null
 }
 
-private fun formatAddressForPrefill(address: Address): String {
+internal fun formatAddressForPrefill(address: Address): String {
     val name = address.name?.trim()?.takeIf { it.isNotEmpty() }
     return if (name != null) "$name <${address.email}>" else address.email
 }

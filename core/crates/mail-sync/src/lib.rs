@@ -225,7 +225,8 @@ impl Engine {
         std::fs::create_dir_all(data_directory)
             .map_err(|error| Error::Storage(error.to_string()))?;
         let store = Arc::new(Store::open(&data_directory.join("mail.db"))?);
-        let startup_failed_sends = store.reset_in_flight_operations(None)?;
+        let mut startup_failed_sends = store.reset_in_flight_operations(None)?;
+        startup_failed_sends.extend(store.recover_stale_edit_paused_operations(now_millis())?);
         let indexer = store.clone();
         runtime.spawn_blocking(move || {
             while indexer.index_text_without_spaces().unwrap_or(false) {
@@ -1716,7 +1717,7 @@ impl Engine {
     }
 
     pub fn send(&self, draft: Draft) -> Result<()> {
-        self.queue_send(draft, true, None)?;
+        self.queue_send(draft, true, None, None)?;
         Ok(())
     }
 
@@ -1726,7 +1727,26 @@ impl Engine {
                 "scheduled time must be in the future".into(),
             ));
         }
-        self.queue_send(draft, true, Some(scheduled_at))
+        self.queue_send(draft, true, Some(scheduled_at), None)
+    }
+
+    pub fn commit_outbox_edit_send(&self, op_id: i64, draft: Draft) -> Result<()> {
+        self.queue_send(draft, true, None, Some(op_id))?;
+        Ok(())
+    }
+
+    pub fn commit_outbox_edit_schedule_send(
+        &self,
+        op_id: i64,
+        draft: Draft,
+        scheduled_at: i64,
+    ) -> Result<i64> {
+        if scheduled_at <= now_millis() {
+            return Err(Error::InvalidInput(
+                "scheduled time must be in the future".into(),
+            ));
+        }
+        self.queue_send(draft, true, Some(scheduled_at), Some(op_id))
     }
 
     fn queue_send(
@@ -1734,13 +1754,14 @@ impl Engine {
         draft: Draft,
         remember_recipients: bool,
         scheduled_at: Option<i64>,
+        replace_outbox_op_id: Option<i64>,
     ) -> Result<i64> {
         if draft.to.is_empty() && draft.cc.is_empty() && draft.bcc.is_empty() {
             return Err(Error::InvalidInput("no recipient".into()));
         }
         let built = self.build(&draft, false)?;
         operations::cancel_waiting_drafts(&self.store, &draft.account_id, draft.draft_email_id)?;
-        let op_id = operations::enqueue_send(
+        let op_id = operations::enqueue_send_replacing(
             &self.store,
             &draft.account_id,
             built.raw.as_bytes(),
@@ -1749,6 +1770,7 @@ impl Engine {
             draft.subject.clone(),
             operations::SendState::Queued,
             scheduled_at,
+            replace_outbox_op_id,
         )?;
         if let Some(email_id) = draft.in_reply_to_email_id {
             self.set_keywords(&[email_id], &[Keyword::Answered], &[])?;
@@ -1795,6 +1817,11 @@ impl Engine {
         if existing.in_flight {
             return Err(Error::InvalidInput("send is currently in progress".into()));
         }
+        if existing.edit_paused {
+            return Err(Error::InvalidInput(
+                "message is currently being edited".into(),
+            ));
+        }
         if existing.failed {
             return Err(Error::InvalidInput(
                 "failed sends cannot be rescheduled".into(),
@@ -1821,6 +1848,11 @@ impl Engine {
         };
         if existing.in_flight {
             return Err(Error::InvalidInput("send is currently in progress".into()));
+        }
+        if existing.edit_paused {
+            return Err(Error::InvalidInput(
+                "message is currently being edited".into(),
+            ));
         }
         if self
             .store
@@ -1885,6 +1917,11 @@ impl Engine {
         if existing.in_flight {
             return Err(Error::InvalidInput("send is currently in progress".into()));
         }
+        if existing.edit_paused {
+            return Err(Error::InvalidInput(
+                "message is currently being edited".into(),
+            ));
+        }
         let Some(account_id) = self.store.retry_outbox_operation(op_id, None)? else {
             return Err(Error::InvalidInput("send is currently in progress".into()));
         };
@@ -1904,6 +1941,11 @@ impl Engine {
         if existing.in_flight {
             return Err(Error::InvalidInput("send is currently in progress".into()));
         }
+        if existing.edit_paused {
+            return Err(Error::InvalidInput(
+                "message is currently being edited".into(),
+            ));
+        }
         let Some(deleted) = self.store.delete_outbox_operation(op_id)? else {
             return Err(Error::InvalidInput("send is currently in progress".into()));
         };
@@ -1922,19 +1964,58 @@ impl Engine {
         if existing.in_flight {
             return Err(Error::InvalidInput("send is currently in progress".into()));
         }
-        let Some((deleted, raw_blob)) = self.store.take_outbox_operation_with_blob(op_id)? else {
+        if existing.edit_paused {
+            return Err(Error::InvalidInput(
+                "message is currently being edited".into(),
+            ));
+        }
+        let Some((paused, raw_blob)) = self.store.pause_outbox_operation_with_blob(op_id)? else {
             return Err(Error::InvalidInput("send is currently in progress".into()));
         };
-        let draft = reconstruct_draft_from_outbox(&deleted, raw_blob, attachment_directory)?;
+        let draft = match reconstruct_draft_from_outbox(&paused, raw_blob, attachment_directory) {
+            Ok(draft) => draft,
+            Err(error) => {
+                let _ = self
+                    .store
+                    .release_outbox_edit_operation(op_id, now_millis());
+                return Err(error);
+            }
+        };
         emit_outbox_changed(
             &self.events,
-            Some(deleted.account_id),
+            Some(paused.account_id),
             self.store.failed_send_count(None).unwrap_or(0),
         );
         Ok(draft)
     }
 
+    pub fn release_outbox_edit(&self, op_id: i64) -> Result<()> {
+        let Some(outcome) = self
+            .store
+            .release_outbox_edit_operation(op_id, now_millis())?
+        else {
+            return Ok(());
+        };
+        emit_outbox_changed(
+            &self.events,
+            Some(outcome.account_id.clone()),
+            self.store.failed_send_count(None).unwrap_or(0),
+        );
+        if outcome.should_drain {
+            self.dispatch(&outcome.account_id, Command::DrainOperations);
+        }
+        Ok(())
+    }
+
     pub fn save_draft(&self, draft: Draft) -> Result<()> {
+        self.save_draft_replacing(draft, None)
+    }
+
+    pub fn commit_outbox_edit_save_draft(&self, op_id: i64, draft: Draft) -> Result<()> {
+        self.save_draft_replacing(draft, Some(op_id))
+    }
+
+    fn save_draft_replacing(&self, draft: Draft, replace_outbox_op_id: Option<i64>) -> Result<()> {
         if self
             .store
             .mailbox_by_role(&draft.account_id, MailboxRole::Drafts)?
@@ -1943,15 +2024,23 @@ impl Engine {
             return Err(Error::InvalidInput("no drafts mailbox".into()));
         }
         let built = self.build(&draft, true)?;
-        operations::enqueue_draft(
+        operations::enqueue_draft_replacing(
             &self.store,
             &draft.account_id,
             built.raw,
             built.message_id,
             draft.draft_email_id,
+            replace_outbox_op_id,
         )?;
         if let Some(email_id) = draft.draft_email_id {
             self.drop_draft(&draft.account_id, email_id)?;
+        }
+        if replace_outbox_op_id.is_some() {
+            emit_outbox_changed(
+                &self.events,
+                Some(draft.account_id.clone()),
+                self.store.failed_send_count(None).unwrap_or(0),
+            );
         }
         self.dispatch(&draft.account_id, Command::DrainOperations);
         Ok(())
@@ -2044,7 +2133,7 @@ impl Engine {
             return Ok(UnsubscribeOutcome::Done);
         }
         if let Some(mailto) = unsubscribe.mailto.as_deref() {
-            self.queue_send(self.unsubscribe_draft(email_id, mailto)?, false, None)?;
+            self.queue_send(self.unsubscribe_draft(email_id, mailto)?, false, None, None)?;
             return Ok(UnsubscribeOutcome::Done);
         }
         unsubscribe

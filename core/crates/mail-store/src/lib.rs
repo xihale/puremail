@@ -19,7 +19,9 @@ use rusqlite::{Connection, Row, Transaction};
 
 pub use emails::{MessageLocation, ReplyContext};
 pub use mailboxes::MailboxSyncState;
-pub use operations::{OperationRewrite, OutboxOperation, PendingOperation};
+pub use operations::{
+    OperationRewrite, OutboxOperation, PendingOperation, ReleaseOutboxEditOutcome,
+};
 
 const MIGRATIONS: &[&str] = &[
     include_str!("migrations/0001_initial.sql"),
@@ -64,6 +66,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("migrations/0040_remove_fts5_prefix_indexes.sql"),
     include_str!("migrations/0041_stream_rule_block_mode.sql"),
     include_str!("migrations/0042_drop_redundant_email_indexes.sql"),
+    include_str!("migrations/0043_pending_op_edit_paused.sql"),
 ];
 
 pub struct Store {

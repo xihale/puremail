@@ -46,6 +46,7 @@ import top.xihale.puremail.feature.attachment.AttachmentPreviewScreen
 import top.xihale.puremail.feature.compose.ComposeInitialParams
 import top.xihale.puremail.feature.compose.ComposeMode
 import top.xihale.puremail.feature.compose.ComposeScreen
+import top.xihale.puremail.feature.compose.formatAddressForPrefill
 import top.xihale.puremail.feature.compose.formatScheduledSendTimestamp
 import top.xihale.puremail.feature.inbox.BurstDigestScreen
 import top.xihale.puremail.feature.inbox.DetailPaneTarget
@@ -910,16 +911,20 @@ fun PureMailRouteContent(
                         RouteLaunchState.pendingComposePrefill = null
                         onNavigate(Route.Compose(accountId = accountId))
                     },
-                    onEditDraft = { draft ->
+                    onEditDraft = { opId, draft ->
                         val params =
                             ComposeInitialParams(
                                 mode = ComposeMode.NEW,
                                 accountId = draft.accountId,
-                                prefillTo = draft.to.map { it.email },
-                                prefillCc = draft.cc.map { it.email },
-                                prefillBcc = draft.bcc.map { it.email },
+                                outboxOpId = opId,
+                                prefillTo = draft.to.map(::formatAddressForPrefill),
+                                prefillCc = draft.cc.map(::formatAddressForPrefill),
+                                prefillBcc = draft.bcc.map(::formatAddressForPrefill),
                                 prefillSubject = draft.subject,
                                 prefillBody = draft.bodyText,
+                                prefillBodyHtml = draft.bodyHtml,
+                                prefillFromEmail = draft.from?.email,
+                                prefillFromName = draft.from?.name,
                                 sharedAttachments = draft.attachments,
                             )
                         RouteLaunchState.pendingComposePrefill = params

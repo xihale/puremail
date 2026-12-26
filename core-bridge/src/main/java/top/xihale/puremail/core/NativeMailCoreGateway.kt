@@ -589,6 +589,24 @@ class NativeMailCoreGateway private constructor(
         attachmentDirectory: String,
     ): Draft = withIo { core.editOutboxMessage(opId, attachmentDirectory).toDomain() }
 
+    override suspend fun releaseOutboxEdit(opId: String) = withIo { core.releaseOutboxEdit(opId) }
+
+    override suspend fun commitOutboxEditSend(
+        opId: String,
+        draft: Draft,
+    ) = withIo { core.commitOutboxEditSend(opId, draft.toFfi()) }
+
+    override suspend fun commitOutboxEditScheduleSend(
+        opId: String,
+        draft: Draft,
+        scheduledAt: Long,
+    ): String = withIo { core.commitOutboxEditScheduleSend(opId, draft.toFfi(), scheduledAt) }
+
+    override suspend fun commitOutboxEditSaveDraft(
+        opId: String,
+        draft: Draft,
+    ) = withIo { core.commitOutboxEditSaveDraft(opId, draft.toFfi()) }
+
     override suspend fun saveDraft(draft: Draft) = withIo { core.saveDraft(draft.toFfi()) }
 
     override suspend fun deleteDraft(
