@@ -1,10 +1,25 @@
 package top.xihale.puremail.feature.compose
 
+import android.Manifest
+import android.app.Application
+import android.content.ContentProvider
+import android.content.ContentValues
+import android.database.Cursor
+import android.database.MatrixCursor
+import android.database.sqlite.SQLiteDatabase
 import android.net.Uri
+import android.os.CancellationSignal
+import android.os.OperationCanceledException
+import android.provider.ContactsContract
+import androidx.core.database.sqlite.transaction
 import androidx.lifecycle.SavedStateHandle
+import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -12,24 +27,38 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowContentResolver
 import top.xihale.puremail.R
 import top.xihale.puremail.core.Address
 import top.xihale.puremail.core.FakeMailCoreGateway
 import top.xihale.puremail.core.MailCoreGateway
+import top.xihale.puremail.data.AndroidDeviceContactsRepository
 import top.xihale.puremail.data.DeviceContactsRepository
 import top.xihale.puremail.data.InMemorySecretStore
 import top.xihale.puremail.data.InMemorySettingsRepository
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.UndoManager
 import top.xihale.puremail.data.UserSettings
-import top.xihale.puremail.data.escapeLikeQuery
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.system.measureNanoTime
 
 @OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
 class ComposeDeviceContactsTest {
     private val testDispatcher = StandardTestDispatcher()
 
@@ -99,9 +128,313 @@ class ComposeDeviceContactsTest {
     }
 
     @Test
-    fun `escapeLikeQuery escapes SQL LIKE wildcards and backslashes`() {
-        assertEquals("a\\%b\\_c\\\\d", escapeLikeQuery("a%b_c\\d"))
-    }
+    fun `searchContacts queries Email CONTENT_FILTER_URI with encoded filter segment and bounded SQL limit`() =
+        runTest(testDispatcher) {
+            val app = ApplicationProvider.getApplicationContext<Application>()
+            shadowOf(app).grantPermissions(Manifest.permission.READ_CONTACTS)
+
+            val recordedQueries = mutableListOf<RecordedContactQuery>()
+            val provider =
+                RecordingContactsProvider { query ->
+                    recordedQueries += query
+                    createEmailCursor(
+                        listOf(
+                            "maria.patel@workmail.com" to "Maria Patel",
+                        ),
+                    )
+                }
+            ShadowContentResolver.registerProviderInternal(ContactsContract.AUTHORITY, provider)
+
+            val repo = AndroidDeviceContactsRepository(app, ioDispatcher = testDispatcher)
+            val defaultLimitResults = repo.searchContacts("  maria  ", limit = 8)
+            val largerLimitResults = repo.searchContacts("maria", limit = 12)
+
+            assertEquals(
+                listOf(Address(name = "Maria Patel", email = "maria.patel@workmail.com")),
+                defaultLimitResults,
+            )
+            assertEquals(1, largerLimitResults.size)
+            assertEquals(2, recordedQueries.size)
+
+            val firstQuery = recordedQueries[0]
+            val filterBaseSegments = ContactsContract.CommonDataKinds.Email.CONTENT_FILTER_URI.pathSegments
+            assertEquals(ContactsContract.AUTHORITY, firstQuery.uri.authority)
+            assertEquals(filterBaseSegments, firstQuery.uri.pathSegments.dropLast(1))
+            assertEquals("maria", firstQuery.uri.lastPathSegment)
+            assertEquals("32", firstQuery.uri.getQueryParameter(ContactsContract.LIMIT_PARAM_KEY))
+            assertArrayEquals(
+                arrayOf(
+                    ContactsContract.CommonDataKinds.Email.ADDRESS,
+                    ContactsContract.Contacts.DISPLAY_NAME_PRIMARY,
+                ),
+                firstQuery.projection,
+            )
+            assertEquals(
+                "${ContactsContract.CommonDataKinds.Email.ADDRESS} IS NOT NULL " +
+                    "AND ${ContactsContract.CommonDataKinds.Email.ADDRESS} != ''",
+                firstQuery.selection,
+            )
+            assertFalse(firstQuery.selection.orEmpty().contains("LIKE", ignoreCase = true))
+            assertNull(firstQuery.selectionArgs)
+            assertEquals(
+                "${ContactsContract.CommonDataKinds.Email.IS_SUPER_PRIMARY} DESC, " +
+                    "${ContactsContract.CommonDataKinds.Email.IS_PRIMARY} DESC, " +
+                    "${ContactsContract.Contacts.DISPLAY_NAME_PRIMARY} COLLATE NOCASE ASC",
+                firstQuery.sortOrder,
+            )
+            assertNotNull(firstQuery.cancellationSignal)
+
+            val secondQuery = recordedQueries[1]
+            assertEquals("48", secondQuery.uri.getQueryParameter(ContactsContract.LIMIT_PARAM_KEY))
+        }
+
+    @Test
+    fun `searchContacts encodes special characters in CONTENT_FILTER_URI without breaking URI parsing`() =
+        runTest(testDispatcher) {
+            val app = ApplicationProvider.getApplicationContext<Application>()
+            shadowOf(app).grantPermissions(Manifest.permission.READ_CONTACTS)
+
+            val recordedQueries = mutableListOf<RecordedContactQuery>()
+            val provider =
+                RecordingContactsProvider { query ->
+                    recordedQueries += query
+                    createEmailCursor(emptyList())
+                }
+            ShadowContentResolver.registerProviderInternal(ContactsContract.AUTHORITY, provider)
+
+            val repo = AndroidDeviceContactsRepository(app, ioDispatcher = testDispatcher)
+            val specialQuery = "  a/b %c?d#e_f\\g  "
+            val results = repo.searchContacts(specialQuery, limit = 4)
+
+            assertTrue(results.isEmpty())
+            assertEquals(1, recordedQueries.size)
+
+            val queryUri = recordedQueries.single().uri
+            val filterBaseSegments = ContactsContract.CommonDataKinds.Email.CONTENT_FILTER_URI.pathSegments
+            assertEquals(filterBaseSegments.size + 1, queryUri.pathSegments.size)
+            assertEquals(filterBaseSegments, queryUri.pathSegments.dropLast(1))
+            assertEquals("a/b %c?d#e_f\\g", queryUri.lastPathSegment)
+            assertTrue(
+                "Expected encoded path to preserve Uri.encode(trimmed), got ${queryUri.encodedPath}",
+                queryUri.encodedPath.orEmpty().endsWith("/${Uri.encode(specialQuery.trim())}"),
+            )
+            assertEquals("32", queryUri.getQueryParameter(ContactsContract.LIMIT_PARAM_KEY))
+        }
+
+    @Test
+    fun `searchContacts deduplicates case-insensitive emails and filters invalid rows within oversampled window`() =
+        runTest(testDispatcher) {
+            val app = ApplicationProvider.getApplicationContext<Application>()
+            shadowOf(app).grantPermissions(Manifest.permission.READ_CONTACTS)
+
+            val oversampledRows =
+                buildList {
+                    add("" to "Empty Email")
+                    add("   " to "Blank Email")
+                    add("not-an-email" to "Invalid Email")
+                    add("Alice@Example.com" to "Alice Primary")
+                    add("alice@example.com" to "Alice Duplicate Lower")
+                    add("ALICE@EXAMPLE.COM" to "Alice Duplicate Upper")
+                    add("bob@example.com" to "bob@example.com")
+                    add("carol@example.com" to "  ")
+                    for (i in 1..10) {
+                        add("user$i@example.com" to "User $i")
+                    }
+                }
+            val provider = RecordingContactsProvider { createEmailCursor(oversampledRows) }
+            ShadowContentResolver.registerProviderInternal(ContactsContract.AUTHORITY, provider)
+
+            val repo = AndroidDeviceContactsRepository(app, ioDispatcher = testDispatcher)
+            val results = repo.searchContacts("ex", limit = 8)
+
+            assertEquals(
+                listOf(
+                    Address(name = "Alice Primary", email = "Alice@Example.com"),
+                    Address(name = null, email = "bob@example.com"),
+                    Address(name = null, email = "carol@example.com"),
+                    Address(name = "User 1", email = "user1@example.com"),
+                    Address(name = "User 2", email = "user2@example.com"),
+                    Address(name = "User 3", email = "user3@example.com"),
+                    Address(name = "User 4", email = "user4@example.com"),
+                    Address(name = "User 5", email = "user5@example.com"),
+                ),
+                results,
+            )
+        }
+
+    @Test
+    fun `searchContacts handles permission denial and SecurityException gracefully`() =
+        runTest(testDispatcher) {
+            val app = ApplicationProvider.getApplicationContext<Application>()
+            shadowOf(app).denyPermissions(Manifest.permission.READ_CONTACTS)
+
+            var queryCount = 0
+            val provider =
+                RecordingContactsProvider {
+                    queryCount++
+                    throw SecurityException("Permission revoked")
+                }
+            ShadowContentResolver.registerProviderInternal(ContactsContract.AUTHORITY, provider)
+
+            val repo = AndroidDeviceContactsRepository(app, ioDispatcher = testDispatcher)
+
+            // Denied permission short-circuits without querying ContentResolver
+            assertTrue(repo.searchContacts("mar", limit = 8).isEmpty())
+            assertEquals(0, queryCount)
+
+            // Short query and non-positive limit also short-circuit
+            shadowOf(app).grantPermissions(Manifest.permission.READ_CONTACTS)
+            assertTrue(repo.searchContacts("m", limit = 8).isEmpty())
+            assertTrue(repo.searchContacts("mar", limit = 0).isEmpty())
+            assertEquals(0, queryCount)
+
+            // Runtime SecurityException from provider degrades to empty list
+            assertTrue(repo.searchContacts("mar", limit = 8).isEmpty())
+            assertEquals(1, queryCount)
+        }
+
+    @Test
+    fun `searchContacts propagates coroutine cancellation to CancellationSignal`() =
+        runBlocking {
+            val app = ApplicationProvider.getApplicationContext<Application>()
+            shadowOf(app).grantPermissions(Manifest.permission.READ_CONTACTS)
+
+            val queryStarted = CountDownLatch(1)
+            val signalCancelled = CountDownLatch(1)
+            val observedCancelled = AtomicBoolean(false)
+
+            val provider =
+                RecordingContactsProvider { query ->
+                    val signal = requireNotNull(query.cancellationSignal)
+                    signal.setOnCancelListener {
+                        observedCancelled.set(true)
+                        signalCancelled.countDown()
+                    }
+                    queryStarted.countDown()
+                    assertTrue(signalCancelled.await(5, TimeUnit.SECONDS))
+                    throw OperationCanceledException("Cancelled by coroutine")
+                }
+            ShadowContentResolver.registerProviderInternal(ContactsContract.AUTHORITY, provider)
+
+            val repo = AndroidDeviceContactsRepository(app, ioDispatcher = Dispatchers.IO)
+            var caughtCancellation = false
+            val job =
+                launch(Dispatchers.Default) {
+                    try {
+                        repo.searchContacts("mar", limit = 8)
+                    } catch (e: CancellationException) {
+                        caughtCancellation = true
+                        throw e
+                    }
+                }
+
+            assertTrue(queryStarted.await(5, TimeUnit.SECONDS))
+            job.cancel()
+            job.join()
+
+            assertTrue(observedCancelled.get())
+            assertTrue(caughtCancellation)
+        }
+
+    @Test
+    fun `searchContacts bounds cursor row transfer on 5000-contact SQLite fixture`() =
+        runTest(testDispatcher) {
+            val app = ApplicationProvider.getApplicationContext<Application>()
+            shadowOf(app).grantPermissions(Manifest.permission.READ_CONTACTS)
+
+            val db = SQLiteDatabase.create(null)
+            try {
+                db.execSQL(
+                    """
+                    CREATE TABLE contacts_email (
+                        _id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        data1 TEXT NOT NULL,
+                        display_name TEXT NOT NULL,
+                        is_super_primary INTEGER NOT NULL DEFAULT 0,
+                        is_primary INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL("CREATE INDEX idx_contacts_email_address ON contacts_email(data1 COLLATE NOCASE)")
+                db.execSQL("CREATE INDEX idx_contacts_email_name ON contacts_email(display_name COLLATE NOCASE)")
+
+                db.transaction {
+                    val stmt =
+                        compileStatement(
+                            "INSERT INTO contacts_email (data1, display_name, is_super_primary, is_primary) VALUES (?, ?, ?, ?)",
+                        )
+                    for (i in 1..5_000) {
+                        val isMatch = i <= 2_500
+                        val email = if (isMatch) "maria.contact$i@workmail.com" else "zoe.other$i@example.org"
+                        val name = if (isMatch) "Maria Contact $i" else "Zoe Other $i"
+                        stmt.bindString(1, email)
+                        stmt.bindString(2, name)
+                        stmt.bindLong(3, if (i == 1) 1L else 0L)
+                        stmt.bindLong(4, if (i <= 5) 1L else 0L)
+                        stmt.executeInsert()
+                        stmt.clearBindings()
+                    }
+                }
+
+                // Measure legacy unindexed leading-wildcard LIKE query with no SQL LIMIT
+                var legacyCursorCount = 0
+                val legacyDurationNs =
+                    measureNanoTime {
+                        db
+                            .rawQuery(
+                                """
+                                SELECT data1, display_name FROM contacts_email
+                                WHERE (data1 LIKE ? ESCAPE '\' OR display_name LIKE ? ESCAPE '\')
+                                  AND data1 IS NOT NULL AND data1 != ''
+                                ORDER BY is_super_primary DESC, is_primary DESC, display_name COLLATE NOCASE ASC
+                                """.trimIndent(),
+                                arrayOf("%mar%", "%mar%"),
+                            ).use { cursor ->
+                                legacyCursorCount = cursor.count
+                            }
+                    }
+
+                // Measure indexed CONTENT_FILTER_URI query with ContactsContract.LIMIT_PARAM_KEY via AndroidDeviceContactsRepository
+                var filteredCursorCount = 0
+                val provider =
+                    RecordingContactsProvider { query ->
+                        val filterText = query.uri.lastPathSegment.orEmpty()
+                        val sqlLimit = query.uri.getQueryParameter(ContactsContract.LIMIT_PARAM_KEY)
+                        assertNotNull(sqlLimit)
+                        val limitClause = " LIMIT ${sqlLimit!!.toInt()}"
+                        val cursor =
+                            db.rawQuery(
+                                """
+                                SELECT data1, display_name FROM contacts_email
+                                WHERE (data1 >= ? AND data1 < ?) OR (display_name >= ? AND display_name < ?)
+                                ORDER BY is_super_primary DESC, is_primary DESC, display_name COLLATE NOCASE ASC$limitClause
+                                """.trimIndent(),
+                                arrayOf(filterText, "$filterText\uFFFF", filterText, "$filterText\uFFFF"),
+                            )
+                        filteredCursorCount = cursor.count
+                        cursor
+                    }
+                ShadowContentResolver.registerProviderInternal(ContactsContract.AUTHORITY, provider)
+
+                val repo = AndroidDeviceContactsRepository(app, ioDispatcher = testDispatcher)
+                var results: List<Address> = emptyList()
+                val filteredDurationNs =
+                    measureNanoTime {
+                        results = repo.searchContacts("mar", limit = 8)
+                    }
+
+                println(
+                    "5000-contact benchmark: legacyRows=$legacyCursorCount (${legacyDurationNs / 1_000_000.0} ms) " +
+                        "vs filteredRows=$filteredCursorCount (${filteredDurationNs / 1_000_000.0} ms)",
+                )
+
+                assertEquals(2_500, legacyCursorCount)
+                assertEquals(32, filteredCursorCount)
+                assertEquals(8, results.size)
+            } finally {
+                db.close()
+            }
+        }
 
     @Test
     fun `typing saved phonebook contact shows device contact even when correspondent table has zero rows`() =
@@ -464,6 +797,82 @@ class ComposeDeviceContactsTest {
         }
 
         override suspend fun resolvePickedContact(contactUri: Uri): Address? = null
+    }
+
+    private data class RecordedContactQuery(
+        val uri: Uri,
+        val projection: Array<out String>?,
+        val selection: String?,
+        val selectionArgs: Array<out String>?,
+        val sortOrder: String?,
+        val cancellationSignal: CancellationSignal?,
+    )
+
+    private class RecordingContactsProvider(
+        private val onQuery: (RecordedContactQuery) -> Cursor?,
+    ) : ContentProvider() {
+        override fun onCreate(): Boolean = true
+
+        override fun query(
+            uri: Uri,
+            projection: Array<out String>?,
+            selection: String?,
+            selectionArgs: Array<out String>?,
+            sortOrder: String?,
+        ): Cursor? = query(uri, projection, selection, selectionArgs, sortOrder, null)
+
+        override fun query(
+            uri: Uri,
+            projection: Array<out String>?,
+            selection: String?,
+            selectionArgs: Array<out String>?,
+            sortOrder: String?,
+            cancellationSignal: CancellationSignal?,
+        ): Cursor? =
+            onQuery(
+                RecordedContactQuery(
+                    uri = uri,
+                    projection = projection,
+                    selection = selection,
+                    selectionArgs = selectionArgs,
+                    sortOrder = sortOrder,
+                    cancellationSignal = cancellationSignal,
+                ),
+            )
+
+        override fun getType(uri: Uri): String? = null
+
+        override fun insert(
+            uri: Uri,
+            values: ContentValues?,
+        ): Uri? = null
+
+        override fun delete(
+            uri: Uri,
+            selection: String?,
+            selectionArgs: Array<out String>?,
+        ): Int = 0
+
+        override fun update(
+            uri: Uri,
+            values: ContentValues?,
+            selection: String?,
+            selectionArgs: Array<out String>?,
+        ): Int = 0
+    }
+
+    private fun createEmailCursor(rows: List<Pair<String?, String?>>): Cursor {
+        val cursor =
+            MatrixCursor(
+                arrayOf(
+                    ContactsContract.CommonDataKinds.Email.ADDRESS,
+                    ContactsContract.Contacts.DISPLAY_NAME_PRIMARY,
+                ),
+            )
+        for ((email, displayName) in rows) {
+            cursor.addRow(arrayOf(email, displayName))
+        }
+        return cursor
     }
 
     private class SuggestingGateway(
