@@ -1060,6 +1060,7 @@
     <string name="backup_result_settings_restored">应用设置与账号偏好已恢复。</string>
     <string name="backup_result_oauth_header">需要重新登录的 OAuth 账号</string>
     <string name="backup_sign_in_button">登录</string>
+    <string name="backup_signed_in_label">已登录</string>
     <string name="backup_dismiss_button">关闭</string>
     <string name="backup_continue_to_inbox">前往收件箱</string>
 

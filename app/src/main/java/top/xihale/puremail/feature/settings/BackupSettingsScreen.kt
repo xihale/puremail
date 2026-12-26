@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.foundation.verticalScroll
@@ -32,7 +33,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -70,6 +70,7 @@ import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.SectionCard
 import top.xihale.puremail.ui.components.SectionHeader
 import top.xihale.puremail.ui.components.SectionItem
+import top.xihale.puremail.ui.components.SectionSwitchItem
 import top.xihale.puremail.ui.components.StationeryInputShape
 import top.xihale.puremail.ui.components.StationeryTextField
 import top.xihale.puremail.ui.components.stationeryTextFieldColors
@@ -179,6 +180,14 @@ fun BackupSettingsScreen(
 
     val passphrasesMatch = exportPassphrase.isNotEmpty() && exportPassphrase == confirmPassphrase
     val canExport = passphrasesMatch && !isExporting && !importController.isImporting
+    val signedInEmails =
+        remember(accounts) {
+            accounts.mapTo(HashSet()) { it.email.trim().lowercase(Locale.ROOT) }
+        }
+    val launchExport = {
+        val dateTag = LocalDate.now().format(BACKUP_FILENAME_DATE_FORMATTER)
+        createDocumentLauncher.launch("puremail-backup-$dateTag.ombak")
+    }
 
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
 
@@ -235,17 +244,13 @@ fun BackupSettingsScreen(
             ) { index ->
                 when (index) {
                     0 -> {
-                        SectionItem(
+                        SectionSwitchItem(
                             title = stringResource(R.string.backup_include_passwords_title),
                             subtitle = stringResource(R.string.backup_include_passwords_subtitle),
                             icon = Icons.Rounded.Key,
-                            trailing = {
-                                Switch(
-                                    checked = includeCredentials,
-                                    onCheckedChange = { includeCredentials = it },
-                                    enabled = !isExporting,
-                                )
-                            },
+                            checked = includeCredentials,
+                            onCheckedChange = { includeCredentials = it },
+                            enabled = !isExporting,
                         )
                     }
 
@@ -353,14 +358,19 @@ fun BackupSettingsScreen(
                                         keyboardType = KeyboardType.Password,
                                         imeAction = ImeAction.Done,
                                     ),
+                                keyboardActions =
+                                    KeyboardActions(
+                                        onDone = {
+                                            if (canExport) {
+                                                launchExport()
+                                            }
+                                        },
+                                    ),
                                 modifier = Modifier.fillMaxWidth(),
                             )
 
                             Button(
-                                onClick = {
-                                    val dateTag = LocalDate.now().format(BACKUP_FILENAME_DATE_FORMATTER)
-                                    createDocumentLauncher.launch("puremail-backup-$dateTag.ombak")
-                                },
+                                onClick = launchExport,
                                 enabled = canExport,
                                 shape = CircleShape,
                                 modifier =
@@ -423,6 +433,7 @@ fun BackupSettingsScreen(
                             importController.startOAuthSignIn(hint, onOpenAddAccount)
                         },
                         onDismiss = importController::dismissResult,
+                        signedInEmails = signedInEmails,
                     )
                 }
             }
