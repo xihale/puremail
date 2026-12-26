@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
@@ -71,6 +72,7 @@ import top.xihale.puremail.theme.LocalIs24HourClock
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.AccountAvatar
 import top.xihale.puremail.ui.components.StationeryIconBadgeShape
+import top.xihale.puremail.ui.components.StationeryMinTouchTarget
 import top.xihale.puremail.ui.components.thingsTodayYellowColor
 import top.xihale.puremail.ui.haptics.rememberPureMailHaptics
 import top.xihale.puremail.ui.icons.Alarm
@@ -528,8 +530,10 @@ private fun ThreadRowContent(
                 Box(
                     modifier =
                         Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
+                            .sizeIn(
+                                minWidth = StationeryMinTouchTarget,
+                                minHeight = StationeryMinTouchTarget,
+                            ).clip(CircleShape)
                             .combinedClickable(onClick = onToggleFlag),
                     contentAlignment = Alignment.Center,
                 ) {

@@ -27,6 +27,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonColors
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -667,6 +668,50 @@ fun StationeryTextField(
 }
 
 /**
+ * Reusable `CircleShape` pill button guaranteeing at least [StationeryMinTouchTarget] (`48.dp`)
+ * width and height per `DESIGN.md` §4 & §8.
+ */
+@Composable
+fun StationeryPillButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    containerColor: Color = MaterialTheme.colorScheme.primary,
+    contentColor: Color = MaterialTheme.colorScheme.onPrimary,
+    border: BorderStroke? = null,
+    contentPadding: PaddingValues = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+    content: @Composable RowScope.() -> Unit,
+) {
+    val disabledContainerColor =
+        if (containerColor.alpha == 0f) {
+            Color.Transparent
+        } else {
+            containerColor.copy(alpha = 0.38f)
+        }
+    Button(
+        onClick = onClick,
+        enabled = enabled,
+        shape = CircleShape,
+        colors =
+            ButtonDefaults.buttonColors(
+                containerColor = containerColor,
+                contentColor = contentColor,
+                disabledContainerColor = disabledContainerColor,
+                disabledContentColor = contentColor.copy(alpha = 0.38f),
+            ),
+        border = border,
+        elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp),
+        contentPadding = contentPadding,
+        modifier =
+            modifier.sizeIn(
+                minWidth = StationeryMinTouchTarget,
+                minHeight = StationeryMinTouchTarget,
+            ),
+        content = content,
+    )
+}
+
+/**
  * Accessible icon button guaranteeing at least a `48.dp × 48.dp` touch target and requiring
  * a non-null screen reader [contentDescription] per `DESIGN.md` §8.
  */
@@ -684,6 +729,44 @@ fun StationeryIconButton(
         onClick = onClick,
         enabled = enabled,
         colors = IconButtonDefaults.iconButtonColors(contentColor = tint),
+        modifier =
+            modifier.sizeIn(
+                minWidth = StationeryMinTouchTarget,
+                minHeight = StationeryMinTouchTarget,
+            ),
+    ) {
+        Icon(
+            imageVector = imageVector,
+            contentDescription = contentDescription,
+            modifier = Modifier.size(iconSize),
+        )
+    }
+}
+
+/**
+ * Circular tonal icon button guaranteeing at least a `48.dp × 48.dp` touch target and requiring
+ * a non-null screen reader [contentDescription] per `DESIGN.md` §4 & §8.
+ */
+@Composable
+fun StationeryCompactTonalIconButton(
+    onClick: () -> Unit,
+    imageVector: ImageVector,
+    contentDescription: String,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    containerColor: Color = MaterialTheme.colorScheme.surfaceContainer,
+    contentColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    iconSize: Dp = 20.dp,
+) {
+    FilledTonalIconButton(
+        onClick = onClick,
+        enabled = enabled,
+        shape = CircleShape,
+        colors =
+            IconButtonDefaults.filledTonalIconButtonColors(
+                containerColor = containerColor,
+                contentColor = contentColor,
+            ),
         modifier =
             modifier.sizeIn(
                 minWidth = StationeryMinTouchTarget,
