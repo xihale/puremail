@@ -65,6 +65,7 @@ const (
 	maxAccountUserLen            = 320
 	maxRateLimitEntries          = 4096
 	rateLimitStaleTTL            = 5 * time.Minute
+	rateLimitStalePruneCap       = 4
 	defaultIPRatePerSec          = 10.0
 	defaultIPBurst               = 60.0
 	defaultUserRatePerSec        = 10.0
@@ -72,8 +73,11 @@ const (
 )
 
 type tokenBucket struct {
+	key      string
 	tokens   float64
 	lastSeen time.Time
+	prev     *tokenBucket
+	next     *tokenBucket
 }
 
 // keyRateLimiter enforces a memory-bounded per-key token bucket rate limit.
@@ -82,6 +86,8 @@ type keyRateLimiter struct {
 	rate    float64
 	burst   float64
 	buckets map[string]*tokenBucket
+	head    *tokenBucket // most-recently-used
+	tail    *tokenBucket // least-recently-used
 }
 
 func newKeyRateLimiter(ratePerSec, burst float64) *keyRateLimiter {
@@ -92,6 +98,56 @@ func newKeyRateLimiter(ratePerSec, burst float64) *keyRateLimiter {
 	}
 }
 
+func (l *keyRateLimiter) pushFront(b *tokenBucket) {
+	b.prev = nil
+	b.next = l.head
+	if l.head != nil {
+		l.head.prev = b
+	} else {
+		l.tail = b
+	}
+	l.head = b
+}
+
+func (l *keyRateLimiter) moveToFront(b *tokenBucket) {
+	if b == l.head {
+		return
+	}
+	if b.prev != nil {
+		b.prev.next = b.next
+	}
+	if b.next != nil {
+		b.next.prev = b.prev
+	} else {
+		l.tail = b.prev
+	}
+	b.prev = nil
+	b.next = l.head
+	if l.head != nil {
+		l.head.prev = b
+	} else {
+		l.tail = b
+	}
+	l.head = b
+}
+
+func (l *keyRateLimiter) removeTail() {
+	b := l.tail
+	if b == nil {
+		return
+	}
+	if b.prev != nil {
+		b.prev.next = nil
+		l.tail = b.prev
+	} else {
+		l.head = nil
+		l.tail = nil
+	}
+	b.prev = nil
+	b.next = nil
+	delete(l.buckets, b.key)
+}
+
 func (l *keyRateLimiter) Allow(key string) bool {
 	if l == nil || l.rate <= 0 || l.burst <= 0 {
 		return true
@@ -100,26 +156,7 @@ func (l *keyRateLimiter) Allow(key string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
-	if len(l.buckets) >= maxRateLimitEntries {
-		for k, b := range l.buckets {
-			if now.Sub(b.lastSeen) > rateLimitStaleTTL {
-				delete(l.buckets, k)
-			}
-		}
-		if len(l.buckets) >= maxRateLimitEntries {
-			// Evict one arbitrary bucket to keep memory strictly bounded under IP flood.
-			for k := range l.buckets {
-				delete(l.buckets, k)
-				break
-			}
-		}
-	}
-
-	b, ok := l.buckets[key]
-	if !ok {
-		b = &tokenBucket{tokens: l.burst, lastSeen: now}
-		l.buckets[key] = b
-	} else {
+	if b, ok := l.buckets[key]; ok {
 		elapsed := now.Sub(b.lastSeen).Seconds()
 		if elapsed > 0 {
 			b.tokens += elapsed * l.rate
@@ -127,8 +164,34 @@ func (l *keyRateLimiter) Allow(key string) bool {
 				b.tokens = l.burst
 			}
 		}
-		b.lastSeen = now
+		if now.After(b.lastSeen) {
+			b.lastSeen = now
+		}
+		l.moveToFront(b)
+		if b.tokens < 1.0 {
+			return false
+		}
+		b.tokens -= 1.0
+		return true
 	}
+
+	for len(l.buckets) >= maxRateLimitEntries && l.tail != nil {
+		l.removeTail()
+	}
+	for range rateLimitStalePruneCap {
+		if l.tail == nil || now.Sub(l.tail.lastSeen) <= rateLimitStaleTTL {
+			break
+		}
+		l.removeTail()
+	}
+
+	b := &tokenBucket{
+		key:      key,
+		tokens:   l.burst,
+		lastSeen: now,
+	}
+	l.buckets[key] = b
+	l.pushFront(b)
 	if b.tokens < 1.0 {
 		return false
 	}
