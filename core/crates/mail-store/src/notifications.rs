@@ -317,7 +317,36 @@ impl Store {
         }
         let handled_set: HashSet<i64> = handled_email_ids.iter().copied().collect();
 
+        // Fast read-first guard: scan only the active-burst partial index and avoid acquiring
+        // the exclusive SQLite write lock when no active burst contains a handled email ID.
+        let has_intersection = {
+            let connection = self.read();
+            let mut stmt = connection
+                .prepare_cached(
+                    "SELECT burst_email_ids_json
+                     FROM stream_notification_state
+                     WHERE summary_notification_id > 0 AND burst_email_ids_json != '[]'",
+                )
+                .storage()?;
+            let mut rows = stmt.query([]).storage()?;
+            let mut found = false;
+            while let Some(row) = rows.next().storage()? {
+                let burst_json: String = row.get(0).storage()?;
+                let burst_ids: Vec<i64> = serde_json::from_str(&burst_json).unwrap_or_default();
+                if burst_ids.iter().any(|id| handled_set.contains(id)) {
+                    found = true;
+                    break;
+                }
+            }
+            found
+        };
+        if !has_intersection {
+            return Ok(Vec::new());
+        }
+
         self.write(|transaction| {
+            // Re-query active burst rows inside the write transaction so concurrent background
+            // sync updates between the read guard and write lock remain atomic.
             let candidates: Vec<(String, String, i32, Vec<i64>)> = {
                 let mut stmt = transaction
                     .prepare_cached(
@@ -337,9 +366,8 @@ impl Store {
                 .storage()?
             };
 
-            let mut stale_ids = Vec::new();
-            let mut seen_summary_ids = HashSet::new();
-
+            let mut intersecting = Vec::new();
+            let mut all_remaining_ids = HashSet::new();
             for (account_id, stream_key, summary_notification_id, burst_ids) in candidates {
                 if !burst_ids.iter().any(|id| handled_set.contains(id)) {
                     continue;
@@ -348,25 +376,45 @@ impl Store {
                     .into_iter()
                     .filter(|id| !handled_set.contains(id))
                     .collect();
+                all_remaining_ids.extend(remaining.iter().copied());
+                intersecting.push((account_id, stream_key, summary_notification_id, remaining));
+            }
+            if intersecting.is_empty() {
+                return Ok(Vec::new());
+            }
 
-                let still_unread: Vec<i64> = if remaining.is_empty() {
-                    Vec::new()
-                } else {
-                    let mut stmt = transaction
-                        .prepare(&format!(
-                            "SELECT DISTINCT e.id FROM email e
-                             JOIN email_mailbox em ON em.email_id = e.id
-                             JOIN mailbox m ON m.id = em.mailbox_id
-                             WHERE m.role = 'inbox' AND em.is_seen = 0 AND e.id IN ({})
-                             ORDER BY e.id",
-                            placeholders(remaining.len())
-                        ))
-                        .storage()?;
-                    stmt.query_map(params_from_iter(&remaining), |row| row.get(0))
-                        .storage()?
-                        .collect::<rusqlite::Result<_>>()
-                        .storage()?
-                };
+            let unread_ids: HashSet<i64> = if all_remaining_ids.is_empty() {
+                HashSet::new()
+            } else {
+                let remaining_vec: Vec<i64> = all_remaining_ids.into_iter().collect();
+                let ids_json = serde_json::to_string(&remaining_vec)
+                    .map_err(|error| mail_model::Error::Storage(error.to_string()))?;
+                let mut stmt = transaction
+                    .prepare_cached(
+                        "SELECT DISTINCT e.id
+                         FROM email e
+                         JOIN json_each(?1) ids ON e.id = ids.value
+                         JOIN email_mailbox em ON em.email_id = e.id
+                         JOIN mailbox m ON m.id = em.mailbox_id
+                         WHERE m.role = 'inbox' AND em.is_seen = 0",
+                    )
+                    .storage()?;
+                stmt.query_map([ids_json], |row| row.get(0))
+                    .storage()?
+                    .collect::<rusqlite::Result<_>>()
+                    .storage()?
+            };
+
+            let mut stale_ids = Vec::new();
+            let mut seen_summary_ids = HashSet::new();
+
+            for (account_id, stream_key, summary_notification_id, remaining) in intersecting {
+                let mut still_unread: Vec<i64> = remaining
+                    .into_iter()
+                    .filter(|id| unread_ids.contains(id))
+                    .collect();
+                still_unread.sort_unstable();
+                still_unread.dedup();
 
                 if still_unread.is_empty() {
                     transaction
@@ -964,6 +1012,282 @@ mod tests {
         assert!(state_after_second.burst_email_ids.is_empty());
         assert!(state_after_second.recent_subjects.is_empty());
         assert_eq!(state_after_second.burst_count, 0);
+    }
+
+    #[test]
+    fn active_burst_query_uses_partial_index_and_skips_write_lock_when_unmatched() {
+        let (_dir, store, inbox_id) = setup_store_with_inbox("acc-1");
+        let now = now_millis();
+
+        store
+            .insert_messages(
+                "acc-1",
+                inbox_id,
+                &[
+                    fetched(50, "Active #1", now - 2_000, Some("<ops.example.test>")),
+                    fetched(
+                        51,
+                        "Unrelated #1",
+                        now - 1_000,
+                        Some("<other.example.test>"),
+                    ),
+                ],
+            )
+            .unwrap();
+        let taken = store.take_new_mail("acc-1").unwrap();
+        let active_email_id = taken[0].email.id;
+        let unrelated_email_id = taken[1].email.id;
+
+        // Seed 200 inactive rows so the planner has realistic cardinality alongside the active row.
+        let mut states: Vec<StreamNotificationState> = (0..200)
+            .map(|i| StreamNotificationState {
+                account_id: "acc-1".into(),
+                stream_key: format!("list:inactive-{i}.example.test"),
+                window_started_at: 0,
+                last_alerted_at: 0,
+                burst_count: 0,
+                summary_notification_id: 220_000 + i,
+                recent_subjects: Vec::new(),
+                burst_email_ids: Vec::new(),
+            })
+            .collect();
+        states.push(StreamNotificationState {
+            account_id: "acc-1".into(),
+            stream_key: "list:ops.example.test".into(),
+            window_started_at: now,
+            last_alerted_at: now,
+            burst_count: 1,
+            summary_notification_id: 221_001,
+            recent_subjects: vec!["Active #1".into()],
+            burst_email_ids: vec![active_email_id],
+        });
+        store
+            .persist_notification_routing_batch(&states, &[])
+            .unwrap();
+
+        // Verify EXPLAIN QUERY PLAN uses the partial index for both the read guard and write re-query.
+        {
+            let conn = store.read();
+            for query in [
+                "EXPLAIN QUERY PLAN
+                 SELECT burst_email_ids_json
+                 FROM stream_notification_state
+                 WHERE summary_notification_id > 0 AND burst_email_ids_json != '[]'",
+                "EXPLAIN QUERY PLAN
+                 SELECT account_id, stream_key, summary_notification_id, burst_email_ids_json
+                 FROM stream_notification_state
+                 WHERE summary_notification_id > 0 AND burst_email_ids_json != '[]'",
+            ] {
+                let details: Vec<String> = conn
+                    .prepare(query)
+                    .unwrap()
+                    .query_map([], |row| row.get::<_, String>(3))
+                    .unwrap()
+                    .map(|r| r.unwrap())
+                    .collect();
+                assert!(
+                    details
+                        .iter()
+                        .any(|line| line.contains("stream_notification_state_active_burst")),
+                    "expected partial index stream_notification_state_active_burst in query plan, got: {details:?}"
+                );
+            }
+        }
+
+        // Handling an unrelated email must NOT open a SQLite write transaction.
+        let writes_before = store.write_transaction_count();
+        let reads_before = store.read_query_count();
+        let stale = store
+            .resolve_stale_stream_summary_ids(&[unrelated_email_id])
+            .unwrap();
+        assert!(stale.is_empty());
+        assert_eq!(
+            store.write_transaction_count(),
+            writes_before,
+            "non-matching triage action must not acquire a write transaction"
+        );
+        assert_eq!(store.read_query_count(), reads_before + 1);
+
+        // Handling the active burst email enters a single write transaction and clears the burst.
+        store
+            .set_keywords(&[active_email_id], &[mail_model::Keyword::Seen], &[])
+            .unwrap();
+        let writes_before_match = store.write_transaction_count();
+        let stale_match = store
+            .resolve_stale_stream_summary_ids(&[active_email_id])
+            .unwrap();
+        assert_eq!(stale_match, vec![221_001]);
+        assert_eq!(store.write_transaction_count(), writes_before_match + 1);
+
+        // Now that no active bursts exist, subsequent triage actions also skip write locks.
+        let writes_after_clear = store.write_transaction_count();
+        let stale_empty = store
+            .resolve_stale_stream_summary_ids(&[active_email_id])
+            .unwrap();
+        assert!(stale_empty.is_empty());
+        assert_eq!(store.write_transaction_count(), writes_after_clear);
+    }
+
+    #[test]
+    fn resolve_stale_stream_summary_ids_batches_multiple_streams_and_handles_malformed_json() {
+        let (_dir, store, inbox_id) = setup_store_with_inbox("acc-1");
+        let now = now_millis();
+
+        store
+            .insert_messages(
+                "acc-1",
+                inbox_id,
+                &[
+                    fetched(60, "A1", now - 4_000, Some("<a.example.test>")),
+                    fetched(61, "A2", now - 3_000, Some("<a.example.test>")),
+                    fetched(62, "B1", now - 2_000, Some("<b.example.test>")),
+                    fetched(63, "B2", now - 1_000, Some("<b.example.test>")),
+                ],
+            )
+            .unwrap();
+        let taken = store.take_new_mail("acc-1").unwrap();
+        let (a1, a2, b1, b2) = (
+            taken[0].email.id,
+            taken[1].email.id,
+            taken[2].email.id,
+            taken[3].email.id,
+        );
+
+        store
+            .persist_notification_routing_batch(
+                &[
+                    StreamNotificationState {
+                        account_id: "acc-1".into(),
+                        stream_key: "list:a.example.test".into(),
+                        window_started_at: now,
+                        last_alerted_at: now,
+                        burst_count: 2,
+                        summary_notification_id: 230_001,
+                        recent_subjects: vec!["A2".into(), "A1".into()],
+                        // Duplicate/unsorted remaining IDs verify sort + dedup preservation.
+                        burst_email_ids: vec![a2, a1, a2],
+                    },
+                    StreamNotificationState {
+                        account_id: "acc-1".into(),
+                        stream_key: "list:b.example.test".into(),
+                        window_started_at: now,
+                        last_alerted_at: now,
+                        burst_count: 2,
+                        summary_notification_id: 230_002,
+                        recent_subjects: vec!["B2".into(), "B1".into()],
+                        burst_email_ids: vec![b1, b2],
+                    },
+                ],
+                &[],
+            )
+            .unwrap();
+
+        // Inject a malformed burst_email_ids_json row to verify unwrap_or_default() resilience.
+        store
+            .write(|tx| {
+                tx.execute(
+                    "INSERT INTO stream_notification_state
+                       (account_id, stream_key, window_started_at, last_alerted_at, burst_count, summary_notification_id, recent_subjects_json, burst_email_ids_json)
+                     VALUES ('acc-1', 'list:corrupt.example.test', 1000, 1000, 1, 230003, '[]', '{not-json')",
+                    [],
+                )
+                .unwrap();
+                Ok(())
+            })
+            .unwrap();
+
+        // Mark a1, b1, b2 as seen; leave a2 unread in inbox.
+        store
+            .set_keywords(&[a1, b1, b2], &[mail_model::Keyword::Seen], &[])
+            .unwrap();
+
+        let stale = store.resolve_stale_stream_summary_ids(&[a1, b1]).unwrap();
+        // Stream B has no unread emails remaining (b2 is already seen) -> stale card 230_002.
+        // Stream A still has unread a2 -> preserved and deduplicated to [a2].
+        assert_eq!(stale, vec![230_002]);
+
+        let state_a = store
+            .stream_notification_state("acc-1", "list:a.example.test")
+            .unwrap()
+            .unwrap();
+        assert_eq!(state_a.burst_email_ids, vec![a2]);
+
+        let state_b = store
+            .stream_notification_state("acc-1", "list:b.example.test")
+            .unwrap()
+            .unwrap();
+        assert!(state_b.burst_email_ids.is_empty());
+        assert_eq!(state_b.burst_count, 0);
+        assert!(state_b.recent_subjects.is_empty());
+    }
+
+    #[test]
+    fn benchmark_resolve_stale_stream_summary_ids_1000_inactive_rows() {
+        let (_dir, store, _inbox_id) = setup_store_with_inbox("acc-1");
+
+        // Seed 1,000 inactive stream_notification_state rows (typical long-lived mailbox).
+        let inactive_states: Vec<StreamNotificationState> = (0..1_000)
+            .map(|i| StreamNotificationState {
+                account_id: "acc-1".into(),
+                stream_key: format!("list:inactive-stream-{i}.example.test"),
+                window_started_at: 0,
+                last_alerted_at: 0,
+                burst_count: 0,
+                summary_notification_id: 240_000 + i,
+                recent_subjects: Vec::new(),
+                burst_email_ids: Vec::new(),
+            })
+            .collect();
+        store
+            .persist_notification_routing_batch(&inactive_states, &[])
+            .unwrap();
+
+        const ITERATIONS: usize = 50;
+
+        // After: partial index + read-first guard (zero write transactions on unmatched triage).
+        let writes_before = store.write_transaction_count();
+        let after_start = std::time::Instant::now();
+        for i in 0..ITERATIONS {
+            let stale = store
+                .resolve_stale_stream_summary_ids(&[900_000 + i as i64])
+                .unwrap();
+            assert!(stale.is_empty());
+        }
+        let after_elapsed = after_start.elapsed();
+        assert_eq!(store.write_transaction_count(), writes_before);
+
+        // Before baseline: drop partial index and simulate unconditional write tx + full table scan.
+        store
+            .write(|tx| {
+                tx.execute_batch("DROP INDEX IF EXISTS stream_notification_state_active_burst;")
+                    .unwrap();
+                Ok(())
+            })
+            .unwrap();
+
+        let before_start = std::time::Instant::now();
+        for _ in 0..ITERATIONS {
+            store
+                .write(|tx| {
+                    let mut stmt = tx
+                        .prepare_cached(
+                            "SELECT account_id, stream_key, summary_notification_id, burst_email_ids_json
+                             FROM stream_notification_state
+                             WHERE summary_notification_id > 0 AND burst_email_ids_json != '[]'",
+                        )
+                        .unwrap();
+                    let count = stmt.query_map([], |_| Ok(())).unwrap().count();
+                    assert_eq!(count, 0);
+                    Ok(())
+                })
+                .unwrap();
+        }
+        let before_elapsed = before_start.elapsed();
+
+        eprintln!(
+            "[BENCH resolve_stale_stream_summary_ids 1000 inactive rows x {ITERATIONS}] before (unindexed write-lock scan): {:?} | after (partial index + read-first guard): {:?}",
+            before_elapsed, after_elapsed
+        );
     }
 
     #[test]
