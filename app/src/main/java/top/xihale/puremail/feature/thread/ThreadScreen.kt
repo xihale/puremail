@@ -2941,7 +2941,7 @@ private fun BlockSenderSheet(
 }
 
 @Composable
-private fun HeaderDetailRow(
+internal fun HeaderDetailRow(
     label: String,
     value: String,
     tabular: Boolean = false,
@@ -2975,7 +2975,7 @@ private fun HeaderDetailRow(
     }
 }
 
-private fun recipientsSummary(
+internal fun recipientsSummary(
     to: List<Address>,
     meLabel: String = "me",
 ): String {
@@ -2984,7 +2984,7 @@ private fun recipientsSummary(
     return if (names.size <= 2) names.joinToString(", ") else "${names.first()} +${names.size - 1}"
 }
 
-private fun formatAddressList(addresses: List<Address>): String =
+internal fun formatAddressList(addresses: List<Address>): String =
     addresses.joinToString(", ") { addr ->
         val name = addr.name?.trim()
         if (!name.isNullOrEmpty() && !name.equals(addr.email.trim(), ignoreCase = true)) {
