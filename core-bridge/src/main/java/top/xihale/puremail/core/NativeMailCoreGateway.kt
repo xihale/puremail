@@ -489,6 +489,11 @@ class NativeMailCoreGateway private constructor(
         threadId: String,
     ): ThreadReminder = withIo { core.threadReminder(mailboxId, threadId).toDomain() }
 
+    override suspend fun threadCategory(
+        mailboxId: String,
+        threadId: String,
+    ): Category? = withIo { core.threadCategory(mailboxId, threadId)?.toDomain() }
+
     override suspend fun pendingReminders(): List<String> = withIo { core.pendingReminders() }
 
     override suspend fun setThreadKeywords(

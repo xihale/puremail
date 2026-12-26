@@ -841,6 +841,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_take_new_mail(
     ): Int
+    external fun uniffi_mail_ffi_checksum_method_mailcore_thread_category(
+    ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_thread_emails(
     ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_thread_reminder(
@@ -1067,6 +1069,8 @@ external fun uniffi_mail_ffi_fn_method_mailcore_surface_due_reminders(`ptr`: Lon
 external fun uniffi_mail_ffi_fn_method_mailcore_sync_now(`ptr`: Long,`accountId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): Unit
 external fun uniffi_mail_ffi_fn_method_mailcore_take_new_mail(`ptr`: Long,`accountId`: RustBuffer.ByValue,
+): Long
+external fun uniffi_mail_ffi_fn_method_mailcore_thread_category(`ptr`: Long,`mailboxId`: RustBuffer.ByValue,`threadId`: RustBuffer.ByValue,
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_thread_emails(`ptr`: Long,`threadId`: RustBuffer.ByValue,`contextMailboxId`: RustBuffer.ByValue,
 ): Long
@@ -1471,6 +1475,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_take_new_mail() != 5795) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_mail_ffi_checksum_method_mailcore_thread_category() != 18071) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_thread_emails() != 45565) {
@@ -2530,6 +2537,8 @@ public interface MailCoreInterface {
     fun `syncNow`(`accountId`: kotlin.String?)
     
     suspend fun `takeNewMail`(`accountId`: kotlin.String): List<NewMessage>
+    
+    suspend fun `threadCategory`(`mailboxId`: kotlin.String, `threadId`: kotlin.String): Category?
     
     suspend fun `threadEmails`(`threadId`: kotlin.String, `contextMailboxId`: kotlin.String?): List<EmailSummary>
     
@@ -4418,6 +4427,27 @@ open class MailCore: Disposable, AutoCloseable, MailCoreInterface
         { future -> UniffiLib.ffi_mail_ffi_rust_future_free_rust_buffer(future) },
         // lift function
         { FfiConverterSequenceTypeNewMessage.lift(it) },
+        // Error FFI converter
+        CoreException.ErrorHandler,
+    )
+    }
+
+    
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `threadCategory`(`mailboxId`: kotlin.String, `threadId`: kotlin.String) : Category? {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_mail_ffi_fn_method_mailcore_thread_category(
+                uniffiHandle,
+                FfiConverterString.lower(`mailboxId`),FfiConverterString.lower(`threadId`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_mail_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_mail_ffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_mail_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterOptionalTypeCategory.lift(it) },
         // Error FFI converter
         CoreException.ErrorHandler,
     )

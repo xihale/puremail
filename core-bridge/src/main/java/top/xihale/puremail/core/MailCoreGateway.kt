@@ -302,6 +302,11 @@ interface MailCoreGateway {
         threadId: String,
     ): ThreadReminder
 
+    suspend fun threadCategory(
+        mailboxId: String,
+        threadId: String,
+    ): Category?
+
     suspend fun pendingReminders(): List<String>
 
     suspend fun setThreadKeywords(
