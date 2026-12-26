@@ -41,7 +41,7 @@ class NotificationHelper(
     private val notificationManager: NotificationManager =
         appContext.getSystemService(NotificationManager::class.java)
 
-    fun ensureChannels() {
+    fun ensureChannels(includeLegacyCategoryChannels: Boolean = !hasConnectedAccountChannels()) {
         val newMailChannel =
             NotificationChannel(
                 CHANNEL_NEW_MAIL,
@@ -107,50 +107,6 @@ class NotificationHelper(
                 setShowBadge(true)
             }
 
-        val primaryChannel =
-            NotificationChannel(
-                CHANNEL_NEW_MAIL_PRIMARY,
-                appContext.getString(R.string.channel_new_mail_primary_name),
-                NotificationManager.IMPORTANCE_HIGH,
-            ).apply {
-                description = appContext.getString(R.string.channel_new_mail_primary_description)
-                lockscreenVisibility = Notification.VISIBILITY_PRIVATE
-                setShowBadge(true)
-            }
-
-        val transactionsChannel =
-            NotificationChannel(
-                CHANNEL_NEW_MAIL_TRANSACTIONS,
-                appContext.getString(R.string.channel_new_mail_transactions_name),
-                NotificationManager.IMPORTANCE_DEFAULT,
-            ).apply {
-                description = appContext.getString(R.string.channel_new_mail_transactions_description)
-                lockscreenVisibility = Notification.VISIBILITY_PRIVATE
-                setShowBadge(true)
-            }
-
-        val updatesChannel =
-            NotificationChannel(
-                CHANNEL_NEW_MAIL_UPDATES,
-                appContext.getString(R.string.channel_new_mail_updates_name),
-                NotificationManager.IMPORTANCE_LOW,
-            ).apply {
-                description = appContext.getString(R.string.channel_new_mail_updates_description)
-                lockscreenVisibility = Notification.VISIBILITY_PRIVATE
-                setShowBadge(true)
-            }
-
-        val promotionsChannel =
-            NotificationChannel(
-                CHANNEL_NEW_MAIL_PROMOTIONS,
-                appContext.getString(R.string.channel_new_mail_promotions_name),
-                NotificationManager.IMPORTANCE_LOW,
-            ).apply {
-                description = appContext.getString(R.string.channel_new_mail_promotions_description)
-                lockscreenVisibility = Notification.VISIBILITY_PRIVATE
-                setShowBadge(false)
-            }
-
         val sendFailuresChannel =
             NotificationChannel(
                 CHANNEL_SEND_FAILURES,
@@ -162,30 +118,80 @@ class NotificationHelper(
                 setShowBadge(true)
             }
 
-        notificationManager.createNotificationChannels(
-            listOf(
-                newMailChannel,
-                primaryChannel,
-                transactionsChannel,
-                updatesChannel,
-                promotionsChannel,
-                sendFailuresChannel,
-                pushServiceChannel,
-                otpLiveUpdatesChannel,
-                pickupLiveUpdatesChannel,
-                scheduleLiveUpdatesChannel,
-                digestChannel,
-            ),
-        )
+        val channels =
+            buildList {
+                add(newMailChannel)
+                if (includeLegacyCategoryChannels) {
+                    add(
+                        NotificationChannel(
+                            CHANNEL_NEW_MAIL_PRIMARY,
+                            appContext.getString(R.string.channel_new_mail_primary_name),
+                            NotificationManager.IMPORTANCE_HIGH,
+                        ).apply {
+                            description = appContext.getString(R.string.channel_new_mail_primary_description)
+                            lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+                            setShowBadge(true)
+                        },
+                    )
+                    add(
+                        NotificationChannel(
+                            CHANNEL_NEW_MAIL_TRANSACTIONS,
+                            appContext.getString(R.string.channel_new_mail_transactions_name),
+                            NotificationManager.IMPORTANCE_DEFAULT,
+                        ).apply {
+                            description = appContext.getString(R.string.channel_new_mail_transactions_description)
+                            lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+                            setShowBadge(true)
+                        },
+                    )
+                    add(
+                        NotificationChannel(
+                            CHANNEL_NEW_MAIL_UPDATES,
+                            appContext.getString(R.string.channel_new_mail_updates_name),
+                            NotificationManager.IMPORTANCE_LOW,
+                        ).apply {
+                            description = appContext.getString(R.string.channel_new_mail_updates_description)
+                            lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+                            setShowBadge(true)
+                        },
+                    )
+                    add(
+                        NotificationChannel(
+                            CHANNEL_NEW_MAIL_PROMOTIONS,
+                            appContext.getString(R.string.channel_new_mail_promotions_name),
+                            NotificationManager.IMPORTANCE_LOW,
+                        ).apply {
+                            description = appContext.getString(R.string.channel_new_mail_promotions_description)
+                            lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+                            setShowBadge(false)
+                        },
+                    )
+                }
+                add(sendFailuresChannel)
+                add(pushServiceChannel)
+                add(otpLiveUpdatesChannel)
+                add(pickupLiveUpdatesChannel)
+                add(scheduleLiveUpdatesChannel)
+                add(digestChannel)
+            }
+
+        notificationManager.createNotificationChannels(channels)
     }
+
+    private fun hasConnectedAccountChannels(): Boolean =
+        runCatching {
+            notificationManager.notificationChannels.any { it.id.startsWith(ACCOUNT_CHANNEL_PREFIX) }
+        }.getOrDefault(false)
 
     /**
      * Synchronizes Android [NotificationChannelGroup] and per-account category [NotificationChannel]
      * entries with the current list of connected [accounts], updating renamed group labels in place
-     * and deleting orphaned channels/groups for removed accounts.
+     * and deleting orphaned channels/groups for removed accounts as well as unused legacy global
+     * category channels once connected accounts are present.
      */
     fun syncAccountChannels(accounts: Collection<Account>) {
-        ensureChannels()
+        val hasConnectedAccounts = accounts.any { it.id.isNotBlank() }
+        ensureChannels(includeLegacyCategoryChannels = !hasConnectedAccounts)
         val existingGroupIds =
             runCatching {
                 notificationManager.notificationChannelGroups.mapTo(HashSet()) { it.id }
@@ -215,7 +221,7 @@ class NotificationHelper(
      */
     fun ensureAccountChannels(account: Account) {
         if (account.id.isBlank()) return
-        ensureChannels()
+        ensureChannels(includeLegacyCategoryChannels = false)
         val plan = computeAccountChannelSyncPlan(accounts = listOf(account))
         applyAccountChannelSpecs(plan.groupsToUpsert, plan.channelsToUpsert)
     }
@@ -697,7 +703,7 @@ class NotificationHelper(
         unreadCount: Int = 1,
     ): Boolean {
         if (!settings.notificationsEnabled || !hasNotificationPermission()) return false
-        ensureChannels()
+        ensureChannels(includeLegacyCategoryChannels = account == null || account.id.isBlank())
         if (account != null) {
             ensureAccountChannels(account)
         }
@@ -729,7 +735,7 @@ class NotificationHelper(
         recentThreadIds: List<String> = listOf(message.email.threadId),
     ) {
         if (!settings.notificationsEnabled || !hasNotificationPermission()) return
-        ensureChannels()
+        ensureChannels(includeLegacyCategoryChannels = account == null || account.id.isBlank())
         if (account != null) {
             ensureAccountChannels(account)
         }
@@ -1062,15 +1068,17 @@ class NotificationHelper(
                 bodyText
             }
 
+        val failureConfig = buildInlineReplyFailureNotificationConfig()
         val notification =
             NotificationCompat
-                .Builder(appContext, CHANNEL_NEW_MAIL)
+                .Builder(appContext, failureConfig.channelId)
                 .setSmallIcon(R.drawable.ic_stat_puremail)
                 .setContentTitle(appContext.getString(R.string.notif_inline_reply_failed_title))
                 .setContentText(bodyText)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(bigText))
-                .setCategory(NotificationCompat.CATEGORY_ERROR)
-                .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                .setCategory(failureConfig.category)
+                .setPriority(failureConfig.priority)
+                .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
                 .setAutoCancel(true)
                 .setContentIntent(openPending)
                 .build()
@@ -1234,6 +1242,13 @@ class NotificationHelper(
         const val CHANNEL_NEW_MAIL_TRANSACTIONS = "new-mail-transactions"
         const val CHANNEL_NEW_MAIL_UPDATES = "new-mail-updates"
         const val CHANNEL_NEW_MAIL_PROMOTIONS = "new-mail-promotions"
+        val LEGACY_CATEGORY_CHANNEL_IDS: Set<String> =
+            setOf(
+                CHANNEL_NEW_MAIL_PRIMARY,
+                CHANNEL_NEW_MAIL_TRANSACTIONS,
+                CHANNEL_NEW_MAIL_UPDATES,
+                CHANNEL_NEW_MAIL_PROMOTIONS,
+            )
         const val CHANNEL_PUSH_SERVICE = "push-service"
         const val ACCOUNT_CHANNEL_GROUP_PREFIX = "account-group:"
         const val ACCOUNT_CHANNEL_PREFIX = "account:"
@@ -1385,10 +1400,13 @@ class NotificationHelper(
                 }
             }
 
+            val hasConnectedAccounts = expectedGroupIds.isNotEmpty()
             val channelIdsToDelete =
                 existingChannelIds
-                    .filter { it.startsWith(ACCOUNT_CHANNEL_PREFIX) && it !in expectedChannelIds }
-                    .sorted()
+                    .filter { channelId ->
+                        (channelId.startsWith(ACCOUNT_CHANNEL_PREFIX) && channelId !in expectedChannelIds) ||
+                            (hasConnectedAccounts && channelId in LEGACY_CATEGORY_CHANNEL_IDS)
+                    }.sorted()
             val groupIdsToDelete =
                 existingGroupIds
                     .filter { it.startsWith(ACCOUNT_CHANNEL_GROUP_PREFIX) && it !in expectedGroupIds }
@@ -1515,6 +1533,19 @@ class NotificationHelper(
                     )
                 }
             }
+
+        internal data class InlineReplyFailureNotificationConfig(
+            val channelId: String,
+            val priority: Int,
+            val category: String,
+        )
+
+        internal fun buildInlineReplyFailureNotificationConfig(): InlineReplyFailureNotificationConfig =
+            InlineReplyFailureNotificationConfig(
+                channelId = CHANNEL_SEND_FAILURES,
+                priority = NotificationCompat.PRIORITY_HIGH,
+                category = NotificationCompat.CATEGORY_ERROR,
+            )
 
         internal data class MessageAlertConfig(
             val groupAlertBehavior: Int,

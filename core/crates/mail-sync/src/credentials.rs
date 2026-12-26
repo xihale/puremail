@@ -10,7 +10,27 @@ use crate::worker::Secret;
 const REFRESH_MARGIN_MS: i64 = 5 * 60 * 1000;
 const GRAPH_CONSENT_NEEDED: &str = "Microsoft needs a new sign-in to send this message: open the account settings and choose Sign in Again.";
 
-pub type TokenCache = Arc<tokio::sync::Mutex<Option<(String, i64)>>>;
+type CachedToken = Arc<tokio::sync::Mutex<Option<(String, i64)>>>;
+
+#[derive(Clone, Default)]
+pub struct TokenCache {
+    mail: CachedToken,
+    graph: CachedToken,
+}
+
+impl TokenCache {
+    pub fn with_mail(token: Option<(String, i64)>) -> Self {
+        Self {
+            mail: Arc::new(tokio::sync::Mutex::new(token)),
+            graph: Arc::default(),
+        }
+    }
+
+    pub async fn set_mail(&self, token: String, expires_at: i64) {
+        *self.mail.lock().await = Some((token, expires_at));
+        *self.graph.lock().await = None;
+    }
+}
 
 fn fresh(expires_at: i64, now: i64) -> bool {
     expires_at - now > REFRESH_MARGIN_MS
@@ -66,14 +86,18 @@ where
     F: FnOnce(String) -> R,
     R: Future<Output = Result<Grant>>,
 {
-    let _serialized = tokens.lock().await;
+    let mut cached = tokens.graph.lock().await;
+    if let Some((token, expires_at)) = cached.as_ref()
+        && fresh(*expires_at, now_millis())
+    {
+        return Ok(token.clone());
+    }
     let refresh_token = read(secret).ok_or(Error::Auth)?;
     let grant = redeem(refresh_token).await.map_err(|error| match error {
         Error::Auth => Error::Server(GRAPH_CONSENT_NEEDED.into()),
         other => other,
     })?;
-    store_refresh_token(account_id, grant.refresh_token, secret, events);
-    Ok(grant.access_token)
+    Ok(keep_grant(account_id, grant, secret, &mut cached, events))
 }
 
 pub async fn graph_token(
@@ -103,7 +127,7 @@ where
     F: FnOnce(String) -> R,
     R: Future<Output = Result<Grant>>,
 {
-    let mut cached = tokens.lock().await;
+    let mut cached = tokens.mail.lock().await;
     if let Some((token, expires_at)) = cached.as_ref()
         && fresh(*expires_at, now_millis())
     {

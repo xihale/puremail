@@ -16,6 +16,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDefaults
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -175,6 +176,54 @@ internal fun validateFutureScheduleTime(
 }
 
 /**
+ * Computes the default [ZonedDateTime] for the custom time picker given the user's [pickedDate].
+ *
+ * - If [initialScheduledAt] is provided and falls on [pickedDate] strictly in the future,
+ *   its time is preserved (Outbox reschedule flow).
+ * - If [pickedDate] is today (relative to [now]), rounds `now + 15 minutes` up to the next
+ *   15-minute slot. If no 15-minute slot remains today, rolls both date and time to tomorrow
+ *   at 08:00.
+ * - Otherwise (a future date), uses [initialScheduledAt]'s local time when provided, or 08:00.
+ */
+internal fun resolveDefaultScheduleDateTime(
+    pickedDate: LocalDate,
+    now: ZonedDateTime = ZonedDateTime.now(),
+    initialScheduledAt: ZonedDateTime? = null,
+): ZonedDateTime {
+    val zone = now.zone
+    val today = now.toLocalDate()
+    val explicitInZone = initialScheduledAt?.withZoneSameInstant(zone)
+    if (pickedDate == today) {
+        if (explicitInZone != null &&
+            explicitInZone.toLocalDate() == today &&
+            explicitInZone.isAfter(now)
+        ) {
+            return explicitInZone.withSecond(0).withNano(0)
+        }
+        val minTarget = now.plusMinutes(15)
+        val hasSubMinute = minTarget.second > 0 || minTarget.nano > 0
+        val truncated = minTarget.withSecond(0).withNano(0)
+        val effective = if (hasSubMinute) truncated.plusMinutes(1) else truncated
+        val remainder = effective.minute % 15
+        val rounded =
+            if (remainder == 0) {
+                effective
+            } else {
+                effective.plusMinutes((15 - remainder).toLong())
+            }
+        return if (rounded.toLocalDate() == today) {
+            rounded
+        } else {
+            ZonedDateTime.of(today.plusDays(1), LocalTime.of(8, 0), zone)
+        }
+    }
+    val fallbackTime =
+        explicitInZone?.toLocalTime()?.withSecond(0)?.withNano(0)
+            ?: LocalTime.of(8, 0)
+    return ZonedDateTime.of(pickedDate, fallbackTime, zone)
+}
+
+/**
  * Material 3 modal bottom sheet for scheduling or rescheduling an outgoing email,
  * matching the approved Schedule send design mockup.
  */
@@ -202,10 +251,13 @@ fun ScheduleSendSheet(
             )
         }
 
-    val initialZoned =
+    val explicitInitialZoned =
         remember(initialScheduledAtMillis) {
-            initialScheduledAtMillis
-                ?.let { Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()) }
+            initialScheduledAtMillis?.let { Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()) }
+        }
+    val initialZoned =
+        remember(explicitInitialZoned) {
+            explicitInitialZoned
                 ?: ZonedDateTime
                     .now()
                     .plusDays(1)
@@ -218,6 +270,7 @@ fun ScheduleSendSheet(
     var showDatePicker by remember { mutableStateOf(false) }
     var showTimePicker by remember { mutableStateOf(false) }
     var pickedDate by remember { mutableStateOf(initialZoned.toLocalDate()) }
+    var pickedTime by remember { mutableStateOf(initialZoned.toLocalTime()) }
     var pastTimeError by remember { mutableStateOf(false) }
 
     StationeryModalBottomSheet(
@@ -352,18 +405,32 @@ fun ScheduleSendSheet(
                         override fun isSelectableYear(year: Int): Boolean = year >= LocalDate.now().year
                     },
             )
+        val datePickerColors =
+            DatePickerDefaults.colors(
+                containerColor = thingsDialogContainerColor(),
+            )
         DatePickerDialog(
             onDismissRequest = { showDatePicker = false },
+            shape = MaterialTheme.shapes.extraLarge,
+            colors = datePickerColors,
             confirmButton = {
                 Button(
                     onClick = {
-                        datePickerState.selectedDateMillis?.let { millis ->
-                            pickedDate =
+                        val selectedDate =
+                            datePickerState.selectedDateMillis?.let { millis ->
                                 Instant
                                     .ofEpochMilli(millis)
                                     .atZone(ZoneId.of("UTC"))
                                     .toLocalDate()
-                        }
+                            } ?: pickedDate
+                        val resolved =
+                            resolveDefaultScheduleDateTime(
+                                pickedDate = selectedDate,
+                                now = ZonedDateTime.now(),
+                                initialScheduledAt = explicitInitialZoned,
+                            )
+                        pickedDate = resolved.toLocalDate()
+                        pickedTime = resolved.toLocalTime()
                         pastTimeError = false
                         showDatePicker = false
                         showTimePicker = true
@@ -379,15 +446,18 @@ fun ScheduleSendSheet(
                 }
             },
         ) {
-            DatePicker(state = datePickerState)
+            DatePicker(
+                state = datePickerState,
+                colors = datePickerColors,
+            )
         }
     }
 
     if (showTimePicker) {
         val timePickerState =
             rememberTimePickerState(
-                initialHour = initialZoned.hour,
-                initialMinute = initialZoned.minute,
+                initialHour = pickedTime.hour,
+                initialMinute = pickedTime.minute,
                 is24Hour = use24Hour,
             )
         AlertDialog(

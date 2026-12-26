@@ -2,11 +2,8 @@ package top.xihale.puremail.feature.settings
 
 import android.Manifest
 import android.content.Context
-import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.os.Build
-import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -45,6 +42,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -95,11 +93,14 @@ import top.xihale.puremail.push.canPostPromotedNotifications
 import top.xihale.puremail.push.isIgnoringBatteryOptimizations
 import top.xihale.puremail.push.isPromotedNotificationsSupported
 import top.xihale.puremail.push.openAppNotificationPromotionSettings
+import top.xihale.puremail.push.openAppNotificationSettings
 import top.xihale.puremail.push.openNotificationChannelSettings
 import top.xihale.puremail.push.requestIgnoreBatteryOptimizations
 import top.xihale.puremail.theme.LocalIs24HourClock
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.theme.accountColorFromArgb
+import top.xihale.puremail.ui.components.ConfirmDialog
+import top.xihale.puremail.ui.components.PureMailSnackbarHost
 import top.xihale.puremail.ui.components.SectionCard
 import top.xihale.puremail.ui.components.SectionHeader
 import top.xihale.puremail.ui.components.SectionItem
@@ -145,6 +146,8 @@ import top.xihale.puremail.ui.icons.Sync
 import top.xihale.puremail.ui.icons.Tune
 import top.xihale.puremail.util.AppLanguage
 import top.xihale.puremail.util.PureMailLocaleManager
+import top.xihale.puremail.util.isContactsPermissionPermanentlyDenied
+import top.xihale.puremail.util.openAppDetailsSettings
 
 /**
  * Appearance settings: Theme mode (System / Light / Dark), Dynamic Color (Android 12+),
@@ -344,20 +347,35 @@ fun ReadingSettingsScreen(
             ) == PackageManager.PERMISSION_GRANTED,
         )
     }
+    var permissionCheckVersion by remember { mutableIntStateOf(0) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         hasContactsPermission =
             ContextCompat.checkSelfPermission(
                 context,
                 Manifest.permission.READ_CONTACTS,
             ) == PackageManager.PERMISSION_GRANTED
+        permissionCheckVersion++
     }
-    var contactsPermissionRequested by remember { mutableStateOf(false) }
     val contactsPermissionLauncher =
         rememberLauncherForActivityResult(
             contract = ActivityResultContracts.RequestPermission(),
         ) { granted ->
-            contactsPermissionRequested = true
+            viewModel.setContactsPermissionRequested(true)
             hasContactsPermission = granted
+            permissionCheckVersion++
+        }
+    val isContactsPermanentlyDenied =
+        remember(
+            context,
+            hasContactsPermission,
+            settings.contactsPermissionRequested,
+            permissionCheckVersion,
+        ) {
+            isContactsPermissionPermanentlyDenied(
+                context = context,
+                hasPermission = hasContactsPermission,
+                permissionRequested = settings.contactsPermissionRequested,
+            )
         }
     var pickingSwipeLeft by remember { mutableStateOf(false) }
     var pickingSwipeRight by remember { mutableStateOf(false) }
@@ -415,12 +433,22 @@ fun ReadingSettingsScreen(
         TrustedImageSendersSheet(
             trustedSenders = settings.allowedRemoteImageSenders,
             onRemoveSender = viewModel::removeAllowedRemoteImageSender,
-            onClearAll = viewModel::clearAllowedRemoteImageSenders,
+            onClearAll = {
+                viewModel.clearAllowedRemoteImageSenders()
+                managingTrustedImageSenders = false
+            },
             onDismiss = { managingTrustedImageSenders = false },
         )
     }
 
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    SettingsFeedbackHost(
+        state = state,
+        snackbarHostState = snackbarHostState,
+        onClearFeedback = viewModel::clearStatusAndError,
+    )
 
     Scaffold(
         modifier =
@@ -428,6 +456,7 @@ fun ReadingSettingsScreen(
                 .fillMaxSize()
                 .nestedScroll(scrollBehavior.nestedScrollConnection),
         containerColor = MaterialTheme.colorScheme.surface,
+        snackbarHost = { PureMailSnackbarHost(snackbarHostState) },
         topBar = {
             SettingsSubpageTopBar(
                 title = stringResource(R.string.settings_reading_title),
@@ -566,6 +595,10 @@ fun ReadingSettingsScreen(
                                     stringResource(R.string.settings_reading_device_contacts_subtitle_enabled)
                                 }
 
+                                isContactsPermanentlyDenied -> {
+                                    stringResource(R.string.settings_reading_device_contacts_subtitle_open_settings)
+                                }
+
                                 else -> {
                                     stringResource(R.string.settings_reading_device_contacts_subtitle_permission_needed)
                                 }
@@ -578,14 +611,16 @@ fun ReadingSettingsScreen(
                             onCheckedChange = { enabled ->
                                 viewModel.setDeviceContactsSuggestionsEnabled(enabled)
                                 if (enabled && !hasContactsPermission) {
-                                    if (!contactsPermissionRequested) {
-                                        contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
+                                    val permanentlyDenied =
+                                        isContactsPermissionPermanentlyDenied(
+                                            context = context,
+                                            hasPermission = hasContactsPermission,
+                                            permissionRequested = settings.contactsPermissionRequested,
+                                        )
+                                    if (permanentlyDenied) {
+                                        openAppDetailsSettings(context)
                                     } else {
-                                        val intent =
-                                            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                                                data = Uri.fromParts("package", context.packageName, null)
-                                            }
-                                        runCatching { context.startActivity(intent) }
+                                        contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
                                     }
                                 }
                             },
@@ -608,6 +643,8 @@ private fun TrustedImageSendersSheet(
     onDismiss: () -> Unit,
 ) {
     val sortedSenders = remember(trustedSenders) { trustedSenders.sorted() }
+    var confirmingClearAll by remember { mutableStateOf(false) }
+
     StationeryModalBottomSheet(onDismiss = onDismiss) { _ ->
         Column(
             modifier =
@@ -630,7 +667,7 @@ private fun TrustedImageSendersSheet(
                     modifier = Modifier.weight(1f),
                 )
                 if (sortedSenders.isNotEmpty()) {
-                    TextButton(onClick = onClearAll, shape = CircleShape) {
+                    TextButton(onClick = { confirmingClearAll = true }, shape = CircleShape) {
                         Text(stringResource(R.string.settings_reading_trusted_image_senders_clear_all))
                     }
                 }
@@ -705,6 +742,21 @@ private fun TrustedImageSendersSheet(
                 }
             }
         }
+    }
+
+    if (confirmingClearAll) {
+        ConfirmDialog(
+            title = stringResource(R.string.settings_reading_trusted_image_senders_clear_dialog_title),
+            message = stringResource(R.string.settings_reading_trusted_image_senders_clear_dialog_message),
+            confirmLabel = stringResource(R.string.settings_reading_trusted_image_senders_clear_all),
+            isDestructive = true,
+            icon = Icons.Rounded.DeleteOutline,
+            onConfirm = {
+                confirmingClearAll = false
+                onClearAll()
+            },
+            onDismiss = { confirmingClearAll = false },
+        )
     }
 }
 
@@ -813,7 +865,9 @@ fun NotificationsSettingsScreen(
     var pickingDigestTime by remember { mutableStateOf(false) }
     var pickingBurstWindow by remember { mutableStateOf(false) }
     var pickingTriageAction by remember { mutableStateOf(false) }
+    var pickingChannelAccountForCategory by remember { mutableStateOf<Category?>(null) }
     var editingStreamRule by remember { mutableStateOf<StreamRule?>(null) }
+    var pendingDeleteStreamRule by remember { mutableStateOf<StreamRule?>(null) }
     var expandedAccountId by rememberSaveable { mutableStateOf<String?>(null) }
 
     LaunchedEffect(state.accounts) {
@@ -843,6 +897,27 @@ fun NotificationsSettingsScreen(
                 editingStreamRule = null
             },
             onDismiss = { editingStreamRule = null },
+        )
+    }
+
+    pendingDeleteStreamRule?.let { rule ->
+        val scopeLabel = rule.scopeKind.displayLabel()
+        val formattedScopeValue = formatStreamScopeValue(rule.scopeKind, rule.scopeValue)
+        ConfirmDialog(
+            title = stringResource(R.string.settings_notifications_cadence_delete_dialog_title),
+            message =
+                stringResource(
+                    R.string.settings_notifications_cadence_delete_dialog_message,
+                    "$scopeLabel · $formattedScopeValue",
+                ),
+            confirmLabel = stringResource(R.string.settings_notifications_cadence_reset),
+            isDestructive = true,
+            icon = Icons.Outlined.DeleteOutline,
+            onConfirm = {
+                pendingDeleteStreamRule = null
+                viewModel.deleteStreamRule(rule.id)
+            },
+            onDismiss = { pendingDeleteStreamRule = null },
         )
     }
 
@@ -905,7 +980,31 @@ fun NotificationsSettingsScreen(
         )
     }
 
+    pickingChannelAccountForCategory?.let { category ->
+        val connectedAccounts = state.accounts.filter { it.id.isNotBlank() }
+        if (connectedAccounts.size >= 2) {
+            CategoryChannelAccountPickerDialog(
+                category = category,
+                accounts = connectedAccounts,
+                onSelectAccount = { account ->
+                    pickingChannelAccountForCategory = null
+                    openAccountNotificationChannel(context, account, category)
+                },
+                onDismiss = { pickingChannelAccountForCategory = null },
+            )
+        } else {
+            pickingChannelAccountForCategory = null
+        }
+    }
+
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    SettingsFeedbackHost(
+        state = state,
+        snackbarHostState = snackbarHostState,
+        onClearFeedback = viewModel::clearStatusAndError,
+    )
 
     Scaffold(
         modifier =
@@ -913,6 +1012,7 @@ fun NotificationsSettingsScreen(
                 .fillMaxSize()
                 .nestedScroll(scrollBehavior.nestedScrollConnection),
         containerColor = MaterialTheme.colorScheme.surface,
+        snackbarHost = { PureMailSnackbarHost(snackbarHostState) },
         topBar = {
             SettingsSubpageTopBar(
                 title = stringResource(R.string.settings_notifications_title),
@@ -1227,6 +1327,17 @@ fun NotificationsSettingsScreen(
             }
 
             SectionHeader(stringResource(R.string.settings_notifications_section_categories))
+            Text(
+                text = stringResource(R.string.settings_notifications_categories_caption),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier =
+                    Modifier.padding(
+                        start = 24.dp,
+                        end = 24.dp,
+                        bottom = OpenMailboxSpacing.sm,
+                    ),
+            )
             SectionCard(
                 itemCount = Category.entries.size,
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -1234,14 +1345,37 @@ fun NotificationsSettingsScreen(
                 val category = Category.entries[index]
                 val enabled = category in settings.notificationCategories
                 val isSilent = category in settings.silentNotificationCategories
-                val channelId = NotificationHelper.channelIdForCategory(category)
+                val statusLabel =
+                    when {
+                        !enabled -> stringResource(R.string.settings_notifications_category_off)
+                        isSilent -> stringResource(R.string.settings_notifications_category_silent)
+                        else -> stringResource(R.string.settings_notifications_category_sound)
+                    }
+                val rowSubtitle =
+                    if (enabled) {
+                        stringResource(R.string.settings_notifications_category_subtitle_format, statusLabel)
+                    } else {
+                        statusLabel
+                    }
                 Row(
                     modifier =
                         Modifier
                             .fillMaxWidth()
                             .heightIn(min = 56.dp)
                             .clickable(enabled = settings.notificationsEnabled) {
-                                openNotificationChannelSettings(context, channelId)
+                                when (val action = resolveCategoryChannelTapAction(state.accounts)) {
+                                    is CategoryChannelTapAction.OpenAccountChannel -> {
+                                        openAccountNotificationChannel(context, action.account, category)
+                                    }
+
+                                    CategoryChannelTapAction.PickAccount -> {
+                                        pickingChannelAccountForCategory = category
+                                    }
+
+                                    CategoryChannelTapAction.OpenAppSettings -> {
+                                        openAppNotificationSettings(context)
+                                    }
+                                }
                             }.padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.md),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
@@ -1261,12 +1395,7 @@ fun NotificationsSettingsScreen(
                                 },
                         )
                         Text(
-                            text =
-                                when {
-                                    !enabled -> stringResource(R.string.settings_notifications_category_off)
-                                    isSilent -> stringResource(R.string.settings_notifications_category_silent)
-                                    else -> stringResource(R.string.settings_notifications_category_sound)
-                                },
+                            text = rowSubtitle,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -1392,7 +1521,7 @@ fun NotificationsSettingsScreen(
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
-                        IconButton(onClick = { viewModel.deleteStreamRule(rule.id) }) {
+                        IconButton(onClick = { pendingDeleteStreamRule = rule }) {
                             Icon(
                                 imageVector = Icons.Outlined.DeleteOutline,
                                 contentDescription = stringResource(R.string.settings_notifications_cadence_reset),
@@ -1601,6 +1730,52 @@ private fun PerAccountNotificationCard(
             }
         }
     }
+}
+
+internal sealed interface CategoryChannelTapAction {
+    data class OpenAccountChannel(
+        val account: Account,
+    ) : CategoryChannelTapAction
+
+    data object PickAccount : CategoryChannelTapAction
+
+    data object OpenAppSettings : CategoryChannelTapAction
+}
+
+internal fun resolveCategoryChannelTapAction(accounts: List<Account>): CategoryChannelTapAction {
+    val connectedAccounts = accounts.filter { it.id.isNotBlank() }
+    return when (connectedAccounts.size) {
+        0 -> CategoryChannelTapAction.OpenAppSettings
+        1 -> CategoryChannelTapAction.OpenAccountChannel(connectedAccounts.single())
+        else -> CategoryChannelTapAction.PickAccount
+    }
+}
+
+@Composable
+private fun CategoryChannelAccountPickerDialog(
+    category: Category,
+    accounts: List<Account>,
+    onSelectAccount: (Account) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    SingleChoicePickerDialog(
+        title = stringResource(R.string.settings_notifications_category_pick_account_title),
+        subtitle =
+            stringResource(
+                R.string.settings_notifications_category_pick_account_subtitle,
+                category.displayLabel(),
+            ),
+        options = accounts,
+        selected = null,
+        optionLabel = { account -> account.displayName.ifBlank { account.email } },
+        optionSubtitle = { account ->
+            val primaryLabel = account.displayName.ifBlank { account.email }
+            account.email.takeIf { it.isNotBlank() && it != primaryLabel }
+        },
+        onSelect = onSelectAccount,
+        onDismiss = onDismiss,
+        dismissLabel = stringResource(R.string.settings_cancel),
+    )
 }
 
 internal fun openAccountNotificationChannel(

@@ -1139,6 +1139,7 @@ class MailboxViewModel(
     private fun currentThreadFilter() =
         if (settingsRepository.settings.value.filterEnabled) {
             settingsRepository.settings.value.filterCriteria
+                .scopedFor(_uiState.value.scope)
                 .toThreadFilter()
         } else {
             ThreadFilter()

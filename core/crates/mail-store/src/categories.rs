@@ -29,6 +29,11 @@ const SET_SENDER_CATEGORY_UPDATE_SQL: &str = "UPDATE email SET category = ?2
 const MAILBOX_IDS_FOR_THREAD_SQL: &str =
     "SELECT mailbox_id FROM mailbox_thread WHERE thread_id = ?1";
 
+const UIDS_WITH_UNKNOWN_SIGNALS_SQL: &str =
+    "SELECT em.uid FROM email e CROSS JOIN email_mailbox em ON em.email_id = e.id
+     WHERE e.signals IS NULL AND em.mailbox_id = ?1 AND em.uid IS NOT NULL
+     ORDER BY em.uid DESC LIMIT ?2";
+
 fn domain(address: &str) -> Option<&str> {
     address.rsplit_once('@').map(|(_, domain)| domain)
 }
@@ -233,11 +238,7 @@ impl Store {
     pub fn uids_with_unknown_signals(&self, mailbox_id: i64, limit: usize) -> Result<Vec<u32>> {
         let connection = self.read();
         let mut statement = connection
-            .prepare_cached(
-                "SELECT em.uid FROM email e JOIN email_mailbox em ON em.email_id = e.id
-                 WHERE e.signals IS NULL AND em.mailbox_id = ?1 AND em.uid IS NOT NULL
-                 ORDER BY em.uid DESC LIMIT ?2",
-            )
+            .prepare_cached(UIDS_WITH_UNKNOWN_SIGNALS_SQL)
             .storage()?;
         statement
             .query_map(params![mailbox_id, limit as i64], |row| row.get(0))

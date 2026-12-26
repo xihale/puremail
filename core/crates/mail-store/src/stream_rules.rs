@@ -599,4 +599,49 @@ mod tests {
         );
         assert!(store.list_blocked_senders(Some(&acc1)).unwrap().is_empty());
     }
+
+    #[test]
+    fn block_sender_overrides_preserved_stream_rule_and_unblock_restores_it() {
+        let (_dir, store) = temp_store();
+        let acc1 = seed_account(&store, "acc-1", "alice@example.org");
+        let stream_key = "list:updates.example.org";
+        let sender = "bot@updates.example.org";
+
+        store
+            .set_stream_rule(
+                Some(&acc1),
+                StreamScopeKind::Stream,
+                stream_key,
+                DeliveryMode::Instant,
+                10,
+            )
+            .unwrap();
+        store.block_sender(Some(&acc1), sender, 20).unwrap();
+
+        let rules = store.list_stream_rules(None).unwrap();
+        assert_eq!(
+            resolve_delivery_mode(
+                &acc1,
+                Some(stream_key),
+                Some(sender),
+                Category::Updates,
+                &rules,
+            ),
+            DeliveryMode::Block
+        );
+
+        // Unblocking removes only the sender block rule; the STREAM rule remains and resumes.
+        assert!(store.unblock_sender(Some(&acc1), sender).unwrap());
+        let rules_after_unblock = store.list_stream_rules(None).unwrap();
+        assert_eq!(
+            resolve_delivery_mode(
+                &acc1,
+                Some(stream_key),
+                Some(sender),
+                Category::Updates,
+                &rules_after_unblock,
+            ),
+            DeliveryMode::Instant
+        );
+    }
 }

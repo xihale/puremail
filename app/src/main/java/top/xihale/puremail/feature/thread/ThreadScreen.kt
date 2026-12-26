@@ -257,6 +257,7 @@ fun ThreadScreen(
             activePrintWebView?.stopLoading()
             activePrintWebView?.destroy()
             activePrintWebView = null
+            viewModel.onPrintFinished()
         }
     }
 
@@ -353,9 +354,8 @@ fun ThreadScreen(
                 }
 
                 is ThreadEvent.PrintDocument -> {
-                    activePrintWebView?.let { previous ->
-                        previous.stopLoading()
-                        previous.destroy()
+                    if (activePrintWebView != null) {
+                        return@collect
                     }
                     activePrintWebView =
                         EmailPrintHelper.print(
@@ -367,6 +367,7 @@ fun ThreadScreen(
                             is24HourSystem = DateFormat.is24HourFormat(context),
                             onError = {
                                 activePrintWebView = null
+                                viewModel.onPrintFinished()
                                 coroutineScope.launch {
                                     snackbarHostState.showSnackbar(
                                         resources.getString(R.string.thread_error_print),
@@ -375,6 +376,7 @@ fun ThreadScreen(
                             },
                             onPrintStarted = {
                                 activePrintWebView = null
+                                viewModel.onPrintFinished()
                             },
                         )
                 }
@@ -526,6 +528,7 @@ fun ThreadScreen(
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.thread_menu_print_all)) },
                                 leadingIcon = { Icon(Icons.Outlined.Print, contentDescription = null) },
+                                enabled = !uiState.isPreparingPrint,
                                 onClick = {
                                     overflowExpanded = false
                                     viewModel.printThread()
@@ -730,6 +733,7 @@ fun ThreadScreen(
                                     onReply = { onReply(email.id, false) },
                                     onReplyAll = { onReply(email.id, true) },
                                     onForward = { onForward(email.id) },
+                                    isPreparingPrint = uiState.isPreparingPrint,
                                     onPrint = { viewModel.printMessage(email.id) },
                                     onExportSource = {
                                         val dir = File(context.cacheDir, "eml")
@@ -777,6 +781,47 @@ fun ThreadScreen(
                                 onForward = { onForward(latestId) },
                                 onRemind = viewModel::openRemindSheet,
                                 onMove = viewModel::openMoveSheet,
+                            )
+                        }
+                    }
+                }
+            }
+
+            AnimatedVisibility(
+                visible = uiState.isPreparingPrint,
+                modifier =
+                    Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth(),
+            ) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    tonalElevation = 2.dp,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.xs),
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(
+                                        horizontal = OpenMailboxSpacing.md,
+                                        vertical = OpenMailboxSpacing.xs,
+                                    ),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Print,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = stringResource(R.string.thread_preparing_print),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
                             )
                         }
                     }
@@ -1079,6 +1124,7 @@ private fun MessageCard(
     onReply: () -> Unit,
     onReplyAll: () -> Unit,
     onForward: () -> Unit,
+    isPreparingPrint: Boolean = false,
     onPrint: () -> Unit,
     onExportSource: () -> Unit,
     onEditDraft: (() -> Unit)? = null,
@@ -1427,6 +1473,7 @@ private fun MessageCard(
                                                     contentDescription = null,
                                                 )
                                             },
+                                            enabled = !isPreparingPrint,
                                             onClick = {
                                                 messageMenuExpanded = false
                                                 onPrint()
@@ -2914,7 +2961,7 @@ private fun BlockSenderSheet(
 }
 
 @Composable
-private fun HeaderDetailRow(
+internal fun HeaderDetailRow(
     label: String,
     value: String,
     tabular: Boolean = false,
@@ -2948,7 +2995,7 @@ private fun HeaderDetailRow(
     }
 }
 
-private fun recipientsSummary(
+internal fun recipientsSummary(
     to: List<Address>,
     meLabel: String = "me",
 ): String {
@@ -2957,7 +3004,7 @@ private fun recipientsSummary(
     return if (names.size <= 2) names.joinToString(", ") else "${names.first()} +${names.size - 1}"
 }
 
-private fun formatAddressList(addresses: List<Address>): String =
+internal fun formatAddressList(addresses: List<Address>): String =
     addresses.joinToString(", ") { addr ->
         val name = addr.name?.trim()
         if (!name.isNullOrEmpty() && !name.equals(addr.email.trim(), ignoreCase = true)) {

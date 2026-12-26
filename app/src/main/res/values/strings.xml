@@ -193,7 +193,9 @@
     <string name="compose_add_recipient">Add recipient</string>
     <string name="compose_pick_contact">Add from contacts</string>
     <string name="compose_contacts_banner_message">Include Android phonebook contacts in suggestions</string>
+    <string name="compose_contacts_banner_settings_message">Contacts access is off in system settings</string>
     <string name="compose_contacts_banner_allow">Allow</string>
+    <string name="compose_contacts_banner_open_settings">Open Settings</string>
     <string name="compose_contacts_banner_dismiss">Dismiss</string>
     <string name="compose_suggestion_source_recent">Recent</string>
     <string name="compose_suggestion_source_contacts">Contacts</string>
@@ -387,6 +389,7 @@
     <string name="inbox_action_move">Move</string>
     <string name="inbox_cd_open_drawer">Open mailboxes drawer</string>
     <string name="inbox_cd_filter_conversations">Filter conversations</string>
+    <string name="inbox_cd_remove_filter">Remove %1$s filter</string>
     <string name="inbox_cd_account_switcher">Switch account</string>
     <string name="inbox_cd_account_switcher_current">%1$s, switch account</string>
     <string name="account_switcher_title">Switch account</string>
@@ -396,7 +399,6 @@
     <string name="inbox_move_empty">No folders available</string>
     <string name="inbox_move_multi_account_note">Selected conversations belong to multiple accounts. Only common folders are available.</string>
     <string name="inbox_error_cross_account_move">Cannot move conversations from different accounts into one account\'s folder.</string>
-    <string name="inbox_filter_recent">Recent</string>
     <string name="inbox_no_subject">(No subject)</string>
     <string name="inbox_cd_selected">Selected</string>
     <string name="inbox_cd_reminder_set">Reminder set</string>
@@ -574,6 +576,7 @@
     <string name="thread_reminder_cleared">Reminder cleared</string>
     <string name="thread_error_clear_reminder">Failed to clear reminder</string>
     <string name="thread_error_export_source">Failed to export message source</string>
+    <string name="thread_preparing_print">Preparing print document…</string>
     <string name="thread_error_print">Failed to prepare print document</string>
 
     <!-- ==================== Settings, Accounts, Backup & Security ==================== -->
@@ -714,6 +717,8 @@
     <string name="settings_reading_trusted_image_senders_description">Remote images from these senders load automatically even when global loading is off.</string>
     <string name="settings_reading_trusted_image_senders_empty_detail">Tap “Always show from this sender” in a message banner to trust a sender.</string>
     <string name="settings_reading_trusted_image_senders_clear_all">Clear all</string>
+    <string name="settings_reading_trusted_image_senders_clear_dialog_title">Clear all trusted senders?</string>
+    <string name="settings_reading_trusted_image_senders_clear_dialog_message">Remote images from these senders will no longer load automatically.</string>
     <string name="settings_reading_trusted_image_senders_remove_cd">Remove %1$s</string>
     <string name="settings_reading_contact_pictures_title">Contact pictures</string>
     <string name="settings_reading_contact_pictures_subtitle">Show sender avatars when available</string>
@@ -741,6 +746,7 @@
     <string name="settings_reading_device_contacts_title">Device contacts in compose</string>
     <string name="settings_reading_device_contacts_subtitle_enabled">Suggest saved Android contacts when addressing emails</string>
     <string name="settings_reading_device_contacts_subtitle_permission_needed">Allow Android Contacts access to include phonebook suggestions</string>
+    <string name="settings_reading_device_contacts_subtitle_open_settings">Open Android App Settings to grant Contacts access</string>
     <string name="settings_reading_device_contacts_subtitle_disabled">Only suggest people from your synced email history</string>
     <string name="settings_notifications_quiet_start_dialog">Quiet hours start</string>
     <string name="settings_notifications_quiet_end_dialog">Quiet hours end</string>
@@ -785,6 +791,10 @@
     <string name="settings_notifications_quiet_start">Start time</string>
     <string name="settings_notifications_quiet_end">End time</string>
     <string name="settings_notifications_section_categories">Notify for categories</string>
+    <string name="settings_notifications_categories_caption">Toggles apply to all accounts. Tap a category to customize its system sound and importance.</string>
+    <string name="settings_notifications_category_subtitle_format">%1$s · Tap to customize</string>
+    <string name="settings_notifications_category_pick_account_title">Choose account</string>
+    <string name="settings_notifications_category_pick_account_subtitle">Customize %1$s notification sound and importance</string>
     <string name="settings_notifications_section_per_account">Per-account notifications</string>
     <string name="settings_notifications_account_muted">Muted</string>
     <string name="settings_notifications_account_channels_active">Channel group active</string>
@@ -805,6 +815,8 @@
     <string name="settings_status_signature_saved">Signature saved</string>
     <string name="settings_error_invalid_alias">Enter a valid alias email address.</string>
     <string name="settings_status_alias_added">Alias added</string>
+    <string name="settings_status_alias_removed">Alias removed</string>
+    <string name="settings_status_trusted_image_senders_cleared">Trusted image senders cleared</string>
     <string name="settings_status_servers_saved">Server settings saved</string>
     <string name="settings_error_update_servers">Failed to update server settings</string>
 
@@ -901,6 +913,8 @@
     <string name="account_footer_subtitle">Append PureMail signature</string>
     <string name="account_section_aliases">Send-as aliases</string>
     <string name="account_remove_alias_cd">Remove alias</string>
+    <string name="account_remove_alias_dialog_title">Remove alias?</string>
+    <string name="account_remove_alias_dialog_message">Remove %1$s from your send-as aliases?</string>
     <string name="account_aliases_empty">No aliases yet.</string>
     <string name="account_add_alias_button">Add send-as alias</string>
     <string name="account_add_alias_dialog_title">Add alias</string>
@@ -1054,6 +1068,7 @@
     <string name="backup_result_settings_restored">App settings &amp; account preferences restored.</string>
     <string name="backup_result_oauth_header">OAuth accounts needing sign-in</string>
     <string name="backup_sign_in_button">Sign in</string>
+    <string name="backup_signed_in_label">Signed in</string>
     <string name="backup_dismiss_button">Dismiss</string>
     <string name="backup_continue_to_inbox">Continue to Inbox</string>
 
@@ -1137,6 +1152,8 @@
     <string name="settings_notifications_cadence_empty_subtitle">Defaults to Instant. Adjust from any thread menu.</string>
     <string name="settings_notifications_cadence_all_accounts">All accounts</string>
     <string name="settings_notifications_cadence_reset">Reset</string>
+    <string name="settings_notifications_cadence_delete_dialog_title">Reset delivery cadence?</string>
+    <string name="settings_notifications_cadence_delete_dialog_message">Messages matching %1$s will return to default notification delivery.</string>
     <string name="settings_notifications_cadence_edit_title">Edit cadence</string>
     <string name="settings_notifications_cadence_updated">Updated</string>
     <string name="settings_notifications_cadence_deleted">Reset to default</string>
@@ -1230,6 +1247,7 @@
     <string name="schedule_send_snackbar">Scheduled for %1$s</string>
     <string name="schedule_send_snackbar_undo">Undo</string>
     <string name="schedule_send_snackbar_undone">Scheduled send moved to Drafts</string>
+    <string name="schedule_send_snackbar_undo_failed">Could not cancel scheduled send</string>
     <string name="outbox_title">Outbox</string>
     <string name="outbox_back">Back</string>
     <string name="outbox_retry_all">Retry all</string>

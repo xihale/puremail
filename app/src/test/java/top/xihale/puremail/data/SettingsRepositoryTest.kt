@@ -302,7 +302,30 @@ class SettingsRepositoryTest {
         assertEquals(ThemePreference.DARK, decoded.themePreference)
         assertTrue(decoded.unbundledStreams.isEmpty())
         assertTrue(decoded.allowedRemoteImageSenders.isEmpty())
+        assertFalse(decoded.contactsPermissionRequested)
     }
+
+    @Test
+    fun `contactsPermissionRequested defaults to false, persists updates, and round-trips JSON`() =
+        runTest {
+            val repo = InMemorySettingsRepository()
+            assertFalse(repo.settings.value.contactsPermissionRequested)
+
+            repo.setContactsPermissionRequested(true)
+            assertTrue(repo.settings.value.contactsPermissionRequested)
+
+            val json =
+                kotlinx.serialization.json.Json {
+                    ignoreUnknownKeys = true
+                    encodeDefaults = false
+                }
+            val encoded = json.encodeToString(UserSettings.serializer(), repo.settings.value)
+            val decoded = json.decodeFromString<UserSettings>(encoded)
+            assertTrue(decoded.contactsPermissionRequested)
+
+            repo.setContactsPermissionRequested(false)
+            assertFalse(repo.settings.value.contactsPermissionRequested)
+        }
 
     @Test
     fun `device contacts suggestions and banner dismissal persist and re-enabling clears dismissal`() =

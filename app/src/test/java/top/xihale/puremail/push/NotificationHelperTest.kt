@@ -323,10 +323,67 @@ class NotificationHelperTest {
             plan.channelsToUpsert.first { it.category == Category.PRIMARY }.id,
         )
         assertEquals(
-            Category.entries.map { NotificationHelper.channelIdForAccountCategory(removedId, it) }.sorted(),
+            (
+                Category.entries.map { NotificationHelper.channelIdForAccountCategory(removedId, it) } +
+                    NotificationHelper.CHANNEL_NEW_MAIL_PRIMARY
+            ).sorted(),
             plan.channelIdsToDelete,
         )
         assertEquals(listOf(NotificationHelper.accountChannelGroupId(removedId)), plan.groupIdsToDelete)
+    }
+
+    @Test
+    fun computeAccountChannelSyncPlan_deletesAllLegacyCategoryChannelsWhenAccountsConnected() {
+        val work = sampleAccount(id = "acc-work", email = "alex@acme.dev", displayName = "Work")
+        val existingChannels =
+            NotificationHelper.LEGACY_CATEGORY_CHANNEL_IDS +
+                setOf(
+                    NotificationHelper.CHANNEL_NEW_MAIL,
+                    NotificationHelper.CHANNEL_SEND_FAILURES,
+                    NotificationHelper.CHANNEL_DIGEST,
+                    NotificationHelper.channelIdForAccountCategory(work.id, Category.PRIMARY),
+                )
+
+        val plan =
+            NotificationHelper.computeAccountChannelSyncPlan(
+                accounts = listOf(work),
+                existingChannelIds = existingChannels,
+            )
+
+        assertEquals(NotificationHelper.LEGACY_CATEGORY_CHANNEL_IDS.sorted(), plan.channelIdsToDelete)
+        assertFalse(NotificationHelper.CHANNEL_NEW_MAIL in plan.channelIdsToDelete)
+        assertFalse(NotificationHelper.CHANNEL_SEND_FAILURES in plan.channelIdsToDelete)
+        assertFalse(NotificationHelper.channelIdForAccountCategory(work.id, Category.PRIMARY) in plan.channelIdsToDelete)
+    }
+
+    @Test
+    fun computeAccountChannelSyncPlan_preservesLegacyCategoryChannelsWhenNoAccountsConnected() {
+        val existingChannels =
+            NotificationHelper.LEGACY_CATEGORY_CHANNEL_IDS +
+                setOf(
+                    NotificationHelper.CHANNEL_NEW_MAIL,
+                    NotificationHelper.channelIdForAccountCategory("acc-removed", Category.PRIMARY),
+                )
+
+        val plan =
+            NotificationHelper.computeAccountChannelSyncPlan(
+                accounts = emptyList(),
+                existingChannelIds = existingChannels,
+            )
+
+        assertEquals(
+            listOf(NotificationHelper.channelIdForAccountCategory("acc-removed", Category.PRIMARY)),
+            plan.channelIdsToDelete,
+        )
+    }
+
+    @Test
+    fun buildInlineReplyFailureNotificationConfig_usesSendFailuresChannelAndHighPriority() {
+        val config = NotificationHelper.buildInlineReplyFailureNotificationConfig()
+
+        assertEquals(NotificationHelper.CHANNEL_SEND_FAILURES, config.channelId)
+        assertEquals(NotificationCompat.PRIORITY_HIGH, config.priority)
+        assertEquals(NotificationCompat.CATEGORY_ERROR, config.category)
     }
 
     @Test

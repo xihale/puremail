@@ -193,7 +193,9 @@
     <string name="compose_add_recipient">添加收件人</string>
     <string name="compose_pick_contact">从通讯录选择</string>
     <string name="compose_contacts_banner_message">在收件人联想中包含手机通讯录联系人</string>
+    <string name="compose_contacts_banner_settings_message">系统设置中已关闭通讯录权限</string>
     <string name="compose_contacts_banner_allow">允许</string>
+    <string name="compose_contacts_banner_open_settings">打开设置</string>
     <string name="compose_contacts_banner_dismiss">忽略</string>
     <string name="compose_suggestion_source_recent">最近</string>
     <string name="compose_suggestion_source_contacts">通讯录</string>
@@ -387,6 +389,7 @@
     <string name="inbox_action_move">移动</string>
     <string name="inbox_cd_open_drawer">打开邮箱抽屉</string>
     <string name="inbox_cd_filter_conversations">筛选会话</string>
+    <string name="inbox_cd_remove_filter">移除“%1$s”筛选条件</string>
     <string name="inbox_cd_account_switcher">切换账户</string>
     <string name="inbox_cd_account_switcher_current">%1$s，切换账户</string>
     <string name="account_switcher_title">切换账户</string>
@@ -396,7 +399,6 @@
     <string name="inbox_move_empty">暂无可用文件夹</string>
     <string name="inbox_move_multi_account_note">所选会话属于多个账户，仅可移至通用文件夹。</string>
     <string name="inbox_error_cross_account_move">无法将不同账户的会话移至单个账户的文件夹。</string>
-    <string name="inbox_filter_recent">最近</string>
     <string name="inbox_no_subject">(无主题)</string>
     <string name="inbox_cd_selected">已选中</string>
     <string name="inbox_cd_reminder_set">已设置提醒</string>
@@ -574,6 +576,7 @@
     <string name="thread_reminder_cleared">已清除提醒</string>
     <string name="thread_error_clear_reminder">清除提醒失败</string>
     <string name="thread_error_export_source">导出邮件源码失败</string>
+    <string name="thread_preparing_print">正在准备打印文档…</string>
     <string name="thread_error_print">准备打印文档失败</string>
 
     <!-- ==================== Settings, Accounts, Backup & Security ==================== -->
@@ -714,6 +717,8 @@
     <string name="settings_reading_trusted_image_senders_description">即使关闭全局加载远程图片，来自这些发件人的远程图片也会自动加载。</string>
     <string name="settings_reading_trusted_image_senders_empty_detail">在邮件顶部横幅中点击“始终显示此发件人的图片”即可添加受信任发件人。</string>
     <string name="settings_reading_trusted_image_senders_clear_all">全部清除</string>
+    <string name="settings_reading_trusted_image_senders_clear_dialog_title">清除所有受信任发件人？</string>
+    <string name="settings_reading_trusted_image_senders_clear_dialog_message">来自这些发件人的远程图片将不再自动加载。</string>
     <string name="settings_reading_trusted_image_senders_remove_cd">移除 %1$s</string>
     <string name="settings_reading_contact_pictures_title">联系人头像</string>
     <string name="settings_reading_contact_pictures_subtitle">在可用时显示发件人头像</string>
@@ -741,6 +746,7 @@
     <string name="settings_reading_device_contacts_title">撰写时联想通讯录联系人</string>
     <string name="settings_reading_device_contacts_subtitle_enabled">填写收件人时联想已保存的设备通讯录联系人</string>
     <string name="settings_reading_device_contacts_subtitle_permission_needed">需要授予通讯录读取权限以启用通讯录联想</string>
+    <string name="settings_reading_device_contacts_subtitle_open_settings">前往系统应用设置授予通讯录权限</string>
     <string name="settings_reading_device_contacts_subtitle_disabled">仅联想已同步邮件中的历史联系人</string>
     <string name="settings_notifications_quiet_start_dialog">免打扰开始时间</string>
     <string name="settings_notifications_quiet_end_dialog">免打扰结束时间</string>
@@ -785,6 +791,10 @@
     <string name="settings_notifications_quiet_start">开始时间</string>
     <string name="settings_notifications_quiet_end">结束时间</string>
     <string name="settings_notifications_section_categories">接收通知的分类</string>
+    <string name="settings_notifications_categories_caption">开关对所有账号生效。点击分类可自定义系统通知铃声与重要性。</string>
+    <string name="settings_notifications_category_subtitle_format">%1$s · 点击自定义</string>
+    <string name="settings_notifications_category_pick_account_title">选择账号</string>
+    <string name="settings_notifications_category_pick_account_subtitle">自定义「%1$s」的通知铃声与重要性</string>
     <string name="settings_notifications_section_per_account">各账号通知</string>
     <string name="settings_notifications_account_muted">已静音</string>
     <string name="settings_notifications_account_channels_active">通知渠道分组已启用</string>
@@ -805,6 +815,8 @@
     <string name="settings_status_signature_saved">签名已保存</string>
     <string name="settings_error_invalid_alias">请输入有效的别名邮箱地址。</string>
     <string name="settings_status_alias_added">别名已添加</string>
+    <string name="settings_status_alias_removed">别名已移除</string>
+    <string name="settings_status_trusted_image_senders_cleared">已清除受信任的图片发件人</string>
     <string name="settings_status_servers_saved">服务器设置已保存</string>
     <string name="settings_error_update_servers">更新服务器设置失败</string>
 
@@ -901,6 +913,8 @@
     <string name="account_footer_subtitle">邮件末尾附加 PureMail 落款</string>
     <string name="account_section_aliases">发件人别名</string>
     <string name="account_remove_alias_cd">移除别名</string>
+    <string name="account_remove_alias_dialog_title">移除别名？</string>
+    <string name="account_remove_alias_dialog_message">确定将 %1$s 从发件人别名中移除吗？</string>
     <string name="account_aliases_empty">暂无别名。</string>
     <string name="account_add_alias_button">添加发件人别名</string>
     <string name="account_add_alias_dialog_title">添加别名</string>
@@ -1054,6 +1068,7 @@
     <string name="backup_result_settings_restored">应用设置与账号偏好已恢复。</string>
     <string name="backup_result_oauth_header">需要重新登录的 OAuth 账号</string>
     <string name="backup_sign_in_button">登录</string>
+    <string name="backup_signed_in_label">已登录</string>
     <string name="backup_dismiss_button">关闭</string>
     <string name="backup_continue_to_inbox">前往收件箱</string>
 
@@ -1137,6 +1152,8 @@
     <string name="settings_notifications_cadence_empty_subtitle">默认即时提醒，可在会话菜单中调整。</string>
     <string name="settings_notifications_cadence_all_accounts">所有账号</string>
     <string name="settings_notifications_cadence_reset">重置</string>
+    <string name="settings_notifications_cadence_delete_dialog_title">重置送达频率？</string>
+    <string name="settings_notifications_cadence_delete_dialog_message">匹配 %1$s 的邮件将恢复默认通知送达方式。</string>
     <string name="settings_notifications_cadence_edit_title">编辑频率</string>
     <string name="settings_notifications_cadence_updated">已更新</string>
     <string name="settings_notifications_cadence_deleted">已恢复默认</string>
@@ -1230,6 +1247,7 @@
     <string name="schedule_send_snackbar">已安排在 %1$s 发送</string>
     <string name="schedule_send_snackbar_undo">撤销</string>
     <string name="schedule_send_snackbar_undone">定时邮件已移回草稿箱</string>
+    <string name="schedule_send_snackbar_undo_failed">无法取消定时发送</string>
     <string name="outbox_title">发件箱</string>
     <string name="outbox_back">返回</string>
     <string name="outbox_retry_all">全部重试</string>

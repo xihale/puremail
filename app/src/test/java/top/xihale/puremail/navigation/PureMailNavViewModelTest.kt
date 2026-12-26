@@ -37,6 +37,7 @@ class PureMailNavViewModelTest {
     private fun clearRouteLaunchState() {
         RouteLaunchState.pendingOAuthCallback.value = null
         RouteLaunchState.pendingOAuthProviderName = null
+        RouteLaunchState.pendingOAuthReturnToCaller = false
         RouteLaunchState.pendingReauthAccountId = null
         RouteLaunchState.pendingReauthCallback.value = null
     }
@@ -666,5 +667,119 @@ class PureMailNavViewModelTest {
         assertNotNull(wideLayout)
         assertEquals(burstRoute, wideLayout!!.detailEntry?.route)
         assertNull(resolveTwoPaneStackLayout(restored.controller.entries, isTwoPane = false))
+    }
+
+    @Test
+    fun `handleOAuthCallbackAction propagates pendingOAuthReturnToCaller to pushed credentials route and clears flag`() {
+        RouteLaunchState.pendingOAuthProviderName = EmailProvider.MICROSOFT.name
+        RouteLaunchState.pendingOAuthReturnToCaller = true
+        val controller = PureMailBackStackController(initialRoutes = listOf(Route.Onboarding))
+
+        handleOAuthCallbackAction(
+            callbackUrl = "top.xihale.puremail:/oauth2redirect?code=backup-ms",
+            controller = controller,
+        )
+
+        assertFalse(RouteLaunchState.pendingOAuthReturnToCaller)
+        assertEquals("top.xihale.puremail:/oauth2redirect?code=backup-ms", RouteLaunchState.pendingOAuthCallback.value)
+        assertEquals(
+            listOf(
+                Route.Onboarding,
+                Route.AddAccountCredentials(
+                    providerName = EmailProvider.MICROSOFT.name,
+                    returnToCaller = true,
+                ),
+            ),
+            controller.entries.map { it.route },
+        )
+
+        // Subsequent non-backup callback does not inherit returnToCaller = true
+        val nextController = PureMailBackStackController(initialRoutes = listOf(Route.Mailbox))
+        RouteLaunchState.pendingOAuthProviderName = EmailProvider.GOOGLE.name
+        handleOAuthCallbackAction(
+            callbackUrl = "top.xihale.puremail:/oauth2redirect?code=standard-google",
+            controller = nextController,
+        )
+        assertFalse(RouteLaunchState.pendingOAuthReturnToCaller)
+        assertEquals(
+            listOf(
+                Route.Mailbox,
+                Route.AddAccountCredentials(
+                    providerName = EmailProvider.GOOGLE.name,
+                    returnToCaller = false,
+                ),
+            ),
+            nextController.entries.map { it.route },
+        )
+    }
+
+    @Test
+    fun `handleOAuthCallbackAction clears pendingOAuthReturnToCaller on reauth and when reusing existing credentials route`() {
+        RouteLaunchState.pendingReauthAccountId = "acc-reauth-2"
+        RouteLaunchState.pendingOAuthProviderName = EmailProvider.GOOGLE.name
+        RouteLaunchState.pendingOAuthReturnToCaller = true
+        val reauthController = PureMailBackStackController(initialRoutes = listOf(Route.Mailbox, Route.Settings))
+
+        handleOAuthCallbackAction(
+            callbackUrl = "top.xihale.puremail:/oauth2redirect?code=reauth-2",
+            controller = reauthController,
+        )
+
+        assertFalse(RouteLaunchState.pendingOAuthReturnToCaller)
+        assertNull(RouteLaunchState.pendingOAuthProviderName)
+        assertEquals(Route.SettingsAccountDetail(accountId = "acc-reauth-2"), reauthController.current.route)
+
+        clearRouteLaunchState()
+        RouteLaunchState.pendingOAuthReturnToCaller = true
+        val reuseController =
+            PureMailBackStackController(
+                initialRoutes =
+                    listOf(
+                        Route.SettingsBackup,
+                        Route.AddAccountCredentials(providerName = EmailProvider.CUSTOM.name, returnToCaller = true),
+                    ),
+            )
+
+        handleOAuthCallbackAction(
+            callbackUrl = "top.xihale.puremail:/oauth2redirect?code=reuse-custom",
+            controller = reuseController,
+        )
+
+        assertFalse(RouteLaunchState.pendingOAuthReturnToCaller)
+        assertEquals(
+            Route.AddAccountCredentials(providerName = EmailProvider.CUSTOM.name, returnToCaller = true),
+            reuseController.current.route,
+        )
+    }
+
+    @Test
+    fun `SavedStateHandle restores AddAccountCredentials with returnToCaller true`() {
+        val savedStateHandle = SavedStateHandle()
+        val vm = PureMailNavViewModel(savedStateHandle, initialRoute = Route.Onboarding)
+        vm.controller.push(
+            Route.AddAccountCredentials(
+                providerName = EmailProvider.CUSTOM.name,
+                returnToCaller = true,
+            ),
+        )
+
+        val serialized = savedStateHandle.get<String>(PureMailNavViewModel.KEY_BACK_STACK)
+        assertNotNull(serialized)
+
+        val restored =
+            PureMailNavViewModel(
+                savedStateHandle = SavedStateHandle(mapOf(PureMailNavViewModel.KEY_BACK_STACK to serialized)),
+                initialRoute = Route.Onboarding,
+            )
+        assertEquals(
+            listOf(
+                Route.Onboarding,
+                Route.AddAccountCredentials(
+                    providerName = EmailProvider.CUSTOM.name,
+                    returnToCaller = true,
+                ),
+            ),
+            restored.controller.entries.map { it.route },
+        )
     }
 }
