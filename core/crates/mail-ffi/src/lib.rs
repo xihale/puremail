@@ -2552,6 +2552,46 @@ impl MailCore {
         .await
     }
 
+    pub async fn release_outbox_edit(&self, op_id: String) -> CoreResult<()> {
+        let op_id = parse_id(&op_id)?;
+        self.blocking(move |engine| engine.release_outbox_edit(op_id))
+            .await
+    }
+
+    pub async fn commit_outbox_edit_send(&self, op_id: String, draft: Draft) -> CoreResult<()> {
+        let op_id = parse_id(&op_id)?;
+        let draft = model_draft(draft)?;
+        self.blocking(move |engine| engine.commit_outbox_edit_send(op_id, draft))
+            .await
+    }
+
+    pub async fn commit_outbox_edit_schedule_send(
+        &self,
+        op_id: String,
+        draft: Draft,
+        scheduled_at: i64,
+    ) -> CoreResult<String> {
+        let op_id = parse_id(&op_id)?;
+        let draft = model_draft(draft)?;
+        self.blocking(move |engine| {
+            engine
+                .commit_outbox_edit_schedule_send(op_id, draft, scheduled_at)
+                .map(|id| id.to_string())
+        })
+        .await
+    }
+
+    pub async fn commit_outbox_edit_save_draft(
+        &self,
+        op_id: String,
+        draft: Draft,
+    ) -> CoreResult<()> {
+        let op_id = parse_id(&op_id)?;
+        let draft = model_draft(draft)?;
+        self.blocking(move |engine| engine.commit_outbox_edit_save_draft(op_id, draft))
+            .await
+    }
+
     pub async fn save_draft(&self, draft: Draft) -> CoreResult<()> {
         let draft = model_draft(draft)?;
         self.blocking(move |engine| engine.save_draft(draft)).await

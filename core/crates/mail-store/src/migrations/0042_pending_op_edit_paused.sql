@@ -1,0 +1,1 @@
+ALTER TABLE pending_op ADD COLUMN edit_paused INTEGER NOT NULL DEFAULT 0;

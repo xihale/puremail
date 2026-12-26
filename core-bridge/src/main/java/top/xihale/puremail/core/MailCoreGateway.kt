@@ -376,6 +376,24 @@ interface MailCoreGateway {
         attachmentDirectory: String,
     ): Draft = throw MailCoreException.NotFound()
 
+    suspend fun releaseOutboxEdit(opId: String) = Unit
+
+    suspend fun commitOutboxEditSend(
+        opId: String,
+        draft: Draft,
+    ) = send(draft)
+
+    suspend fun commitOutboxEditScheduleSend(
+        opId: String,
+        draft: Draft,
+        scheduledAt: Long,
+    ): String = scheduleSend(draft, scheduledAt)
+
+    suspend fun commitOutboxEditSaveDraft(
+        opId: String,
+        draft: Draft,
+    ) = saveDraft(draft)
+
     suspend fun saveDraft(draft: Draft)
 
     suspend fun deleteDraft(

@@ -2902,7 +2902,33 @@ fn outbox_edit_reconstructs_draft_with_attachments_and_removes_stale_row() {
         std::fs::read(&draft.attachments[0].path).unwrap(),
         b"attachment content"
     );
-    assert!(fixture.engine.list_outbox(None).unwrap().is_empty());
+    // Non-destructive pause keeps the pending_op row until Compose commits or releases.
+    let paused_op = fixture
+        .engine
+        .store
+        .outbox_operation(op_id)
+        .unwrap()
+        .expect("pending_op should remain intact while paused");
+    assert!(paused_op.edit_paused);
+    assert_eq!(fixture.engine.list_outbox(None).unwrap().len(), 1);
+
+    // Committing a send atomically removes the paused row and enqueues the replacement.
+    fixture
+        .engine
+        .commit_outbox_edit_send(op_id, draft)
+        .unwrap();
+    let outbox_after_commit = fixture.engine.list_outbox(None).unwrap();
+    assert_eq!(outbox_after_commit.len(), 1);
+    assert_eq!(outbox_after_commit[0].status, OutboxStatus::Queued);
+    assert_eq!(outbox_after_commit[0].last_error, None);
+    let committed_row = fixture
+        .engine
+        .store
+        .outbox_operation(outbox_after_commit[0].id)
+        .unwrap()
+        .unwrap();
+    assert!(!committed_row.edit_paused);
+    assert!(!committed_row.failed);
 
     std::fs::remove_dir_all(&src_dir).ok();
     std::fs::remove_dir_all(&dst_dir).ok();
@@ -3216,7 +3242,29 @@ fn pre_migration_inline_raw_rows_list_retry_edit_and_send_without_data_loss() {
         std::fs::read(&draft.attachments[0].path).unwrap(),
         vec![0xAB; 4096]
     );
-    assert!(engine.list_outbox(None).unwrap().is_empty());
+    // Non-destructive edit pauses the legacy inline row instead of deleting it upfront.
+    let paused = engine.store.outbox_operation(op_id).unwrap().unwrap();
+    assert!(paused.edit_paused);
+    assert_eq!(engine.list_outbox(None).unwrap().len(), 1);
+
+    // Committing a replacement send removes the legacy paused row atomically.
+    engine.commit_outbox_edit_send(op_id, draft).unwrap();
+    let outbox_after_commit = engine.list_outbox(None).unwrap();
+    assert_eq!(outbox_after_commit.len(), 1);
+    assert_eq!(outbox_after_commit[0].status, OutboxStatus::Queued);
+    let committed_row = engine
+        .store
+        .outbox_operation(outbox_after_commit[0].id)
+        .unwrap()
+        .unwrap();
+    assert!(!committed_row.edit_paused);
+    assert!(
+        engine
+            .store
+            .operation_blob(committed_row.id)
+            .unwrap()
+            .is_some()
+    );
 
     std::fs::remove_dir_all(&directory).ok();
 }
@@ -3719,4 +3767,188 @@ fn update_servers_reset_in_flight_offloads_blocking_work_and_preserves_events() 
             error_message: Some("send interrupted while in progress".into()),
         }
     );
+}
+
+#[test]
+fn outbox_edit_pause_release_commit_and_startup_recovery() {
+    let fixture = Fixture::new(WITH_DRAFTS);
+    let now = mail_model::now_millis();
+    let future_ts = now + 3_600_000;
+    let dst_dir = std::env::temp_dir().join(format!(
+        "puremail-outbox-edit-session-{}",
+        uuid::Uuid::new_v4()
+    ));
+    std::fs::create_dir_all(&dst_dir).unwrap();
+
+    // 1. Schedule a message, open it for edit, verify it stays in SQLite and is skipped by due/begin.
+    let mut draft = draft_with(vec![]);
+    draft.subject = "Scheduled review".into();
+    let op_id = fixture.engine.schedule_send(draft, future_ts).unwrap();
+
+    let reconstructed = fixture.engine.edit_outbox_message(op_id, &dst_dir).unwrap();
+    assert_eq!(reconstructed.subject, "Scheduled review");
+    assert!(
+        fixture
+            .engine
+            .store
+            .outbox_operation(op_id)
+            .unwrap()
+            .unwrap()
+            .edit_paused
+    );
+    assert!(
+        fixture
+            .engine
+            .store
+            .operation_blob(op_id)
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        fixture
+            .engine
+            .store
+            .due_operations("alice", future_ts + 60_000)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        fixture
+            .engine
+            .store
+            .begin_operation(op_id)
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(fixture.engine.next_scheduled_send_at().unwrap(), None);
+
+    // 2. Release unmodified before scheduled_at -> resumes with original schedule intact.
+    fixture.engine.release_outbox_edit(op_id).unwrap();
+    let outbox = fixture.engine.list_outbox(Some("alice")).unwrap();
+    assert_eq!(outbox.len(), 1);
+    assert_eq!(outbox[0].id, op_id);
+    assert_eq!(outbox[0].status, OutboxStatus::Scheduled);
+    assert_eq!(outbox[0].scheduled_at, Some(future_ts));
+    assert_eq!(
+        fixture.engine.next_scheduled_send_at().unwrap(),
+        Some(future_ts)
+    );
+
+    // 3. Re-edit and commit as draft -> atomically removes paused send op and enqueues append_draft.
+    let reconstructed = fixture.engine.edit_outbox_message(op_id, &dst_dir).unwrap();
+    fixture
+        .engine
+        .commit_outbox_edit_save_draft(op_id, reconstructed)
+        .unwrap();
+    assert!(
+        fixture
+            .engine
+            .store
+            .outbox_operation(op_id)
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        fixture
+            .engine
+            .list_outbox(Some("alice"))
+            .unwrap()
+            .is_empty()
+    );
+    let waiting_drafts = fixture
+        .engine
+        .store
+        .waiting_operations("alice", "append_draft")
+        .unwrap();
+    assert_eq!(waiting_drafts.len(), 1);
+
+    // 4. Re-edit and commit as rescheduled send -> atomically swaps paused op for new scheduled op.
+    let mut draft2 = draft_with(vec![]);
+    draft2.subject = "Rescheduled via edit".into();
+    let op_id2 = fixture.engine.schedule_send(draft2, future_ts).unwrap();
+    let reconstructed2 = fixture
+        .engine
+        .edit_outbox_message(op_id2, &dst_dir)
+        .unwrap();
+    let new_ts = future_ts + 3_600_000;
+    let op_id3 = fixture
+        .engine
+        .commit_outbox_edit_schedule_send(op_id2, reconstructed2, new_ts)
+        .unwrap();
+    let outbox = fixture.engine.list_outbox(Some("alice")).unwrap();
+    assert_eq!(outbox.len(), 1);
+    assert_eq!(outbox[0].id, op_id3);
+    assert_eq!(outbox[0].scheduled_at, Some(new_ts));
+    assert!(
+        !fixture
+            .engine
+            .store
+            .outbox_operation(op_id3)
+            .unwrap()
+            .unwrap()
+            .edit_paused
+    );
+
+    // 5. Startup recovery after process death mid-edit restores paused items (and fails overdue ones).
+    let dir = std::env::temp_dir().join(format!("puremail-edit-recover-{}", uuid::Uuid::new_v4()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let (future_paused_id, overdue_paused_id) = {
+        let store = Store::open(&dir.join("mail.db")).unwrap();
+        store.insert_account(&account("alice")).unwrap();
+        let future_id = operations::enqueue_send(
+            &store,
+            "alice",
+            b"From: alice@example.org\r\nTo: bob@example.org\r\nSubject: Future\r\n\r\nHi",
+            "alice@example.org".into(),
+            vec!["bob@example.org".into()],
+            "Future".into(),
+            operations::SendState::Queued,
+            Some(now + 7_200_000),
+        )
+        .unwrap();
+        let overdue_id = operations::enqueue_send(
+            &store,
+            "alice",
+            b"From: alice@example.org\r\nTo: bob@example.org\r\nSubject: Overdue\r\n\r\nHi",
+            "alice@example.org".into(),
+            vec!["bob@example.org".into()],
+            "Overdue".into(),
+            operations::SendState::Queued,
+            Some(now - 5_000),
+        )
+        .unwrap();
+        store
+            .pause_outbox_operation_with_blob(future_id)
+            .unwrap()
+            .unwrap();
+        store
+            .pause_outbox_operation_with_blob(overdue_id)
+            .unwrap()
+            .unwrap();
+        (future_id, overdue_id)
+    };
+
+    let recovered_engine = Engine::open(&dir, runtime.handle().clone()).unwrap();
+    let recovered_outbox = recovered_engine.list_outbox(Some("alice")).unwrap();
+    assert_eq!(recovered_outbox.len(), 2);
+    let future_msg = recovered_outbox
+        .iter()
+        .find(|m| m.id == future_paused_id)
+        .unwrap();
+    assert_eq!(future_msg.status, OutboxStatus::Scheduled);
+    let overdue_msg = recovered_outbox
+        .iter()
+        .find(|m| m.id == overdue_paused_id)
+        .unwrap();
+    assert_eq!(overdue_msg.status, OutboxStatus::Failed);
+    assert_eq!(
+        overdue_msg.last_error.as_deref(),
+        Some("scheduled send time passed while editing")
+    );
+
+    drop(recovered_engine);
+    std::fs::remove_dir_all(&dst_dir).ok();
+    std::fs::remove_dir_all(&dir).ok();
 }

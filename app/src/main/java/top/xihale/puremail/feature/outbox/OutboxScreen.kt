@@ -64,6 +64,7 @@ import top.xihale.puremail.core.OutboxMessage
 import top.xihale.puremail.core.OutboxStatus
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SettingsRepository
+import top.xihale.puremail.feature.compose.ComposeAttachmentStaging
 import top.xihale.puremail.feature.compose.ScheduleSendSheet
 import top.xihale.puremail.feature.compose.formatScheduledSendTimestamp
 import top.xihale.puremail.feature.inbox.formatThreadTimestamp
@@ -80,7 +81,6 @@ import top.xihale.puremail.ui.icons.DeleteOutline
 import top.xihale.puremail.ui.icons.ErrorOutline
 import top.xihale.puremail.ui.icons.Schedule
 import top.xihale.puremail.util.UserFacingErrorMapper
-import java.io.File
 
 private val OutboxCardShape = RoundedCornerShape(16.dp)
 
@@ -91,7 +91,7 @@ fun OutboxScreen(
     settingsRepository: SettingsRepository,
     onBack: () -> Unit,
     onOpenCompose: (accountId: String?) -> Unit,
-    onEditDraft: (Draft) -> Unit,
+    onEditDraft: (opId: String, draft: Draft) -> Unit,
     modifier: Modifier = Modifier,
     viewModel: OutboxViewModel =
         viewModel(
@@ -171,10 +171,7 @@ fun OutboxScreen(
                 pendingCancelMessage = null
                 haptics.confirm()
                 if (isScheduled) {
-                    val attachmentDir =
-                        File(context.cacheDir, "outbox_edit_attachments")
-                            .apply { mkdirs() }
-                            .absolutePath
+                    val attachmentDir = ComposeAttachmentStaging.outboxEditDir(context).absolutePath
                     viewModel.cancelScheduledToDraft(target.id, attachmentDir)
                 } else {
                     viewModel.cancel(target.id)
@@ -341,11 +338,7 @@ fun OutboxScreen(
                                 },
                                 onEdit = {
                                     haptics.segmentTick()
-                                    val attachmentDir =
-                                        File(context.cacheDir, "outbox_edit_attachments")
-                                            .apply {
-                                                mkdirs()
-                                            }.absolutePath
+                                    val attachmentDir = ComposeAttachmentStaging.outboxEditDir(context).absolutePath
                                     viewModel.edit(
                                         opId = message.id,
                                         attachmentDir = attachmentDir,
@@ -400,11 +393,7 @@ fun OutboxScreen(
                                 },
                                 onEdit = {
                                     haptics.segmentTick()
-                                    val attachmentDir =
-                                        File(context.cacheDir, "outbox_edit_attachments")
-                                            .apply {
-                                                mkdirs()
-                                            }.absolutePath
+                                    val attachmentDir = ComposeAttachmentStaging.outboxEditDir(context).absolutePath
                                     viewModel.edit(
                                         opId = message.id,
                                         attachmentDir = attachmentDir,

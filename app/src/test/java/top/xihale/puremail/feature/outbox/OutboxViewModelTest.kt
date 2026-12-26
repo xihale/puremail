@@ -90,7 +90,7 @@ class OutboxViewModelTest {
                 assertEquals(OutboxSnackbarEvent(R.string.error_auth), awaitItem())
 
                 var loadedDraft: Draft? = null
-                vm.edit(failedMsg.id, "/tmp/attachments") { loadedDraft = it }
+                vm.edit(failedMsg.id, "/tmp/attachments") { _, draft -> loadedDraft = draft }
                 advanceUntilIdle()
                 assertEquals(null, loadedDraft)
                 assertEquals(OutboxSnackbarEvent(R.string.outbox_snackbar_action_failed), awaitItem())
@@ -157,11 +157,19 @@ class OutboxViewModelTest {
                 advanceUntilIdle()
                 assertEquals(OutboxSnackbarEvent(R.string.outbox_snackbar_cancelled), awaitItem())
 
+                var loadedOpId: String? = null
                 var loadedDraft: Draft? = null
-                vm.edit(third.id, "/tmp/attachments") { loadedDraft = it }
+                vm.edit(third.id, "/tmp/attachments") { opId, draft ->
+                    loadedOpId = opId
+                    loadedDraft = draft
+                }
                 advanceUntilIdle()
+                assertEquals(third.id, loadedOpId)
                 assertNotNull(loadedDraft)
                 assertEquals("Quarterly report", loadedDraft?.subject)
+                // Non-destructive: entry remains in outbox (paused) until Compose commits or releases.
+                assertTrue(gateway.isOutboxEditPaused(third.id))
+                assertTrue(repo.outboxMessages.value.any { it.id == third.id })
 
                 cancelAndIgnoreRemainingEvents()
             }

@@ -693,6 +693,24 @@ internal class LazyMailCoreGateway(
         attachmentDirectory: String,
     ): Draft = awaitGateway().editOutboxMessage(opId, attachmentDirectory)
 
+    override suspend fun releaseOutboxEdit(opId: String) = awaitGateway().releaseOutboxEdit(opId)
+
+    override suspend fun commitOutboxEditSend(
+        opId: String,
+        draft: Draft,
+    ) = awaitGateway().commitOutboxEditSend(opId, draft)
+
+    override suspend fun commitOutboxEditScheduleSend(
+        opId: String,
+        draft: Draft,
+        scheduledAt: Long,
+    ): String = awaitGateway().commitOutboxEditScheduleSend(opId, draft, scheduledAt)
+
+    override suspend fun commitOutboxEditSaveDraft(
+        opId: String,
+        draft: Draft,
+    ) = awaitGateway().commitOutboxEditSaveDraft(opId, draft)
+
     override suspend fun saveDraft(draft: Draft) = awaitGateway().saveDraft(draft)
 
     override suspend fun deleteDraft(

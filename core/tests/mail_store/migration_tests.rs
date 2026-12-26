@@ -768,3 +768,136 @@ fn migration_0039_adds_snoozed_thread_partial_indexes() {
     drop(store);
     std::fs::remove_dir_all(&directory).ok();
 }
+
+#[test]
+fn migration_0042_adds_edit_paused_and_supports_pause_release_and_recovery() {
+    let directory = std::env::temp_dir().join(format!("mail-store-mig42-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&directory);
+    std::fs::create_dir_all(&directory).unwrap();
+    let path = directory.join("mail.db");
+
+    {
+        let connection = Connection::open(&path).unwrap();
+        migrate_with(&connection, &MIGRATIONS[..41]).unwrap();
+        connection
+            .execute(
+                "INSERT INTO account (id, email, display_name, username, imap_host, imap_port, imap_security, smtp_host, smtp_port, smtp_security, color, created_at)
+                 VALUES ('a', 'a@x.org', 'A', 'a', 'h', 993, 'tls', 'h', 465, 'tls', 0, 0)",
+                [],
+            )
+            .unwrap();
+    }
+
+    let store = Store::open(&path).unwrap();
+    let future_ts = 20_000_i64;
+    let op_id = store
+        .enqueue_operation_with_blob(
+            "a",
+            "send",
+            &format!(r#"{{"kind":"send","state":"queued","scheduled_at":{future_ts}}}"#),
+            b"raw-scheduled",
+            &[],
+            future_ts,
+        )
+        .unwrap();
+
+    // Pause keeps pending_op and pending_op_blob intact while hiding from due_operations & begin_operation.
+    let (paused, blob) = store
+        .pause_outbox_operation_with_blob(op_id)
+        .unwrap()
+        .expect("should pause");
+    assert!(paused.edit_paused);
+    assert_eq!(blob.as_deref(), Some(b"raw-scheduled".as_slice()));
+    assert_eq!(
+        store.operation_blob(op_id).unwrap().as_deref(),
+        Some(b"raw-scheduled".as_slice())
+    );
+    assert!(
+        store
+            .due_operations("a", future_ts + 1_000)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(store.begin_operation(op_id).unwrap().is_none());
+    assert_eq!(store.next_scheduled_send_at().unwrap(), None);
+
+    // Releasing before scheduled_at restores the scheduled item intact.
+    let release_early = store
+        .release_outbox_edit_operation(op_id, future_ts - 1_000)
+        .unwrap()
+        .expect("should release");
+    assert!(!release_early.overdue_scheduled);
+    assert!(!release_early.should_drain);
+    let resumed = store.outbox_operation(op_id).unwrap().unwrap();
+    assert!(!resumed.edit_paused);
+    assert!(!resumed.failed);
+    assert_eq!(store.next_scheduled_send_at().unwrap(), Some(future_ts));
+
+    // Re-pausing and releasing AFTER scheduled_at marks it failed instead of auto-sending.
+    store
+        .pause_outbox_operation_with_blob(op_id)
+        .unwrap()
+        .unwrap();
+    let release_late = store
+        .release_outbox_edit_operation(op_id, future_ts + 500)
+        .unwrap()
+        .expect("should release overdue");
+    assert!(release_late.overdue_scheduled);
+    assert!(!release_late.should_drain);
+    let overdue = store.outbox_operation(op_id).unwrap().unwrap();
+    assert!(!overdue.edit_paused);
+    assert!(overdue.failed);
+    assert_eq!(
+        overdue.last_error.as_deref(),
+        Some("scheduled send time passed while editing")
+    );
+    assert!(
+        store
+            .due_operations("a", future_ts + 5_000)
+            .unwrap()
+            .is_empty()
+    );
+
+    // Startup recovery unpauses stale rows and marks overdue scheduled ones as failed.
+    let future_op = store
+        .enqueue_operation_with_blob(
+            "a",
+            "send",
+            r#"{"kind":"send","state":"queued","scheduled_at":50000}"#,
+            b"raw-future",
+            &[],
+            50_000,
+        )
+        .unwrap();
+    let overdue_op = store
+        .enqueue_operation_with_blob(
+            "a",
+            "send",
+            r#"{"kind":"send","state":"queued","scheduled_at":10000}"#,
+            b"raw-overdue",
+            &[],
+            10_000,
+        )
+        .unwrap();
+    store
+        .pause_outbox_operation_with_blob(future_op)
+        .unwrap()
+        .unwrap();
+    store
+        .pause_outbox_operation_with_blob(overdue_op)
+        .unwrap()
+        .unwrap();
+
+    let recovered_overdue = store.recover_stale_edit_paused_operations(25_000).unwrap();
+    assert_eq!(recovered_overdue.len(), 1);
+    assert_eq!(recovered_overdue[0].id, overdue_op);
+    assert!(recovered_overdue[0].failed);
+    assert!(!recovered_overdue[0].edit_paused);
+
+    let recovered_future = store.outbox_operation(future_op).unwrap().unwrap();
+    assert!(!recovered_future.edit_paused);
+    assert!(!recovered_future.failed);
+
+    drop(store);
+    std::fs::remove_dir_all(&directory).ok();
+}

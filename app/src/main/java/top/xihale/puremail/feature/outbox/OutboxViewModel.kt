@@ -146,7 +146,7 @@ class OutboxViewModel(
     fun edit(
         opId: String,
         attachmentDir: String,
-        onDraftLoaded: (Draft) -> Unit,
+        onDraftLoaded: (opId: String, draft: Draft) -> Unit,
     ) {
         if (opId in _busyOpIds.value) return
         viewModelScope.launch {
@@ -154,7 +154,7 @@ class OutboxViewModel(
             runSuspendCatching { mailRepository.editOutboxMessage(opId, attachmentDir) }
                 .onSuccess { draft ->
                     setBusy(opId, false)
-                    onDraftLoaded(draft)
+                    onDraftLoaded(opId, draft)
                 }.onFailure { err ->
                     setBusy(opId, false)
                     reportActionFailure("edit", err)

@@ -3129,4 +3129,383 @@ class ComposeViewModelTest {
                 tempDir.deleteRecursively()
             }
         }
+
+    @Test
+    fun `outbox edit restores rich HTML alias named recipients and attachments unmodified without duplicating defaults`() =
+        runTest(testDispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settings = InMemorySettingsRepository()
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+            repo.boot()
+            advanceUntilIdle()
+            val accountId =
+                repo.accounts.value
+                    .first()
+                    .id
+            settings.setSignature(accountId, "Account Default Sig")
+            settings.setSentFromFooter(true)
+
+            val tempDir = createTempDirectory("compose-outbox-edit-test").toFile()
+            try {
+                val stagedFile = File(tempDir, "spec.pdf").apply { writeText("pdf-bytes") }
+                val stagedAttachment =
+                    OutgoingAttachment(
+                        path = stagedFile.absolutePath,
+                        filename = "spec.pdf",
+                        mimeType = "application/pdf",
+                    )
+                val htmlBody =
+                    ComposeRichText.toHtml(
+                        bodyMarkdown = "Please review **v2** at [Specs](https://puremail.app/specs).",
+                        signature = "Custom Outbox Sig",
+                        includeSentFromFooter = false,
+                        quotedText = "On Dec 23, 2026, Maya <maya@studio.co> wrote:\n> Ready?",
+                    )
+                val outboxEntry =
+                    gateway.enqueueFakeOutbox(
+                        draft =
+                            Draft(
+                                accountId = accountId,
+                                from = Address("Alex Alias", "alias@example.com"),
+                                to = listOf(Address("Maya Chen", "maya@studio.co")),
+                                cc = listOf(Address("Sam Lee", "sam@studio.co")),
+                                bcc = listOf(Address("Hidden Boss", "boss@studio.co")),
+                                subject = "Launch Plan",
+                                bodyText = "Please review v2 at Specs (https://puremail.app/specs).",
+                                bodyHtml = htmlBody,
+                                attachments = listOf(stagedAttachment),
+                            ),
+                    )
+                val reconstructed = repo.editOutboxMessage(outboxEntry.id, tempDir.absolutePath)
+                assertTrue(gateway.isOutboxEditPaused(outboxEntry.id))
+
+                val vm =
+                    ComposeViewModel(
+                        mailRepository = repo,
+                        settingsRepository = settings,
+                        initialParams =
+                            ComposeInitialParams(
+                                mode = ComposeMode.NEW,
+                                accountId = reconstructed.accountId,
+                                outboxOpId = outboxEntry.id,
+                                prefillTo = reconstructed.to.map(::formatAddressForPrefill),
+                                prefillCc = reconstructed.cc.map(::formatAddressForPrefill),
+                                prefillBcc = reconstructed.bcc.map(::formatAddressForPrefill),
+                                prefillSubject = reconstructed.subject,
+                                prefillBody = reconstructed.bodyText,
+                                prefillBodyHtml = reconstructed.bodyHtml,
+                                prefillFromEmail = reconstructed.from?.email,
+                                prefillFromName = reconstructed.from?.name,
+                                sharedAttachments = reconstructed.attachments,
+                            ),
+                        savedStateHandle = SavedStateHandle(),
+                        operationScope = backgroundScope,
+                    )
+                advanceUntilIdle()
+
+                val state = vm.uiState.value
+                assertEquals(outboxEntry.id, state.outboxOpId)
+                assertFalse(state.hasUnsavedChanges)
+                // Predictive-back safe even with pre-existing Outbox attachments.
+                assertFalse(state.shouldConfirmDiscard)
+                assertEquals(Address("Alex Alias", "alias@example.com"), state.selectedFrom)
+                assertEquals(listOf(Address("Maya Chen", "maya@studio.co")), state.to)
+                assertEquals(listOf(Address("Sam Lee", "sam@studio.co")), state.cc)
+                assertEquals(listOf(Address("Hidden Boss", "boss@studio.co")), state.bcc)
+                assertEquals("Please review **v2** at [Specs](https://puremail.app/specs).", state.body)
+                assertEquals("Custom Outbox Sig", state.signature)
+                assertFalse(state.includeSentFromFooter)
+                assertEquals("On Dec 23, 2026, Maya <maya@studio.co> wrote:\n> Ready?", state.quotedText)
+                assertEquals(listOf(stagedAttachment), state.attachments)
+
+                // Unmodified close releases pause, preserves outbox item, saves no draft, and cleans up staged file.
+                val closeResult = vm.prepareToClose()
+                advanceUntilIdle()
+                assertEquals(ComposeCloseResult.ReadyToClose, closeResult)
+                assertFalse(gateway.isOutboxEditPaused(outboxEntry.id))
+                assertTrue(repo.outboxMessages.value.any { it.id == outboxEntry.id })
+                assertTrue(gateway.savedDrafts.isEmpty())
+                assertFalse(stagedFile.exists())
+            } finally {
+                tempDir.deleteRecursively()
+            }
+        }
+
+    @Test
+    fun `outbox edit modified send scheduleSend and saveDraft atomically commit paused entry`() =
+        runTest(testDispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settings = InMemorySettingsRepository()
+            settings.setUndoSendDelaySeconds(0)
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+            repo.boot()
+            advanceUntilIdle()
+            val accountId =
+                repo.accounts.value
+                    .first()
+                    .id
+
+            // 1. Modified send atomically replaces paused outbox entry.
+            val sendEntry =
+                gateway.enqueueFakeOutbox(
+                    draft =
+                        Draft(
+                            accountId = accountId,
+                            to = listOf(Address("Alice", "alice@example.com")),
+                            subject = "Original",
+                            bodyText = "Body v1\n\n-- \nMy Sig",
+                        ),
+                )
+            val sendDraft = repo.editOutboxMessage(sendEntry.id, "/tmp")
+            val sendVm =
+                ComposeViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    initialParams =
+                        ComposeInitialParams(
+                            mode = ComposeMode.NEW,
+                            accountId = sendDraft.accountId,
+                            outboxOpId = sendEntry.id,
+                            prefillTo = sendDraft.to.map(::formatAddressForPrefill),
+                            prefillSubject = sendDraft.subject,
+                            prefillBody = sendDraft.bodyText,
+                        ),
+                    savedStateHandle = SavedStateHandle(),
+                    operationScope = backgroundScope,
+                )
+            advanceUntilIdle()
+            assertEquals("Body v1", sendVm.uiState.value.body)
+            assertEquals("My Sig", sendVm.uiState.value.signature)
+
+            sendVm.updateSubject("Updated Subject")
+            assertTrue(sendVm.uiState.value.hasUnsavedChanges)
+            assertTrue(sendVm.uiState.value.shouldConfirmDiscard)
+            sendVm.send()
+            advanceUntilIdle()
+
+            assertEquals(ComposeStatus.Queued, sendVm.uiState.value.status)
+            assertEquals(null, sendVm.uiState.value.outboxOpId)
+            assertTrue(repo.outboxMessages.value.none { it.id == sendEntry.id })
+            assertTrue(gateway.sentDrafts.any { it.subject == "Updated Subject" })
+
+            // 2. Modified scheduleSend atomically replaces paused outbox entry.
+            val schedEntry =
+                gateway.enqueueFakeOutbox(
+                    draft =
+                        Draft(
+                            accountId = accountId,
+                            to = listOf(Address("Bob", "bob@example.com")),
+                            subject = "Scheduled Original",
+                            bodyText = "Later",
+                        ),
+                )
+            val schedDraft = repo.editOutboxMessage(schedEntry.id, "/tmp")
+            val schedVm =
+                ComposeViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    initialParams =
+                        ComposeInitialParams(
+                            mode = ComposeMode.NEW,
+                            accountId = schedDraft.accountId,
+                            outboxOpId = schedEntry.id,
+                            prefillTo = schedDraft.to.map(::formatAddressForPrefill),
+                            prefillSubject = schedDraft.subject,
+                            prefillBody = schedDraft.bodyText,
+                        ),
+                    savedStateHandle = SavedStateHandle(),
+                    operationScope = backgroundScope,
+                )
+            advanceUntilIdle()
+            val futureTs = System.currentTimeMillis() + 3_600_000L
+            schedVm.updateSubject("Rescheduled Subject")
+            schedVm.scheduleSend(futureTs)
+            advanceUntilIdle()
+
+            assertEquals(ComposeStatus.Queued, schedVm.uiState.value.status)
+            assertTrue(repo.outboxMessages.value.none { it.id == schedEntry.id })
+            assertTrue(
+                repo.outboxMessages.value.any {
+                    it.subject == "Rescheduled Subject" && it.scheduledAt == futureTs
+                },
+            )
+
+            // 3. Modified saveDraft atomically removes paused outbox entry and saves draft.
+            val draftEntry =
+                gateway.enqueueFakeOutbox(
+                    draft =
+                        Draft(
+                            accountId = accountId,
+                            to = listOf(Address("Carol", "carol@example.com")),
+                            subject = "Move to Drafts",
+                            bodyText = "Draft body",
+                        ),
+                )
+            val moveDraft = repo.editOutboxMessage(draftEntry.id, "/tmp")
+            val draftVm =
+                ComposeViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    initialParams =
+                        ComposeInitialParams(
+                            mode = ComposeMode.NEW,
+                            accountId = moveDraft.accountId,
+                            outboxOpId = draftEntry.id,
+                            prefillTo = moveDraft.to.map(::formatAddressForPrefill),
+                            prefillSubject = moveDraft.subject,
+                            prefillBody = moveDraft.bodyText,
+                        ),
+                    savedStateHandle = SavedStateHandle(),
+                    operationScope = backgroundScope,
+                )
+            advanceUntilIdle()
+            draftVm.updateBody("Edited draft body")
+            draftVm.saveDraft()
+            advanceUntilIdle()
+
+            assertEquals(null, draftVm.uiState.value.outboxOpId)
+            assertTrue(repo.outboxMessages.value.none { it.id == draftEntry.id })
+            assertTrue(gateway.savedDrafts.any { it.bodyText.contains("Edited draft body") })
+        }
+
+    @Test
+    fun `outbox edit undo send keeps pause during hold window and restores outboxOpId on undo`() =
+        runTest(testDispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settings = InMemorySettingsRepository()
+            settings.setUndoSendDelaySeconds(5)
+            val undoManager = UndoManager(backgroundScope)
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, undoManager, backgroundScope)
+            repo.boot()
+            advanceUntilIdle()
+            val accountId =
+                repo.accounts.value
+                    .first()
+                    .id
+
+            val entry =
+                gateway.enqueueFakeOutbox(
+                    draft =
+                        Draft(
+                            accountId = accountId,
+                            to = listOf(Address("Alice", "alice@example.com")),
+                            subject = "Undo Outbox Edit",
+                            bodyText = "Check undo",
+                        ),
+                )
+            val reconstructed = repo.editOutboxMessage(entry.id, "/tmp")
+            var reopenedParams: ComposeInitialParams? = null
+            val vm =
+                ComposeViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    initialParams =
+                        ComposeInitialParams(
+                            mode = ComposeMode.NEW,
+                            accountId = reconstructed.accountId,
+                            outboxOpId = entry.id,
+                            prefillTo = reconstructed.to.map(::formatAddressForPrefill),
+                            prefillSubject = reconstructed.subject,
+                            prefillBody = reconstructed.bodyText,
+                        ),
+                    savedStateHandle = SavedStateHandle(),
+                    operationScope = backgroundScope,
+                    onUndoSend = { reopenedParams = it },
+                )
+            advanceUntilIdle()
+
+            vm.updateBody("Updated before undo")
+            vm.send()
+            advanceUntilIdle()
+
+            assertEquals(ComposeStatus.Sent, vm.uiState.value.status)
+            // Original outbox entry stays paused during the undo window.
+            assertTrue(gateway.isOutboxEditPaused(entry.id))
+
+            // Tapping Undo cancels commit and reopens Compose still owning outboxOpId.
+            assertTrue(undoManager.undo())
+            advanceUntilIdle()
+
+            assertNotNull(reopenedParams)
+            assertEquals(entry.id, reopenedParams?.outboxOpId)
+            assertTrue(gateway.isOutboxEditPaused(entry.id))
+            assertTrue(gateway.sentDrafts.isEmpty())
+        }
+
+    @Test
+    fun `outbox edit unmodified back navigation via onCleared releases pause and deletes staged attachments`() =
+        runTest(testDispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settings = InMemorySettingsRepository()
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+            repo.boot()
+            advanceUntilIdle()
+            val accountId =
+                repo.accounts.value
+                    .first()
+                    .id
+
+            val tempDir = createTempDirectory("compose-outbox-clear-test").toFile()
+            try {
+                val stagedFile = File(tempDir, "notes.txt").apply { writeText("content") }
+                val stagedAttachment =
+                    OutgoingAttachment(
+                        path = stagedFile.absolutePath,
+                        filename = "notes.txt",
+                        mimeType = "text/plain",
+                    )
+                val entry =
+                    gateway.enqueueFakeOutbox(
+                        draft =
+                            Draft(
+                                accountId = accountId,
+                                to = listOf(Address("Alice", "alice@example.com")),
+                                subject = "Back Nav Test",
+                                bodyText = "Unmodified body",
+                                attachments = listOf(stagedAttachment),
+                            ),
+                    )
+                val reconstructed = repo.editOutboxMessage(entry.id, tempDir.absolutePath)
+                assertTrue(gateway.isOutboxEditPaused(entry.id))
+
+                val store = androidx.lifecycle.ViewModelStore()
+                val vm =
+                    androidx.lifecycle.ViewModelProvider(
+                        store,
+                        object : androidx.lifecycle.ViewModelProvider.Factory {
+                            @Suppress("UNCHECKED_CAST")
+                            override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T =
+                                ComposeViewModel(
+                                    mailRepository = repo,
+                                    settingsRepository = settings,
+                                    initialParams =
+                                        ComposeInitialParams(
+                                            mode = ComposeMode.NEW,
+                                            accountId = reconstructed.accountId,
+                                            outboxOpId = entry.id,
+                                            prefillTo = reconstructed.to.map(::formatAddressForPrefill),
+                                            prefillSubject = reconstructed.subject,
+                                            prefillBody = reconstructed.bodyText,
+                                            sharedAttachments = reconstructed.attachments,
+                                        ),
+                                    savedStateHandle = SavedStateHandle(),
+                                    operationScope = backgroundScope,
+                                ) as T
+                        },
+                    )[ComposeViewModel::class.java]
+                advanceUntilIdle()
+                assertFalse(vm.uiState.value.shouldConfirmDiscard)
+
+                // Simulates native predictive-back pop destroying ComposeViewModel.
+                store.clear()
+                advanceUntilIdle()
+
+                assertFalse(gateway.isOutboxEditPaused(entry.id))
+                assertTrue(repo.outboxMessages.value.any { it.id == entry.id })
+                assertTrue(gateway.savedDrafts.isEmpty())
+                assertFalse(stagedFile.exists())
+            } finally {
+                tempDir.deleteRecursively()
+            }
+        }
 }

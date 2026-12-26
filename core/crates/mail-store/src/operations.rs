@@ -20,8 +20,32 @@ pub struct OutboxOperation {
     pub attempts: u32,
     pub in_flight: bool,
     pub failed: bool,
+    pub edit_paused: bool,
     pub last_error: Option<String>,
     pub created_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReleaseOutboxEditOutcome {
+    pub account_id: String,
+    pub overdue_scheduled: bool,
+    pub should_drain: bool,
+}
+
+pub const OVERDUE_SCHEDULED_EDIT_ERROR: &str = "scheduled send time passed while editing";
+
+fn read_outbox_operation(row: &rusqlite::Row<'_>) -> rusqlite::Result<OutboxOperation> {
+    Ok(OutboxOperation {
+        id: row.get(0)?,
+        account_id: row.get(1)?,
+        payload: row.get(2)?,
+        attempts: row.get(3)?,
+        in_flight: row.get::<_, i64>(4)? != 0,
+        failed: row.get::<_, i64>(5)? != 0,
+        edit_paused: row.get::<_, i64>(6)? != 0,
+        last_error: row.get(7)?,
+        created_at: row.get(8)?,
+    })
 }
 
 pub enum OperationRewrite {
@@ -84,7 +108,7 @@ impl Store {
     ) -> Result<Vec<PendingOperation>> {
         self.query_operations(
             "SELECT id, account_id, kind, payload, attempts FROM pending_op
-             WHERE account_id = ?1 AND kind = ?2 AND in_flight = 0 AND failed = 0 ORDER BY id",
+             WHERE account_id = ?1 AND kind = ?2 AND in_flight = 0 AND failed = 0 AND edit_paused = 0 ORDER BY id",
             params![account_id, kind],
         )
     }
@@ -92,7 +116,7 @@ impl Store {
     pub fn due_operations(&self, account_id: &str, now: i64) -> Result<Vec<PendingOperation>> {
         self.query_operations(
             "SELECT id, account_id, kind, payload, attempts FROM pending_op
-             WHERE account_id = ?1 AND failed = 0 AND next_retry_at <= ?2 ORDER BY id",
+             WHERE account_id = ?1 AND failed = 0 AND edit_paused = 0 AND next_retry_at <= ?2 ORDER BY id",
             params![account_id, now],
         )
     }
@@ -123,7 +147,7 @@ impl Store {
         let connection = self.read();
         connection
             .query_row(
-                "SELECT MIN(next_retry_at) FROM pending_op WHERE account_id = ?1 AND failed = 0",
+                "SELECT MIN(next_retry_at) FROM pending_op WHERE account_id = ?1 AND failed = 0 AND edit_paused = 0",
                 [account_id],
                 |row| row.get(0),
             )
@@ -140,7 +164,7 @@ impl Store {
         self.write(|transaction| {
             transaction
                 .query_row(
-                    "UPDATE pending_op SET in_flight = 1 WHERE id = ?1 AND failed = 0 RETURNING payload",
+                    "UPDATE pending_op SET in_flight = 1 WHERE id = ?1 AND failed = 0 AND edit_paused = 0 RETURNING payload",
                     [id],
                     |row| row.get(0),
                 )
@@ -232,7 +256,7 @@ impl Store {
                          THEN CAST(json_extract(payload, '$.scheduled_at') AS INTEGER)
                          ELSE 0
                      END
-                     WHERE account_id = ?1 AND failed = 0",
+                     WHERE account_id = ?1 AND failed = 0 AND edit_paused = 0",
                     params![account_id, now],
                 )
                 .storage()?;
@@ -251,7 +275,7 @@ impl Store {
                     "UPDATE pending_op
                      SET next_retry_at = ?2,
                          payload = json_set(payload, '$.scheduled_at', ?2)
-                     WHERE id = ?1 AND kind = 'send' AND in_flight = 0 AND failed = 0 AND json_valid(payload)
+                     WHERE id = ?1 AND kind = 'send' AND in_flight = 0 AND failed = 0 AND edit_paused = 0 AND json_valid(payload)
                      RETURNING account_id",
                     params![id, scheduled_at],
                     |row| row.get(0),
@@ -270,6 +294,7 @@ impl Store {
                  WHERE kind = 'send'
                    AND failed = 0
                    AND in_flight = 0
+                   AND edit_paused = 0
                    AND json_valid(payload)
                    AND json_extract(payload, '$.scheduled_at') IS NOT NULL",
                 [],
@@ -284,25 +309,14 @@ impl Store {
         let connection = self.read();
         let mut statement = connection
             .prepare_cached(
-                "SELECT id, account_id, payload, attempts, in_flight, failed, last_error, created_at
+                "SELECT id, account_id, payload, attempts, in_flight, failed, edit_paused, last_error, created_at
                  FROM pending_op
                  WHERE kind = 'send' AND (?1 IS NULL OR account_id = ?1)
                  ORDER BY failed DESC, created_at DESC, id DESC",
             )
             .storage()?;
         statement
-            .query_map([account_id], |row| {
-                Ok(OutboxOperation {
-                    id: row.get(0)?,
-                    account_id: row.get(1)?,
-                    payload: row.get(2)?,
-                    attempts: row.get(3)?,
-                    in_flight: row.get::<_, i64>(4)? != 0,
-                    failed: row.get::<_, i64>(5)? != 0,
-                    last_error: row.get(6)?,
-                    created_at: row.get(7)?,
-                })
-            })
+            .query_map([account_id], read_outbox_operation)
             .storage()?
             .collect::<rusqlite::Result<_>>()
             .storage()
@@ -312,22 +326,11 @@ impl Store {
         let connection = self.read();
         connection
             .query_row(
-                "SELECT id, account_id, payload, attempts, in_flight, failed, last_error, created_at
+                "SELECT id, account_id, payload, attempts, in_flight, failed, edit_paused, last_error, created_at
                  FROM pending_op
                  WHERE id = ?1 AND kind = 'send'",
                 [id],
-                |row| {
-                    Ok(OutboxOperation {
-                        id: row.get(0)?,
-                        account_id: row.get(1)?,
-                        payload: row.get(2)?,
-                        attempts: row.get(3)?,
-                        in_flight: row.get::<_, i64>(4)? != 0,
-                        failed: row.get::<_, i64>(5)? != 0,
-                        last_error: row.get(6)?,
-                        created_at: row.get(7)?,
-                    })
-                },
+                read_outbox_operation,
             )
             .optional()
             .storage()
@@ -357,7 +360,7 @@ impl Store {
                     .query_row(
                         "UPDATE pending_op
                          SET failed = 0, attempts = 0, next_retry_at = 0, last_error = NULL, payload = ?2
-                         WHERE id = ?1 AND kind = 'send' AND in_flight = 0
+                         WHERE id = ?1 AND kind = 'send' AND in_flight = 0 AND edit_paused = 0
                          RETURNING account_id",
                         params![id, payload],
                         |row| row.get(0),
@@ -376,7 +379,7 @@ impl Store {
                                THEN json_set(payload, '$.state', 'queued')
                                ELSE payload
                              END
-                         WHERE id = ?1 AND kind = 'send' AND in_flight = 0
+                         WHERE id = ?1 AND kind = 'send' AND in_flight = 0 AND edit_paused = 0
                          RETURNING account_id",
                         [id],
                         |row| row.get(0),
@@ -393,21 +396,10 @@ impl Store {
             transaction
                 .query_row(
                     "DELETE FROM pending_op
-                     WHERE id = ?1 AND kind = 'send' AND in_flight = 0
-                     RETURNING id, account_id, payload, attempts, in_flight, failed, last_error, created_at",
+                     WHERE id = ?1 AND kind = 'send' AND in_flight = 0 AND edit_paused = 0
+                     RETURNING id, account_id, payload, attempts, in_flight, failed, edit_paused, last_error, created_at",
                     [id],
-                    |row| {
-                        Ok(OutboxOperation {
-                            id: row.get(0)?,
-                            account_id: row.get(1)?,
-                            payload: row.get(2)?,
-                            attempts: row.get(3)?,
-                            in_flight: row.get::<_, i64>(4)? != 0,
-                            failed: row.get::<_, i64>(5)? != 0,
-                            last_error: row.get(6)?,
-                            created_at: row.get(7)?,
-                        })
-                    },
+                    read_outbox_operation,
                 )
                 .optional()
                 .storage()
@@ -430,25 +422,129 @@ impl Store {
             let deleted = transaction
                 .query_row(
                     "DELETE FROM pending_op
-                     WHERE id = ?1 AND kind = 'send' AND in_flight = 0
-                     RETURNING id, account_id, payload, attempts, in_flight, failed, last_error, created_at",
+                     WHERE id = ?1 AND kind = 'send' AND in_flight = 0 AND edit_paused = 0
+                     RETURNING id, account_id, payload, attempts, in_flight, failed, edit_paused, last_error, created_at",
                     [id],
-                    |row| {
-                        Ok(OutboxOperation {
-                            id: row.get(0)?,
-                            account_id: row.get(1)?,
-                            payload: row.get(2)?,
-                            attempts: row.get(3)?,
-                            in_flight: row.get::<_, i64>(4)? != 0,
-                            failed: row.get::<_, i64>(5)? != 0,
-                            last_error: row.get(6)?,
-                            created_at: row.get(7)?,
-                        })
-                    },
+                    read_outbox_operation,
                 )
                 .optional()
                 .storage()?;
             Ok(deleted.map(|op| (op, raw)))
+        })
+    }
+
+    pub fn pause_outbox_operation_with_blob(
+        &self,
+        id: i64,
+    ) -> Result<Option<(OutboxOperation, Option<Vec<u8>>)>> {
+        self.write(|transaction| {
+            let paused = transaction
+                .query_row(
+                    "UPDATE pending_op
+                     SET edit_paused = 1
+                     WHERE id = ?1 AND kind = 'send' AND in_flight = 0 AND edit_paused = 0
+                     RETURNING id, account_id, payload, attempts, in_flight, failed, edit_paused, last_error, created_at",
+                    [id],
+                    read_outbox_operation,
+                )
+                .optional()
+                .storage()?;
+            let Some(op) = paused else {
+                return Ok(None);
+            };
+            let raw: Option<Vec<u8>> = transaction
+                .query_row(
+                    "SELECT raw FROM pending_op_blob WHERE op_id = ?1",
+                    [id],
+                    |row| row.get(0),
+                )
+                .optional()
+                .storage()?;
+            Ok(Some((op, raw)))
+        })
+    }
+
+    pub fn release_outbox_edit_operation(
+        &self,
+        id: i64,
+        now: i64,
+    ) -> Result<Option<ReleaseOutboxEditOutcome>> {
+        self.write(|transaction| {
+            let row: Option<(String, bool, Option<i64>)> = transaction
+                .query_row(
+                    "SELECT account_id,
+                            failed,
+                            CASE
+                              WHEN json_valid(payload) AND json_extract(payload, '$.scheduled_at') IS NOT NULL
+                              THEN CAST(json_extract(payload, '$.scheduled_at') AS INTEGER)
+                              ELSE NULL
+                            END
+                     FROM pending_op
+                     WHERE id = ?1 AND kind = 'send' AND edit_paused = 1",
+                    [id],
+                    |row| Ok((row.get(0)?, row.get::<_, i64>(1)? != 0, row.get(2)?)),
+                )
+                .optional()
+                .storage()?;
+            let Some((account_id, failed, scheduled_at)) = row else {
+                return Ok(None);
+            };
+            let overdue_scheduled = !failed && scheduled_at.is_some_and(|ts| ts <= now);
+            if overdue_scheduled {
+                transaction
+                    .execute(
+                        "UPDATE pending_op
+                         SET edit_paused = 0, failed = 1, last_error = ?2
+                         WHERE id = ?1",
+                        params![id, OVERDUE_SCHEDULED_EDIT_ERROR],
+                    )
+                    .storage()?;
+            } else {
+                transaction
+                    .execute(
+                        "UPDATE pending_op SET edit_paused = 0 WHERE id = ?1",
+                        [id],
+                    )
+                    .storage()?;
+            }
+            let should_drain =
+                !failed && !overdue_scheduled && scheduled_at.is_none_or(|ts| ts <= now);
+            Ok(Some(ReleaseOutboxEditOutcome {
+                account_id,
+                overdue_scheduled,
+                should_drain,
+            }))
+        })
+    }
+
+    pub fn recover_stale_edit_paused_operations(&self, now: i64) -> Result<Vec<OutboxOperation>> {
+        self.write(|transaction| {
+            let mut statement = transaction
+                .prepare(
+                    "UPDATE pending_op
+                     SET edit_paused = 0, failed = 1, last_error = ?1
+                     WHERE edit_paused = 1
+                       AND kind = 'send'
+                       AND failed = 0
+                       AND json_valid(payload)
+                       AND json_extract(payload, '$.scheduled_at') IS NOT NULL
+                       AND CAST(json_extract(payload, '$.scheduled_at') AS INTEGER) <= ?2
+                     RETURNING id, account_id, payload, attempts, in_flight, failed, edit_paused, last_error, created_at",
+                )
+                .storage()?;
+            let overdue_sends: Vec<OutboxOperation> = statement
+                .query_map(params![OVERDUE_SCHEDULED_EDIT_ERROR, now], read_outbox_operation)
+                .storage()?
+                .collect::<rusqlite::Result<_>>()
+                .storage()?;
+            drop(statement);
+            transaction
+                .execute(
+                    "UPDATE pending_op SET edit_paused = 0 WHERE edit_paused = 1",
+                    [],
+                )
+                .storage()?;
+            Ok(overdue_sends)
         })
     }
 
@@ -465,22 +561,11 @@ impl Store {
                        AND kind = 'send'
                        AND json_extract(payload, '$.state') = 'sending'
                        AND (?1 IS NULL OR account_id = ?1)
-                     RETURNING id, account_id, payload, attempts, in_flight, failed, last_error, created_at",
+                     RETURNING id, account_id, payload, attempts, in_flight, failed, edit_paused, last_error, created_at",
                 )
                 .storage()?;
             let failed_sends: Vec<OutboxOperation> = statement
-                .query_map([account_id], |row| {
-                    Ok(OutboxOperation {
-                        id: row.get(0)?,
-                        account_id: row.get(1)?,
-                        payload: row.get(2)?,
-                        attempts: row.get(3)?,
-                        in_flight: row.get::<_, i64>(4)? != 0,
-                        failed: row.get::<_, i64>(5)? != 0,
-                        last_error: row.get(6)?,
-                        created_at: row.get(7)?,
-                    })
-                })
+                .query_map([account_id], read_outbox_operation)
                 .storage()?
                 .collect::<rusqlite::Result<_>>()
                 .storage()?;
@@ -505,7 +590,7 @@ impl WriteTx<'_> {
         query_operations_conn(
             self.transaction,
             "SELECT id, account_id, kind, payload, attempts FROM pending_op
-             WHERE account_id = ?1 AND kind = ?2 AND in_flight = 0 AND failed = 0 ORDER BY id",
+             WHERE account_id = ?1 AND kind = ?2 AND in_flight = 0 AND failed = 0 AND edit_paused = 0 ORDER BY id",
             params![account_id, kind],
         )
     }

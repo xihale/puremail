@@ -374,6 +374,7 @@ pub fn load_raw(store: &Store, op_id: i64, inline_raw: &str) -> Result<Vec<u8>> 
         .ok_or_else(|| mail_model::Error::InvalidInput("missing operation raw payload".into()))
 }
 
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub fn enqueue_send(
     store: &Store,
@@ -385,6 +386,31 @@ pub fn enqueue_send(
     state: SendState,
     scheduled_at: Option<i64>,
 ) -> Result<i64> {
+    enqueue_send_replacing(
+        store,
+        account_id,
+        raw,
+        envelope_from,
+        recipients,
+        subject,
+        state,
+        scheduled_at,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn enqueue_send_replacing(
+    store: &Store,
+    account_id: &str,
+    raw: &[u8],
+    envelope_from: String,
+    recipients: Vec<String>,
+    subject: String,
+    state: SendState,
+    scheduled_at: Option<i64>,
+    replace_outbox_op_id: Option<i64>,
+) -> Result<i64> {
     let operation = Operation::Send {
         raw: String::new(),
         envelope_from,
@@ -393,22 +419,27 @@ pub fn enqueue_send(
         state,
         scheduled_at,
     };
+    let mut rewrites = Vec::new();
+    if let Some(op_id) = replace_outbox_op_id {
+        rewrites.push(OperationRewrite::Remove { id: op_id });
+    }
     store.enqueue_operation_with_blob(
         account_id,
         operation.kind(),
         &serialize(&operation),
         raw,
-        &[],
+        &rewrites,
         scheduled_at.unwrap_or(0),
     )
 }
 
-pub fn enqueue_draft(
+pub fn enqueue_draft_replacing(
     store: &Store,
     account_id: &str,
     raw: String,
     message_id: String,
     replaces_email_id: Option<i64>,
+    replace_outbox_op_id: Option<i64>,
 ) -> Result<()> {
     let mut rewrites = Vec::new();
     for waiting in store.waiting_operations(account_id, "append_draft")? {
@@ -422,6 +453,9 @@ pub fn enqueue_draft(
         if waiting_replaces == replaces_email_id {
             rewrites.push(OperationRewrite::Remove { id: waiting.id });
         }
+    }
+    if let Some(op_id) = replace_outbox_op_id {
+        rewrites.push(OperationRewrite::Remove { id: op_id });
     }
     let operation = Operation::AppendDraft {
         raw: String::new(),

@@ -1846,7 +1846,10 @@ class FakeMailCoreGateway(
     private data class FakeOutboxEntry(
         val message: OutboxMessage,
         val draft: Draft,
+        val editPaused: Boolean = false,
     )
+
+    fun isOutboxEditPaused(opId: String): Boolean = outboxEntries.firstOrNull { it.message.id == opId }?.editPaused == true
 
     private val outboxEntries = mutableListOf<FakeOutboxEntry>()
 
@@ -1966,6 +1969,7 @@ class FakeMailCoreGateway(
     override suspend fun nextScheduledSendAt(): Long? =
         outboxEntries
             .asSequence()
+            .filter { !it.editPaused }
             .map { it.message }
             .filter { it.status == OutboxStatus.SCHEDULED && !it.inFlight }
             .mapNotNull { it.scheduledAt }
@@ -1976,7 +1980,8 @@ class FakeMailCoreGateway(
         val due =
             outboxEntries.filter { entry ->
                 val scheduledAt = entry.message.scheduledAt
-                entry.message.status == OutboxStatus.SCHEDULED &&
+                !entry.editPaused &&
+                    entry.message.status == OutboxStatus.SCHEDULED &&
                     !entry.message.inFlight &&
                     scheduledAt != null &&
                     scheduledAt <= now
@@ -2053,7 +2058,10 @@ class FakeMailCoreGateway(
         if (entry.message.inFlight) {
             throw MailCoreException.InvalidInput("send is currently in progress")
         }
-        outboxEntries.removeAt(idx)
+        if (entry.editPaused) {
+            throw MailCoreException.InvalidInput("message is currently being edited")
+        }
+        outboxEntries[idx] = entry.copy(editPaused = true)
         val failedCount = outboxEntries.count { it.message.status == OutboxStatus.FAILED }
         _events.tryEmit(
             CoreEvent.OutboxChanged(
@@ -2062,6 +2070,83 @@ class FakeMailCoreGateway(
             ),
         )
         return entry.draft
+    }
+
+    override suspend fun releaseOutboxEdit(opId: String) {
+        val idx = outboxEntries.indexOfFirst { it.message.id == opId && it.editPaused }
+        if (idx < 0) return
+        val entry = outboxEntries[idx]
+        val now = System.currentTimeMillis()
+        val scheduledAt = entry.message.scheduledAt
+        val overdueScheduled =
+            entry.message.status != OutboxStatus.FAILED &&
+                scheduledAt != null &&
+                scheduledAt <= now
+        val updatedMessage =
+            if (overdueScheduled) {
+                entry.message.copy(
+                    status = OutboxStatus.FAILED,
+                    lastError = "scheduled send time passed while editing",
+                )
+            } else {
+                entry.message
+            }
+        outboxEntries[idx] = entry.copy(message = updatedMessage, editPaused = false)
+        val failedCount = outboxEntries.count { it.message.status == OutboxStatus.FAILED }
+        _events.tryEmit(
+            CoreEvent.OutboxChanged(
+                accountId = entry.message.accountId,
+                failedCount = failedCount,
+            ),
+        )
+    }
+
+    override suspend fun commitOutboxEditSend(
+        opId: String,
+        draft: Draft,
+    ) {
+        val removed = outboxEntries.firstOrNull { it.message.id == opId }
+        outboxEntries.removeAll { it.message.id == opId }
+        send(draft)
+        if (removed != null) {
+            val failedCount = outboxEntries.count { it.message.status == OutboxStatus.FAILED }
+            _events.tryEmit(
+                CoreEvent.OutboxChanged(
+                    accountId = removed.message.accountId,
+                    failedCount = failedCount,
+                ),
+            )
+        }
+    }
+
+    override suspend fun commitOutboxEditScheduleSend(
+        opId: String,
+        draft: Draft,
+        scheduledAt: Long,
+    ): String {
+        if (scheduledAt <= System.currentTimeMillis()) {
+            throw MailCoreException.InvalidInput("scheduled time must be in the future")
+        }
+        outboxEntries.removeAll { it.message.id == opId }
+        return scheduleSend(draft, scheduledAt)
+    }
+
+    override suspend fun commitOutboxEditSaveDraft(
+        opId: String,
+        draft: Draft,
+    ) {
+        val removed = outboxEntries.firstOrNull { it.message.id == opId }
+        outboxEntries.removeAll { it.message.id == opId }
+        saveDraft(draft)
+        if (removed != null) {
+            val failedCount = outboxEntries.count { it.message.status == OutboxStatus.FAILED }
+            _events.tryEmit(
+                CoreEvent.OutboxChanged(
+                    accountId = removed.message.accountId,
+                    failedCount = failedCount,
+                ),
+            )
+        }
     }
 
     override suspend fun saveDraft(draft: Draft) {
