@@ -2124,8 +2124,7 @@ impl Engine {
         let not_a_list = || Error::InvalidInput("not from a mailing list".into());
         let unsubscribe = self
             .store
-            .body(email_id)?
-            .and_then(|body| body.unsubscribe)
+            .body_unsubscribe(email_id)?
             .ok_or_else(not_a_list)?;
         if let (true, Some(url)) = (unsubscribe.one_click, unsubscribe.https_url.as_deref())
             && post_one_click(url).is_ok()

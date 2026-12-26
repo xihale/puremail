@@ -1031,6 +1031,60 @@ fn web_only_unsubscribe_asks_the_app_to_open_it() {
 }
 
 #[test]
+fn unsubscribe_reads_only_unsubscribe_metadata_without_loading_body() {
+    let fixture = Fixture::new(STANDARD);
+    let (_, email_ids) = fixture.deliver(fixture.id(MailboxRole::Inbox), 19);
+    let email_id = email_ids[0];
+
+    // Missing email_body row returns InvalidInput without calling Store::body.
+    let before_missing = fixture.engine.store.body_read_count();
+    assert!(matches!(
+        fixture.engine.unsubscribe(email_id),
+        Err(Error::InvalidInput(_))
+    ));
+    assert_eq!(
+        fixture.engine.store.body_read_count(),
+        before_missing,
+        "unsubscribe must not call Store::body when body row is missing"
+    );
+
+    // Populated large body with unsubscribe metadata returns expected outcome without Store::body.
+    fixture
+        .engine
+        .store
+        .save_body(
+            email_id,
+            &RenderedBody {
+                html: Some(format!("<p>{}</p>", "Z".repeat(2 * 1024 * 1024))),
+                text: "W".repeat(256 * 1024),
+                bcc: Vec::new(),
+                has_remote_content: false,
+                attachments: vec![],
+                unsubscribe: Some(Unsubscribe {
+                    https_url: Some("https://x.example/narrow-unsub".into()),
+                    mailto: None,
+                    one_click: false,
+                }),
+                calendar: None,
+            },
+        )
+        .unwrap();
+
+    let before_present = fixture.engine.store.body_read_count();
+    assert_eq!(
+        fixture.engine.unsubscribe(email_id).unwrap(),
+        UnsubscribeOutcome::OpenInBrowser {
+            url: "https://x.example/narrow-unsub".into()
+        }
+    );
+    assert_eq!(
+        fixture.engine.store.body_read_count(),
+        before_present,
+        "unsubscribe must not call Store::body"
+    );
+}
+
+#[test]
 fn sending_makes_recipients_suggestions() {
     let fixture = Fixture::new(STANDARD);
     fixture.engine.send(draft_with(vec![])).unwrap();
