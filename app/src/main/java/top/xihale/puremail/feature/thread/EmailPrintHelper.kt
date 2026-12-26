@@ -13,6 +13,9 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.runtime.Immutable
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import top.xihale.puremail.R
 import top.xihale.puremail.core.Address
 import top.xihale.puremail.core.Attachment
@@ -116,13 +119,39 @@ object EmailPrintHelper {
             option = RegexOption.IGNORE_CASE,
         )
 
-    fun print(
+    suspend fun print(
         context: Context,
         jobTitle: String,
         messages: List<PrintableMessage>,
         allowRemoteImages: Boolean = messages.any { it.allowRemoteImages },
         timeFormat: TimeFormatPreference = TimeFormatPreference.SYSTEM,
         is24HourSystem: Boolean = true,
+        dispatcher: CoroutineDispatcher = Dispatchers.Default,
+        onError: (() -> Unit)? = null,
+        onPrintStarted: (() -> Unit)? = null,
+    ): WebView? =
+        printInternal(
+            context = context,
+            jobTitle = jobTitle,
+            messages = messages,
+            allowRemoteImages = allowRemoteImages,
+            timeFormat = timeFormat,
+            is24HourSystem = is24HourSystem,
+            dispatcher = dispatcher,
+            onError = onError,
+            onPrintStarted = onPrintStarted,
+        )
+
+    internal suspend fun printInternal(
+        context: Context,
+        jobTitle: String,
+        messages: List<PrintableMessage>,
+        allowRemoteImages: Boolean = messages.any { it.allowRemoteImages },
+        timeFormat: TimeFormatPreference = TimeFormatPreference.SYSTEM,
+        is24HourSystem: Boolean = true,
+        dispatcher: CoroutineDispatcher = Dispatchers.Default,
+        mainDispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
+        webViewFactory: (Context) -> WebView = { WebView(it) },
         onError: (() -> Unit)? = null,
         onPrintStarted: (() -> Unit)? = null,
     ): WebView? {
@@ -131,7 +160,8 @@ object EmailPrintHelper {
             return null
         }
 
-        val activityContext = findActivity(context) ?: context
+        val activity = findActivity(context)
+        val activityContext = activity ?: context
         val printManager = activityContext.getSystemService(Context.PRINT_SERVICE) as? PrintManager
         if (printManager == null) {
             onError?.invoke()
@@ -141,99 +171,114 @@ object EmailPrintHelper {
         val allowAnyRemoteImages = allowRemoteImages || messages.any { it.allowRemoteImages }
         val resources = context.resources
         val safeJobName = sanitizeJobName(jobTitle, fallback = DEFAULT_JOB_NAME)
-        val html =
-            buildPrintHtml(
-                threadSubject = jobTitle,
-                messages = messages,
-                allowRemoteImages = allowAnyRemoteImages,
-                timeFormat = timeFormat,
-                is24HourSystem = is24HourSystem,
-                fromLabel = resources.getString(R.string.thread_header_from),
-                toLabel = resources.getString(R.string.thread_header_to),
-                ccLabel = resources.getString(R.string.thread_header_cc),
-                dateLabel = resources.getString(R.string.thread_header_date),
-                noSubjectLabel = resources.getString(R.string.thread_no_subject),
-                attachmentsLabel = resources.getString(R.string.inbox_attachments_sheet_title),
-            )
+        val fromLabel = resources.getString(R.string.thread_header_from)
+        val toLabel = resources.getString(R.string.thread_header_to)
+        val ccLabel = resources.getString(R.string.thread_header_cc)
+        val dateLabel = resources.getString(R.string.thread_header_date)
+        val noSubjectLabel = resources.getString(R.string.thread_no_subject)
+        val attachmentsLabel = resources.getString(R.string.inbox_attachments_sheet_title)
 
-        return runCatching {
-            val webView = WebView(activityContext)
-            webView.setBackgroundColor(Color.WHITE)
-            webView.settings.apply {
-                javaScriptEnabled = false
-                allowFileAccess = false
-                allowContentAccess = false
-                domStorageEnabled = false
-                setSupportMultipleWindows(false)
-                safeBrowsingEnabled = true
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    isAlgorithmicDarkeningAllowed = false
-                }
-                mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                cacheMode =
-                    if (allowAnyRemoteImages) {
-                        WebSettings.LOAD_DEFAULT
-                    } else {
-                        WebSettings.LOAD_NO_CACHE
-                    }
-                blockNetworkLoads = !allowAnyRemoteImages
-                blockNetworkImage = !allowAnyRemoteImages
-                loadsImagesAutomatically = true
+        val html =
+            withContext(dispatcher) {
+                buildPrintHtml(
+                    threadSubject = jobTitle,
+                    messages = messages,
+                    allowRemoteImages = allowAnyRemoteImages,
+                    timeFormat = timeFormat,
+                    is24HourSystem = is24HourSystem,
+                    fromLabel = fromLabel,
+                    toLabel = toLabel,
+                    ccLabel = ccLabel,
+                    dateLabel = dateLabel,
+                    noSubjectLabel = noSubjectLabel,
+                    attachmentsLabel = attachmentsLabel,
+                )
             }
 
-            var printStarted = false
-            webView.webViewClient =
-                object : WebViewClient() {
-                    override fun shouldInterceptRequest(
-                        view: WebView,
-                        request: WebResourceRequest,
-                    ): WebResourceResponse? {
-                        val url = request.url?.toString()
-                        if (!HtmlSafetyPolicy.shouldAllowSubresourceRequest(url, allowAnyRemoteImages)) {
-                            return WebResourceResponse(
-                                "text/plain",
-                                "UTF-8",
-                                403,
-                                "Blocked",
-                                emptyMap(),
-                                ByteArrayInputStream(ByteArray(0)),
-                            )
-                        }
-                        return super.shouldInterceptRequest(view, request)
-                    }
+        return withContext(mainDispatcher) {
+            if (activity != null && (activity.isFinishing || activity.isDestroyed)) {
+                return@withContext null
+            }
 
-                    override fun shouldOverrideUrlLoading(
-                        view: WebView,
-                        request: WebResourceRequest,
-                    ): Boolean = true
-
-                    override fun onPageFinished(
-                        view: WebView,
-                        url: String?,
-                    ) {
-                        super.onPageFinished(view, url)
-                        if (printStarted) return
-                        printStarted = true
-                        runCatching {
-                            val adapter = view.createPrintDocumentAdapter(safeJobName)
-                            printManager.print(
-                                safeJobName,
-                                adapter,
-                                PrintAttributes.Builder().build(),
-                            )
-                        }.onSuccess {
-                            onPrintStarted?.invoke()
-                        }.onFailure {
-                            onError?.invoke()
-                        }
+            runCatching {
+                val webView = webViewFactory(activityContext)
+                webView.setBackgroundColor(Color.WHITE)
+                webView.settings.apply {
+                    javaScriptEnabled = false
+                    allowFileAccess = false
+                    allowContentAccess = false
+                    domStorageEnabled = false
+                    setSupportMultipleWindows(false)
+                    safeBrowsingEnabled = true
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        isAlgorithmicDarkeningAllowed = false
                     }
+                    mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                    cacheMode =
+                        if (allowAnyRemoteImages) {
+                            WebSettings.LOAD_DEFAULT
+                        } else {
+                            WebSettings.LOAD_NO_CACHE
+                        }
+                    blockNetworkLoads = !allowAnyRemoteImages
+                    blockNetworkImage = !allowAnyRemoteImages
+                    loadsImagesAutomatically = true
                 }
 
-            webView.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
-            webView
-        }.onFailure {
-            onError?.invoke()
-        }.getOrNull()
+                var printStarted = false
+                webView.webViewClient =
+                    object : WebViewClient() {
+                        override fun shouldInterceptRequest(
+                            view: WebView,
+                            request: WebResourceRequest,
+                        ): WebResourceResponse? {
+                            val url = request.url?.toString()
+                            if (!HtmlSafetyPolicy.shouldAllowSubresourceRequest(url, allowAnyRemoteImages)) {
+                                return WebResourceResponse(
+                                    "text/plain",
+                                    "UTF-8",
+                                    403,
+                                    "Blocked",
+                                    emptyMap(),
+                                    ByteArrayInputStream(ByteArray(0)),
+                                )
+                            }
+                            return super.shouldInterceptRequest(view, request)
+                        }
+
+                        override fun shouldOverrideUrlLoading(
+                            view: WebView,
+                            request: WebResourceRequest,
+                        ): Boolean = true
+
+                        override fun onPageFinished(
+                            view: WebView,
+                            url: String?,
+                        ) {
+                            super.onPageFinished(view, url)
+                            if (printStarted) return
+                            printStarted = true
+                            runCatching {
+                                val adapter = view.createPrintDocumentAdapter(safeJobName)
+                                printManager.print(
+                                    safeJobName,
+                                    adapter,
+                                    PrintAttributes.Builder().build(),
+                                )
+                            }.onSuccess {
+                                onPrintStarted?.invoke()
+                            }.onFailure {
+                                onError?.invoke()
+                            }
+                        }
+                    }
+
+                webView.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
+                webView
+            }.onFailure {
+                onError?.invoke()
+            }.getOrNull()
+        }
     }
 
     internal fun buildPrintHtml(
