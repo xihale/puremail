@@ -4,6 +4,8 @@ import android.text.format.DateFormat
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -23,11 +25,8 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.Icon
@@ -50,6 +49,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
@@ -73,6 +73,7 @@ import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.ConfirmDialog
 import top.xihale.puremail.ui.components.EmptyState
 import top.xihale.puremail.ui.components.StationeryIconBadgeShape
+import top.xihale.puremail.ui.components.StationeryPillButton
 import top.xihale.puremail.ui.components.horizontalCutoutPadding
 import top.xihale.puremail.ui.components.thingsPaperBorder
 import top.xihale.puremail.ui.components.thingsPaperShadowElevation
@@ -445,8 +446,9 @@ private fun OutboxSectionHeader(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun OutboxMessageCard(
+internal fun OutboxMessageCard(
     message: OutboxMessage,
     accountEmail: String?,
     formattedTime: String,
@@ -621,18 +623,16 @@ private fun OutboxMessageCard(
                 }
             }
 
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+                verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
             ) {
                 if (isScheduled) {
-                    Button(
+                    StationeryPillButton(
                         onClick = onReschedule,
                         enabled = actionsEnabled,
-                        shape = CircleShape,
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-                        modifier = Modifier.height(36.dp),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.Schedule,
@@ -648,12 +648,10 @@ private fun OutboxMessageCard(
                 }
 
                 if (isFailed) {
-                    Button(
+                    StationeryPillButton(
                         onClick = onRetry,
                         enabled = actionsEnabled,
-                        shape = CircleShape,
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
-                        modifier = Modifier.height(36.dp),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Refresh,
@@ -668,17 +666,12 @@ private fun OutboxMessageCard(
                     }
                 }
 
-                FilledTonalButton(
+                StationeryPillButton(
                     onClick = onEdit,
                     enabled = actionsEnabled && !isSending,
-                    shape = CircleShape,
-                    colors =
-                        ButtonDefaults.filledTonalButtonColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                            contentColor = MaterialTheme.colorScheme.onSurface,
-                        ),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
-                    modifier = Modifier.height(36.dp),
+                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Edit,
@@ -692,16 +685,12 @@ private fun OutboxMessageCard(
                     )
                 }
 
-                TextButton(
+                StationeryPillButton(
                     onClick = onCancel,
                     enabled = actionsEnabled && !isSending,
-                    shape = CircleShape,
-                    colors =
-                        ButtonDefaults.textButtonColors(
-                            contentColor = MaterialTheme.colorScheme.error,
-                        ),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                    modifier = Modifier.height(36.dp),
+                    containerColor = Color.Transparent,
+                    contentColor = MaterialTheme.colorScheme.error,
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                 ) {
                     Text(
                         text = stringResource(R.string.outbox_action_cancel),

@@ -3,8 +3,11 @@ package top.xihale.puremail.feature.inbox
 import app.cash.turbine.test
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -15,6 +18,7 @@ import org.junit.Rule
 import org.junit.Test
 import top.xihale.puremail.R
 import top.xihale.puremail.core.Address
+import top.xihale.puremail.core.Attachment
 import top.xihale.puremail.core.Category
 import top.xihale.puremail.core.DeliveryMode
 import top.xihale.puremail.core.Destination
@@ -36,6 +40,7 @@ import top.xihale.puremail.data.UndoManager
 import top.xihale.puremail.feature.thread.ThreadEvent
 import top.xihale.puremail.feature.thread.ThreadTriageAction
 import top.xihale.puremail.feature.thread.ThreadViewModel
+import java.util.concurrent.atomic.AtomicInteger
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ThreadViewModelTest {
@@ -964,6 +969,227 @@ class ThreadViewModelTest {
 
                 val event = awaitItem() as ThreadEvent.ShowMessageRes
                 assertEquals(R.string.error_network, event.resId)
+                assertFalse(vm.uiState.value.isPreparingPrint)
+                cancelAndIgnoreRemainingEvents()
+            }
+        }
+
+    @Test
+    fun printThreadSingleFlightIgnoresDuplicateTapsAndTracksPreparingState() =
+        runTest {
+            val delegate = FakeMailCoreGateway(seedSampleData = true)
+            val bodyGate = CompletableDeferred<RenderedBody>()
+            val fetchCount = AtomicInteger(0)
+            val gatedGateway =
+                object : MailCoreGateway by delegate {
+                    override suspend fun body(emailId: String): RenderedBody {
+                        if (emailId == "101") {
+                            fetchCount.incrementAndGet()
+                            return bodyGate.await()
+                        }
+                        return delegate.body(emailId)
+                    }
+                }
+            val settings = InMemorySettingsRepository()
+            val repo =
+                MailRepository(
+                    gateway = gatedGateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settings,
+                    undoManager = UndoManager(scope = backgroundScope),
+                    scope = backgroundScope,
+                )
+            repo.boot(prefetchUi = false)
+
+            val vm = ThreadViewModel(repo, settings, threadId = "201", mailboxId = "1")
+            advanceUntilIdle()
+            assertFalse(vm.uiState.value.isPreparingPrint)
+
+            vm.events.test {
+                vm.printThread()
+                runCurrent()
+                assertTrue(vm.uiState.value.isPreparingPrint)
+
+                // Repeated taps while preparing must not trigger duplicate fetches or events.
+                vm.printThread()
+                vm.printMessage("102")
+                runCurrent()
+                assertEquals(1, fetchCount.get())
+
+                bodyGate.complete(delegate.body("101"))
+                advanceUntilIdle()
+
+                val firstEvent = awaitItem() as ThreadEvent.PrintDocument
+                assertEquals(2, firstEvent.messages.size)
+                // Remains preparing until UI signals print dialog started or failed.
+                assertTrue(vm.uiState.value.isPreparingPrint)
+
+                // Still guarded before onPrintFinished().
+                vm.printMessage("102")
+                advanceUntilIdle()
+                expectNoEvents()
+
+                vm.onPrintFinished()
+                assertFalse(vm.uiState.value.isPreparingPrint)
+
+                // Subsequent print request now succeeds.
+                vm.printMessage("102")
+                advanceUntilIdle()
+                val secondEvent = awaitItem() as ThreadEvent.PrintDocument
+                assertEquals(1, secondEvent.messages.size)
+                cancelAndIgnoreRemainingEvents()
+            }
+        }
+
+    @Test
+    fun printThreadFetchesUncachedBodiesConcurrentlyWithBoundedParallelism() =
+        runTest {
+            val delegate = FakeMailCoreGateway(seedSampleData = true)
+            val testDispatcher = StandardTestDispatcher(testScheduler)
+            val syntheticEmails =
+                (1..6).map { idx ->
+                    EmailSummary(
+                        id = "p-$idx",
+                        accountId = "acc-1",
+                        threadId = "t-parallel",
+                        subject = "Parallel print thread",
+                        from = listOf(Address(name = "Sender $idx", email = "sender$idx@example.com")),
+                        to = listOf(Address(email = "me@example.com")),
+                        cc = emptyList(),
+                        receivedAt = 1_765_850_000_000.0 + idx * 1000.0,
+                        preview = "Preview $idx",
+                        isSeen = true,
+                        isFlagged = false,
+                        hasAttachment = false,
+                        isDraft = false,
+                    )
+                }
+            val inFlight = AtomicInteger(0)
+            val maxObservedConcurrency = AtomicInteger(0)
+            val parallelGateway =
+                object : MailCoreGateway by delegate {
+                    override suspend fun threadEmails(
+                        threadId: String,
+                        contextMailboxId: String?,
+                    ): List<EmailSummary> =
+                        if (threadId == "t-parallel") {
+                            syntheticEmails
+                        } else {
+                            delegate.threadEmails(threadId, contextMailboxId)
+                        }
+
+                    override suspend fun body(emailId: String): RenderedBody {
+                        if (emailId.startsWith("p-")) {
+                            val current = inFlight.incrementAndGet()
+                            maxObservedConcurrency.accumulateAndGet(current, ::maxOf)
+                            try {
+                                delay(100)
+                                return RenderedBody(
+                                    html = "<p>Body $emailId</p>",
+                                    text = "Body $emailId",
+                                )
+                            } finally {
+                                inFlight.decrementAndGet()
+                            }
+                        }
+                        return delegate.body(emailId)
+                    }
+                }
+            val settings = InMemorySettingsRepository()
+            val repo =
+                MailRepository(
+                    gateway = parallelGateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settings,
+                    undoManager = UndoManager(scope = backgroundScope),
+                    scope = backgroundScope,
+                    ioDispatcher = testDispatcher,
+                )
+            repo.boot(prefetchUi = false)
+
+            val vm =
+                ThreadViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    threadId = "t-parallel",
+                    mailboxId = "1",
+                    ioDispatcher = testDispatcher,
+                )
+            advanceUntilIdle()
+            // Latest message (p-6) was preloaded; reset max counter before printThread() fetches p-1..p-5.
+            maxObservedConcurrency.set(0)
+
+            vm.events.test {
+                vm.printThread()
+                advanceUntilIdle()
+
+                val event = awaitItem() as ThreadEvent.PrintDocument
+                assertEquals(6, event.messages.size)
+                assertEquals(
+                    (1..6).map { "Body p-$it" },
+                    event.messages.map { it.textBody },
+                )
+                assertTrue(
+                    "Expected parallel body loading, max concurrency was ${maxObservedConcurrency.get()}",
+                    maxObservedConcurrency.get() > 1,
+                )
+                assertTrue(
+                    "Expected bounded parallelism <= ${ThreadViewModel.PRINT_BODY_LOAD_PARALLELISM}, was ${maxObservedConcurrency.get()}",
+                    maxObservedConcurrency.get() <= ThreadViewModel.PRINT_BODY_LOAD_PARALLELISM,
+                )
+                cancelAndIgnoreRemainingEvents()
+            }
+        }
+
+    @Test
+    fun printThreadCarriesAttachmentsAndMixedPerMessageRemoteImagePolicy() =
+        runTest {
+            val delegate = FakeMailCoreGateway(seedSampleData = true)
+            val attachment =
+                Attachment(
+                    index = 0,
+                    filename = "invoice.pdf",
+                    mimeType = "application/pdf",
+                    size = 4096.0,
+                )
+            val attachmentGateway =
+                object : MailCoreGateway by delegate {
+                    override suspend fun body(emailId: String): RenderedBody {
+                        val base = delegate.body(emailId)
+                        return if (emailId == "101") {
+                            base.copy(attachments = listOf(attachment))
+                        } else {
+                            base
+                        }
+                    }
+                }
+            val settings = InMemorySettingsRepository()
+            val repo =
+                MailRepository(
+                    gateway = attachmentGateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settings,
+                    undoManager = UndoManager(scope = backgroundScope),
+                    scope = backgroundScope,
+                )
+            repo.boot(prefetchUi = false)
+
+            val vm = ThreadViewModel(repo, settings, threadId = "201", mailboxId = "1")
+            advanceUntilIdle()
+
+            // Allow remote images only on message "101", keeping "102" blocked.
+            vm.allowRemoteImages("101")
+
+            vm.events.test {
+                vm.printThread()
+                advanceUntilIdle()
+
+                val event = awaitItem() as ThreadEvent.PrintDocument
+                assertEquals(2, event.messages.size)
+                assertTrue(event.allowRemoteImages)
+                assertTrue(event.messages[0].allowRemoteImages)
+                assertEquals(listOf(attachment), event.messages[0].attachments)
+                assertFalse(event.messages[1].allowRemoteImages)
                 cancelAndIgnoreRemainingEvents()
             }
         }

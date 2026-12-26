@@ -1,22 +1,33 @@
 package top.xihale.puremail.navigation
 
+import android.text.format.DateFormat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.Serializable
+import top.xihale.puremail.R
 import top.xihale.puremail.core.Category
 import top.xihale.puremail.core.InboxListItem
 import top.xihale.puremail.core.OutgoingAttachment
@@ -32,6 +43,7 @@ import top.xihale.puremail.feature.compose.ComposeInitialParams
 import top.xihale.puremail.feature.compose.ComposeMode
 import top.xihale.puremail.feature.compose.ComposeScreen
 import top.xihale.puremail.feature.compose.formatAddressForPrefill
+import top.xihale.puremail.feature.compose.formatScheduledSendTimestamp
 import top.xihale.puremail.feature.inbox.BurstDigestScreen
 import top.xihale.puremail.feature.inbox.MailboxScreen
 import top.xihale.puremail.feature.onboarding.OnboardingScreen
@@ -63,6 +75,9 @@ import top.xihale.puremail.feature.thread.ThreadPagerScreen
 import top.xihale.puremail.feature.thread.ThreadPagerViewModel
 import top.xihale.puremail.feature.thread.threadPagerViewModelExtras
 import top.xihale.puremail.theme.LocalReduceMotion
+import top.xihale.puremail.ui.components.PureMailSnackbarHost
+import top.xihale.puremail.ui.components.ScheduledSendSnackbarVisuals
+import java.io.File
 
 /**
  * Type-safe routes used inside the single-Activity [PureMailNavHost].
@@ -85,6 +100,7 @@ sealed interface Route {
     @Serializable
     data class AddAccountCredentials(
         val providerName: String = EmailProvider.GOOGLE.name,
+        val returnToCaller: Boolean = false,
     ) : Route
 
     @Serializable
@@ -440,29 +456,109 @@ fun PureMailNavHost(
         onActionConsumed()
     }
 
-    PredictiveBackNavContainer(
-        controller = controller,
-        reduceMotion = reduceMotion,
-        modifier = modifier,
-    ) { route ->
-        PureMailRouteContent(
-            route = route,
-            mailRepository = mailRepository,
-            settingsRepository = settingsRepository,
-            secretStore = secretStore,
-            onNavigate = navigateTo,
-            onNavigateBack = {
-                if (route is Route.PermissionSetup && !route.fromSettings) {
-                    onSetupGuideCompleted()
-                    resetToRoot()
-                } else {
-                    navigateBack()
-                }
-            },
-            onResetToRoot = resetToRoot,
-            settingsViewModelOwner = settingsViewModelOwner,
-            diagnosticLogStore = resolvedDiagnosticLogStore,
+    val rootSnackbarHostState = remember { SnackbarHostState() }
+    RootSendConfirmationEffect(
+        mailRepository = mailRepository,
+        settingsRepository = settingsRepository,
+        snackbarHostState = rootSnackbarHostState,
+    )
+
+    Box(modifier = modifier.fillMaxSize()) {
+        PredictiveBackNavContainer(
+            controller = controller,
+            reduceMotion = reduceMotion,
+            modifier = Modifier.fillMaxSize(),
+        ) { route ->
+            PureMailRouteContent(
+                route = route,
+                mailRepository = mailRepository,
+                settingsRepository = settingsRepository,
+                secretStore = secretStore,
+                onNavigate = navigateTo,
+                onNavigateBack = {
+                    if (route is Route.PermissionSetup && !route.fromSettings) {
+                        onSetupGuideCompleted()
+                        resetToRoot()
+                    } else {
+                        navigateBack()
+                    }
+                },
+                onResetToRoot = resetToRoot,
+                settingsViewModelOwner = settingsViewModelOwner,
+                diagnosticLogStore = resolvedDiagnosticLogStore,
+            )
+        }
+
+        PureMailSnackbarHost(
+            hostState = rootSnackbarHostState,
+            modifier =
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(bottom = 84.dp),
         )
+    }
+}
+
+@Composable
+internal fun RootSendConfirmationEffect(
+    mailRepository: MailRepository,
+    settingsRepository: SettingsRepository,
+    snackbarHostState: SnackbarHostState,
+) {
+    val context = LocalContext.current
+    val resources = LocalResources.current
+    val settings by settingsRepository.settings.collectAsStateWithLifecycle()
+    val latestSettings by rememberUpdatedState(settings)
+
+    // Outgoing message queued snackbar (from Compose)
+    LaunchedEffect(mailRepository, snackbarHostState) {
+        mailRepository.sendQueuedEvents.collect {
+            snackbarHostState.showSnackbar(
+                message = resources.getString(R.string.compose_queued_snackbar),
+                duration = SnackbarDuration.Short,
+            )
+        }
+    }
+
+    // Scheduled send confirmation snackbar with Undo action (from Compose across all entry points)
+    LaunchedEffect(mailRepository, snackbarHostState) {
+        mailRepository.scheduledSendEvents.collect { event ->
+            val formattedTime =
+                formatScheduledSendTimestamp(
+                    epochMillis = event.scheduledAtMillis,
+                    timeFormat = latestSettings.timeFormat,
+                    is24HourSystem = DateFormat.is24HourFormat(context),
+                )
+            val result =
+                snackbarHostState.showSnackbar(
+                    ScheduledSendSnackbarVisuals(
+                        message = resources.getString(R.string.schedule_send_snackbar, formattedTime),
+                        actionLabel = resources.getString(R.string.schedule_send_snackbar_undo),
+                        duration = SnackbarDuration.Long,
+                    ),
+                )
+            if (result == SnackbarResult.ActionPerformed) {
+                val attachmentDir =
+                    File(context.cacheDir, "outbox_edit_attachments")
+                        .apply { mkdirs() }
+                        .absolutePath
+                try {
+                    mailRepository.cancelScheduledSend(event.opId, attachmentDir)
+                    snackbarHostState.showSnackbar(
+                        message = resources.getString(R.string.schedule_send_snackbar_undone),
+                        duration = SnackbarDuration.Short,
+                    )
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    snackbarHostState.showSnackbar(
+                        message = resources.getString(R.string.schedule_send_snackbar_undo_failed),
+                        duration = SnackbarDuration.Short,
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -520,7 +616,12 @@ fun PureMailRouteContent(
                     hasExistingAccounts = accounts.isNotEmpty(),
                     showResultInDialog = true,
                     onOpenAddAccount = { provider ->
-                        onNavigate(Route.AddAccount(provider.name))
+                        onNavigate(
+                            Route.AddAccountCredentials(
+                                providerName = provider.name,
+                                returnToCaller = true,
+                            ),
+                        )
                     },
                     onContinueToInbox = onResetToRoot,
                 )
@@ -560,14 +661,21 @@ fun PureMailRouteContent(
                     onOAuthCallbackConsumed = {
                         RouteLaunchState.pendingOAuthCallback.value = null
                         RouteLaunchState.pendingOAuthProviderName = null
+                        RouteLaunchState.pendingOAuthReturnToCaller = false
                     },
                     onNavigateBack = {
                         RouteLaunchState.pendingOAuthProviderName = null
+                        RouteLaunchState.pendingOAuthReturnToCaller = false
                         onNavigateBack()
                     },
                     onAccountAdded = {
                         RouteLaunchState.pendingOAuthProviderName = null
-                        onResetToRoot()
+                        RouteLaunchState.pendingOAuthReturnToCaller = false
+                        if (route.returnToCaller) {
+                            onNavigateBack()
+                        } else {
+                            onResetToRoot()
+                        }
                     },
                 )
             }
@@ -824,9 +932,11 @@ fun PureMailRouteContent(
             }
 
             is Route.MessageFile -> {
+                val settings by settingsRepository.settings.collectAsStateWithLifecycle()
                 MessageFileScreen(
                     mailRepository = mailRepository,
                     filePath = route.filePath,
+                    settings = settings,
                     onBack = onNavigateBack,
                     onOpenAttachment = { emlPath, attachment ->
                         onNavigate(
@@ -939,6 +1049,7 @@ fun PureMailRouteContent(
                     reauthCallbackUrl = matchingReauthUrl,
                     onReauthStarted = { id ->
                         RouteLaunchState.pendingOAuthProviderName = null
+                        RouteLaunchState.pendingOAuthReturnToCaller = false
                         RouteLaunchState.pendingReauthAccountId = id
                     },
                     onReauthCallbackConsumed = { RouteLaunchState.pendingReauthCallback.value = null },
@@ -1026,7 +1137,12 @@ fun PureMailRouteContent(
                     secretStore = secretStore,
                     onNavigateBack = onNavigateBack,
                     onOpenAddAccount = { provider ->
-                        onNavigate(Route.AddAccount(provider.name))
+                        onNavigate(
+                            Route.AddAccountCredentials(
+                                providerName = provider.name,
+                                returnToCaller = true,
+                            ),
+                        )
                     },
                 )
             }
@@ -1107,18 +1223,26 @@ internal fun handleOAuthCallbackAction(
     if (reauthAccountId != null) {
         RouteLaunchState.pendingReauthAccountId = null
         RouteLaunchState.pendingOAuthProviderName = null
+        RouteLaunchState.pendingOAuthReturnToCaller = false
         RouteLaunchState.pendingReauthCallback.value = reauthAccountId to callbackUrl
         controller.push(Route.SettingsAccountDetail(accountId = reauthAccountId))
         return
     }
 
+    val returnToCaller = RouteLaunchState.pendingOAuthReturnToCaller
+    RouteLaunchState.pendingOAuthReturnToCaller = false
     RouteLaunchState.pendingOAuthCallback.value = callbackUrl
     if (!controller.popTo { it is Route.AddAccountCredentials }) {
         val providerName =
             RouteLaunchState.pendingOAuthProviderName
                 ?.takeIf { it.isNotBlank() }
                 ?: EmailProvider.GOOGLE.name
-        controller.push(Route.AddAccountCredentials(providerName = providerName))
+        controller.push(
+            Route.AddAccountCredentials(
+                providerName = providerName,
+                returnToCaller = returnToCaller,
+            ),
+        )
     }
 }
 

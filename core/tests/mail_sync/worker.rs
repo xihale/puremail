@@ -2294,9 +2294,18 @@ async fn locate_on_server_groups_by_mailbox_batches_searches_and_preserves_dupli
         },
     ];
 
-    let located = locate_on_server_with(&mut client, &store, &sources)
+    let before_reads = store.read_query_count();
+    let (located, remote_names) = locate_on_server_with(&mut client, &store, &sources)
         .await
         .unwrap();
+    let reads = store.read_query_count() - before_reads;
+
+    // Exactly 2 batched SQLite read queries (email_message_ids + mailbox_remote_names) instead of N + M.
+    assert_eq!(reads, 2);
+    assert_eq!(
+        remote_names,
+        HashMap::from([(inbox.id, "INBOX".to_owned()), (sent.id, "Sent".to_owned())])
+    );
 
     // Grouped by mailbox: exactly 1 batched call per mailbox (2 total instead of 5).
     assert_eq!(client.calls.len(), 2, "{:?}", client.calls);
@@ -2323,6 +2332,308 @@ async fn locate_on_server_groups_by_mailbox_batches_searches_and_preserves_dupli
             (sent.id, sent_email_id, Some(77)),
         ]
     );
+}
+
+#[tokio::test]
+async fn locate_on_server_handles_edge_cases_and_throttles_via_bg_blocking() {
+    struct NoopLocateClient {
+        calls: usize,
+        semaphore: Option<Arc<Semaphore>>,
+    }
+
+    impl MessageLocateClient for NoopLocateClient {
+        async fn locate_in_mailbox(
+            &mut self,
+            _remote_name: &str,
+            _message_ids: &[&str],
+        ) -> Result<HashMap<String, Vec<u32>>> {
+            self.calls += 1;
+            Ok(HashMap::new())
+        }
+
+        fn blocking_semaphore(&self) -> Option<Arc<Semaphore>> {
+            self.semaphore.clone()
+        }
+    }
+
+    let (store, _, inbox, sent) = setup_fake_sync();
+    let now = now_millis();
+    let msg_with_mid = fetched_message(FetchedSummary {
+        uid: 1001,
+        flags: mail_model::Flags::default(),
+        internal_date: Some(now),
+        size: 64,
+        header: b"Message-ID: <valid@example.com>\r\nSubject: Valid\r\n\r\n".to_vec(),
+        text: Vec::new(),
+        preview: None,
+        has_attachment: Some(false),
+        has_calendar: None,
+    });
+    let msg_without_mid = fetched_message(FetchedSummary {
+        uid: 1002,
+        flags: mail_model::Flags::default(),
+        internal_date: Some(now),
+        size: 64,
+        header: b"Subject: Missing Mid\r\n\r\n".to_vec(),
+        text: Vec::new(),
+        preview: None,
+        has_attachment: Some(false),
+        has_calendar: None,
+    });
+    store
+        .insert_messages("alice", inbox.id, &[msg_with_mid, msg_without_mid])
+        .unwrap();
+    let locs = store.locations(&[1, 2]).unwrap();
+    let valid_email_id = locs.iter().find(|l| l.uid == Some(1001)).unwrap().email_id;
+    let null_mid_email_id = locs.iter().find(|l| l.uid == Some(1002)).unwrap().email_id;
+
+    let mut client = NoopLocateClient {
+        calls: 0,
+        semaphore: None,
+    };
+
+    // 1. Empty sources: 0 SQLite queries, 0 IMAP calls.
+    let before = store.read_query_count();
+    let (located, remote_names) = locate_on_server_with(&mut client, &store, &[])
+        .await
+        .unwrap();
+    assert_eq!(store.read_query_count() - before, 0);
+    assert!(located.is_empty());
+    assert!(remote_names.is_empty());
+    assert_eq!(client.calls, 0);
+
+    // 2. All sources already have UIDs: skips email_message_ids (only 1 read query for mailboxes).
+    let resolved_sources = vec![
+        Source {
+            email_id: valid_email_id,
+            mailbox_id: inbox.id,
+            uid: Some(1001),
+            uidvalidity: Some(1),
+        },
+        Source {
+            email_id: null_mid_email_id,
+            mailbox_id: sent.id,
+            uid: Some(2001),
+            uidvalidity: Some(1),
+        },
+    ];
+    let before = store.read_query_count();
+    let (located, remote_names) = locate_on_server_with(&mut client, &store, &resolved_sources)
+        .await
+        .unwrap();
+    assert_eq!(store.read_query_count() - before, 1);
+    assert_eq!(located, resolved_sources);
+    assert_eq!(
+        remote_names,
+        HashMap::from([(inbox.id, "INBOX".to_owned()), (sent.id, "Sent".to_owned())])
+    );
+    assert_eq!(client.calls, 0);
+
+    // 3. Missing mailbox ID returns Error::NotFound for both resolved and unresolved sources.
+    let missing_mailbox_resolved = vec![Source {
+        email_id: valid_email_id,
+        mailbox_id: 999_999,
+        uid: Some(1001),
+        uidvalidity: Some(1),
+    }];
+    assert!(matches!(
+        locate_on_server_with(&mut client, &store, &missing_mailbox_resolved).await,
+        Err(Error::NotFound)
+    ));
+    let missing_mailbox_unresolved = vec![Source {
+        email_id: valid_email_id,
+        mailbox_id: 999_999,
+        uid: None,
+        uidvalidity: None,
+    }];
+    assert!(matches!(
+        locate_on_server_with(&mut client, &store, &missing_mailbox_unresolved).await,
+        Err(Error::NotFound)
+    ));
+
+    // 4. Sources with NULL or missing message_id are omitted without error.
+    let null_or_missing_mid_sources = vec![
+        Source {
+            email_id: null_mid_email_id,
+            mailbox_id: 999_999,
+            uid: None,
+            uidvalidity: None,
+        },
+        Source {
+            email_id: 888_888,
+            mailbox_id: inbox.id,
+            uid: None,
+            uidvalidity: None,
+        },
+    ];
+    let (located, _) = locate_on_server_with(&mut client, &store, &null_or_missing_mid_sources)
+        .await
+        .unwrap();
+    assert!(located.is_empty());
+    assert_eq!(client.calls, 0);
+
+    // 5. Respects blocking_semaphore throttling (waits for permit when saturated).
+    let sem = Arc::new(Semaphore::new(1));
+    let held_permit = sem.clone().acquire_owned().await.unwrap();
+    let store_for_task = Arc::clone(&store);
+    let sources_for_task = resolved_sources.clone();
+    let mut throttled_client = NoopLocateClient {
+        calls: 0,
+        semaphore: Some(Arc::clone(&sem)),
+    };
+    let handle = tokio::spawn(async move {
+        locate_on_server_with(&mut throttled_client, &store_for_task, &sources_for_task).await
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    assert!(
+        !handle.is_finished(),
+        "locate_on_server_with must wait for bg_blocking semaphore"
+    );
+    drop(held_permit);
+    let (located, remote_names) = handle.await.unwrap().unwrap();
+    assert_eq!(located.len(), 2);
+    assert_eq!(remote_names.len(), 2);
+}
+
+#[tokio::test]
+async fn benchmark_locate_on_server_100_unresolved_across_5_mailboxes() {
+    struct BenchLocateClient {
+        uids_by_mailbox: HashMap<String, HashMap<String, Vec<u32>>>,
+    }
+
+    impl MessageLocateClient for BenchLocateClient {
+        async fn locate_in_mailbox(
+            &mut self,
+            remote_name: &str,
+            message_ids: &[&str],
+        ) -> Result<HashMap<String, Vec<u32>>> {
+            let Some(mailbox_map) = self.uids_by_mailbox.get(remote_name) else {
+                return Ok(HashMap::new());
+            };
+            let mut out = HashMap::with_capacity(message_ids.len());
+            for mid in message_ids {
+                let key = mid.to_ascii_lowercase();
+                if let Some(uids) = mailbox_map.get(&key) {
+                    out.insert(key, uids.clone());
+                }
+            }
+            Ok(out)
+        }
+    }
+
+    let (store, _, _, _) = setup_fake_sync();
+    let mailbox_names = ["INBOX", "Sent", "Archive", "Projects", "Receipts"];
+    let remote_mailboxes: Vec<mail_model::RemoteMailbox> = mailbox_names
+        .iter()
+        .enumerate()
+        .map(|(i, name)| mail_model::RemoteMailbox {
+            remote_name: (*name).into(),
+            name: (*name).into(),
+            depth: 0,
+            role: match i {
+                0 => Some(MailboxRole::Inbox),
+                1 => Some(MailboxRole::Sent),
+                2 => Some(MailboxRole::Archive),
+                _ => None,
+            },
+            selectable: true,
+        })
+        .collect();
+    store.replace_mailboxes("alice", &remote_mailboxes).unwrap();
+    let mailboxes = store.list_mailboxes(Some("alice")).unwrap();
+    assert_eq!(mailboxes.len(), 5);
+
+    let now = now_millis();
+    let mut sources = Vec::with_capacity(100);
+    let mut uids_by_mailbox: HashMap<String, HashMap<String, Vec<u32>>> = HashMap::new();
+    let mut next_uid = 1u32;
+    for mb in &mailboxes {
+        let mut batch = Vec::with_capacity(20);
+        for i in 0..20 {
+            let uid = next_uid;
+            next_uid += 1;
+            let mid = format!("bench-{}-{i}@example.com", mb.id);
+            batch.push(fetched_message(FetchedSummary {
+                uid,
+                flags: mail_model::Flags::default(),
+                internal_date: Some(now + i64::from(uid)),
+                size: 64,
+                header: format!("Message-ID: <{mid}>\r\nSubject: Bench {uid}\r\n\r\n").into_bytes(),
+                text: Vec::new(),
+                preview: None,
+                has_attachment: Some(false),
+                has_calendar: None,
+            }));
+            uids_by_mailbox
+                .entry(mb.remote_name.clone())
+                .or_default()
+                .insert(mid.to_ascii_lowercase(), vec![uid]);
+        }
+        store.insert_messages("alice", mb.id, &batch).unwrap();
+    }
+    let all_ids: Vec<i64> = (1..=100).collect();
+    for loc in store.locations(&all_ids).unwrap() {
+        sources.push(Source {
+            email_id: loc.email_id,
+            mailbox_id: loc.mailbox_id,
+            uid: None,
+            uidvalidity: None,
+        });
+    }
+    assert_eq!(sources.len(), 100);
+
+    // Measure legacy N + 2M sequential run_blocking lookups (100 email_message_id + 5 mailbox + 5 mailbox in Move/Delete).
+    let legacy_reads_before = store.read_query_count();
+    let legacy_start = std::time::Instant::now();
+    let mut legacy_mailboxes: BTreeMap<i64, Vec<String>> = BTreeMap::new();
+    for source in &sources {
+        let store_clone = Arc::clone(&store);
+        let email_id = source.email_id;
+        let mid = run_blocking(move || store_clone.email_message_id(email_id))
+            .await
+            .unwrap()
+            .unwrap();
+        legacy_mailboxes
+            .entry(source.mailbox_id)
+            .or_default()
+            .push(mid);
+    }
+    for &mailbox_id in legacy_mailboxes.keys() {
+        let store_clone = Arc::clone(&store);
+        let _ = run_blocking(move || Ok(store_clone.mailbox(mailbox_id)?.remote_name))
+            .await
+            .unwrap();
+    }
+    for &mailbox_id in legacy_mailboxes.keys() {
+        let store_clone = Arc::clone(&store);
+        let _ = run_blocking(move || Ok(store_clone.mailbox(mailbox_id)?.remote_name))
+            .await
+            .unwrap();
+    }
+    let legacy_elapsed = legacy_start.elapsed();
+    let legacy_reads = store.read_query_count() - legacy_reads_before;
+
+    // Measure batched locate_on_server_with (includes remote_names reused by Move/Delete).
+    let mut client = BenchLocateClient { uids_by_mailbox };
+    let batched_reads_before = store.read_query_count();
+    let batched_start = std::time::Instant::now();
+    let (located, remote_names) = locate_on_server_with(&mut client, &store, &sources)
+        .await
+        .unwrap();
+    for (mailbox_id, _mailbox_sources) in group_sources_by_mailbox(&located) {
+        let _remote_name = remote_names.get(&mailbox_id).unwrap();
+    }
+    let batched_elapsed = batched_start.elapsed();
+    let batched_reads = store.read_query_count() - batched_reads_before;
+
+    eprintln!(
+        "[BENCH locate_on_server 100 emails / 5 mailboxes] legacy={legacy_elapsed:?} ({legacy_reads} queries) vs batched={batched_elapsed:?} ({batched_reads} queries)"
+    );
+
+    assert_eq!(located.len(), 100);
+    assert_eq!(remote_names.len(), 5);
+    assert_eq!(legacy_reads, 110);
+    assert_eq!(batched_reads, 2);
 }
 
 fn seed_cached_mailbox_with_older_uids(

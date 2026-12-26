@@ -194,6 +194,33 @@ impl Store {
         mailbox_conn(&connection, mailbox_id)
     }
 
+    pub fn mailbox_remote_names(&self, mailbox_ids: &[i64]) -> Result<HashMap<i64, String>> {
+        if mailbox_ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let ids_json = serde_json::to_string(mailbox_ids)
+            .map_err(|error| Error::Storage(error.to_string()))?;
+        let connection = self.read();
+        let mut statement = connection
+            .prepare_cached(
+                "SELECT DISTINCT m.id, m.remote_name
+                 FROM mailbox m
+                 JOIN json_each(?1) ids ON m.id = ids.value",
+            )
+            .storage()?;
+        let rows = statement
+            .query_map([ids_json], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+            })
+            .storage()?;
+        let mut result = HashMap::with_capacity(mailbox_ids.len());
+        for row in rows {
+            let (id, remote_name) = row.storage()?;
+            result.insert(id, remote_name);
+        }
+        Ok(result)
+    }
+
     pub fn mailbox_by_role(&self, account_id: &str, role: MailboxRole) -> Result<Option<Mailbox>> {
         let connection = self.read();
         mailbox_by_role_conn(&connection, account_id, role)

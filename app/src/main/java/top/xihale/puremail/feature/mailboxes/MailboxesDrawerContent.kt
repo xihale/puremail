@@ -9,6 +9,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -70,6 +72,7 @@ import top.xihale.puremail.ui.components.PureMailLogo
 import top.xihale.puremail.ui.components.StationeryIconButton
 import top.xihale.puremail.ui.components.StationeryInputShape
 import top.xihale.puremail.ui.components.StationeryMinTouchTarget
+import top.xihale.puremail.ui.components.StationeryPillButton
 import top.xihale.puremail.ui.icons.AllInbox
 import top.xihale.puremail.ui.icons.Archive
 import top.xihale.puremail.ui.icons.CloudOff
@@ -528,22 +531,18 @@ private fun DrawerHeader(
                 modifier = Modifier.padding(end = OpenMailboxSpacing.sm),
             )
         } else if (onSyncAll != null) {
-            IconButton(
+            StationeryIconButton(
                 onClick = onSyncAll,
-                modifier = Modifier.size(40.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.Sync,
-                    contentDescription = stringResource(R.string.drawer_cd_sync_all),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp),
-                )
-            }
+                imageVector = Icons.Outlined.Sync,
+                contentDescription = stringResource(R.string.drawer_cd_sync_all),
+                iconSize = 20.dp,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }
 
-private enum class AggregateSyncState {
+internal enum class AggregateSyncState {
     IDLE,
     SYNCING,
     OFFLINE,
@@ -551,7 +550,7 @@ private enum class AggregateSyncState {
 }
 
 @Composable
-private fun SyncStatusPill(
+internal fun SyncStatusPill(
     state: AggregateSyncState,
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null,
@@ -567,76 +566,95 @@ private fun SyncStatusPill(
             else -> MaterialTheme.colorScheme.onSurfaceVariant
         }
 
-    Surface(
-        shape = CircleShape,
-        color = containerColor,
-        modifier =
-            if (onClick != null) {
-                modifier.clip(CircleShape).clickable(onClick = onClick)
-            } else {
-                modifier
-            },
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+    val pillContent: @Composable () -> Unit = {
+        when (state) {
+            AggregateSyncState.SYNCING -> {
+                ExpressiveLoadingIndicator(
+                    size = 14.dp,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = stringResource(R.string.drawer_sync_syncing),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = contentColor,
+                )
+            }
+
+            AggregateSyncState.OFFLINE -> {
+                Icon(
+                    imageVector = Icons.Outlined.CloudOff,
+                    contentDescription = null,
+                    tint = contentColor,
+                    modifier = Modifier.size(14.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = stringResource(R.string.drawer_sync_offline),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = contentColor,
+                )
+            }
+
+            AggregateSyncState.FAILED -> {
+                Icon(
+                    imageVector = Icons.Outlined.ErrorOutline,
+                    contentDescription = null,
+                    tint = contentColor,
+                    modifier = Modifier.size(14.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = stringResource(R.string.drawer_sync_error),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = contentColor,
+                )
+            }
+
+            AggregateSyncState.IDLE -> {
+                Box(
+                    modifier =
+                        Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primary),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = stringResource(R.string.drawer_sync_synced),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = contentColor,
+                )
+            }
+        }
+    }
+
+    if (onClick != null) {
+        StationeryPillButton(
+            onClick = onClick,
+            containerColor = containerColor,
+            contentColor = contentColor,
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+            modifier = modifier,
         ) {
-            when (state) {
-                AggregateSyncState.SYNCING -> {
-                    ExpressiveLoadingIndicator(
-                        size = 14.dp,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                    Text(
-                        text = stringResource(R.string.drawer_sync_syncing),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = contentColor,
-                    )
-                }
-
-                AggregateSyncState.OFFLINE -> {
-                    Icon(
-                        imageVector = Icons.Outlined.CloudOff,
-                        contentDescription = null,
-                        tint = contentColor,
-                        modifier = Modifier.size(14.dp),
-                    )
-                    Text(
-                        text = stringResource(R.string.drawer_sync_offline),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = contentColor,
-                    )
-                }
-
-                AggregateSyncState.FAILED -> {
-                    Icon(
-                        imageVector = Icons.Outlined.ErrorOutline,
-                        contentDescription = null,
-                        tint = contentColor,
-                        modifier = Modifier.size(14.dp),
-                    )
-                    Text(
-                        text = stringResource(R.string.drawer_sync_error),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = contentColor,
-                    )
-                }
-
-                AggregateSyncState.IDLE -> {
-                    Box(
-                        modifier =
-                            Modifier
-                                .size(6.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.primary),
-                    )
-                    Text(
-                        text = stringResource(R.string.drawer_sync_synced),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = contentColor,
-                    )
-                }
+            pillContent()
+        }
+    } else {
+        Surface(
+            shape = CircleShape,
+            color = containerColor,
+            modifier =
+                modifier.sizeIn(
+                    minWidth = StationeryMinTouchTarget,
+                    minHeight = StationeryMinTouchTarget,
+                ),
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+            ) {
+                pillContent()
             }
         }
     }

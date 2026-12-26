@@ -22,6 +22,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -36,6 +38,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -52,7 +55,6 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -149,11 +151,14 @@ import top.xihale.puremail.ui.components.ErrorState
 import top.xihale.puremail.ui.components.ExpressiveLoadingIndicator
 import top.xihale.puremail.ui.components.FullScreenExpressiveLoading
 import top.xihale.puremail.ui.components.PureMailSnackbarHost
+import top.xihale.puremail.ui.components.StationeryDialog
 import top.xihale.puremail.ui.components.StationeryIconBadgeShape
 import top.xihale.puremail.ui.components.StationeryIconButton
 import top.xihale.puremail.ui.components.StationeryInputShape
 import top.xihale.puremail.ui.components.StationeryMinTouchTarget
 import top.xihale.puremail.ui.components.StationeryModalBottomSheet
+import top.xihale.puremail.ui.components.StationeryPillButton
+import top.xihale.puremail.ui.components.StationeryPrimaryButton
 import top.xihale.puremail.ui.components.StationeryTileShape
 import top.xihale.puremail.ui.components.UndoSnackbarEffect
 import top.xihale.puremail.ui.components.displayLabel
@@ -255,6 +260,7 @@ fun ThreadScreen(
             activePrintWebView?.stopLoading()
             activePrintWebView?.destroy()
             activePrintWebView = null
+            viewModel.onPrintFinished()
         }
     }
 
@@ -351,9 +357,8 @@ fun ThreadScreen(
                 }
 
                 is ThreadEvent.PrintDocument -> {
-                    activePrintWebView?.let { previous ->
-                        previous.stopLoading()
-                        previous.destroy()
+                    if (activePrintWebView != null) {
+                        return@collect
                     }
                     activePrintWebView =
                         EmailPrintHelper.print(
@@ -365,6 +370,7 @@ fun ThreadScreen(
                             is24HourSystem = DateFormat.is24HourFormat(context),
                             onError = {
                                 activePrintWebView = null
+                                viewModel.onPrintFinished()
                                 coroutineScope.launch {
                                     snackbarHostState.showSnackbar(
                                         resources.getString(R.string.thread_error_print),
@@ -373,6 +379,7 @@ fun ThreadScreen(
                             },
                             onPrintStarted = {
                                 activePrintWebView = null
+                                viewModel.onPrintFinished()
                             },
                         )
                 }
@@ -506,6 +513,7 @@ fun ThreadScreen(
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.thread_menu_print_all)) },
                                 leadingIcon = { Icon(Icons.Outlined.Print, contentDescription = null) },
+                                enabled = !uiState.isPreparingPrint,
                                 onClick = {
                                     overflowExpanded = false
                                     viewModel.printThread()
@@ -710,6 +718,7 @@ fun ThreadScreen(
                                     onReply = { onReply(email.id, false) },
                                     onReplyAll = { onReply(email.id, true) },
                                     onForward = { onForward(email.id) },
+                                    isPreparingPrint = uiState.isPreparingPrint,
                                     onPrint = { viewModel.printMessage(email.id) },
                                     onExportSource = {
                                         val dir = File(context.cacheDir, "eml")
@@ -757,6 +766,47 @@ fun ThreadScreen(
                                 onForward = { onForward(latestId) },
                                 onRemind = viewModel::openRemindSheet,
                                 onMove = viewModel::openMoveSheet,
+                            )
+                        }
+                    }
+                }
+            }
+
+            AnimatedVisibility(
+                visible = uiState.isPreparingPrint,
+                modifier =
+                    Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth(),
+            ) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    tonalElevation = 2.dp,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.xs),
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(
+                                        horizontal = OpenMailboxSpacing.md,
+                                        vertical = OpenMailboxSpacing.xs,
+                                    ),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Print,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = stringResource(R.string.thread_preparing_print),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
                             )
                         }
                     }
@@ -849,54 +899,56 @@ fun ThreadScreen(
 
     val pendingUnblock = uiState.pendingNotSpamUnblockTarget
     if (pendingUnblock != null) {
-        AlertDialog(
+        NotSpamUnblockDialog(
+            senderEmail = pendingUnblock.senderEmail,
             onDismissRequest = viewModel::dismissNotSpamUnblockDialog,
-            shape = MaterialTheme.shapes.extraLarge,
-            title = {
-                Text(
-                    text = stringResource(R.string.spam_not_spam_unblock_title, pendingUnblock.senderEmail),
-                    style = MaterialTheme.typography.headlineSmall,
+            onMoveAndUnblock = {
+                viewModel.confirmNotSpam(
+                    undoMessage = resources.getString(R.string.inbox_undo_marked_not_spam),
+                    alsoUnblock = true,
                 )
             },
-            text = {
-                Text(
-                    text = stringResource(R.string.spam_not_spam_unblock_body),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+            onMoveOnly = {
+                viewModel.confirmNotSpam(
+                    undoMessage = resources.getString(R.string.inbox_undo_marked_not_spam),
+                    alsoUnblock = false,
                 )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        viewModel.confirmNotSpam(
-                            undoMessage = resources.getString(R.string.inbox_undo_marked_not_spam),
-                            alsoUnblock = true,
-                        )
-                    },
-                    shape = CircleShape,
-                ) {
-                    Text(stringResource(R.string.spam_not_spam_move_and_unblock))
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = {
-                        viewModel.confirmNotSpam(
-                            undoMessage = resources.getString(R.string.inbox_undo_marked_not_spam),
-                            alsoUnblock = false,
-                        )
-                    },
-                    shape = CircleShape,
-                ) {
-                    Text(stringResource(R.string.spam_not_spam_move_only))
-                }
             },
         )
     }
 }
 
 @Composable
-private fun ThreadSubjectHeader(
+internal fun NotSpamUnblockDialog(
+    senderEmail: String,
+    onDismissRequest: () -> Unit,
+    onMoveAndUnblock: () -> Unit,
+    onMoveOnly: () -> Unit,
+) {
+    StationeryDialog(
+        onDismissRequest = onDismissRequest,
+        title = stringResource(R.string.spam_not_spam_unblock_title, senderEmail),
+        text = {
+            Text(
+                text = stringResource(R.string.spam_not_spam_unblock_body),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        },
+        onConfirm = onMoveAndUnblock,
+        confirmContent = {
+            Text(stringResource(R.string.spam_not_spam_move_and_unblock))
+        },
+        onDismiss = onMoveOnly,
+        dismissContent = {
+            Text(stringResource(R.string.spam_not_spam_move_only))
+        },
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun ThreadSubjectHeader(
     subject: String,
     isFlagged: Boolean,
     remindAt: Double?,
@@ -933,7 +985,11 @@ private fun ThreadSubjectHeader(
             IconToggleButton(
                 checked = isFlagged,
                 onCheckedChange = { onToggleFlag() },
-                modifier = Modifier.size(32.dp),
+                modifier =
+                    Modifier.sizeIn(
+                        minWidth = StationeryMinTouchTarget,
+                        minHeight = StationeryMinTouchTarget,
+                    ),
             ) {
                 Icon(
                     imageVector = if (isFlagged) Icons.Filled.Star else Icons.Outlined.StarOutline,
@@ -966,55 +1022,45 @@ private fun ThreadSubjectHeader(
                         tomorrowLabel = tomorrowLabel,
                     )
                 }
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
+            FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+                verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
             ) {
-                Surface(
+                StationeryPillButton(
                     onClick = onOpenRemind,
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.secondaryContainer,
-                    modifier = Modifier.height(28.dp),
+                    containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Alarm,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                            modifier = Modifier.size(14.dp),
-                        )
-                        Text(
-                            text = formattedRemindAt,
-                            style =
-                                MaterialTheme.typography.labelMedium.copy(
-                                    fontSize = 12.sp,
-                                    fontFeatureSettings = "tnum",
-                                ),
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.Outlined.Alarm,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = formattedRemindAt,
+                        style =
+                            MaterialTheme.typography.labelMedium.copy(
+                                fontSize = 12.sp,
+                                fontFeatureSettings = "tnum",
+                            ),
+                        color = MaterialTheme.colorScheme.onTertiaryContainer,
+                    )
                 }
-                Surface(
+                StationeryPillButton(
                     onClick = onClearRemind,
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surface,
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.height(28.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = stringResource(R.string.snoozed_unsnooze),
-                            style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp),
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                    }
+                    Text(
+                        text = stringResource(R.string.snoozed_unsnooze),
+                        style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp),
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
                 }
             }
         }
@@ -1059,6 +1105,7 @@ private fun MessageCard(
     onReply: () -> Unit,
     onReplyAll: () -> Unit,
     onForward: () -> Unit,
+    isPreparingPrint: Boolean = false,
     onPrint: () -> Unit,
     onExportSource: () -> Unit,
     onEditDraft: (() -> Unit)? = null,
@@ -1180,19 +1227,6 @@ private fun MessageCard(
                                 style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            if (email.isDraft && onEditDraft != null) {
-                                IconButton(
-                                    onClick = onEditDraft,
-                                    modifier = Modifier.size(32.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Edit,
-                                        contentDescription = stringResource(R.string.thread_cd_edit_draft),
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                }
-                            }
                         }
                         Text(
                             text = cleanPreviewSnippet(email.preview),
@@ -1200,6 +1234,15 @@ private fun MessageCard(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (email.isDraft && onEditDraft != null) {
+                        StationeryIconButton(
+                            onClick = onEditDraft,
+                            imageVector = Icons.Outlined.Edit,
+                            contentDescription = stringResource(R.string.thread_cd_edit_draft),
+                            iconSize = 18.dp,
+                            tint = MaterialTheme.colorScheme.primary,
                         )
                     }
                 }
@@ -1407,6 +1450,7 @@ private fun MessageCard(
                                                     contentDescription = null,
                                                 )
                                             },
+                                            enabled = !isPreparingPrint,
                                             onClick = {
                                                 messageMenuExpanded = false
                                                 onPrint()
@@ -2001,15 +2045,15 @@ private fun MessageCard(
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 modifier = Modifier.weight(1f),
                                             )
-                                            TextButton(
+                                            StationeryPillButton(
                                                 onClick = onRetryBody,
-                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                                                modifier = Modifier.height(30.dp),
+                                                containerColor = Color.Transparent,
+                                                contentColor = MaterialTheme.colorScheme.primary,
+                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                                             ) {
                                                 Text(
                                                     text = stringResource(R.string.thread_retry),
                                                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                                    color = MaterialTheme.colorScheme.primary,
                                                 )
                                             }
                                         }
@@ -2038,15 +2082,15 @@ private fun MessageCard(
                                             color = MaterialTheme.colorScheme.onErrorContainer,
                                             modifier = Modifier.weight(1f),
                                         )
-                                        TextButton(
+                                        StationeryPillButton(
                                             onClick = onRetryBody,
-                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                                            modifier = Modifier.height(32.dp),
+                                            containerColor = Color.Transparent,
+                                            contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                                         ) {
                                             Text(
                                                 text = stringResource(R.string.thread_retry),
                                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                                color = MaterialTheme.colorScheme.onErrorContainer,
                                             )
                                         }
                                     }
@@ -2673,14 +2717,10 @@ private fun DeliveryCadenceSheet(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Button(
+                StationeryPrimaryButton(
                     onClick = { dismiss { onSave(selectedScope, selectedMode) } },
                     enabled = !currentScopeValue.isNullOrBlank(),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .height(48.dp),
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(
                         text = stringResource(R.string.cadence_action_save),
@@ -2703,7 +2743,7 @@ private fun DeliveryCadenceSheet(
 }
 
 @Composable
-private fun SpamWarningBanner(
+internal fun SpamWarningBanner(
     onNotSpam: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -2714,7 +2754,7 @@ private fun SpamWarningBanner(
         modifier =
             modifier
                 .fillMaxWidth()
-                .heightIn(min = 42.dp),
+                .heightIn(min = StationeryMinTouchTarget),
     ) {
         Row(
             modifier =
@@ -2739,17 +2779,18 @@ private fun SpamWarningBanner(
                 modifier = Modifier.weight(1f),
             )
             Spacer(modifier = Modifier.width(4.dp))
-            Text(
-                text = stringResource(R.string.spam_action_not_spam),
-                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = MaterialTheme.colorScheme.error,
-                maxLines = 1,
-                modifier =
-                    Modifier
-                        .clip(CircleShape)
-                        .clickable(onClick = onNotSpam)
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-            )
+            StationeryPillButton(
+                onClick = onNotSpam,
+                containerColor = Color.Transparent,
+                contentColor = MaterialTheme.colorScheme.error,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.spam_action_not_spam),
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    maxLines = 1,
+                )
+            }
         }
     }
 }
@@ -2894,7 +2935,7 @@ private fun BlockSenderSheet(
 }
 
 @Composable
-private fun HeaderDetailRow(
+internal fun HeaderDetailRow(
     label: String,
     value: String,
     tabular: Boolean = false,
@@ -2928,7 +2969,7 @@ private fun HeaderDetailRow(
     }
 }
 
-private fun recipientsSummary(
+internal fun recipientsSummary(
     to: List<Address>,
     meLabel: String = "me",
 ): String {
@@ -2937,7 +2978,7 @@ private fun recipientsSummary(
     return if (names.size <= 2) names.joinToString(", ") else "${names.first()} +${names.size - 1}"
 }
 
-private fun formatAddressList(addresses: List<Address>): String =
+internal fun formatAddressList(addresses: List<Address>): String =
     addresses.joinToString(", ") { addr ->
         val name = addr.name?.trim()
         if (!name.isNullOrEmpty() && !name.equals(addr.email.trim(), ignoreCase = true)) {

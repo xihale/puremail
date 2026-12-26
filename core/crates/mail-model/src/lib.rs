@@ -851,14 +851,16 @@ pub fn normalize_stream_scope_value(value: &str) -> String {
     value.trim().to_lowercase()
 }
 
-/// Resolves the effective [DeliveryMode] in strict precedence order:
+/// Resolves the effective [DeliveryMode] using block-first precedence:
+/// 0. Active `sender` `DeliveryMode::Block` rule (global or scoped to `account_id`) always wins
+///    over any cadence rule so blocking a sender silences notifications reliably.
 /// 1. `stream` (exact normalized stream key)
 /// 2. `sender` (exact normalized sender email)
 /// 3. `domain` (sender domain)
 /// 4. `category` (lowercase category name)
 /// 5. default `DeliveryMode::BurstCoalesced`
 ///
-/// At each precedence tier, a rule scoped to `account_id` takes precedence over a
+/// At each non-block precedence tier, a rule scoped to `account_id` takes precedence over a
 /// global rule (`account_id: None`), while rules for other accounts are ignored.
 pub fn resolve_delivery_mode(
     account_id: &str,
@@ -867,6 +869,7 @@ pub fn resolve_delivery_mode(
     category: Category,
     rules: &[StreamRule],
 ) -> DeliveryMode {
+    let normalized_account_id = account_id.trim();
     let normalized_stream = stream_key
         .map(normalize_stream_scope_value)
         .filter(|value| !value.is_empty());
@@ -883,6 +886,28 @@ pub fn resolve_delivery_mode(
         Category::Updates => "updates",
         Category::Promotions => "promotions",
     };
+
+    let has_active_sender_block = normalized_sender.as_deref().is_some_and(|sender| {
+        rules.iter().any(|rule| {
+            rule.scope_kind == StreamScopeKind::Sender
+                && rule.delivery_mode == DeliveryMode::Block
+                && normalize_stream_scope_value(&rule.scope_value) == sender
+                && match rule
+                    .account_id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                {
+                    None => true,
+                    Some(rule_account) => {
+                        !normalized_account_id.is_empty() && rule_account == normalized_account_id
+                    }
+                }
+        })
+    });
+    if has_active_sender_block {
+        return DeliveryMode::Block;
+    }
 
     let find_match = |kind: StreamScopeKind, target: &str| -> Option<DeliveryMode> {
         let mut global_match = None;
@@ -1212,5 +1237,150 @@ mod search_query_tests {
         // Leap day 2024-02-29 valid, 2025-02-29 invalid
         assert!(SearchDate::parse("2024-02-29").is_some());
         assert!(SearchDate::parse("2025-02-29").is_none());
+    }
+}
+
+#[cfg(test)]
+mod delivery_mode_tests {
+    use super::*;
+
+    fn rule(
+        id: i64,
+        account_id: Option<&str>,
+        scope_kind: StreamScopeKind,
+        scope_value: &str,
+        delivery_mode: DeliveryMode,
+    ) -> StreamRule {
+        StreamRule {
+            id,
+            account_id: account_id.map(str::to_string),
+            scope_kind,
+            scope_value: scope_value.to_string(),
+            delivery_mode,
+            updated_at: 1,
+        }
+    }
+
+    #[test]
+    fn sender_block_beats_stream_sender_domain_and_category_rules() {
+        let stream_instant = rule(
+            1,
+            Some("acc-1"),
+            StreamScopeKind::Stream,
+            "list:promo.example.org",
+            DeliveryMode::Instant,
+        );
+        let domain_digest = rule(
+            2,
+            Some("acc-1"),
+            StreamScopeKind::Domain,
+            "example.org",
+            DeliveryMode::ScheduledDigest,
+        );
+        let category_silent = rule(
+            3,
+            None,
+            StreamScopeKind::Category,
+            "updates",
+            DeliveryMode::SilentInInbox,
+        );
+        let sender_block = rule(
+            4,
+            Some("acc-1"),
+            StreamScopeKind::Sender,
+            "spammer@example.org",
+            DeliveryMode::Block,
+        );
+
+        let rules = vec![
+            stream_instant.clone(),
+            domain_digest.clone(),
+            category_silent.clone(),
+            sender_block.clone(),
+        ];
+
+        assert_eq!(
+            resolve_delivery_mode(
+                "acc-1",
+                Some("list:promo.example.org"),
+                Some("Spammer@Example.Org"),
+                Category::Updates,
+                &rules,
+            ),
+            DeliveryMode::Block
+        );
+
+        // Account-scoped block does not affect other accounts.
+        assert_eq!(
+            resolve_delivery_mode(
+                "acc-2",
+                Some("list:promo.example.org"),
+                Some("spammer@example.org"),
+                Category::Updates,
+                &rules,
+            ),
+            DeliveryMode::SilentInInbox
+        );
+
+        // Removing the block restores the preserved stream cadence rule.
+        let unblocked_rules = vec![stream_instant, domain_digest, category_silent];
+        assert_eq!(
+            resolve_delivery_mode(
+                "acc-1",
+                Some("list:promo.example.org"),
+                Some("spammer@example.org"),
+                Category::Updates,
+                &unblocked_rules,
+            ),
+            DeliveryMode::Instant
+        );
+    }
+
+    #[test]
+    fn global_sender_block_applies_to_all_accounts_even_with_account_cadence_rules() {
+        let rules = vec![
+            rule(
+                1,
+                Some("acc-1"),
+                StreamScopeKind::Stream,
+                "sender:spammer@example.org",
+                DeliveryMode::Instant,
+            ),
+            rule(
+                2,
+                Some("acc-1"),
+                StreamScopeKind::Sender,
+                "spammer@example.org",
+                DeliveryMode::Instant,
+            ),
+            rule(
+                3,
+                None,
+                StreamScopeKind::Sender,
+                "spammer@example.org",
+                DeliveryMode::Block,
+            ),
+        ];
+
+        assert_eq!(
+            resolve_delivery_mode(
+                "acc-1",
+                Some("sender:spammer@example.org"),
+                Some("spammer@example.org"),
+                Category::Primary,
+                &rules,
+            ),
+            DeliveryMode::Block
+        );
+        assert_eq!(
+            resolve_delivery_mode(
+                "acc-2",
+                Some("sender:spammer@example.org"),
+                Some("spammer@example.org"),
+                Category::Primary,
+                &rules,
+            ),
+            DeliveryMode::Block
+        );
     }
 }

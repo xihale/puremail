@@ -14,6 +14,7 @@ import top.xihale.puremail.core.DeliveryMode
 import top.xihale.puremail.core.FakeMailCoreGateway
 import top.xihale.puremail.core.MailCoreException
 import top.xihale.puremail.core.MailboxRole
+import top.xihale.puremail.core.StreamNotificationState
 import top.xihale.puremail.core.StreamScopeKind
 import top.xihale.puremail.core.ThreadScope
 import top.xihale.puremail.data.InMemorySecretStore
@@ -31,6 +32,8 @@ class SpamAndBlockSenderTest {
 
     private fun createEnv(
         testScope: kotlinx.coroutines.CoroutineScope,
+        onEmailsHandled: ((Collection<String>) -> Unit)? = null,
+        onStreamNotificationsHandled: ((Collection<Int>) -> Unit)? = null,
     ): Triple<FakeMailCoreGateway, InMemorySettingsRepository, MailRepository> {
         val gateway = FakeMailCoreGateway(seedSampleData = true)
         val settings = InMemorySettingsRepository()
@@ -42,6 +45,8 @@ class SpamAndBlockSenderTest {
                 settingsRepository = settings,
                 undoManager = undoManager,
                 scope = testScope,
+                onEmailsHandled = onEmailsHandled,
+                onStreamNotificationsHandled = onStreamNotificationsHandled,
             )
         return Triple(gateway, settings, repo)
     }
@@ -287,5 +292,118 @@ class SpamAndBlockSenderTest {
 
             assertEquals(1, repo.listBlockedSenders().size)
             assertEquals("promo@spam.example", repo.listBlockedSenders().first().scopeValue)
+        }
+
+    @Test
+    fun blockSenderMovingThreadToJunkDismissesEmailAndStreamNotificationsAndPreservesStreamRule() =
+        runTest {
+            val handledEmailBatches = mutableListOf<List<String>>()
+            val cancelledStreamIds = mutableListOf<List<Int>>()
+            val (gateway, settings, repo) =
+                createEnv(
+                    testScope = backgroundScope,
+                    onEmailsHandled = { ids -> handledEmailBatches.add(ids.toList()) },
+                    onStreamNotificationsHandled = { ids -> cancelledStreamIds.add(ids.toList()) },
+                )
+            repo.boot()
+
+            val inbox = repo.mailboxes.value.first { it.role == MailboxRole.INBOX }
+            val vm = ThreadViewModel(repo, settings, threadId = "201", mailboxId = inbox.id)
+            advanceUntilIdle()
+
+            val threadEmails = vm.uiState.value.emails
+            assertTrue(threadEmails.isNotEmpty())
+            val firstEmail = threadEmails.first()
+            val expectedEmailIds = threadEmails.map { it.id }
+            val senderEmail = firstEmail.from.first().email
+            val streamKey = firstEmail.streamKey ?: "sender:${senderEmail.lowercase()}"
+            val summaryNotificationId = 90_321
+
+            gateway.setStreamRule(
+                accountId = firstEmail.accountId,
+                scopeKind = StreamScopeKind.STREAM,
+                scopeValue = streamKey,
+                deliveryMode = DeliveryMode.INSTANT,
+            )
+            gateway.upsertStreamNotificationState(
+                StreamNotificationState(
+                    accountId = firstEmail.accountId,
+                    streamKey = streamKey,
+                    burstCount = expectedEmailIds.size,
+                    windowStartedAt = 1_700_000_000_000L,
+                    lastAlertedAt = 1_700_000_000_000L,
+                    summaryNotificationId = summaryNotificationId,
+                    burstEmailIds = expectedEmailIds,
+                ),
+            )
+
+            vm.openBlockSenderSheet(firstEmail.accountId, senderEmail)
+            handledEmailBatches.clear()
+            cancelledStreamIds.clear()
+            vm.confirmBlockSender(
+                reportAsSpam = true,
+                undoMessage = "Blocked $senderEmail",
+            )
+            advanceUntilIdle()
+
+            assertEquals(listOf(expectedEmailIds), handledEmailBatches)
+            assertEquals(listOf(listOf(summaryNotificationId)), cancelledStreamIds)
+
+            // Existing STREAM rule is preserved alongside the SENDER BLOCK rule.
+            assertTrue(
+                repo.streamRules.value.any {
+                    it.scopeKind == StreamScopeKind.STREAM &&
+                        it.scopeValue == streamKey &&
+                        it.deliveryMode == DeliveryMode.INSTANT
+                },
+            )
+            assertTrue(
+                repo.streamRules.value.any {
+                    it.scopeKind == StreamScopeKind.SENDER &&
+                        it.scopeValue == senderEmail.lowercase() &&
+                        it.deliveryMode == DeliveryMode.BLOCK
+                },
+            )
+
+            // Undo removes the SENDER BLOCK rule while keeping the preserved STREAM rule intact.
+            repo.undoManager.undo()
+            advanceUntilIdle()
+            assertTrue(
+                repo.streamRules.value.none {
+                    it.scopeKind == StreamScopeKind.SENDER &&
+                        it.deliveryMode == DeliveryMode.BLOCK &&
+                        it.scopeValue == senderEmail.lowercase()
+                },
+            )
+            assertTrue(
+                repo.streamRules.value.any {
+                    it.scopeKind == StreamScopeKind.STREAM &&
+                        it.scopeValue == streamKey &&
+                        it.deliveryMode == DeliveryMode.INSTANT
+                },
+            )
+        }
+
+    @Test
+    fun blockSenderWithoutThreadMoveDoesNotDismissNotifications() =
+        runTest {
+            val handledEmailBatches = mutableListOf<List<String>>()
+            val cancelledStreamIds = mutableListOf<List<Int>>()
+            val (_, _, repo) =
+                createEnv(
+                    testScope = backgroundScope,
+                    onEmailsHandled = { ids -> handledEmailBatches.add(ids.toList()) },
+                    onStreamNotificationsHandled = { ids -> cancelledStreamIds.add(ids.toList()) },
+                )
+            repo.boot()
+
+            repo.blockSenderWithUndo(
+                accountId = null,
+                senderEmail = "quiet-block@spam.example",
+                undoMessage = "Blocked quiet-block@spam.example",
+            )
+
+            assertTrue(handledEmailBatches.isEmpty())
+            assertTrue(cancelledStreamIds.isEmpty())
         }
 }

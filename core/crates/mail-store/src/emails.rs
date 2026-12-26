@@ -21,6 +21,12 @@ use crate::{
 const INDEXED_BODY_LIMIT: usize = 20_000;
 const SQLITE_IN_CHUNK_SIZE: usize = 500;
 
+pub(crate) const UNVERIFIED_ATTACHMENT_UIDS_SQL: &str = "SELECT em.uid
+     FROM email e
+     CROSS JOIN email_mailbox em ON em.email_id = e.id
+     WHERE em.mailbox_id = ?1 AND e.attachment_verified = 0
+     ORDER BY em.uid DESC";
+
 // Allow a small 10-second clock-skew / SMTP transit tolerance on received_at while still
 // relying on `e.id > a.notified_email_id` to guarantee every email is notified at most once
 // and preventing old historical emails (loaded via LoadOlder) from triggering notifications.
@@ -742,6 +748,34 @@ impl Store {
             .map(Option::flatten)
     }
 
+    pub fn email_message_ids(&self, email_ids: &[i64]) -> Result<HashMap<i64, String>> {
+        if email_ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let ids_json =
+            serde_json::to_string(email_ids).map_err(|error| Error::Storage(error.to_string()))?;
+        let connection = self.read();
+        let mut statement = connection
+            .prepare_cached(
+                "SELECT DISTINCT e.id, e.message_id
+                 FROM email e
+                 JOIN json_each(?1) ids ON e.id = ids.value
+                 WHERE e.message_id IS NOT NULL",
+            )
+            .storage()?;
+        let rows = statement
+            .query_map([ids_json], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+            })
+            .storage()?;
+        let mut result = HashMap::with_capacity(email_ids.len());
+        for row in rows {
+            let (id, message_id) = row.storage()?;
+            result.insert(id, message_id);
+        }
+        Ok(result)
+    }
+
     pub fn email_id_by_message_id(
         &self,
         account_id: &str,
@@ -952,13 +986,7 @@ impl Store {
     pub fn unverified_attachment_uids(&self, mailbox_id: i64) -> Result<Vec<u32>> {
         let connection = self.read();
         let mut statement = connection
-            .prepare_cached(
-                "SELECT em.uid
-                 FROM email_mailbox em
-                 JOIN email e ON e.id = em.email_id
-                 WHERE em.mailbox_id = ?1 AND e.attachment_verified = 0
-                 ORDER BY em.uid DESC",
-            )
+            .prepare_cached(UNVERIFIED_ATTACHMENT_UIDS_SQL)
             .storage()?;
         statement
             .query_map([mailbox_id], |row| row.get(0))

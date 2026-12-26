@@ -49,10 +49,11 @@ import top.xihale.puremail.ui.motion.PureMailMotion
 @Composable
 fun CalendarInviteCard(
     icsContent: String,
-    selectedAnswer: String?,
-    onAnswer: (String) -> Unit,
     modifier: Modifier = Modifier,
+    selectedAnswer: String? = null,
+    onAnswer: (String) -> Unit = {},
     sendingAnswer: String? = null,
+    showRsvpActions: Boolean = true,
     onAddToCalendar: (ParsedCalendarEvent) -> Unit = {},
 ) {
     val defaultSummary = stringResource(R.string.thread_calendar_invitation)
@@ -159,45 +160,47 @@ fun CalendarInviteCard(
                 }
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
-            ) {
-                InviteAnswerButton(
-                    label = stringResource(R.string.thread_invite_accept),
-                    value = "ACCEPTED",
-                    selectedAnswer = selectedAnswer,
-                    sendingAnswer = sendingAnswer,
-                    enabled = rsvpEnabled,
-                    onClick = { onAnswer("ACCEPTED") },
-                    modifier = Modifier.weight(1f),
-                )
-                InviteAnswerButton(
-                    label = stringResource(R.string.thread_invite_maybe),
-                    value = "TENTATIVE",
-                    selectedAnswer = selectedAnswer,
-                    sendingAnswer = sendingAnswer,
-                    enabled = rsvpEnabled,
-                    onClick = { onAnswer("TENTATIVE") },
-                    modifier = Modifier.weight(1f),
-                )
-                InviteAnswerButton(
-                    label = stringResource(R.string.thread_invite_decline),
-                    value = "DECLINED",
-                    selectedAnswer = selectedAnswer,
-                    sendingAnswer = sendingAnswer,
-                    enabled = rsvpEnabled,
-                    onClick = { onAnswer("DECLINED") },
-                    modifier = Modifier.weight(1f),
-                )
-            }
+            if (showRsvpActions) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+                ) {
+                    InviteAnswerButton(
+                        label = stringResource(R.string.thread_invite_accept),
+                        value = "ACCEPTED",
+                        selectedAnswer = selectedAnswer,
+                        sendingAnswer = sendingAnswer,
+                        enabled = rsvpEnabled,
+                        onClick = { onAnswer("ACCEPTED") },
+                        modifier = Modifier.weight(1f),
+                    )
+                    InviteAnswerButton(
+                        label = stringResource(R.string.thread_invite_maybe),
+                        value = "TENTATIVE",
+                        selectedAnswer = selectedAnswer,
+                        sendingAnswer = sendingAnswer,
+                        enabled = rsvpEnabled,
+                        onClick = { onAnswer("TENTATIVE") },
+                        modifier = Modifier.weight(1f),
+                    )
+                    InviteAnswerButton(
+                        label = stringResource(R.string.thread_invite_decline),
+                        value = "DECLINED",
+                        selectedAnswer = selectedAnswer,
+                        sendingAnswer = sendingAnswer,
+                        enabled = rsvpEnabled,
+                        onClick = { onAnswer("DECLINED") },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
 
-            if (!event.canReply) {
-                Text(
-                    text = stringResource(R.string.thread_invite_missing_organizer),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                if (!event.canReply) {
+                    Text(
+                        text = stringResource(R.string.thread_invite_missing_organizer),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
 
             FilledTonalButton(

@@ -13,6 +13,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -22,6 +23,8 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import top.xihale.puremail.R
@@ -127,6 +130,7 @@ data class ThreadUiState(
     val reminder: ThreadReminder = ThreadReminder(),
     val threadCategory: Category = Category.PRIMARY,
     val isLoading: Boolean = true,
+    val isPreparingPrint: Boolean = false,
     val errorMessage: String? = null,
     @StringRes val errorMessageRes: Int? = null,
     val activeSheet: ThreadSheet? = null,
@@ -160,6 +164,7 @@ class ThreadViewModel(
     val streamRules: StateFlow<List<StreamRule>> = mailRepository.streamRules
 
     private var loadJob: Job? = null
+    private var printJob: Job? = null
     private var isPageActive: Boolean = initiallyActive
     private var hasMarkedReadForCurrentVisit: Boolean = false
 
@@ -973,87 +978,124 @@ class ThreadViewModel(
         printEmails(targetEmails = state.emails, jobTitle = state.subject)
     }
 
+    fun onPrintFinished() {
+        _uiState.update { state ->
+            if (state.isPreparingPrint) state.copy(isPreparingPrint = false) else state
+        }
+    }
+
     private fun printEmails(
         targetEmails: List<EmailSummary>,
         jobTitle: String,
     ) {
-        viewModelScope.launch {
-            runSuspendCatching {
-                val resolvedBodies = _uiState.value.bodies.toMutableMap()
-                val fetchedBodies = mutableMapOf<String, RenderedBody>()
-                val fetchedMeta = mutableMapOf<String, PreparedBodyMeta>()
-                val fallbackSubject = _uiState.value.latestEmail?.subject
+        if (printJob?.isActive == true || _uiState.value.isPreparingPrint) return
+        _uiState.update { it.copy(isPreparingPrint = true) }
 
-                for (email in targetEmails) {
-                    if (email.id !in resolvedBodies) {
-                        val subject = email.subject?.takeIf { it.isNotBlank() } ?: fallbackSubject
-                        val (body, meta) =
-                            withTimeout(BODY_LOAD_TIMEOUT_MS) {
-                                withContext(ioDispatcher) {
-                                    fetchPreparedBody(email.id, subject)
+        printJob =
+            viewModelScope.launch {
+                val result =
+                    try {
+                        runSuspendCatching {
+                            val resolvedBodies = _uiState.value.bodies.toMutableMap()
+                            val fetchedBodies = mutableMapOf<String, RenderedBody>()
+                            val fetchedMeta = mutableMapOf<String, PreparedBodyMeta>()
+                            val fallbackSubject = _uiState.value.latestEmail?.subject
+
+                            val missingEmails = targetEmails.filter { it.id !in resolvedBodies }
+                            if (missingEmails.isNotEmpty()) {
+                                val semaphore = Semaphore(PRINT_BODY_LOAD_PARALLELISM)
+                                val fetchedEntries =
+                                    coroutineScope {
+                                        missingEmails
+                                            .map { email ->
+                                                async {
+                                                    semaphore.withPermit {
+                                                        val subject =
+                                                            email.subject?.takeIf { it.isNotBlank() } ?: fallbackSubject
+                                                        val prepared =
+                                                            withTimeout(BODY_LOAD_TIMEOUT_MS) {
+                                                                withContext(ioDispatcher) {
+                                                                    fetchPreparedBody(email.id, subject)
+                                                                }
+                                                            }
+                                                        email.id to prepared
+                                                    }
+                                                }
+                                            }.awaitAll()
+                                    }
+                                for ((emailId, prepared) in fetchedEntries) {
+                                    val (body, meta) = prepared
+                                    resolvedBodies[emailId] = body
+                                    fetchedBodies[emailId] = body
+                                    fetchedMeta[emailId] = meta
                                 }
                             }
-                        resolvedBodies[email.id] = body
-                        fetchedBodies[email.id] = body
-                        fetchedMeta[email.id] = meta
-                    }
-                }
 
-                if (fetchedBodies.isNotEmpty()) {
-                    _uiState.update { state ->
-                        state.copy(
-                            bodies = state.bodies + fetchedBodies,
-                            bodyMeta = state.bodyMeta + fetchedMeta,
-                            bodyErrors = state.bodyErrors - fetchedBodies.keys,
-                        )
-                    }
-                }
+                            if (fetchedBodies.isNotEmpty()) {
+                                _uiState.update { state ->
+                                    state.copy(
+                                        bodies = state.bodies + fetchedBodies,
+                                        bodyMeta = state.bodyMeta + fetchedMeta,
+                                        bodyErrors = state.bodyErrors - fetchedBodies.keys,
+                                    )
+                                }
+                            }
 
-                val currentSettings = settings.value
-                val allowedEmailIds = _uiState.value.remoteImagesAllowedIds
-                val allowRemoteImages =
-                    currentSettings.loadRemoteImages ||
-                        targetEmails.all { email ->
-                            email.id in allowedEmailIds ||
-                                SettingsRepository
-                                    .normalizeAllowedRemoteImageSender(
-                                        email.from
-                                            .firstOrNull()
-                                            ?.email
-                                            .orEmpty(),
-                                    )?.let { it in currentSettings.allowedRemoteImageSenders } == true
+                            val currentSettings = settings.value
+                            val allowedEmailIds = _uiState.value.remoteImagesAllowedIds
+                            val printableMessages =
+                                targetEmails.map { email ->
+                                    val body = resolvedBodies.getValue(email.id)
+                                    val messageAllowsRemoteImages =
+                                        currentSettings.loadRemoteImages ||
+                                            email.id in allowedEmailIds ||
+                                            SettingsRepository
+                                                .normalizeAllowedRemoteImageSender(
+                                                    email.from
+                                                        .firstOrNull()
+                                                        ?.email
+                                                        .orEmpty(),
+                                                )?.let { it in currentSettings.allowedRemoteImageSenders } == true
+                                    PrintableMessage(
+                                        subject = email.subject?.takeIf { it.isNotBlank() } ?: jobTitle,
+                                        from = email.from,
+                                        to = email.to,
+                                        cc = email.cc,
+                                        receivedAt = email.receivedAt,
+                                        htmlBody = body.html,
+                                        textBody = body.text,
+                                        attachments = body.attachments,
+                                        allowRemoteImages = messageAllowsRemoteImages,
+                                    )
+                                }
+
+                            ThreadEvent.PrintDocument(
+                                jobTitle = jobTitle,
+                                messages = printableMessages,
+                                allowRemoteImages = printableMessages.any { it.allowRemoteImages },
+                            )
                         }
-
-                val printableMessages =
-                    targetEmails.map { email ->
-                        val body = resolvedBodies.getValue(email.id)
-                        PrintableMessage(
-                            subject = email.subject?.takeIf { it.isNotBlank() } ?: jobTitle,
-                            from = email.from,
-                            to = email.to,
-                            cc = email.cc,
-                            receivedAt = email.receivedAt,
-                            htmlBody = body.html,
-                            textBody = body.text,
-                        )
+                    } catch (e: CancellationException) {
+                        onPrintFinished()
+                        throw e
                     }
 
-                ThreadEvent.PrintDocument(
-                    jobTitle = jobTitle,
-                    messages = printableMessages,
-                    allowRemoteImages = allowRemoteImages,
-                )
-            }.onSuccess { printEvent ->
-                _events.tryEmit(printEvent)
-            }.onFailure { err ->
-                emitError(err, R.string.thread_error_print)
+                result
+                    .onSuccess { printEvent ->
+                        if (!_events.tryEmit(printEvent)) {
+                            onPrintFinished()
+                        }
+                    }.onFailure { err ->
+                        onPrintFinished()
+                        emitError(err, R.string.thread_error_print)
+                    }
             }
-        }
     }
 
     companion object {
         private const val TAG = "ThreadViewModel"
         const val BODY_LOAD_TIMEOUT_MS: Long = 15_000L
+        const val PRINT_BODY_LOAD_PARALLELISM: Int = 4
 
         fun factory(
             mailRepository: MailRepository,

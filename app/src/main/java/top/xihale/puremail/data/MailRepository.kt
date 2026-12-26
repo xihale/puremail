@@ -1607,6 +1607,9 @@ class MailRepository(
                 } else {
                     null
                 }
+            if (relocation != null) {
+                notifyEmailsHandled(relocation.emailIds)
+            }
             memoryCache.invalidateThreadPages(emptySet())
             _streamRules.value = gateway.listStreamRules(accountId = null)
 
