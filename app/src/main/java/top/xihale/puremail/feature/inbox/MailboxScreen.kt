@@ -56,7 +56,6 @@ import androidx.compose.material3.DrawerState
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.FloatingToolbarDefaults
@@ -64,6 +63,8 @@ import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.InputChip
+import androidx.compose.material3.InputChipDefaults
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
@@ -133,7 +134,9 @@ import top.xihale.puremail.data.FilterCriteria
 import top.xihale.puremail.data.LocalFallbackDraft
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SettingsRepository
+import top.xihale.puremail.feature.filters.DateRangePreset
 import top.xihale.puremail.feature.filters.FiltersSheet
+import top.xihale.puremail.feature.filters.inferDatePreset
 import top.xihale.puremail.feature.mailboxes.CreateFolderDialog
 import top.xihale.puremail.feature.mailboxes.MailboxesDrawerContent
 import top.xihale.puremail.feature.mailboxes.mailboxDisplayName
@@ -610,6 +613,12 @@ fun MailboxScreen(
                         Modifier.fillMaxSize()
                     },
             ) {
+                val effectiveFilterCriteria =
+                    remember(settings.filterCriteria, uiState.scope) {
+                        settings.filterCriteria.scopedFor(uiState.scope)
+                    }
+                val isFilterActive = settings.filterEnabled && !effectiveFilterCriteria.isEmpty()
+
                 Scaffold(
                     modifier = Modifier.fillMaxSize(),
                     containerColor = MaterialTheme.colorScheme.surface,
@@ -640,8 +649,8 @@ fun MailboxScreen(
                                 )
                             } else if (uiState.scope is ThreadScope.Snoozed) {
                                 SnoozedTopBar(
-                                    scheduledCount = if (settings.filterEnabled) uiState.threads.size else snoozedCount,
-                                    filterActive = settings.filterEnabled,
+                                    scheduledCount = if (isFilterActive) uiState.threads.size else snoozedCount,
+                                    filterActive = isFilterActive,
                                     hasDrawerAttention = viewModel.hasDrawerAttention,
                                     onOpenDrawer = { coroutineScope.launch { drawerState.open() } },
                                     onOpenFilters = viewModel::openFiltersSheet,
@@ -665,7 +674,7 @@ fun MailboxScreen(
                                                 )
                                             }
                                         },
-                                    filterActive = settings.filterEnabled,
+                                    filterActive = isFilterActive,
                                     activeAccount = activeAccount,
                                     activeAccountAvatarUrl = activeAccount?.let { accountAvatars[it.id] },
                                     isUnifiedScope = uiState.scope is ThreadScope.Unified,
@@ -747,14 +756,15 @@ fun MailboxScreen(
                             }
 
                             AnimatedVisibility(
-                                visible = settings.filterEnabled,
+                                visible = isFilterActive,
                                 enter = PureMailMotion.expandEnter(),
                                 exit = PureMailMotion.shrinkExit(),
                             ) {
                                 ActiveFiltersBar(
                                     criteria = settings.filterCriteria,
+                                    scope = uiState.scope,
                                     accounts = accounts,
-                                    onEditFilters = viewModel::openFiltersSheet,
+                                    onUpdateCriteria = viewModel::applyFilter,
                                     onClearFilters = viewModel::clearFilter,
                                 )
                             }
@@ -766,7 +776,7 @@ fun MailboxScreen(
                             val showEmptyMailboxBanner =
                                 emptyableRole != null &&
                                     !uiState.isLoading &&
-                                    !settings.filterEnabled &&
+                                    !isFilterActive &&
                                     (uiState.threads.isNotEmpty() || currentMailbox.totalCount > 0)
                             AnimatedVisibility(
                                 visible = showEmptyMailboxBanner,
@@ -918,7 +928,7 @@ fun MailboxScreen(
                                 }
                             val showRemoteUnreadBanner =
                                 !uiState.isLoading &&
-                                    !settings.filterEnabled &&
+                                    !isFilterActive &&
                                     uiState.threads.isNotEmpty() &&
                                     scopedUnfetchedUnread > 0
                             AnimatedVisibility(
@@ -1452,13 +1462,13 @@ fun MailboxScreen(
                                         )
                                     } else if (uiState.threads.isEmpty() && visibleLocalDrafts.isEmpty()) {
                                         val onlyUnreadOrAccount =
-                                            settings.filterEnabled &&
-                                                settings.filterCriteria.unread &&
-                                                !settings.filterCriteria.flagged &&
-                                                !settings.filterCriteria.toMe &&
-                                                !settings.filterCriteria.ccMe &&
-                                                !settings.filterCriteria.withAttachment &&
-                                                settings.filterCriteria.since == null
+                                            isFilterActive &&
+                                                effectiveFilterCriteria.unread &&
+                                                !effectiveFilterCriteria.flagged &&
+                                                !effectiveFilterCriteria.toMe &&
+                                                !effectiveFilterCriteria.ccMe &&
+                                                !effectiveFilterCriteria.withAttachment &&
+                                                effectiveFilterCriteria.since == null
                                         val remoteUnreadCount =
                                             if (onlyUnreadOrAccount) {
                                                 val scopedMailboxes =
@@ -1469,8 +1479,8 @@ fun MailboxScreen(
                                                     }
                                                 scopedMailboxes
                                                     .filter { mb ->
-                                                        settings.filterCriteria.accountIds.isEmpty() ||
-                                                            mb.accountId in settings.filterCriteria.accountIds
+                                                        effectiveFilterCriteria.accountIds.isEmpty() ||
+                                                            mb.accountId in effectiveFilterCriteria.accountIds
                                                     }.sumOf { it.remoteUnfetchedUnread }
                                             } else {
                                                 0
@@ -1486,7 +1496,7 @@ fun MailboxScreen(
                                                 onAction = viewModel::loadOlderExplicitly,
                                                 modifier = Modifier.fillMaxSize(),
                                             )
-                                        } else if (uiState.scope is ThreadScope.Snoozed && !settings.filterEnabled) {
+                                        } else if (uiState.scope is ThreadScope.Snoozed && !isFilterActive) {
                                             EmptyState(
                                                 icon = Icons.Outlined.Schedule,
                                                 title = stringResource(R.string.snoozed_empty_title),
@@ -1498,7 +1508,7 @@ fun MailboxScreen(
                                                 icon = Icons.Outlined.Inbox,
                                                 title =
                                                     stringResource(
-                                                        if (settings.filterEnabled) {
+                                                        if (isFilterActive) {
                                                             R.string.inbox_empty_filtered_title
                                                         } else {
                                                             R.string.inbox_empty_title
@@ -1506,19 +1516,19 @@ fun MailboxScreen(
                                                     ),
                                                 subtitle =
                                                     stringResource(
-                                                        if (settings.filterEnabled) {
+                                                        if (isFilterActive) {
                                                             R.string.inbox_empty_filtered_subtitle
                                                         } else {
                                                             R.string.inbox_empty_subtitle
                                                         },
                                                     ),
                                                 actionLabel =
-                                                    if (settings.filterEnabled) {
+                                                    if (isFilterActive) {
                                                         stringResource(R.string.inbox_clear_filters)
                                                     } else {
                                                         null
                                                     },
-                                                onAction = if (settings.filterEnabled) viewModel::clearFilter else null,
+                                                onAction = if (isFilterActive) viewModel::clearFilter else null,
                                                 modifier = Modifier.fillMaxSize(),
                                             )
                                         }
@@ -1841,6 +1851,7 @@ fun MailboxScreen(
             FiltersSheet(
                 initialCriteria = settings.filterCriteria,
                 accounts = accounts,
+                scope = uiState.scope,
                 onApply = viewModel::applyFilter,
                 onReset = viewModel::clearFilter,
                 onDismiss = viewModel::dismissSheet,
@@ -2417,70 +2428,183 @@ private fun SelectionTopBar(
     )
 }
 
+private data class ActiveFilterChipItem(
+    val key: String,
+    val label: String,
+    val accountColorArgb: Long? = null,
+    val onRemove: () -> Unit,
+)
+
 @Composable
-private fun ActiveFiltersBar(
+internal fun ActiveFiltersBar(
     criteria: FilterCriteria,
+    scope: ThreadScope,
     accounts: List<Account>,
-    onEditFilters: () -> Unit,
+    onUpdateCriteria: (FilterCriteria) -> Unit,
     onClearFilters: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
+    val scopedCriteria = remember(criteria, scope) { criteria.scopedFor(scope) }
     val unreadLabel = stringResource(R.string.filter_unread)
     val flaggedLabel = stringResource(R.string.filter_flagged)
     val toMeLabel = stringResource(R.string.filter_to_me)
     val ccMeLabel = stringResource(R.string.filter_cc_me)
     val attachmentsLabel = stringResource(R.string.filter_attachments)
-    val recentLabel = stringResource(R.string.inbox_filter_recent)
-    val labels =
+    val datePreset = remember(scopedCriteria.since) { inferDatePreset(scopedCriteria.since) }
+    val dateLabel =
+        if (datePreset != DateRangePreset.ANY) {
+            stringResource(datePreset.labelRes)
+        } else {
+            null
+        }
+    val chips =
         remember(
             criteria,
+            scopedCriteria,
             accounts,
             unreadLabel,
             flaggedLabel,
             toMeLabel,
             ccMeLabel,
             attachmentsLabel,
-            recentLabel,
+            dateLabel,
+            onUpdateCriteria,
         ) {
             buildList {
-                if (criteria.unread) add(unreadLabel)
-                if (criteria.flagged) add(flaggedLabel)
-                if (criteria.toMe) add(toMeLabel)
-                if (criteria.ccMe) add(ccMeLabel)
-                if (criteria.withAttachment) add(attachmentsLabel)
-                if (criteria.since != null) add(recentLabel)
-                if (criteria.accountIds.isNotEmpty()) {
-                    val names =
-                        accounts
-                            .filter { it.id in criteria.accountIds }
-                            .map { it.displayName.ifBlank { it.email } }
-                    if (names.isNotEmpty()) add(names.joinToString(", "))
+                if (scopedCriteria.unread) {
+                    add(
+                        ActiveFilterChipItem(
+                            key = "unread",
+                            label = unreadLabel,
+                            onRemove = { onUpdateCriteria(criteria.copy(unread = false)) },
+                        ),
+                    )
+                }
+                if (scopedCriteria.flagged) {
+                    add(
+                        ActiveFilterChipItem(
+                            key = "flagged",
+                            label = flaggedLabel,
+                            onRemove = { onUpdateCriteria(criteria.copy(flagged = false)) },
+                        ),
+                    )
+                }
+                if (scopedCriteria.toMe) {
+                    add(
+                        ActiveFilterChipItem(
+                            key = "to_me",
+                            label = toMeLabel,
+                            onRemove = { onUpdateCriteria(criteria.copy(toMe = false)) },
+                        ),
+                    )
+                }
+                if (scopedCriteria.ccMe) {
+                    add(
+                        ActiveFilterChipItem(
+                            key = "cc_me",
+                            label = ccMeLabel,
+                            onRemove = { onUpdateCriteria(criteria.copy(ccMe = false)) },
+                        ),
+                    )
+                }
+                if (scopedCriteria.withAttachment) {
+                    add(
+                        ActiveFilterChipItem(
+                            key = "attachments",
+                            label = attachmentsLabel,
+                            onRemove = { onUpdateCriteria(criteria.copy(withAttachment = false)) },
+                        ),
+                    )
+                }
+                if (dateLabel != null) {
+                    add(
+                        ActiveFilterChipItem(
+                            key = "date",
+                            label = dateLabel,
+                            onRemove = { onUpdateCriteria(criteria.copy(since = null)) },
+                        ),
+                    )
+                }
+                if (scopedCriteria.accountIds.isNotEmpty()) {
+                    accounts
+                        .filter { it.id in scopedCriteria.accountIds }
+                        .forEach { account ->
+                            add(
+                                ActiveFilterChipItem(
+                                    key = "account_${account.id}",
+                                    label = account.displayName.ifBlank { account.email },
+                                    accountColorArgb = account.color,
+                                    onRemove = {
+                                        onUpdateCriteria(
+                                            criteria.copy(accountIds = criteria.accountIds.filterNot { it == account.id }),
+                                        )
+                                    },
+                                ),
+                            )
+                        }
                 }
             }
         }
-    if (labels.isEmpty()) return
+    if (chips.isEmpty()) return
+
+    val chipColors =
+        InputChipDefaults.inputChipColors(
+            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            selectedTrailingIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        )
 
     Row(
         modifier =
-            Modifier
+            modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState())
                 .padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.xs),
-        horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.xs),
+        horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        FilterChip(
-            selected = true,
-            onClick = onEditFilters,
-            label = { Text(labels.joinToString(" · ")) },
-            shape = MaterialTheme.shapes.extraSmall,
-        )
-        StationeryIconButton(
-            onClick = onClearFilters,
-            imageVector = Icons.Outlined.Close,
-            contentDescription = stringResource(R.string.inbox_clear_filters),
-            iconSize = 18.dp,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        chips.forEach { chip ->
+            key(chip.key) {
+                InputChip(
+                    selected = true,
+                    onClick = chip.onRemove,
+                    label = { Text(chip.label) },
+                    leadingIcon =
+                        chip.accountColorArgb?.let { colorArgb ->
+                            {
+                                val dotColor = remember(colorArgb) { accountColorFromArgb(colorArgb) }
+                                Box(
+                                    modifier =
+                                        Modifier
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .background(dotColor),
+                                )
+                            }
+                        },
+                    trailingIcon = {
+                        Icon(
+                            imageVector = Icons.Outlined.Close,
+                            contentDescription = stringResource(R.string.inbox_cd_remove_filter, chip.label),
+                            modifier = Modifier.size(16.dp),
+                        )
+                    },
+                    shape = CircleShape,
+                    border = null,
+                    colors = chipColors,
+                )
+            }
+        }
+        if (chips.size > 1) {
+            StationeryIconButton(
+                onClick = onClearFilters,
+                imageVector = Icons.Outlined.Close,
+                contentDescription = stringResource(R.string.inbox_clear_filters),
+                iconSize = 18.dp,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }
 

@@ -389,6 +389,7 @@
     <string name="inbox_action_move">移动</string>
     <string name="inbox_cd_open_drawer">打开邮箱抽屉</string>
     <string name="inbox_cd_filter_conversations">筛选会话</string>
+    <string name="inbox_cd_remove_filter">移除“%1$s”筛选条件</string>
     <string name="inbox_cd_account_switcher">切换账户</string>
     <string name="inbox_cd_account_switcher_current">%1$s，切换账户</string>
     <string name="account_switcher_title">切换账户</string>
@@ -398,7 +399,6 @@
     <string name="inbox_move_empty">暂无可用文件夹</string>
     <string name="inbox_move_multi_account_note">所选会话属于多个账户，仅可移至通用文件夹。</string>
     <string name="inbox_error_cross_account_move">无法将不同账户的会话移至单个账户的文件夹。</string>
-    <string name="inbox_filter_recent">最近</string>
     <string name="inbox_no_subject">(无主题)</string>
     <string name="inbox_cd_selected">已选中</string>
     <string name="inbox_cd_reminder_set">已设置提醒</string>

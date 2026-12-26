@@ -389,6 +389,7 @@
     <string name="inbox_action_move">Move</string>
     <string name="inbox_cd_open_drawer">Open mailboxes drawer</string>
     <string name="inbox_cd_filter_conversations">Filter conversations</string>
+    <string name="inbox_cd_remove_filter">Remove %1$s filter</string>
     <string name="inbox_cd_account_switcher">Switch account</string>
     <string name="inbox_cd_account_switcher_current">%1$s, switch account</string>
     <string name="account_switcher_title">Switch account</string>
@@ -398,7 +399,6 @@
     <string name="inbox_move_empty">No folders available</string>
     <string name="inbox_move_multi_account_note">Selected conversations belong to multiple accounts. Only common folders are available.</string>
     <string name="inbox_error_cross_account_move">Cannot move conversations from different accounts into one account\'s folder.</string>
-    <string name="inbox_filter_recent">Recent</string>
     <string name="inbox_no_subject">(No subject)</string>
     <string name="inbox_cd_selected">Selected</string>
     <string name="inbox_cd_reminder_set">Reminder set</string>

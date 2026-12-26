@@ -22,6 +22,7 @@ import kotlinx.serialization.json.Json
 import top.xihale.puremail.core.BurstBundleConfig
 import top.xihale.puremail.core.Category
 import top.xihale.puremail.core.ThreadFilter
+import top.xihale.puremail.core.ThreadScope
 import top.xihale.puremail.push.PushTransportMode
 import top.xihale.puremail.util.isValidEmailAddress
 import java.util.Locale
@@ -109,6 +110,12 @@ data class FilterCriteria(
     val accountIds: List<String> = emptyList(),
 ) {
     fun isEmpty(): Boolean = !unread && !flagged && !toMe && !ccMe && !withAttachment && since == null && accountIds.isEmpty()
+
+    fun scopedFor(scope: ThreadScope): FilterCriteria =
+        when (scope) {
+            is ThreadScope.Mailbox -> copy(accountIds = emptyList())
+            is ThreadScope.Unified, is ThreadScope.Snoozed -> this
+        }
 
     fun toThreadFilter(keepThreadIds: List<String> = emptyList()): ThreadFilter =
         ThreadFilter(
