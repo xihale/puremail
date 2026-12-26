@@ -4682,3 +4682,510 @@ fn get_burst_bundle_scopes_to_category_matching_list_inbox_items() {
         other => panic!("expected BurstBundle, got {other:?}"),
     }
 }
+
+#[test]
+fn get_burst_bundle_query_plan_bounds_stream_received_at_and_unions_reminder() {
+    let (store, _directory, inbox, _) = setup();
+    let base_ts: i64 = 1_765_850_000_000;
+    let stream_key = "list:s0.lists.example.org";
+
+    store
+        .write(|tx| {
+            let mut ins_thread = tx
+                .prepare("INSERT INTO thread (id, account_id, root) VALUES (?1, 'alice', ?2)")
+                .storage()?;
+            let mut ins_email = tx
+                .prepare(
+                    "INSERT INTO email (id, account_id, thread_id, message_id, subject, from_json, to_json, cc_json, reply_to_json, received_at, is_seen, category, stream_key, list_id)
+                     VALUES (?1, 'alice', ?1, ?2, 'Update', '[{\"name\":\"Stream\",\"email\":\"notify@s0.example.org\"}]', '[]', '[]', '[]', ?3, 0, ?4, ?5, '<s0.lists.example.org>')",
+                )
+                .storage()?;
+            let mut ins_em = tx
+                .prepare(
+                    "INSERT INTO email_mailbox (mailbox_id, email_id, uid, is_seen) VALUES (?1, ?2, ?2, 0)",
+                )
+                .storage()?;
+            let mut ins_mt = tx
+                .prepare(
+                    "INSERT INTO mailbox_thread (mailbox_id, thread_id, account_id, unified, latest_email_id, last_received_at, message_count, unread_count, is_flagged, has_attachment, category, bypass_signals)
+                     VALUES (?1, ?2, 'alice', 1, ?2, ?3, 1, 1, 0, 0, ?4, 0)",
+                )
+                .storage()?;
+            for i in 1..=500i64 {
+                let ts = base_ts - i * 60_000;
+                ins_thread
+                    .execute(params![i, format!("eqp-bound-{i}@s0.example.org")])
+                    .storage()?;
+                ins_email
+                    .execute(params![
+                        i,
+                        format!("eqp-bound-{i}@s0.example.org"),
+                        ts,
+                        Category::Updates.code(),
+                        stream_key,
+                    ])
+                    .storage()?;
+                ins_em.execute(params![inbox, i]).storage()?;
+                ins_mt
+                    .execute(params![inbox, i, ts, Category::Updates.code()])
+                    .storage()?;
+            }
+            tx.execute(
+                "INSERT INTO reminder (email_id, remind_at, surfaced_at) VALUES (500, ?1, ?1)",
+                params![base_ts],
+            )
+            .storage()?;
+            tx.execute_batch("ANALYZE;").storage()?;
+            Ok(())
+        })
+        .unwrap();
+
+    let min_last_received_at = base_ts - 15 * 60_000;
+    let connection = store.read();
+
+    for category in [None, Some(Category::Updates)] {
+        let sql = get_burst_bundle_sql(category);
+        let mut stmt = connection
+            .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+            .unwrap();
+        let map_plan = |row: &rusqlite::Row<'_>| row.get::<_, String>(3);
+        let plan: Vec<String> = match category {
+            Some(cat) => stmt.query_map(
+                params![inbox, "alice", stream_key, min_last_received_at, cat.code()],
+                map_plan,
+            ),
+            None => stmt.query_map(
+                params![inbox, "alice", stream_key, min_last_received_at],
+                map_plan,
+            ),
+        }
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+
+        assert!(
+            plan.iter().any(|line| {
+                line.contains("email_account_stream_received") && line.contains("received_at>?")
+            }),
+            "category={category:?}: expected branch 1 to bound email_account_stream_received with received_at>?, got: {plan:?}"
+        );
+        assert!(
+            plan.iter().any(|line| {
+                line.contains("reminder_pending")
+                    || line.contains("SCAN r")
+                    || line.contains("SEARCH r ")
+            }),
+            "category={category:?}: expected branch 2 to read from reminder, got: {plan:?}"
+        );
+        assert!(
+            !plan
+                .iter()
+                .any(|line| line.contains("mailbox_thread_by_date")),
+            "category={category:?}: unexpected mailbox_thread_by_date scan in plan: {plan:?}"
+        );
+    }
+}
+
+#[test]
+fn get_burst_bundle_preserves_surfaced_seen_reminder_threads_predating_window() {
+    let (store, _directory, inbox, _) = setup();
+    let base_ts: i64 = 1_765_880_000_000;
+    let list_header = "Alerts <alerts.lists.example.org>";
+    let stream_key = "list:alerts.lists.example.org";
+    let sender = ("Alerts", "notify@alerts.example.org");
+
+    let mut multi_reply = automated_message(
+        21,
+        "rem-multi-new@alerts.example.org",
+        sender,
+        "Re: Multi-message reminded alert",
+        base_ts - 48 * 3_600_000,
+        Some(list_header),
+        false,
+    );
+    multi_reply.headers.references = vec!["rem-multi-old@alerts.example.org".to_owned()];
+
+    store
+        .insert_messages(
+            "alice",
+            inbox,
+            &[
+                // 3 normal in-window automated threads
+                automated_message(
+                    1,
+                    "burst-1@alerts.example.org",
+                    sender,
+                    "Alert #1",
+                    base_ts,
+                    Some(list_header),
+                    false,
+                ),
+                automated_message(
+                    2,
+                    "burst-2@alerts.example.org",
+                    sender,
+                    "Alert #2",
+                    base_ts + 2 * 60_000,
+                    Some(list_header),
+                    false,
+                ),
+                automated_message(
+                    3,
+                    "burst-3@alerts.example.org",
+                    sender,
+                    "Alert #3",
+                    base_ts + 4 * 60_000,
+                    Some(list_header),
+                    false,
+                ),
+                // Single-message thread whose e.received_at predates min_last_received_at
+                automated_message(
+                    10,
+                    "rem-single@alerts.example.org",
+                    sender,
+                    "Single reminded alert",
+                    base_ts - 48 * 3_600_000,
+                    Some(list_header),
+                    false,
+                ),
+                // Multi-message thread where both messages predate min_last_received_at and
+                // the reminder sits on the earlier message rather than mt.latest_email_id
+                automated_message(
+                    20,
+                    "rem-multi-old@alerts.example.org",
+                    sender,
+                    "Multi-message reminded alert",
+                    base_ts - 72 * 3_600_000,
+                    Some(list_header),
+                    false,
+                ),
+                multi_reply,
+            ],
+        )
+        .unwrap();
+
+    let (single_email_id, single_thread_id): (i64, i64) = store
+        .read()
+        .query_row(
+            "SELECT id, thread_id FROM email WHERE message_id = 'rem-single@alerts.example.org'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    let (multi_old_email_id, multi_thread_id): (i64, i64) = store
+        .read()
+        .query_row(
+            "SELECT id, thread_id FROM email WHERE message_id = 'rem-multi-old@alerts.example.org'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+
+    // Surface reminders inside the burst window, then mark all reminded messages seen so
+    // mt.reminded = 0 and mt.remind_at IS NULL while mt.last_received_at stays boosted.
+    let single_remind_at = base_ts + 3 * 60_000;
+    let multi_remind_at = base_ts + 60_000;
+    store
+        .set_reminder(single_email_id, single_remind_at)
+        .unwrap();
+    store
+        .set_reminder(multi_old_email_id, multi_remind_at)
+        .unwrap();
+    store.surface_due_reminders(base_ts + 4 * 60_000).unwrap();
+    store
+        .update_flags(
+            inbox,
+            &[
+                (
+                    10,
+                    Flags {
+                        seen: true,
+                        ..Flags::default()
+                    },
+                ),
+                (
+                    20,
+                    Flags {
+                        seen: true,
+                        ..Flags::default()
+                    },
+                ),
+                (
+                    21,
+                    Flags {
+                        seen: true,
+                        ..Flags::default()
+                    },
+                ),
+            ],
+        )
+        .unwrap();
+
+    assert_eq!(
+        store.thread_reminder(inbox, single_thread_id).unwrap(),
+        (None, false)
+    );
+    assert_eq!(
+        store.thread_reminder(inbox, multi_thread_id).unwrap(),
+        (None, false)
+    );
+
+    let config = BurstBundleConfig {
+        window_ms: 15 * 60_000,
+        min_threads: 3,
+        ..BurstBundleConfig::default()
+    };
+
+    // Baseline membership from list_inbox_items
+    let page = store
+        .list_inbox_items(
+            ThreadScope::Mailbox(inbox),
+            &ThreadFilter::default(),
+            None,
+            None,
+            50,
+            &config,
+        )
+        .unwrap();
+    let (bundle_id, expected_ids, expected_category) = page
+        .items
+        .into_iter()
+        .find_map(|item| match item {
+            InboxListItem::BurstBundle {
+                bundle_id,
+                total_count,
+                threads,
+                ..
+            } => {
+                assert_eq!(total_count, 5);
+                let ids: Vec<i64> = threads.iter().map(|t| t.thread_id).collect();
+                let cat = threads[0].category;
+                Some((bundle_id, ids, cat))
+            }
+            _ => None,
+        })
+        .expect("expected 5-thread burst bundle including both surfaced-seen reminder threads");
+    assert!(expected_ids.contains(&single_thread_id));
+    assert!(expected_ids.contains(&multi_thread_id));
+
+    // Store::get_burst_bundle must return the exact same membership (both uncategorized and scoped)
+    for category in [None, Some(expected_category)] {
+        let loaded = store
+            .get_burst_bundle("alice", inbox, stream_key, &bundle_id, category, &config)
+            .unwrap()
+            .expect("expected get_burst_bundle to include surfaced-seen reminder threads");
+        match loaded {
+            InboxListItem::BurstBundle {
+                bundle_id: loaded_id,
+                total_count,
+                threads,
+                ..
+            } => {
+                assert_eq!(loaded_id, bundle_id);
+                assert_eq!(total_count, 5);
+                let actual_ids: Vec<i64> = threads.iter().map(|t| t.thread_id).collect();
+                assert_eq!(actual_ids, expected_ids);
+            }
+            other => panic!("expected BurstBundle, got {other:?}"),
+        }
+    }
+
+    // Also verify identical membership against the legacy fallback scan
+    let connection = store.read();
+    let min_last_received_at = base_ts.saturating_sub(config.window_ms);
+    let legacy_sql = get_burst_bundle_legacy_fallback_sql(None);
+    let mut legacy_stmt = connection.prepare(&legacy_sql).unwrap();
+    let legacy_entries: Vec<RawBurstEntry> = legacy_stmt
+        .query_map(
+            params![inbox, "alice", min_last_received_at],
+            map_raw_burst_entry,
+        )
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    let legacy_bundle = resolve_burst_bundle_from_entries(
+        &connection,
+        legacy_entries,
+        stream_key,
+        &bundle_id,
+        config.window_ms,
+        config.min_threads as usize,
+    )
+    .unwrap()
+    .expect("expected legacy scan to find identical bundle");
+    match legacy_bundle {
+        InboxListItem::BurstBundle { threads, .. } => {
+            let legacy_ids: Vec<i64> = threads.iter().map(|t| t.thread_id).collect();
+            assert_eq!(legacy_ids, expected_ids);
+        }
+        other => panic!("expected BurstBundle, got {other:?}"),
+    }
+}
+
+#[test]
+fn get_burst_bundle_bounded_stream_benchmark_5000_messages_21_active() {
+    let (store, _directory, inbox, _) = setup();
+    let base_ts: i64 = 1_765_900_000_000;
+    let stream_key = "list:highvol.lists.example.org";
+    let total_messages = 5_000i64;
+    let active_messages = 21i64;
+    let historical_messages = total_messages - active_messages;
+
+    store
+        .write(|tx| {
+            let mut ins_thread = tx
+                .prepare("INSERT INTO thread (id, account_id, root) VALUES (?1, 'alice', ?2)")
+                .storage()?;
+            let mut ins_email = tx
+                .prepare(
+                    "INSERT INTO email (id, account_id, thread_id, message_id, subject, from_json, to_json, cc_json, reply_to_json, received_at, is_seen, category, stream_key, list_id)
+                     VALUES (?1, 'alice', ?1, ?2, ?3, '[{\"name\":\"HighVol\",\"email\":\"notify@highvol.example.org\"}]', '[]', '[]', '[]', ?4, 0, ?5, ?6, '<highvol.lists.example.org>')",
+                )
+                .storage()?;
+            let mut ins_em = tx
+                .prepare(
+                    "INSERT INTO email_mailbox (mailbox_id, email_id, uid, is_seen) VALUES (?1, ?2, ?2, 0)",
+                )
+                .storage()?;
+            let mut ins_mt = tx
+                .prepare(
+                    "INSERT INTO mailbox_thread (mailbox_id, thread_id, account_id, unified, latest_email_id, last_received_at, message_count, unread_count, is_flagged, has_attachment, category, bypass_signals)
+                     VALUES (?1, ?2, 'alice', 1, ?2, ?3, 1, 1, 0, 0, ?4, 0)",
+                )
+                .storage()?;
+
+            for i in 1..=historical_messages {
+                let ts = base_ts - (i + 10) * 60 * 60_000;
+                let msg_id = format!("hist-{i}@highvol.example.org");
+                ins_thread.execute(params![i, &msg_id]).storage()?;
+                ins_email
+                    .execute(params![
+                        i,
+                        &msg_id,
+                        format!("Historical event #{i}"),
+                        ts,
+                        Category::Updates.code(),
+                        stream_key,
+                    ])
+                    .storage()?;
+                ins_em.execute(params![inbox, i]).storage()?;
+                ins_mt
+                    .execute(params![inbox, i, ts, Category::Updates.code()])
+                    .storage()?;
+            }
+            for j in 0..active_messages {
+                let id = historical_messages + 1 + j;
+                let ts = base_ts + j * 30_000;
+                let msg_id = format!("active-{j}@highvol.example.org");
+                ins_thread.execute(params![id, &msg_id]).storage()?;
+                ins_email
+                    .execute(params![
+                        id,
+                        &msg_id,
+                        format!("Active event #{j}"),
+                        ts,
+                        Category::Updates.code(),
+                        stream_key,
+                    ])
+                    .storage()?;
+                ins_em.execute(params![inbox, id]).storage()?;
+                ins_mt
+                    .execute(params![inbox, id, ts, Category::Updates.code()])
+                    .storage()?;
+            }
+            tx.execute_batch("ANALYZE;").storage()?;
+            Ok(())
+        })
+        .unwrap();
+
+    let config = BurstBundleConfig {
+        window_ms: 15 * 60_000,
+        min_threads: 3,
+        ..BurstBundleConfig::default()
+    };
+    let bundle_id = format!("burst:alice:{inbox}:{stream_key}:{base_ts}");
+    let bundle = store
+        .get_burst_bundle("alice", inbox, stream_key, &bundle_id, None, &config)
+        .unwrap()
+        .expect("expected 21-thread burst bundle");
+    match bundle {
+        InboxListItem::BurstBundle {
+            total_count,
+            threads,
+            ..
+        } => {
+            assert_eq!(total_count, active_messages as u32);
+            assert_eq!(threads.len(), active_messages as usize);
+        }
+        other => panic!("expected BurstBundle, got {other:?}"),
+    }
+
+    let min_last_received_at = base_ts.saturating_sub(config.window_ms);
+    let unbounded_sql = format!(
+        "SELECT mt.thread_id, mt.mailbox_id, mt.message_count, mt.unread_count, mt.is_flagged,
+           mt.has_attachment, mt.last_received_at, mt.category, mt.remind_at, mt.reminded,
+           mt.bypass_signals, COALESCE(e.signals, 0), e.list_id, {SCOPED_EMAIL_COLUMNS}
+         FROM email e
+         CROSS JOIN mailbox_thread mt
+           ON mt.mailbox_id = ?1
+          AND mt.thread_id = e.thread_id
+          AND mt.latest_email_id = e.id
+         LEFT JOIN email_mailbox em ON em.mailbox_id = mt.mailbox_id AND em.email_id = e.id
+         WHERE e.account_id = ?2
+           AND e.stream_key = ?3
+           AND COALESCE(mt.category, 0) != 0
+           AND COALESCE(mt.bypass_signals, 0) = 0
+           AND mt.last_received_at >= ?4
+         ORDER BY mt.last_received_at DESC, mt.rowid DESC"
+    );
+    let bounded_sql = get_burst_bundle_sql(None);
+
+    let connection = store.read();
+    let mut unbounded_stmt = connection.prepare(&unbounded_sql).unwrap();
+    let mut bounded_stmt = connection.prepare(&bounded_sql).unwrap();
+
+    let mut unbounded_times = Vec::with_capacity(20);
+    let mut bounded_times = Vec::with_capacity(20);
+    for _ in 0..20 {
+        let start = std::time::Instant::now();
+        let unbounded_rows: Vec<RawBurstEntry> = unbounded_stmt
+            .query_map(
+                params![inbox, "alice", stream_key, min_last_received_at],
+                map_raw_burst_entry,
+            )
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        unbounded_times.push(start.elapsed());
+
+        let start = std::time::Instant::now();
+        let bounded_rows: Vec<RawBurstEntry> = bounded_stmt
+            .query_map(
+                params![inbox, "alice", stream_key, min_last_received_at],
+                map_raw_burst_entry,
+            )
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        bounded_times.push(start.elapsed());
+
+        assert_eq!(unbounded_rows.len(), active_messages as usize);
+        assert_eq!(bounded_rows.len(), active_messages as usize);
+        let unbounded_ids: Vec<i64> = unbounded_rows.iter().map(|r| r.thread.thread_id).collect();
+        let bounded_ids: Vec<i64> = bounded_rows.iter().map(|r| r.thread.thread_id).collect();
+        assert_eq!(bounded_ids, unbounded_ids);
+    }
+
+    unbounded_times.sort();
+    bounded_times.sort();
+    let unbounded_median = unbounded_times[unbounded_times.len() / 2];
+    let bounded_median = bounded_times[bounded_times.len() / 2];
+    let speedup = unbounded_median.as_secs_f64() / bounded_median.as_secs_f64().max(1e-9);
+    eprintln!(
+        "[BENCH get_burst_bundle 5000-msg stream, 21 active] unbounded_median={unbounded_median:?} bounded_median={bounded_median:?} speedup={speedup:.1}x"
+    );
+    assert!(
+        bounded_median < unbounded_median,
+        "expected bounded SQL ({bounded_median:?}) to be faster than unbounded SQL ({unbounded_median:?})"
+    );
+}

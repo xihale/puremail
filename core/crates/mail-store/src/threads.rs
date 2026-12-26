@@ -937,18 +937,37 @@ fn burst_category_sql(category: Option<Category>, param_index: usize) -> String 
 fn get_burst_bundle_sql(category: Option<Category>) -> String {
     let category_sql = burst_category_sql(category, 5);
     format!(
-        "SELECT mt.thread_id, mt.mailbox_id, mt.message_count, mt.unread_count, mt.is_flagged,
+        "WITH candidate_threads AS (
+           SELECT e.id AS email_id, e.thread_id AS thread_id
+           FROM email e
+           WHERE e.account_id = ?2
+             AND e.stream_key = ?3
+             AND e.received_at >= ?4
+           UNION
+           SELECT mt.latest_email_id AS email_id, mt.thread_id AS thread_id
+           FROM reminder r
+           CROSS JOIN email re ON re.id = r.email_id
+           CROSS JOIN mailbox_thread mt
+             ON mt.mailbox_id = ?1
+            AND mt.thread_id = re.thread_id
+           CROSS JOIN email e ON e.id = mt.latest_email_id
+           WHERE r.surfaced_at IS NOT NULL
+             AND r.remind_at >= ?4
+             AND e.received_at < ?4
+             AND e.account_id = ?2
+             AND e.stream_key = ?3
+         )
+         SELECT mt.thread_id, mt.mailbox_id, mt.message_count, mt.unread_count, mt.is_flagged,
            mt.has_attachment, mt.last_received_at, mt.category, mt.remind_at, mt.reminded,
            mt.bypass_signals, COALESCE(e.signals, 0), e.list_id, {SCOPED_EMAIL_COLUMNS}
-         FROM email e
+         FROM candidate_threads ct
          CROSS JOIN mailbox_thread mt
            ON mt.mailbox_id = ?1
-          AND mt.thread_id = e.thread_id
-          AND mt.latest_email_id = e.id
+          AND mt.thread_id = ct.thread_id
+          AND mt.latest_email_id = ct.email_id
+         CROSS JOIN email e ON e.id = ct.email_id
          LEFT JOIN email_mailbox em ON em.mailbox_id = mt.mailbox_id AND em.email_id = e.id
-         WHERE e.account_id = ?2
-           AND e.stream_key = ?3
-           AND {category_sql}
+         WHERE {category_sql}
            AND COALESCE(mt.bypass_signals, 0) = 0
            AND mt.last_received_at >= ?4
          ORDER BY mt.last_received_at DESC, mt.rowid DESC"
