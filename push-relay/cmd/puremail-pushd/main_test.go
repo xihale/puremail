@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -362,18 +363,16 @@ func TestLastWakeupPruningOnTTLAndUnregister(t *testing.T) {
 	time.Sleep(60 * time.Millisecond)
 	_ = s.dispatchWakeup(ctx, "alice", relay.WakeupPayload{AccountID: "acc-keep", Mailbox: "INBOX"})
 
-	s.mu.RLock()
-	_, oldExists := s.lastWakeup["alice:acc-old"]
-	_, keepExists := s.lastWakeup["alice:acc-keep"]
-	s.mu.RUnlock()
+	oldExists := s.wakeupDebounceTracker.Has("alice", "acc-old")
+	keepExists := s.wakeupDebounceTracker.Has("alice", "acc-keep")
 	if oldExists {
-		t.Fatal("expected expired lastWakeup entry alice:acc-old to be pruned by TTL")
+		t.Fatal("expected expired debounce entry alice/acc-old to be pruned by TTL")
 	}
 	if !keepExists {
-		t.Fatal("expected fresh lastWakeup entry alice:acc-keep to exist")
+		t.Fatal("expected fresh debounce entry alice/acc-keep to exist")
 	}
 
-	// Unregistering the last device prunes remaining lastWakeup entries for alice.
+	// Unregistering the last device prunes remaining debounce entries for alice.
 	req = httptest.NewRequest(http.MethodPost, "/v1/devices/unregister", bytes.NewBufferString(`{"endpoint":"https://ntfy.example/a"}`))
 	req.Header.Set("Authorization", "Bearer tok-alice")
 	rec = httptest.NewRecorder()
@@ -382,11 +381,8 @@ func TestLastWakeupPruningOnTTLAndUnregister(t *testing.T) {
 		t.Fatalf("unregister failed: %d", rec.Code)
 	}
 
-	s.mu.RLock()
-	remaining := len(s.lastWakeup)
-	s.mu.RUnlock()
-	if remaining != 0 {
-		t.Fatalf("expected lastWakeup map to be empty after last device unregistered, got %d", remaining)
+	if remaining := s.wakeupDebounceTracker.Len(); remaining != 0 {
+		t.Fatalf("expected wakeupDebounceTracker to be empty after last device unregistered, got %d", remaining)
 	}
 }
 
@@ -1477,5 +1473,302 @@ func TestHandleSyncAccountsStartsImmediatelyWithoutBootStagger(t *testing.T) {
 	}
 	if got := rw.count.Load(); got != 2 {
 		t.Fatalf("expected live handleSyncAccounts to start both watchers immediately without boot stagger, got %d in %v", got, time.Since(start))
+	}
+}
+
+func BenchmarkDispatchWakeupConcurrentHealthzAndOutcome(b *testing.B) {
+	prevLogOut := log.Writer()
+	log.SetOutput(io.Discard)
+	defer log.SetOutput(prevLogOut)
+
+	for _, activeAccounts := range []int{100, 1000, 5000} {
+		b.Run(fmt.Sprintf("accounts=%d", activeAccounts), func(b *testing.B) {
+			ctx := b.Context()
+			tokens := parseAuthTokens("alice:tok-alice,bob:tok-bob", "")
+			provider := &countingProvider{}
+			s := newRelayServer(ctx, tokens, nil, imap.NewManager(fakeWatcher{}), provider)
+			s.ipLimiter = nil
+			s.userLimiter = nil
+			// Small positive debounce keeps the non-debounced wakeup path active on every
+			// iteration while seeded active accounts stay unexpired in the debounce map.
+			s.wakeupDebounce = time.Nanosecond
+
+			now := time.Now().UTC()
+			future := time.Now().Add(time.Hour)
+			aliceEP := "https://ntfy.example/alice-bench"
+			bobEP := "https://ntfy.example/bob-bench"
+
+			s.mu.Lock()
+			s.users["alice"] = store.UserState{
+				Devices: map[string]store.DeviceRecord{
+					aliceEP: {
+						Endpoint:      aliceEP,
+						Mode:          "unified_push",
+						RegisteredAt:  now.Add(-time.Hour),
+						LastSuccessAt: now,
+					},
+				},
+			}
+			s.users["bob"] = store.UserState{
+				Devices: map[string]store.DeviceRecord{
+					bobEP: {
+						Endpoint:      bobEP,
+						Mode:          "unified_push",
+						RegisteredAt:  now.Add(-time.Hour),
+						LastSuccessAt: now,
+					},
+				},
+			}
+			s.mu.Unlock()
+			const accountsPerUser = 5
+			for i := range activeAccounts {
+				uid := fmt.Sprintf("user-%d", i/accountsPerUser)
+				aid := fmt.Sprintf("acc-%d", i%accountsPerUser)
+				s.wakeupDebounceTracker.Allow(uid, aid, future, time.Hour)
+			}
+
+			h := s.routes()
+			stop := make(chan struct{})
+			var bgWG sync.WaitGroup
+
+			var (
+				latMu       sync.Mutex
+				healthzLats []time.Duration
+			)
+			// Concurrent /healthz reader goroutine recording request latencies.
+			bgWG.Go(func() {
+				localLats := make([]time.Duration, 0, 4096)
+				for {
+					select {
+					case <-stop:
+						latMu.Lock()
+						healthzLats = append(healthzLats, localLats...)
+						latMu.Unlock()
+						return
+					default:
+						req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
+						req.Header.Set("Authorization", "Bearer tok-alice")
+						rec := httptest.NewRecorder()
+						t0 := time.Now()
+						h.ServeHTTP(rec, req)
+						localLats = append(localLats, time.Since(t0))
+					}
+				}
+			})
+
+			// Concurrent recordDeliveryOutcome writer goroutine.
+			bgWG.Go(func() {
+				for {
+					select {
+					case <-stop:
+						return
+					default:
+						s.recordDeliveryOutcome("bob", bobEP, now, nil)
+					}
+				}
+			})
+
+			payload := relay.WakeupPayload{AccountID: "acc-target", Mailbox: "INBOX"}
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				if err := s.dispatchWakeup(ctx, "alice", payload); err != nil {
+					b.Fatalf("dispatchWakeup: %v", err)
+				}
+			}
+			b.StopTimer()
+
+			close(stop)
+			bgWG.Wait()
+
+			if len(healthzLats) > 0 {
+				slices.Sort(healthzLats)
+				p50 := healthzLats[len(healthzLats)/2]
+				p99Idx := (len(healthzLats) * 99) / 100
+				if p99Idx >= len(healthzLats) {
+					p99Idx = len(healthzLats) - 1
+				}
+				p99 := healthzLats[p99Idx]
+				b.ReportMetric(float64(p50.Nanoseconds())/1000.0, "healthz-p50-us")
+				b.ReportMetric(float64(p99.Nanoseconds())/1000.0, "healthz-p99-us")
+			}
+		})
+	}
+}
+
+type hookProvider struct {
+	onSend func()
+}
+
+func (p *hookProvider) Send(_ context.Context, _ string, _ relay.WakeupPayload) error {
+	if p.onSend != nil {
+		p.onSend()
+	}
+	return nil
+}
+
+func TestWakeupDebouncePerUserIsolationAndBoundedExpiry(t *testing.T) {
+	tracker := newWakeupDebounceTracker()
+	window := 2 * time.Second
+	t0 := time.Now()
+
+	// Seed 2,000 unrelated users with 2 accounts each (4,000 entries) plus target user "alice" with 3 accounts.
+	const unrelatedUsers = 2000
+	for i := range unrelatedUsers {
+		uid := fmt.Sprintf("other-%d", i)
+		tracker.Allow(uid, "acc-1", t0, window)
+		tracker.Allow(uid, "acc-2", t0, window)
+	}
+	tracker.Allow("alice", "keep-1", t0, window)
+	tracker.Allow("alice", "drop-1", t0, window)
+	tracker.Allow("alice", "drop-2", t0, window)
+
+	// 1. PruneUserAccounts must inspect only alice's 3 accounts, never scanning the 2,000 unrelated users.
+	visited := tracker.PruneUserAccounts("alice", map[string]struct{}{"keep-1": {}})
+	if visited != 3 {
+		t.Fatalf("expected PruneUserAccounts to visit only alice's 3 accounts, visited %d", visited)
+	}
+	if !tracker.Has("alice", "keep-1") || tracker.Has("alice", "drop-1") || tracker.Has("alice", "drop-2") {
+		t.Fatalf("unexpected alice entries after PruneUserAccounts: userLen=%d", tracker.UserLen("alice"))
+	}
+	if got := tracker.Len(); got != unrelatedUsers*2+1 {
+		t.Fatalf("expected unrelated users to remain untouched (%d entries), got %d", unrelatedUsers*2+1, got)
+	}
+
+	// 2. ClearUser removes alice in O(1) without affecting unrelated users.
+	tracker.ClearUser("alice")
+	if tracker.UserLen("alice") != 0 {
+		t.Fatalf("expected 0 entries for alice after ClearUser, got %d", tracker.UserLen("alice"))
+	}
+	if got := tracker.Len(); got != unrelatedUsers*2 {
+		t.Fatalf("expected %d unrelated entries after ClearUser(alice), got %d", unrelatedUsers*2, got)
+	}
+
+	// 3. Expired entries are reclaimed in bounded batches and do not leak unboundedly.
+	// Advance time past window and issue 600 non-debounced wakeups across a rotating set of 10 accounts;
+	// each allowed call pops up to maxDebouncePrunePerCall (8) expired entries, draining all 4,000+
+	// expired entries within 600 calls.
+	tExpired := t0.Add(window + time.Second)
+	for i := range 600 {
+		aid := fmt.Sprintf("fresh-%d", i%10)
+		ts := tExpired.Add(time.Duration(i/10) * (window + time.Millisecond))
+		if !tracker.Allow("active-user", aid, ts, window) {
+			t.Fatalf("expected wakeup %d (%s) to be allowed", i, aid)
+		}
+	}
+	// None of the 2,000 expired unrelated users should remain in entries.
+	if got := tracker.Has("other-0", "acc-1"); got {
+		t.Fatal("expected expired entry other-0/acc-1 to be reclaimed")
+	}
+	if got := tracker.Has("other-1999", "acc-2"); got {
+		t.Fatal("expected expired entry other-1999/acc-2 to be reclaimed")
+	}
+	if got := tracker.Len(); got > 10 {
+		t.Fatalf("expired entries leaked: expected <= 10 active entries, got %d", got)
+	}
+	if qLen := tracker.QueueLen(); qLen > 600 {
+		t.Fatalf("expiry queue leaked unboundedly: got queueLen=%d", qLen)
+	}
+}
+
+func TestDispatchWakeupDoesNotAcquireWriteLockOnServerMu(t *testing.T) {
+	ctx := t.Context()
+
+	sendReached := make(chan struct{})
+	releaseSend := make(chan struct{})
+	provider := &hookProvider{
+		onSend: func() {
+			close(sendReached)
+			<-releaseSend
+		},
+	}
+
+	tokens := parseAuthTokens("alice:tok-alice", "")
+	s := newRelayServer(ctx, tokens, nil, imap.NewManager(fakeWatcher{}), provider)
+	s.wakeupDebounce = 2 * time.Second
+
+	s.mu.Lock()
+	s.users["alice"] = store.UserState{
+		Devices: map[string]store.DeviceRecord{
+			"https://ntfy.example/a": {Endpoint: "https://ntfy.example/a", Mode: "unified_push"},
+		},
+	}
+	s.mu.Unlock()
+
+	// Hold s.mu.RLock() while invoking dispatchWakeup. If dispatchWakeup attempted
+	// s.mu.Lock(), it would block forever before reaching provider.Send.
+	s.mu.RLock()
+	done := make(chan error, 1)
+	go func() {
+		done <- s.dispatchWakeup(ctx, "alice", relay.WakeupPayload{AccountID: "acc-1", Mailbox: "INBOX"})
+	}()
+
+	select {
+	case <-sendReached:
+		// dispatchWakeup completed debounce check and device lookup without acquiring s.mu.Lock().
+	case <-time.After(time.Second):
+		s.mu.RUnlock()
+		close(releaseSend)
+		t.Fatal("dispatchWakeup stalled while s.mu.RLock() was held; must not call s.mu.Lock()")
+	}
+
+	// Release RLock so recordDeliveryOutcome after Send can complete.
+	s.mu.RUnlock()
+	close(releaseSend)
+
+	if err := <-done; err != nil {
+		t.Fatalf("dispatchWakeup: %v", err)
+	}
+	if !s.wakeupDebounceTracker.Has("alice", "acc-1") {
+		t.Fatal("expected wakeupDebounceTracker to record alice/acc-1")
+	}
+}
+
+func TestSyncAndDeleteAccountsPruneDebounceOnlyForTargetUser(t *testing.T) {
+	ctx := t.Context()
+
+	tokens := parseAuthTokens("alice:tok-alice,bob:tok-bob", "")
+	s := newRelayServer(ctx, tokens, nil, imap.NewManager(fakeWatcher{}), &countingProvider{})
+	s.wakeupDebounce = time.Minute
+	h := s.routes()
+
+	// Seed debounce entries for alice (acc-1, acc-2) and bob (acc-b1).
+	now := time.Now()
+	s.wakeupDebounceTracker.Allow("alice", "acc-1", now, s.wakeupDebounce)
+	s.wakeupDebounceTracker.Allow("alice", "acc-2", now, s.wakeupDebounce)
+	s.wakeupDebounceTracker.Allow("bob", "acc-b1", now, s.wakeupDebounce)
+
+	// Sync alice to keep only acc-1 -> acc-2 is pruned, acc-1 and bob/acc-b1 remain.
+	syncBody := `{"accounts":[{"id":"acc-1","email":"a@ex.com","imap_host":"imap.ex.com","imap_port":993,"imap_tls":"tls","username":"a","password":"pw"}]}`
+	req := httptest.NewRequest(http.MethodPost, "/v1/accounts/sync", bytes.NewBufferString(syncBody))
+	req.Header.Set("Authorization", "Bearer tok-alice")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on sync, got %d (%s)", rec.Code, rec.Body.String())
+	}
+	if !s.wakeupDebounceTracker.Has("alice", "acc-1") {
+		t.Fatal("expected alice/acc-1 debounce entry to remain after sync")
+	}
+	if s.wakeupDebounceTracker.Has("alice", "acc-2") {
+		t.Fatal("expected removed alice/acc-2 debounce entry to be pruned after sync")
+	}
+	if !s.wakeupDebounceTracker.Has("bob", "acc-b1") {
+		t.Fatal("expected bob/acc-b1 debounce entry to remain untouched after alice sync")
+	}
+
+	// Delete alice's accounts -> alice's remaining entry is cleared, bob's entry remains.
+	req = httptest.NewRequest(http.MethodDelete, "/v1/accounts", nil)
+	req.Header.Set("Authorization", "Bearer tok-alice")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on delete, got %d", rec.Code)
+	}
+	if s.wakeupDebounceTracker.UserLen("alice") != 0 {
+		t.Fatalf("expected 0 debounce entries for alice after delete, got %d", s.wakeupDebounceTracker.UserLen("alice"))
+	}
+	if !s.wakeupDebounceTracker.Has("bob", "acc-b1") {
+		t.Fatal("expected bob/acc-b1 debounce entry to remain untouched after alice delete")
 	}
 }

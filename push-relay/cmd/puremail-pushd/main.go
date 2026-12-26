@@ -164,23 +164,23 @@ type persistWaiter struct {
 }
 
 type relayServer struct {
-	authEntries       []authEntry // precomputed token byte slices for zero-alloc constant-time auth
-	allowUnauth       bool
-	store             *store.EncryptedStore
-	saveState         func(store.PersistentState) error // optional test hook; defaults to store.Save
-	watchers          *imap.Manager
-	provider          relay.PushProvider
-	rootCtx           context.Context
-	wakeupDebounce    time.Duration
-	bootStaggerWindow time.Duration
-	randFloat64       func() float64 // optional [0.0, 1.0) source for deterministic tests
-	ipLimiter         *keyRateLimiter
-	userLimiter       *keyRateLimiter
+	authEntries           []authEntry // precomputed token byte slices for zero-alloc constant-time auth
+	allowUnauth           bool
+	store                 *store.EncryptedStore
+	saveState             func(store.PersistentState) error // optional test hook; defaults to store.Save
+	watchers              *imap.Manager
+	provider              relay.PushProvider
+	rootCtx               context.Context
+	wakeupDebounce        time.Duration
+	bootStaggerWindow     time.Duration
+	randFloat64           func() float64 // optional [0.0, 1.0) source for deterministic tests
+	ipLimiter             *keyRateLimiter
+	userLimiter           *keyRateLimiter
+	wakeupDebounceTracker *wakeupDebounceTracker
 
-	mu         sync.RWMutex
-	users      map[string]store.UserState
-	lastWakeup map[string]time.Time
-	stateSeq   uint64
+	mu       sync.RWMutex
+	users    map[string]store.UserState
+	stateSeq uint64
 
 	persistMu        sync.Mutex
 	lastPersistedSeq uint64
@@ -305,17 +305,17 @@ func newRelayServer(
 		})
 	}
 	return &relayServer{
-		authEntries:       authEntries,
-		store:             encStore,
-		watchers:          watchers,
-		provider:          provider,
-		rootCtx:           rootCtx,
-		wakeupDebounce:    defaultWakeupDebounce,
-		bootStaggerWindow: defaultBootStaggerWindow,
-		ipLimiter:         newKeyRateLimiter(defaultIPRatePerSec, defaultIPBurst),
-		userLimiter:       newKeyRateLimiter(defaultUserRatePerSec, defaultUserBurst),
-		users:             make(map[string]store.UserState),
-		lastWakeup:        make(map[string]time.Time),
+		authEntries:           authEntries,
+		store:                 encStore,
+		watchers:              watchers,
+		provider:              provider,
+		rootCtx:               rootCtx,
+		wakeupDebounce:        defaultWakeupDebounce,
+		bootStaggerWindow:     defaultBootStaggerWindow,
+		ipLimiter:             newKeyRateLimiter(defaultIPRatePerSec, defaultIPBurst),
+		userLimiter:           newKeyRateLimiter(defaultUserRatePerSec, defaultUserBurst),
+		wakeupDebounceTracker: newWakeupDebounceTracker(),
+		users:                 make(map[string]store.UserState),
 	}
 }
 
@@ -493,16 +493,14 @@ func (s *relayServer) handleHealthz(w http.ResponseWriter, r *http.Request) {
 }
 
 // mutateAndPersist runs mutate under s.mu, persists the updated snapshot when
-// persistence is enabled and mutate reports a state change, rolls back on
-// persist failure (when no newer mutation has superseded seq), and runs an
-// optional postCommit hook under s.mu once the mutation is committed.
+// persistence is enabled and mutate reports a state change, and rolls back on
+// persist failure (when no newer mutation has superseded seq).
 // It returns false if persistence failed and an HTTP 500 response was written.
 func (s *relayServer) mutateAndPersist(
 	w http.ResponseWriter,
 	userID string,
 	op string,
 	mutate func(needPersist bool) (changed bool, rollback func()),
-	postCommit func(),
 ) bool {
 	needPersist := s.persistEnabled()
 	var seq uint64
@@ -513,8 +511,6 @@ func (s *relayServer) mutateAndPersist(
 	if persistNow {
 		s.stateSeq++
 		seq = s.stateSeq
-	} else if postCommit != nil {
-		postCommit()
 	}
 	s.mu.Unlock()
 
@@ -528,11 +524,6 @@ func (s *relayServer) mutateAndPersist(
 			log.Printf("persist error on %s [%s]: %v", op, userID, err)
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to persist state"})
 			return false
-		}
-		if postCommit != nil {
-			s.mu.Lock()
-			postCommit()
-			s.mu.Unlock()
 		}
 	}
 
@@ -590,7 +581,7 @@ func (s *relayServer) handleRegister(w http.ResponseWriter, r *http.Request) {
 			}
 			s.users[userID] = cur
 		}
-	}, nil) {
+	}) {
 		return
 	}
 	if maxDevicesReached {
@@ -632,12 +623,16 @@ func (s *relayServer) handleUnregister(w http.ResponseWriter, r *http.Request) {
 			cur.Devices[endpoint] = prevRec
 			s.users[userID] = cur
 		}
-	}, func() {
-		if existed && len(s.users[userID].Devices) == 0 {
-			s.pruneLastWakeupForUserLocked(userID, nil)
-		}
 	}) {
 		return
+	}
+	if existed {
+		s.mu.RLock()
+		noDevices := len(s.users[userID].Devices) == 0
+		s.mu.RUnlock()
+		if noDevices {
+			s.wakeupDebounceTracker.ClearUser(userID)
+		}
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -733,12 +728,11 @@ func (s *relayServer) handleSyncAccounts(w http.ResponseWriter, r *http.Request)
 			cur.Accounts = prevAccounts
 			s.users[userID] = cur
 		}
-	}, func() {
-		if accountsChanged {
-			s.pruneLastWakeupForUserLocked(userID, activeIDs)
-		}
 	}) {
 		return
+	}
+	if accountsChanged {
+		s.wakeupDebounceTracker.PruneUserAccounts(userID, activeIDs)
 	}
 
 	s.syncWatchersForUser(userID, cleaned)
@@ -771,11 +765,10 @@ func (s *relayServer) handleDeleteAccounts(w http.ResponseWriter, r *http.Reques
 			cur.Accounts = prevAccounts
 			s.users[userID] = cur
 		}
-	}, func() {
-		s.pruneLastWakeupForUserLocked(userID, nil)
 	}) {
 		return
 	}
+	s.wakeupDebounceTracker.ClearUser(userID)
 
 	s.watchers.StopUser(userID)
 
@@ -814,34 +807,17 @@ func (s *relayServer) syncWatchersForUserWithDelay(userID string, accounts []sto
 }
 
 func (s *relayServer) dispatchWakeup(ctx context.Context, userID string, payload relay.WakeupPayload) error {
-	debounceKey := userID + ":" + payload.AccountID
-	now := time.Now()
-
-	// Fast-path RLock check for debounced burst wakeups to avoid write-lock contention.
-	if s.wakeupDebounce > 0 {
-		s.mu.RLock()
-		prev, ok := s.lastWakeup[debounceKey]
-		s.mu.RUnlock()
-		if ok && now.Sub(prev) < s.wakeupDebounce {
-			return nil
-		}
+	if s.wakeupDebounce > 0 && !s.wakeupDebounceTracker.Allow(userID, payload.AccountID, time.Now(), s.wakeupDebounce) {
+		return nil
 	}
 
-	s.mu.Lock()
-	if s.wakeupDebounce > 0 {
-		s.pruneExpiredLastWakeupLocked(now)
-		if prev, ok := s.lastWakeup[debounceKey]; ok && now.Sub(prev) < s.wakeupDebounce {
-			s.mu.Unlock()
-			return nil
-		}
-		s.lastWakeup[debounceKey] = now
-	}
+	s.mu.RLock()
 	userDevices := s.users[userID].Devices
 	devices := make([]store.DeviceRecord, 0, len(userDevices))
 	for _, d := range userDevices {
 		devices = append(devices, d)
 	}
-	s.mu.Unlock()
+	s.mu.RUnlock()
 
 	accLogID := netutil.RedactAccountID(payload.AccountID)
 	if len(devices) == 0 {
@@ -907,33 +883,6 @@ func (s *relayServer) dispatchWakeup(ctx context.Context, userID string, payload
 	}
 	wg.Wait()
 	return firstErr
-}
-
-func (s *relayServer) pruneExpiredLastWakeupLocked(now time.Time) {
-	if s.wakeupDebounce <= 0 {
-		return
-	}
-	for k, ts := range s.lastWakeup {
-		if now.Sub(ts) >= s.wakeupDebounce {
-			delete(s.lastWakeup, k)
-		}
-	}
-}
-
-func (s *relayServer) pruneLastWakeupForUserLocked(userID string, keepAccountIDs map[string]struct{}) {
-	prefix := userID + ":"
-	for k := range s.lastWakeup {
-		if !strings.HasPrefix(k, prefix) {
-			continue
-		}
-		if keepAccountIDs != nil {
-			accID := strings.TrimPrefix(k, prefix)
-			if _, ok := keepAccountIDs[accID]; ok {
-				continue
-			}
-		}
-		delete(s.lastWakeup, k)
-	}
 }
 
 func validateEndpointURL(raw string) bool {
