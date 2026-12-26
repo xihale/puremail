@@ -973,3 +973,180 @@ fn migration_0043_adds_edit_paused_and_supports_pause_release_and_recovery() {
     drop(store);
     std::fs::remove_dir_all(&directory).ok();
 }
+
+#[test]
+fn migration_0044_adds_fk_cascade_indexes_and_eliminates_cascade_scans() {
+    let directory = std::env::temp_dir().join(format!("mail-store-mig44-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&directory);
+    std::fs::create_dir_all(&directory).unwrap();
+    let path = directory.join("mail.db");
+
+    {
+        let connection = Connection::open(&path).unwrap();
+        migrate_with(&connection, &MIGRATIONS[..43]).unwrap();
+    }
+
+    let store = Store::open(&path).unwrap();
+    {
+        let conn = store.read();
+        let user_version: i64 = conn
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap();
+        assert!(user_version >= 44);
+
+        for expected_index in [
+            "ignored_uid_canonical_email",
+            "digest_queue_email",
+            "digest_queue_thread",
+            "digest_queue_mailbox",
+            "notification_queue_email",
+            "notification_queue_mailbox",
+            // Preserved existing indexes.
+            "ignored_uid_canonical",
+            "digest_queue_due",
+            "notification_queue_by_account",
+        ] {
+            let exists: bool = conn
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = ?1)",
+                    [expected_index],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert!(exists, "missing expected index {expected_index}");
+        }
+    }
+    drop(store);
+    std::fs::remove_dir_all(&directory).ok();
+
+    // Verify EXPLAIN QUERY PLAN on a fresh database with PRAGMA foreign_keys = ON.
+    let (store, fresh_dir) = crate::test_support::store();
+    store
+        .insert_account(&crate::test_support::account("alice"))
+        .unwrap();
+    store
+        .replace_mailboxes(
+            "alice",
+            &[mail_model::RemoteMailbox {
+                remote_name: "INBOX".into(),
+                name: "INBOX".into(),
+                depth: 0,
+                role: Some(mail_model::MailboxRole::Inbox),
+                selectable: true,
+            }],
+        )
+        .unwrap();
+    let inbox = store
+        .mailbox_by_role("alice", mail_model::MailboxRole::Inbox)
+        .unwrap()
+        .unwrap()
+        .id;
+    let batch: Vec<mail_model::FetchedMessage> = (1..=10u32)
+        .map(|i| mail_model::FetchedMessage {
+            uid: i,
+            flags: mail_model::Flags::default(),
+            internal_date: Some(1_000 + i64::from(i)),
+            size: 100,
+            headers: mail_model::ParsedHeaders {
+                message_id: Some(format!("<fk-{i}@x.org>")),
+                subject: Some(format!("FK test {i}")),
+                ..Default::default()
+            },
+        })
+        .collect();
+    store.insert_messages("alice", inbox, &batch).unwrap();
+    let taken = store.take_new_mail("alice").unwrap();
+    for msg in &taken {
+        store
+            .enqueue_digest_item(
+                "alice",
+                msg.email.id,
+                "sender:alerts@x.org",
+                msg.email.thread_id,
+                inbox,
+                mail_model::Category::Updates,
+                5_000,
+            )
+            .unwrap();
+    }
+
+    let explain = |conn: &Connection, sql: &str, params: &[i64]| -> Vec<String> {
+        let mut stmt = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+        stmt.query_map(rusqlite::params_from_iter(params), |row| {
+            row.get::<_, String>(3)
+        })
+        .unwrap()
+        .map(|r| r.unwrap())
+        .collect()
+    };
+
+    {
+        let writer = store.writer.lock().unwrap();
+        let fk_enabled: i64 = writer
+            .query_row("PRAGMA foreign_keys", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(fk_enabled, 1, "PRAGMA foreign_keys must be ON");
+
+        let checked_tables = ["ignored_uid", "digest_queue", "notification_queue"];
+
+        let cases: &[(&str, &str, &[i64], &[&str])] = &[
+            (
+                "DELETE FROM email",
+                "DELETE FROM email WHERE id = ?1",
+                &[1],
+                &[
+                    "ignored_uid_canonical_email",
+                    "digest_queue_email",
+                    "notification_queue_email",
+                ],
+            ),
+            (
+                "DELETE FROM thread",
+                "DELETE FROM thread WHERE id = ?1",
+                &[1],
+                &["digest_queue_thread"],
+            ),
+            (
+                "DELETE FROM mailbox",
+                "DELETE FROM mailbox WHERE id = ?1",
+                &[1],
+                &["digest_queue_mailbox", "notification_queue_mailbox"],
+            ),
+            (
+                "acknowledge_notifications",
+                "DELETE FROM notification_queue WHERE email_id IN (?1, ?2)",
+                &[1, 2],
+                &["notification_queue_email"],
+            ),
+            (
+                "prune_delivered_digest_queue",
+                "DELETE FROM digest_queue WHERE delivered_at IS NOT NULL AND delivered_at < ?1",
+                &[1_000],
+                &["digest_queue_due"],
+            ),
+        ];
+
+        for &(name, sql, params, expected_indexes) in cases {
+            let plan = explain(&writer, sql, params);
+            let joined = plan.join("\n");
+            for table in checked_tables {
+                assert!(
+                    !plan
+                        .iter()
+                        .any(|line| line.contains(&format!("SCAN {table}"))),
+                    "{name} must not SCAN {table}, got:\n{joined}"
+                );
+            }
+            for index_name in expected_indexes {
+                assert!(
+                    plan.iter()
+                        .any(|line| line.contains("SEARCH") && line.contains(index_name)),
+                    "{name} should SEARCH using {index_name}, got:\n{joined}"
+                );
+            }
+        }
+    }
+
+    drop(store);
+    std::fs::remove_dir_all(&fresh_dir).ok();
+}

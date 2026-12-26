@@ -67,6 +67,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("migrations/0041_stream_rule_block_mode.sql"),
     include_str!("migrations/0042_drop_redundant_email_indexes.sql"),
     include_str!("migrations/0043_pending_op_edit_paused.sql"),
+    include_str!("migrations/0044_fk_cascade_indexes.sql"),
 ];
 
 pub struct Store {
