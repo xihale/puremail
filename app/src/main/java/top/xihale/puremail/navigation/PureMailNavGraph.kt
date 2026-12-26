@@ -819,9 +819,11 @@ fun PureMailRouteContent(
             }
 
             is Route.MessageFile -> {
+                val settings by settingsRepository.settings.collectAsStateWithLifecycle()
                 MessageFileScreen(
                     mailRepository = mailRepository,
                     filePath = route.filePath,
+                    settings = settings,
                     onBack = onNavigateBack,
                     onOpenAttachment = { emlPath, attachment ->
                         onNavigate(
