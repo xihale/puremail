@@ -63,12 +63,14 @@ const MIGRATIONS: &[&str] = &[
     include_str!("migrations/0039_snoozed_thread_indexes.sql"),
     include_str!("migrations/0040_remove_fts5_prefix_indexes.sql"),
     include_str!("migrations/0041_stream_rule_block_mode.sql"),
+    include_str!("migrations/0042_drop_redundant_email_indexes.sql"),
 ];
 
 pub struct Store {
     writer: Mutex<Connection>,
     readers: [Mutex<Connection>; 2],
     write_transactions: AtomicU64,
+    read_queries: AtomicU64,
 }
 
 pub struct WriteTx<'a> {
@@ -85,11 +87,16 @@ impl Store {
             writer: Mutex::new(writer),
             readers: [Mutex::new(reader_primary), Mutex::new(reader_secondary)],
             write_transactions: AtomicU64::new(0),
+            read_queries: AtomicU64::new(0),
         })
     }
 
     pub fn write_transaction_count(&self) -> u64 {
         self.write_transactions.load(Ordering::Relaxed)
+    }
+
+    pub fn read_query_count(&self) -> u64 {
+        self.read_queries.load(Ordering::Relaxed)
     }
 
     pub fn write_tx<T>(&self, operation: impl FnOnce(&mut WriteTx<'_>) -> Result<T>) -> Result<T> {
@@ -100,6 +107,7 @@ impl Store {
     }
 
     fn read(&self) -> MutexGuard<'_, Connection> {
+        self.read_queries.fetch_add(1, Ordering::Relaxed);
         match self.readers[0].try_lock() {
             Ok(guard) => return guard,
             Err(TryLockError::Poisoned(poisoned)) => return poisoned.into_inner(),

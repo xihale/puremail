@@ -155,13 +155,25 @@ Actions integration) to pass before merge, while blocking force pushes and branc
 does not conclude with `success`.
 
 - Audit workflow and ruleset governance in read-only mode with
-  `./tools/configure-github-ci.sh --check` (or `--repo OWNER/REPO`), and idempotently re-enable
-  disabled workflows and upsert the ruleset with `./tools/configure-github-ci.sh --apply`.
+  `./tools/configure-github-ci.sh --check` (or `--repo OWNER/REPO`), audit workflow activation only
+  without calling the rulesets endpoint with
+  `./tools/configure-github-ci.sh --check --workflows-only` (requires only `actions: read`), and
+  idempotently re-enable disabled workflows and upsert the ruleset with
+  `./tools/configure-github-ci.sh --apply`.
+- `.github/workflows/ci-governance.yml` runs on a daily `schedule` and `workflow_dispatch` on
+  `main` with least-privilege read-only permissions (`contents: read` at workflow level;
+  `contents: read` and `actions: read` at job level). It uses an optional read-only fine-grained
+  secret `CI_GOVERNANCE_READ_TOKEN` (`actions: read`, `administration: read`) to run full workflow
+  and ruleset checks; when unset, it falls back to `GITHUB_TOKEN` with `--workflows-only` and emits
+  a warning that ruleset checks require `CI_GOVERNANCE_READ_TOKEN`. Never grant write permissions
+  or store an admin write token in GitHub Actions secrets.
 - Enabling GitHub Actions workflows and creating or updating repository rulesets require repository
   admin privileges (`actions: write` and `administration: write`) outside git; git commits alone
   cannot activate workflows or rulesets.
-- Do not require `./tools/configure-github-ci.sh --check` inside pull request CI jobs, because the
-  default `GITHUB_TOKEN` lacks repository ruleset read permissions on some plans.
+- Do not add `.github/workflows/ci-governance.yml` or require
+  `./tools/configure-github-ci.sh --check` inside pull request triggers or `main-ci-gate` required
+  status checks, because the default `GITHUB_TOKEN` lacks repository ruleset read permissions on
+  some plans.
 - Whenever you add, rename, or remove a job in `.github/workflows/test.yml`, update `ci-gate`'s
   `needs` list and result check in the same pull request so `CI Gate` stays in sync without
   requiring manual GitHub ruleset changes.

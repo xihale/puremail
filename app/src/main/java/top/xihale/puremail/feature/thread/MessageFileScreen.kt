@@ -1,7 +1,12 @@
 package top.xihale.puremail.feature.thread
 
+import android.content.ActivityNotFoundException
 import android.util.Log
+import android.webkit.WebView
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,38 +19,51 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
 import top.xihale.puremail.R
 import top.xihale.puremail.core.Attachment
 import top.xihale.puremail.core.SavedMessage
 import top.xihale.puremail.data.MailRepository
+import top.xihale.puremail.data.UserSettings
 import top.xihale.puremail.feature.inbox.formatFileSize
 import top.xihale.puremail.feature.inbox.formatFullDateTime
 import top.xihale.puremail.feature.inbox.primarySenderEmail
@@ -55,10 +73,18 @@ import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.AccountAvatar
 import top.xihale.puremail.ui.components.EmptyState
 import top.xihale.puremail.ui.components.FullScreenExpressiveLoading
+import top.xihale.puremail.ui.components.PureMailSnackbarHost
+import top.xihale.puremail.ui.components.StationeryIconBadgeShape
 import top.xihale.puremail.ui.components.StationeryPaperCard
+import top.xihale.puremail.ui.icons.Article
 import top.xihale.puremail.ui.icons.AttachFile
+import top.xihale.puremail.ui.icons.Code
 import top.xihale.puremail.ui.icons.Description
+import top.xihale.puremail.ui.icons.ExpandMore
 import top.xihale.puremail.ui.icons.HideImage
+import top.xihale.puremail.ui.icons.Language
+import top.xihale.puremail.ui.icons.Print
+import top.xihale.puremail.ui.icons.Web
 import top.xihale.puremail.ui.motion.PureMailMotion
 import top.xihale.puremail.util.UserFacingErrorMapper
 
@@ -86,14 +112,35 @@ fun MessageFileScreen(
     onBack: () -> Unit,
     onOpenAttachment: (filePath: String, attachment: Attachment) -> Unit,
     modifier: Modifier = Modifier,
+    settings: UserSettings = UserSettings(),
 ) {
     val context = LocalContext.current
     val resources = LocalResources.current
+    val is24HourSystem = LocalIs24HourClock.current
+    val snackbarHostState = remember { SnackbarHostState() }
+    val coroutineScope = rememberCoroutineScope()
+    val translateChooserTitle = stringResource(R.string.thread_translate_chooser_title)
+
     var message by remember(filePath) { mutableStateOf<SavedMessage?>(null) }
     var isLoading by remember(filePath) { mutableStateOf(true) }
     var error by remember(filePath) { mutableStateOf<String?>(null) }
-    var allowRemoteImages by remember(filePath) { mutableStateOf(false) }
+    var allowRemoteImages by remember(filePath, settings.loadRemoteImages) {
+        mutableStateOf(settings.loadRemoteImages)
+    }
+    var showRecipients by remember(filePath) { mutableStateOf(false) }
+    var renderMode by remember(filePath) { mutableStateOf(HtmlRenderMode.CLEAN) }
+    var showPlainTextFallback by remember(filePath) { mutableStateOf(false) }
+    var overflowExpanded by remember(filePath) { mutableStateOf(false) }
     var retryCount by remember(filePath) { mutableIntStateOf(0) }
+    var activePrintWebView by remember { mutableStateOf<WebView?>(null) }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            activePrintWebView?.stopLoading()
+            activePrintWebView?.destroy()
+            activePrintWebView = null
+        }
+    }
 
     LaunchedEffect(filePath, retryCount) {
         isLoading = true
@@ -122,9 +169,11 @@ fun MessageFileScreen(
         }
 
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+    val loadedMessage = (screenState as? MessageFileUiState.Content)?.message
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.surface,
+        snackbarHost = { PureMailSnackbarHost(hostState = snackbarHostState) },
         topBar = {
             TopAppBar(
                 scrollBehavior = scrollBehavior,
@@ -142,10 +191,173 @@ fun MessageFileScreen(
                         )
                     }
                 },
+                actions = {
+                    if (loadedMessage != null) {
+                        val hasHtml = !loadedMessage.body.html.isNullOrBlank()
+                        val hasRenderModeOption = hasHtml
+                        val hasPlainTextOption = hasHtml && loadedMessage.body.text.isNotBlank()
+                        val hasTranslateOption = loadedMessage.body.text.isNotBlank() || hasHtml
+                        val hasOverflowOptions = hasRenderModeOption || hasPlainTextOption || hasTranslateOption
+
+                        IconButton(
+                            onClick = {
+                                activePrintWebView?.let { previous ->
+                                    previous.stopLoading()
+                                    previous.destroy()
+                                }
+                                val printableSubject =
+                                    loadedMessage.subject.ifBlank {
+                                        resources.getString(R.string.thread_no_subject)
+                                    }
+                                activePrintWebView =
+                                    EmailPrintHelper.print(
+                                        context = context,
+                                        jobTitle = printableSubject,
+                                        messages =
+                                            listOf(
+                                                PrintableMessage(
+                                                    subject = loadedMessage.subject,
+                                                    from = loadedMessage.from,
+                                                    to = loadedMessage.to,
+                                                    cc = loadedMessage.cc,
+                                                    receivedAt = loadedMessage.date?.toDouble() ?: 0.0,
+                                                    htmlBody = loadedMessage.body.html,
+                                                    textBody = loadedMessage.body.text,
+                                                ),
+                                            ),
+                                        allowRemoteImages = allowRemoteImages,
+                                        timeFormat = settings.timeFormat,
+                                        is24HourSystem = is24HourSystem,
+                                        onError = {
+                                            activePrintWebView = null
+                                            coroutineScope.launch {
+                                                snackbarHostState.showSnackbar(
+                                                    resources.getString(R.string.thread_error_print),
+                                                )
+                                            }
+                                        },
+                                        onPrintStarted = {
+                                            activePrintWebView = null
+                                        },
+                                    )
+                            },
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Print,
+                                contentDescription = stringResource(R.string.thread_menu_print),
+                            )
+                        }
+
+                        if (hasOverflowOptions) {
+                            Box {
+                                IconButton(onClick = { overflowExpanded = true }) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.MoreVert,
+                                        contentDescription = stringResource(R.string.thread_cd_more_options),
+                                    )
+                                }
+                                DropdownMenu(
+                                    expanded = overflowExpanded,
+                                    onDismissRequest = { overflowExpanded = false },
+                                ) {
+                                    if (hasRenderModeOption) {
+                                        val switchToClean = renderMode == HtmlRenderMode.ORIGINAL
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    stringResource(
+                                                        if (switchToClean) {
+                                                            R.string.thread_view_clean_reader
+                                                        } else {
+                                                            R.string.thread_view_original_html
+                                                        },
+                                                    ),
+                                                )
+                                            },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector =
+                                                        if (switchToClean) {
+                                                            Icons.AutoMirrored.Outlined.Article
+                                                        } else {
+                                                            Icons.Outlined.Web
+                                                        },
+                                                    contentDescription = null,
+                                                )
+                                            },
+                                            onClick = {
+                                                overflowExpanded = false
+                                                showPlainTextFallback = false
+                                                renderMode =
+                                                    if (switchToClean) {
+                                                        HtmlRenderMode.CLEAN
+                                                    } else {
+                                                        HtmlRenderMode.ORIGINAL
+                                                    }
+                                            },
+                                        )
+                                    }
+                                    if (hasPlainTextOption) {
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    stringResource(
+                                                        if (showPlainTextFallback) {
+                                                            R.string.thread_view_formatted
+                                                        } else {
+                                                            R.string.thread_view_plain_text
+                                                        },
+                                                    ),
+                                                )
+                                            },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.Code,
+                                                    contentDescription = null,
+                                                )
+                                            },
+                                            onClick = {
+                                                overflowExpanded = false
+                                                showPlainTextFallback = !showPlainTextFallback
+                                            },
+                                        )
+                                    }
+                                    if (hasTranslateOption) {
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.thread_view_translate)) },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Language,
+                                                    contentDescription = null,
+                                                )
+                                            },
+                                            onClick = {
+                                                overflowExpanded = false
+                                                val translationText =
+                                                    MessageTranslationHelper.extractTranslationText(
+                                                        subject = loadedMessage.subject,
+                                                        bodyText = loadedMessage.body.text,
+                                                        bodyHtml = loadedMessage.body.html,
+                                                    )
+                                                if (translationText.isNotEmpty()) {
+                                                    MessageTranslationHelper.launchExternalTranslation(
+                                                        context = context,
+                                                        text = translationText,
+                                                        chooserTitle = translateChooserTitle,
+                                                    )
+                                                }
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
                 colors =
                     TopAppBarDefaults.topAppBarColors(
                         containerColor = MaterialTheme.colorScheme.surface,
-                        scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                        scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                     ),
             )
         },
@@ -183,8 +395,29 @@ fun MessageFileScreen(
                     is MessageFileUiState.Content -> {
                         val saved = fileState.message
                         val unknownSender = stringResource(R.string.inbox_unknown_sender)
-                        val senderName = primarySenderLabel(saved.from, unknownLabel = unknownSender)
-                        val senderEmail = primarySenderEmail(saved.from)
+                        val meLabel = stringResource(R.string.thread_recipient_me)
+                        val senderName =
+                            remember(saved.from, unknownSender) {
+                                primarySenderLabel(saved.from, unknownLabel = unknownSender)
+                            }
+                        val senderEmail = remember(saved.from) { primarySenderEmail(saved.from) }
+                        val formattedDate =
+                            remember(saved.date, settings.timeFormat, is24HourSystem) {
+                                saved.date?.let { epoch ->
+                                    formatFullDateTime(
+                                        epochMillis = epoch.toDouble(),
+                                        timeFormat = settings.timeFormat,
+                                        is24HourSystem = is24HourSystem,
+                                    )
+                                }
+                            }
+                        val recipientsChevronRotation =
+                            animateFloatAsState(
+                                targetValue = if (showRecipients) 180f else 0f,
+                                animationSpec = PureMailMotion.noBounceSpatialSpec(),
+                                label = "messageFileRecipientsChevronRotation",
+                            )
+                        val calendarIcs = saved.body.calendar
 
                         LazyColumn(
                             contentPadding = PaddingValues(OpenMailboxSpacing.lg),
@@ -209,6 +442,11 @@ fun MessageFileScreen(
                                         verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
                                     ) {
                                         Row(
+                                            modifier =
+                                                Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(MaterialTheme.shapes.small)
+                                                    .clickable { showRecipients = !showRecipients },
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
                                         ) {
@@ -216,34 +454,127 @@ fun MessageFileScreen(
                                                 name = senderName,
                                                 email = senderEmail,
                                                 size = 40.dp,
+                                                showContactPicture = settings.contactPictures,
                                             )
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(
-                                                    text = senderName,
-                                                    style = MaterialTheme.typography.titleMedium,
-                                                    color = MaterialTheme.colorScheme.onSurface,
-                                                )
-                                                saved.date?.let { epoch ->
-                                                    val is24HourSystem = LocalIs24HourClock.current
-                                                    val formattedDate =
-                                                        remember(epoch, is24HourSystem) {
-                                                            formatFullDateTime(
-                                                                epochMillis = epoch.toDouble(),
-                                                                is24HourSystem = is24HourSystem,
-                                                            )
-                                                        }
+                                            Column(
+                                                modifier = Modifier.weight(1f),
+                                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+                                                ) {
                                                     Text(
-                                                        text = formattedDate,
+                                                        text = senderName,
+                                                        style =
+                                                            MaterialTheme.typography.titleMedium.copy(
+                                                                fontSize = 15.5.sp,
+                                                                fontWeight = FontWeight.SemiBold,
+                                                            ),
+                                                        color = MaterialTheme.colorScheme.onSurface,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.weight(1f),
+                                                    )
+                                                    if (formattedDate != null) {
+                                                        Text(
+                                                            text = formattedDate,
+                                                            style =
+                                                                MaterialTheme.typography.labelMedium.copy(
+                                                                    fontFeatureSettings = "tnum",
+                                                                ),
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            maxLines = 1,
+                                                        )
+                                                    }
+                                                }
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                                ) {
+                                                    Text(
+                                                        text =
+                                                            stringResource(
+                                                                R.string.thread_to_recipients,
+                                                                recipientsSummary(saved.to, meLabel = meLabel),
+                                                            ),
                                                         style = MaterialTheme.typography.bodySmall,
                                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.weight(1f, fill = false),
                                                     )
+                                                    Icon(
+                                                        imageVector = Icons.Outlined.ExpandMore,
+                                                        contentDescription =
+                                                            stringResource(R.string.thread_cd_toggle_recipients),
+                                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        modifier =
+                                                            Modifier
+                                                                .size(16.dp)
+                                                                .graphicsLayer {
+                                                                    rotationZ = recipientsChevronRotation.value
+                                                                },
+                                                    )
+                                                }
+                                            }
+                                        }
+
+                                        AnimatedVisibility(
+                                            visible = showRecipients,
+                                            enter = PureMailMotion.expandEnter(),
+                                            exit = PureMailMotion.shrinkExit(),
+                                        ) {
+                                            Surface(
+                                                shape = StationeryIconBadgeShape,
+                                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                                modifier = Modifier.fillMaxWidth(),
+                                            ) {
+                                                Column(
+                                                    modifier =
+                                                        Modifier.padding(
+                                                            horizontal = 16.dp,
+                                                            vertical = 14.dp,
+                                                        ),
+                                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                                ) {
+                                                    HeaderDetailRow(
+                                                        label = stringResource(R.string.thread_header_from),
+                                                        value = formatAddressList(saved.from).ifBlank { unknownSender },
+                                                    )
+                                                    if (saved.to.isNotEmpty()) {
+                                                        HeaderDetailRow(
+                                                            label = stringResource(R.string.thread_header_to),
+                                                            value = formatAddressList(saved.to),
+                                                        )
+                                                    }
+                                                    if (saved.cc.isNotEmpty()) {
+                                                        HeaderDetailRow(
+                                                            label = stringResource(R.string.thread_header_cc),
+                                                            value = formatAddressList(saved.cc),
+                                                        )
+                                                    }
+                                                    if (saved.body.bcc.isNotEmpty()) {
+                                                        HeaderDetailRow(
+                                                            label = stringResource(R.string.thread_header_bcc),
+                                                            value = formatAddressList(saved.body.bcc),
+                                                        )
+                                                    }
+                                                    if (formattedDate != null) {
+                                                        HeaderDetailRow(
+                                                            label = stringResource(R.string.thread_header_date),
+                                                            value = formattedDate,
+                                                            tabular = true,
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }
 
                                         if (saved.body.hasRemoteContent && !allowRemoteImages) {
                                             Surface(
-                                                shape = MaterialTheme.shapes.small,
+                                                shape = StationeryIconBadgeShape,
                                                 color = MaterialTheme.colorScheme.surfaceContainer,
                                                 modifier = Modifier.fillMaxWidth(),
                                             ) {
@@ -277,12 +608,31 @@ fun MessageFileScreen(
                                             }
                                         }
 
-                                        HtmlBodyWebView(
-                                            html = saved.body.html,
-                                            plainText = saved.body.text,
-                                            allowRemoteImages = allowRemoteImages,
-                                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                                        )
+                                        if (
+                                            !saved.body.html.isNullOrBlank() &&
+                                            showPlainTextFallback &&
+                                            saved.body.text.isNotBlank()
+                                        ) {
+                                            SelectionContainer(modifier = Modifier.fillMaxWidth()) {
+                                                Text(
+                                                    text = saved.body.text,
+                                                    style =
+                                                        MaterialTheme.typography.bodyMedium.copy(
+                                                            fontSize = 15.5.sp,
+                                                            lineHeight = 24.sp,
+                                                        ),
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                )
+                                            }
+                                        } else {
+                                            HtmlBodyWebView(
+                                                html = saved.body.html,
+                                                plainText = saved.body.text,
+                                                allowRemoteImages = allowRemoteImages,
+                                                renderMode = renderMode,
+                                                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                                            )
+                                        }
 
                                         if (saved.body.attachments.isNotEmpty()) {
                                             LazyRow(
@@ -315,6 +665,26 @@ fun MessageFileScreen(
                                             }
                                         }
                                     }
+                                }
+                            }
+
+                            if (!calendarIcs.isNullOrBlank()) {
+                                item(key = "calendar", contentType = "calendar") {
+                                    CalendarInviteCard(
+                                        icsContent = calendarIcs,
+                                        showRsvpActions = false,
+                                        onAddToCalendar = { event ->
+                                            try {
+                                                context.startActivity(createCalendarInsertIntent(event))
+                                            } catch (_: ActivityNotFoundException) {
+                                                coroutineScope.launch {
+                                                    snackbarHostState.showSnackbar(
+                                                        resources.getString(R.string.thread_invite_no_calendar_app),
+                                                    )
+                                                }
+                                            }
+                                        },
+                                    )
                                 }
                             }
                         }

@@ -369,6 +369,72 @@ class ComposeDeviceContactsTest {
             )
         }
 
+    @Test
+    fun `denying READ_CONTACTS persists contactsPermissionRequested across compose sessions and recovers on resume`() =
+        runTest(testDispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = false)
+            val settings = InMemorySettingsRepository()
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+            repo.boot()
+            advanceUntilIdle()
+
+            val contacts =
+                FakeDeviceContactsRepository(
+                    permissionGranted = false,
+                    contacts = listOf(Address(name = "Sarah Chen", email = "sarah.chen@studio.io")),
+                )
+
+            val firstSession =
+                ComposeViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    savedStateHandle = SavedStateHandle(),
+                    deviceContactsRepository = contacts,
+                )
+            advanceUntilIdle()
+
+            assertFalse(firstSession.uiState.value.contactsPermissionRequested)
+            firstSession.onContactsPermissionResult(granted = false)
+            advanceUntilIdle()
+
+            assertTrue(firstSession.uiState.value.contactsPermissionRequested)
+            assertTrue(settings.settings.value.contactsPermissionRequested)
+
+            // Reopening Compose in a new session preserves contactsPermissionRequested
+            val secondSession =
+                ComposeViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    savedStateHandle = SavedStateHandle(),
+                    deviceContactsRepository = contacts,
+                )
+            advanceUntilIdle()
+
+            assertTrue(secondSession.uiState.value.contactsPermissionRequested)
+            secondSession.onRecipientFieldFocusChanged(RecipientField.TO, true)
+            secondSession.updateRecipientInput(RecipientField.TO, "sar")
+            advanceTimeBy(SUGGESTION_DEBOUNCE_MS + 1L)
+            advanceUntilIdle()
+
+            assertTrue(secondSession.uiState.value.showContactsPermissionBanner)
+            assertTrue(
+                secondSession.uiState.value.suggestions
+                    .isEmpty(),
+            )
+
+            // Returning from Android App Settings after granting permission hides banner and loads suggestions
+            contacts.permissionGranted = true
+            secondSession.refreshContactsPermission()
+            advanceUntilIdle()
+
+            assertFalse(secondSession.uiState.value.showContactsPermissionBanner)
+            assertEquals(
+                listOf("sarah.chen@studio.io"),
+                secondSession.uiState.value.suggestions
+                    .map { it.address.email },
+            )
+        }
+
     private class FakeDeviceContactsRepository(
         var permissionGranted: Boolean,
         private val contacts: List<Address> = emptyList(),

@@ -62,6 +62,9 @@ object RouteLaunchState {
     var pendingOAuthProviderName: String? = null
 
     @Volatile
+    var pendingOAuthReturnToCaller: Boolean = false
+
+    @Volatile
     var pendingReauthAccountId: String? = null
 
     @Volatile

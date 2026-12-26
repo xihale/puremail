@@ -1430,4 +1430,188 @@ class NotificationPolicyTest {
         assertTrue("Expected SuppressSilent for blocked sender, got $decision", decision is NotificationDecision.SuppressSilent)
         assertEquals("sender_blocked", (decision as NotificationDecision.SuppressSilent).reason)
     }
+
+    @Test
+    fun blockedSenderOverridesStreamCadenceRulesAndUrgentSignals() {
+        val settings = sampleSettings(quietHoursEnabled = false, digestEnabled = true)
+        val nowMs = 1_700_000_000_000L
+        val utc = TimeZone.getTimeZone("UTC")
+        val blockedEmail = "spammer@lists.example"
+        val streamKey = "list:promo.lists.example"
+
+        val routineMsg =
+            sampleMessage(
+                id = "blocked-stream-routine",
+                accountId = "acc-1",
+                fromEmail = blockedEmail,
+                subject = "Weekly promo",
+                preview = "Check out our latest deals",
+                category = Category.UPDATES,
+                signals = SendingSignals(automated = true),
+                listId = "<promo.lists.example>",
+                streamKey = streamKey,
+            )
+        val urgentMsg =
+            sampleMessage(
+                id = "blocked-stream-urgent",
+                accountId = "acc-1",
+                fromEmail = blockedEmail,
+                subject = "Your verification code is 654321",
+                preview = "Security alert: sign-in detected",
+                category = Category.PRIMARY,
+                signals = SendingSignals(automated = false),
+                listId = "<promo.lists.example>",
+                streamKey = streamKey,
+                bypassSignals = BypassSignals(otpCode = true, securityAlert = true, hasCalendar = true),
+            )
+
+        for (streamMode in listOf(
+            DeliveryMode.INSTANT,
+            DeliveryMode.BURST_COALESCED,
+            DeliveryMode.SCHEDULED_DIGEST,
+            DeliveryMode.SILENT_IN_INBOX,
+        )) {
+            val streamRule =
+                StreamRule(
+                    id = "rule-stream-${streamMode.name}",
+                    accountId = "acc-1",
+                    scopeKind = StreamScopeKind.STREAM,
+                    scopeValue = streamKey,
+                    deliveryMode = streamMode,
+                    updatedAt = 1.0,
+                )
+            val accountBlockRule =
+                StreamRule(
+                    id = "rule-block-acc1",
+                    accountId = "acc-1",
+                    scopeKind = StreamScopeKind.SENDER,
+                    scopeValue = blockedEmail,
+                    deliveryMode = DeliveryMode.BLOCK,
+                    updatedAt = 2.0,
+                )
+
+            val routineDecision =
+                NotificationPolicy.decideNotification(
+                    message = routineMsg,
+                    settings = settings,
+                    streamState = null,
+                    streamRules = listOf(streamRule, accountBlockRule),
+                    nowMs = nowMs,
+                    currentHour = 14,
+                    timeZone = utc,
+                )
+            assertTrue(
+                "Expected SuppressSilent for $streamMode + SENDER BLOCK, got $routineDecision",
+                routineDecision is NotificationDecision.SuppressSilent,
+            )
+            assertEquals("sender_blocked", (routineDecision as NotificationDecision.SuppressSilent).reason)
+
+            val urgentDecision =
+                NotificationPolicy.decideNotification(
+                    message = urgentMsg,
+                    settings = settings,
+                    streamState = null,
+                    streamRules = listOf(streamRule, accountBlockRule),
+                    nowMs = nowMs,
+                    currentHour = 14,
+                    timeZone = utc,
+                )
+            assertTrue(
+                "Expected SuppressSilent for urgent message with $streamMode + SENDER BLOCK, got $urgentDecision",
+                urgentDecision is NotificationDecision.SuppressSilent,
+            )
+            assertEquals("sender_blocked", (urgentDecision as NotificationDecision.SuppressSilent).reason)
+        }
+
+        // Removing the SENDER block rule automatically resumes the preserved STREAM cadence rule.
+        val preservedInstantStreamRule =
+            StreamRule(
+                id = "rule-stream-instant",
+                accountId = "acc-1",
+                scopeKind = StreamScopeKind.STREAM,
+                scopeValue = streamKey,
+                deliveryMode = DeliveryMode.INSTANT,
+                updatedAt = 1.0,
+            )
+        val afterUnblockDecision =
+            NotificationPolicy.decideNotification(
+                message = routineMsg,
+                settings = settings,
+                streamState = null,
+                streamRules = listOf(preservedInstantStreamRule),
+                nowMs = nowMs,
+                currentHour = 14,
+                timeZone = utc,
+            )
+        assertTrue(
+            "Expected preserved STREAM INSTANT rule to resume after unblock, got $afterUnblockDecision",
+            afterUnblockDecision is NotificationDecision.ImmediateAlert,
+        )
+    }
+
+    @Test
+    fun blockedSenderAccountScoping_globalBlocksAllAccountsAndAccountScopedBlocksOnlyTarget() {
+        val settings = sampleSettings(quietHoursEnabled = false, digestEnabled = false)
+        val nowMs = 1_700_000_000_000L
+        val utc = TimeZone.getTimeZone("UTC")
+        val sender = "alerts@vendor.example"
+        val streamKey = "sender:$sender"
+
+        val acc1Msg = sampleMessage(id = "m-acc1", accountId = "acc-1", fromEmail = sender, streamKey = streamKey)
+        val acc2Msg = sampleMessage(id = "m-acc2", accountId = "acc-2", fromEmail = sender, streamKey = streamKey)
+
+        val globalStreamInstant =
+            StreamRule("r-str-g", null, StreamScopeKind.STREAM, streamKey, DeliveryMode.INSTANT, 1.0)
+        val acc1SenderInstant =
+            StreamRule("r-snd-a1", "acc-1", StreamScopeKind.SENDER, sender, DeliveryMode.INSTANT, 2.0)
+        val acc1SenderBlock =
+            StreamRule("r-blk-a1", "acc-1", StreamScopeKind.SENDER, sender, DeliveryMode.BLOCK, 3.0)
+        val globalSenderBlock =
+            StreamRule("r-blk-g", null, StreamScopeKind.SENDER, sender, DeliveryMode.BLOCK, 4.0)
+
+        // Account-scoped block silences acc-1 even with global STREAM INSTANT, but does not block acc-2.
+        val acc1ScopedDecision =
+            NotificationPolicy.decideNotification(
+                message = acc1Msg,
+                settings = settings,
+                streamState = null,
+                streamRules = listOf(globalStreamInstant, acc1SenderBlock),
+                nowMs = nowMs,
+                currentHour = 14,
+                timeZone = utc,
+            )
+        assertTrue(acc1ScopedDecision is NotificationDecision.SuppressSilent)
+        assertEquals("sender_blocked", (acc1ScopedDecision as NotificationDecision.SuppressSilent).reason)
+
+        val acc2WithAcc1Block =
+            NotificationPolicy.decideNotification(
+                message = acc2Msg,
+                settings = settings,
+                streamState = null,
+                streamRules = listOf(globalStreamInstant, acc1SenderBlock),
+                nowMs = nowMs,
+                currentHour = 14,
+                timeZone = utc,
+            )
+        assertTrue(acc2WithAcc1Block is NotificationDecision.ImmediateAlert)
+
+        // Global block silences both acc-1 (even with account-scoped SENDER INSTANT) and acc-2.
+        for (msg in listOf(acc1Msg, acc2Msg)) {
+            val globalBlockDecision =
+                NotificationPolicy.decideNotification(
+                    message = msg,
+                    settings = settings,
+                    streamState = null,
+                    streamRules = listOf(globalStreamInstant, acc1SenderInstant, globalSenderBlock),
+                    nowMs = nowMs,
+                    currentHour = 14,
+                    timeZone = utc,
+                )
+            assertTrue(
+                "Expected global SENDER BLOCK to silence ${msg.email.accountId}, got $globalBlockDecision",
+                globalBlockDecision is NotificationDecision.SuppressSilent,
+            )
+            assertEquals("sender_blocked", (globalBlockDecision as NotificationDecision.SuppressSilent).reason)
+        }
+    }
 }
