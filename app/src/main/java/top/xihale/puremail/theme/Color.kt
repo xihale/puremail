@@ -8,14 +8,17 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
 import top.xihale.puremail.R
 import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
 
 /**
  * Things 3 × PureMail signature micro-accents (`DESIGN.md` §2):
- * - Inbox Blue (`#2D7FF9` Light / `#4C96FF` Dark)
- * - Verified Teal (`#219A8F` Light / `#3CC2B5` Dark)
+ * - Inbox Blue (`#1B66D8` Light / `#4C96FF` Dark)
+ * - Verified Teal (`#0F766E` Light / `#3CC2B5` Dark)
  * - Today Yellow (`#E6A800` Light / `#FFC933` Dark)
  */
-val BrandCerulean = Color(0xFF2D7FF9)
+val BrandCerulean = Color(0xFF1B66D8)
 val PrimaryFixedLight = Color(0xFFE8F1FF)
 val OnPrimaryFixedLight = Color(0xFF0B3D91)
 
@@ -24,7 +27,7 @@ val ThingsTodayYellowDark = Color(0xFFFFC933)
 
 /**
  * Light ColorScheme — Things 3 tactile paper-on-tray palette (`#F5F6F8` tray, `#FFFFFF` paper,
- * `#E4E7EC` hairline, Inbox Blue `#2D7FF9`, Verified Teal `#219A8F`).
+ * `#E4E7EC` hairline, Inbox Blue `#1B66D8`, Verified Teal `#0F766E`).
  */
 val OpenMailboxLightColorScheme =
     lightColorScheme(
@@ -36,11 +39,11 @@ val OpenMailboxLightColorScheme =
         onSecondary = Color(0xFFFFFFFF),
         secondaryContainer = Color(0xFFECEFF3),
         onSecondaryContainer = Color(0xFF1C2129),
-        tertiary = Color(0xFF219A8F),
+        tertiary = Color(0xFF0F766E),
         onTertiary = Color(0xFFFFFFFF),
         tertiaryContainer = Color(0xFFE3F5F3),
         onTertiaryContainer = Color(0xFF0D4F49),
-        error = Color(0xFFE54D4D),
+        error = Color(0xFFCC3333),
         onError = Color(0xFFFFFFFF),
         errorContainer = Color(0xFFFDECEC),
         onErrorContainer = Color(0xFF8C1D1D),
@@ -151,19 +154,57 @@ val ACCOUNT_COLOR_OPTIONS: List<AccountColorOption> =
 val ACCOUNT_COLORS: List<Color> = ACCOUNT_COLOR_OPTIONS.map { it.color }
 
 /**
- * Deterministic contact avatar fallback hues.
+ * Deterministic contact avatar fallback hues calibrated to meet WCAG 2.1 AA (>= 4.5:1) against white.
  */
 val AVATAR_COLORS: List<Color> =
     listOf(
-        Color(0xFF5E8BDE),
-        Color(0xFF3FAE8C),
-        Color(0xFFD9822B),
-        Color(0xFF9B6BD3),
-        Color(0xFFD4577B),
-        Color(0xFF4AA3C9),
-        Color(0xFF8A9A3B),
-        Color(0xFFC46A4F),
+        Color(0xFF3867C0),
+        Color(0xFF1D7E62),
+        Color(0xFFA85B0E),
+        Color(0xFF7B4BB7),
+        Color(0xFFB8375E),
+        Color(0xFF1F779B),
+        Color(0xFF62701E),
+        Color(0xFFA84A2F),
     )
+
+private val ContrastLightForeground = Color(0xFFFFFFFF)
+private val ContrastDarkForeground = Color(0xFF1C2129)
+
+private fun linearizeSrgbChannel(channel: Float): Double {
+    val c = channel.toDouble().coerceIn(0.0, 1.0)
+    return if (c <= 0.04045) c / 12.92 else ((c + 0.055) / 1.055).pow(2.4)
+}
+
+private fun wcagRelativeLuminance(color: Color): Double =
+    0.2126 * linearizeSrgbChannel(color.red) +
+        0.7152 * linearizeSrgbChannel(color.green) +
+        0.0722 * linearizeSrgbChannel(color.blue)
+
+private fun wcagContrastRatio(
+    foreground: Color,
+    background: Color,
+): Double {
+    val l1 = wcagRelativeLuminance(foreground)
+    val l2 = wcagRelativeLuminance(background)
+    val lighter = max(l1, l2)
+    val darker = min(l1, l2)
+    return (lighter + 0.05) / (darker + 0.05)
+}
+
+/**
+ * Compares WCAG 2.1 contrast of [background] against [lightForeground] (`#FFFFFF`) and
+ * [darkForeground] (`#1C2129`), returning the higher-contrast foreground color.
+ */
+fun contrastingForegroundFor(
+    background: Color,
+    lightForeground: Color = ContrastLightForeground,
+    darkForeground: Color = ContrastDarkForeground,
+): Color {
+    val lightContrast = wcagContrastRatio(lightForeground, background)
+    val darkContrast = wcagContrastRatio(darkForeground, background)
+    return if (lightContrast >= darkContrast) lightForeground else darkForeground
+}
 
 fun avatarColorFor(seed: String): Color {
     if (seed.isBlank()) return AVATAR_COLORS.first()
