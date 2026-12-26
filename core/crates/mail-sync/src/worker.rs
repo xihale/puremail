@@ -1241,7 +1241,10 @@ impl Worker {
         .await
     }
 
-    async fn locate_on_server(&mut self, sources: &[Source]) -> Result<Vec<Source>> {
+    async fn locate_on_server(
+        &mut self,
+        sources: &[Source],
+    ) -> Result<(Vec<Source>, HashMap<i64, String>)> {
         let store = Arc::clone(&self.store);
         locate_on_server_with(self, &store, sources).await
     }
@@ -1305,16 +1308,12 @@ impl Worker {
                         Ok((target, never_synced))
                     })
                     .await?;
-                let sources = self.locate_on_server(sources).await?;
+                let (sources, remote_names) = self.locate_on_server(sources).await?;
                 for (mailbox_id, mailbox_sources) in group_sources_by_mailbox(&sources) {
-                    let store = self.store.clone();
-                    let remote_name = run_bg_blocking(&self.bg_blocking, move || {
-                        Ok(store.mailbox(mailbox_id)?.remote_name)
-                    })
-                    .await?;
+                    let remote_name = remote_names.get(&mailbox_id).ok_or(Error::NotFound)?;
                     let (created, current_validity, had_stale) = self
                         .with_imap(None, async |connection| {
-                            let selected = connection.select(&remote_name).await?;
+                            let selected = connection.select(remote_name).await?;
                             let (uids, had_stale) =
                                 valid_uids_for_generation(&mailbox_sources, selected.uid_validity);
                             if uids.is_empty() {
@@ -1362,16 +1361,12 @@ impl Worker {
                 Ok(())
             }
             Operation::Delete { sources } => {
-                let sources = self.locate_on_server(sources).await?;
+                let (sources, remote_names) = self.locate_on_server(sources).await?;
                 for (mailbox_id, mailbox_sources) in group_sources_by_mailbox(&sources) {
-                    let store = self.store.clone();
-                    let remote_name = run_bg_blocking(&self.bg_blocking, move || {
-                        Ok(store.mailbox(mailbox_id)?.remote_name)
-                    })
-                    .await?;
+                    let remote_name = remote_names.get(&mailbox_id).ok_or(Error::NotFound)?;
                     let (current_validity, had_stale) = self
                         .with_imap(None, async |connection| {
-                            let selected = connection.select(&remote_name).await?;
+                            let selected = connection.select(remote_name).await?;
                             let (uids, had_stale) =
                                 valid_uids_for_generation(&mailbox_sources, selected.uid_validity);
                             if !uids.is_empty() {
@@ -2103,6 +2098,10 @@ trait MessageLocateClient {
         remote_name: &str,
         message_ids: &[&str],
     ) -> Result<HashMap<String, Vec<u32>>>;
+
+    fn blocking_semaphore(&self) -> Option<Arc<Semaphore>> {
+        None
+    }
 }
 
 impl MessageLocateClient for Worker {
@@ -2131,13 +2130,47 @@ impl MessageLocateClient for Worker {
         })
         .await
     }
+
+    fn blocking_semaphore(&self) -> Option<Arc<Semaphore>> {
+        Some(self.bg_blocking.clone())
+    }
 }
 
 async fn locate_on_server_with<C: MessageLocateClient>(
     client: &mut C,
     store: &Arc<Store>,
     sources: &[Source],
-) -> Result<Vec<Source>> {
+) -> Result<(Vec<Source>, HashMap<i64, String>)> {
+    if sources.is_empty() {
+        return Ok((Vec::new(), HashMap::new()));
+    }
+
+    let mut unresolved_email_ids = Vec::new();
+    let mut seen_email_ids = HashSet::new();
+    let mut mailbox_ids = Vec::new();
+    let mut seen_mailbox_ids = HashSet::new();
+    for source in sources {
+        if seen_mailbox_ids.insert(source.mailbox_id) {
+            mailbox_ids.push(source.mailbox_id);
+        }
+        if source.uid.is_none() && seen_email_ids.insert(source.email_id) {
+            unresolved_email_ids.push(source.email_id);
+        }
+    }
+
+    let store_for_lookup = Arc::clone(store);
+    let semaphore = client.blocking_semaphore();
+    let (message_ids, remote_names) = run_bg_blocking_opt(semaphore, move || {
+        let message_ids = if unresolved_email_ids.is_empty() {
+            HashMap::new()
+        } else {
+            store_for_lookup.email_message_ids(&unresolved_email_ids)?
+        };
+        let remote_names = store_for_lookup.mailbox_remote_names(&mailbox_ids)?;
+        Ok((message_ids, remote_names))
+    })
+    .await?;
+
     let mut located = Vec::with_capacity(sources.len());
     let mut claimed: HashSet<(i64, u32)> = sources
         .iter()
@@ -2149,22 +2182,16 @@ async fn locate_on_server_with<C: MessageLocateClient>(
             located.push(*source);
             continue;
         }
-        let store_for_lookup = store.clone();
-        let email_id = source.email_id;
-        let Some(message_id) =
-            run_blocking(move || store_for_lookup.email_message_id(email_id)).await?
-        else {
+        let Some(message_id) = message_ids.get(&source.email_id) else {
             continue;
         };
         missing_by_mailbox
             .entry(source.mailbox_id)
             .or_default()
-            .push((*source, message_id));
+            .push((*source, message_id.clone()));
     }
     for (mailbox_id, entries) in missing_by_mailbox {
-        let store_for_name = store.clone();
-        let remote_name =
-            run_blocking(move || Ok(store_for_name.mailbox(mailbox_id)?.remote_name)).await?;
+        let remote_name = remote_names.get(&mailbox_id).ok_or(Error::NotFound)?;
         let mut seen = HashSet::with_capacity(entries.len());
         let unique_ids: Vec<&str> = entries
             .iter()
@@ -2173,7 +2200,7 @@ async fn locate_on_server_with<C: MessageLocateClient>(
                 seen.insert(key).then_some(message_id.as_str())
             })
             .collect();
-        let found_by_id = client.locate_in_mailbox(&remote_name, &unique_ids).await?;
+        let found_by_id = client.locate_in_mailbox(remote_name, &unique_ids).await?;
         for (source, message_id) in entries {
             let uids = found_by_id
                 .get(&message_id.to_ascii_lowercase())
@@ -2187,7 +2214,12 @@ async fn locate_on_server_with<C: MessageLocateClient>(
             }
         }
     }
-    Ok(located)
+    for source in &located {
+        if !remote_names.contains_key(&source.mailbox_id) {
+            return Err(Error::NotFound);
+        }
+    }
+    Ok((located, remote_names))
 }
 
 trait MailboxSyncClient {

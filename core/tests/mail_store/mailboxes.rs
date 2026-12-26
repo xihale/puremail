@@ -199,3 +199,52 @@ fn insert_rename_and_delete_custom_mailbox_preserves_threads_and_protects_system
     assert!(matches!(store.mailbox(q4.id), Err(Error::NotFound)));
     assert_eq!(store.list_mailboxes(Some("alice")).unwrap().len(), 3);
 }
+
+#[test]
+fn mailbox_remote_names_batches_distinct_lookups_in_single_query() {
+    let (store, _directory) = test_support::store();
+    store
+        .insert_account(&test_support::account("alice"))
+        .unwrap();
+    store
+        .replace_mailboxes(
+            "alice",
+            &[
+                remote("INBOX", Some(MailboxRole::Inbox)),
+                remote("Sent", Some(MailboxRole::Sent)),
+                nested("Projects/2026", 1, None),
+            ],
+        )
+        .unwrap();
+    let mailboxes = store.list_mailboxes(Some("alice")).unwrap();
+    let id_of = |name: &str| {
+        mailboxes
+            .iter()
+            .find(|mailbox| mailbox.remote_name == name)
+            .unwrap()
+            .id
+    };
+    let inbox_id = id_of("INBOX");
+    let sent_id = id_of("Sent");
+    let proj_id = id_of("Projects/2026");
+
+    // Empty input skips SQLite completely.
+    let before_empty = store.read_query_count();
+    assert!(store.mailbox_remote_names(&[]).unwrap().is_empty());
+    assert_eq!(store.read_query_count() - before_empty, 0);
+
+    // Batched lookup handles duplicate and missing mailbox IDs in 1 read query.
+    let before = store.read_query_count();
+    let names = store
+        .mailbox_remote_names(&[inbox_id, sent_id, inbox_id, proj_id, 999_999])
+        .unwrap();
+    assert_eq!(store.read_query_count() - before, 1);
+    assert_eq!(names.len(), 3);
+    assert_eq!(names.get(&inbox_id).map(String::as_str), Some("INBOX"));
+    assert_eq!(names.get(&sent_id).map(String::as_str), Some("Sent"));
+    assert_eq!(
+        names.get(&proj_id).map(String::as_str),
+        Some("Projects/2026")
+    );
+    assert_eq!(names.get(&999_999), None);
+}
