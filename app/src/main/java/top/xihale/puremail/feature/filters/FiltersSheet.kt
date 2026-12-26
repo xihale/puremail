@@ -8,12 +8,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material3.Button
@@ -36,17 +38,21 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import top.xihale.puremail.R
 import top.xihale.puremail.core.Account
+import top.xihale.puremail.core.ThreadScope
 import top.xihale.puremail.data.FilterCriteria
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.theme.accountColorFromArgb
+import top.xihale.puremail.ui.components.StationeryMinTouchTarget
 import top.xihale.puremail.ui.components.StationeryModalBottomSheet
+import top.xihale.puremail.ui.components.thingsPaperBorder
+import top.xihale.puremail.ui.components.thingsSheetItemContainerColor
 import top.xihale.puremail.ui.icons.AttachFile
 import top.xihale.puremail.ui.icons.MarkEmailUnread
 import top.xihale.puremail.ui.icons.PersonOutline
 import top.xihale.puremail.ui.icons.StarOutline
 import java.util.concurrent.TimeUnit
 
-private enum class DateRangePreset(
+internal enum class DateRangePreset(
     @StringRes val labelRes: Int,
     val days: Long?,
 ) {
@@ -56,39 +62,86 @@ private enum class DateRangePreset(
     MONTH(R.string.filter_date_month, 30L),
 }
 
+internal fun shouldShowAccountsFilter(
+    accounts: List<Account>,
+    scope: ThreadScope,
+): Boolean = accounts.size > 1 && (scope is ThreadScope.Unified || scope is ThreadScope.Snoozed)
+
 /**
  * Material 3 Expressive modal bottom sheet for composing thread list filters
  * (Unread, Flagged, To Me, CC Me, Has Attachments, Date Range, and Account).
  */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FiltersSheet(
     initialCriteria: FilterCriteria,
     accounts: List<Account>,
+    scope: ThreadScope = ThreadScope.Unified,
     onApply: (FilterCriteria) -> Unit,
     onReset: () -> Unit,
     onDismiss: () -> Unit,
+) {
+    StationeryModalBottomSheet(onDismiss = onDismiss) { dismiss ->
+        FiltersSheetContent(
+            initialCriteria = initialCriteria,
+            accounts = accounts,
+            scope = scope,
+            onApply = { updated -> dismiss { onApply(updated) } },
+            onReset = { dismiss { onReset() } },
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun FiltersSheetContent(
+    initialCriteria: FilterCriteria,
+    accounts: List<Account>,
+    scope: ThreadScope,
+    onApply: (FilterCriteria) -> Unit,
+    onReset: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     var criteria by remember(initialCriteria) { mutableStateOf(initialCriteria) }
     var selectedDatePreset by remember(initialCriteria) {
         mutableStateOf(inferDatePreset(initialCriteria.since))
     }
+    val showAccountsSection = shouldShowAccountsFilter(accounts = accounts, scope = scope)
+    val chipColors =
+        FilterChipDefaults.filterChipColors(
+            containerColor = thingsSheetItemContainerColor(),
+            labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            iconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        )
+    val unselectedChipBorder = thingsPaperBorder()
 
-    StationeryModalBottomSheet(onDismiss = onDismiss) { dismiss ->
-        Column(
+    Column(
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Text(
+            text = stringResource(R.string.filter_title),
+            style = MaterialTheme.typography.headlineSmall,
+            color = MaterialTheme.colorScheme.onSurface,
             modifier =
                 Modifier
                     .fillMaxWidth()
                     .padding(horizontal = OpenMailboxSpacing.xl)
-                    .padding(bottom = OpenMailboxSpacing.xl),
+                    .padding(bottom = OpenMailboxSpacing.md),
+        )
+
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = OpenMailboxSpacing.xl)
+                    .padding(bottom = OpenMailboxSpacing.md),
             verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.lg),
         ) {
-            Text(
-                text = stringResource(R.string.filter_title),
-                style = MaterialTheme.typography.headlineSmall,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-
             Column(verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm)) {
                 Text(
                     text = stringResource(R.string.filter_section_attributes),
@@ -110,7 +163,9 @@ fun FiltersSheet(
                                 modifier = Modifier.size(FilterChipDefaults.IconSize),
                             )
                         },
-                        shape = MaterialTheme.shapes.extraSmall,
+                        shape = CircleShape,
+                        colors = chipColors,
+                        border = if (criteria.unread) null else unselectedChipBorder,
                     )
                     FilterChip(
                         selected = criteria.flagged,
@@ -123,7 +178,9 @@ fun FiltersSheet(
                                 modifier = Modifier.size(FilterChipDefaults.IconSize),
                             )
                         },
-                        shape = MaterialTheme.shapes.extraSmall,
+                        shape = CircleShape,
+                        colors = chipColors,
+                        border = if (criteria.flagged) null else unselectedChipBorder,
                     )
                     FilterChip(
                         selected = criteria.toMe,
@@ -136,7 +193,9 @@ fun FiltersSheet(
                                 modifier = Modifier.size(FilterChipDefaults.IconSize),
                             )
                         },
-                        shape = MaterialTheme.shapes.extraSmall,
+                        shape = CircleShape,
+                        colors = chipColors,
+                        border = if (criteria.toMe) null else unselectedChipBorder,
                     )
                     FilterChip(
                         selected = criteria.ccMe,
@@ -154,7 +213,9 @@ fun FiltersSheet(
                             } else {
                                 null
                             },
-                        shape = MaterialTheme.shapes.extraSmall,
+                        shape = CircleShape,
+                        colors = chipColors,
+                        border = if (criteria.ccMe) null else unselectedChipBorder,
                     )
                     FilterChip(
                         selected = criteria.withAttachment,
@@ -167,7 +228,9 @@ fun FiltersSheet(
                                 modifier = Modifier.size(FilterChipDefaults.IconSize),
                             )
                         },
-                        shape = MaterialTheme.shapes.extraSmall,
+                        shape = CircleShape,
+                        colors = chipColors,
+                        border = if (criteria.withAttachment) null else unselectedChipBorder,
                     )
                 }
             }
@@ -195,13 +258,27 @@ fun FiltersSheet(
                                 criteria = criteria.copy(since = sinceMs)
                             },
                             label = { Text(stringResource(preset.labelRes)) },
-                            shape = MaterialTheme.shapes.extraSmall,
+                            leadingIcon =
+                                if (isSelected) {
+                                    {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Check,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(FilterChipDefaults.IconSize),
+                                        )
+                                    }
+                                } else {
+                                    null
+                                },
+                            shape = CircleShape,
+                            colors = chipColors,
+                            border = if (isSelected) null else unselectedChipBorder,
                         )
                     }
                 }
             }
 
-            if (accounts.size > 1) {
+            if (showAccountsSection) {
                 Column(verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm)) {
                     Text(
                         text = stringResource(R.string.filter_section_accounts),
@@ -232,48 +309,62 @@ fun FiltersSheet(
                                                 .background(dotColor),
                                     )
                                 },
-                                shape = MaterialTheme.shapes.extraSmall,
+                                shape = CircleShape,
+                                colors = chipColors,
+                                border = if (isSelected) null else unselectedChipBorder,
                             )
                         }
                     }
                 }
             }
+        }
 
-            Spacer(modifier = Modifier.height(OpenMailboxSpacing.xs))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
-                verticalAlignment = Alignment.CenterVertically,
+        Row(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = OpenMailboxSpacing.xl)
+                    .padding(top = OpenMailboxSpacing.md, bottom = OpenMailboxSpacing.lg),
+            horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            OutlinedButton(
+                onClick = {
+                    criteria = FilterCriteria()
+                    selectedDatePreset = DateRangePreset.ANY
+                    onReset()
+                },
+                shape = CircleShape,
+                modifier =
+                    Modifier
+                        .weight(1f)
+                        .heightIn(min = StationeryMinTouchTarget),
             ) {
-                OutlinedButton(
-                    onClick = {
-                        criteria = FilterCriteria()
-                        selectedDatePreset = DateRangePreset.ANY
-                        dismiss { onReset() }
-                    },
-                    shape = CircleShape,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text(stringResource(R.string.filter_reset))
-                }
-                Button(
-                    onClick = { dismiss { onApply(criteria) } },
-                    shape = CircleShape,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text(stringResource(R.string.filter_apply))
-                }
+                Text(stringResource(R.string.filter_reset))
+            }
+            Button(
+                onClick = { onApply(criteria) },
+                shape = CircleShape,
+                modifier =
+                    Modifier
+                        .weight(1f)
+                        .heightIn(min = StationeryMinTouchTarget),
+            ) {
+                Text(stringResource(R.string.filter_apply))
             }
         }
     }
 }
 
-private fun inferDatePreset(since: Double?): DateRangePreset {
+internal fun inferDatePreset(
+    since: Double?,
+    nowMillis: Long = System.currentTimeMillis(),
+): DateRangePreset {
     if (since == null) return DateRangePreset.ANY
     val deltaDays =
         TimeUnit.MILLISECONDS.toDays(
-            (System.currentTimeMillis() - since.toLong()).coerceAtLeast(0L),
+            (nowMillis - since.toLong()).coerceAtLeast(0L),
         )
     return when {
         deltaDays <= 2L -> DateRangePreset.TODAY
