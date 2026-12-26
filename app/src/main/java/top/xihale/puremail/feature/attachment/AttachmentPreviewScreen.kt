@@ -12,8 +12,6 @@ import android.provider.MediaStore
 import android.util.Log
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.VectorConverter
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -67,7 +65,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -105,6 +102,8 @@ import java.io.File
 import java.io.Reader
 
 internal const val MAX_TEXT_PREVIEW_CHARS = 65_536
+private const val IMAGE_MAX_SCALE = 5f
+private const val IMAGE_DOUBLE_TAP_SCALE = 2.5f
 
 internal data class TextPreviewResult(
     val text: String,
@@ -435,14 +434,10 @@ fun AttachmentPreviewScreen(
                         val imagePath = screenState.imagePath
                         if (imagePath != null) {
                             // Free edge-to-edge zoomable image canvas (no outer box/card)
-                            val scale = remember(imagePath) { Animatable(1f) }
-                            val offset = remember(imagePath) { Animatable(Offset.Zero, Offset.VectorConverter) }
+                            val zoomPanState = rememberAttachmentZoomPanState(imagePath)
                             var containerSize by remember { mutableStateOf(IntSize.Zero) }
                             var showOverlayActions by remember(imagePath) { mutableStateOf(true) }
                             var imageDecodeFailed by remember(imagePath) { mutableStateOf(false) }
-                            val reduceMotion = LocalReduceMotion.current
-                            val zoomSpec = PureMailMotion.fastSpatialSpec<Float>()
-                            val offsetSpec = PureMailMotion.fastSpatialSpec<Offset>()
 
                             Box(
                                 modifier =
@@ -450,66 +445,40 @@ fun AttachmentPreviewScreen(
                                         .fillMaxSize()
                                         .clipToBounds()
                                         .onSizeChanged { containerSize = it }
-                                        .pointerInput(imagePath, reduceMotion) {
+                                        .pointerInput(imagePath) {
                                             detectTapGestures(
                                                 onTap = { showOverlayActions = !showOverlayActions },
                                                 onDoubleTap = { tapOffset ->
-                                                    if (scale.value > 1.05f) {
-                                                        coroutineScope.launch {
-                                                            if (reduceMotion) {
-                                                                scale.snapTo(1f)
-                                                                offset.snapTo(Offset.Zero)
-                                                            } else {
-                                                                launch { scale.animateTo(1f, animationSpec = zoomSpec) }
-                                                                launch { offset.animateTo(Offset.Zero, animationSpec = offsetSpec) }
-                                                            }
-                                                        }
-                                                    } else {
-                                                        val targetScale = 2.5f
-                                                        val centerX = containerSize.width / 2f
-                                                        val centerY = containerSize.height / 2f
-                                                        val rawX = (centerX - tapOffset.x) * (targetScale - 1f)
-                                                        val rawY = (centerY - tapOffset.y) * (targetScale - 1f)
-                                                        val maxX = (containerSize.width * (targetScale - 1f)) / 2f
-                                                        val maxY = (containerSize.height * (targetScale - 1f)) / 2f
-                                                        val targetOffset =
-                                                            Offset(
-                                                                x = rawX.coerceIn(-maxX, maxX),
-                                                                y = rawY.coerceIn(-maxY, maxY),
-                                                            )
-                                                        coroutineScope.launch {
-                                                            if (reduceMotion) {
-                                                                scale.snapTo(targetScale)
-                                                                offset.snapTo(targetOffset)
-                                                            } else {
-                                                                launch { scale.animateTo(targetScale, animationSpec = zoomSpec) }
-                                                                launch { offset.animateTo(targetOffset, animationSpec = offsetSpec) }
-                                                            }
-                                                        }
-                                                    }
+                                                    val target =
+                                                        computeAttachmentDoubleTapTarget(
+                                                            currentScale = zoomPanState.scale,
+                                                            tapOffset = tapOffset,
+                                                            containerWidthPx = containerSize.width,
+                                                            containerHeightPx = containerSize.height,
+                                                            doubleTapScale = IMAGE_DOUBLE_TAP_SCALE,
+                                                        )
+                                                    zoomPanState.animateTo(
+                                                        targetScale = target.scale,
+                                                        targetOffset = target.offset,
+                                                    )
                                                 },
                                             )
                                         }.pointerInput(imagePath) {
                                             detectTransformGestures { _, pan, zoom, _ ->
-                                                val newScale = (scale.value * zoom).coerceIn(1f, 5f)
-                                                if (newScale <= 1.01f) {
-                                                    coroutineScope.launch {
-                                                        scale.snapTo(1f)
-                                                        offset.snapTo(Offset.Zero)
-                                                    }
-                                                } else {
-                                                    val maxX = (containerSize.width * (newScale - 1f)) / 2f
-                                                    val maxY = (containerSize.height * (newScale - 1f)) / 2f
-                                                    val nextOffset =
-                                                        Offset(
-                                                            x = (offset.value.x + pan.x).coerceIn(-maxX, maxX),
-                                                            y = (offset.value.y + pan.y).coerceIn(-maxY, maxY),
-                                                        )
-                                                    coroutineScope.launch {
-                                                        scale.snapTo(newScale)
-                                                        offset.snapTo(nextOffset)
-                                                    }
-                                                }
+                                                val update =
+                                                    computeAttachmentZoomPanUpdate(
+                                                        currentScale = zoomPanState.scale,
+                                                        currentOffset = zoomPanState.offset,
+                                                        zoomChange = zoom,
+                                                        panChange = pan,
+                                                        containerWidthPx = containerSize.width,
+                                                        containerHeightPx = containerSize.height,
+                                                        maxScale = IMAGE_MAX_SCALE,
+                                                    )
+                                                zoomPanState.snapTo(
+                                                    targetScale = update.scale,
+                                                    targetOffset = update.offset,
+                                                )
                                             }
                                         },
                             ) {
@@ -525,12 +494,7 @@ fun AttachmentPreviewScreen(
                                     modifier =
                                         Modifier
                                             .fillMaxSize()
-                                            .graphicsLayer {
-                                                scaleX = scale.value
-                                                scaleY = scale.value
-                                                translationX = offset.value.x
-                                                translationY = offset.value.y
-                                            },
+                                            .attachmentZoomPanGraphicsLayer(zoomPanState),
                                 )
 
                                 if (imageDecodeFailed) {

@@ -7,8 +7,6 @@ import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
 import android.util.LruCache
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.VectorConverter
-import androidx.compose.animation.core.animate
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -45,12 +43,10 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -59,7 +55,6 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
@@ -75,14 +70,12 @@ import androidx.core.graphics.createBitmap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import top.xihale.puremail.R
-import top.xihale.puremail.theme.LocalReduceMotion
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.ExpressiveLoadingIndicator
 import top.xihale.puremail.ui.components.thingsPaperBorder
@@ -98,10 +91,9 @@ private const val MAX_PDF_BITMAP_DIMENSION_PX = 2048
 private const val MIN_PDF_RETRY_WIDTH_PX = 360
 private const val MAX_PDF_CACHE_BYTES = 24 * 1024 * 1024
 private const val LOW_RAM_PDF_CACHE_BYTES = 10 * 1024 * 1024
-private const val PDF_MIN_SCALE = 1f
 private const val PDF_MAX_SCALE = 4f
+private const val PDF_DOUBLE_TAP_SCALE = 2.25f
 private const val PDF_ZOOMED_THRESHOLD = 1.02f
-private const val PDF_RESET_SNAP_THRESHOLD = 1.01f
 
 internal data class PdfZoomPanUpdate(
     val scale: Float,
@@ -117,26 +109,20 @@ internal fun computePdfZoomPanUpdate(
     containerWidthPx: Int,
     containerHeightPx: Int,
 ): PdfZoomPanUpdate {
-    val newScale = (currentScale * zoomChange).coerceIn(PDF_MIN_SCALE, PDF_MAX_SCALE)
-    if (newScale <= PDF_RESET_SNAP_THRESHOLD) {
-        return PdfZoomPanUpdate(
-            scale = PDF_MIN_SCALE,
-            offset = Offset.Zero,
-            listScrollDeltaPx = 0f,
+    val update =
+        computeAttachmentZoomPanUpdate(
+            currentScale = currentScale,
+            currentOffset = currentOffset,
+            zoomChange = zoomChange,
+            panChange = panChange,
+            containerWidthPx = containerWidthPx,
+            containerHeightPx = containerHeightPx,
+            maxScale = PDF_MAX_SCALE,
         )
-    }
-    val safeWidth = containerWidthPx.coerceAtLeast(0)
-    val safeHeight = containerHeightPx.coerceAtLeast(0)
-    val maxX = (safeWidth * (newScale - 1f)) / 2f
-    val maxY = (safeHeight * (newScale - 1f)) / 2f
-    val nextX = (currentOffset.x + panChange.x).coerceIn(-maxX, maxX)
-    val desiredY = currentOffset.y + panChange.y
-    val clampedY = desiredY.coerceIn(-maxY, maxY)
-    val overflowY = desiredY - clampedY
-    val listScrollDeltaPx = if (overflowY != 0f) -overflowY / newScale else 0f
+    val listScrollDeltaPx = if (update.overflowY != 0f) -update.overflowY / update.scale else 0f
     return PdfZoomPanUpdate(
-        scale = newScale,
-        offset = Offset(x = nextX, y = clampedY),
+        scale = update.scale,
+        offset = update.offset,
         listScrollDeltaPx = listScrollDeltaPx,
     )
 }
@@ -319,11 +305,7 @@ internal fun PdfPreviewPane(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    val coroutineScope = rememberCoroutineScope()
     val density = LocalDensity.current
-    val reduceMotion = LocalReduceMotion.current
-    val zoomSpec = PureMailMotion.fastSpatialSpec<Float>()
-    val offsetSpec = PureMailMotion.fastSpatialSpec<Offset>()
     val maxCacheBytes =
         remember(context) {
             val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
@@ -375,9 +357,7 @@ internal fun PdfPreviewPane(
 
     val doc = activeSession ?: return
     val listState = rememberLazyListState()
-    var scale by remember(filePath) { mutableFloatStateOf(PDF_MIN_SCALE) }
-    var offset by remember(filePath) { mutableStateOf(Offset.Zero) }
-    var animationJob by remember(filePath) { mutableStateOf<Job?>(null) }
+    val zoomPanState = rememberAttachmentZoomPanState(filePath)
     var containerSize by remember { mutableStateOf(IntSize.Zero) }
 
     val targetWidthPx =
@@ -390,49 +370,8 @@ internal fun PdfPreviewPane(
     val currentPageIndex by remember(listState) {
         derivedStateOf { listState.firstVisibleItemIndex.coerceIn(0, (doc.pageCount - 1).coerceAtLeast(0)) }
     }
-    val isZoomed by remember {
-        derivedStateOf { scale > PDF_ZOOMED_THRESHOLD }
-    }
-
-    fun animateViewportTo(
-        targetScale: Float,
-        targetOffset: Offset,
-    ) {
-        animationJob?.cancel()
-        if (reduceMotion) {
-            scale = targetScale
-            offset = targetOffset
-            animationJob = null
-        } else {
-            val startScale = scale
-            val startOffset = offset
-            animationJob =
-                coroutineScope.launch {
-                    launch {
-                        animate(
-                            initialValue = startScale,
-                            targetValue = targetScale,
-                            animationSpec = zoomSpec,
-                        ) { value, _ ->
-                            scale = value
-                        }
-                    }
-                    launch {
-                        animate(
-                            typeConverter = Offset.VectorConverter,
-                            initialValue = startOffset,
-                            targetValue = targetOffset,
-                            animationSpec = offsetSpec,
-                        ) { value, _ ->
-                            offset = value
-                        }
-                    }
-                }
-        }
-    }
-
-    fun resetZoom() {
-        animateViewportTo(targetScale = PDF_MIN_SCALE, targetOffset = Offset.Zero)
+    val isZoomed by remember(zoomPanState) {
+        derivedStateOf { zoomPanState.scale > PDF_ZOOMED_THRESHOLD }
     }
 
     Box(
@@ -441,26 +380,21 @@ internal fun PdfPreviewPane(
                 .fillMaxSize()
                 .clipToBounds()
                 .onSizeChanged { containerSize = it }
-                .pointerInput(filePath, reduceMotion) {
+                .pointerInput(filePath) {
                     detectTapGestures(
                         onDoubleTap = { tapOffset ->
-                            if (scale > 1.05f) {
-                                resetZoom()
-                            } else {
-                                val targetScale = 2.25f
-                                val centerX = containerSize.width / 2f
-                                val centerY = containerSize.height / 2f
-                                val rawX = (centerX - tapOffset.x) * (targetScale - 1f)
-                                val rawY = (centerY - tapOffset.y) * (targetScale - 1f)
-                                val maxX = (containerSize.width * (targetScale - 1f)) / 2f
-                                val maxY = (containerSize.height * (targetScale - 1f)) / 2f
-                                val targetOffset =
-                                    Offset(
-                                        x = rawX.coerceIn(-maxX, maxX),
-                                        y = rawY.coerceIn(-maxY, maxY),
-                                    )
-                                animateViewportTo(targetScale = targetScale, targetOffset = targetOffset)
-                            }
+                            val target =
+                                computeAttachmentDoubleTapTarget(
+                                    currentScale = zoomPanState.scale,
+                                    tapOffset = tapOffset,
+                                    containerWidthPx = containerSize.width,
+                                    containerHeightPx = containerSize.height,
+                                    doubleTapScale = PDF_DOUBLE_TAP_SCALE,
+                                )
+                            zoomPanState.animateTo(
+                                targetScale = target.scale,
+                                targetOffset = target.offset,
+                            )
                         },
                     )
                 }.pointerInput(filePath) {
@@ -469,25 +403,25 @@ internal fun PdfPreviewPane(
                         do {
                             val event = awaitPointerEvent()
                             val pointerCount = event.changes.count { it.pressed }
-                            val zoomed = scale > PDF_ZOOMED_THRESHOLD
+                            val zoomed = zoomPanState.scale > PDF_ZOOMED_THRESHOLD
                             if (pointerCount >= 2 || zoomed) {
                                 val zoomChange = event.calculateZoom()
                                 val panChange = event.calculatePan()
                                 val hasTransform = zoomChange != 1f || panChange != Offset.Zero
                                 if (hasTransform) {
-                                    animationJob?.cancel()
-                                    animationJob = null
                                     val update =
                                         computePdfZoomPanUpdate(
-                                            currentScale = scale,
-                                            currentOffset = offset,
+                                            currentScale = zoomPanState.scale,
+                                            currentOffset = zoomPanState.offset,
                                             zoomChange = zoomChange,
                                             panChange = panChange,
                                             containerWidthPx = containerSize.width,
                                             containerHeightPx = containerSize.height,
                                         )
-                                    scale = update.scale
-                                    offset = update.offset
+                                    zoomPanState.snapTo(
+                                        targetScale = update.scale,
+                                        targetOffset = update.offset,
+                                    )
                                     if (update.listScrollDeltaPx != 0f) {
                                         listState.dispatchRawDelta(update.listScrollDeltaPx)
                                     }
@@ -514,12 +448,7 @@ internal fun PdfPreviewPane(
             modifier =
                 Modifier
                     .fillMaxSize()
-                    .graphicsLayer {
-                        scaleX = scale
-                        scaleY = scale
-                        translationX = offset.x
-                        translationY = offset.y
-                    },
+                    .attachmentZoomPanGraphicsLayer(zoomPanState),
         ) {
             items(
                 count = doc.pageCount,
@@ -578,7 +507,7 @@ internal fun PdfPreviewPane(
                     .padding(OpenMailboxSpacing.md),
         ) {
             Surface(
-                onClick = ::resetZoom,
+                onClick = zoomPanState::resetZoom,
                 shape = CircleShape,
                 color = MaterialTheme.colorScheme.surfaceContainerLowest,
                 contentColor = MaterialTheme.colorScheme.onSurface,
