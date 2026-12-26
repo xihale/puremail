@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Audits or idempotently configures GitHub Actions workflows and the main branch
 # CI Gate ruleset from .github/rulesets/main-ci-gate.json via the gh CLI.
-# Usage: tools/configure-github-ci.sh [--check|--apply] [--repo OWNER/REPO]
+# Usage: tools/configure-github-ci.sh [--check|--apply] [--workflows-only] [--repo OWNER/REPO]
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -14,10 +14,11 @@ required_workflows=(
 
 mode=""
 repo=""
+workflows_only=false
 
 usage() {
   cat <<'EOF'
-Usage: tools/configure-github-ci.sh [--check|--apply] [--repo OWNER/REPO]
+Usage: tools/configure-github-ci.sh [--check|--apply] [--workflows-only] [--repo OWNER/REPO]
 
 Audits (default) or idempotently configures GitHub Actions workflows and the
 main branch CI Gate ruleset using .github/rulesets/main-ci-gate.json.
@@ -25,12 +26,14 @@ main branch CI Gate ruleset using .github/rulesets/main-ci-gate.json.
 Options:
   --check             Read-only audit of workflows and the main ruleset (default)
   --apply             Enable disabled workflows, upsert the ruleset, then verify
+  --workflows-only    With --check, audit workflow activation only and skip ruleset checks
   --repo OWNER/REPO   Target GitHub repository (defaults to current gh repo)
   -h, --help          Show this help message
 
 Requirements:
   - Authenticated gh CLI session (gh auth status) and jq
   - --check uses read-only GitHub API calls (actions: read, administration: read)
+  - --check --workflows-only requires only actions: read (skips ruleset endpoint)
   - --apply requires repository admin privileges (actions: write, administration: write)
 EOF
 }
@@ -51,6 +54,10 @@ while [[ $# -gt 0 ]]; do
         exit 1
       fi
       mode="apply"
+      shift
+      ;;
+    --workflows-only)
+      workflows_only=true
       shift
       ;;
     --repo)
@@ -83,6 +90,11 @@ done
 
 mode="${mode:-check}"
 
+if [[ "$mode" == "apply" && "$workflows_only" == "true" ]]; then
+  echo "ERROR: Cannot combine --apply and --workflows-only" >&2
+  exit 1
+fi
+
 for bin in gh jq; do
   if ! command -v "$bin" >/dev/null 2>&1; then
     echo "ERROR: Required command '$bin' not found in PATH" >&2
@@ -90,14 +102,16 @@ for bin in gh jq; do
   fi
 done
 
-if [[ ! -f "$ruleset_file" ]]; then
-  echo "ERROR: Ruleset file not found: $ruleset_file" >&2
-  exit 1
-fi
+if [[ "$workflows_only" != "true" ]]; then
+  if [[ ! -f "$ruleset_file" ]]; then
+    echo "ERROR: Ruleset file not found: $ruleset_file" >&2
+    exit 1
+  fi
 
-if ! jq empty "$ruleset_file" >/dev/null 2>&1; then
-  echo "ERROR: Invalid JSON in $ruleset_file" >&2
-  exit 1
+  if ! jq empty "$ruleset_file" >/dev/null 2>&1; then
+    echo "ERROR: Invalid JSON in $ruleset_file" >&2
+    exit 1
+  fi
 fi
 
 if [[ -z "$repo" ]]; then
@@ -146,11 +160,15 @@ fetch_rulesets_json() {
   jq -s 'add // []' <<<"$raw"
 }
 
-ruleset_name="$(jq -r '.name' "$ruleset_file")"
-expected_checks_json="$(jq -c '
-  (.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks)
-  | sort_by(.context)
-' "$ruleset_file")"
+ruleset_name=""
+expected_checks_json=""
+if [[ "$workflows_only" != "true" ]]; then
+  ruleset_name="$(jq -r '.name' "$ruleset_file")"
+  expected_checks_json="$(jq -c '
+    (.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks)
+    | sort_by(.context)
+  ' "$ruleset_file")"
+fi
 
 apply_config() {
   echo "==> Applying GitHub CI configuration for ${repo}..."
@@ -225,63 +243,67 @@ check_config() {
     fi
   done
 
-  local rulesets_json ruleset_id ruleset_detail
-  rulesets_json="$(fetch_rulesets_json)"
-  ruleset_id="$(jq -r --arg name "$ruleset_name" 'first(.[] | select(.name == $name and .target == "branch") | .id) // empty' <<<"$rulesets_json")"
-
-  if [[ -z "$ruleset_id" ]]; then
-    echo "[FAIL] Branch ruleset '${ruleset_name}' not found on ${repo}" >&2
-    failures=$((failures + 1))
+  if [[ "$workflows_only" == "true" ]]; then
+    echo "[WARN] Skipping branch ruleset audit (--workflows-only). Ruleset checks require a read-only token with 'administration: read' (e.g. CI_GOVERNANCE_READ_TOKEN)." >&2
   else
-    if ! ruleset_detail="$(gh_api_get "repos/${repo}/rulesets/${ruleset_id}")"; then
-      echo "[FAIL] Failed to fetch details for ruleset '${ruleset_name}' (id=${ruleset_id})" >&2
+    local rulesets_json ruleset_id ruleset_detail
+    rulesets_json="$(fetch_rulesets_json)"
+    ruleset_id="$(jq -r --arg name "$ruleset_name" 'first(.[] | select(.name == $name and .target == "branch") | .id) // empty' <<<"$rulesets_json")"
+
+    if [[ -z "$ruleset_id" ]]; then
+      echo "[FAIL] Branch ruleset '${ruleset_name}' not found on ${repo}" >&2
       failures=$((failures + 1))
     else
-      local enforcement targets_default has_deletion has_non_ff actual_checks_json
-      enforcement="$(jq -r '.enforcement // ""' <<<"$ruleset_detail")"
-      if [[ "$enforcement" == "active" ]]; then
-        echo "[PASS] Ruleset '${ruleset_name}' (id=${ruleset_id}) enforcement is active"
-      else
-        echo "[FAIL] Ruleset '${ruleset_name}' enforcement is '${enforcement}' (expected 'active')" >&2
+      if ! ruleset_detail="$(gh_api_get "repos/${repo}/rulesets/${ruleset_id}")"; then
+        echo "[FAIL] Failed to fetch details for ruleset '${ruleset_name}' (id=${ruleset_id})" >&2
         failures=$((failures + 1))
-      fi
+      else
+        local enforcement targets_default has_deletion has_non_ff actual_checks_json
+        enforcement="$(jq -r '.enforcement // ""' <<<"$ruleset_detail")"
+        if [[ "$enforcement" == "active" ]]; then
+          echo "[PASS] Ruleset '${ruleset_name}' (id=${ruleset_id}) enforcement is active"
+        else
+          echo "[FAIL] Ruleset '${ruleset_name}' enforcement is '${enforcement}' (expected 'active')" >&2
+          failures=$((failures + 1))
+        fi
 
-      targets_default="$(jq -r '
-        ((.conditions.ref_name.include // []) | any(. == "~DEFAULT_BRANCH" or . == "refs/heads/main"))
-        and (((.conditions.ref_name.exclude // []) | any(. == "~DEFAULT_BRANCH" or . == "refs/heads/main")) | not)
-      ' <<<"$ruleset_detail")"
-      if [[ "$targets_default" == "true" ]]; then
-        echo "[PASS] Ruleset '${ruleset_name}' targets default branch (~DEFAULT_BRANCH / main)"
-      else
-        echo "[FAIL] Ruleset '${ruleset_name}' does not target ~DEFAULT_BRANCH (main)" >&2
-        failures=$((failures + 1))
-      fi
+        targets_default="$(jq -r '
+          ((.conditions.ref_name.include // []) | any(. == "~DEFAULT_BRANCH" or . == "refs/heads/main"))
+          and (((.conditions.ref_name.exclude // []) | any(. == "~DEFAULT_BRANCH" or . == "refs/heads/main")) | not)
+        ' <<<"$ruleset_detail")"
+        if [[ "$targets_default" == "true" ]]; then
+          echo "[PASS] Ruleset '${ruleset_name}' targets default branch (~DEFAULT_BRANCH / main)"
+        else
+          echo "[FAIL] Ruleset '${ruleset_name}' does not target ~DEFAULT_BRANCH (main)" >&2
+          failures=$((failures + 1))
+        fi
 
-      has_deletion="$(jq -r '(.rules // []) | any(.type == "deletion")' <<<"$ruleset_detail")"
-      if [[ "$has_deletion" == "true" ]]; then
-        echo "[PASS] Ruleset '${ruleset_name}' blocks branch deletion"
-      else
-        echo "[FAIL] Ruleset '${ruleset_name}' is missing the 'deletion' rule" >&2
-        failures=$((failures + 1))
-      fi
+        has_deletion="$(jq -r '(.rules // []) | any(.type == "deletion")' <<<"$ruleset_detail")"
+        if [[ "$has_deletion" == "true" ]]; then
+          echo "[PASS] Ruleset '${ruleset_name}' blocks branch deletion"
+        else
+          echo "[FAIL] Ruleset '${ruleset_name}' is missing the 'deletion' rule" >&2
+          failures=$((failures + 1))
+        fi
 
-      has_non_ff="$(jq -r '(.rules // []) | any(.type == "non_fast_forward")' <<<"$ruleset_detail")"
-      if [[ "$has_non_ff" == "true" ]]; then
-        echo "[PASS] Ruleset '${ruleset_name}' blocks force pushes (non_fast_forward)"
-      else
-        echo "[FAIL] Ruleset '${ruleset_name}' is missing the 'non_fast_forward' rule" >&2
-        failures=$((failures + 1))
-      fi
+        has_non_ff="$(jq -r '(.rules // []) | any(.type == "non_fast_forward")' <<<"$ruleset_detail")"
+        if [[ "$has_non_ff" == "true" ]]; then
+          echo "[PASS] Ruleset '${ruleset_name}' blocks force pushes (non_fast_forward)"
+        else
+          echo "[FAIL] Ruleset '${ruleset_name}' is missing the 'non_fast_forward' rule" >&2
+          failures=$((failures + 1))
+        fi
 
-      actual_checks_json="$(jq -c '
-        [(.rules // [])[] | select(.type == "required_status_checks") | .parameters.required_status_checks[]? | {context, integration_id}]
-        | sort_by(.context)
-      ' <<<"$ruleset_detail")"
-      if [[ "$actual_checks_json" == "$expected_checks_json" ]]; then
-        echo "[PASS] Ruleset '${ruleset_name}' requires exact status checks: ${actual_checks_json}"
-      else
-        echo "[FAIL] Ruleset '${ruleset_name}' required status checks mismatch: got ${actual_checks_json}, expected ${expected_checks_json}" >&2
-        failures=$((failures + 1))
+        actual_checks_json="$(jq -c '
+          [(.rules // [])[] | select(.type == "required_status_checks") | .parameters.required_status_checks[]? | {context, integration_id}]
+          | sort_by(.context)
+        ' <<<"$ruleset_detail")"
+        if [[ "$actual_checks_json" == "$expected_checks_json" ]]; then
+          echo "[PASS] Ruleset '${ruleset_name}' requires exact status checks: ${actual_checks_json}"
+        else
+          echo "[FAIL] Ruleset '${ruleset_name}' required status checks mismatch: got ${actual_checks_json}, expected ${expected_checks_json}" >&2
+          failures=$((failures + 1))
+        fi
       fi
     fi
   fi
@@ -291,7 +313,11 @@ check_config() {
     return 1
   fi
 
-  echo "==> Verification PASSED: all required workflows are active and ruleset '${ruleset_name}' matches ${ruleset_file#$root/}."
+  if [[ "$workflows_only" == "true" ]]; then
+    echo "==> Verification PASSED (workflows-only): all required workflows are active (branch ruleset check skipped)."
+  else
+    echo "==> Verification PASSED: all required workflows are active and ruleset '${ruleset_name}' matches ${ruleset_file#$root/}."
+  fi
 }
 
 if [[ "$mode" == "apply" ]]; then
