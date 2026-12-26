@@ -1,0 +1,43 @@
+name: CI Governance
+
+on:
+  schedule:
+    - cron: "0 6 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: ci-governance-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  ci-governance:
+    name: Audit CI Workflows & Ruleset
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Audit GitHub CI governance
+        env:
+          CI_GOVERNANCE_READ_TOKEN: ${{ secrets.CI_GOVERNANCE_READ_TOKEN }}
+          DEFAULT_GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TARGET_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if [[ -n "${CI_GOVERNANCE_READ_TOKEN//[[:space:]]/}" ]]; then
+            export GH_TOKEN="${CI_GOVERNANCE_READ_TOKEN}"
+            ./tools/configure-github-ci.sh --check --repo "${TARGET_REPO}"
+          else
+            echo "::warning::CI_GOVERNANCE_READ_TOKEN is not configured; falling back to --workflows-only with GITHUB_TOKEN. Configure a read-only fine-grained token (actions: read, administration: read) as CI_GOVERNANCE_READ_TOKEN to also audit the main-ci-gate branch ruleset."
+            export GH_TOKEN="${DEFAULT_GITHUB_TOKEN}"
+            ./tools/configure-github-ci.sh --check --workflows-only --repo "${TARGET_REPO}"
+          fi
