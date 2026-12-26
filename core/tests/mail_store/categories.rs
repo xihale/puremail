@@ -1135,3 +1135,170 @@ fn set_sender_category_stays_fast_on_large_mailbox() {
         "indexed set_sender_category on 20k emails took too long: {elapsed:?}"
     );
 }
+
+#[test]
+fn uids_with_unknown_signals_uses_partial_index_and_preserves_order() {
+    let (store, _directory, _inbox) = setup();
+    store
+        .replace_mailboxes(
+            "alice",
+            &[
+                RemoteMailbox {
+                    remote_name: "INBOX".into(),
+                    name: "INBOX".into(),
+                    depth: 0,
+                    role: Some(MailboxRole::Inbox),
+                    selectable: true,
+                },
+                RemoteMailbox {
+                    remote_name: "Archive".into(),
+                    name: "Archive".into(),
+                    depth: 0,
+                    role: Some(MailboxRole::Archive),
+                    selectable: true,
+                },
+            ],
+        )
+        .unwrap();
+    let inbox = store
+        .mailbox_by_role("alice", MailboxRole::Inbox)
+        .unwrap()
+        .unwrap()
+        .id;
+    let archive = store
+        .mailbox_by_role("alice", MailboxRole::Archive)
+        .unwrap()
+        .unwrap()
+        .id;
+
+    let batch: Vec<FetchedMessage> = (1..=500u32)
+        .map(|uid| {
+            message(
+                uid,
+                "bob@example.com",
+                &format!("Msg {uid}"),
+                SendingSignals::default(),
+                &[],
+            )
+        })
+        .collect();
+    store.insert_messages("alice", inbox, &batch).unwrap();
+    store
+        .insert_messages(
+            "alice",
+            archive,
+            &[message(
+                999,
+                "bob@example.com",
+                "Archive msg",
+                SendingSignals::default(),
+                &[],
+            )],
+        )
+        .unwrap();
+
+    // Mark UIDs 10, 250, 400 in inbox, plus a NULL-uid placeholder in inbox and the archive row,
+    // as having unknown signals, then run ANALYZE so SQLite has realistic statistics.
+    store
+        .write(|transaction| {
+            transaction
+                .execute(
+                    "UPDATE email SET signals = NULL
+                     WHERE id IN (
+                       SELECT email_id FROM email_mailbox
+                       WHERE mailbox_id = ?1 AND uid IN (10, 250, 400)
+                     )",
+                    [inbox],
+                )
+                .storage()?;
+            transaction
+                .execute(
+                    "UPDATE email SET signals = NULL
+                     WHERE id IN (
+                       SELECT email_id FROM email_mailbox WHERE mailbox_id = ?1
+                     )",
+                    [archive],
+                )
+                .storage()?;
+            // Insert an unconfirmed (uid IS NULL) placeholder link in inbox for a signals-NULL email.
+            let archive_email_id: i64 = transaction
+                .query_row(
+                    "SELECT email_id FROM email_mailbox WHERE mailbox_id = ?1 AND uid = 999",
+                    [archive],
+                    |row| row.get(0),
+                )
+                .storage()?;
+            transaction
+                .execute(
+                    "INSERT INTO email_mailbox (mailbox_id, email_id, uid) VALUES (?1, ?2, NULL)",
+                    params![inbox, archive_email_id],
+                )
+                .storage()?;
+            transaction.execute_batch("ANALYZE").storage()
+        })
+        .unwrap();
+
+    let explain = || -> Vec<String> {
+        let conn = store.read();
+        let mut stmt = conn
+            .prepare(&format!(
+                "EXPLAIN QUERY PLAN {UIDS_WITH_UNKNOWN_SIGNALS_SQL}"
+            ))
+            .unwrap();
+        stmt.query_map(params![inbox, 50_i64], |row| row.get::<_, String>(3))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    };
+
+    let plan = explain();
+    assert!(
+        plan.iter()
+            .any(|detail| detail.contains("email_unknown_signals")),
+        "expected email_unknown_signals partial index scan, got: {plan:?}"
+    );
+    assert!(
+        !plan
+            .iter()
+            .any(|detail| detail.contains("email_mailbox_by_uid")),
+        "unexpected email_mailbox_by_uid scan: {plan:?}"
+    );
+
+    // Descending UID order, LIMIT respected, NULL-uid placeholder and other mailbox excluded.
+    assert_eq!(
+        store.uids_with_unknown_signals(inbox, 50).unwrap(),
+        vec![400, 250, 10]
+    );
+    assert_eq!(
+        store.uids_with_unknown_signals(inbox, 2).unwrap(),
+        vec![400, 250]
+    );
+
+    // Steady state (0 pending rows): query plan still uses partial index and returns empty.
+    store
+        .write(|transaction| {
+            transaction
+                .execute_batch("UPDATE email SET signals = 0 WHERE signals IS NULL; ANALYZE;")
+                .storage()
+        })
+        .unwrap();
+    let steady_plan = explain();
+    assert!(
+        steady_plan
+            .iter()
+            .any(|detail| detail.contains("email_unknown_signals")),
+        "expected email_unknown_signals partial index scan in steady state, got: {steady_plan:?}"
+    );
+    assert!(
+        !steady_plan
+            .iter()
+            .any(|detail| detail.contains("email_mailbox_by_uid")),
+        "unexpected email_mailbox_by_uid scan in steady state: {steady_plan:?}"
+    );
+    assert!(
+        store
+            .uids_with_unknown_signals(inbox, 50)
+            .unwrap()
+            .is_empty()
+    );
+}
