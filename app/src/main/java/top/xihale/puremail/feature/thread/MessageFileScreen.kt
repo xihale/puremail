@@ -58,6 +58,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import top.xihale.puremail.R
 import top.xihale.puremail.core.Attachment
@@ -133,9 +134,12 @@ fun MessageFileScreen(
     var overflowExpanded by remember(filePath) { mutableStateOf(false) }
     var retryCount by remember(filePath) { mutableIntStateOf(0) }
     var activePrintWebView by remember { mutableStateOf<WebView?>(null) }
+    var activePrintJob by remember { mutableStateOf<Job?>(null) }
 
     DisposableEffect(Unit) {
         onDispose {
+            activePrintJob?.cancel()
+            activePrintJob = null
             activePrintWebView?.stopLoading()
             activePrintWebView?.destroy()
             activePrintWebView = null
@@ -201,45 +205,63 @@ fun MessageFileScreen(
 
                         IconButton(
                             onClick = {
+                                activePrintJob?.cancel()
+                                activePrintJob = null
                                 activePrintWebView?.let { previous ->
                                     previous.stopLoading()
                                     previous.destroy()
                                 }
+                                activePrintWebView = null
                                 val printableSubject =
                                     loadedMessage.subject.ifBlank {
                                         resources.getString(R.string.thread_no_subject)
                                     }
-                                activePrintWebView =
-                                    EmailPrintHelper.print(
-                                        context = context,
-                                        jobTitle = printableSubject,
-                                        messages =
-                                            listOf(
-                                                PrintableMessage(
-                                                    subject = loadedMessage.subject,
-                                                    from = loadedMessage.from,
-                                                    to = loadedMessage.to,
-                                                    cc = loadedMessage.cc,
-                                                    receivedAt = loadedMessage.date?.toDouble() ?: 0.0,
-                                                    htmlBody = loadedMessage.body.html,
-                                                    textBody = loadedMessage.body.text,
-                                                ),
-                                            ),
-                                        allowRemoteImages = allowRemoteImages,
-                                        timeFormat = settings.timeFormat,
-                                        is24HourSystem = is24HourSystem,
-                                        onError = {
-                                            activePrintWebView = null
-                                            coroutineScope.launch {
-                                                snackbarHostState.showSnackbar(
-                                                    resources.getString(R.string.thread_error_print),
-                                                )
-                                            }
-                                        },
-                                        onPrintStarted = {
-                                            activePrintWebView = null
-                                        },
+                                val printableMessages =
+                                    listOf(
+                                        PrintableMessage(
+                                            subject = loadedMessage.subject,
+                                            from = loadedMessage.from,
+                                            to = loadedMessage.to,
+                                            cc = loadedMessage.cc,
+                                            receivedAt = loadedMessage.date?.toDouble() ?: 0.0,
+                                            htmlBody = loadedMessage.body.html,
+                                            textBody = loadedMessage.body.text,
+                                        ),
                                     )
+                                val currentAllowRemoteImages = allowRemoteImages
+                                val currentTimeFormat = settings.timeFormat
+                                activePrintJob =
+                                    coroutineScope.launch {
+                                        try {
+                                            val webView =
+                                                EmailPrintHelper.print(
+                                                    context = context,
+                                                    jobTitle = printableSubject,
+                                                    messages = printableMessages,
+                                                    allowRemoteImages = currentAllowRemoteImages,
+                                                    timeFormat = currentTimeFormat,
+                                                    is24HourSystem = is24HourSystem,
+                                                    onError = {
+                                                        activePrintWebView = null
+                                                        coroutineScope.launch {
+                                                            snackbarHostState.showSnackbar(
+                                                                resources.getString(R.string.thread_error_print),
+                                                            )
+                                                        }
+                                                    },
+                                                    onPrintStarted = {
+                                                        activePrintWebView = null
+                                                    },
+                                                )
+                                            if (webView != null) {
+                                                activePrintWebView = webView
+                                            }
+                                        } finally {
+                                            if (activePrintJob == coroutineContext[Job]) {
+                                                activePrintJob = null
+                                            }
+                                        }
+                                    }
                             },
                         ) {
                             Icon(

@@ -118,7 +118,9 @@ import androidx.core.content.FileProvider
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import top.xihale.puremail.R
@@ -257,9 +259,12 @@ fun ThreadScreen(
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     var overflowExpanded by remember { mutableStateOf(false) }
     var activePrintWebView by remember { mutableStateOf<WebView?>(null) }
+    var activePrintJob by remember { mutableStateOf<Job?>(null) }
 
     DisposableEffect(Unit) {
         onDispose {
+            activePrintJob?.cancel()
+            activePrintJob = null
             activePrintWebView?.stopLoading()
             activePrintWebView?.destroy()
             activePrintWebView = null
@@ -360,31 +365,50 @@ fun ThreadScreen(
                 }
 
                 is ThreadEvent.PrintDocument -> {
-                    if (activePrintWebView != null) {
+                    if (activePrintWebView != null || activePrintJob?.isActive == true) {
                         return@collect
                     }
-                    activePrintWebView =
-                        EmailPrintHelper.print(
-                            context = context,
-                            jobTitle = event.jobTitle,
-                            messages = event.messages,
-                            allowRemoteImages = event.allowRemoteImages,
-                            timeFormat = viewModel.settings.value.timeFormat,
-                            is24HourSystem = DateFormat.is24HourFormat(context),
-                            onError = {
-                                activePrintWebView = null
-                                viewModel.onPrintFinished()
-                                coroutineScope.launch {
-                                    snackbarHostState.showSnackbar(
-                                        resources.getString(R.string.thread_error_print),
+                    val currentTimeFormat = viewModel.settings.value.timeFormat
+                    val is24Hour = DateFormat.is24HourFormat(context)
+                    activePrintJob =
+                        coroutineScope.launch {
+                            try {
+                                val webView =
+                                    EmailPrintHelper.print(
+                                        context = context,
+                                        jobTitle = event.jobTitle,
+                                        messages = event.messages,
+                                        allowRemoteImages = event.allowRemoteImages,
+                                        timeFormat = currentTimeFormat,
+                                        is24HourSystem = is24Hour,
+                                        onError = {
+                                            activePrintWebView = null
+                                            viewModel.onPrintFinished()
+                                            coroutineScope.launch {
+                                                snackbarHostState.showSnackbar(
+                                                    resources.getString(R.string.thread_error_print),
+                                                )
+                                            }
+                                        },
+                                        onPrintStarted = {
+                                            activePrintWebView = null
+                                            viewModel.onPrintFinished()
+                                        },
                                     )
+                                if (webView != null) {
+                                    activePrintWebView = webView
+                                } else {
+                                    viewModel.onPrintFinished()
                                 }
-                            },
-                            onPrintStarted = {
-                                activePrintWebView = null
+                            } catch (e: CancellationException) {
                                 viewModel.onPrintFinished()
-                            },
-                        )
+                                throw e
+                            } finally {
+                                if (activePrintJob == coroutineContext[Job]) {
+                                    activePrintJob = null
+                                }
+                            }
+                        }
                 }
             }
         }
