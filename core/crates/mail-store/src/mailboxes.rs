@@ -130,9 +130,14 @@ impl Store {
         }
         self.write(|transaction| {
             transaction
-                .execute("CREATE TEMP TABLE IF NOT EXISTS seen_mailbox (remote_name TEXT PRIMARY KEY)", [])
+                .execute(
+                    "CREATE TEMP TABLE IF NOT EXISTS seen_mailbox (remote_name TEXT PRIMARY KEY)",
+                    [],
+                )
                 .storage()?;
-            transaction.execute("DELETE FROM temp.seen_mailbox", []).storage()?;
+            transaction
+                .execute("DELETE FROM temp.seen_mailbox", [])
+                .storage()?;
             let mut upsert = transaction
                 .prepare_cached(
                     "INSERT INTO mailbox (account_id, remote_name, name, depth, role, selectable)
@@ -163,15 +168,61 @@ impl Store {
                     .storage()?;
                 remember.execute([&mailbox.remote_name]).storage()?;
             }
-            changed += transaction
-                .execute(
-                    "DELETE FROM mailbox WHERE account_id = ?1
-                       AND remote_name NOT IN (SELECT remote_name FROM temp.seen_mailbox)
-                       AND id NOT IN (SELECT mailbox_id FROM email_mailbox WHERE uid IS NULL)",
-                    [account_id],
-                )
+            let stale_mailbox_ids: Vec<i64> = {
+                let mut select_stale = transaction
+                    .prepare_cached(
+                        "SELECT id FROM mailbox
+                         WHERE account_id = ?1
+                           AND remote_name NOT IN (SELECT remote_name FROM temp.seen_mailbox)
+                           AND NOT EXISTS (
+                             SELECT 1 FROM email_mailbox
+                             WHERE mailbox_id = mailbox.id AND uid IS NULL
+                           )",
+                    )
+                    .storage()?;
+                select_stale
+                    .query_map([account_id], |row| row.get(0))
+                    .storage()?
+                    .collect::<rusqlite::Result<_>>()
+                    .storage()?
+            };
+            if stale_mailbox_ids.is_empty() {
+                return Ok(changed > 0);
+            }
+            let ids_json = serde_json::to_string(&stale_mailbox_ids)
+                .map_err(|error| Error::Storage(error.to_string()))?;
+            let candidate_email_ids: Vec<i64> = {
+                let mut select_candidates = transaction
+                    .prepare_cached(
+                        "SELECT DISTINCT em.email_id
+                         FROM email_mailbox em
+                         JOIN json_each(?1) ids ON em.mailbox_id = ids.value",
+                    )
+                    .storage()?;
+                select_candidates
+                    .query_map([&ids_json], |row| row.get(0))
+                    .storage()?
+                    .collect::<rusqlite::Result<_>>()
+                    .storage()?
+            };
+            let mut delete_mailbox = transaction
+                .prepare_cached("DELETE FROM mailbox WHERE id = ?1")
                 .storage()?;
-            transaction.execute("DELETE FROM email WHERE account_id = ?1 AND id NOT IN (SELECT email_id FROM email_mailbox)", [account_id]).storage()?;
+            for mailbox_id in stale_mailbox_ids {
+                changed += delete_mailbox.execute([mailbox_id]).storage()?;
+            }
+            if !candidate_email_ids.is_empty() {
+                let mut delete_orphan = transaction
+                    .prepare_cached(
+                        "DELETE FROM email
+                         WHERE id = ?1
+                           AND NOT EXISTS (SELECT 1 FROM email_mailbox WHERE email_id = ?1)",
+                    )
+                    .storage()?;
+                for email_id in candidate_email_ids {
+                    delete_orphan.execute([email_id]).storage()?;
+                }
+            }
             Ok(changed > 0)
         })
     }
