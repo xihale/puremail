@@ -194,7 +194,6 @@ android {
 
 dependencies {
     api(libs.kotlinx.coroutines.core)
-    implementation(libs.kotlinx.coroutines.android)
     implementation(libs.jna) {
         artifact {
             type = "aar"
