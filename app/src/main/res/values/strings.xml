@@ -575,6 +575,7 @@
     <string name="thread_reminder_cleared">Reminder cleared</string>
     <string name="thread_error_clear_reminder">Failed to clear reminder</string>
     <string name="thread_error_export_source">Failed to export message source</string>
+    <string name="thread_preparing_print">Preparing print document…</string>
     <string name="thread_error_print">Failed to prepare print document</string>
 
     <!-- ==================== Settings, Accounts, Backup & Security ==================== -->
