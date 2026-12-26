@@ -1053,6 +1053,7 @@
     <string name="backup_result_settings_restored">App settings &amp; account preferences restored.</string>
     <string name="backup_result_oauth_header">OAuth accounts needing sign-in</string>
     <string name="backup_sign_in_button">Sign in</string>
+    <string name="backup_signed_in_label">Signed in</string>
     <string name="backup_dismiss_button">Dismiss</string>
     <string name="backup_continue_to_inbox">Continue to Inbox</string>
 

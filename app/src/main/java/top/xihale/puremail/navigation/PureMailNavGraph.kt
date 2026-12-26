@@ -84,6 +84,7 @@ sealed interface Route {
     @Serializable
     data class AddAccountCredentials(
         val providerName: String = EmailProvider.GOOGLE.name,
+        val returnToCaller: Boolean = false,
     ) : Route
 
     @Serializable
@@ -519,7 +520,12 @@ fun PureMailRouteContent(
                     hasExistingAccounts = accounts.isNotEmpty(),
                     showResultInDialog = true,
                     onOpenAddAccount = { provider ->
-                        onNavigate(Route.AddAccount(provider.name))
+                        onNavigate(
+                            Route.AddAccountCredentials(
+                                providerName = provider.name,
+                                returnToCaller = true,
+                            ),
+                        )
                     },
                     onContinueToInbox = onResetToRoot,
                 )
@@ -559,14 +565,21 @@ fun PureMailRouteContent(
                     onOAuthCallbackConsumed = {
                         RouteLaunchState.pendingOAuthCallback.value = null
                         RouteLaunchState.pendingOAuthProviderName = null
+                        RouteLaunchState.pendingOAuthReturnToCaller = false
                     },
                     onNavigateBack = {
                         RouteLaunchState.pendingOAuthProviderName = null
+                        RouteLaunchState.pendingOAuthReturnToCaller = false
                         onNavigateBack()
                     },
                     onAccountAdded = {
                         RouteLaunchState.pendingOAuthProviderName = null
-                        onResetToRoot()
+                        RouteLaunchState.pendingOAuthReturnToCaller = false
+                        if (route.returnToCaller) {
+                            onNavigateBack()
+                        } else {
+                            onResetToRoot()
+                        }
                     },
                 )
             }
@@ -934,6 +947,7 @@ fun PureMailRouteContent(
                     reauthCallbackUrl = matchingReauthUrl,
                     onReauthStarted = { id ->
                         RouteLaunchState.pendingOAuthProviderName = null
+                        RouteLaunchState.pendingOAuthReturnToCaller = false
                         RouteLaunchState.pendingReauthAccountId = id
                     },
                     onReauthCallbackConsumed = { RouteLaunchState.pendingReauthCallback.value = null },
@@ -1021,7 +1035,12 @@ fun PureMailRouteContent(
                     secretStore = secretStore,
                     onNavigateBack = onNavigateBack,
                     onOpenAddAccount = { provider ->
-                        onNavigate(Route.AddAccount(provider.name))
+                        onNavigate(
+                            Route.AddAccountCredentials(
+                                providerName = provider.name,
+                                returnToCaller = true,
+                            ),
+                        )
                     },
                 )
             }
@@ -1102,18 +1121,26 @@ internal fun handleOAuthCallbackAction(
     if (reauthAccountId != null) {
         RouteLaunchState.pendingReauthAccountId = null
         RouteLaunchState.pendingOAuthProviderName = null
+        RouteLaunchState.pendingOAuthReturnToCaller = false
         RouteLaunchState.pendingReauthCallback.value = reauthAccountId to callbackUrl
         controller.push(Route.SettingsAccountDetail(accountId = reauthAccountId))
         return
     }
 
+    val returnToCaller = RouteLaunchState.pendingOAuthReturnToCaller
+    RouteLaunchState.pendingOAuthReturnToCaller = false
     RouteLaunchState.pendingOAuthCallback.value = callbackUrl
     if (!controller.popTo { it is Route.AddAccountCredentials }) {
         val providerName =
             RouteLaunchState.pendingOAuthProviderName
                 ?.takeIf { it.isNotBlank() }
                 ?: EmailProvider.GOOGLE.name
-        controller.push(Route.AddAccountCredentials(providerName = providerName))
+        controller.push(
+            Route.AddAccountCredentials(
+                providerName = providerName,
+                returnToCaller = returnToCaller,
+            ),
+        )
     }
 }
 

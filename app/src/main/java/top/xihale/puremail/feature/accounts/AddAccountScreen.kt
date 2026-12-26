@@ -230,6 +230,7 @@ fun AddAccountCredentialsScreen(
     LaunchedEffect(oauthCallbackUrl) {
         val callback = oauthCallbackUrl ?: return@LaunchedEffect
         RouteLaunchState.pendingOAuthProviderName = null
+        RouteLaunchState.pendingOAuthReturnToCaller = false
         onOAuthCallbackConsumed()
         viewModel.completeOAuthCallback(callback)
     }

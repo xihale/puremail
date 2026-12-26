@@ -441,6 +441,7 @@ class AddAccountViewModel(
                     if (RouteLaunchState.pendingOAuthProviderName == providerName) {
                         RouteLaunchState.pendingOAuthProviderName = null
                     }
+                    RouteLaunchState.pendingOAuthReturnToCaller = false
                     val (msg, loc) =
                         friendlyError(
                             err,
@@ -471,6 +472,7 @@ class AddAccountViewModel(
                 }.onFailure { err ->
                     if (RouteLaunchState.pendingOAuthProviderName == providerName) {
                         RouteLaunchState.pendingOAuthProviderName = null
+                        RouteLaunchState.pendingOAuthReturnToCaller = false
                     }
                     val (msg, loc) =
                         friendlyError(
@@ -796,6 +798,7 @@ class AddAccountViewModel(
         if (RouteLaunchState.pendingOAuthProviderName == _uiState.value.provider.name) {
             RouteLaunchState.pendingOAuthProviderName = null
         }
+        RouteLaunchState.pendingOAuthReturnToCaller = false
     }
 
     companion object {
