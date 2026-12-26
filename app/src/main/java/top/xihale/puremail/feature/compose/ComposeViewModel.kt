@@ -224,6 +224,7 @@ data class ComposeUiState(
     val hasContactsPermission: Boolean = false,
     val isRecipientFieldFocused: Boolean = false,
     val contactsPermissionBannerDismissed: Boolean = false,
+    val contactsPermissionRequested: Boolean = false,
     val deviceContactsSuggestionsEnabled: Boolean = true,
     val subject: String = "",
     val body: String = "",
@@ -321,6 +322,7 @@ class ComposeViewModel(
                 attachmentSizes = resolveAttachmentSizes(initialParams.sharedAttachments),
                 hasContactsPermission = deviceContactsRepository.hasReadContactsPermission(),
                 contactsPermissionBannerDismissed = settingsRepository.settings.value.contactsPermissionBannerDismissed,
+                contactsPermissionRequested = settingsRepository.settings.value.contactsPermissionRequested,
                 deviceContactsSuggestionsEnabled = settingsRepository.settings.value.deviceContactsSuggestionsEnabled,
             ),
         )
@@ -358,6 +360,7 @@ class ComposeViewModel(
                     state.copy(
                         deviceContactsSuggestionsEnabled = settings.deviceContactsSuggestionsEnabled,
                         contactsPermissionBannerDismissed = settings.contactsPermissionBannerDismissed,
+                        contactsPermissionRequested = settings.contactsPermissionRequested,
                     )
                 }
             }
@@ -1134,7 +1137,15 @@ class ComposeViewModel(
 
     fun onContactsPermissionResult(granted: Boolean) {
         val previous = _uiState.value.hasContactsPermission
-        _uiState.update { it.copy(hasContactsPermission = granted) }
+        _uiState.update {
+            it.copy(
+                hasContactsPermission = granted,
+                contactsPermissionRequested = true,
+            )
+        }
+        viewModelScope.launch {
+            settingsRepository.setContactsPermissionRequested(true)
+        }
         if (granted && !previous) {
             val activeQuery = recipientInputFor(_uiState.value, _uiState.value.activeRecipientField).trim()
             if (activeQuery.length >= 2) {

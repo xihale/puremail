@@ -137,6 +137,7 @@ data class UserSettings(
     val contactPictures: Boolean = true,
     val deviceContactsSuggestionsEnabled: Boolean = true,
     val contactsPermissionBannerDismissed: Boolean = false,
+    val contactsPermissionRequested: Boolean = false,
     val sentFromFooter: Boolean = false,
     val defaultAccountId: String? = null,
     val signatures: Map<String, String> = emptyMap(),
@@ -274,6 +275,8 @@ interface SettingsRepository {
         }
 
     suspend fun setContactsPermissionBannerDismissed(dismissed: Boolean) = update { it.copy(contactsPermissionBannerDismissed = dismissed) }
+
+    suspend fun setContactsPermissionRequested(requested: Boolean = true) = update { it.copy(contactsPermissionRequested = requested) }
 
     suspend fun setSentFromFooter(enabled: Boolean) = update { it.copy(sentFromFooter = enabled) }
 

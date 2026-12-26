@@ -2,11 +2,8 @@ package top.xihale.puremail.feature.settings
 
 import android.Manifest
 import android.content.Context
-import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.os.Build
-import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -146,6 +143,8 @@ import top.xihale.puremail.ui.icons.Sync
 import top.xihale.puremail.ui.icons.Tune
 import top.xihale.puremail.util.AppLanguage
 import top.xihale.puremail.util.PureMailLocaleManager
+import top.xihale.puremail.util.isContactsPermissionPermanentlyDenied
+import top.xihale.puremail.util.openAppDetailsSettings
 
 /**
  * Appearance settings: Theme mode (System / Light / Dark), Dynamic Color (Android 12+),
@@ -345,20 +344,35 @@ fun ReadingSettingsScreen(
             ) == PackageManager.PERMISSION_GRANTED,
         )
     }
+    var permissionCheckVersion by remember { mutableIntStateOf(0) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         hasContactsPermission =
             ContextCompat.checkSelfPermission(
                 context,
                 Manifest.permission.READ_CONTACTS,
             ) == PackageManager.PERMISSION_GRANTED
+        permissionCheckVersion++
     }
-    var contactsPermissionRequested by remember { mutableStateOf(false) }
     val contactsPermissionLauncher =
         rememberLauncherForActivityResult(
             contract = ActivityResultContracts.RequestPermission(),
         ) { granted ->
-            contactsPermissionRequested = true
+            viewModel.setContactsPermissionRequested(true)
             hasContactsPermission = granted
+            permissionCheckVersion++
+        }
+    val isContactsPermanentlyDenied =
+        remember(
+            context,
+            hasContactsPermission,
+            settings.contactsPermissionRequested,
+            permissionCheckVersion,
+        ) {
+            isContactsPermissionPermanentlyDenied(
+                context = context,
+                hasPermission = hasContactsPermission,
+                permissionRequested = settings.contactsPermissionRequested,
+            )
         }
     var pickingSwipeLeft by remember { mutableStateOf(false) }
     var pickingSwipeRight by remember { mutableStateOf(false) }
@@ -567,6 +581,10 @@ fun ReadingSettingsScreen(
                                     stringResource(R.string.settings_reading_device_contacts_subtitle_enabled)
                                 }
 
+                                isContactsPermanentlyDenied -> {
+                                    stringResource(R.string.settings_reading_device_contacts_subtitle_open_settings)
+                                }
+
                                 else -> {
                                     stringResource(R.string.settings_reading_device_contacts_subtitle_permission_needed)
                                 }
@@ -579,14 +597,16 @@ fun ReadingSettingsScreen(
                             onCheckedChange = { enabled ->
                                 viewModel.setDeviceContactsSuggestionsEnabled(enabled)
                                 if (enabled && !hasContactsPermission) {
-                                    if (!contactsPermissionRequested) {
-                                        contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
+                                    val permanentlyDenied =
+                                        isContactsPermissionPermanentlyDenied(
+                                            context = context,
+                                            hasPermission = hasContactsPermission,
+                                            permissionRequested = settings.contactsPermissionRequested,
+                                        )
+                                    if (permanentlyDenied) {
+                                        openAppDetailsSettings(context)
                                     } else {
-                                        val intent =
-                                            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                                                data = Uri.fromParts("package", context.packageName, null)
-                                            }
-                                        runCatching { context.startActivity(intent) }
+                                        contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
                                     }
                                 }
                             },

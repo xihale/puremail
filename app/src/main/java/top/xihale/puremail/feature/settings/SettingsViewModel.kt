@@ -217,6 +217,10 @@ class SettingsViewModel(
         viewModelScope.launch { settingsRepository.setDeviceContactsSuggestionsEnabled(enabled) }
     }
 
+    fun setContactsPermissionRequested(requested: Boolean = true) {
+        viewModelScope.launch { settingsRepository.setContactsPermissionRequested(requested) }
+    }
+
     fun setCategoriesEnabled(enabled: Boolean) {
         viewModelScope.launch { settingsRepository.setCategoriesEnabled(enabled) }
     }

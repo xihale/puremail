@@ -193,7 +193,9 @@
     <string name="compose_add_recipient">Add recipient</string>
     <string name="compose_pick_contact">Add from contacts</string>
     <string name="compose_contacts_banner_message">Include Android phonebook contacts in suggestions</string>
+    <string name="compose_contacts_banner_settings_message">Contacts access is off in system settings</string>
     <string name="compose_contacts_banner_allow">Allow</string>
+    <string name="compose_contacts_banner_open_settings">Open Settings</string>
     <string name="compose_contacts_banner_dismiss">Dismiss</string>
     <string name="compose_suggestion_source_recent">Recent</string>
     <string name="compose_suggestion_source_contacts">Contacts</string>
@@ -740,6 +742,7 @@
     <string name="settings_reading_device_contacts_title">Device contacts in compose</string>
     <string name="settings_reading_device_contacts_subtitle_enabled">Suggest saved Android contacts when addressing emails</string>
     <string name="settings_reading_device_contacts_subtitle_permission_needed">Allow Android Contacts access to include phonebook suggestions</string>
+    <string name="settings_reading_device_contacts_subtitle_open_settings">Open Android App Settings to grant Contacts access</string>
     <string name="settings_reading_device_contacts_subtitle_disabled">Only suggest people from your synced email history</string>
     <string name="settings_notifications_quiet_start_dialog">Quiet hours start</string>
     <string name="settings_notifications_quiet_end_dialog">Quiet hours end</string>
