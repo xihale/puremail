@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	goimap "github.com/emersion/go-imap/v2"
 	"github.com/emersion/go-imap/v2/imapclient"
 )
 
@@ -781,4 +782,563 @@ func TestManagerSyncUserStaggeredRespectsCancellationAndEquality(t *testing.T) {
 	if got := tw.starts.Load(); got != 0 {
 		t.Fatalf("canceled staggered watchers should never invoke Watch, got %d starts", got)
 	}
+}
+
+func TestPollMailboxStatusPipelinesNoopAndStatus(t *testing.T) {
+	cConn, sConn := net.Pipe()
+	serverErr := make(chan error, 1)
+	var seenCmds []string
+
+	go func() {
+		defer sConn.Close()
+		if _, err := sConn.Write([]byte("* OK [CAPABILITY IMAP4rev1] fake ready\r\n")); err != nil {
+			serverErr <- fmt.Errorf("write greeting: %w", err)
+			return
+		}
+		reader := bufio.NewReader(sConn)
+
+		// Barrier: require both NOOP and STATUS on the wire before sending either response.
+		// If pollMailboxStatus reverts to sequential waits, the second read hits the deadline.
+		_ = sConn.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
+		noopLine, err := reader.ReadString('\n')
+		if err != nil {
+			serverErr <- fmt.Errorf("read NOOP: %w", err)
+			return
+		}
+		noopFields := strings.Fields(strings.TrimSpace(noopLine))
+		if len(noopFields) < 2 || !strings.EqualFold(noopFields[1], "NOOP") {
+			serverErr <- fmt.Errorf("expected NOOP first, got %q", strings.TrimSpace(noopLine))
+			return
+		}
+		seenCmds = append(seenCmds, strings.ToUpper(noopFields[1]))
+
+		statusLine, err := reader.ReadString('\n')
+		if err != nil {
+			serverErr <- fmt.Errorf("read pipelined STATUS before NOOP reply: %w", err)
+			return
+		}
+		statusFields := strings.Fields(strings.TrimSpace(statusLine))
+		if len(statusFields) < 2 || !strings.EqualFold(statusFields[1], "STATUS") {
+			serverErr <- fmt.Errorf("expected STATUS second, got %q", strings.TrimSpace(statusLine))
+			return
+		}
+		seenCmds = append(seenCmds, strings.ToUpper(statusFields[1]))
+		_ = sConn.SetReadDeadline(time.Time{})
+
+		if _, err := fmt.Fprintf(sConn, "%s OK NOOP completed\r\n", noopFields[0]); err != nil {
+			serverErr <- fmt.Errorf("write NOOP response: %w", err)
+			return
+		}
+		if _, err := fmt.Fprintf(sConn, "* STATUS INBOX (MESSAGES 7 UIDNEXT 42)\r\n%s OK STATUS completed\r\n", statusFields[0]); err != nil {
+			serverErr <- fmt.Errorf("write STATUS response: %w", err)
+			return
+		}
+		serverErr <- nil
+	}()
+
+	client := imapclient.New(cConn, nil)
+	defer func() {
+		_ = cConn.Close()
+		_ = sConn.Close()
+		_ = client.Close()
+	}()
+	if err := client.WaitGreeting(); err != nil {
+		t.Fatalf("WaitGreeting: %v", err)
+	}
+
+	abort := func() {
+		_ = cConn.Close()
+		_ = client.Close()
+	}
+
+	state := &mailboxState{initialized: true, lastCount: 5, lastUIDNext: 10}
+	var wakeups []uint32
+	err := pollMailboxStatus(
+		context.Background(),
+		client,
+		abort,
+		"INBOX",
+		state,
+		func(uid uint32) { wakeups = append(wakeups, uid) },
+		"poll noop",
+		"poll status INBOX",
+	)
+	if err != nil {
+		t.Fatalf("pollMailboxStatus returned unexpected error: %v", err)
+	}
+	if srvErr := <-serverErr; srvErr != nil {
+		t.Fatalf("fake server failed: %v", srvErr)
+	}
+	if len(seenCmds) != 2 || seenCmds[0] != "NOOP" || seenCmds[1] != "STATUS" {
+		t.Fatalf("expected pipelined command order [NOOP STATUS], got %v", seenCmds)
+	}
+	if state.lastCount != 7 || state.lastUIDNext != 42 {
+		t.Fatalf("expected state (count=7, uidNext=42), got (count=%d, uidNext=%d)", state.lastCount, state.lastUIDNext)
+	}
+	if len(wakeups) != 1 || wakeups[0] != 42 {
+		t.Fatalf("expected single wakeup with uid=42, got %v", wakeups)
+	}
+}
+
+func TestPollMailboxStatusReturnsNoopError(t *testing.T) {
+	cConn, sConn := net.Pipe()
+	serverErr := make(chan error, 1)
+
+	go func() {
+		defer sConn.Close()
+		if _, err := sConn.Write([]byte("* OK [CAPABILITY IMAP4rev1] fake ready\r\n")); err != nil {
+			serverErr <- err
+			return
+		}
+		reader := bufio.NewReader(sConn)
+		_ = sConn.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
+		noopLine, err := reader.ReadString('\n')
+		if err != nil {
+			serverErr <- err
+			return
+		}
+		statusLine, err := reader.ReadString('\n')
+		if err != nil {
+			serverErr <- err
+			return
+		}
+		_ = sConn.SetReadDeadline(time.Time{})
+
+		noopTag := strings.Fields(strings.TrimSpace(noopLine))[0]
+		_ = statusLine
+		// Fail NOOP immediately without replying to the in-flight STATUS command.
+		_, err = fmt.Fprintf(sConn, "%s NO noop failed\r\n", noopTag)
+		serverErr <- err
+		// Keep server side open until client closes to verify pollMailboxStatus does not block on STATUS.
+		_, _ = reader.ReadString('\n')
+	}()
+
+	client := imapclient.New(cConn, nil)
+	defer func() {
+		_ = cConn.Close()
+		_ = sConn.Close()
+		_ = client.Close()
+	}()
+	if err := client.WaitGreeting(); err != nil {
+		t.Fatalf("WaitGreeting: %v", err)
+	}
+
+	state := &mailboxState{initialized: true, lastCount: 5, lastUIDNext: 10}
+	var woke bool
+	err := pollMailboxStatus(
+		context.Background(),
+		client,
+		func() {
+			_ = cConn.Close()
+			_ = client.Close()
+		},
+		"INBOX",
+		state,
+		func(uint32) { woke = true },
+		"noop after idle refresh",
+		"status INBOX after idle refresh",
+	)
+	if err == nil {
+		t.Fatal("expected NOOP error, got nil")
+	}
+	if !strings.Contains(err.Error(), "noop after idle refresh") {
+		t.Fatalf("expected error wrapped with noopErrLabel, got: %v", err)
+	}
+	if strings.Contains(err.Error(), "status INBOX after idle refresh") {
+		t.Fatalf("expected NOOP error without statusErrLabel, got: %v", err)
+	}
+	if woke {
+		t.Fatal("did not expect wakeup on NOOP error")
+	}
+	if state.lastCount != 5 || state.lastUIDNext != 10 {
+		t.Fatalf("expected mailbox state unchanged, got count=%d uidNext=%d", state.lastCount, state.lastUIDNext)
+	}
+	if srvErr := <-serverErr; srvErr != nil {
+		t.Fatalf("fake server error: %v", srvErr)
+	}
+}
+
+func TestPollMailboxStatusReturnsStatusError(t *testing.T) {
+	cConn, sConn := net.Pipe()
+	serverErr := make(chan error, 1)
+
+	go func() {
+		defer sConn.Close()
+		if _, err := sConn.Write([]byte("* OK [CAPABILITY IMAP4rev1] fake ready\r\n")); err != nil {
+			serverErr <- err
+			return
+		}
+		reader := bufio.NewReader(sConn)
+		_ = sConn.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
+		noopLine, err := reader.ReadString('\n')
+		if err != nil {
+			serverErr <- err
+			return
+		}
+		statusLine, err := reader.ReadString('\n')
+		if err != nil {
+			serverErr <- err
+			return
+		}
+		_ = sConn.SetReadDeadline(time.Time{})
+
+		noopTag := strings.Fields(strings.TrimSpace(noopLine))[0]
+		statusTag := strings.Fields(strings.TrimSpace(statusLine))[0]
+		if _, err := fmt.Fprintf(sConn, "%s OK NOOP completed\r\n%s NO status failed\r\n", noopTag, statusTag); err != nil {
+			serverErr <- err
+			return
+		}
+		serverErr <- nil
+	}()
+
+	client := imapclient.New(cConn, nil)
+	defer func() {
+		_ = cConn.Close()
+		_ = sConn.Close()
+		_ = client.Close()
+	}()
+	if err := client.WaitGreeting(); err != nil {
+		t.Fatalf("WaitGreeting: %v", err)
+	}
+
+	state := &mailboxState{initialized: true, lastCount: 5, lastUIDNext: 10}
+	var woke bool
+	err := pollMailboxStatus(
+		context.Background(),
+		client,
+		func() {
+			_ = cConn.Close()
+			_ = client.Close()
+		},
+		"INBOX",
+		state,
+		func(uint32) { woke = true },
+		"poll noop",
+		"poll status INBOX",
+	)
+	if err == nil {
+		t.Fatal("expected STATUS error, got nil")
+	}
+	if !strings.Contains(err.Error(), "poll status INBOX") {
+		t.Fatalf("expected error wrapped with statusErrLabel, got: %v", err)
+	}
+	if strings.Contains(err.Error(), "poll noop") {
+		t.Fatalf("expected STATUS error without noopErrLabel, got: %v", err)
+	}
+	if woke {
+		t.Fatal("did not expect wakeup on STATUS error")
+	}
+	if state.lastCount != 5 || state.lastUIDNext != 10 {
+		t.Fatalf("expected mailbox state unchanged, got count=%d uidNext=%d", state.lastCount, state.lastUIDNext)
+	}
+	if srvErr := <-serverErr; srvErr != nil {
+		t.Fatalf("fake server error: %v", srvErr)
+	}
+}
+
+func TestPollMailboxStatusWatchdogTimeoutAndContextCancel(t *testing.T) {
+	startHangingServer := func(t *testing.T) (client *imapclient.Client, abort func(), aborted *atomic.Bool, bothReceived <-chan struct{}, cleanup func()) {
+		t.Helper()
+		cConn, sConn := net.Pipe()
+		received := make(chan struct{})
+		go func() {
+			defer sConn.Close()
+			if _, err := sConn.Write([]byte("* OK [CAPABILITY IMAP4rev1] fake ready\r\n")); err != nil {
+				return
+			}
+			reader := bufio.NewReader(sConn)
+			if _, err := reader.ReadString('\n'); err != nil {
+				return
+			}
+			if _, err := reader.ReadString('\n'); err != nil {
+				return
+			}
+			close(received)
+			// Stall without replying until the watchdog aborts the connection.
+			_, _ = reader.ReadString('\n')
+		}()
+
+		client = imapclient.New(cConn, nil)
+		if err := client.WaitGreeting(); err != nil {
+			_ = cConn.Close()
+			_ = sConn.Close()
+			t.Fatalf("WaitGreeting: %v", err)
+		}
+
+		aborted = &atomic.Bool{}
+		abort = func() {
+			aborted.Store(true)
+			_ = cConn.Close()
+			_ = client.Close()
+		}
+		cleanup = func() {
+			_ = cConn.Close()
+			_ = sConn.Close()
+			_ = client.Close()
+		}
+		return client, abort, aborted, received, cleanup
+	}
+
+	t.Run("watchdog_timeout", func(t *testing.T) {
+		origTimeout := pollCmdTimeout
+		pollCmdTimeout = 60 * time.Millisecond
+		defer func() { pollCmdTimeout = origTimeout }()
+
+		client, abort, aborted, received, cleanup := startHangingServer(t)
+		defer cleanup()
+
+		start := time.Now()
+		err := pollMailboxStatus(
+			context.Background(),
+			client,
+			abort,
+			"INBOX",
+			&mailboxState{},
+			nil,
+			"poll noop",
+			"poll status INBOX",
+		)
+		elapsed := time.Since(start)
+		if err == nil {
+			t.Fatal("expected watchdog timeout error, got nil")
+		}
+		if !strings.Contains(err.Error(), "timed out after") {
+			t.Fatalf("expected timeout error, got: %v", err)
+		}
+		if !aborted.Load() {
+			t.Fatal("expected abortConn to be invoked on watchdog timeout")
+		}
+		if elapsed > 500*time.Millisecond {
+			t.Fatalf("pollMailboxStatus took too long to time out: %v", elapsed)
+		}
+		select {
+		case <-received:
+		case <-time.After(200 * time.Millisecond):
+			t.Fatal("expected both NOOP and STATUS to be sent before timeout")
+		}
+	})
+
+	t.Run("context_cancel", func(t *testing.T) {
+		client, abort, aborted, received, cleanup := startHangingServer(t)
+		defer cleanup()
+
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+
+		go func() {
+			<-received
+			cancel()
+		}()
+
+		start := time.Now()
+		err := pollMailboxStatus(
+			ctx,
+			client,
+			abort,
+			"INBOX",
+			&mailboxState{},
+			nil,
+			"poll noop",
+			"poll status INBOX",
+		)
+		elapsed := time.Since(start)
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected context.Canceled, got: %v", err)
+		}
+		if !aborted.Load() {
+			t.Fatal("expected abortConn to be invoked on context cancel")
+		}
+		if elapsed > 500*time.Millisecond {
+			t.Fatalf("pollMailboxStatus took too long to cancel: %v", elapsed)
+		}
+	})
+}
+
+type delayedChunk struct {
+	deliverAt time.Time
+	data      []byte
+}
+
+// delayedConn wraps a net.Conn and delays outbound writes by oneWay to simulate
+// symmetric network RTT (2 * oneWay) while preserving in-order pipelined writes.
+type delayedConn struct {
+	net.Conn
+	oneWay    time.Duration
+	ch        chan delayedChunk
+	closed    chan struct{}
+	closeOnce sync.Once
+	wg        sync.WaitGroup
+}
+
+func newDelayedConn(conn net.Conn, oneWay time.Duration) *delayedConn {
+	dc := &delayedConn{
+		Conn:   conn,
+		oneWay: oneWay,
+		ch:     make(chan delayedChunk, 64),
+		closed: make(chan struct{}),
+	}
+	dc.wg.Add(1)
+	go func() {
+		defer dc.wg.Done()
+		for {
+			select {
+			case <-dc.closed:
+				return
+			case chunk := <-dc.ch:
+				wait := time.Until(chunk.deliverAt)
+				if wait > 0 {
+					timer := time.NewTimer(wait)
+					select {
+					case <-dc.closed:
+						timer.Stop()
+						return
+					case <-timer.C:
+					}
+				}
+				if _, err := dc.Conn.Write(chunk.data); err != nil {
+					return
+				}
+			}
+		}
+	}()
+	return dc
+}
+
+func (d *delayedConn) Write(p []byte) (int, error) {
+	buf := make([]byte, len(p))
+	copy(buf, p)
+	chunk := delayedChunk{
+		deliverAt: time.Now().Add(d.oneWay),
+		data:      buf,
+	}
+	select {
+	case <-d.closed:
+		return 0, net.ErrClosed
+	case d.ch <- chunk:
+		return len(p), nil
+	}
+}
+
+func (d *delayedConn) Close() error {
+	var err error
+	d.closeOnce.Do(func() {
+		close(d.closed)
+		err = d.Conn.Close()
+		d.wg.Wait()
+	})
+	return err
+}
+
+func startRTTIMAPServer(b *testing.B, oneWay time.Duration) (client *imapclient.Client, abort func(), closeSrv func()) {
+	b.Helper()
+	rawClient, rawServer := net.Pipe()
+	cConn := newDelayedConn(rawClient, oneWay)
+	sConn := newDelayedConn(rawServer, oneWay)
+
+	go func() {
+		defer sConn.Close()
+		if _, err := sConn.Write([]byte("* OK [CAPABILITY IMAP4rev1] fake ready\r\n")); err != nil {
+			return
+		}
+		reader := bufio.NewReader(sConn)
+		for {
+			line, err := reader.ReadString('\n')
+			if err != nil {
+				return
+			}
+			fields := strings.Fields(strings.TrimSpace(line))
+			if len(fields) < 2 {
+				continue
+			}
+			tag := fields[0]
+			switch strings.ToUpper(fields[1]) {
+			case "NOOP":
+				if _, err := fmt.Fprintf(sConn, "%s OK NOOP completed\r\n", tag); err != nil {
+					return
+				}
+			case "STATUS":
+				if _, err := fmt.Fprintf(sConn, "* STATUS INBOX (MESSAGES 5 UIDNEXT 10)\r\n%s OK STATUS completed\r\n", tag); err != nil {
+					return
+				}
+			default:
+				if _, err := fmt.Fprintf(sConn, "%s OK %s completed\r\n", tag, fields[1]); err != nil {
+					return
+				}
+			}
+		}
+	}()
+
+	client = imapclient.New(cConn, nil)
+	if err := client.WaitGreeting(); err != nil {
+		_ = cConn.Close()
+		_ = sConn.Close()
+		b.Fatalf("WaitGreeting: %v", err)
+	}
+
+	abort = func() {
+		_ = cConn.Close()
+		_ = client.Close()
+	}
+	closeSrv = func() {
+		_ = cConn.Close()
+		_ = sConn.Close()
+		_ = client.Close()
+	}
+	return client, abort, closeSrv
+}
+
+func BenchmarkPollMailboxStatusSimulatedRTT(b *testing.B) {
+	const oneWay = 10 * time.Millisecond // 20ms simulated RTT
+
+	b.Run("Sequential", func(b *testing.B) {
+		client, abort, closeSrv := startRTTIMAPServer(b, oneWay)
+		defer closeSrv()
+
+		state := &mailboxState{}
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			var statusData *goimap.StatusData
+			err := runWithWatchdog(context.Background(), pollCmdTimeout, abort, func() error {
+				if err := client.Noop().Wait(); err != nil {
+					return err
+				}
+				var stErr error
+				statusData, stErr = client.Status("INBOX", &goimap.StatusOptions{
+					NumMessages: true,
+					UIDNext:     true,
+				}).Wait()
+				return stErr
+			})
+			if err != nil {
+				b.Fatalf("sequential poll failed: %v", err)
+			}
+			if statusData != nil {
+				state.observe(statusData.NumMessages, statusData.UIDNext)
+			}
+		}
+		b.StopTimer()
+	})
+
+	b.Run("Pipelined", func(b *testing.B) {
+		client, abort, closeSrv := startRTTIMAPServer(b, oneWay)
+		defer closeSrv()
+
+		state := &mailboxState{}
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			if err := pollMailboxStatus(
+				context.Background(),
+				client,
+				abort,
+				"INBOX",
+				state,
+				nil,
+				"poll noop",
+				"poll status INBOX",
+			); err != nil {
+				b.Fatalf("pipelined poll failed: %v", err)
+			}
+		}
+		b.StopTimer()
+	})
 }
