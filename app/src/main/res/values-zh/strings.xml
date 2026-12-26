@@ -496,6 +496,7 @@
     <string name="thread_error_eml_too_large">无法打开 .eml 文件，文件大小不能超过 25 MB。</string>
     <string name="thread_message_title">邮件</string>
     <string name="thread_cd_back">返回</string>
+    <string name="thread_cd_close_conversation">关闭会话</string>
     <string name="thread_opening_message">正在打开邮件…</string>
     <string name="thread_cannot_open_message">无法打开邮件</string>
     <string name="thread_go_back">返回</string>
@@ -1151,6 +1152,7 @@
     <string name="burst_digest_empty_subtitle">暂无剩余邮件</string>
     <string name="burst_digest_loading_subtitle">正在加载…</string>
     <string name="burst_digest_error_title">无法加载摘要</string>
+    <string name="burst_digest_cd_close">关闭摘要</string>
     <string name="burst_cadence_updated">已更新</string>
     <string name="burst_cadence_sheet_title">送达频率</string>
     <string name="burst_cadence_sheet_subtitle">%1$s</string>

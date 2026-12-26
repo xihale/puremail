@@ -496,6 +496,7 @@
     <string name="thread_error_eml_too_large">Cannot open .eml file. Files cannot exceed 25 MB.</string>
     <string name="thread_message_title">Message</string>
     <string name="thread_cd_back">Back</string>
+    <string name="thread_cd_close_conversation">Close conversation</string>
     <string name="thread_opening_message">Opening message…</string>
     <string name="thread_cannot_open_message">Cannot open message</string>
     <string name="thread_go_back">Go back</string>
@@ -1151,6 +1152,7 @@
     <string name="burst_digest_empty_subtitle">No messages left</string>
     <string name="burst_digest_loading_subtitle">Loading…</string>
     <string name="burst_digest_error_title">Could not load digest</string>
+    <string name="burst_digest_cd_close">Close digest</string>
     <string name="burst_cadence_updated">Updated</string>
     <string name="burst_cadence_sheet_title">Cadence</string>
     <string name="burst_cadence_sheet_subtitle">%1$s</string>

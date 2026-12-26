@@ -15,9 +15,11 @@ import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import top.xihale.puremail.core.Category
 import top.xihale.puremail.data.BootState
 import top.xihale.puremail.feature.accounts.EmailProvider
 import top.xihale.puremail.feature.compose.ComposeMode
+import top.xihale.puremail.feature.inbox.DetailPaneTarget
 import top.xihale.puremail.feature.thread.ThreadNavQueue
 import top.xihale.puremail.feature.thread.ThreadQueueItem
 
@@ -458,5 +460,211 @@ class PureMailNavViewModelTest {
             ),
             restored.controller.entries.map { it.route },
         )
+    }
+
+    @Test
+    fun `resolveTwoPaneStackLayout pairs Mailbox with Thread or BurstDigest only when two-pane is active and no non-detail overlay is on top`() {
+        val threadRoute = Route.Thread(threadId = "thr-1", mailboxId = "mb-1")
+        val burstRoute =
+            Route.BurstDigest(
+                bundleId = "bundle-1",
+                streamKey = "promo:news",
+                streamLabel = "News",
+                accountId = "acc-1",
+                mailboxId = "mb-1",
+                windowStart = 100.0,
+                windowEnd = 200.0,
+                categoryName = Category.PROMOTIONS.name,
+            )
+
+        // Mailbox alone on wide screen -> two-pane layout with null detail (empty placeholder)
+        val mailboxOnly = listOf(BackStackEntry(route = Route.Mailbox))
+        val mailboxLayout = resolveTwoPaneStackLayout(mailboxOnly, isTwoPane = true)
+        assertNotNull(mailboxLayout)
+        assertEquals(Route.Mailbox, mailboxLayout!!.masterEntry.route)
+        assertNull(mailboxLayout.detailEntry)
+        assertNull(resolveTwoPaneStackLayout(mailboxOnly, isTwoPane = false))
+
+        // [Mailbox, Thread] -> paired on wide screen, single-pane on compact screen
+        val withThread = listOf(BackStackEntry(route = Route.Mailbox), BackStackEntry(route = threadRoute))
+        val threadLayout = resolveTwoPaneStackLayout(withThread, isTwoPane = true)
+        assertNotNull(threadLayout)
+        assertEquals(Route.Mailbox, threadLayout!!.masterEntry.route)
+        assertEquals(threadRoute, threadLayout.detailEntry?.route)
+        assertNull(resolveTwoPaneStackLayout(withThread, isTwoPane = false))
+
+        // [Mailbox, BurstDigest] -> paired on wide screen
+        val withBurst = listOf(BackStackEntry(route = Route.Mailbox), BackStackEntry(route = burstRoute))
+        val burstLayout = resolveTwoPaneStackLayout(withBurst, isTwoPane = true)
+        assertNotNull(burstLayout)
+        assertEquals(burstRoute, burstLayout!!.detailEntry?.route)
+
+        // Non-detail overlays above Mailbox (Settings, Compose, Search) fall back to single-pane
+        val withSettings = withThread + BackStackEntry(route = Route.Settings)
+        val withCompose = withThread + BackStackEntry(route = Route.Compose(accountId = "acc-1"))
+        val withSearch = listOf(BackStackEntry(route = Route.Mailbox), BackStackEntry(route = Route.Search(mailboxId = "mb-1")))
+        assertNull(resolveTwoPaneStackLayout(withSettings, isTwoPane = true))
+        assertNull(resolveTwoPaneStackLayout(withCompose, isTwoPane = true))
+        assertNull(resolveTwoPaneStackLayout(withSearch, isTwoPane = true))
+    }
+
+    @Test
+    fun `openDetailAboveMailbox replaces active detail, releases its ViewModelStoreOwner, and guards duplicate opens`() {
+        val controller = PureMailBackStackController(initialRoutes = listOf(Route.Mailbox))
+        val mailboxEntry = controller.entries.first()
+        val mailboxVm = ViewModelProvider(controller.ownerFor(mailboxEntry.id))[TrackedRouteViewModel::class.java]
+
+        val firstThread = Route.Thread(threadId = "thr-1", mailboxId = "mb-1")
+        controller.openDetailAboveMailbox(firstThread, animate = false)
+        assertEquals(listOf(Route.Mailbox, firstThread), controller.entries.map { it.route })
+        val firstEntry = controller.current
+        val firstVm = ViewModelProvider(controller.ownerFor(firstEntry.id))[TrackedRouteViewModel::class.java]
+        assertNull(controller.lastTransition)
+
+        // Duplicate open is a no-op and preserves existing entry + ViewModel
+        controller.openDetailAboveMailbox(firstThread, animate = false)
+        assertSame(firstEntry, controller.current)
+        assertFalse(firstVm.cleared)
+
+        // Replacing with another detail clears the previous detail entry without touching Mailbox
+        val secondThread = Route.Thread(threadId = "thr-2", mailboxId = "mb-1")
+        controller.openDetailAboveMailbox(secondThread, animate = false)
+        assertEquals(listOf(Route.Mailbox, secondThread), controller.entries.map { it.route })
+        assertSame(mailboxEntry, controller.entries.first())
+        assertFalse(mailboxVm.cleared)
+        assertTrue(firstVm.cleared)
+        assertEquals(listOf(firstEntry.id), controller.drainReleasedEntryIds())
+        assertTrue(controller.drainReleasedEntryIds().isEmpty())
+    }
+
+    @Test
+    fun `clearDetailAboveMailbox pops detail routes and preserves non-detail overlays`() {
+        val threadRoute = Route.Thread(threadId = "thr-1", mailboxId = "mb-1")
+        val controller = PureMailBackStackController(initialRoutes = listOf(Route.Mailbox, threadRoute))
+        val detailEntry = controller.current
+        val detailVm = ViewModelProvider(controller.ownerFor(detailEntry.id))[TrackedRouteViewModel::class.java]
+
+        assertTrue(controller.clearDetailAboveMailbox(animate = false))
+        assertEquals(listOf(Route.Mailbox), controller.entries.map { it.route })
+        assertTrue(detailVm.cleared)
+        assertEquals(listOf(detailEntry.id), controller.drainReleasedEntryIds())
+
+        // Clearing again when no detail is open returns false
+        assertFalse(controller.clearDetailAboveMailbox(animate = false))
+
+        // Non-detail overlay like Settings is not cleared by clearDetailAboveMailbox
+        controller.push(Route.Settings)
+        assertFalse(controller.clearDetailAboveMailbox(animate = false))
+        assertEquals(listOf(Route.Mailbox, Route.Settings), controller.entries.map { it.route })
+    }
+
+    @Test
+    fun `openDetailRoute and openSearchResultThread maintain unified back stack across wide and compact modes`() {
+        val threadA = Route.Thread(threadId = "thr-a", mailboxId = "mb-1")
+        val threadB = Route.Thread(threadId = "thr-b", mailboxId = "mb-1")
+        val burst =
+            Route.BurstDigest(
+                bundleId = "b-1",
+                streamKey = "updates:billing",
+                streamLabel = "Billing",
+                accountId = "acc-1",
+                mailboxId = "mb-1",
+                windowStart = 10.0,
+                windowEnd = 20.0,
+            )
+
+        // Wide screen: opening detail replaces existing detail without animation
+        val wideController = PureMailBackStackController(initialRoutes = listOf(Route.Mailbox))
+        openDetailRoute(wideController, threadA, isTwoPane = true)
+        assertEquals(listOf(Route.Mailbox, threadA), wideController.entries.map { it.route })
+        assertNull(wideController.lastTransition)
+
+        openDetailRoute(wideController, burst, isTwoPane = true)
+        assertEquals(listOf(Route.Mailbox, burst), wideController.entries.map { it.route })
+        assertNull(wideController.lastTransition)
+
+        // Wide screen search -> thread replaces Search and pairs Thread with Mailbox
+        wideController.push(Route.Search(mailboxId = "mb-1"))
+        openSearchResultThread(wideController, threadB, isTwoPane = true)
+        assertEquals(listOf(Route.Mailbox, threadB), wideController.entries.map { it.route })
+        assertNotNull(resolveTwoPaneStackLayout(wideController.entries, isTwoPane = true))
+
+        // Compact screen search -> thread keeps Search below Thread so Back returns to Search
+        val compactController = PureMailBackStackController(initialRoutes = listOf(Route.Mailbox, Route.Search(mailboxId = "mb-1")))
+        openSearchResultThread(compactController, threadB, isTwoPane = false)
+        assertEquals(
+            listOf(Route.Mailbox, Route.Search(mailboxId = "mb-1"), threadB),
+            compactController.entries.map { it.route },
+        )
+        compactController.pop()
+        assertEquals(Route.Search(mailboxId = "mb-1"), compactController.current.route)
+    }
+
+    @Test
+    fun `toDetailPaneTarget maps Thread and BurstDigest routes and ignores non-detail routes`() {
+        assertEquals(
+            DetailPaneTarget.Thread(threadId = "thr-9", mailboxId = "mb-2"),
+            Route.Thread(threadId = "thr-9", mailboxId = "mb-2").toDetailPaneTarget(),
+        )
+        assertEquals(
+            DetailPaneTarget.Burst(
+                accountId = "acc-1",
+                mailboxId = "mb-2",
+                streamKey = "promo:deals",
+                bundleId = "bundle-9",
+                streamLabel = "Deals",
+                windowStart = 1.0,
+                windowEnd = 2.0,
+                category = Category.PROMOTIONS,
+            ),
+            Route
+                .BurstDigest(
+                    bundleId = "bundle-9",
+                    streamKey = "promo:deals",
+                    streamLabel = "Deals",
+                    accountId = "acc-1",
+                    mailboxId = "mb-2",
+                    windowStart = 1.0,
+                    windowEnd = 2.0,
+                    categoryName = Category.PROMOTIONS.name,
+                ).toDetailPaneTarget(),
+        )
+        assertNull(Route.Mailbox.toDetailPaneTarget())
+        assertNull(Route.Settings.toDetailPaneTarget())
+    }
+
+    @Test
+    fun `SavedStateHandle preserves active two-pane Thread and BurstDigest across process death and window-size switches`() {
+        val burstRoute =
+            Route.BurstDigest(
+                bundleId = "bundle-restore",
+                streamKey = "social:updates",
+                streamLabel = "Social",
+                accountId = "acc-1",
+                mailboxId = "mb-1",
+                windowStart = 1000.0,
+                windowEnd = 2000.0,
+                categoryName = Category.UPDATES.name,
+                memberThreadIds = listOf("t1", "t2"),
+            )
+
+        val savedStateHandle = SavedStateHandle()
+        val vm = PureMailNavViewModel(savedStateHandle, initialRoute = Route.Mailbox)
+        vm.controller.openDetailAboveMailbox(burstRoute, animate = false)
+
+        val serialized = savedStateHandle.get<String>(PureMailNavViewModel.KEY_BACK_STACK)
+        assertNotNull(serialized)
+
+        val restored =
+            PureMailNavViewModel(
+                savedStateHandle = SavedStateHandle(mapOf(PureMailNavViewModel.KEY_BACK_STACK to serialized)),
+                initialRoute = Route.Mailbox,
+            )
+
+        assertEquals(listOf(Route.Mailbox, burstRoute), restored.controller.entries.map { it.route })
+        val wideLayout = resolveTwoPaneStackLayout(restored.controller.entries, isTwoPane = true)
+        assertNotNull(wideLayout)
+        assertEquals(burstRoute, wideLayout!!.detailEntry?.route)
+        assertNull(resolveTwoPaneStackLayout(restored.controller.entries, isTwoPane = false))
     }
 }

@@ -1,17 +1,25 @@
 package top.xihale.puremail.navigation
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
@@ -32,6 +40,7 @@ import top.xihale.puremail.feature.compose.ComposeInitialParams
 import top.xihale.puremail.feature.compose.ComposeMode
 import top.xihale.puremail.feature.compose.ComposeScreen
 import top.xihale.puremail.feature.inbox.BurstDigestScreen
+import top.xihale.puremail.feature.inbox.DetailPaneTarget
 import top.xihale.puremail.feature.inbox.MailboxScreen
 import top.xihale.puremail.feature.onboarding.OnboardingScreen
 import top.xihale.puremail.feature.onboarding.PermissionSetupScreen
@@ -60,8 +69,12 @@ import top.xihale.puremail.feature.thread.MessageFileScreen
 import top.xihale.puremail.feature.thread.ThreadNavQueue
 import top.xihale.puremail.feature.thread.ThreadPagerScreen
 import top.xihale.puremail.feature.thread.ThreadPagerViewModel
+import top.xihale.puremail.feature.thread.ThreadQueueItem
 import top.xihale.puremail.feature.thread.threadPagerViewModelExtras
 import top.xihale.puremail.theme.LocalReduceMotion
+import top.xihale.puremail.theme.OpenMailboxSpacing
+import top.xihale.puremail.ui.components.PureMailLogo
+import top.xihale.puremail.ui.components.isTwoPaneLayout
 
 /**
  * Type-safe routes used inside the single-Activity [PureMailNavHost].
@@ -308,6 +321,14 @@ fun PureMailNavHost(
             )
         }
     val controller = navViewModel.controller
+    val isTwoPane = isTwoPaneLayout()
+    val currentIsTwoPane by rememberUpdatedState(isTwoPane)
+    val twoPaneTriageHandlerRef = remember { mutableStateOf<((ThreadQueueItem) -> Unit)?>(null) }
+    val activeDetailTarget =
+        resolveTwoPaneStackLayout(controller.entries, isTwoPane)
+            ?.detailEntry
+            ?.route
+            ?.toDetailPaneTarget()
 
     val navigateTo: (Route) -> Unit =
         remember(controller) {
@@ -316,6 +337,45 @@ fun PureMailNavHost(
     val navigateBack: () -> Unit =
         remember(controller) {
             { controller.pop() }
+        }
+    val openDetailFromMailbox: (Route) -> Unit =
+        remember(controller) {
+            { detailRoute ->
+                openDetailRoute(
+                    controller = controller,
+                    detailRoute = detailRoute,
+                    isTwoPane = currentIsTwoPane,
+                )
+            }
+        }
+    val openThreadFromSearch: (Route.Thread) -> Unit =
+        remember(controller) {
+            { threadRoute ->
+                openSearchResultThread(
+                    controller = controller,
+                    threadRoute = threadRoute,
+                    isTwoPane = currentIsTwoPane,
+                )
+            }
+        }
+    val clearDetail: () -> Unit =
+        remember(controller) {
+            {
+                controller.clearDetailAboveMailbox(animate = false)
+            }
+        }
+    val reconcileDetailThread: (ThreadQueueItem?) -> Unit =
+        remember(controller) {
+            { nextItem ->
+                if (nextItem != null) {
+                    controller.openDetailAboveMailbox(
+                        detailRoute = Route.Thread(threadId = nextItem.threadId, mailboxId = nextItem.mailboxId),
+                        animate = false,
+                    )
+                } else {
+                    controller.clearDetailAboveMailbox(animate = false)
+                }
+            }
         }
     val resetToRoot: () -> Unit =
         remember(controller, mailRepository, settingsRepository) {
@@ -388,7 +448,11 @@ fun PureMailNavHost(
             }
 
             is AppLaunchAction.OpenThread -> {
-                navigateTo(Route.Thread(threadId = action.threadId, mailboxId = action.mailboxId))
+                openDetailRoute(
+                    controller = controller,
+                    detailRoute = Route.Thread(threadId = action.threadId, mailboxId = action.mailboxId),
+                    isTwoPane = currentIsTwoPane,
+                )
             }
 
             is AppLaunchAction.OpenDigest -> {
@@ -399,17 +463,20 @@ fun PureMailNavHost(
                             streamKey = action.streamKey,
                             threadIds = action.threadIds,
                         )
-                    navigateTo(
-                        Route.BurstDigest(
-                            bundleId = bundleId,
-                            streamKey = action.streamKey,
-                            streamLabel = action.streamLabel,
-                            accountId = action.accountId,
-                            mailboxId = action.mailboxId,
-                            windowStart = action.windowStart,
-                            windowEnd = action.windowEnd,
-                            memberThreadIds = action.threadIds,
-                        ),
+                    openDetailRoute(
+                        controller = controller,
+                        detailRoute =
+                            Route.BurstDigest(
+                                bundleId = bundleId,
+                                streamKey = action.streamKey,
+                                streamLabel = action.streamLabel,
+                                accountId = action.accountId,
+                                mailboxId = action.mailboxId,
+                                windowStart = action.windowStart,
+                                windowEnd = action.windowEnd,
+                                memberThreadIds = action.threadIds,
+                            ),
+                        isTwoPane = currentIsTwoPane,
                     )
                 }
             }
@@ -442,8 +509,10 @@ fun PureMailNavHost(
     PredictiveBackNavContainer(
         controller = controller,
         reduceMotion = reduceMotion,
+        isTwoPane = isTwoPane,
+        emptyDetailContent = { TwoPaneEmptyDetailPlaceholder() },
         modifier = modifier,
-    ) { route ->
+    ) { route, isInTwoPaneDetail, twoPaneDetailPane ->
         PureMailRouteContent(
             route = route,
             mailRepository = mailRepository,
@@ -461,6 +530,41 @@ fun PureMailNavHost(
             onResetToRoot = resetToRoot,
             settingsViewModelOwner = settingsViewModelOwner,
             diagnosticLogStore = resolvedDiagnosticLogStore,
+            isInTwoPaneDetail = isInTwoPaneDetail,
+            twoPaneDetailPane = twoPaneDetailPane,
+            activeDetailTarget = activeDetailTarget,
+            onOpenDetailFromMailbox = openDetailFromMailbox,
+            onOpenThreadFromSearch = openThreadFromSearch,
+            onClearDetail = clearDetail,
+            onReconcileDetailThread = reconcileDetailThread,
+            onRegisterTwoPaneTriageHandler = { handler -> twoPaneTriageHandlerRef.value = handler },
+            onTwoPaneTriageCompleted = { item ->
+                val handler = twoPaneTriageHandlerRef.value
+                if (handler != null) {
+                    handler(item)
+                } else {
+                    navigateBack()
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun TwoPaneEmptyDetailPlaceholder() {
+    Column(
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .padding(OpenMailboxSpacing.xl),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md, Alignment.CenterVertically),
+    ) {
+        PureMailLogo(size = 44.dp)
+        Text(
+            text = stringResource(top.xihale.puremail.R.string.inbox_select_conversation),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }
@@ -480,6 +584,15 @@ fun PureMailRouteContent(
     modifier: Modifier = Modifier,
     settingsViewModelOwner: ViewModelStoreOwner? = null,
     diagnosticLogStore: DiagnosticLogStore? = null,
+    isInTwoPaneDetail: Boolean = false,
+    twoPaneDetailPane: (@Composable () -> Unit)? = null,
+    activeDetailTarget: DetailPaneTarget? = null,
+    onOpenDetailFromMailbox: (Route) -> Unit = onNavigate,
+    onOpenThreadFromSearch: (Route.Thread) -> Unit = onNavigate,
+    onClearDetail: () -> Unit = {},
+    onReconcileDetailThread: ((ThreadQueueItem?) -> Unit)? = null,
+    onRegisterTwoPaneTriageHandler: (((ThreadQueueItem) -> Unit)?) -> Unit = {},
+    onTwoPaneTriageCompleted: ((ThreadQueueItem) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val resolvedDiagnosticLogStore =
@@ -577,10 +690,10 @@ fun PureMailRouteContent(
                     settingsRepository = settingsRepository,
                     onOpenThread = { threadId, mailboxId, queue ->
                         val queueId = RouteLaunchState.registerThreadQueue(queue)
-                        onNavigate(Route.Thread(threadId = threadId, mailboxId = mailboxId, queueId = queueId))
+                        onOpenDetailFromMailbox(Route.Thread(threadId = threadId, mailboxId = mailboxId, queueId = queueId))
                     },
                     onOpenBurstDigest = { bundle, category ->
-                        onNavigate(
+                        onOpenDetailFromMailbox(
                             Route.BurstDigest(
                                 bundleId = bundle.bundleId,
                                 streamKey = bundle.streamKey,
@@ -676,6 +789,11 @@ fun PureMailRouteContent(
                             ),
                         )
                     },
+                    activeDetailTarget = activeDetailTarget,
+                    twoPaneDetailPane = twoPaneDetailPane,
+                    onClearDetail = onClearDetail,
+                    onReconcileDetailThread = onReconcileDetailThread,
+                    onRegisterTwoPaneTriageHandler = onRegisterTwoPaneTriageHandler,
                 )
             }
 
@@ -721,7 +839,7 @@ fun PureMailRouteContent(
                     onBack = onNavigateBack,
                     onOpenThread = { threadId, mailboxId, queue ->
                         val queueId = RouteLaunchState.registerThreadQueue(queue)
-                        onNavigate(Route.Thread(threadId = threadId, mailboxId = mailboxId, queueId = queueId))
+                        onOpenThreadFromSearch(Route.Thread(threadId = threadId, mailboxId = mailboxId, queueId = queueId))
                     },
                 )
             }
@@ -789,6 +907,13 @@ fun PureMailRouteContent(
                             ),
                         )
                     },
+                    isTwoPaneDetail = isInTwoPaneDetail,
+                    onTwoPaneTriageCompleted =
+                        if (isInTwoPaneDetail && onTwoPaneTriageCompleted != null) {
+                            { item, _ -> onTwoPaneTriageCompleted(item) }
+                        } else {
+                            null
+                        },
                 )
             }
 
@@ -808,6 +933,8 @@ fun PureMailRouteContent(
                     initialWindowEnd = route.windowEnd,
                     mailRepository = mailRepository,
                     settingsRepository = settingsRepository,
+                    showBackButton = !isInTwoPaneDetail,
+                    showCloseButton = isInTwoPaneDetail,
                     initialMemberThreadIds = route.memberThreadIds,
                     onOpenThread = { threadId, mailboxId, queue ->
                         val queueId = RouteLaunchState.registerThreadQueue(queue)
@@ -1114,6 +1241,59 @@ internal fun handleOAuthCallbackAction(
                 ?.takeIf { it.isNotBlank() }
                 ?: EmailProvider.GOOGLE.name
         controller.push(Route.AddAccountCredentials(providerName = providerName))
+    }
+}
+
+internal fun Route.toDetailPaneTarget(): DetailPaneTarget? =
+    when (this) {
+        is Route.Thread -> {
+            DetailPaneTarget.Thread(
+                threadId = threadId,
+                mailboxId = mailboxId,
+            )
+        }
+
+        is Route.BurstDigest -> {
+            DetailPaneTarget.Burst(
+                accountId = accountId,
+                mailboxId = mailboxId,
+                streamKey = streamKey,
+                bundleId = bundleId,
+                streamLabel = streamLabel,
+                windowStart = windowStart,
+                windowEnd = windowEnd,
+                category = Category.entries.firstOrNull { it.name == categoryName },
+            )
+        }
+
+        else -> {
+            null
+        }
+    }
+
+internal fun openDetailRoute(
+    controller: PureMailBackStackController,
+    detailRoute: Route,
+    isTwoPane: Boolean,
+) {
+    controller.openDetailAboveMailbox(
+        detailRoute = detailRoute,
+        animate = !isTwoPane,
+    )
+}
+
+internal fun openSearchResultThread(
+    controller: PureMailBackStackController,
+    threadRoute: Route.Thread,
+    isTwoPane: Boolean,
+) {
+    if (isTwoPane) {
+        controller.openDetailAboveMailbox(
+            detailRoute = threadRoute,
+            animate = false,
+        )
+    } else {
+        controller.push(threadRoute)
     }
 }
 
