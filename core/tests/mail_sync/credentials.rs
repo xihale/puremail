@@ -122,10 +122,7 @@ async fn a_graph_token_leaves_the_mail_token_and_saves_a_rotated_secret() {
     let events = Events::start();
     let seen = recorded(&events);
     let secret: Secret = Arc::new(RwLock::new(Some("rt".into())));
-    let tokens: TokenCache = Arc::new(tokio::sync::Mutex::new(Some((
-        "mail-at".into(),
-        now_millis() + 3_600_000,
-    ))));
+    let tokens = TokenCache::with_mail(Some(("mail-at".into(), now_millis() + 3_600_000)));
     let token = graph_access_token("a", &tokens, &secret, &events, |_| async {
         Ok(grant("graph-at", Some("rt2")))
     })
@@ -133,7 +130,12 @@ async fn a_graph_token_leaves_the_mail_token_and_saves_a_rotated_secret() {
     .unwrap();
     assert_eq!(token, "graph-at");
     assert_eq!(
-        tokens.lock().await.as_ref().map(|(token, _)| token.clone()),
+        tokens
+            .mail
+            .lock()
+            .await
+            .as_ref()
+            .map(|(token, _)| token.clone()),
         Some("mail-at".into())
     );
     assert_eq!(secret.read().unwrap().as_deref(), Some("rt2"));
@@ -163,10 +165,7 @@ async fn a_graph_refusal_asks_to_sign_in_again_without_signing_out() {
 async fn a_server_account_logs_in_with_oauthbearer() {
     let events = Events::start();
     let secret: Secret = Arc::new(RwLock::new(Some("rt".into())));
-    let tokens: TokenCache = Arc::new(tokio::sync::Mutex::new(Some((
-        "at".into(),
-        now_millis() + 3_600_000,
-    ))));
+    let tokens = TokenCache::with_mail(Some(("at".into(), now_millis() + 3_600_000)));
     let mut account = crate::test_support::account("a");
     account.authentication = Authentication::Server;
     assert_eq!(
@@ -193,4 +192,108 @@ async fn a_missing_secret_needs_a_new_sign_in() {
     })
     .await;
     assert!(matches!(result, Err(Error::Auth)));
+}
+
+#[tokio::test]
+async fn graph_tokens_are_cached_and_concurrent_sends_redeem_once() {
+    let events = Events::start();
+    let secret: Secret = Arc::new(RwLock::new(Some("rt".into())));
+    let tokens = TokenCache::default();
+    let calls = AtomicUsize::new(0);
+    let redeem = |_: String| async {
+        let call = calls.fetch_add(1, Ordering::SeqCst) + 1;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        Ok(grant(&format!("graph-at-{call}"), Some("rt")))
+    };
+    let (first, second) = tokio::join!(
+        graph_access_token("a", &tokens, &secret, &events, redeem),
+        graph_access_token("a", &tokens, &secret, &events, redeem),
+    );
+    assert_eq!(first.unwrap(), "graph-at-1");
+    assert_eq!(second.unwrap(), "graph-at-1");
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+    let third = graph_access_token("a", &tokens, &secret, &events, redeem)
+        .await
+        .unwrap();
+    assert_eq!(third, "graph-at-1");
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+    *tokens.graph.lock().await = Some(("graph-at-1".into(), now_millis()));
+    let refreshed = graph_access_token("a", &tokens, &secret, &events, redeem)
+        .await
+        .unwrap();
+    assert_eq!(refreshed, "graph-at-2");
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn mail_access_token_does_not_wait_for_slow_graph_redeem() {
+    let events = Events::start();
+    let secret: Secret = Arc::new(RwLock::new(Some("rt".into())));
+    let tokens = TokenCache::with_mail(Some(("mail-at".into(), now_millis() + 3_600_000)));
+    let started = Arc::new(tokio::sync::Notify::new());
+    let started_graph = started.clone();
+    let graph_future = graph_access_token("a", &tokens, &secret, &events, |_| async move {
+        started_graph.notify_one();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        Ok(grant("graph-at", None))
+    });
+    let mail_future = async {
+        started.notified().await;
+        let t0 = std::time::Instant::now();
+        let token = access_token("a", &tokens, &secret, &events, |_| async {
+            panic!("fresh mail token should not refresh");
+        })
+        .await
+        .unwrap();
+        (token, t0.elapsed())
+    };
+    let (graph_res, (mail_token, elapsed)) = tokio::join!(graph_future, mail_future);
+    assert_eq!(graph_res.unwrap(), "graph-at");
+    assert_eq!(mail_token, "mail-at");
+    assert!(
+        elapsed < Duration::from_millis(50),
+        "access_token waited {elapsed:?} while graph_access_token was in flight"
+    );
+}
+
+#[tokio::test]
+async fn set_mail_replaces_mail_token_and_clears_cached_graph_token() {
+    let events = Events::start();
+    let secret: Secret = Arc::new(RwLock::new(Some("rt".into())));
+    let tokens = TokenCache::with_mail(Some(("old-mail-at".into(), now_millis() + 3_600_000)));
+    let calls = AtomicUsize::new(0);
+    let redeem = |_: String| async {
+        let call = calls.fetch_add(1, Ordering::SeqCst) + 1;
+        Ok(grant(&format!("graph-at-{call}"), None))
+    };
+
+    assert_eq!(
+        graph_access_token("a", &tokens, &secret, &events, redeem)
+            .await
+            .unwrap(),
+        "graph-at-1"
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+    tokens
+        .set_mail("new-mail-at".into(), now_millis() + 3_600_000)
+        .await;
+
+    assert_eq!(
+        access_token("a", &tokens, &secret, &events, |_| async {
+            panic!("fresh mail token should not refresh");
+        })
+        .await
+        .unwrap(),
+        "new-mail-at"
+    );
+    assert_eq!(
+        graph_access_token("a", &tokens, &secret, &events, redeem)
+            .await
+            .unwrap(),
+        "graph-at-2"
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
 }

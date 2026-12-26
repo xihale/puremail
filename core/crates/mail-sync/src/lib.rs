@@ -336,7 +336,7 @@ impl Engine {
             account,
             Arc::new(RwLock::new(secret)),
             Arc::new(RwLock::new(None)),
-            Arc::new(tokio::sync::Mutex::new(token)),
+            TokenCache::with_mail(token),
             None,
             Arc::default(),
             Arc::default(),
@@ -734,7 +734,7 @@ impl Engine {
             .get(account_id)
             .map(|handle| handle.tokens.clone());
         if let Some(tokens) = tokens {
-            *tokens.lock().await = Some((grant.access_token, grant.expires_at));
+            tokens.set_mail(grant.access_token, grant.expires_at).await;
         }
         self.unlock_account(account_id, refresh_token.clone());
         self.events.emit(CoreEvent::SecretChanged {
