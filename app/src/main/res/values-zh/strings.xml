@@ -573,6 +573,7 @@
     <string name="thread_reminder_cleared">已清除提醒</string>
     <string name="thread_error_clear_reminder">清除提醒失败</string>
     <string name="thread_error_export_source">导出邮件源码失败</string>
+    <string name="thread_preparing_print">正在准备打印文档…</string>
     <string name="thread_error_print">准备打印文档失败</string>
 
     <!-- ==================== Settings, Accounts, Backup & Security ==================== -->
