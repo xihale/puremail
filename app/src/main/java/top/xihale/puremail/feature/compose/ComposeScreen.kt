@@ -174,7 +174,6 @@ private fun composeViewModelExtras(): CreationExtras {
 }
 
 private val ADDRESS_LABEL_MIN_WIDTH = 56.dp
-private val VERIFIED_TEAL = Color(0xFF0F766E)
 
 /**
  * Zero-permission contact picker contract targeting email entries directly so the system
@@ -656,7 +655,7 @@ fun ComposeScreen(
                                     Icon(
                                         imageVector = Icons.Rounded.CheckCircle,
                                         contentDescription = null,
-                                        tint = VERIFIED_TEAL,
+                                        tint = MaterialTheme.colorScheme.tertiary,
                                         modifier = Modifier.size(13.dp),
                                     )
                                 }
