@@ -294,14 +294,15 @@ fn filter_sql(filter: &ThreadFilter, values: &mut Vec<Box<dyn ToSql>>) -> String
     }
 }
 
-fn list_threads_query(
+fn build_thread_list_query(
     scope: ThreadScope,
     filter: &ThreadFilter,
     category: Option<Category>,
-    cursor: Option<&str>,
+    cursor_pos: (i64, i64),
     limit: u32,
+    extra_columns: &[&str],
 ) -> (String, Vec<Box<dyn ToSql>>) {
-    let (cursor_key, cursor_row_id) = parse_cursor(scope, cursor);
+    let (cursor_key, cursor_row_id) = cursor_pos;
     let (scope_filter, scope_value) = scope_predicate(scope);
     let (cursor_clause, order_clause) = cursor_and_order(scope);
     let mut values: Vec<Box<dyn ToSql>> = vec![
@@ -318,9 +319,15 @@ fn list_threads_query(
         None => "",
     };
     let filter_sql = filter_sql(filter, &mut values);
+    let extra_projection = if extra_columns.is_empty() {
+        String::new()
+    } else {
+        format!("{}, ", extra_columns.join(", "))
+    };
     let sql = format!(
         "SELECT mt.rowid, mt.thread_id, mt.mailbox_id, mt.message_count, mt.unread_count, mt.is_flagged,
-           mt.has_attachment, mt.last_received_at, mt.category, mt.remind_at, mt.reminded, mt.bypass_signals, {SCOPED_EMAIL_COLUMNS}
+           mt.has_attachment, mt.last_received_at, mt.category, mt.remind_at, mt.reminded,
+           mt.bypass_signals, {extra_projection}{SCOPED_EMAIL_COLUMNS}
          FROM mailbox_thread mt
          JOIN email e ON e.id = mt.latest_email_id
          LEFT JOIN email_mailbox em ON em.mailbox_id = mt.mailbox_id AND em.email_id = e.id
@@ -331,6 +338,23 @@ fn list_threads_query(
          LIMIT ?4"
     );
     (sql, values)
+}
+
+fn list_threads_query(
+    scope: ThreadScope,
+    filter: &ThreadFilter,
+    category: Option<Category>,
+    cursor: Option<&str>,
+    limit: u32,
+) -> (String, Vec<Box<dyn ToSql>>) {
+    build_thread_list_query(
+        scope,
+        filter,
+        category,
+        parse_cursor(scope, cursor),
+        limit,
+        &[],
+    )
 }
 
 fn unread_categories_query(
@@ -383,37 +407,14 @@ fn list_inbox_items_query_from_pos(
     cursor_pos: (i64, i64),
     limit: u32,
 ) -> (String, Vec<Box<dyn ToSql>>) {
-    let (cursor_key, cursor_row_id) = cursor_pos;
-    let (scope_filter, scope_value) = scope_predicate(scope);
-    let (cursor_clause, order_clause) = cursor_and_order(scope);
-    let mut values: Vec<Box<dyn ToSql>> = vec![
-        Box::new(scope_value),
-        Box::new(cursor_key),
-        Box::new(cursor_row_id),
-        Box::new(limit),
-    ];
-    let category_sql = match category {
-        Some(category) => {
-            values.push(Box::new(category.code()));
-            "\n               AND mt.category = ?5"
-        }
-        None => "",
-    };
-    let filter_sql = filter_sql(filter, &mut values);
-    let sql = format!(
-        "SELECT mt.rowid, mt.thread_id, mt.mailbox_id, mt.message_count, mt.unread_count, mt.is_flagged,
-           mt.has_attachment, mt.last_received_at, mt.category, mt.remind_at, mt.reminded,
-           mt.bypass_signals, COALESCE(e.signals, 0), e.list_id, {SCOPED_EMAIL_COLUMNS}
-         FROM mailbox_thread mt
-         JOIN email e ON e.id = mt.latest_email_id
-         LEFT JOIN email_mailbox em ON em.mailbox_id = mt.mailbox_id AND em.email_id = e.id
-         WHERE {scope_filter}
-           AND {filter_sql}{category_sql}
-           AND {cursor_clause}
-         {order_clause}
-         LIMIT ?4"
-    );
-    (sql, values)
+    build_thread_list_query(
+        scope,
+        filter,
+        category,
+        cursor_pos,
+        limit,
+        &["COALESCE(e.signals, 0)", "e.list_id"],
+    )
 }
 
 impl Store {
