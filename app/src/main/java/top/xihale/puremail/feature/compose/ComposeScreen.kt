@@ -745,7 +745,11 @@ fun ComposeScreen(
                                             enabled = sendControlsEnabled,
                                             role = Role.Button,
                                             onClickLabel = stringResource(R.string.compose_schedule_send_options),
-                                            onClick = { showScheduleSheet = true },
+                                            onClick = {
+                                                if (viewModel.prepareScheduleSend()) {
+                                                    showScheduleSheet = true
+                                                }
+                                            },
                                         ).padding(start = 8.dp, end = 10.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
