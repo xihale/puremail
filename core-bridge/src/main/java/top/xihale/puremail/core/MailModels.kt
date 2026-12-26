@@ -374,6 +374,12 @@ data class Attachment(
     val size: Double,
 )
 
+data class SavedAttachmentResult(
+    val index: Int,
+    val path: String? = null,
+    val error: String? = null,
+)
+
 data class Unsubscribe(
     val httpsUrl: String? = null,
     val mailto: String? = null,

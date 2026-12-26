@@ -41,6 +41,7 @@ import uniffi.mail_ffi.OutgoingAttachment as FfiOutgoingAttachment
 import uniffi.mail_ffi.Relocation as FfiRelocation
 import uniffi.mail_ffi.RemoteSearchResult as FfiRemoteSearchResult
 import uniffi.mail_ffi.RenderedBody as FfiRenderedBody
+import uniffi.mail_ffi.SavedAttachmentResult as FfiSavedAttachmentResult
 import uniffi.mail_ffi.SavedMessage as FfiSavedMessage
 import uniffi.mail_ffi.SearchHit as FfiSearchHit
 import uniffi.mail_ffi.Security as FfiSecurity
@@ -382,6 +383,17 @@ class NativeMailCoreGateway private constructor(
         index: Int,
         directory: String,
     ): String = withIo { core.saveAttachment(emailId, index.toUInt(), directory) }
+
+    override suspend fun saveAttachments(
+        emailId: String,
+        indices: List<Int>,
+        directory: String,
+    ): List<SavedAttachmentResult> =
+        withIo {
+            core
+                .saveAttachments(emailId, indices.map { it.toUInt() }, directory)
+                .map { it.toDomain() }
+        }
 
     override suspend fun saveSource(
         emailId: String,
@@ -1046,6 +1058,13 @@ private fun Draft.toFfi(): FfiDraft =
         attachments = attachments.map { it.toFfi() },
         from = from?.toFfi(),
         calendar = calendar,
+    )
+
+private fun FfiSavedAttachmentResult.toDomain(): SavedAttachmentResult =
+    SavedAttachmentResult(
+        index = index.toInt(),
+        path = path,
+        error = error,
     )
 
 private fun FfiSavedMessage.toDomain(): SavedMessage =

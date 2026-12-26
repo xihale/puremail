@@ -54,6 +54,12 @@ pub enum Command {
         directory: PathBuf,
         reply: oneshot::Sender<Result<String>>,
     },
+    SaveAttachments {
+        email_id: i64,
+        indices: Vec<u32>,
+        directory: PathBuf,
+        reply: oneshot::Sender<Result<Vec<Result<String>>>>,
+    },
     SaveSource {
         email_id: i64,
         directory: PathBuf,
@@ -320,6 +326,19 @@ impl Worker {
                 })
                 .await;
             }
+            Command::SaveAttachments {
+                email_id,
+                indices,
+                directory,
+                reply,
+            } => {
+                self.run_urgent(reply, None, async move |worker: &mut Self, _| {
+                    worker
+                        .save_attachments(email_id, &indices, directory.clone())
+                        .await
+                })
+                .await;
+            }
             Command::SaveSource {
                 email_id,
                 directory,
@@ -338,6 +357,7 @@ impl Worker {
         match command {
             command @ (Command::FetchBody { .. }
             | Command::SaveAttachment { .. }
+            | Command::SaveAttachments { .. }
             | Command::SaveSource { .. }) => self.handle_interactive_read(command).await,
             Command::SearchRemote {
                 query,
@@ -401,6 +421,7 @@ impl Worker {
                 },
                 command @ (Command::FetchBody { .. }
                 | Command::SaveAttachment { .. }
+                | Command::SaveAttachments { .. }
                 | Command::SaveSource { .. }
                 | Command::SearchRemote { .. }
                 | Command::CreateMailbox { .. }
@@ -426,6 +447,7 @@ impl Worker {
                 },
                 command @ (Command::FetchBody { .. }
                 | Command::SaveAttachment { .. }
+                | Command::SaveAttachments { .. }
                 | Command::SaveSource { .. }) => self.handle_interactive_read(command).await,
                 other => self.deferred.push_back(other),
             }
@@ -988,6 +1010,16 @@ impl Worker {
     ) -> Result<String> {
         let store = self.store.clone();
         save_attachment_with(self, &store, email_id, index, &directory).await
+    }
+
+    async fn save_attachments(
+        &mut self,
+        email_id: i64,
+        indices: &[u32],
+        directory: PathBuf,
+    ) -> Result<Vec<Result<String>>> {
+        let store = self.store.clone();
+        save_attachments_with(self, &store, email_id, indices, &directory).await
     }
 
     async fn save_source(&mut self, email_id: i64, directory: PathBuf) -> Result<String> {
@@ -2028,6 +2060,186 @@ async fn save_attachment_with<C: AttachmentFetchClient>(
         crate::write_contained_file(&fallback_dir, &subdir, &filename, &bytes)
     })
     .await
+}
+
+async fn save_attachments_with<C: AttachmentFetchClient>(
+    client: &mut C,
+    store: &Arc<Store>,
+    email_id: i64,
+    indices: &[u32],
+    directory: &std::path::Path,
+) -> Result<Vec<Result<String>>> {
+    if indices.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut seen = HashSet::with_capacity(indices.len());
+    let mut unique_indices = Vec::with_capacity(indices.len());
+    for &index in indices {
+        if seen.insert(index) {
+            unique_indices.push(index);
+        }
+    }
+
+    let lookup_dir = directory.to_path_buf();
+    let unique_for_cache = unique_indices.clone();
+    let (mut results_by_index, uncached) = run_blocking(move || {
+        let mut results_by_index: HashMap<u32, Result<String>> = HashMap::new();
+        let mut uncached = Vec::new();
+        for index in unique_for_cache {
+            let subdir = format!("{email_id}-{index}");
+            if let Some(cached) = crate::find_cached_contained_file(&lookup_dir, &subdir) {
+                results_by_index.insert(index, Ok(cached));
+            } else {
+                uncached.push(index);
+            }
+        }
+        Ok((results_by_index, uncached))
+    })
+    .await?;
+
+    if uncached.is_empty() {
+        return Ok(indices
+            .iter()
+            .map(|index| {
+                results_by_index
+                    .get(index)
+                    .cloned()
+                    .unwrap_or(Err(Error::NotFound))
+            })
+            .collect());
+    }
+
+    let store_for_lookup = store.clone();
+    let (remote_name, uid, cached_attachments) = run_blocking(move || {
+        let (remote_name, uid) = store_for_lookup.fetch_location(email_id)?;
+        let cached_attachments: HashMap<u32, Attachment> = store_for_lookup
+            .body(email_id)?
+            .map(|body| {
+                body.attachments
+                    .into_iter()
+                    .map(|att| (att.index, att))
+                    .collect()
+            })
+            .unwrap_or_default();
+        Ok((remote_name, uid, cached_attachments))
+    })
+    .await?;
+
+    let any_cached_tnef = uncached.iter().any(|index| {
+        cached_attachments
+            .get(index)
+            .is_some_and(|att| is_tnef_mime_type(&att.mime_type) || is_tnef_filename(&att.filename))
+    });
+
+    let body_structure = if any_cached_tnef {
+        None
+    } else {
+        match client.fetch_body_structure(&remote_name, uid).await {
+            Ok(Some(parts)) => Some(parts),
+            Err(Error::Network(ref message)) if message.contains("during parsing") => None,
+            Err(error @ (Error::Auth | Error::Network(_))) => return Err(error),
+            Ok(None) | Err(_) => None,
+        }
+    };
+
+    let mut needs_raw = Vec::new();
+    if let Some(parts) = body_structure {
+        for &index in &uncached {
+            let cached = cached_attachments.get(&index);
+            let Some((part, filename)) = resolve_attachment_part(&parts, index, cached) else {
+                needs_raw.push(index);
+                continue;
+            };
+            match client.fetch_section(&remote_name, uid, &part.section).await {
+                Ok(raw_section) => {
+                    let encoding = part.transfer_encoding.clone();
+                    let cached_size = cached.map(|att| att.size);
+                    let section_dir = directory.to_path_buf();
+                    let section_subdir = format!("{email_id}-{index}");
+                    let saved = run_blocking(move || {
+                        let Ok(decoded) =
+                            mail_mime::decode_transfer_encoding(&raw_section, &encoding)
+                        else {
+                            return Ok(None);
+                        };
+                        if cached_size.is_some_and(|size| decoded.len() as u64 != size) {
+                            return Ok(None);
+                        }
+                        match crate::write_contained_file(
+                            &section_dir,
+                            &section_subdir,
+                            &filename,
+                            &decoded,
+                        ) {
+                            Ok(path) => Ok(Some(Ok(path))),
+                            Err(error) => Ok(Some(Err(error))),
+                        }
+                    })
+                    .await?;
+                    if let Some(outcome) = saved {
+                        results_by_index.insert(index, outcome);
+                    } else {
+                        needs_raw.push(index);
+                    }
+                }
+                Err(error @ (Error::Auth | Error::Network(_))) => return Err(error),
+                Err(Error::Server(message)) if message.contains("maximum size") => {
+                    results_by_index.insert(index, Err(Error::Server(message)));
+                }
+                Err(_) => {
+                    needs_raw.push(index);
+                }
+            }
+        }
+    } else {
+        needs_raw = uncached;
+    }
+
+    if !needs_raw.is_empty() {
+        match client.fetch_raw(&remote_name, uid).await {
+            Ok(raw) => {
+                let fallback_dir = directory.to_path_buf();
+                let raw_indices = needs_raw;
+                let extracted_results = run_blocking(move || {
+                    let extracted = mail_mime::attachments(&raw, &raw_indices);
+                    let mut out = Vec::with_capacity(raw_indices.len());
+                    for (index, item) in raw_indices.into_iter().zip(extracted) {
+                        let outcome = match item {
+                            Some((filename, bytes)) => crate::write_contained_file(
+                                &fallback_dir,
+                                &format!("{email_id}-{index}"),
+                                &filename,
+                                &bytes,
+                            ),
+                            None => Err(Error::NotFound),
+                        };
+                        out.push((index, outcome));
+                    }
+                    Ok(out)
+                })
+                .await?;
+                for (index, outcome) in extracted_results {
+                    results_by_index.insert(index, outcome);
+                }
+            }
+            Err(error @ (Error::Auth | Error::Network(_))) => return Err(error),
+            Err(error) => {
+                for index in needs_raw {
+                    results_by_index.insert(index, Err(error.clone()));
+                }
+            }
+        }
+    }
+
+    Ok(indices
+        .iter()
+        .map(|index| {
+            results_by_index
+                .get(index)
+                .cloned()
+                .unwrap_or(Err(Error::NotFound))
+        })
+        .collect())
 }
 
 fn defer_selected_target(targets: &mut [Mailbox], selected: &str) {

@@ -61,6 +61,7 @@ import top.xihale.puremail.core.OutboxStatus
 import top.xihale.puremail.core.Relocation
 import top.xihale.puremail.core.RemoteSearchResult
 import top.xihale.puremail.core.RenderedBody
+import top.xihale.puremail.core.SavedAttachmentResult
 import top.xihale.puremail.core.SavedMessage
 import top.xihale.puremail.core.SearchHit
 import top.xihale.puremail.core.ServerConfig
@@ -2254,6 +2255,12 @@ class MailRepository(
         index: Int,
         directory: String,
     ): String = withContext(ioDispatcher) { gateway.saveAttachment(emailId, index, directory) }
+
+    suspend fun saveAttachments(
+        emailId: String,
+        indices: List<Int>,
+        directory: String,
+    ): List<SavedAttachmentResult> = withContext(ioDispatcher) { gateway.saveAttachments(emailId, indices, directory) }
 
     suspend fun saveSource(
         emailId: String,
