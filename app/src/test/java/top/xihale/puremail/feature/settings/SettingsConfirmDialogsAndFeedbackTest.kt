@@ -1,0 +1,309 @@
+package top.xihale.puremail.feature.settings
+
+import android.content.Context
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import top.xihale.puremail.R
+import top.xihale.puremail.core.DeliveryMode
+import top.xihale.puremail.core.FakeMailCoreGateway
+import top.xihale.puremail.core.MailCoreException
+import top.xihale.puremail.core.MailCoreGateway
+import top.xihale.puremail.core.StreamScopeKind
+import top.xihale.puremail.data.AccountIdentity
+import top.xihale.puremail.data.InMemorySecretStore
+import top.xihale.puremail.data.InMemorySettingsRepository
+import top.xihale.puremail.data.MailRepository
+import top.xihale.puremail.data.UndoManager
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class SettingsConfirmDialogsAndFeedbackTest {
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+
+    @After
+    fun tearDown() {
+        appScope.cancel()
+    }
+
+    private val context: Context
+        get() = ApplicationProvider.getApplicationContext()
+
+    @Test
+    fun notificationsSettings_cadenceDeleteRequiresConfirmationAndShowsFeedback() {
+        val gateway = FakeMailCoreGateway(seedSampleData = true)
+        val settings = InMemorySettingsRepository()
+        val repo =
+            MailRepository(
+                gateway = gateway,
+                secretStore = InMemorySecretStore(),
+                settingsRepository = settings,
+                undoManager = UndoManager(appScope),
+                scope = appScope,
+                ioDispatcher = Dispatchers.Unconfined,
+            )
+        runBlocking {
+            repo.boot()
+            repo.setStreamRule(
+                accountId = "acc-1",
+                scopeKind = StreamScopeKind.SENDER,
+                scopeValue = "digest@example.com",
+                deliveryMode = DeliveryMode.SCHEDULED_DIGEST,
+            )
+        }
+        val vm = SettingsViewModel(repo, settings)
+
+        composeRule.setContent {
+            MaterialTheme {
+                NotificationsSettingsScreen(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    onNavigateBack = {},
+                    viewModel = vm,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val resetCd = context.getString(R.string.settings_notifications_cadence_reset)
+        val dialogTitle = context.getString(R.string.settings_notifications_cadence_delete_dialog_title)
+        val cancelLabel = context.getString(R.string.common_cancel)
+        val deletedFeedback = context.getString(R.string.settings_notifications_cadence_deleted)
+
+        composeRule.onNodeWithContentDescription(resetCd).performScrollTo().performClick()
+        composeRule.onNodeWithText(dialogTitle).assertIsDisplayed()
+
+        // Cancel makes no change
+        composeRule.onNodeWithText(cancelLabel).performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, repo.streamRules.value.size)
+
+        // Confirm deletes rule and shows localized confirmation snackbar
+        composeRule.onNodeWithContentDescription(resetCd).performScrollTo().performClick()
+        composeRule.onNodeWithText(resetCd).performClick()
+        composeRule.waitForIdle()
+
+        assertTrue(repo.streamRules.value.isEmpty())
+        composeRule.onNodeWithText(deletedFeedback).assertIsDisplayed()
+    }
+
+    @Test
+    fun readingSettings_clearTrustedImageSendersRequiresConfirmationAndShowsFeedback() {
+        val gateway = FakeMailCoreGateway(seedSampleData = true)
+        val settings = InMemorySettingsRepository()
+        runBlocking {
+            settings.allowRemoteImageSender("news@example.com")
+            settings.allowRemoteImageSender("updates@example.com")
+        }
+        val repo =
+            MailRepository(
+                gateway = gateway,
+                secretStore = InMemorySecretStore(),
+                settingsRepository = settings,
+                undoManager = UndoManager(appScope),
+                scope = appScope,
+                ioDispatcher = Dispatchers.Unconfined,
+            )
+        runBlocking { repo.boot() }
+        val vm = SettingsViewModel(repo, settings)
+
+        composeRule.setContent {
+            MaterialTheme {
+                ReadingSettingsScreen(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    onNavigateBack = {},
+                    viewModel = vm,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val trustedSendersTitle = context.getString(R.string.settings_reading_trusted_image_senders_title)
+        val clearAllLabel = context.getString(R.string.settings_reading_trusted_image_senders_clear_all)
+        val dialogTitle = context.getString(R.string.settings_reading_trusted_image_senders_clear_dialog_title)
+        val cancelLabel = context.getString(R.string.common_cancel)
+        val clearedFeedback = context.getString(R.string.settings_status_trusted_image_senders_cleared)
+
+        composeRule
+            .onNodeWithText(trustedSendersTitle)
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(clearAllLabel).performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(dialogTitle).assertIsDisplayed()
+
+        // Cancel preserves trusted senders
+        composeRule.onNodeWithText(cancelLabel).performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
+        assertEquals(2, settings.settings.value.allowedRemoteImageSenders.size)
+
+        // Confirm clears trusted senders and shows confirmation snackbar
+        composeRule.onNodeWithText(clearAllLabel).performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithText(clearAllLabel)[1].performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
+
+        assertTrue(
+            settings.settings.value.allowedRemoteImageSenders
+                .isEmpty(),
+        )
+        composeRule.onNodeWithText(clearedFeedback).assertIsDisplayed()
+    }
+
+    @Test
+    fun identitySettings_aliasDeleteRequiresConfirmationAndShowsFeedback() {
+        val gateway = FakeMailCoreGateway(seedSampleData = true)
+        val settings = InMemorySettingsRepository()
+        runBlocking {
+            settings.setIdentities(
+                "acc-1",
+                listOf(AccountIdentity(id = "alias-1", name = "Support", email = "support@example.com")),
+            )
+        }
+        val repo =
+            MailRepository(
+                gateway = gateway,
+                secretStore = InMemorySecretStore(),
+                settingsRepository = settings,
+                undoManager = UndoManager(appScope),
+                scope = appScope,
+                ioDispatcher = Dispatchers.Unconfined,
+            )
+        runBlocking { repo.boot() }
+        val vm = SettingsViewModel(repo, settings)
+
+        composeRule.setContent {
+            MaterialTheme {
+                IdentitySettingsScreen(
+                    accountId = "acc-1",
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    onNavigateBack = {},
+                    viewModel = vm,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val removeCd = context.getString(R.string.account_remove_alias_cd)
+        val dialogTitle = context.getString(R.string.account_remove_alias_dialog_title)
+        val confirmLabel = context.getString(R.string.account_remove_confirm)
+        val cancelLabel = context.getString(R.string.common_cancel)
+        val removedFeedback = context.getString(R.string.settings_status_alias_removed)
+
+        composeRule.onNodeWithContentDescription(removeCd).performScrollTo().performClick()
+        composeRule.onNodeWithText(dialogTitle).assertIsDisplayed()
+
+        // Cancel leaves alias intact
+        composeRule.onNodeWithText(cancelLabel).performClick()
+        composeRule.waitForIdle()
+        assertEquals(
+            1,
+            settings.settings.value.identities["acc-1"]
+                ?.size,
+        )
+
+        // Confirm removes alias and displays localized snackbar
+        composeRule.onNodeWithContentDescription(removeCd).performScrollTo().performClick()
+        composeRule.onNodeWithText(confirmLabel).performClick()
+        composeRule.waitForIdle()
+
+        assertTrue(
+            settings.settings.value.identities["acc-1"]
+                .isNullOrEmpty(),
+        )
+        composeRule.onNodeWithText(removedFeedback).assertIsDisplayed()
+    }
+
+    @Test
+    fun blockedSenders_showsMappedErrorOnUnblockFailureAndUndoOnSuccess() {
+        val baseGateway = FakeMailCoreGateway(seedSampleData = true)
+        var failDelete = true
+        val gateway =
+            object : MailCoreGateway by baseGateway {
+                override suspend fun deleteStreamRule(ruleId: String): Boolean {
+                    if (failDelete) {
+                        throw MailCoreException.Storage("raw sqlite failure")
+                    }
+                    return baseGateway.deleteStreamRule(ruleId)
+                }
+            }
+        val settings = InMemorySettingsRepository()
+        val repo =
+            MailRepository(
+                gateway = gateway,
+                secretStore = InMemorySecretStore(),
+                settingsRepository = settings,
+                undoManager = UndoManager(appScope),
+                scope = appScope,
+                ioDispatcher = Dispatchers.Unconfined,
+            )
+        runBlocking {
+            repo.boot()
+            repo.setStreamRule(
+                accountId = "acc-1",
+                scopeKind = StreamScopeKind.SENDER,
+                scopeValue = "spam@example.com",
+                deliveryMode = DeliveryMode.BLOCK,
+            )
+        }
+        val vm = SettingsViewModel(repo, settings)
+
+        composeRule.setContent {
+            MaterialTheme {
+                BlockedSendersScreen(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    onNavigateBack = {},
+                    viewModel = vm,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val unblockLabel = context.getString(R.string.blocked_senders_action_unblock)
+        val storageError = context.getString(R.string.error_storage)
+        val undoMessage = context.getString(R.string.spam_undo_unblocked_sender, "spam@example.com")
+
+        // Failing unblock renders mapped localized error snackbar
+        composeRule.onNodeWithText(unblockLabel).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(storageError).assertIsDisplayed()
+
+        // Let the short error snackbar expire before verifying the undo snackbar
+        composeRule.mainClock.advanceTimeBy(5_000L)
+        composeRule.waitForIdle()
+
+        // Successful unblock still renders undo snackbar
+        failDelete = false
+        composeRule.onNodeWithText(unblockLabel).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(undoMessage).assertIsDisplayed()
+    }
+}

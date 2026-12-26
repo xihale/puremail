@@ -17,10 +17,15 @@ import org.junit.Before
 import org.junit.Test
 import top.xihale.puremail.R
 import top.xihale.puremail.core.Category
+import top.xihale.puremail.core.DeliveryMode
 import top.xihale.puremail.core.FakeMailCoreGateway
+import top.xihale.puremail.core.MailCoreException
+import top.xihale.puremail.core.MailCoreGateway
 import top.xihale.puremail.core.Security
 import top.xihale.puremail.core.ServerConfig
 import top.xihale.puremail.core.ServerEndpoint
+import top.xihale.puremail.core.StreamRule
+import top.xihale.puremail.core.StreamScopeKind
 import top.xihale.puremail.data.InMemorySecretStore
 import top.xihale.puremail.data.InMemorySettingsRepository
 import top.xihale.puremail.data.MailRepository
@@ -262,5 +267,128 @@ class SettingsViewModelTest {
                 settings.settings.value.allowedRemoteImageSenders
                     .isEmpty(),
             )
+        }
+
+    @Test
+    fun `removeIdentity and clearAllowedRemoteImageSenders emit localized status feedback`() =
+        runTest(testDispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settings = InMemorySettingsRepository()
+            settings.allowRemoteImageSender("digest@github.com")
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+            repo.boot()
+            advanceUntilIdle()
+
+            val vm = SettingsViewModel(repo, settings)
+            val collectJob = backgroundScope.launch { vm.uiState.collect {} }
+            advanceUntilIdle()
+
+            vm.addIdentity("acc-1", "Support", "support@openmailbox.dev")
+            advanceUntilIdle()
+            val aliasId =
+                settings.settings.value.identities["acc-1"]!!
+                    .first()
+                    .id
+            vm.clearStatusAndError()
+            advanceUntilIdle()
+
+            vm.removeIdentity("acc-1", aliasId)
+            advanceUntilIdle()
+            assertEquals(R.string.settings_status_alias_removed, vm.uiState.value.statusMessageRes)
+            assertNull(vm.uiState.value.error)
+            assertNull(vm.uiState.value.errorRes)
+            vm.clearStatusAndError()
+            advanceUntilIdle()
+
+            vm.clearAllowedRemoteImageSenders()
+            advanceUntilIdle()
+            assertEquals(R.string.settings_status_trusted_image_senders_cleared, vm.uiState.value.statusMessageRes)
+            assertNull(vm.uiState.value.error)
+            assertNull(vm.uiState.value.errorRes)
+
+            collectJob.cancel()
+        }
+
+    @Test
+    fun `updateStreamRuleMode, deleteStreamRule, and unblockRule map failures to errorRes without raw message`() =
+        runTest(testDispatcher) {
+            val baseGateway = FakeMailCoreGateway(seedSampleData = true)
+            var nextError: Throwable? = null
+            val failingGateway =
+                object : MailCoreGateway by baseGateway {
+                    override suspend fun setStreamRule(
+                        accountId: String?,
+                        scopeKind: StreamScopeKind,
+                        scopeValue: String,
+                        deliveryMode: DeliveryMode,
+                    ): StreamRule {
+                        nextError?.let { throw it }
+                        return baseGateway.setStreamRule(accountId, scopeKind, scopeValue, deliveryMode)
+                    }
+
+                    override suspend fun deleteStreamRule(ruleId: String): Boolean {
+                        nextError?.let { throw it }
+                        return baseGateway.deleteStreamRule(ruleId)
+                    }
+                }
+            val settings = InMemorySettingsRepository()
+            val repo = MailRepository(failingGateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+            repo.boot()
+            advanceUntilIdle()
+
+            val cadenceRule =
+                baseGateway.setStreamRule(
+                    accountId = "acc-1",
+                    scopeKind = StreamScopeKind.SENDER,
+                    scopeValue = "news@example.com",
+                    deliveryMode = DeliveryMode.SCHEDULED_DIGEST,
+                )
+            val blockedRule =
+                baseGateway.setStreamRule(
+                    accountId = "acc-1",
+                    scopeKind = StreamScopeKind.SENDER,
+                    scopeValue = "spam@example.com",
+                    deliveryMode = DeliveryMode.BLOCK,
+                )
+
+            val vm = SettingsViewModel(repo, settings)
+            val collectJob = backgroundScope.launch { vm.uiState.collect {} }
+            advanceUntilIdle()
+
+            // Known MailCoreException maps to its dedicated resource and never leaks raw detail
+            nextError = MailCoreException.Storage("sqlite disk I/O error at page 42")
+            vm.updateStreamRuleMode(cadenceRule, DeliveryMode.SILENT_IN_INBOX)
+            advanceUntilIdle()
+            assertNull(vm.uiState.value.error)
+            assertEquals(R.string.error_storage, vm.uiState.value.errorRes)
+            vm.clearStatusAndError()
+            advanceUntilIdle()
+
+            // Unknown exception falls back to thread_error_update_cadence without leaking raw message
+            nextError = IllegalStateException("internal raw exception")
+            vm.deleteStreamRule(cadenceRule.id)
+            advanceUntilIdle()
+            assertNull(vm.uiState.value.error)
+            assertEquals(R.string.thread_error_update_cadence, vm.uiState.value.errorRes)
+            vm.clearStatusAndError()
+            advanceUntilIdle()
+
+            // Unknown exception in unblockRule falls back to thread_error_unblock_sender without raw message
+            nextError = IllegalStateException("raw unblock failure")
+            vm.unblockRule(blockedRule)
+            advanceUntilIdle()
+            assertNull(vm.uiState.value.error)
+            assertEquals(R.string.thread_error_unblock_sender, vm.uiState.value.errorRes)
+            vm.clearStatusAndError()
+            advanceUntilIdle()
+
+            // Known MailCoreException in unblockRule maps to its localized resource
+            nextError = MailCoreException.Network("connection reset by peer")
+            vm.unblockRule(blockedRule)
+            advanceUntilIdle()
+            assertNull(vm.uiState.value.error)
+            assertEquals(R.string.error_network, vm.uiState.value.errorRes)
+
+            collectJob.cancel()
         }
 }

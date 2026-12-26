@@ -42,6 +42,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -98,6 +99,8 @@ import top.xihale.puremail.push.requestIgnoreBatteryOptimizations
 import top.xihale.puremail.theme.LocalIs24HourClock
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.theme.accountColorFromArgb
+import top.xihale.puremail.ui.components.ConfirmDialog
+import top.xihale.puremail.ui.components.PureMailSnackbarHost
 import top.xihale.puremail.ui.components.SectionCard
 import top.xihale.puremail.ui.components.SectionHeader
 import top.xihale.puremail.ui.components.SectionItem
@@ -430,12 +433,22 @@ fun ReadingSettingsScreen(
         TrustedImageSendersSheet(
             trustedSenders = settings.allowedRemoteImageSenders,
             onRemoveSender = viewModel::removeAllowedRemoteImageSender,
-            onClearAll = viewModel::clearAllowedRemoteImageSenders,
+            onClearAll = {
+                viewModel.clearAllowedRemoteImageSenders()
+                managingTrustedImageSenders = false
+            },
             onDismiss = { managingTrustedImageSenders = false },
         )
     }
 
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    SettingsFeedbackHost(
+        state = state,
+        snackbarHostState = snackbarHostState,
+        onClearFeedback = viewModel::clearStatusAndError,
+    )
 
     Scaffold(
         modifier =
@@ -443,6 +456,7 @@ fun ReadingSettingsScreen(
                 .fillMaxSize()
                 .nestedScroll(scrollBehavior.nestedScrollConnection),
         containerColor = MaterialTheme.colorScheme.surface,
+        snackbarHost = { PureMailSnackbarHost(snackbarHostState) },
         topBar = {
             SettingsSubpageTopBar(
                 title = stringResource(R.string.settings_reading_title),
@@ -629,6 +643,8 @@ private fun TrustedImageSendersSheet(
     onDismiss: () -> Unit,
 ) {
     val sortedSenders = remember(trustedSenders) { trustedSenders.sorted() }
+    var confirmingClearAll by remember { mutableStateOf(false) }
+
     StationeryModalBottomSheet(onDismiss = onDismiss) { _ ->
         Column(
             modifier =
@@ -651,7 +667,7 @@ private fun TrustedImageSendersSheet(
                     modifier = Modifier.weight(1f),
                 )
                 if (sortedSenders.isNotEmpty()) {
-                    TextButton(onClick = onClearAll, shape = CircleShape) {
+                    TextButton(onClick = { confirmingClearAll = true }, shape = CircleShape) {
                         Text(stringResource(R.string.settings_reading_trusted_image_senders_clear_all))
                     }
                 }
@@ -726,6 +742,21 @@ private fun TrustedImageSendersSheet(
                 }
             }
         }
+    }
+
+    if (confirmingClearAll) {
+        ConfirmDialog(
+            title = stringResource(R.string.settings_reading_trusted_image_senders_clear_dialog_title),
+            message = stringResource(R.string.settings_reading_trusted_image_senders_clear_dialog_message),
+            confirmLabel = stringResource(R.string.settings_reading_trusted_image_senders_clear_all),
+            isDestructive = true,
+            icon = Icons.Rounded.DeleteOutline,
+            onConfirm = {
+                confirmingClearAll = false
+                onClearAll()
+            },
+            onDismiss = { confirmingClearAll = false },
+        )
     }
 }
 
@@ -836,6 +867,7 @@ fun NotificationsSettingsScreen(
     var pickingTriageAction by remember { mutableStateOf(false) }
     var pickingChannelAccountForCategory by remember { mutableStateOf<Category?>(null) }
     var editingStreamRule by remember { mutableStateOf<StreamRule?>(null) }
+    var pendingDeleteStreamRule by remember { mutableStateOf<StreamRule?>(null) }
     var expandedAccountId by rememberSaveable { mutableStateOf<String?>(null) }
 
     LaunchedEffect(state.accounts) {
@@ -865,6 +897,27 @@ fun NotificationsSettingsScreen(
                 editingStreamRule = null
             },
             onDismiss = { editingStreamRule = null },
+        )
+    }
+
+    pendingDeleteStreamRule?.let { rule ->
+        val scopeLabel = rule.scopeKind.displayLabel()
+        val formattedScopeValue = formatStreamScopeValue(rule.scopeKind, rule.scopeValue)
+        ConfirmDialog(
+            title = stringResource(R.string.settings_notifications_cadence_delete_dialog_title),
+            message =
+                stringResource(
+                    R.string.settings_notifications_cadence_delete_dialog_message,
+                    "$scopeLabel · $formattedScopeValue",
+                ),
+            confirmLabel = stringResource(R.string.settings_notifications_cadence_reset),
+            isDestructive = true,
+            icon = Icons.Outlined.DeleteOutline,
+            onConfirm = {
+                pendingDeleteStreamRule = null
+                viewModel.deleteStreamRule(rule.id)
+            },
+            onDismiss = { pendingDeleteStreamRule = null },
         )
     }
 
@@ -945,6 +998,13 @@ fun NotificationsSettingsScreen(
     }
 
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    SettingsFeedbackHost(
+        state = state,
+        snackbarHostState = snackbarHostState,
+        onClearFeedback = viewModel::clearStatusAndError,
+    )
 
     Scaffold(
         modifier =
@@ -952,6 +1012,7 @@ fun NotificationsSettingsScreen(
                 .fillMaxSize()
                 .nestedScroll(scrollBehavior.nestedScrollConnection),
         containerColor = MaterialTheme.colorScheme.surface,
+        snackbarHost = { PureMailSnackbarHost(snackbarHostState) },
         topBar = {
             SettingsSubpageTopBar(
                 title = stringResource(R.string.settings_notifications_title),
@@ -1460,7 +1521,7 @@ fun NotificationsSettingsScreen(
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
-                        IconButton(onClick = { viewModel.deleteStreamRule(rule.id) }) {
+                        IconButton(onClick = { pendingDeleteStreamRule = rule }) {
                             Icon(
                                 imageVector = Icons.Outlined.DeleteOutline,
                                 contentDescription = stringResource(R.string.settings_notifications_cadence_reset),

@@ -716,6 +716,8 @@
     <string name="settings_reading_trusted_image_senders_description">即使关闭全局加载远程图片，来自这些发件人的远程图片也会自动加载。</string>
     <string name="settings_reading_trusted_image_senders_empty_detail">在邮件顶部横幅中点击“始终显示此发件人的图片”即可添加受信任发件人。</string>
     <string name="settings_reading_trusted_image_senders_clear_all">全部清除</string>
+    <string name="settings_reading_trusted_image_senders_clear_dialog_title">清除所有受信任发件人？</string>
+    <string name="settings_reading_trusted_image_senders_clear_dialog_message">来自这些发件人的远程图片将不再自动加载。</string>
     <string name="settings_reading_trusted_image_senders_remove_cd">移除 %1$s</string>
     <string name="settings_reading_contact_pictures_title">联系人头像</string>
     <string name="settings_reading_contact_pictures_subtitle">在可用时显示发件人头像</string>
@@ -812,6 +814,8 @@
     <string name="settings_status_signature_saved">签名已保存</string>
     <string name="settings_error_invalid_alias">请输入有效的别名邮箱地址。</string>
     <string name="settings_status_alias_added">别名已添加</string>
+    <string name="settings_status_alias_removed">别名已移除</string>
+    <string name="settings_status_trusted_image_senders_cleared">已清除受信任的图片发件人</string>
     <string name="settings_status_servers_saved">服务器设置已保存</string>
     <string name="settings_error_update_servers">更新服务器设置失败</string>
 
@@ -908,6 +912,8 @@
     <string name="account_footer_subtitle">邮件末尾附加 PureMail 落款</string>
     <string name="account_section_aliases">发件人别名</string>
     <string name="account_remove_alias_cd">移除别名</string>
+    <string name="account_remove_alias_dialog_title">移除别名？</string>
+    <string name="account_remove_alias_dialog_message">确定将 %1$s 从发件人别名中移除吗？</string>
     <string name="account_aliases_empty">暂无别名。</string>
     <string name="account_add_alias_button">添加发件人别名</string>
     <string name="account_add_alias_dialog_title">添加别名</string>
@@ -1145,6 +1151,8 @@
     <string name="settings_notifications_cadence_empty_subtitle">默认即时提醒，可在会话菜单中调整。</string>
     <string name="settings_notifications_cadence_all_accounts">所有账号</string>
     <string name="settings_notifications_cadence_reset">重置</string>
+    <string name="settings_notifications_cadence_delete_dialog_title">重置送达频率？</string>
+    <string name="settings_notifications_cadence_delete_dialog_message">匹配 %1$s 的邮件将恢复默认通知送达方式。</string>
     <string name="settings_notifications_cadence_edit_title">编辑频率</string>
     <string name="settings_notifications_cadence_updated">已更新</string>
     <string name="settings_notifications_cadence_deleted">已恢复默认</string>

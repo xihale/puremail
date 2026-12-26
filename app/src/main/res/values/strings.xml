@@ -716,6 +716,8 @@
     <string name="settings_reading_trusted_image_senders_description">Remote images from these senders load automatically even when global loading is off.</string>
     <string name="settings_reading_trusted_image_senders_empty_detail">Tap “Always show from this sender” in a message banner to trust a sender.</string>
     <string name="settings_reading_trusted_image_senders_clear_all">Clear all</string>
+    <string name="settings_reading_trusted_image_senders_clear_dialog_title">Clear all trusted senders?</string>
+    <string name="settings_reading_trusted_image_senders_clear_dialog_message">Remote images from these senders will no longer load automatically.</string>
     <string name="settings_reading_trusted_image_senders_remove_cd">Remove %1$s</string>
     <string name="settings_reading_contact_pictures_title">Contact pictures</string>
     <string name="settings_reading_contact_pictures_subtitle">Show sender avatars when available</string>
@@ -812,6 +814,8 @@
     <string name="settings_status_signature_saved">Signature saved</string>
     <string name="settings_error_invalid_alias">Enter a valid alias email address.</string>
     <string name="settings_status_alias_added">Alias added</string>
+    <string name="settings_status_alias_removed">Alias removed</string>
+    <string name="settings_status_trusted_image_senders_cleared">Trusted image senders cleared</string>
     <string name="settings_status_servers_saved">Server settings saved</string>
     <string name="settings_error_update_servers">Failed to update server settings</string>
 
@@ -908,6 +912,8 @@
     <string name="account_footer_subtitle">Append PureMail signature</string>
     <string name="account_section_aliases">Send-as aliases</string>
     <string name="account_remove_alias_cd">Remove alias</string>
+    <string name="account_remove_alias_dialog_title">Remove alias?</string>
+    <string name="account_remove_alias_dialog_message">Remove %1$s from your send-as aliases?</string>
     <string name="account_aliases_empty">No aliases yet.</string>
     <string name="account_add_alias_button">Add send-as alias</string>
     <string name="account_add_alias_dialog_title">Add alias</string>
@@ -1145,6 +1151,8 @@
     <string name="settings_notifications_cadence_empty_subtitle">Defaults to Instant. Adjust from any thread menu.</string>
     <string name="settings_notifications_cadence_all_accounts">All accounts</string>
     <string name="settings_notifications_cadence_reset">Reset</string>
+    <string name="settings_notifications_cadence_delete_dialog_title">Reset delivery cadence?</string>
+    <string name="settings_notifications_cadence_delete_dialog_message">Messages matching %1$s will return to default notification delivery.</string>
     <string name="settings_notifications_cadence_edit_title">Edit cadence</string>
     <string name="settings_notifications_cadence_updated">Updated</string>
     <string name="settings_notifications_cadence_deleted">Reset to default</string>
