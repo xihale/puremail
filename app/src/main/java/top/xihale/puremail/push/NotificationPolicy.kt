@@ -639,15 +639,36 @@ object NotificationPolicy {
             Category.PROMOTIONS -> "promotions"
         }
 
+    private fun hasActiveSenderBlock(
+        accountId: String,
+        normalizedSender: String?,
+        rules: List<StreamRule>,
+    ): Boolean {
+        if (normalizedSender == null) return false
+        val normalizedAccountId = accountId.trim().takeIf { it.isNotEmpty() }
+        return rules.any { rule ->
+            if (rule.scopeKind != StreamScopeKind.SENDER || rule.deliveryMode != DeliveryMode.BLOCK) {
+                return@any false
+            }
+            if (rule.scopeValue.trim().lowercase() != normalizedSender) {
+                return@any false
+            }
+            val ruleAccountId = rule.accountId?.trim()?.takeIf { it.isNotEmpty() }
+            ruleAccountId == null || (normalizedAccountId != null && ruleAccountId == normalizedAccountId)
+        }
+    }
+
     /**
-     * Resolves an explicit [DeliveryMode] override from [rules] in strict precedence order:
+     * Resolves an explicit [DeliveryMode] override from [rules] using block-first precedence:
+     * 0. Active `sender` [DeliveryMode.BLOCK] rule (global or scoped to [accountId]) always wins
+     *    over any cadence rule so blocking a sender silences notifications reliably.
      * 1. `stream` (canonical Rust stream key)
      * 2. `sender` (exact sender email)
      * 3. `domain` (sender domain)
      * 4. `category` (email category)
      *
-     * At each precedence tier, a rule scoped to [accountId] takes precedence over a global
-     * all-accounts rule (`accountId == null`). Rules scoped to other accounts are ignored.
+     * At each non-block precedence tier, a rule scoped to [accountId] takes precedence over a
+     * global all-accounts rule (`accountId == null`). Rules scoped to other accounts are ignored.
      * Returns `null` when no rule matches.
      */
     fun resolveDeliveryModeOverride(
@@ -661,6 +682,9 @@ object NotificationPolicy {
         val normalizedDomain = senderDomainFor(normalizedSender)
         val normalizedCategory = categoryScopeValue(category)
 
+        if (hasActiveSenderBlock(accountId, normalizedSender, rules)) {
+            return DeliveryMode.BLOCK
+        }
         rules.resolveEffectiveRule(accountId, StreamScopeKind.STREAM, streamKey)?.let { return it.deliveryMode }
         rules.resolveEffectiveRule(accountId, StreamScopeKind.SENDER, normalizedSender)?.let { return it.deliveryMode }
         rules.resolveEffectiveRule(accountId, StreamScopeKind.DOMAIN, normalizedDomain)?.let { return it.deliveryMode }
