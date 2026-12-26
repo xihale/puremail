@@ -1181,21 +1181,7 @@ class MailRepository(
         memoryCache.findThreadCategory(mailboxId, threadId)?.let { return it }
         return withContext(ioDispatcher) {
             runSuspendCatching {
-                gateway
-                    .listThreads(
-                        scope = ThreadScope.Mailbox(mailboxId),
-                        filter =
-                            ThreadFilter(
-                                unread = true,
-                                flagged = true,
-                                keepThreadIds = listOf(threadId),
-                            ),
-                        category = null,
-                        cursor = null,
-                        limit = 50,
-                    ).threads
-                    .firstOrNull { it.threadId == threadId }
-                    ?.category
+                gateway.threadCategory(mailboxId, threadId)
             }.getOrNull()
         }
     }

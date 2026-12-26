@@ -222,6 +222,7 @@ class ThreadViewModel(
                 _uiState.update { it.copy(isLoading = true, errorMessage = null, errorMessageRes = null) }
                 runSuspendCatching {
                     withContext(ioDispatcher) {
+                        val cachedCategory = mailRepository.cachedThreadCategory(mailboxId, threadId)
                         coroutineScope {
                             val emailsDeferred =
                                 async {
@@ -235,12 +236,6 @@ class ThreadViewModel(
                                         mailRepository.threadReminder(mailboxId, threadId)
                                     }.getOrDefault(ThreadReminder())
                                 }
-                            val categoryDeferred =
-                                async {
-                                    runSuspendCatching {
-                                        mailRepository.threadCategoryOrNull(mailboxId, threadId)
-                                    }.getOrNull()
-                                }
                             val emails = emailsDeferred.await()
                             val latest = emails.lastOrNull()
                             val initialBodyResult =
@@ -249,10 +244,16 @@ class ThreadViewModel(
                                         email.id to (body to prepareBodyMeta(body, email.subject))
                                     }
                                 }
+                            val streamKeyCategory =
+                                StreamScopeFormatter.parseCategoryFromStreamKey(latest?.streamKey)
                             val resolvedCategory =
-                                categoryDeferred.await()
+                                cachedCategory
                                     ?: latest?.category?.takeIf { it != Category.PRIMARY }
-                                    ?: StreamScopeFormatter.parseCategoryFromStreamKey(latest?.streamKey)
+                                    ?: streamKeyCategory?.takeIf { it != Category.PRIMARY }
+                                    ?: runSuspendCatching {
+                                        mailRepository.threadCategoryOrNull(mailboxId, threadId)
+                                    }.getOrNull()
+                                    ?: streamKeyCategory
                                     ?: latest?.category
                                     ?: Category.PRIMARY
                             ThreadLoadResult(

@@ -2351,6 +2351,18 @@ impl MailCore {
         })
     }
 
+    pub async fn thread_category(
+        &self,
+        mailbox_id: String,
+        thread_id: String,
+    ) -> CoreResult<Option<Category>> {
+        let (mailbox_id, thread_id) = (parse_id(&mailbox_id)?, parse_id(&thread_id)?);
+        let category = self
+            .blocking(move |engine| engine.thread_category(mailbox_id, thread_id))
+            .await?;
+        Ok(category.map(Into::into))
+    }
+
     pub async fn pending_reminders(&self) -> CoreResult<Vec<String>> {
         let email_ids = self.blocking(|engine| engine.pending_reminders()).await?;
         Ok(email_ids.iter().map(i64::to_string).collect())
