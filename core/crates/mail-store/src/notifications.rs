@@ -10,6 +10,7 @@ use crate::{EMAIL_COLUMNS, StorageResult, Store, email_from_row, placeholders};
 
 const MAX_RECENT_SUBJECTS: usize = 6;
 const STREAM_STATE_LOOKUP_CHUNK: usize = 400;
+const DELIVERED_DIGEST_RETENTION_MS: i64 = 30 * 24 * 60 * 60 * 1_000;
 
 const UPSERT_STREAM_NOTIFICATION_STATE_SQL: &str = "INSERT INTO stream_notification_state
    (account_id, stream_key, window_started_at,
@@ -458,9 +459,11 @@ impl Store {
         })
     }
 
-    /// Atomically returns all undelivered, still-unread due digest items (`scheduled_for <= now_ms`)
-    /// and marks all due rows as delivered at `now_ms`.
+    /// Atomically returns all undelivered, still-unread due digest items (`scheduled_for <= now_ms`),
+    /// marks all due rows as delivered at `now_ms`, and prunes delivered rows older than the
+    /// retention window.
     pub fn drain_due_digest_items(&self, now_ms: i64) -> Result<Vec<DigestItem>> {
+        let prune_before_ms = now_ms.saturating_sub(DELIVERED_DIGEST_RETENTION_MS);
         self.write(|transaction| {
             let items = {
                 let mut statement = transaction
@@ -511,6 +514,15 @@ impl Store {
                 .execute([now_ms])
                 .storage()?;
 
+            transaction
+                .prepare_cached(
+                    "DELETE FROM digest_queue
+                     WHERE delivered_at IS NOT NULL AND delivered_at < ?1",
+                )
+                .storage()?
+                .execute([prune_before_ms])
+                .storage()?;
+
             Ok(items)
         })
     }
@@ -526,7 +538,7 @@ mod tests {
         StreamStateKey, now_millis,
     };
 
-    use super::MAX_RECENT_SUBJECTS;
+    use super::{DELIVERED_DIGEST_RETENTION_MS, MAX_RECENT_SUBJECTS};
     use crate::Store;
     use crate::test_support::{account, store as new_test_store};
 
@@ -684,6 +696,162 @@ mod tests {
         let due_later = reopened.drain_due_digest_items(6_000).unwrap();
         assert_eq!(due_later.len(), 1);
         assert_eq!(due_later[0].message.email.id, taken[1].email.id);
+    }
+
+    #[test]
+    fn drain_due_digest_items_prunes_old_delivered_rows_while_preserving_recent_and_future() {
+        let (_dir, store, inbox_id) = setup_store_with_inbox("acc-1");
+        let base_ts: i64 = 1_700_000_000_000;
+        let stream_key = "sender:notify@alerts.example.test|updates|auto";
+
+        store
+            .insert_messages(
+                "acc-1",
+                inbox_id,
+                &[
+                    fetched(101, "Old delivered", base_ts, None),
+                    fetched(102, "Boundary delivered", base_ts + 1_000, None),
+                    fetched(103, "Recent delivered", base_ts + 2_000, None),
+                    fetched(104, "Future undelivered", base_ts + 3_000, None),
+                ],
+            )
+            .unwrap();
+        let taken = store.take_new_mail("acc-1").unwrap();
+        assert_eq!(taken.len(), 4);
+
+        let old_email = &taken[0].email;
+        let boundary_email = &taken[1].email;
+        let recent_email = &taken[2].email;
+        let future_email = &taken[3].email;
+
+        let drain_now = base_ts + DELIVERED_DIGEST_RETENTION_MS + 10_000;
+        let old_delivered_at = drain_now - DELIVERED_DIGEST_RETENTION_MS - 1;
+        let boundary_delivered_at = drain_now - DELIVERED_DIGEST_RETENTION_MS;
+        let recent_delivered_at = drain_now - 60_000;
+        let future_scheduled_for = drain_now + 60_000;
+
+        // Enqueue and drain the old row so delivered_at = old_delivered_at.
+        store
+            .enqueue_digest_item(
+                "acc-1",
+                old_email.id,
+                stream_key,
+                old_email.thread_id,
+                inbox_id,
+                Category::Updates,
+                old_delivered_at - 1_000,
+            )
+            .unwrap();
+        assert_eq!(
+            store
+                .drain_due_digest_items(old_delivered_at)
+                .unwrap()
+                .len(),
+            1
+        );
+
+        // Enqueue and drain the exact-boundary row so delivered_at = drain_now - retention.
+        store
+            .enqueue_digest_item(
+                "acc-1",
+                boundary_email.id,
+                stream_key,
+                boundary_email.thread_id,
+                inbox_id,
+                Category::Updates,
+                boundary_delivered_at - 1_000,
+            )
+            .unwrap();
+        assert_eq!(
+            store
+                .drain_due_digest_items(boundary_delivered_at)
+                .unwrap()
+                .len(),
+            1
+        );
+
+        // Enqueue and drain the recent row so delivered_at = recent_delivered_at.
+        store
+            .enqueue_digest_item(
+                "acc-1",
+                recent_email.id,
+                stream_key,
+                recent_email.thread_id,
+                inbox_id,
+                Category::Updates,
+                recent_delivered_at - 1_000,
+            )
+            .unwrap();
+        assert_eq!(
+            store
+                .drain_due_digest_items(recent_delivered_at)
+                .unwrap()
+                .len(),
+            1
+        );
+
+        // Enqueue a future undelivered row.
+        store
+            .enqueue_digest_item(
+                "acc-1",
+                future_email.id,
+                stream_key,
+                future_email.thread_id,
+                inbox_id,
+                Category::Updates,
+                future_scheduled_for,
+            )
+            .unwrap();
+
+        // Drain at drain_now: no items are due yet, but the expired delivered row must be pruned.
+        assert!(store.drain_due_digest_items(drain_now).unwrap().is_empty());
+
+        let remaining_rows: Vec<(i64, Option<i64>)> = {
+            let conn = store.read();
+            let mut stmt = conn
+                .prepare("SELECT email_id, delivered_at FROM digest_queue ORDER BY email_id")
+                .unwrap();
+            stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap()
+        };
+        assert_eq!(
+            remaining_rows,
+            vec![
+                (boundary_email.id, Some(boundary_delivered_at)),
+                (recent_email.id, Some(recent_delivered_at)),
+                (future_email.id, None),
+            ],
+            "only delivered rows strictly older than retention cutoff should be pruned"
+        );
+
+        // Re-enqueueing a recently delivered email within the retention window must preserve
+        // delivered_at and NOT re-deliver it.
+        store
+            .enqueue_digest_item(
+                "acc-1",
+                recent_email.id,
+                stream_key,
+                recent_email.thread_id,
+                inbox_id,
+                Category::Updates,
+                drain_now,
+            )
+            .unwrap();
+        assert!(
+            store
+                .drain_due_digest_items(drain_now + 1)
+                .unwrap()
+                .is_empty()
+        );
+
+        // Advancing time past future_scheduled_for delivers the future undelivered row.
+        let due_future = store
+            .drain_due_digest_items(future_scheduled_for + 1)
+            .unwrap();
+        assert_eq!(due_future.len(), 1);
+        assert_eq!(due_future[0].message.email.id, future_email.id);
     }
 
     #[test]
