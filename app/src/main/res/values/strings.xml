@@ -1245,6 +1245,7 @@
     <string name="schedule_send_snackbar">Scheduled for %1$s</string>
     <string name="schedule_send_snackbar_undo">Undo</string>
     <string name="schedule_send_snackbar_undone">Scheduled send moved to Drafts</string>
+    <string name="schedule_send_snackbar_undo_failed">Could not cancel scheduled send</string>
     <string name="outbox_title">Outbox</string>
     <string name="outbox_back">Back</string>
     <string name="outbox_retry_all">Retry all</string>

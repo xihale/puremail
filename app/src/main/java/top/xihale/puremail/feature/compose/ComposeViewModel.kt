@@ -2072,10 +2072,14 @@ class ComposeViewModel(
         return DraftPersistOutcome.Failed
     }
 
-    fun send() {
-        autosaveJob?.cancel()
-        if (_uiState.value.isSubmitting || _uiState.value.isLoading) return
-        if (!commitPendingInputs()) return
+    /**
+     * Validates account, pending recipient inputs, recipient presence, and 25 MB total attachment
+     * size before opening the schedule sheet or submitting a message.
+     * Returns the validated account ID if ready, or `null` after populating the inline error state.
+     */
+    private fun validateReadyToSend(): String? {
+        if (_uiState.value.isSubmitting || _uiState.value.isLoading) return null
+        if (!commitPendingInputs()) return null
         val state = _uiState.value
         val accountId = state.selectedAccountId
         if (accountId == null) {
@@ -2086,7 +2090,7 @@ class ComposeViewModel(
                     errorArg = null,
                 )
             }
-            return
+            return null
         }
         if (state.to.isEmpty() && state.cc.isEmpty() && state.bcc.isEmpty()) {
             _uiState.update {
@@ -2096,7 +2100,7 @@ class ComposeViewModel(
                     errorArg = null,
                 )
             }
-            return
+            return null
         }
         if (state.totalAttachmentBytes > MAX_COMPOSE_ATTACHMENT_BYTES) {
             _uiState.update {
@@ -2106,8 +2110,32 @@ class ComposeViewModel(
                     errorArg = null,
                 )
             }
-            return
+            return null
         }
+        return accountId
+    }
+
+    /**
+     * Pre-validates the current draft before opening [ScheduleSendSheet].
+     * Clears stale inline errors and returns `true` only when the draft is ready to schedule.
+     */
+    fun prepareScheduleSend(): Boolean {
+        validateReadyToSend() ?: return false
+        if (_uiState.value.error != null || _uiState.value.errorResId != null) {
+            _uiState.update {
+                it.copy(
+                    error = null,
+                    errorResId = null,
+                    errorArg = null,
+                )
+            }
+        }
+        return true
+    }
+
+    fun send() {
+        autosaveJob?.cancel()
+        val accountId = validateReadyToSend() ?: return
 
         val undoDelaySeconds = settingsRepository.settings.value.undoSendDelaySeconds
         _uiState.update {
@@ -2191,40 +2219,7 @@ class ComposeViewModel(
 
     fun scheduleSend(scheduledAtMillis: Long) {
         autosaveJob?.cancel()
-        if (_uiState.value.isSubmitting || _uiState.value.isLoading) return
-        if (!commitPendingInputs()) return
-        val state = _uiState.value
-        val accountId = state.selectedAccountId
-        if (accountId == null) {
-            _uiState.update {
-                it.copy(
-                    error = "Add an email account before sending.",
-                    errorResId = R.string.compose_error_no_account_send,
-                    errorArg = null,
-                )
-            }
-            return
-        }
-        if (state.to.isEmpty() && state.cc.isEmpty() && state.bcc.isEmpty()) {
-            _uiState.update {
-                it.copy(
-                    error = "Add at least one recipient.",
-                    errorResId = R.string.compose_error_no_recipient,
-                    errorArg = null,
-                )
-            }
-            return
-        }
-        if (state.totalAttachmentBytes > MAX_COMPOSE_ATTACHMENT_BYTES) {
-            _uiState.update {
-                it.copy(
-                    error = "Attachments cannot exceed 25 MB total. Remove a file to continue.",
-                    errorResId = R.string.error_attachments_too_large,
-                    errorArg = null,
-                )
-            }
-            return
-        }
+        val accountId = validateReadyToSend() ?: return
         if (scheduledAtMillis <= System.currentTimeMillis()) {
             _uiState.update {
                 it.copy(

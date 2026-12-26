@@ -6,8 +6,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarData
@@ -34,6 +37,18 @@ import top.xihale.puremail.R
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.UndoEntry
 import top.xihale.puremail.feature.inbox.MailboxViewModel
+import top.xihale.puremail.ui.icons.Schedule
+
+/**
+ * Custom [SnackbarVisuals] for scheduled-send confirmations rendered as a floating dark slate pill
+ * with a leading schedule icon and Undo action button.
+ */
+data class ScheduledSendSnackbarVisuals(
+    override val message: String,
+    override val actionLabel: String?,
+    override val withDismissAction: Boolean = false,
+    override val duration: SnackbarDuration = SnackbarDuration.Long,
+) : SnackbarVisuals
 
 /**
  * Custom [SnackbarVisuals] carrying an optional leading spinner for timed-commit
@@ -106,11 +121,82 @@ fun PureMailSnackbarHost(
         hostState = hostState,
         modifier = modifier,
     ) { data ->
-        val undoVisuals = data.visuals as? UndoSnackbarVisuals
-        if (undoVisuals?.showProgress == true) {
-            UndoProgressSnackbar(data = data)
-        } else {
-            Snackbar(snackbarData = data)
+        when (val visuals = data.visuals) {
+            is UndoSnackbarVisuals if visuals.showProgress -> {
+                UndoProgressSnackbar(data = data)
+            }
+
+            is ScheduledSendSnackbarVisuals -> {
+                ScheduledSendPillSnackbar(data = data)
+            }
+
+            else -> {
+                Snackbar(snackbarData = data)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ScheduledSendPillSnackbar(
+    data: SnackbarData,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.inverseSurface,
+        contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+        shadowElevation = 6.dp,
+    ) {
+        Row(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(
+                modifier =
+                    Modifier
+                        .weight(1f)
+                        .padding(vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Schedule,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.inverseOnSurface,
+                    modifier = Modifier.size(18.dp),
+                )
+                Text(
+                    text = data.visuals.message,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.inverseOnSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            val actionLabel = data.visuals.actionLabel
+            if (actionLabel != null) {
+                TextButton(
+                    onClick = { data.performAction() },
+                    shape = CircleShape,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                ) {
+                    Text(
+                        text = actionLabel,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.inversePrimary,
+                    )
+                }
+            }
         }
     }
 }

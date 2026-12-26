@@ -70,10 +70,8 @@ import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -452,54 +450,6 @@ fun MailboxScreen(
     val resolvedError =
         uiState.errorMessage?.takeIf { it.isNotBlank() }
             ?: uiState.errorMessageRes?.let { stringResource(it) }
-
-    // Outgoing message queued snackbar (from Compose)
-    LaunchedEffect(mailRepository) {
-        mailRepository.sendQueuedEvents.collect {
-            snackbarHostState.showSnackbar(
-                message = resources.getString(R.string.compose_queued_snackbar),
-                duration = SnackbarDuration.Short,
-            )
-        }
-    }
-
-    // Scheduled send confirmation snackbar with Undo action (from Compose)
-    LaunchedEffect(mailRepository) {
-        mailRepository.scheduledSendEvents.collect { event ->
-            val formattedTime =
-                top.xihale.puremail.feature.compose.formatScheduledSendTimestamp(
-                    epochMillis = event.scheduledAtMillis,
-                    timeFormat = settings.timeFormat,
-                    is24HourSystem =
-                        android.text.format.DateFormat
-                            .is24HourFormat(context),
-                )
-            val result =
-                snackbarHostState.showSnackbar(
-                    message = resources.getString(R.string.schedule_send_snackbar, formattedTime),
-                    actionLabel = resources.getString(R.string.schedule_send_snackbar_undo),
-                    duration = SnackbarDuration.Long,
-                )
-            if (result == SnackbarResult.ActionPerformed) {
-                val attachmentDir =
-                    java.io
-                        .File(context.cacheDir, "outbox_edit_attachments")
-                        .apply { mkdirs() }
-                        .absolutePath
-                try {
-                    mailRepository.cancelScheduledSend(event.opId, attachmentDir)
-                    snackbarHostState.showSnackbar(
-                        message = resources.getString(R.string.schedule_send_snackbar_undone),
-                        duration = SnackbarDuration.Short,
-                    )
-                } catch (e: kotlinx.coroutines.CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    // Ignore if already in flight or removed
-                }
-            }
-        }
-    }
 
     val accountById = remember(accounts) { accounts.associateBy { it.id } }
     val accountColorById =

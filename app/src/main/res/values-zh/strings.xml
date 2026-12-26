@@ -1245,6 +1245,7 @@
     <string name="schedule_send_snackbar">已安排在 %1$s 发送</string>
     <string name="schedule_send_snackbar_undo">撤销</string>
     <string name="schedule_send_snackbar_undone">定时邮件已移回草稿箱</string>
+    <string name="schedule_send_snackbar_undo_failed">无法取消定时发送</string>
     <string name="outbox_title">发件箱</string>
     <string name="outbox_back">返回</string>
     <string name="outbox_retry_all">全部重试</string>
