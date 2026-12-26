@@ -36,7 +36,7 @@ import top.xihale.puremail.theme.OpenMailboxSpacing
 fun <T> SingleChoicePickerDialog(
     title: String,
     options: List<T>,
-    selected: T,
+    selected: T?,
     optionLabel: @Composable (T) -> String,
     onSelect: (T) -> Unit,
     onDismiss: () -> Unit,

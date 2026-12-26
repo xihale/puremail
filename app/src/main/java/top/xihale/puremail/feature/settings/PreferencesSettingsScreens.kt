@@ -95,6 +95,7 @@ import top.xihale.puremail.push.canPostPromotedNotifications
 import top.xihale.puremail.push.isIgnoringBatteryOptimizations
 import top.xihale.puremail.push.isPromotedNotificationsSupported
 import top.xihale.puremail.push.openAppNotificationPromotionSettings
+import top.xihale.puremail.push.openAppNotificationSettings
 import top.xihale.puremail.push.openNotificationChannelSettings
 import top.xihale.puremail.push.requestIgnoreBatteryOptimizations
 import top.xihale.puremail.theme.LocalIs24HourClock
@@ -813,6 +814,7 @@ fun NotificationsSettingsScreen(
     var pickingDigestTime by remember { mutableStateOf(false) }
     var pickingBurstWindow by remember { mutableStateOf(false) }
     var pickingTriageAction by remember { mutableStateOf(false) }
+    var pickingChannelAccountForCategory by remember { mutableStateOf<Category?>(null) }
     var editingStreamRule by remember { mutableStateOf<StreamRule?>(null) }
     var expandedAccountId by rememberSaveable { mutableStateOf<String?>(null) }
 
@@ -903,6 +905,23 @@ fun NotificationsSettingsScreen(
             },
             onDismiss = { pickingTriageAction = false },
         )
+    }
+
+    pickingChannelAccountForCategory?.let { category ->
+        val connectedAccounts = state.accounts.filter { it.id.isNotBlank() }
+        if (connectedAccounts.size >= 2) {
+            CategoryChannelAccountPickerDialog(
+                category = category,
+                accounts = connectedAccounts,
+                onSelectAccount = { account ->
+                    pickingChannelAccountForCategory = null
+                    openAccountNotificationChannel(context, account, category)
+                },
+                onDismiss = { pickingChannelAccountForCategory = null },
+            )
+        } else {
+            pickingChannelAccountForCategory = null
+        }
     }
 
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
@@ -1227,6 +1246,17 @@ fun NotificationsSettingsScreen(
             }
 
             SectionHeader(stringResource(R.string.settings_notifications_section_categories))
+            Text(
+                text = stringResource(R.string.settings_notifications_categories_caption),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier =
+                    Modifier.padding(
+                        start = 24.dp,
+                        end = 24.dp,
+                        bottom = OpenMailboxSpacing.sm,
+                    ),
+            )
             SectionCard(
                 itemCount = Category.entries.size,
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -1234,14 +1264,37 @@ fun NotificationsSettingsScreen(
                 val category = Category.entries[index]
                 val enabled = category in settings.notificationCategories
                 val isSilent = category in settings.silentNotificationCategories
-                val channelId = NotificationHelper.channelIdForCategory(category)
+                val statusLabel =
+                    when {
+                        !enabled -> stringResource(R.string.settings_notifications_category_off)
+                        isSilent -> stringResource(R.string.settings_notifications_category_silent)
+                        else -> stringResource(R.string.settings_notifications_category_sound)
+                    }
+                val rowSubtitle =
+                    if (enabled) {
+                        stringResource(R.string.settings_notifications_category_subtitle_format, statusLabel)
+                    } else {
+                        statusLabel
+                    }
                 Row(
                     modifier =
                         Modifier
                             .fillMaxWidth()
                             .heightIn(min = 56.dp)
                             .clickable(enabled = settings.notificationsEnabled) {
-                                openNotificationChannelSettings(context, channelId)
+                                when (val action = resolveCategoryChannelTapAction(state.accounts)) {
+                                    is CategoryChannelTapAction.OpenAccountChannel -> {
+                                        openAccountNotificationChannel(context, action.account, category)
+                                    }
+
+                                    CategoryChannelTapAction.PickAccount -> {
+                                        pickingChannelAccountForCategory = category
+                                    }
+
+                                    CategoryChannelTapAction.OpenAppSettings -> {
+                                        openAppNotificationSettings(context)
+                                    }
+                                }
                             }.padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.md),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
@@ -1261,12 +1314,7 @@ fun NotificationsSettingsScreen(
                                 },
                         )
                         Text(
-                            text =
-                                when {
-                                    !enabled -> stringResource(R.string.settings_notifications_category_off)
-                                    isSilent -> stringResource(R.string.settings_notifications_category_silent)
-                                    else -> stringResource(R.string.settings_notifications_category_sound)
-                                },
+                            text = rowSubtitle,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -1601,6 +1649,52 @@ private fun PerAccountNotificationCard(
             }
         }
     }
+}
+
+internal sealed interface CategoryChannelTapAction {
+    data class OpenAccountChannel(
+        val account: Account,
+    ) : CategoryChannelTapAction
+
+    data object PickAccount : CategoryChannelTapAction
+
+    data object OpenAppSettings : CategoryChannelTapAction
+}
+
+internal fun resolveCategoryChannelTapAction(accounts: List<Account>): CategoryChannelTapAction {
+    val connectedAccounts = accounts.filter { it.id.isNotBlank() }
+    return when (connectedAccounts.size) {
+        0 -> CategoryChannelTapAction.OpenAppSettings
+        1 -> CategoryChannelTapAction.OpenAccountChannel(connectedAccounts.single())
+        else -> CategoryChannelTapAction.PickAccount
+    }
+}
+
+@Composable
+private fun CategoryChannelAccountPickerDialog(
+    category: Category,
+    accounts: List<Account>,
+    onSelectAccount: (Account) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    SingleChoicePickerDialog(
+        title = stringResource(R.string.settings_notifications_category_pick_account_title),
+        subtitle =
+            stringResource(
+                R.string.settings_notifications_category_pick_account_subtitle,
+                category.displayLabel(),
+            ),
+        options = accounts,
+        selected = null,
+        optionLabel = { account -> account.displayName.ifBlank { account.email } },
+        optionSubtitle = { account ->
+            val primaryLabel = account.displayName.ifBlank { account.email }
+            account.email.takeIf { it.isNotBlank() && it != primaryLabel }
+        },
+        onSelect = onSelectAccount,
+        onDismiss = onDismiss,
+        dismissLabel = stringResource(R.string.settings_cancel),
+    )
 }
 
 internal fun openAccountNotificationChannel(
