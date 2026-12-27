@@ -43,6 +43,7 @@ var (
 	}
 	imapTLSSessionCache = tls.NewLRUClientSessionCache(128)
 	pollCmdTimeout      = 15 * time.Second
+	setupStepTimeout    = stepTimeout
 )
 
 // mailboxState tracks the observed INBOX high-water marks across IDLE refreshes and reconnects.
@@ -522,37 +523,6 @@ func (w IDLEWatcher) runSession(
 		return false, fmt.Errorf("wait greeting: %w", err)
 	}
 
-	if err := runWithWatchdog(ctx, stepTimeout, abortConn, func() error {
-		return client.Login(spec.Username, spec.Password).Wait()
-	}); err != nil {
-		return false, fmt.Errorf("login: %w", err)
-	}
-	log.Printf("imap watcher [%s/%s]: logged in", accLogID, spec.Host)
-
-	// Explicitly request post-auth CAPABILITY because servers like QQ Mail omit IDLE
-	// from the pre-auth greeting banner and only advertise it in CAPABILITY responses.
-	var caps goimap.CapSet
-	if err := runWithWatchdog(ctx, stepTimeout, abortConn, func() error {
-		var capErr error
-		caps, capErr = client.Capability().Wait()
-		return capErr
-	}); err != nil {
-		log.Printf("imap watcher [%s/%s]: capability query failed (%v), falling back to cached caps", accLogID, spec.Host, err)
-		caps = client.Caps()
-	}
-	hasIdle := caps != nil && caps.Has(goimap.CapIdle)
-
-	// Use read-only EXAMINE (SelectOptions{ReadOnly: true}) for least privilege so the
-	// watcher never mutates mailbox state or \Seen flags.
-	var selectData *goimap.SelectData
-	if err := runWithWatchdog(ctx, stepTimeout, abortConn, func() error {
-		var selErr error
-		selectData, selErr = client.Select(mailbox, &goimap.SelectOptions{ReadOnly: true}).Wait()
-		return selErr
-	}); err != nil {
-		return false, fmt.Errorf("examine %s: %w", mailbox, err)
-	}
-
 	wakeupSem := make(chan struct{}, maxConcurrentWakeup)
 	fireWakeup := func(uid uint32) {
 		select {
@@ -577,20 +547,18 @@ func (w IDLEWatcher) runSession(
 		}(payload)
 	}
 
-	selCount := selectData.NumMessages
-	missedDuringReconnect := state.observe(&selCount, selectData.UIDNext)
-	log.Printf(
-		"imap watcher [%s/%s]: examined %s (messages=%d, uidnext=%d, idle=%v)",
+	connected, hasIdle, err := setupPostGreetingSession(
+		ctx,
+		client,
+		abortConn,
 		accLogID,
-		spec.Host,
+		spec,
 		mailbox,
-		selectData.NumMessages,
-		selectData.UIDNext,
-		hasIdle,
+		state,
+		fireWakeup,
 	)
-	if missedDuringReconnect {
-		log.Printf("imap watcher [%s/%s]: detected new mail on reconnect examine; firing wakeup", accLogID, spec.Host)
-		fireWakeup(uint32(state.lastUIDNext))
+	if err != nil {
+		return connected, err
 	}
 
 	if hasIdle {
@@ -623,6 +591,69 @@ func (w IDLEWatcher) runSession(
 		fireWakeup,
 	)
 	return true, err
+}
+
+func setupPostGreetingSession(
+	ctx context.Context,
+	client *imapclient.Client,
+	abortConn func(),
+	accLogID string,
+	spec AccountSpec,
+	mailbox string,
+	state *mailboxState,
+	fireWakeup func(uid uint32),
+) (connected bool, hasIdle bool, err error) {
+	if err := runWithWatchdog(ctx, setupStepTimeout, abortConn, func() error {
+		return client.Login(spec.Username, spec.Password).Wait()
+	}); err != nil {
+		return false, false, fmt.Errorf("login: %w", err)
+	}
+	log.Printf("imap watcher [%s/%s]: logged in", accLogID, spec.Host)
+
+	// Use read-only EXAMINE (SelectOptions{ReadOnly: true}) for least privilege so the
+	// watcher never mutates mailbox state or \Seen flags. Running EXAMINE immediately
+	// after LOGIN lets reconnect missed-mail detection fire without waiting on CAPABILITY.
+	var selectData *goimap.SelectData
+	if err := runWithWatchdog(ctx, setupStepTimeout, abortConn, func() error {
+		var selErr error
+		selectData, selErr = client.Select(mailbox, &goimap.SelectOptions{ReadOnly: true}).Wait()
+		return selErr
+	}); err != nil {
+		return false, false, fmt.Errorf("examine %s: %w", mailbox, err)
+	}
+
+	selCount := selectData.NumMessages
+	missedDuringReconnect := state.observe(&selCount, selectData.UIDNext)
+	if missedDuringReconnect {
+		log.Printf("imap watcher [%s/%s]: detected new mail on reconnect examine; firing wakeup", accLogID, spec.Host)
+		if fireWakeup != nil {
+			fireWakeup(uint32(state.lastUIDNext))
+		}
+	}
+
+	// Reuse post-auth capabilities cached from LOGIN [CAPABILITY ...] responses, or
+	// await go-imap/v2's background CAPABILITY refresh when LOGIN omits them.
+	// Reading Caps() after EXAMINE avoids racing with Login().Wait() returning before
+	// imapclient invalidates pre-auth capabilities.
+	var caps goimap.CapSet
+	if err := runWithWatchdog(ctx, setupStepTimeout, abortConn, func() error {
+		caps = client.Caps()
+		return nil
+	}); err != nil {
+		return true, false, fmt.Errorf("capabilities: %w", err)
+	}
+	hasIdle = caps != nil && caps.Has(goimap.CapIdle)
+
+	log.Printf(
+		"imap watcher [%s/%s]: examined %s (messages=%d, uidnext=%d, idle=%v)",
+		accLogID,
+		spec.Host,
+		mailbox,
+		selectData.NumMessages,
+		selectData.UIDNext,
+		hasIdle,
+	)
+	return true, hasIdle, nil
 }
 
 func handleUnilateralUpdate(count uint32, state *mailboxState, fireWakeup func(uid uint32)) {

@@ -1330,3 +1330,581 @@ func BenchmarkPollMailboxStatusSimulatedRTT(b *testing.B) {
 		b.StopTimer()
 	})
 }
+
+func TestSetupPostGreetingSessionReusesLoginCapabilityCode(t *testing.T) {
+	cConn, sConn := net.Pipe()
+	serverErr := make(chan error, 1)
+	var (
+		mu       sync.Mutex
+		seenCmds []string
+	)
+
+	go func() {
+		defer sConn.Close()
+		if _, err := sConn.Write([]byte("* OK [CAPABILITY IMAP4rev1] fake ready\r\n")); err != nil {
+			serverErr <- fmt.Errorf("write greeting: %w", err)
+			return
+		}
+		reader := bufio.NewReader(sConn)
+		for {
+			line, err := reader.ReadString('\n')
+			if err != nil {
+				serverErr <- nil
+				return
+			}
+			fields := strings.Fields(strings.TrimSpace(line))
+			if len(fields) < 2 {
+				continue
+			}
+			tag := fields[0]
+			cmd := strings.ToUpper(fields[1])
+			mu.Lock()
+			seenCmds = append(seenCmds, cmd)
+			mu.Unlock()
+
+			switch cmd {
+			case "LOGIN":
+				if _, err := fmt.Fprintf(sConn, "%s OK [CAPABILITY IMAP4rev1 IDLE] Logged in\r\n", tag); err != nil {
+					serverErr <- fmt.Errorf("write LOGIN response: %w", err)
+					return
+				}
+			case "EXAMINE":
+				if _, err := fmt.Fprintf(sConn, "* 7 EXISTS\r\n* OK [UIDNEXT 42] Predicted next UID\r\n%s OK [READ-ONLY] EXAMINE completed\r\n", tag); err != nil {
+					serverErr <- fmt.Errorf("write EXAMINE response: %w", err)
+					return
+				}
+			default:
+				serverErr <- fmt.Errorf("unexpected command %q on wire", cmd)
+				return
+			}
+		}
+	}()
+
+	client := imapclient.New(cConn, nil)
+	defer func() {
+		_ = cConn.Close()
+		_ = sConn.Close()
+		_ = client.Close()
+	}()
+	if err := client.WaitGreeting(); err != nil {
+		t.Fatalf("WaitGreeting: %v", err)
+	}
+
+	abort := func() {
+		_ = cConn.Close()
+		_ = client.Close()
+	}
+
+	state := &mailboxState{initialized: true, lastCount: 5, lastUIDNext: 10}
+	var wakeups []uint32
+	connected, hasIdle, err := setupPostGreetingSession(
+		context.Background(),
+		client,
+		abort,
+		"acc-test",
+		AccountSpec{Host: "imap.example.com", Username: "alice", Password: "secret"},
+		"INBOX",
+		state,
+		func(uid uint32) { wakeups = append(wakeups, uid) },
+	)
+	if err != nil {
+		t.Fatalf("setupPostGreetingSession returned unexpected error: %v", err)
+	}
+	if !connected {
+		t.Fatal("expected connected=true")
+	}
+	if !hasIdle {
+		t.Fatal("expected hasIdle=true from LOGIN [CAPABILITY IMAP4rev1 IDLE]")
+	}
+	if state.lastCount != 7 || state.lastUIDNext != 42 {
+		t.Fatalf("expected state (count=7, uidNext=42), got (count=%d, uidNext=%d)", state.lastCount, state.lastUIDNext)
+	}
+	if len(wakeups) != 1 || wakeups[0] != 42 {
+		t.Fatalf("expected single reconnect wakeup with uid=42, got %v", wakeups)
+	}
+
+	_ = cConn.Close()
+	if srvErr := <-serverErr; srvErr != nil {
+		t.Fatalf("fake server failed: %v", srvErr)
+	}
+
+	mu.Lock()
+	gotCmds := append([]string(nil), seenCmds...)
+	mu.Unlock()
+	if len(gotCmds) != 2 || gotCmds[0] != "LOGIN" || gotCmds[1] != "EXAMINE" {
+		t.Fatalf("expected wire commands [LOGIN EXAMINE] with 0 CAPABILITY commands, got %v", gotCmds)
+	}
+}
+
+func TestSetupPostGreetingSessionExaminesBeforeCapabilityRefresh(t *testing.T) {
+	cConn, sConn := net.Pipe()
+	serverErr := make(chan error, 1)
+	wakeupFired := make(chan uint32, 1)
+	capReplySent := make(chan struct{})
+
+	var (
+		mu       sync.Mutex
+		writeMu  sync.Mutex
+		capCount int
+		seenCmds []string
+	)
+	writeServer := func(format string, args ...any) error {
+		writeMu.Lock()
+		defer writeMu.Unlock()
+		_, err := fmt.Fprintf(sConn, format, args...)
+		return err
+	}
+
+	go func() {
+		defer sConn.Close()
+		if err := writeServer("* OK [CAPABILITY IMAP4rev1] fake ready\r\n"); err != nil {
+			serverErr <- fmt.Errorf("write greeting: %w", err)
+			return
+		}
+		reader := bufio.NewReader(sConn)
+		var capWG sync.WaitGroup
+		defer capWG.Wait()
+
+		for {
+			line, err := reader.ReadString('\n')
+			if err != nil {
+				serverErr <- nil
+				return
+			}
+			fields := strings.Fields(strings.TrimSpace(line))
+			if len(fields) < 2 {
+				continue
+			}
+			tag := fields[0]
+			cmd := strings.ToUpper(fields[1])
+			mu.Lock()
+			seenCmds = append(seenCmds, cmd)
+			if cmd == "CAPABILITY" {
+				capCount++
+			}
+			mu.Unlock()
+
+			switch cmd {
+			case "LOGIN":
+				// QQ Mail pattern: LOGIN OK without [CAPABILITY ...] response code.
+				if err := writeServer("%s OK Logged in\r\n", tag); err != nil {
+					serverErr <- fmt.Errorf("write LOGIN response: %w", err)
+					return
+				}
+			case "EXAMINE":
+				// Reply immediately to EXAMINE while CAPABILITY is still held.
+				if err := writeServer("* 7 EXISTS\r\n* OK [UIDNEXT 42] Predicted next UID\r\n%s OK [READ-ONLY] EXAMINE completed\r\n", tag); err != nil {
+					serverErr <- fmt.Errorf("write EXAMINE response: %w", err)
+					return
+				}
+			case "CAPABILITY":
+				// Hold the CAPABILITY response until after EXAMINE's missed-mail wakeup
+				// has already fired, proving EXAMINE and fireWakeup do not wait on CAPABILITY.
+				capTag := tag
+				capWG.Add(1)
+				go func() {
+					defer capWG.Done()
+					select {
+					case <-wakeupFired:
+					case <-time.After(2 * time.Second):
+						return
+					}
+					if err := writeServer("* CAPABILITY IMAP4rev1 IDLE\r\n%s OK CAPABILITY completed\r\n", capTag); err == nil {
+						close(capReplySent)
+					}
+				}()
+			default:
+				serverErr <- fmt.Errorf("unexpected command %q on wire", cmd)
+				return
+			}
+		}
+	}()
+
+	client := imapclient.New(cConn, nil)
+	defer func() {
+		_ = cConn.Close()
+		_ = sConn.Close()
+		_ = client.Close()
+	}()
+	if err := client.WaitGreeting(); err != nil {
+		t.Fatalf("WaitGreeting: %v", err)
+	}
+
+	abort := func() {
+		_ = cConn.Close()
+		_ = client.Close()
+	}
+
+	state := &mailboxState{initialized: true, lastCount: 5, lastUIDNext: 10}
+	var wokeBeforeCapReply atomic.Bool
+	connected, hasIdle, err := setupPostGreetingSession(
+		context.Background(),
+		client,
+		abort,
+		"acc-qq",
+		AccountSpec{Host: "imap.qq.com", Username: "alice", Password: "secret"},
+		"INBOX",
+		state,
+		func(uid uint32) {
+			select {
+			case <-capReplySent:
+				wokeBeforeCapReply.Store(false)
+			default:
+				wokeBeforeCapReply.Store(true)
+			}
+			select {
+			case wakeupFired <- uid:
+			default:
+			}
+		},
+	)
+	if err != nil {
+		t.Fatalf("setupPostGreetingSession returned unexpected error: %v", err)
+	}
+	if !connected {
+		t.Fatal("expected connected=true")
+	}
+	if !hasIdle {
+		t.Fatal("expected hasIdle=true from go-imap/v2 background CAPABILITY refresh")
+	}
+	if !wokeBeforeCapReply.Load() {
+		t.Fatal("expected missed-mail wakeup to fire before CAPABILITY response completed")
+	}
+	if state.lastCount != 7 || state.lastUIDNext != 42 {
+		t.Fatalf("expected state (count=7, uidNext=42), got (count=%d, uidNext=%d)", state.lastCount, state.lastUIDNext)
+	}
+
+	_ = cConn.Close()
+	if srvErr := <-serverErr; srvErr != nil {
+		t.Fatalf("fake server failed: %v", srvErr)
+	}
+
+	mu.Lock()
+	gotCapCount := capCount
+	gotCmds := append([]string(nil), seenCmds...)
+	mu.Unlock()
+	if gotCapCount != 1 {
+		t.Fatalf("expected exactly 1 CAPABILITY command on wire, got %d (cmds=%v)", gotCapCount, gotCmds)
+	}
+}
+
+func TestSetupPostGreetingSessionCapabilityFallbacks(t *testing.T) {
+	t.Run("login_without_idle", func(t *testing.T) {
+		cConn, sConn := net.Pipe()
+		serverErr := make(chan error, 1)
+		var (
+			mu       sync.Mutex
+			seenCmds []string
+		)
+
+		go func() {
+			defer sConn.Close()
+			if _, err := sConn.Write([]byte("* OK [CAPABILITY IMAP4rev1] fake ready\r\n")); err != nil {
+				serverErr <- err
+				return
+			}
+			reader := bufio.NewReader(sConn)
+			for {
+				line, err := reader.ReadString('\n')
+				if err != nil {
+					serverErr <- nil
+					return
+				}
+				fields := strings.Fields(strings.TrimSpace(line))
+				if len(fields) < 2 {
+					continue
+				}
+				tag := fields[0]
+				cmd := strings.ToUpper(fields[1])
+				mu.Lock()
+				seenCmds = append(seenCmds, cmd)
+				mu.Unlock()
+
+				switch cmd {
+				case "LOGIN":
+					if _, err := fmt.Fprintf(sConn, "%s OK [CAPABILITY IMAP4rev1] Logged in\r\n", tag); err != nil {
+						serverErr <- err
+						return
+					}
+				case "EXAMINE":
+					if _, err := fmt.Fprintf(sConn, "* 3 EXISTS\r\n* OK [UIDNEXT 10] Predicted next UID\r\n%s OK [READ-ONLY] EXAMINE completed\r\n", tag); err != nil {
+						serverErr <- err
+						return
+					}
+				default:
+					serverErr <- fmt.Errorf("unexpected command %q", cmd)
+					return
+				}
+			}
+		}()
+
+		client := imapclient.New(cConn, nil)
+		defer func() {
+			_ = cConn.Close()
+			_ = sConn.Close()
+			_ = client.Close()
+		}()
+		if err := client.WaitGreeting(); err != nil {
+			t.Fatalf("WaitGreeting: %v", err)
+		}
+
+		connected, hasIdle, err := setupPostGreetingSession(
+			context.Background(),
+			client,
+			func() { _ = cConn.Close(); _ = client.Close() },
+			"acc-no-idle",
+			AccountSpec{Host: "imap.example.com", Username: "alice", Password: "secret"},
+			"INBOX",
+			&mailboxState{},
+			nil,
+		)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if !connected {
+			t.Fatal("expected connected=true")
+		}
+		if hasIdle {
+			t.Fatal("expected hasIdle=false when LOGIN capabilities omit IDLE")
+		}
+
+		_ = cConn.Close()
+		if srvErr := <-serverErr; srvErr != nil {
+			t.Fatalf("fake server failed: %v", srvErr)
+		}
+		mu.Lock()
+		gotCmds := append([]string(nil), seenCmds...)
+		mu.Unlock()
+		if len(gotCmds) != 2 || gotCmds[0] != "LOGIN" || gotCmds[1] != "EXAMINE" {
+			t.Fatalf("expected [LOGIN EXAMINE], got %v", gotCmds)
+		}
+	})
+
+	t.Run("capability_command_failed", func(t *testing.T) {
+		cConn, sConn := net.Pipe()
+		serverErr := make(chan error, 1)
+		var capCount atomic.Int32
+
+		go func() {
+			defer sConn.Close()
+			if _, err := sConn.Write([]byte("* OK [CAPABILITY IMAP4rev1] fake ready\r\n")); err != nil {
+				serverErr <- err
+				return
+			}
+			reader := bufio.NewReader(sConn)
+			for {
+				line, err := reader.ReadString('\n')
+				if err != nil {
+					serverErr <- nil
+					return
+				}
+				fields := strings.Fields(strings.TrimSpace(line))
+				if len(fields) < 2 {
+					continue
+				}
+				tag := fields[0]
+				switch strings.ToUpper(fields[1]) {
+				case "LOGIN":
+					if _, err := fmt.Fprintf(sConn, "%s OK Logged in\r\n", tag); err != nil {
+						serverErr <- err
+						return
+					}
+				case "EXAMINE":
+					if _, err := fmt.Fprintf(sConn, "* 3 EXISTS\r\n* OK [UIDNEXT 10] Predicted next UID\r\n%s OK [READ-ONLY] EXAMINE completed\r\n", tag); err != nil {
+						serverErr <- err
+						return
+					}
+				case "CAPABILITY":
+					capCount.Add(1)
+					if _, err := fmt.Fprintf(sConn, "%s NO capability failed\r\n", tag); err != nil {
+						serverErr <- err
+						return
+					}
+				default:
+					serverErr <- fmt.Errorf("unexpected command %q", fields[1])
+					return
+				}
+			}
+		}()
+
+		client := imapclient.New(cConn, nil)
+		defer func() {
+			_ = cConn.Close()
+			_ = sConn.Close()
+			_ = client.Close()
+		}()
+		if err := client.WaitGreeting(); err != nil {
+			t.Fatalf("WaitGreeting: %v", err)
+		}
+
+		connected, hasIdle, err := setupPostGreetingSession(
+			context.Background(),
+			client,
+			func() { _ = cConn.Close(); _ = client.Close() },
+			"acc-cap-fail",
+			AccountSpec{Host: "imap.example.com", Username: "alice", Password: "secret"},
+			"INBOX",
+			&mailboxState{},
+			nil,
+		)
+		if err != nil {
+			t.Fatalf("expected nil error on CAPABILITY NO fallback, got: %v", err)
+		}
+		if !connected {
+			t.Fatal("expected connected=true")
+		}
+		if hasIdle {
+			t.Fatal("expected hasIdle=false when CAPABILITY fails")
+		}
+		if got := capCount.Load(); got != 1 {
+			t.Fatalf("expected 1 CAPABILITY command, got %d", got)
+		}
+
+		_ = cConn.Close()
+		if srvErr := <-serverErr; srvErr != nil {
+			t.Fatalf("fake server failed: %v", srvErr)
+		}
+	})
+
+	startStalledCapServer := func(t *testing.T) (client *imapclient.Client, abort func(), aborted *atomic.Bool, capReceived <-chan struct{}, cleanup func()) {
+		t.Helper()
+		cConn, sConn := net.Pipe()
+		capRecv := make(chan struct{})
+		var capOnce sync.Once
+		go func() {
+			defer sConn.Close()
+			if _, err := sConn.Write([]byte("* OK [CAPABILITY IMAP4rev1] fake ready\r\n")); err != nil {
+				return
+			}
+			reader := bufio.NewReader(sConn)
+			for {
+				line, err := reader.ReadString('\n')
+				if err != nil {
+					return
+				}
+				fields := strings.Fields(strings.TrimSpace(line))
+				if len(fields) < 2 {
+					continue
+				}
+				tag := fields[0]
+				switch strings.ToUpper(fields[1]) {
+				case "LOGIN":
+					if _, err := fmt.Fprintf(sConn, "%s OK Logged in\r\n", tag); err != nil {
+						return
+					}
+				case "EXAMINE":
+					if _, err := fmt.Fprintf(sConn, "* 3 EXISTS\r\n* OK [UIDNEXT 10] Predicted next UID\r\n%s OK [READ-ONLY] EXAMINE completed\r\n", tag); err != nil {
+						return
+					}
+				case "CAPABILITY":
+					capOnce.Do(func() { close(capRecv) })
+					// Stall without replying until watchdog aborts the connection.
+				}
+			}
+		}()
+
+		client = imapclient.New(cConn, nil)
+		if err := client.WaitGreeting(); err != nil {
+			_ = cConn.Close()
+			_ = sConn.Close()
+			t.Fatalf("WaitGreeting: %v", err)
+		}
+
+		aborted = &atomic.Bool{}
+		abort = func() {
+			aborted.Store(true)
+			_ = cConn.Close()
+			_ = client.Close()
+		}
+		cleanup = func() {
+			_ = cConn.Close()
+			_ = sConn.Close()
+			_ = client.Close()
+		}
+		return client, abort, aborted, capRecv, cleanup
+	}
+
+	t.Run("capability_watchdog_timeout", func(t *testing.T) {
+		origTimeout := setupStepTimeout
+		setupStepTimeout = 60 * time.Millisecond
+		defer func() { setupStepTimeout = origTimeout }()
+
+		client, abort, aborted, capRecv, cleanup := startStalledCapServer(t)
+		defer cleanup()
+
+		start := time.Now()
+		connected, hasIdle, err := setupPostGreetingSession(
+			context.Background(),
+			client,
+			abort,
+			"acc-cap-timeout",
+			AccountSpec{Host: "imap.example.com", Username: "alice", Password: "secret"},
+			"INBOX",
+			&mailboxState{},
+			nil,
+		)
+		elapsed := time.Since(start)
+		if err == nil || !strings.Contains(err.Error(), "timed out after") {
+			t.Fatalf("expected watchdog timeout error, got: %v", err)
+		}
+		if !connected {
+			t.Fatal("expected connected=true after EXAMINE succeeded")
+		}
+		if hasIdle {
+			t.Fatal("expected hasIdle=false on watchdog timeout")
+		}
+		if !aborted.Load() {
+			t.Fatal("expected abortConn to be invoked on watchdog timeout")
+		}
+		if elapsed > 500*time.Millisecond {
+			t.Fatalf("setupPostGreetingSession took too long to time out: %v", elapsed)
+		}
+		select {
+		case <-capRecv:
+		case <-time.After(200 * time.Millisecond):
+			t.Fatal("expected background CAPABILITY command to be sent before timeout")
+		}
+	})
+
+	t.Run("capability_context_cancel", func(t *testing.T) {
+		client, abort, aborted, capRecv, cleanup := startStalledCapServer(t)
+		defer cleanup()
+
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		examineDone := make(chan struct{})
+		go func() {
+			<-examineDone
+			<-capRecv
+			cancel()
+		}()
+
+		start := time.Now()
+		connected, hasIdle, err := setupPostGreetingSession(
+			ctx,
+			client,
+			abort,
+			"acc-cap-cancel",
+			AccountSpec{Host: "imap.example.com", Username: "alice", Password: "secret"},
+			"INBOX",
+			&mailboxState{initialized: true, lastCount: 1, lastUIDNext: 5},
+			func(uint32) { close(examineDone) },
+		)
+		elapsed := time.Since(start)
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected context.Canceled, got: %v", err)
+		}
+		if !connected {
+			t.Fatal("expected connected=true after EXAMINE succeeded")
+		}
+		if hasIdle {
+			t.Fatal("expected hasIdle=false on context cancel")
+		}
+		if !aborted.Load() {
+			t.Fatal("expected abortConn to be invoked on context cancel")
+		}
+		if elapsed > 500*time.Millisecond {
+			t.Fatalf("setupPostGreetingSession took too long to cancel: %v", elapsed)
+		}
+	})
+}
