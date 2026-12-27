@@ -2327,16 +2327,37 @@ class MailRepository(
     }
 
     /**
+     * Atomically updates the mutually exclusive mail delivery mode (`Instant`, `Periodic`, `Manual`)
+     * in [settingsRepository] and reconciles background sync / push services.
+     */
+    suspend fun setMailDeliveryMode(mode: MailDeliveryMode) {
+        settingsRepository.setMailDeliveryMode(mode)
+        if (onSyncReconcileRequested != null) {
+            onSyncReconcileRequested.invoke()
+        } else {
+            withContext(ioDispatcher) {
+                runSuspendCatching { gateway.setBackgroundWatch(mode == MailDeliveryMode.INSTANT) }
+            }
+        }
+    }
+
+    /**
      * Unified Instant Push (IMAP IDLE foreground service) toggle that updates persisted settings
      * and reconciles [top.xihale.puremail.push.PushPreferences], [top.xihale.puremail.push.PushService],
      * [top.xihale.puremail.push.SyncScheduler], and Rust background watch in one place.
      */
     suspend fun setInstantPushEnabled(enabled: Boolean) {
-        settingsRepository.setPushEnabled(enabled)
+        if (enabled) {
+            settingsRepository.setMailDeliveryMode(MailDeliveryMode.INSTANT)
+        } else {
+            settingsRepository.setPushEnabled(false)
+        }
         if (onSyncReconcileRequested != null) {
             onSyncReconcileRequested.invoke()
         } else {
-            setBackgroundWatch(enabled)
+            withContext(ioDispatcher) {
+                runSuspendCatching { gateway.setBackgroundWatch(enabled) }
+            }
         }
     }
 

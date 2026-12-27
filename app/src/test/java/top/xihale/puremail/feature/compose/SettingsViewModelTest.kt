@@ -28,6 +28,7 @@ import top.xihale.puremail.core.StreamRule
 import top.xihale.puremail.core.StreamScopeKind
 import top.xihale.puremail.data.InMemorySecretStore
 import top.xihale.puremail.data.InMemorySettingsRepository
+import top.xihale.puremail.data.MailDeliveryMode
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SwipeAction
 import top.xihale.puremail.data.ThemePreference
@@ -390,5 +391,43 @@ class SettingsViewModelTest {
             assertEquals(R.string.error_network, vm.uiState.value.errorRes)
 
             collectJob.cancel()
+        }
+
+    @Test
+    fun `setMailDeliveryMode switches delivery flags atomically and reconciles background watch`() =
+        runTest(testDispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = false)
+            val settings = InMemorySettingsRepository()
+            val repo =
+                MailRepository(
+                    gateway = gateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settings,
+                    undoManager = UndoManager(backgroundScope),
+                    scope = backgroundScope,
+                    ioDispatcher = testDispatcher,
+                )
+            repo.boot()
+            advanceUntilIdle()
+
+            val vm = SettingsViewModel(repo, settings)
+
+            vm.setMailDeliveryMode(MailDeliveryMode.INSTANT)
+            advanceUntilIdle()
+            assertTrue(settings.settings.value.pushEnabled)
+            assertFalse(settings.settings.value.backgroundSyncEnabled)
+            assertTrue(gateway.backgroundWatchEnabled)
+
+            vm.setMailDeliveryMode(MailDeliveryMode.PERIODIC)
+            advanceUntilIdle()
+            assertFalse(settings.settings.value.pushEnabled)
+            assertTrue(settings.settings.value.backgroundSyncEnabled)
+            assertFalse(gateway.backgroundWatchEnabled)
+
+            vm.setMailDeliveryMode(MailDeliveryMode.MANUAL)
+            advanceUntilIdle()
+            assertFalse(settings.settings.value.pushEnabled)
+            assertFalse(settings.settings.value.backgroundSyncEnabled)
+            assertFalse(gateway.backgroundWatchEnabled)
         }
 }

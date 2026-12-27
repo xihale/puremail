@@ -106,6 +106,30 @@ class SettingsRepositoryTest {
         }
 
     @Test
+    fun `setMailDeliveryMode updates push and background sync flags atomically`() =
+        runTest {
+            val repo = InMemorySettingsRepository()
+            assertEquals(MailDeliveryMode.PERIODIC, repo.settings.value.selectedMailDeliveryMode)
+            assertTrue(repo.settings.value.backgroundSyncEnabled)
+            assertFalse(repo.settings.value.pushEnabled)
+
+            repo.setMailDeliveryMode(MailDeliveryMode.INSTANT)
+            assertEquals(MailDeliveryMode.INSTANT, repo.settings.value.selectedMailDeliveryMode)
+            assertTrue(repo.settings.value.pushEnabled)
+            assertFalse(repo.settings.value.backgroundSyncEnabled)
+
+            repo.setMailDeliveryMode(MailDeliveryMode.PERIODIC)
+            assertEquals(MailDeliveryMode.PERIODIC, repo.settings.value.selectedMailDeliveryMode)
+            assertFalse(repo.settings.value.pushEnabled)
+            assertTrue(repo.settings.value.backgroundSyncEnabled)
+
+            repo.setMailDeliveryMode(MailDeliveryMode.MANUAL)
+            assertEquals(MailDeliveryMode.MANUAL, repo.settings.value.selectedMailDeliveryMode)
+            assertFalse(repo.settings.value.pushEnabled)
+            assertFalse(repo.settings.value.backgroundSyncEnabled)
+        }
+
+    @Test
     fun `background sync interval clamps minimum 1 minute and reports battery warnings`() =
         runTest {
             val repo = InMemorySettingsRepository()
