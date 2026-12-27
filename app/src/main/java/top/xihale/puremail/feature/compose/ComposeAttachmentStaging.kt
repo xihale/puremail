@@ -24,7 +24,9 @@ object ComposeAttachmentStaging {
 
     fun rootDir(context: Context): File = File(context.applicationContext.filesDir, DIR_COMPOSE_STAGING)
 
-    fun pickedDir(context: Context): File = File(rootDir(context), SUBDIR_PICKED).apply { mkdirs() }
+    fun pickedDir(context: Context): File = pickedDir(rootDir(context))
+
+    fun pickedDir(stagingRoot: File): File = File(stagingRoot, SUBDIR_PICKED).apply { mkdirs() }
 
     fun sharedDir(context: Context): File = File(rootDir(context), SUBDIR_SHARED).apply { mkdirs() }
 

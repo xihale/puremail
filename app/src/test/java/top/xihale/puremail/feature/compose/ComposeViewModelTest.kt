@@ -3939,6 +3939,7 @@ class ComposeViewModelTest {
             }
         }
 
+
     @Test
     fun `removeRecipient stores undo snapshot and undoPendingRemoval restores exact field and index`() =
         runTest(testDispatcher) {
@@ -4171,4 +4172,412 @@ class ComposeViewModelTest {
                 stagingRoot.deleteRecursively()
             }
         }
+
+
+
+    private fun kotlinx.coroutines.test.TestScope.awaitLatchPumpingMain(
+        latch: java.util.concurrent.CountDownLatch,
+        timeoutMs: Long = 5_000L,
+    ): Boolean {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            runCurrent()
+            if (latch.await(10, java.util.concurrent.TimeUnit.MILLISECONDS)) return true
+        }
+        runCurrent()
+        return latch.count == 0L
+    }
+
+    @Test
+    fun `stagePickedSources emits live staging state, gates send and close, and promotes completed file`() =
+        runTest(testDispatcher) {
+            val stagingRoot = createTempDirectory("compose-staging-live").toFile()
+            val releaseGate = java.util.concurrent.CountDownLatch(1)
+            try {
+                val gateway = FakeMailCoreGateway(seedSampleData = true)
+                val settings = InMemorySettingsRepository(UserSettings(undoSendDelaySeconds = 0))
+                val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+                repo.boot()
+                advanceUntilIdle()
+
+                val startedReading = java.util.concurrent.CountDownLatch(1)
+                val chunkBytes = ByteArray(150 * 1024) { 0x2A }
+                val source =
+                    object : PickedAttachmentSource {
+                        override fun queryMetadata(): PickedAttachmentMetadata =
+                            PickedAttachmentMetadata(
+                                filename = "Architecture_Deck.pdf",
+                                mimeType = "application/pdf",
+                                declaredSizeBytes = chunkBytes.size.toLong() * 2L,
+                            )
+
+                        override fun openInputStream(): java.io.InputStream =
+                            object : java.io.InputStream() {
+                                private var chunksSent = 0
+
+                                override fun read(): Int = -1
+
+                                override fun read(
+                                    b: ByteArray,
+                                    off: Int,
+                                    len: Int,
+                                ): Int {
+                                    if (chunksSent == 0) {
+                                        chunksSent++
+                                        val count = minOf(len, chunkBytes.size)
+                                        System.arraycopy(chunkBytes, 0, b, off, count)
+                                        startedReading.countDown()
+                                        return count
+                                    }
+                                    if (chunksSent == 1) {
+                                        releaseGate.await(5, java.util.concurrent.TimeUnit.SECONDS)
+                                        chunksSent++
+                                        val count = minOf(len, chunkBytes.size)
+                                        System.arraycopy(chunkBytes, 0, b, off, count)
+                                        return count
+                                    }
+                                    return -1
+                                }
+                            }
+                    }
+
+                val vm =
+                    ComposeViewModel(
+                        mailRepository = repo,
+                        settingsRepository = settings,
+                        savedStateHandle = SavedStateHandle(),
+                        operationScope = backgroundScope,
+                        attachmentCacheDir = stagingRoot,
+                        ioDispatcher = Dispatchers.IO,
+                    )
+                advanceUntilIdle()
+                vm.updateRecipientInput(RecipientField.TO, "alice@example.com,")
+                vm.updateSubject("Deck")
+
+                vm.stagePickedSources(listOf(source))
+                // Immediately marks staging before IO finishes
+                assertTrue(vm.uiState.value.isStagingAttachments)
+                assertEquals(1, vm.uiState.value.stagingAttachments.size)
+
+                // Send, prepareScheduleSend, scheduleSend, and prepareToClose are all blocked while staging
+                assertFalse(vm.prepareScheduleSend())
+                vm.send()
+                vm.scheduleSend(System.currentTimeMillis() + 3_600_000L)
+                assertEquals(ComposeStatus.Editing, vm.uiState.value.status)
+                assertEquals(0, gateway.sentDrafts.size)
+
+                val closeResult = vm.prepareToClose()
+                assertTrue(closeResult is ComposeCloseResult.Blocked)
+                assertEquals(
+                    ComposeCloseBlockReason.STAGING_ATTACHMENTS_IN_PROGRESS,
+                    (closeResult as ComposeCloseResult.Blocked).reason,
+                )
+
+                assertTrue(awaitLatchPumpingMain(startedReading))
+                val inFlight =
+                    vm.uiState.value.stagingAttachments
+                        .single()
+                assertEquals("Architecture_Deck.pdf", inFlight.filename)
+                assertEquals(chunkBytes.size.toLong() * 2L, inFlight.totalBytes)
+                assertTrue("Expected in-flight path registered in ComposeAttachmentStaging", ComposeAttachmentStaging.activePaths().isNotEmpty())
+
+                releaseGate.countDown()
+                val completeDeadline = System.currentTimeMillis() + 5_000L
+                while (System.currentTimeMillis() < completeDeadline && vm.uiState.value.isStagingAttachments) {
+                    runCurrent()
+                    Thread.sleep(10)
+                }
+                advanceUntilIdle()
+
+                assertFalse(vm.uiState.value.isStagingAttachments)
+                assertEquals(1, vm.uiState.value.attachments.size)
+                val promoted =
+                    vm.uiState.value.attachments
+                        .single()
+                assertEquals("Architecture_Deck.pdf", promoted.filename)
+                assertTrue(File(promoted.path).isFile)
+                assertTrue(vm.prepareScheduleSend())
+            } finally {
+                releaseGate.countDown()
+                stagingRoot.deleteRecursively()
+            }
+        }
+
+    @Test
+    fun `cancelStagingAttachment cancels only target copy and deletes its partial file`() =
+        runTest(testDispatcher) {
+            val stagingRoot = createTempDirectory("compose-staging-cancel").toFile()
+            val slowGate = java.util.concurrent.CountDownLatch(1)
+            val fastGate = java.util.concurrent.CountDownLatch(1)
+            try {
+                val gateway = FakeMailCoreGateway(seedSampleData = true)
+                val settings = InMemorySettingsRepository(UserSettings(undoSendDelaySeconds = 0))
+                val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+                repo.boot()
+                advanceUntilIdle()
+
+                val slowStarted = java.util.concurrent.CountDownLatch(1)
+
+                val slowSource =
+                    object : PickedAttachmentSource {
+                        override fun queryMetadata(): PickedAttachmentMetadata = PickedAttachmentMetadata("slow.bin", "application/octet-stream", 1_000_000L)
+
+                        override fun openInputStream(): java.io.InputStream =
+                            object : java.io.InputStream() {
+                                private var sentFirst = false
+
+                                override fun read(): Int = -1
+
+                                override fun read(
+                                    b: ByteArray,
+                                    off: Int,
+                                    len: Int,
+                                ): Int {
+                                    if (!sentFirst) {
+                                        sentFirst = true
+                                        val count = minOf(len, 16 * 1024)
+                                        slowStarted.countDown()
+                                        return count
+                                    }
+                                    slowGate.await(5, java.util.concurrent.TimeUnit.SECONDS)
+                                    return -1
+                                }
+                            }
+                    }
+
+                val fastSource =
+                    object : PickedAttachmentSource {
+                        override fun queryMetadata(): PickedAttachmentMetadata = PickedAttachmentMetadata("fast.txt", "text/plain", 32L)
+
+                        override fun openInputStream(): java.io.InputStream =
+                            object : java.io.InputStream() {
+                                private var done = false
+
+                                override fun read(): Int = -1
+
+                                override fun read(
+                                    b: ByteArray,
+                                    off: Int,
+                                    len: Int,
+                                ): Int {
+                                    if (done) return -1
+                                    fastGate.await(5, java.util.concurrent.TimeUnit.SECONDS)
+                                    done = true
+                                    val data = "hello puremail".toByteArray()
+                                    System.arraycopy(data, 0, b, off, data.size)
+                                    return data.size
+                                }
+                            }
+                    }
+
+                val vm =
+                    ComposeViewModel(
+                        mailRepository = repo,
+                        settingsRepository = settings,
+                        savedStateHandle = SavedStateHandle(),
+                        operationScope = backgroundScope,
+                        attachmentCacheDir = stagingRoot,
+                        ioDispatcher = Dispatchers.IO,
+                    )
+                advanceUntilIdle()
+
+                vm.stagePickedSources(listOf(slowSource, fastSource))
+                assertTrue(awaitLatchPumpingMain(slowStarted))
+
+                val slowId =
+                    vm.uiState.value.stagingAttachments
+                        .first { it.filename == "slow.bin" }
+                        .id
+                val pickedDir = ComposeAttachmentStaging.pickedDir(stagingRoot)
+                val slowFileBeforeCancel = pickedDir.listFiles()?.firstOrNull { it.name.endsWith("_slow.bin") }
+                assertNotNull(slowFileBeforeCancel)
+
+                vm.cancelStagingAttachment(slowId)
+                slowGate.countDown()
+                fastGate.countDown()
+
+                val doneDeadline = System.currentTimeMillis() + 5_000L
+                while (System.currentTimeMillis() < doneDeadline &&
+                    (vm.uiState.value.isStagingAttachments || slowFileBeforeCancel!!.exists())
+                ) {
+                    runCurrent()
+                    Thread.sleep(10)
+                }
+                advanceUntilIdle()
+
+                assertFalse("Cancelled partial file must be deleted", slowFileBeforeCancel!!.exists())
+                assertEquals(
+                    listOf("fast.txt"),
+                    vm.uiState.value.attachments
+                        .map { it.filename },
+                )
+                assertFalse(vm.uiState.value.isStagingAttachments)
+            } finally {
+                slowGate.countDown()
+                fastGate.countDown()
+                stagingRoot.deleteRecursively()
+            }
+        }
+
+    @Test
+    fun `stagePickedSources rejects pre-stream oversized, mid-stream oversized, and unreadable files`() =
+        runTest(testDispatcher) {
+            val stagingRoot = createTempDirectory("compose-staging-limits").toFile()
+            try {
+                val gateway = FakeMailCoreGateway(seedSampleData = true)
+                val settings = InMemorySettingsRepository()
+                val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+                repo.boot()
+                advanceUntilIdle()
+
+                val vm =
+                    ComposeViewModel(
+                        mailRepository = repo,
+                        settingsRepository = settings,
+                        savedStateHandle = SavedStateHandle(),
+                        operationScope = backgroundScope,
+                        attachmentCacheDir = stagingRoot,
+                        ioDispatcher = testDispatcher,
+                    )
+                advanceUntilIdle()
+
+                var openedDeclaredOversized = false
+                val declaredOversized =
+                    object : PickedAttachmentSource {
+                        override fun queryMetadata(): PickedAttachmentMetadata = PickedAttachmentMetadata("huge.zip", "application/zip", MAX_COMPOSE_ATTACHMENT_BYTES + 1L)
+
+                        override fun openInputStream(): java.io.InputStream? {
+                            openedDeclaredOversized = true
+                            return null
+                        }
+                    }
+
+                vm.stagePickedSources(listOf(declaredOversized))
+                advanceUntilIdle()
+                assertFalse("Pre-stream oversized file must not be opened", openedDeclaredOversized)
+                assertFalse(vm.uiState.value.isStagingAttachments)
+                assertTrue(
+                    vm.uiState.value.attachments
+                        .isEmpty(),
+                )
+                assertEquals(R.string.compose_error_attachment_too_large, vm.uiState.value.errorResId)
+                assertEquals("huge.zip", vm.uiState.value.errorArg)
+
+                val midStreamOversized =
+                    object : PickedAttachmentSource {
+                        override fun queryMetadata(): PickedAttachmentMetadata = PickedAttachmentMetadata("lying.bin", "application/octet-stream", null)
+
+                        override fun openInputStream(): java.io.InputStream =
+                            object : java.io.InputStream() {
+                                private var remaining = MAX_COMPOSE_ATTACHMENT_BYTES + 32_768L
+
+                                override fun read(): Int = -1
+
+                                override fun read(
+                                    b: ByteArray,
+                                    off: Int,
+                                    len: Int,
+                                ): Int {
+                                    if (remaining <= 0L) return -1
+                                    val n = minOf(len.toLong(), remaining).toInt()
+                                    remaining -= n
+                                    return n
+                                }
+                            }
+                    }
+
+                vm.stagePickedSources(listOf(midStreamOversized))
+                advanceUntilIdle()
+                assertFalse(vm.uiState.value.isStagingAttachments)
+                assertTrue(
+                    vm.uiState.value.attachments
+                        .isEmpty(),
+                )
+                assertEquals(R.string.compose_error_attachment_too_large, vm.uiState.value.errorResId)
+                assertEquals("lying.bin", vm.uiState.value.errorArg)
+                val pickedDir = ComposeAttachmentStaging.pickedDir(stagingRoot)
+                assertTrue("Oversized partial file must be cleaned up", pickedDir.listFiles().orEmpty().isEmpty())
+
+                val unreadable =
+                    object : PickedAttachmentSource {
+                        override fun queryMetadata(): PickedAttachmentMetadata = PickedAttachmentMetadata("broken.pdf", "application/pdf", 1024L)
+
+                        override fun openInputStream(): java.io.InputStream? = null
+                    }
+
+                vm.stagePickedSources(listOf(unreadable))
+                advanceUntilIdle()
+                assertFalse(vm.uiState.value.isStagingAttachments)
+                assertEquals(R.string.compose_error_attachment_unreadable, vm.uiState.value.errorResId)
+                assertEquals("broken.pdf", vm.uiState.value.errorArg)
+            } finally {
+                stagingRoot.deleteRecursively()
+            }
+        }
+
+    @Test
+    fun `prepareToClose with cancelStagingAttachments cancels copies and allows closing`() =
+        runTest(testDispatcher) {
+            val stagingRoot = createTempDirectory("compose-staging-close").toFile()
+            val gate = java.util.concurrent.CountDownLatch(1)
+            try {
+                val gateway = FakeMailCoreGateway(seedSampleData = true)
+                val settings = InMemorySettingsRepository()
+                val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+                repo.boot()
+                advanceUntilIdle()
+
+                val started = java.util.concurrent.CountDownLatch(1)
+                val blockedSource =
+                    object : PickedAttachmentSource {
+                        override fun queryMetadata(): PickedAttachmentMetadata = PickedAttachmentMetadata("cloud.pdf", "application/pdf", 500_000L)
+
+                        override fun openInputStream(): java.io.InputStream =
+                            object : java.io.InputStream() {
+                                override fun read(): Int = -1
+
+                                override fun read(
+                                    b: ByteArray,
+                                    off: Int,
+                                    len: Int,
+                                ): Int {
+                                    started.countDown()
+                                    gate.await(5, java.util.concurrent.TimeUnit.SECONDS)
+                                    return -1
+                                }
+                            }
+                    }
+
+                val vm =
+                    ComposeViewModel(
+                        mailRepository = repo,
+                        settingsRepository = settings,
+                        savedStateHandle = SavedStateHandle(),
+                        operationScope = backgroundScope,
+                        attachmentCacheDir = stagingRoot,
+                        ioDispatcher = Dispatchers.IO,
+                    )
+                advanceUntilIdle()
+
+                vm.stagePickedSources(listOf(blockedSource))
+                assertTrue(awaitLatchPumpingMain(started))
+
+                val blocked = vm.prepareToClose()
+                assertEquals(
+                    ComposeCloseResult.Blocked(ComposeCloseBlockReason.STAGING_ATTACHMENTS_IN_PROGRESS),
+                    blocked,
+                )
+
+                val ready = vm.prepareToClose(cancelStagingAttachments = true)
+                gate.countDown()
+                Thread.sleep(50)
+                advanceUntilIdle()
+                assertEquals(ComposeCloseResult.ReadyToClose, ready)
+                assertFalse(vm.uiState.value.isStagingAttachments)
+            } finally {
+                gate.countDown()
+                stagingRoot.deleteRecursively()
+            }
+        }
+
 }

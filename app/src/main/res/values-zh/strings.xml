@@ -163,6 +163,13 @@
     <string name="compose_save_without_invalid">移除并保存</string>
     <string name="compose_save_failed_close_title">无法保存草稿</string>
     <string name="compose_save_failed_close_message">暂时无法保存你的草稿。你可以继续编辑，或丢弃更改。</string>
+    <string name="compose_staging_close_title">附件仍在添加中</string>
+    <string name="compose_staging_close_message">部分附件仍在复制中。现在离开将取消尚未完成的附件。</string>
+    <string name="compose_staging_close_cancel_and_leave">取消并离开</string>
+    <string name="compose_staging_close_keep_waiting">继续等待</string>
+    <string name="compose_attachments_mixed_summary">%1$d 个已就绪 · %2$d 个添加中 · %3$s / 25 MB</string>
+    <string name="compose_attachment_staging_starting">添加中…</string>
+    <string name="compose_cancel_staging_attachment">取消添加 %1$s</string>
     <string name="compose_local_draft_recovery_title">恢复本地草稿</string>
     <string name="compose_local_draft_resume">继续编辑</string>
     <string name="compose_local_draft_no_subject">（无主题）</string>
@@ -1329,6 +1336,12 @@
     </plurals>
     <plurals name="compose_attachments_summary">
         <item quantity="other">%1$d 个附件 · %2$s / 25 MB</item>
+    </plurals>
+    <plurals name="compose_attachments_staging_only_summary">
+        <item quantity="other">%1$d 个添加中 · %2$s / 25 MB</item>
+    </plurals>
+    <plurals name="compose_status_attaching">
+        <item quantity="other">正在添加 %1$d 个附件…</item>
     </plurals>
     <plurals name="inbox_cd_more_attachments">
         <item quantity="other">查看另外 %1$d 个附件</item>
