@@ -8,9 +8,8 @@ pub use category::{
 };
 pub use proxy::{HttpProxy, http_proxy_for, http_proxy_url_for, set_http_proxy};
 pub use stream::{
-    DEFAULT_BURST_THRESHOLD, DEFAULT_BURST_WINDOW_MINUTES, MAX_BURST_WINDOW_MINUTES,
-    MIN_BURST_WINDOW_MINUTES, StreamKey, extract_structural_subject_token, normalize_list_id,
-    normalize_mailing_list, stream_display_label,
+    StreamKey, extract_structural_subject_token, normalize_list_id, normalize_mailing_list,
+    stream_display_label,
 };
 
 use serde::{Deserialize, Serialize};
@@ -353,19 +352,6 @@ pub struct NewMessage {
     pub stream_key: Option<String>,
     pub bypass_signals: BypassSignals,
     pub signals: SendingSignals,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BurstStreamSummary {
-    pub account_id: String,
-    pub mailbox_id: i64,
-    pub stream_key: String,
-    pub list_id: Option<String>,
-    pub thread_ids: Vec<i64>,
-    pub thread_count: u32,
-    pub message_count: u32,
-    pub latest_received_at: i64,
-    pub window_start_at: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]

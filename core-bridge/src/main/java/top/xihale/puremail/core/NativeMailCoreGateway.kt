@@ -17,7 +17,6 @@ import uniffi.mail_ffi.Attachment as FfiAttachment
 import uniffi.mail_ffi.Authentication as FfiAuthentication
 import uniffi.mail_ffi.BodyCacheStats as FfiBodyCacheStats
 import uniffi.mail_ffi.BurstBundleConfig as FfiBurstBundleConfig
-import uniffi.mail_ffi.BurstStreamSummary as FfiBurstStreamSummary
 import uniffi.mail_ffi.BypassSignals as FfiBypassSignals
 import uniffi.mail_ffi.Category as FfiCategory
 import uniffi.mail_ffi.CoreEvent as FfiCoreEvent
@@ -243,22 +242,6 @@ class NativeMailCoreGateway private constructor(
                 .unreadCategories(
                     scope = scope.toFfi(),
                     filter = filter.toFfi(),
-                ).map { it.toDomain() }
-        }
-
-    override suspend fun listActiveBursts(
-        accountId: String,
-        mailboxId: String,
-        windowMinutes: Int?,
-        minThreads: Int?,
-    ): List<BurstStreamSummary> =
-        withIo {
-            core
-                .listActiveBursts(
-                    accountId = accountId,
-                    mailboxId = mailboxId,
-                    windowMinutes = windowMinutes?.coerceAtLeast(0)?.toUInt(),
-                    minThreads = minThreads?.coerceAtLeast(0)?.toUInt(),
                 ).map { it.toDomain() }
         }
 
@@ -834,19 +817,6 @@ private fun FfiEmailSummary.toDomain(): EmailSummary =
         streamKey = streamKey,
         bypassSignals = bypassSignals.toDomain(),
         category = category.toDomain(),
-    )
-
-private fun FfiBurstStreamSummary.toDomain(): BurstStreamSummary =
-    BurstStreamSummary(
-        accountId = accountId,
-        mailboxId = mailboxId,
-        streamKey = streamKey,
-        listId = listId,
-        threadIds = threadIds,
-        threadCount = threadCount.toInt(),
-        messageCount = messageCount.toInt(),
-        latestReceivedAt = latestReceivedAt,
-        windowStartAt = windowStartAt,
     )
 
 private fun FfiBypassSignals.toDomain(): BypassSignals =

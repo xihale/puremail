@@ -1,11 +1,6 @@
 use crate::ParsedHeaders;
 use crate::category::{SendingSignals, is_automated_sender};
 
-pub const DEFAULT_BURST_WINDOW_MINUTES: u32 = 20;
-pub const MIN_BURST_WINDOW_MINUTES: u32 = 15;
-pub const MAX_BURST_WINDOW_MINUTES: u32 = 30;
-pub const DEFAULT_BURST_THRESHOLD: u32 = 3;
-
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct StreamKey(String);
 
