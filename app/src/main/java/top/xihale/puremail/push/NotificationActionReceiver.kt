@@ -434,20 +434,22 @@ class NotificationActionWorker(
             return Result.failure()
         }
 
-        var pendingReplyDraft: Draft? = null
-        var replyRecipientLabel: String? = null
-        var replySent = false
+        return executeInlineReplyAttempt(
+            emailId = emailId,
+            runAttemptCount = runAttemptCount,
+            prepareReply = {
+                if (!container.mailRepository.isBooted.value) {
+                    container.mailRepository.boot()
+                }
+                val replyText =
+                    inputData
+                        .getString(NotificationActionReceiver.KEY_REPLY_TEXT)
+                        ?.trim()
+                        .orEmpty()
+                if (replyText.isEmpty()) {
+                    return@executeInlineReplyAttempt null
+                }
 
-        return runCatching {
-            if (!container.mailRepository.isBooted.value) {
-                container.mailRepository.boot()
-            }
-            val replyText =
-                inputData
-                    .getString(NotificationActionReceiver.KEY_REPLY_TEXT)
-                    ?.trim()
-                    .orEmpty()
-            if (replyText.isNotEmpty()) {
                 var resolvedAccountId = accountId
                 var senderEmail = inputData.getString(NotificationActionReceiver.KEY_SENDER_EMAIL)
                 var senderName = inputData.getString(NotificationActionReceiver.KEY_SENDER_NAME)
@@ -470,8 +472,12 @@ class NotificationActionWorker(
                     }
                 }
 
-                if (!resolvedAccountId.isNullOrBlank() && !senderEmail.isNullOrBlank()) {
-                    val draft =
+                if (resolvedAccountId.isNullOrBlank() || senderEmail.isNullOrBlank()) {
+                    return@executeInlineReplyAttempt null
+                }
+
+                PreparedInlineReply(
+                    draft =
                         buildInlineReplyDraft(
                             accountId = resolvedAccountId,
                             senderName = senderName,
@@ -479,49 +485,44 @@ class NotificationActionWorker(
                             subject = resolvedSubject,
                             replyText = replyText,
                             inReplyToEmailId = emailId,
-                        )
-                    pendingReplyDraft = draft
-                    replyRecipientLabel = senderName?.takeIf { it.isNotBlank() } ?: senderEmail
-                    container.mailRepository.send(draft)
-                    replySent = true
-                    container.mailRepository.setKeywords(
-                        emailIds = listOf(emailId),
-                        add = listOf(Keyword.SEEN, Keyword.ANSWERED),
-                    )
-                }
-            }
-            container.notificationHelper.cancelNotification(notificationId)
-            Result.success()
-        }.getOrElse { err ->
-            Log.w(TAG, "NotificationActionWorker failed for action=$action (attempt=$runAttemptCount)", err)
-            if (runAttemptCount < MAX_RETRIES) {
-                Result.retry()
-            } else {
-                if (!replySent) {
-                    val fallbackDraft = pendingReplyDraft ?: buildDraftFromInputData(emailId, inputData)
-                    val recipient =
-                        replyRecipientLabel
-                            ?: inputData.getString(NotificationActionReceiver.KEY_SENDER_NAME)?.takeIf { it.isNotBlank() }
-                            ?: inputData.getString(NotificationActionReceiver.KEY_SENDER_EMAIL).orEmpty()
-                    recoverExhaustedInlineReply(
-                        emailId = emailId,
-                        draft = fallbackDraft,
-                        recipient = recipient,
-                        saveDraft = { draft -> container.mailRepository.saveDraft(draft) },
-                        notifyFailure = { id, rec, subj, saved ->
-                            container.notificationHelper.notifyInlineReplyFailed(
-                                emailId = id,
-                                recipient = rec,
-                                subject = subj,
-                                draftSaved = saved,
-                            )
-                        },
-                    )
-                }
-                Result.failure()
-            }
-        }
+                        ),
+                    recipient = senderName?.takeIf { it.isNotBlank() } ?: senderEmail,
+                )
+            },
+            send = { draft -> container.mailRepository.send(draft) },
+            markReplied = {
+                container.mailRepository.setKeywords(
+                    emailIds = listOf(emailId),
+                    add = listOf(Keyword.SEEN, Keyword.ANSWERED),
+                )
+            },
+            cancelNotification = {
+                container.notificationHelper.cancelNotification(notificationId)
+            },
+            onFailureLog = { err ->
+                Log.w(TAG, "NotificationActionWorker failed for action=$action (attempt=$runAttemptCount)", err)
+            },
+            fallbackDraft = { buildDraftFromInputData(emailId, inputData) },
+            fallbackRecipient = {
+                inputData.getString(NotificationActionReceiver.KEY_SENDER_NAME)?.takeIf { it.isNotBlank() }
+                    ?: inputData.getString(NotificationActionReceiver.KEY_SENDER_EMAIL).orEmpty()
+            },
+            saveDraft = { draft -> container.mailRepository.saveDraft(draft) },
+            notifyFailure = { id, rec, subj, saved ->
+                container.notificationHelper.notifyInlineReplyFailed(
+                    emailId = id,
+                    recipient = rec,
+                    subject = subj,
+                    draftSaved = saved,
+                )
+            },
+        )
     }
+
+    internal data class PreparedInlineReply(
+        val draft: Draft,
+        val recipient: String,
+    )
 
     companion object {
         private const val TAG = "NotificationActionWkr"
@@ -730,29 +731,52 @@ class NotificationActionWorker(
 
         internal suspend fun executeInlineReplyAttempt(
             emailId: String,
-            draft: Draft,
-            recipient: String,
+            draft: Draft? = null,
+            recipient: String = "",
             runAttemptCount: Int,
+            prepareReply: suspend () -> PreparedInlineReply? = {
+                draft?.let { PreparedInlineReply(draft = it, recipient = recipient) }
+            },
             send: suspend (Draft) -> Unit,
             markReplied: suspend () -> Unit,
+            cancelNotification: () -> Unit = {},
+            onFailureLog: (Throwable) -> Unit = { err ->
+                runCatching {
+                    Log.w(
+                        TAG,
+                        "NotificationActionWorker failed for action=${NotificationActionReceiver.ACTION_INLINE_REPLY} " +
+                            "(attempt=$runAttemptCount)",
+                        err,
+                    )
+                }
+            },
+            fallbackDraft: () -> Draft? = { draft },
+            fallbackRecipient: () -> String = { recipient },
             saveDraft: suspend (Draft) -> Unit,
             notifyFailure: (emailId: String, recipient: String, subject: String, draftSaved: Boolean) -> Unit,
         ): Result {
+            var prepared: PreparedInlineReply? = null
             var sent = false
             return runCatching {
-                send(draft)
-                sent = true
-                markReplied()
+                prepared = prepareReply()
+                val activeReply = prepared
+                if (activeReply != null) {
+                    send(activeReply.draft)
+                    sent = true
+                    markReplied()
+                }
+                cancelNotification()
                 Result.success()
-            }.getOrElse {
+            }.getOrElse { err ->
+                onFailureLog(err)
                 if (runAttemptCount < MAX_RETRIES) {
                     Result.retry()
                 } else {
                     if (!sent) {
                         recoverExhaustedInlineReply(
                             emailId = emailId,
-                            draft = draft,
-                            recipient = recipient,
+                            draft = prepared?.draft ?: fallbackDraft(),
+                            recipient = prepared?.recipient ?: fallbackRecipient(),
                             saveDraft = saveDraft,
                             notifyFailure = notifyFailure,
                         )

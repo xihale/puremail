@@ -401,6 +401,176 @@ class PushReceiversAndSyncTest {
         }
 
     @Test
+    fun notificationActionWorker_preSendFailureLogsRetriesAndUsesFallbackDraftWhenExhausted() =
+        runBlocking {
+            val fallbackDraft =
+                NotificationActionWorker.buildInlineReplyDraft(
+                    accountId = "acc-1",
+                    senderName = "Carol",
+                    senderEmail = "carol@example.com",
+                    subject = "Status",
+                    replyText = "On it",
+                    inReplyToEmailId = "email-101",
+                )
+            val loggedErrors = mutableListOf<String>()
+            val savedDrafts = mutableListOf<Draft>()
+            val notifications = mutableListOf<Triple<String, String, Boolean>>()
+            var sendCalls = 0
+            var cancelCalls = 0
+
+            val retryResult =
+                NotificationActionWorker.executeInlineReplyAttempt(
+                    emailId = "email-101",
+                    runAttemptCount = 0,
+                    prepareReply = { throw IllegalStateException("boot failed") },
+                    send = { sendCalls++ },
+                    markReplied = {},
+                    cancelNotification = { cancelCalls++ },
+                    onFailureLog = { err -> loggedErrors += err.message.orEmpty() },
+                    fallbackDraft = { fallbackDraft },
+                    fallbackRecipient = { "Carol" },
+                    saveDraft = { savedDrafts += it },
+                    notifyFailure = { id, rec, _, saved -> notifications += Triple(id, rec, saved) },
+                )
+
+            assertEquals(ListenableWorker.Result.retry(), retryResult)
+            assertEquals(listOf("boot failed"), loggedErrors)
+            assertEquals(0, sendCalls)
+            assertEquals(0, cancelCalls)
+            assertTrue(savedDrafts.isEmpty())
+            assertTrue(notifications.isEmpty())
+
+            val exhaustedResult =
+                NotificationActionWorker.executeInlineReplyAttempt(
+                    emailId = "email-101",
+                    runAttemptCount = NotificationActionWorker.MAX_RETRIES,
+                    prepareReply = { throw IllegalStateException("boot failed") },
+                    send = { sendCalls++ },
+                    markReplied = {},
+                    cancelNotification = { cancelCalls++ },
+                    onFailureLog = { err -> loggedErrors += err.message.orEmpty() },
+                    fallbackDraft = { fallbackDraft },
+                    fallbackRecipient = { "Carol" },
+                    saveDraft = { savedDrafts += it },
+                    notifyFailure = { id, rec, _, saved -> notifications += Triple(id, rec, saved) },
+                )
+
+            assertEquals(ListenableWorker.Result.failure(), exhaustedResult)
+            assertEquals(listOf("boot failed", "boot failed"), loggedErrors)
+            assertEquals(0, sendCalls)
+            assertEquals(0, cancelCalls)
+            assertEquals(listOf(fallbackDraft), savedDrafts)
+            assertEquals(listOf(Triple("email-101", "Carol", true)), notifications)
+        }
+
+    @Test
+    fun notificationActionWorker_inlineReplyCancelsNotificationOnSuccessAndWhenSkipped() =
+        runBlocking {
+            val draft =
+                NotificationActionWorker.buildInlineReplyDraft(
+                    accountId = "acc-1",
+                    senderName = "Dana",
+                    senderEmail = "dana@example.com",
+                    subject = "Sync",
+                    replyText = "Done",
+                    inReplyToEmailId = "email-102",
+                )
+            val events = mutableListOf<String>()
+
+            val sentResult =
+                NotificationActionWorker.executeInlineReplyAttempt(
+                    emailId = "email-102",
+                    runAttemptCount = 0,
+                    prepareReply = {
+                        events += "prepare"
+                        NotificationActionWorker.PreparedInlineReply(draft = draft, recipient = "Dana")
+                    },
+                    send = { events += "send:${it.bodyText}" },
+                    markReplied = { events += "markReplied" },
+                    cancelNotification = { events += "cancel" },
+                    saveDraft = { events += "saveDraft" },
+                    notifyFailure = { _, _, _, _ -> events += "notifyFailure" },
+                )
+
+            assertEquals(ListenableWorker.Result.success(), sentResult)
+            assertEquals(listOf("prepare", "send:Done", "markReplied", "cancel"), events)
+
+            events.clear()
+            val skippedResult =
+                NotificationActionWorker.executeInlineReplyAttempt(
+                    emailId = "email-102",
+                    runAttemptCount = 0,
+                    prepareReply = {
+                        events += "prepare-empty"
+                        null
+                    },
+                    send = { events += "send" },
+                    markReplied = { events += "markReplied" },
+                    cancelNotification = { events += "cancel" },
+                    saveDraft = { events += "saveDraft" },
+                    notifyFailure = { _, _, _, _ -> events += "notifyFailure" },
+                )
+
+            assertEquals(ListenableWorker.Result.success(), skippedResult)
+            assertEquals(listOf("prepare-empty", "cancel"), events)
+        }
+
+    @Test
+    fun notificationActionWorker_skipsRecoveryWhenPostSendStepsThrowAfterSendSucceeds() =
+        runBlocking {
+            val draft =
+                NotificationActionWorker.buildInlineReplyDraft(
+                    accountId = "acc-1",
+                    senderName = "Eve",
+                    senderEmail = "eve@example.com",
+                    subject = "Follow-up",
+                    replyText = "Sent it",
+                    inReplyToEmailId = "email-103",
+                )
+            val loggedErrors = mutableListOf<String>()
+            val savedDrafts = mutableListOf<Draft>()
+            val notifications = mutableListOf<Triple<String, String, Boolean>>()
+
+            val markRepliedFailure =
+                NotificationActionWorker.executeInlineReplyAttempt(
+                    emailId = "email-103",
+                    draft = draft,
+                    recipient = "Eve",
+                    runAttemptCount = NotificationActionWorker.MAX_RETRIES,
+                    send = {},
+                    markReplied = { throw IllegalStateException("keywords failed") },
+                    cancelNotification = {},
+                    onFailureLog = { err -> loggedErrors += err.message.orEmpty() },
+                    saveDraft = { savedDrafts += it },
+                    notifyFailure = { id, rec, _, saved -> notifications += Triple(id, rec, saved) },
+                )
+
+            assertEquals(ListenableWorker.Result.failure(), markRepliedFailure)
+            assertEquals(listOf("keywords failed"), loggedErrors)
+            assertTrue(savedDrafts.isEmpty())
+            assertTrue(notifications.isEmpty())
+
+            val cancelFailure =
+                NotificationActionWorker.executeInlineReplyAttempt(
+                    emailId = "email-103",
+                    draft = draft,
+                    recipient = "Eve",
+                    runAttemptCount = NotificationActionWorker.MAX_RETRIES,
+                    send = {},
+                    markReplied = {},
+                    cancelNotification = { throw IllegalStateException("cancel failed") },
+                    onFailureLog = { err -> loggedErrors += err.message.orEmpty() },
+                    saveDraft = { savedDrafts += it },
+                    notifyFailure = { id, rec, _, saved -> notifications += Triple(id, rec, saved) },
+                )
+
+            assertEquals(ListenableWorker.Result.failure(), cancelFailure)
+            assertEquals(listOf("keywords failed", "cancel failed"), loggedErrors)
+            assertTrue(savedDrafts.isEmpty())
+            assertTrue(notifications.isEmpty())
+        }
+
+    @Test
     fun notificationActionReceiver_routesStreamModeActionsAndDropsMissingExtras() {
         val digestWork =
             NotificationActionReceiver.resolveWorkerInputData(
