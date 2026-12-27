@@ -54,7 +54,6 @@ object SyncIntervalOptions {
 
     const val MIN_MINUTES = 1
     const val MAX_MINUTES = 60
-    const val DEFAULT_MINUTES = 30
     const val HIGH_BATTERY_THRESHOLD_MINUTES = 5
     const val BATTERY_WARNING_THRESHOLD_MINUTES = 15
 

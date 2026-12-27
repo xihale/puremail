@@ -724,29 +724,6 @@ internal object BurstDigestActions {
         )
     }
 
-    suspend fun undoArchive(
-        mailRepository: MailRepository,
-        previousThreads: List<ThreadSummary>,
-        onConfirmHaptic: () -> Unit,
-        onRestoreThreads: (List<ThreadSummary>) -> Unit,
-    ): BurstDigestActionOutcome =
-        runSuspendCatching {
-            mailRepository.undoManager.undo()
-        }.fold(
-            onSuccess = { undone ->
-                if (undone) {
-                    onConfirmHaptic()
-                    onRestoreThreads(previousThreads)
-                }
-                BurstDigestActionOutcome.Success(confirmed = undone)
-            },
-            onFailure = { err ->
-                BurstDigestActionOutcome.Failure(
-                    UserFacingErrorMapper.map(err, fallbackRes = R.string.error_unknown),
-                )
-            },
-        )
-
     suspend fun saveCadence(
         mailRepository: MailRepository,
         settingsRepository: SettingsRepository,

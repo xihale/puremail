@@ -128,11 +128,6 @@ Navigation motion lives in `navigation/NavTransitions.kt` and is routed through 
 ### PureMailMotion Tokens (`ui/motion/MotionTokens.kt`)
 | Token | Value | Usage |
 | :--- | :--- | :--- |
-| `SharedAxisXEnterOffsetFraction` | `0.16f` | Entering / popped-exit horizontal shared-axis travel |
-| `SharedAxisXExitOffsetFraction` | `0.06f` | Exiting / popped-enter horizontal shared-axis travel |
-| `ModalRiseOffsetFraction` | `0.10f` | Modal-rise vertical travel (enter from bottom / exit to bottom) |
-| `FadeThroughScale` | `0.96f` | Fade-through and modal-content scale |
-| `ModalBackgroundScale` | `0.96f` | Covered background screen scale during modal rise/pop |
 | `ReducedMotionFadeDurationMs` | `120` | Symmetric fade duration when reduced motion is active |
 
 ### Navigation Transition Matrix

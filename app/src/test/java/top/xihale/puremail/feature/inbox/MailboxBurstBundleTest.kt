@@ -223,7 +223,12 @@ class MailboxBurstBundleTest {
             )
 
             // Verify per-stream cadence persistence writes to SQLite StreamRule.
-            vm.setStreamCadence(bundle.streamKey, DeliveryMode.INSTANT, accountId = bundle.accountId)
+            repo.setStreamRule(
+                accountId = bundle.accountId,
+                scopeKind = StreamScopeKind.STREAM,
+                scopeValue = bundle.streamKey,
+                deliveryMode = DeliveryMode.INSTANT,
+            )
             advanceUntilIdle()
             val savedRule =
                 repo.streamRules.value.firstOrNull {
@@ -841,7 +846,7 @@ class MailboxBurstBundleTest {
         }
 
     @Test
-    fun `switching scopes or categories after unbundleBurst or setStreamCadence never serves stale cached page`() =
+    fun `switching scopes or categories after unbundleBurst or setStreamRule never serves stale cached page`() =
         runTest(testDispatcher) {
             val gateway = FakeMailCoreGateway(seedSampleData = false)
             val inboxId = seedBurstScenario(gateway, count = 4)
@@ -894,9 +899,14 @@ class MailboxBurstBundleTest {
                     .all { it is InboxListItem.SingleThread },
             )
 
-            // Same guarantee for setStreamCadence: inactive Unified scope cache is invalidated
+            // Same guarantee for setStreamRule: inactive Unified scope cache is invalidated
             // while active Mailbox(inboxId) scope reloads with fresh unbundled items.
-            vm.setStreamCadence(bundle.streamKey, DeliveryMode.INSTANT, accountId = bundle.accountId)
+            repo.setStreamRule(
+                accountId = bundle.accountId,
+                scopeKind = StreamScopeKind.STREAM,
+                scopeValue = bundle.streamKey,
+                deliveryMode = DeliveryMode.INSTANT,
+            )
             advanceUntilIdle()
             assertEquals(
                 null,

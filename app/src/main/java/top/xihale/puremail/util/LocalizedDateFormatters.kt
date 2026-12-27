@@ -150,16 +150,6 @@ internal object LocalizedDateFormatters {
         locale: Locale = Locale.getDefault(),
     ): String = formattersFor(locale).monthDayYear.format(temporal)
 
-    fun formatWeekdayMonthDay(
-        temporal: TemporalAccessor,
-        locale: Locale = Locale.getDefault(),
-    ): String = formattersFor(locale).weekdayMonthDay.format(temporal)
-
-    fun formatWeekdayMonthDayYear(
-        temporal: TemporalAccessor,
-        locale: Locale = Locale.getDefault(),
-    ): String = formattersFor(locale).weekdayMonthDayYear.format(temporal)
-
     fun formatWeekdayTime(
         temporal: TemporalAccessor,
         use24h: Boolean,
