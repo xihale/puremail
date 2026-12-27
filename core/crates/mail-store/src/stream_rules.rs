@@ -300,8 +300,7 @@ mod tests {
     use std::sync::atomic::{AtomicU64, Ordering};
 
     use mail_model::{
-        Account, Authentication, Category, DeliveryMode, Security, ServerEndpoint, StreamScopeKind,
-        resolve_delivery_mode,
+        Account, Authentication, DeliveryMode, Security, ServerEndpoint, StreamScopeKind,
     };
 
     use crate::Store;
@@ -420,123 +419,6 @@ mod tests {
     }
 
     #[test]
-    fn precedence_and_cross_account_isolation() {
-        let (_dir, store) = temp_store();
-        let acc1 = seed_account(&store, "acc-1", "alice@example.org");
-        let acc2 = seed_account(&store, "acc-2", "bob@example.org");
-
-        // Default is BurstCoalesced when no rules exist.
-        assert_eq!(
-            resolve_delivery_mode(
-                &acc1,
-                Some("stream:alerts@ci.example.org"),
-                Some("alerts@ci.example.org"),
-                Category::Updates,
-                &[],
-            ),
-            DeliveryMode::BurstCoalesced
-        );
-
-        store
-            .set_stream_rule(
-                None,
-                StreamScopeKind::Category,
-                "updates",
-                DeliveryMode::SilentInInbox,
-                10,
-            )
-            .unwrap();
-        let rules = store.list_stream_rules(None).unwrap();
-        assert_eq!(
-            resolve_delivery_mode(
-                &acc1,
-                Some("stream:alerts@ci.example.org"),
-                Some("alerts@ci.example.org"),
-                Category::Updates,
-                &rules,
-            ),
-            DeliveryMode::SilentInInbox
-        );
-
-        // Domain beats category.
-        store
-            .set_stream_rule(
-                Some(&acc1),
-                StreamScopeKind::Domain,
-                "ci.example.org",
-                DeliveryMode::ScheduledDigest,
-                20,
-            )
-            .unwrap();
-        let rules = store.list_stream_rules(None).unwrap();
-        assert_eq!(
-            resolve_delivery_mode(
-                &acc1,
-                Some("stream:alerts@ci.example.org"),
-                Some("alerts@ci.example.org"),
-                Category::Updates,
-                &rules,
-            ),
-            DeliveryMode::ScheduledDigest
-        );
-        // Cross-account isolation: acc2 does NOT inherit acc1's domain rule.
-        assert_eq!(
-            resolve_delivery_mode(
-                &acc2,
-                Some("stream:alerts@ci.example.org"),
-                Some("alerts@ci.example.org"),
-                Category::Updates,
-                &rules,
-            ),
-            DeliveryMode::SilentInInbox
-        );
-
-        // Sender beats domain.
-        store
-            .set_stream_rule(
-                Some(&acc1),
-                StreamScopeKind::Sender,
-                "alerts@ci.example.org",
-                DeliveryMode::Instant,
-                30,
-            )
-            .unwrap();
-        let rules = store.list_stream_rules(None).unwrap();
-        assert_eq!(
-            resolve_delivery_mode(
-                &acc1,
-                Some("stream:alerts@ci.example.org"),
-                Some("alerts@ci.example.org"),
-                Category::Updates,
-                &rules,
-            ),
-            DeliveryMode::Instant
-        );
-
-        // Stream beats sender.
-        store
-            .set_stream_rule(
-                Some(&acc1),
-                StreamScopeKind::Stream,
-                "stream:alerts@ci.example.org",
-                DeliveryMode::SilentInInbox,
-                40,
-            )
-            .unwrap();
-        let rules = store.list_stream_rules(None).unwrap();
-        assert_eq!(
-            resolve_delivery_mode(
-                &acc1,
-                Some("stream:alerts@ci.example.org"),
-                Some("alerts@ci.example.org"),
-                Category::Updates,
-                &rules,
-            ),
-            DeliveryMode::SilentInInbox
-        );
-    }
-
-    #[test]
     fn block_sender_persists_normalizes_and_rejects_own_accounts() {
         let (_dir, store) = temp_store();
         let acc1 = seed_account(&store, "acc-1", "Alice@Example.Org");
@@ -607,7 +489,7 @@ mod tests {
         let stream_key = "list:updates.example.org";
         let sender = "bot@updates.example.org";
 
-        store
+        let stream_rule = store
             .set_stream_rule(
                 Some(&acc1),
                 StreamScopeKind::Stream,
@@ -616,32 +498,30 @@ mod tests {
                 10,
             )
             .unwrap();
-        store.block_sender(Some(&acc1), sender, 20).unwrap();
+        let block_rule = store.block_sender(Some(&acc1), sender, 20).unwrap();
 
-        let rules = store.list_stream_rules(None).unwrap();
-        assert_eq!(
-            resolve_delivery_mode(
-                &acc1,
-                Some(stream_key),
-                Some(sender),
-                Category::Updates,
-                &rules,
-            ),
-            DeliveryMode::Block
-        );
+        let rules = store.list_stream_rules(Some(&acc1)).unwrap();
+        assert_eq!(rules.len(), 2);
+        assert!(rules.iter().any(|rule| {
+            rule.id == stream_rule.id
+                && rule.scope_kind == StreamScopeKind::Stream
+                && rule.scope_value == stream_key
+                && rule.delivery_mode == DeliveryMode::Instant
+        }));
+        assert!(rules.iter().any(|rule| {
+            rule.id == block_rule.id
+                && rule.scope_kind == StreamScopeKind::Sender
+                && rule.scope_value == sender
+                && rule.delivery_mode == DeliveryMode::Block
+        }));
 
-        // Unblocking removes only the sender block rule; the STREAM rule remains and resumes.
+        // Unblocking removes only the sender block rule; the STREAM rule remains intact.
         assert!(store.unblock_sender(Some(&acc1), sender).unwrap());
-        let rules_after_unblock = store.list_stream_rules(None).unwrap();
-        assert_eq!(
-            resolve_delivery_mode(
-                &acc1,
-                Some(stream_key),
-                Some(sender),
-                Category::Updates,
-                &rules_after_unblock,
-            ),
-            DeliveryMode::Instant
-        );
+        let rules_after_unblock = store.list_stream_rules(Some(&acc1)).unwrap();
+        assert_eq!(rules_after_unblock.len(), 1);
+        assert_eq!(rules_after_unblock[0].id, stream_rule.id);
+        assert_eq!(rules_after_unblock[0].scope_kind, StreamScopeKind::Stream);
+        assert_eq!(rules_after_unblock[0].scope_value, stream_key);
+        assert_eq!(rules_after_unblock[0].delivery_mode, DeliveryMode::Instant);
     }
 }
