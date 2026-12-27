@@ -25,7 +25,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
@@ -82,10 +81,12 @@ import top.xihale.puremail.data.backup.OAuthAccountHint
 import top.xihale.puremail.feature.accounts.EmailProvider
 import top.xihale.puremail.feature.accounts.launchCustomTab
 import top.xihale.puremail.theme.OpenMailboxSpacing
+import top.xihale.puremail.ui.components.StationeryDialog
+import top.xihale.puremail.ui.components.StationeryDialogConfirmButton
+import top.xihale.puremail.ui.components.StationeryDialogDismissButton
 import top.xihale.puremail.ui.components.StationeryInputShape
 import top.xihale.puremail.ui.components.StationeryTextField
 import top.xihale.puremail.ui.components.stationeryTextFieldColors
-import top.xihale.puremail.ui.components.thingsDialogContainerColor
 import top.xihale.puremail.ui.icons.Backup
 import top.xihale.puremail.ui.icons.OpenInBrowser
 import top.xihale.puremail.ui.icons.Visibility
@@ -432,17 +433,10 @@ fun BackupImportDialogs(
 ) {
     // --- Passphrase Dialog for Import ---
     if (controller.showImportPassphraseDialog && controller.pendingImportUri != null) {
-        AlertDialog(
+        StationeryDialog(
             onDismissRequest = controller::dismissPassphraseDialog,
-            shape = MaterialTheme.shapes.extraLarge,
-            containerColor = thingsDialogContainerColor(),
             icon = { Icon(Icons.Rounded.Lock, contentDescription = null) },
-            title = {
-                Text(
-                    text = stringResource(R.string.backup_decrypt_dialog_title),
-                    style = MaterialTheme.typography.headlineSmall,
-                )
-            },
+            title = stringResource(R.string.backup_decrypt_dialog_title),
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm)) {
                     Text(
@@ -509,31 +503,23 @@ fun BackupImportDialogs(
                     )
                 }
             },
-            confirmButton = {
-                Button(
-                    shape = CircleShape,
-                    enabled = controller.importPassphrase.isNotEmpty() && !controller.isDecrypting,
-                    onClick = controller::decryptPreview,
-                ) {
-                    if (controller.isDecrypting) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.onPrimary,
-                        )
-                    } else {
-                        Text(stringResource(R.string.backup_decrypt_button))
-                    }
+            onConfirm = controller::decryptPreview,
+            confirmEnabled = controller.importPassphrase.isNotEmpty() && !controller.isDecrypting,
+            confirmContent = {
+                if (controller.isDecrypting) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.onPrimary,
+                    )
+                } else {
+                    Text(stringResource(R.string.backup_decrypt_button))
                 }
             },
-            dismissButton = {
-                TextButton(
-                    shape = CircleShape,
-                    enabled = !controller.isDecrypting,
-                    onClick = controller::dismissPassphraseDialog,
-                ) {
-                    Text(stringResource(R.string.settings_cancel))
-                }
+            onDismiss = controller::dismissPassphraseDialog,
+            dismissEnabled = !controller.isDecrypting,
+            dismissContent = {
+                Text(stringResource(R.string.settings_cancel))
             },
         )
     }
@@ -561,17 +547,10 @@ fun BackupImportDialogs(
                 stringResource(R.string.backup_preview_credentials_excluded)
             }
 
-        AlertDialog(
+        StationeryDialog(
             onDismissRequest = controller::dismissPreviewDialog,
-            shape = MaterialTheme.shapes.extraLarge,
-            containerColor = thingsDialogContainerColor(),
             icon = { Icon(Icons.Rounded.Backup, contentDescription = null) },
-            title = {
-                Text(
-                    text = stringResource(R.string.backup_preview_dialog_title),
-                    style = MaterialTheme.typography.headlineSmall,
-                )
-            },
+            title = stringResource(R.string.backup_preview_dialog_title),
             text = {
                 Column(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -658,31 +637,23 @@ fun BackupImportDialogs(
                     }
                 }
             },
-            confirmButton = {
-                Button(
-                    shape = CircleShape,
-                    enabled = !controller.isImporting,
-                    onClick = controller::executeImport,
-                ) {
-                    if (controller.isImporting) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.onPrimary,
-                        )
-                    } else {
-                        Text(stringResource(R.string.backup_restore_button))
-                    }
+            onConfirm = controller::executeImport,
+            confirmEnabled = !controller.isImporting,
+            confirmContent = {
+                if (controller.isImporting) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.onPrimary,
+                    )
+                } else {
+                    Text(stringResource(R.string.backup_restore_button))
                 }
             },
-            dismissButton = {
-                TextButton(
-                    shape = CircleShape,
-                    enabled = !controller.isImporting,
-                    onClick = controller::dismissPreviewDialog,
-                ) {
-                    Text(stringResource(R.string.settings_cancel))
-                }
+            onDismiss = controller::dismissPreviewDialog,
+            dismissEnabled = !controller.isImporting,
+            dismissContent = {
+                Text(stringResource(R.string.settings_cancel))
             },
         )
     }
@@ -704,10 +675,8 @@ fun BackupImportDialogs(
             } else {
                 null
             }
-        AlertDialog(
+        StationeryDialog(
             onDismissRequest = controller::dismissResult,
-            shape = MaterialTheme.shapes.extraLarge,
-            containerColor = thingsDialogContainerColor(),
             text = {
                 ImportResultSummaryContent(
                     result = activeResult,
@@ -723,15 +692,13 @@ fun BackupImportDialogs(
             },
             confirmButton = {
                 if (continueAction != null) {
-                    Button(
-                        shape = CircleShape,
+                    StationeryDialogConfirmButton(
                         onClick = continueAction,
                     ) {
                         Text(stringResource(R.string.backup_continue_to_inbox))
                     }
                 } else {
-                    TextButton(
-                        shape = CircleShape,
+                    StationeryDialogDismissButton(
                         onClick = controller::dismissResult,
                     ) {
                         Text(stringResource(R.string.backup_dismiss_button))
@@ -741,8 +708,7 @@ fun BackupImportDialogs(
             dismissButton =
                 if (continueAction != null) {
                     {
-                        TextButton(
-                            shape = CircleShape,
+                        StationeryDialogDismissButton(
                             onClick = controller::dismissResult,
                         ) {
                             Text(stringResource(R.string.backup_dismiss_button))

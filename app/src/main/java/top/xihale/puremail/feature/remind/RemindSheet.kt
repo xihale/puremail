@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
@@ -40,10 +39,10 @@ import top.xihale.puremail.R
 import top.xihale.puremail.data.TimeFormatPreference
 import top.xihale.puremail.feature.inbox.resolveUse24HourClock
 import top.xihale.puremail.theme.OpenMailboxSpacing
+import top.xihale.puremail.ui.components.StationeryDialog
 import top.xihale.puremail.ui.components.StationeryInputShape
 import top.xihale.puremail.ui.components.StationeryModalBottomSheet
 import top.xihale.puremail.ui.components.rememberStationerySheetState
-import top.xihale.puremail.ui.components.thingsDialogContainerColor
 import top.xihale.puremail.ui.components.thingsPaperBorder
 import top.xihale.puremail.ui.components.thingsPaperShadowElevation
 import top.xihale.puremail.ui.components.thingsSheetItemContainerColor
@@ -225,16 +224,9 @@ fun RemindSheet(
                 hour = timePickerState.hour,
                 minute = timePickerState.minute,
             )
-        AlertDialog(
+        StationeryDialog(
             onDismissRequest = { showTimePicker = false },
-            shape = MaterialTheme.shapes.extraLarge,
-            containerColor = thingsDialogContainerColor(),
-            title = {
-                Text(
-                    text = stringResource(R.string.remind_select_time),
-                    style = MaterialTheme.typography.headlineSmall,
-                )
-            },
+            title = stringResource(R.string.remind_select_time),
             text = {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -251,41 +243,36 @@ fun RemindSheet(
                     }
                 }
             },
-            confirmButton = {
-                Button(
-                    enabled = isTimeInFuture,
-                    onClick = {
-                        val now = ZonedDateTime.now(ZoneId.systemDefault())
-                        if (
-                            isRemindDateTimeInFuture(
-                                pickedDate = pickedDate,
-                                hour = timePickerState.hour,
-                                minute = timePickerState.minute,
-                                now = now,
-                            )
-                        ) {
-                            val target =
-                                ZonedDateTime
-                                    .of(
-                                        pickedDate,
-                                        LocalTime.of(timePickerState.hour, timePickerState.minute),
-                                        now.zone,
-                                    ).toInstant()
-                                    .toEpochMilli()
-                                    .toDouble()
-                            showTimePicker = false
-                            sheetState.hide { onSelectRemindAt(target) }
-                        }
-                    },
-                    shape = CircleShape,
+            confirmEnabled = isTimeInFuture,
+            onConfirm = {
+                val now = ZonedDateTime.now(ZoneId.systemDefault())
+                if (
+                    isRemindDateTimeInFuture(
+                        pickedDate = pickedDate,
+                        hour = timePickerState.hour,
+                        minute = timePickerState.minute,
+                        now = now,
+                    )
                 ) {
-                    Text(stringResource(R.string.remind_set))
+                    val target =
+                        ZonedDateTime
+                            .of(
+                                pickedDate,
+                                LocalTime.of(timePickerState.hour, timePickerState.minute),
+                                now.zone,
+                            ).toInstant()
+                            .toEpochMilli()
+                            .toDouble()
+                    showTimePicker = false
+                    sheetState.hide { onSelectRemindAt(target) }
                 }
             },
-            dismissButton = {
-                TextButton(onClick = { showTimePicker = false }, shape = CircleShape) {
-                    Text(stringResource(R.string.remind_cancel))
-                }
+            confirmContent = {
+                Text(stringResource(R.string.remind_set))
+            },
+            onDismiss = { showTimePicker = false },
+            dismissContent = {
+                Text(stringResource(R.string.remind_cancel))
             },
         )
     }

@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDefaults
@@ -42,6 +41,7 @@ import androidx.compose.ui.unit.dp
 import top.xihale.puremail.R
 import top.xihale.puremail.data.TimeFormatPreference
 import top.xihale.puremail.theme.OpenMailboxSpacing
+import top.xihale.puremail.ui.components.StationeryDialog
 import top.xihale.puremail.ui.components.StationeryModalBottomSheet
 import top.xihale.puremail.ui.components.rememberStationerySheetState
 import top.xihale.puremail.ui.components.thingsDialogContainerColor
@@ -460,16 +460,9 @@ fun ScheduleSendSheet(
                 initialMinute = pickedTime.minute,
                 is24Hour = use24Hour,
             )
-        AlertDialog(
+        StationeryDialog(
             onDismissRequest = { showTimePicker = false },
-            shape = MaterialTheme.shapes.extraLarge,
-            containerColor = thingsDialogContainerColor(),
-            title = {
-                Text(
-                    text = stringResource(R.string.remind_select_time),
-                    style = MaterialTheme.typography.headlineSmall,
-                )
-            },
+            title = stringResource(R.string.remind_select_time),
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     TimePicker(state = timePickerState)
@@ -482,38 +475,30 @@ fun ScheduleSendSheet(
                     }
                 }
             },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val validTarget =
-                            validateFutureScheduleTime(
-                                date = pickedDate,
-                                hour = timePickerState.hour,
-                                minute = timePickerState.minute,
-                            )
-                        if (validTarget == null) {
-                            pastTimeError = true
-                        } else {
-                            pastTimeError = false
-                            showTimePicker = false
-                            sheetState.hide { onSelectScheduledAt(validTarget) }
-                        }
-                    },
-                    shape = CircleShape,
-                ) {
-                    Text(stringResource(R.string.schedule_send_confirm))
+            onConfirm = {
+                val validTarget =
+                    validateFutureScheduleTime(
+                        date = pickedDate,
+                        hour = timePickerState.hour,
+                        minute = timePickerState.minute,
+                    )
+                if (validTarget == null) {
+                    pastTimeError = true
+                } else {
+                    pastTimeError = false
+                    showTimePicker = false
+                    sheetState.hide { onSelectScheduledAt(validTarget) }
                 }
             },
-            dismissButton = {
-                TextButton(
-                    onClick = {
-                        pastTimeError = false
-                        showTimePicker = false
-                    },
-                    shape = CircleShape,
-                ) {
-                    Text(stringResource(R.string.remind_cancel))
-                }
+            confirmContent = {
+                Text(stringResource(R.string.schedule_send_confirm))
+            },
+            onDismiss = {
+                pastTimeError = false
+                showTimePicker = false
+            },
+            dismissContent = {
+                Text(stringResource(R.string.remind_cancel))
             },
         )
     }
