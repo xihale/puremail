@@ -47,6 +47,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -69,6 +70,7 @@ import top.xihale.puremail.core.Authentication
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SecretStore
 import top.xihale.puremail.data.SettingsRepository
+import top.xihale.puremail.data.TimeFormatPreference
 import top.xihale.puremail.data.backup.BackupArchive
 import top.xihale.puremail.data.backup.BackupCryptoException
 import top.xihale.puremail.data.backup.BackupFileValidationResult
@@ -80,6 +82,7 @@ import top.xihale.puremail.data.backup.ConflictPolicy
 import top.xihale.puremail.data.backup.OAuthAccountHint
 import top.xihale.puremail.feature.accounts.EmailProvider
 import top.xihale.puremail.feature.accounts.launchCustomTab
+import top.xihale.puremail.theme.LocalIs24HourClock
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.StationeryDialog
 import top.xihale.puremail.ui.components.StationeryDialogConfirmButton
@@ -91,12 +94,13 @@ import top.xihale.puremail.ui.icons.Backup
 import top.xihale.puremail.ui.icons.OpenInBrowser
 import top.xihale.puremail.ui.icons.Visibility
 import top.xihale.puremail.ui.icons.VisibilityOff
+import top.xihale.puremail.util.LocalizedDateFormatters
 import top.xihale.puremail.util.UserFacingErrorMapper
 import top.xihale.puremail.util.asString
+import top.xihale.puremail.util.resolveUse24HourClock
 import top.xihale.puremail.util.runSuspendCatching
 import java.time.Instant
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 internal class BackupImportStateViewModel : ViewModel() {
@@ -423,11 +427,24 @@ fun rememberBackupImportController(
     return controller
 }
 
+internal fun formatBackupExportTimestamp(
+    exportedAtEpochMs: Long,
+    timeFormat: TimeFormatPreference = TimeFormatPreference.SYSTEM,
+    is24HourSystem: Boolean = true,
+    zone: ZoneId = ZoneId.systemDefault(),
+    locale: Locale = Locale.getDefault(),
+): String {
+    val use24h = resolveUse24HourClock(timeFormat = timeFormat, is24HourSystem = is24HourSystem)
+    val zoned = Instant.ofEpochMilli(exportedAtEpochMs).atZone(zone)
+    return LocalizedDateFormatters.formatMonthDayYearTime(zoned, use24h = use24h, locale = locale)
+}
+
 @Composable
 fun BackupImportDialogs(
     controller: BackupImportController,
     hasExistingAccounts: Boolean,
     showResultInDialog: Boolean = false,
+    timeFormat: TimeFormatPreference = TimeFormatPreference.SYSTEM,
     onOpenAddAccount: (EmailProvider) -> Unit = {},
     onContinueToInbox: (() -> Unit)? = null,
 ) {
@@ -527,12 +544,16 @@ fun BackupImportDialogs(
     // --- Preview & Conflict Policy Dialog ---
     val activePreview = controller.previewState
     if (activePreview != null && controller.pendingImportUri != null) {
+        val is24HourSystem = LocalIs24HourClock.current
+        val locale = LocalLocale.current.platformLocale
         val dateText =
-            remember(activePreview.exportedAtEpochMs) {
-                Instant
-                    .ofEpochMilli(activePreview.exportedAtEpochMs)
-                    .atZone(ZoneId.systemDefault())
-                    .format(DateTimeFormatter.ofPattern("MMM d, yyyy · HH:mm", Locale.getDefault()))
+            remember(activePreview.exportedAtEpochMs, timeFormat, is24HourSystem, locale) {
+                formatBackupExportTimestamp(
+                    exportedAtEpochMs = activePreview.exportedAtEpochMs,
+                    timeFormat = timeFormat,
+                    is24HourSystem = is24HourSystem,
+                    locale = locale,
+                )
             }
         val accountsLine =
             pluralStringResource(

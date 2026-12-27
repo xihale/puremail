@@ -106,6 +106,7 @@ fun BackupSettingsScreen(
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     val accounts by mailRepository.accounts.collectAsStateWithLifecycle()
+    val settings by settingsRepository.settings.collectAsStateWithLifecycle()
     val diagnosticLogStore =
         remember(context) {
             (context.applicationContext as? top.xihale.puremail.PureMailApp)?.container?.diagnosticLogStore
@@ -446,6 +447,7 @@ fun BackupSettingsScreen(
         controller = importController,
         hasExistingAccounts = accounts.isNotEmpty(),
         showResultInDialog = false,
+        timeFormat = settings.timeFormat,
         onOpenAddAccount = onOpenAddAccount,
     )
 }

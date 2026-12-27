@@ -701,6 +701,7 @@ fun PureMailRouteContent(
         when (route) {
             Route.Onboarding -> {
                 val accounts by mailRepository.accounts.collectAsStateWithLifecycle()
+                val settings by settingsRepository.settings.collectAsStateWithLifecycle()
                 val snackbarHostState = remember { SnackbarHostState() }
                 val importController =
                     rememberBackupImportController(
@@ -722,6 +723,7 @@ fun PureMailRouteContent(
                     controller = importController,
                     hasExistingAccounts = accounts.isNotEmpty(),
                     showResultInDialog = true,
+                    timeFormat = settings.timeFormat,
                     onOpenAddAccount = { provider ->
                         onNavigate(
                             Route.AddAccountCredentials(

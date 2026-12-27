@@ -21,6 +21,7 @@ import top.xihale.puremail.core.ThreadScope
 import top.xihale.puremail.core.ThreadSummary
 import top.xihale.puremail.data.TimeFormatPreference
 import top.xihale.puremail.data.UserSettings
+import top.xihale.puremail.util.LocalizedDateFormatters
 import top.xihale.puremail.util.runSuspendCatching
 import java.time.Instant
 import java.time.LocalDate
@@ -340,8 +341,7 @@ object PureMailWidgetUpdater {
 
         return when {
             messageDate == today -> {
-                val pattern = if (is24Hour) "HH:mm" else "h:mm a"
-                DateTimeFormatter.ofPattern(pattern, locale).format(messageZoned)
+                LocalizedDateFormatters.formatTime(messageZoned, use24h = is24Hour, locale = locale)
             }
 
             messageDate == today.minusDays(1) -> {
@@ -349,8 +349,7 @@ object PureMailWidgetUpdater {
             }
 
             messageDate.year == today.year -> {
-                val pattern = if (locale.language == Locale.CHINESE.language) "M月d日" else "MMM d"
-                DateTimeFormatter.ofPattern(pattern, locale).format(messageZoned)
+                LocalizedDateFormatters.formatMonthDay(messageZoned, locale = locale)
             }
 
             else -> {
