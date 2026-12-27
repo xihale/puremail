@@ -1772,3 +1772,221 @@ func TestSyncAndDeleteAccountsPruneDebounceOnlyForTargetUser(t *testing.T) {
 		t.Fatal("expected bob/acc-b1 debounce entry to remain untouched after alice delete")
 	}
 }
+
+func assertRateLimiterListInvariants(t *testing.T, l *keyRateLimiter) {
+	t.Helper()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	if len(l.buckets) == 0 {
+		if l.head != nil || l.tail != nil {
+			t.Fatalf("empty limiter must have nil head and tail, got head=%v tail=%v", l.head, l.tail)
+		}
+		return
+	}
+	if l.head == nil || l.tail == nil {
+		t.Fatalf("non-empty limiter must have non-nil head and tail, got head=%v tail=%v", l.head, l.tail)
+	}
+	if l.head.prev != nil {
+		t.Fatalf("head.prev must be nil, got %v", l.head.prev)
+	}
+	if l.tail.next != nil {
+		t.Fatalf("tail.next must be nil, got %v", l.tail.next)
+	}
+
+	seen := make(map[string]struct{}, len(l.buckets))
+	var prev *tokenBucket
+	for cur := l.head; cur != nil; cur = cur.next {
+		if cur.prev != prev {
+			t.Fatalf("broken prev pointer at key %q", cur.key)
+		}
+		if _, dup := seen[cur.key]; dup {
+			t.Fatalf("cycle or duplicate key %q in LRU list", cur.key)
+		}
+		if l.buckets[cur.key] != cur {
+			t.Fatalf("list node %q does not match map entry", cur.key)
+		}
+		seen[cur.key] = struct{}{}
+		prev = cur
+	}
+	if prev != l.tail {
+		t.Fatalf("list traversal did not end at tail")
+	}
+	if len(seen) != len(l.buckets) {
+		t.Fatalf("LRU list length %d != map length %d", len(seen), len(l.buckets))
+	}
+}
+
+func TestKeyRateLimiterExistingKeyHitsAtCapacityDoNotEvict(t *testing.T) {
+	l := newKeyRateLimiter(10, 10)
+	keys := make([]string, maxRateLimitEntries)
+	for i := range keys {
+		keys[i] = fmt.Sprintf("ip-%d", i)
+		if !l.Allow(keys[i]) {
+			t.Fatalf("initial Allow(%q) unexpectedly denied", keys[i])
+		}
+	}
+	assertRateLimiterListInvariants(t, l)
+	if len(l.buckets) != maxRateLimitEntries {
+		t.Fatalf("expected %d buckets, got %d", maxRateLimitEntries, len(l.buckets))
+	}
+	if l.tail.key != keys[0] {
+		t.Fatalf("expected oldest key %q at tail, got %q", keys[0], l.tail.key)
+	}
+
+	// Hit existing keys at capacity; none of the 4,096 active buckets may be evicted.
+	for i := range 100 {
+		k := keys[i]
+		if !l.Allow(k) {
+			t.Fatalf("existing key %q unexpectedly denied", k)
+		}
+		if l.head.key != k {
+			t.Fatalf("expected hit key %q at head, got %q", k, l.head.key)
+		}
+	}
+	assertRateLimiterListInvariants(t, l)
+	if len(l.buckets) != maxRateLimitEntries {
+		t.Fatalf("expected %d buckets after hits, got %d", maxRateLimitEntries, len(l.buckets))
+	}
+	for _, k := range keys {
+		if _, ok := l.buckets[k]; !ok {
+			t.Fatalf("active key %q was evicted on existing-key hit", k)
+		}
+	}
+	if l.tail.key != keys[100] {
+		t.Fatalf("expected %q to now be LRU tail, got %q", keys[100], l.tail.key)
+	}
+}
+
+func TestKeyRateLimiterFloodEvictsLeastRecentlyUsed(t *testing.T) {
+	l := newKeyRateLimiter(10, 10)
+	for i := range maxRateLimitEntries {
+		l.Allow(fmt.Sprintf("orig-%d", i))
+	}
+
+	// Touch orig-0 so it moves to MRU; orig-1 becomes the oldest (LRU) entry.
+	if !l.Allow("orig-0") {
+		t.Fatal("expected orig-0 to be allowed")
+	}
+
+	// Flood with 10 new keys; orig-1..orig-10 should be evicted in LRU order while orig-0 survives.
+	for i := range 10 {
+		newKey := fmt.Sprintf("flood-%d", i)
+		if !l.Allow(newKey) {
+			t.Fatalf("expected %q to be allowed", newKey)
+		}
+		if len(l.buckets) > maxRateLimitEntries {
+			t.Fatalf("bucket count %d exceeded cap %d", len(l.buckets), maxRateLimitEntries)
+		}
+	}
+	assertRateLimiterListInvariants(t, l)
+	if len(l.buckets) != maxRateLimitEntries {
+		t.Fatalf("expected %d buckets after flood, got %d", maxRateLimitEntries, len(l.buckets))
+	}
+	if _, ok := l.buckets["orig-0"]; !ok {
+		t.Fatal("recently used orig-0 should not have been evicted")
+	}
+	for i := 1; i <= 10; i++ {
+		evicted := fmt.Sprintf("orig-%d", i)
+		if _, ok := l.buckets[evicted]; ok {
+			t.Fatalf("expected LRU key %q to be evicted", evicted)
+		}
+	}
+	if _, ok := l.buckets["orig-11"]; !ok {
+		t.Fatal("expected orig-11 to remain in buckets")
+	}
+}
+
+func TestKeyRateLimiterPrunesStaleTailEntriesOnInsert(t *testing.T) {
+	l := newKeyRateLimiter(10, 10)
+	for i := range 6 {
+		l.Allow(fmt.Sprintf("k-%d", i))
+	}
+
+	// Backdate the oldest 3 entries past rateLimitStaleTTL.
+	staleTime := time.Now().Add(-rateLimitStaleTTL - time.Minute)
+	for i := range 3 {
+		l.buckets[fmt.Sprintf("k-%d", i)].lastSeen = staleTime
+	}
+
+	// Inserting a new key should prune the 3 stale tail entries while keeping fresh entries.
+	if !l.Allow("fresh-new") {
+		t.Fatal("expected fresh-new to be allowed")
+	}
+	assertRateLimiterListInvariants(t, l)
+	for i := range 3 {
+		staleKey := fmt.Sprintf("k-%d", i)
+		if _, ok := l.buckets[staleKey]; ok {
+			t.Fatalf("expected stale tail key %q to be pruned on insert", staleKey)
+		}
+	}
+	for i := 3; i < 6; i++ {
+		freshKey := fmt.Sprintf("k-%d", i)
+		if _, ok := l.buckets[freshKey]; !ok {
+			t.Fatalf("expected fresh key %q to remain", freshKey)
+		}
+	}
+	if _, ok := l.buckets["fresh-new"]; !ok {
+		t.Fatal("expected fresh-new to be present")
+	}
+}
+
+func TestKeyRateLimiterEdgeCases(t *testing.T) {
+	// Nil, zero-rate, and zero-burst limiters allow all requests.
+	var nilLimiter *keyRateLimiter
+	if !nilLimiter.Allow("any") {
+		t.Fatal("nil limiter must allow")
+	}
+	if !newKeyRateLimiter(0, 10).Allow("any") {
+		t.Fatal("zero-rate limiter must allow")
+	}
+	if !newKeyRateLimiter(10, 0).Allow("any") {
+		t.Fatal("zero-burst limiter must allow")
+	}
+
+	// Single-element transitions (head == tail) and non-positive elapsed duration.
+	l := newKeyRateLimiter(1, 5)
+	if !l.Allow("solo") {
+		t.Fatal("expected first solo request to be allowed")
+	}
+	assertRateLimiterListInvariants(t, l)
+	if l.head != l.tail || l.head.key != "solo" {
+		t.Fatal("expected head == tail == solo")
+	}
+
+	// Set lastSeen into the future so elapsed < 0; tokens must not be reduced before consumption.
+	l.buckets["solo"].lastSeen = time.Now().Add(time.Hour)
+	beforeTokens := l.buckets["solo"].tokens
+	if !l.Allow("solo") {
+		t.Fatal("expected second solo request to be allowed")
+	}
+	assertRateLimiterListInvariants(t, l)
+	if l.buckets["solo"].tokens != beforeTokens-1.0 {
+		t.Fatalf("expected tokens=%v after non-positive elapsed, got %v", beforeTokens-1.0, l.buckets["solo"].tokens)
+	}
+
+	// Single-element removeTail leaves head and tail nil without dangling references.
+	l.removeTail()
+	assertRateLimiterListInvariants(t, l)
+	if len(l.buckets) != 0 {
+		t.Fatalf("expected 0 buckets after single-element removeTail, got %d", len(l.buckets))
+	}
+}
+
+func BenchmarkKeyRateLimiterAllowAtCapacity(b *testing.B) {
+	limiter := newKeyRateLimiter(1e9, 1e9)
+	keys := make([]string, maxRateLimitEntries)
+	for i := range keys {
+		keys[i] = fmt.Sprintf("203.0.%d.%d", i/256, i%256)
+		limiter.Allow(keys[i])
+	}
+
+	var counter atomic.Uint64
+	b.ResetTimer()
+	b.RunParallel(func(pb *testing.PB) {
+		for pb.Next() {
+			idx := counter.Add(1) % uint64(len(keys))
+			limiter.Allow(keys[idx])
+		}
+	})
+}
