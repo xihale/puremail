@@ -11,13 +11,12 @@ use std::time::Duration;
 
 use mail_mime::{AttachmentContent, OutgoingMessage};
 use mail_model::{
-    Account, AccountConfig, Address, Authentication, BurstStreamSummary, Category, CoreEvent,
-    Credential, DeliveryMode, DigestEnqueueItem, DigestItem, Draft, EmailSummary, Error, Keyword,
-    MAX_ATTACHMENTS_BYTES, Mailbox, MailboxRole, NewMessage, OutboxMessage, OutboxStatus,
-    OutgoingAttachment, ParsedSearchQuery, RemoteSearchResult, RenderedBody, Result, SearchHit,
-    ServerConfig, StreamNotificationState, StreamRule, StreamScopeKind, StreamStateKey,
-    ThreadFilter, ThreadKey, ThreadPage, ThreadRelocation, ThreadScope, UnsubscribeOutcome,
-    now_millis,
+    Account, AccountConfig, Address, Authentication, Category, CoreEvent, Credential, DeliveryMode,
+    DigestEnqueueItem, DigestItem, Draft, EmailSummary, Error, Keyword, MAX_ATTACHMENTS_BYTES,
+    Mailbox, MailboxRole, NewMessage, OutboxMessage, OutboxStatus, OutgoingAttachment,
+    ParsedSearchQuery, RemoteSearchResult, RenderedBody, Result, SearchHit, ServerConfig,
+    StreamNotificationState, StreamRule, StreamScopeKind, StreamStateKey, ThreadFilter, ThreadKey,
+    ThreadPage, ThreadRelocation, ThreadScope, UnsubscribeOutcome, now_millis,
 };
 use mail_store::{OutboxOperation, Store, WriteTx};
 use tokio::runtime::Handle;
@@ -1052,17 +1051,6 @@ impl Engine {
         filter: &ThreadFilter,
     ) -> Result<Vec<Category>> {
         self.store.unread_categories(scope, filter)
-    }
-
-    pub fn list_active_bursts(
-        &self,
-        account_id: &str,
-        mailbox_id: i64,
-        window_minutes: Option<u32>,
-        min_threads: Option<u32>,
-    ) -> Result<Vec<BurstStreamSummary>> {
-        self.store
-            .list_active_bursts(account_id, mailbox_id, window_minutes, min_threads, None)
     }
 
     pub fn list_inbox_items(

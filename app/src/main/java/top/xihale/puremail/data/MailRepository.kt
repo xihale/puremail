@@ -40,7 +40,6 @@ import top.xihale.puremail.core.Address
 import top.xihale.puremail.core.Authentication
 import top.xihale.puremail.core.BodyCacheStats
 import top.xihale.puremail.core.BurstBundleConfig
-import top.xihale.puremail.core.BurstStreamSummary
 import top.xihale.puremail.core.Category
 import top.xihale.puremail.core.CoreEvent
 import top.xihale.puremail.core.DeliveryMode
@@ -936,21 +935,6 @@ class MailRepository(
     ): Set<Category> =
         withContext(ioDispatcher) {
             gateway.unreadCategories(scope, filter).toSet()
-        }
-
-    suspend fun listActiveBursts(
-        accountId: String,
-        mailboxId: String,
-        windowMinutes: Int? = null,
-        minThreads: Int? = null,
-    ): List<BurstStreamSummary> =
-        withContext(ioDispatcher) {
-            gateway.listActiveBursts(
-                accountId = accountId,
-                mailboxId = mailboxId,
-                windowMinutes = windowMinutes,
-                minThreads = minThreads,
-            )
         }
 
     suspend fun listInboxItems(

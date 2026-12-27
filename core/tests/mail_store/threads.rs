@@ -5937,3 +5937,169 @@ fn thread_category_point_lookup_vs_list_threads_limit_50_benchmark() {
         "expected thread_category ({point_median:?}) to be faster than list_threads limit=50 ({legacy_median:?})"
     );
 }
+
+#[test]
+fn canonical_stream_key_matches_across_email_inbox_items_and_new_message() {
+    let (store, _directory, inbox, _) = setup();
+    let now = mail_model::now_millis();
+    let minute = 60_000_i64;
+
+    let make_message = |uid: u32,
+                        received_at: i64,
+                        from: &str,
+                        subject: &str,
+                        list_id: Option<&str>,
+                        signals: SendingSignals| {
+        FetchedMessage {
+            uid,
+            flags: Flags::default(),
+            internal_date: Some(received_at),
+            size: 120,
+            headers: ParsedHeaders {
+                message_id: Some(format!("msg-{uid}@example.test")),
+                subject: Some(subject.into()),
+                from: vec![Address {
+                    name: None,
+                    email: from.into(),
+                }],
+                signals,
+                list_id: list_id.map(str::to_owned),
+                ..ParsedHeaders::default()
+            },
+        }
+    };
+
+    let bulk = SendingSignals {
+        bulk: true,
+        automated: false,
+        marketing: false,
+        one_click: false,
+    };
+    let automated = SendingSignals {
+        bulk: false,
+        automated: true,
+        marketing: false,
+        one_click: false,
+    };
+
+    // 1. Mailing list stream (`list:<id>`)
+    // 2. Automated sender without structural subject token (`sender:<addr>`)
+    // 3. Automated sender with structural subject token (`sender:<addr>#<token>`)
+    let messages = vec![
+        make_message(
+            101,
+            now - 3 * minute,
+            "bot@lists.example.org",
+            "Release notes alpha",
+            Some("Platform <ci-builds.lists.example.org>"),
+            bulk,
+        ),
+        make_message(
+            102,
+            now - 2 * minute,
+            "bot@lists.example.org",
+            "Release notes beta",
+            Some("Platform <ci-builds.lists.example.org>"),
+            bulk,
+        ),
+        make_message(
+            103,
+            now - minute,
+            "bot@lists.example.org",
+            "Release notes gamma",
+            Some("Platform <ci-builds.lists.example.org>"),
+            bulk,
+        ),
+        make_message(
+            201,
+            now - 3 * minute,
+            "noreply+11@alerts.example.org",
+            "Weekly status summary",
+            None,
+            automated,
+        ),
+        make_message(
+            202,
+            now - 2 * minute,
+            "noreply+22@alerts.example.org",
+            "Monthly status summary",
+            None,
+            automated,
+        ),
+        make_message(
+            203,
+            now - minute,
+            "noreply+33@alerts.example.org",
+            "Quarterly status summary",
+            None,
+            automated,
+        ),
+        make_message(
+            301,
+            now - 3 * minute,
+            "ci-bot@ops.example.org",
+            "[staging] Deployment #101 succeeded",
+            None,
+            automated,
+        ),
+        make_message(
+            302,
+            now - 2 * minute,
+            "ci-bot@ops.example.org",
+            "[staging] Deployment #102 succeeded",
+            None,
+            automated,
+        ),
+        make_message(
+            303,
+            now - minute,
+            "ci-bot@ops.example.org",
+            "[staging] Deployment #103 succeeded",
+            None,
+            automated,
+        ),
+    ];
+
+    store.insert_messages("alice", inbox, &messages).unwrap();
+
+    let expected_keys: std::collections::HashSet<&str> = [
+        "list:ci-builds.lists.example.org",
+        "sender:noreply@alerts.example.org",
+        "sender:ci-bot@ops.example.org#staging",
+    ]
+    .into_iter()
+    .collect();
+
+    // Verify take_new_mail -> NewMessage & email.stream_key
+    let new_messages = store.take_new_mail("alice").unwrap();
+    assert_eq!(new_messages.len(), 9);
+    let new_message_keys: std::collections::HashSet<&str> = new_messages
+        .iter()
+        .map(|m| {
+            assert_eq!(m.stream_key, m.email.stream_key);
+            m.stream_key.as_deref().expect("canonical stream_key")
+        })
+        .collect();
+    assert_eq!(new_message_keys, expected_keys);
+
+    // Verify list_inbox_items burst bundles
+    let page = store
+        .list_inbox_items(
+            mail_model::ThreadScope::Mailbox(inbox),
+            &mail_model::ThreadFilter::default(),
+            None,
+            None,
+            50,
+            &mail_model::BurstBundleConfig::default(),
+        )
+        .unwrap();
+    let inbox_bundle_keys: std::collections::HashSet<&str> = page
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            mail_model::InboxListItem::BurstBundle { stream_key, .. } => Some(stream_key.as_str()),
+            mail_model::InboxListItem::SingleThread { .. } => None,
+        })
+        .collect();
+    assert_eq!(inbox_bundle_keys, expected_keys);
+}

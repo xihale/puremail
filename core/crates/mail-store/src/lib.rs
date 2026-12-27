@@ -1,5 +1,4 @@
 mod accounts;
-mod bursts;
 mod categories;
 mod correspondents;
 mod emails;

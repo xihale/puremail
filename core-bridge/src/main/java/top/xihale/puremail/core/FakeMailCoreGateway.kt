@@ -26,7 +26,6 @@ class FakeMailCoreGateway(
     private val reminders = mutableMapOf<String, Double>()
     private val remindedEmailIds = mutableSetOf<String>()
     private val pendingNewMail = mutableMapOf<String, MutableList<NewMessage>>()
-    private val customBursts = mutableListOf<BurstStreamSummary>()
     private val remoteOnlyEmails = mutableMapOf<String, Pair<EmailSummary, String>>()
     var remoteSearchFailedAccounts: List<String> = emptyList()
     var remoteSearchError: Throwable? = null
@@ -36,11 +35,6 @@ class FakeMailCoreGateway(
         mailboxId: String,
     ) {
         remoteOnlyEmails[email.id] = email to mailboxId
-    }
-
-    fun setActiveBursts(bursts: List<BurstStreamSummary>) {
-        customBursts.clear()
-        customBursts += bursts
     }
 
     private val emailListIds = mutableMapOf<String, String>()
@@ -733,54 +727,6 @@ class FakeMailCoreGateway(
             filteredThreads(scope, unreadFilter, category = null)
                 .mapTo(HashSet()) { it.category }
         return Category.entries.filter { it in matching }
-    }
-
-    override suspend fun listActiveBursts(
-        accountId: String,
-        mailboxId: String,
-        windowMinutes: Int?,
-        minThreads: Int?,
-    ): List<BurstStreamSummary> {
-        if (customBursts.isNotEmpty()) {
-            return customBursts.filter { it.accountId == accountId && it.mailboxId == mailboxId }
-        }
-        val clampedMinutes = (windowMinutes ?: 20).coerceIn(15, 30)
-        val threshold = (minThreads ?: 3).coerceAtLeast(1)
-        val inScope =
-            emails.values.filter {
-                it.accountId == accountId &&
-                    emailMailbox[it.id] == mailboxId &&
-                    it.streamKey != null &&
-                    categoryFor(it) != Category.PRIMARY &&
-                    !it.isFlagged &&
-                    !it.isAnswered &&
-                    bodies[it.id]?.calendar == null
-            }
-        if (inScope.isEmpty()) return emptyList()
-        val now = inScope.maxOf { it.receivedAt }
-        val windowStart = now - clampedMinutes * 60_000.0
-        return inScope
-            .filter { it.receivedAt >= windowStart }
-            .groupBy { it.streamKey!! }
-            .mapNotNull { (streamKey, msgs) ->
-                val byThread = msgs.groupBy { it.threadId }
-                if (byThread.size < threshold) return@mapNotNull null
-                val orderedThreads =
-                    byThread.entries
-                        .sortedByDescending { (_, threadMsgs) -> threadMsgs.maxOf { it.receivedAt } }
-                        .map { it.key }
-                BurstStreamSummary(
-                    accountId = accountId,
-                    mailboxId = mailboxId,
-                    streamKey = streamKey,
-                    listId = msgs.firstNotNullOfOrNull { it.listId },
-                    threadIds = orderedThreads,
-                    threadCount = orderedThreads.size,
-                    messageCount = msgs.size,
-                    latestReceivedAt = msgs.maxOf { it.receivedAt },
-                    windowStartAt = windowStart,
-                )
-            }.sortedByDescending { it.latestReceivedAt }
     }
 
     override suspend fun getBurstBundle(

@@ -400,19 +400,6 @@ pub struct NewMessage {
     pub signals: SendingSignals,
 }
 
-#[derive(Debug, Clone, uniffi::Record)]
-pub struct BurstStreamSummary {
-    pub account_id: String,
-    pub mailbox_id: String,
-    pub stream_key: String,
-    pub list_id: Option<String>,
-    pub thread_ids: Vec<String>,
-    pub thread_count: u32,
-    pub message_count: u32,
-    pub latest_received_at: f64,
-    pub window_start_at: f64,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct DigestEnqueueItem {
     pub account_id: String,
@@ -1254,22 +1241,6 @@ impl From<mail_model::EmailSummary> for EmailSummary {
     }
 }
 
-impl From<mail_model::BurstStreamSummary> for BurstStreamSummary {
-    fn from(burst: mail_model::BurstStreamSummary) -> BurstStreamSummary {
-        BurstStreamSummary {
-            account_id: burst.account_id,
-            mailbox_id: burst.mailbox_id.to_string(),
-            stream_key: burst.stream_key,
-            list_id: burst.list_id,
-            thread_ids: burst.thread_ids.iter().map(i64::to_string).collect(),
-            thread_count: burst.thread_count,
-            message_count: burst.message_count,
-            latest_received_at: burst.latest_received_at as f64,
-            window_start_at: burst.window_start_at as f64,
-        }
-    }
-}
-
 impl From<mail_model::ThreadSummary> for ThreadSummary {
     fn from(thread: mail_model::ThreadSummary) -> ThreadSummary {
         ThreadSummary {
@@ -1868,22 +1839,6 @@ impl MailCore {
         Ok(convert_all(
             self.blocking(move |engine| engine.unread_categories(scope, &filter))
                 .await?,
-        ))
-    }
-
-    pub async fn list_active_bursts(
-        &self,
-        account_id: String,
-        mailbox_id: String,
-        window_minutes: Option<u32>,
-        min_threads: Option<u32>,
-    ) -> CoreResult<Vec<BurstStreamSummary>> {
-        let mailbox_id = parse_id(&mailbox_id)?;
-        Ok(convert_all(
-            self.blocking(move |engine| {
-                engine.list_active_bursts(&account_id, mailbox_id, window_minutes, min_threads)
-            })
-            .await?,
         ))
     }
 

@@ -110,13 +110,6 @@ interface MailCoreGateway {
         filter: ThreadFilter = ThreadFilter(),
     ): List<Category>
 
-    suspend fun listActiveBursts(
-        accountId: String,
-        mailboxId: String,
-        windowMinutes: Int? = null,
-        minThreads: Int? = null,
-    ): List<BurstStreamSummary> = emptyList()
-
     suspend fun listInboxItems(
         scope: ThreadScope,
         filter: ThreadFilter = ThreadFilter(),
