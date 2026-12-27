@@ -433,25 +433,6 @@ class NotificationHelperTest {
     }
 
     @Test
-    fun resolveGroupSummaryChannelId_picksHighestPriorityAccountCategoryOrGlobalFallback() {
-        val work = sampleAccount(id = "acc-work", email = "alex@acme.dev", displayName = "Work")
-        val mixedMessages =
-            listOf(
-                sampleMessage(id = "1", category = Category.PROMOTIONS),
-                sampleMessage(id = "2", category = Category.TRANSACTIONS),
-                sampleMessage(id = "3", category = Category.UPDATES),
-            )
-        assertEquals(
-            NotificationHelper.channelIdForAccountCategory("acc-work", Category.TRANSACTIONS),
-            NotificationHelper.resolveGroupSummaryChannelId(account = work, messages = mixedMessages),
-        )
-        assertEquals(
-            NotificationHelper.CHANNEL_NEW_MAIL,
-            NotificationHelper.resolveGroupSummaryChannelId(account = null, messages = mixedMessages),
-        )
-    }
-
-    @Test
     fun resolveTriageQuickAction_selectsArchiveOrDeleteFromUserSettings() {
         val defaultConfig = NotificationHelper.resolveTriageQuickAction(UserSettings())
         assertEquals(NotificationActionReceiver.ACTION_ARCHIVE, defaultConfig.broadcastAction)

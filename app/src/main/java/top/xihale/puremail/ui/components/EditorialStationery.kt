@@ -28,7 +28,6 @@ import androidx.compose.material3.ButtonColors
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalIconButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -269,23 +268,6 @@ fun thingsDialogContainerColor(): Color =
 
 @Composable
 fun editorialHairlineColor(subtle: Boolean = false): Color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (subtle) 0.06f else 0.10f)
-
-/**
- * Subtle `0.5.dp` hairline separator. Prefer vertical spacing or tonal container grouping
- * (`SectionCard` / `surfaceContainer`) first; reserve hairlines for dense key-value rows
- * where spacing alone cannot separate items cleanly.
- */
-@Composable
-fun EditorialHairline(
-    modifier: Modifier = Modifier,
-    subtle: Boolean = false,
-) {
-    HorizontalDivider(
-        modifier = modifier,
-        thickness = 0.5.dp,
-        color = editorialHairlineColor(subtle = subtle),
-    )
-}
 
 @Composable
 fun editorialTitleStyle(): TextStyle =

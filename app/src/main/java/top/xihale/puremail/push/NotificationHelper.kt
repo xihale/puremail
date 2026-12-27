@@ -1096,10 +1096,6 @@ class NotificationHelper(
         reconcileGroupSummaries()
     }
 
-    fun cancelEmailNotification(emailId: String) {
-        cancelEmailNotifications(listOf(emailId))
-    }
-
     fun cancelEmailNotifications(
         emailIds: Collection<String>,
         streamNotificationIds: Collection<Int> = emptyList(),
@@ -1305,28 +1301,6 @@ class NotificationHelper(
                 promotePickupLiveUpdate -> CHANNEL_PICKUP_LIVE_UPDATES
                 promoteScheduleLiveUpdate -> CHANNEL_SCHEDULE_LIVE_UPDATES
                 else -> resolveAccountCategoryChannelId(account = account, category = category)
-            }
-
-        internal fun resolveGroupSummaryChannelId(
-            account: Account?,
-            messages: List<NewMessage>,
-        ): String {
-            if (account == null || account.id.isBlank()) return CHANNEL_NEW_MAIL
-            val dominantCategory =
-                messages
-                    .asSequence()
-                    .map { it.category }
-                    .minByOrNull { categoryPriorityRank(it) }
-                    ?: Category.PRIMARY
-            return channelIdForAccountCategory(account.id, dominantCategory)
-        }
-
-        private fun categoryPriorityRank(category: Category): Int =
-            when (category) {
-                Category.PRIMARY -> 0
-                Category.TRANSACTIONS -> 1
-                Category.UPDATES -> 2
-                Category.PROMOTIONS -> 3
             }
 
         private fun defaultImportanceForCategory(category: Category): Int =

@@ -70,12 +70,8 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.debounce
-import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -88,7 +84,6 @@ import top.xihale.puremail.core.InboxListItem
 import top.xihale.puremail.core.Keyword
 import top.xihale.puremail.core.StreamRule
 import top.xihale.puremail.core.StreamScopeKind
-import top.xihale.puremail.core.ThreadScope
 import top.xihale.puremail.core.ThreadSummary
 import top.xihale.puremail.core.resolveEffectiveRule
 import top.xihale.puremail.data.MailRepository
@@ -213,32 +208,6 @@ private const val DIGEST_SKELETON_ROW_COUNT = 4
  * In two-pane mode ([showBackButton] = false), [MailboxScreen] owns the single [UndoSnackbarEffect].
  */
 internal fun shouldShowDigestUndoSnackbar(showBackButton: Boolean): Boolean = showBackButton
-
-internal const val BURST_DIGEST_RELOAD_DEBOUNCE_MS = 80L
-
-@OptIn(FlowPreview::class)
-internal suspend fun collectBurstDigestMemberChanges(
-    mailRepository: MailRepository,
-    mailboxId: String,
-    memberThreadIds: Set<String>,
-    debounceMs: Long = BURST_DIGEST_RELOAD_DEBOUNCE_MS,
-    onMembersUpdated: (List<ThreadSummary>) -> Unit,
-) {
-    mailRepository.mailboxChanges
-        .filter { changed -> changed.isEmpty() || mailboxId in changed }
-        .debounce(debounceMs)
-        .collectLatest {
-            if (memberThreadIds.isEmpty()) return@collectLatest
-            val page =
-                runSuspendCatching {
-                    mailRepository.listThreads(
-                        scope = ThreadScope.Mailbox(mailboxId),
-                        limit = maxOf(100, memberThreadIds.size * 4),
-                    )
-                }.getOrNull() ?: return@collectLatest
-            onMembersUpdated(page.threads.filter { it.threadId in memberThreadIds })
-        }
-}
 
 internal suspend fun markBurstDigestAllRead(
     mailRepository: MailRepository,

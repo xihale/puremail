@@ -1,7 +1,6 @@
 package top.xihale.puremail.feature.inbox
 
 import androidx.compose.runtime.saveable.SaverScope
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
@@ -9,7 +8,6 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
-import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
@@ -451,103 +449,6 @@ class MailboxBurstBundleTest {
             assertEquals(0, threadEmailsCalls.get())
             assertEquals(1, handledBatches.size)
             assertEquals((0 until threadCount).map { "ci-$it" }.toSet(), handledBatches.single().toSet())
-        }
-
-    @Test
-    fun `BurstDigestScreen collectBurstDigestMemberChanges debounces rapid mailboxChanges within 80ms and uses latest-wins`() =
-        runTest(testDispatcher) {
-            val delegate = FakeMailCoreGateway(seedSampleData = false)
-            val inboxId = seedBurstScenario(delegate, count = 5)
-
-            val listThreadsCalls = AtomicInteger(0)
-            var gateFirstRefresh: CompletableDeferred<Unit>? = null
-            val countingGateway =
-                object : MailCoreGateway by delegate {
-                    override suspend fun listThreads(
-                        scope: ThreadScope,
-                        filter: ThreadFilter,
-                        category: Category?,
-                        cursor: String?,
-                        limit: Int,
-                    ): ThreadPage {
-                        val callNum = listThreadsCalls.incrementAndGet()
-                        if (callNum == 2) {
-                            gateFirstRefresh?.await()
-                        }
-                        return delegate.listThreads(scope, filter, category, cursor, limit)
-                    }
-                }
-
-            val repo =
-                MailRepository(
-                    gateway = countingGateway,
-                    secretStore = InMemorySecretStore(),
-                    settingsRepository = InMemorySettingsRepository(),
-                    undoManager = UndoManager(backgroundScope),
-                    scope = backgroundScope,
-                    ioDispatcher = testDispatcher,
-                )
-            repo.boot()
-            advanceUntilIdle()
-            listThreadsCalls.set(0)
-
-            val initialThreads = delegate.listThreads(ThreadScope.Mailbox(inboxId)).threads
-            val memberIds = initialThreads.mapTo(LinkedHashSet()) { it.threadId }
-            val updates = mutableListOf<List<ThreadSummary>>()
-
-            val collectorJob =
-                backgroundScope.launch {
-                    collectBurstDigestMemberChanges(
-                        mailRepository = repo,
-                        mailboxId = inboxId,
-                        memberThreadIds = memberIds,
-                        onMembersUpdated = { updates.add(it) },
-                    )
-                }
-            runCurrent()
-
-            // Emit 5 rapid mailboxChanges within the 80ms debounce window
-            repeat(5) {
-                delegate.emitEvent(CoreEvent.MailboxesChanged(listOf(inboxId)))
-                advanceTimeBy(15)
-                runCurrent()
-            }
-            // Still within 80ms after the last emission -> no listThreads call yet
-            assertEquals(0, listThreadsCalls.get())
-
-            advanceTimeBy(BURST_DIGEST_RELOAD_DEBOUNCE_MS)
-            runCurrent()
-            assertEquals(1, listThreadsCalls.get())
-            assertEquals(1, updates.size)
-            assertEquals(5, updates.single().size)
-
-            // Verify collectLatest cancels an in-flight stale refresh when a newer debounced event arrives
-            val staleGate = CompletableDeferred<Unit>()
-            gateFirstRefresh = staleGate
-            delegate.emitEvent(CoreEvent.MailboxesChanged(listOf(inboxId)))
-            advanceTimeBy(BURST_DIGEST_RELOAD_DEBOUNCE_MS)
-            runCurrent()
-            assertEquals(2, listThreadsCalls.get())
-            assertEquals(1, updates.size)
-
-            // Mutate state and emit a newer event while call #2 is still suspended
-            delegate.setThreadsKeywords(
-                threads = initialThreads.map { ThreadKey(it.mailboxId, it.threadId) },
-                add = listOf(Keyword.SEEN),
-            )
-            advanceTimeBy(BURST_DIGEST_RELOAD_DEBOUNCE_MS)
-            runCurrent()
-
-            assertEquals(3, listThreadsCalls.get())
-            assertEquals(2, updates.size)
-            assertTrue(updates.last().all { it.unreadCount == 0 })
-
-            // Completing the cancelled gate must not deliver a stale update
-            staleGate.complete(Unit)
-            advanceUntilIdle()
-            assertEquals(2, updates.size)
-
-            collectorJob.cancel()
         }
 
     @Test

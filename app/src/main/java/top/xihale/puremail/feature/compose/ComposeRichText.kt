@@ -523,8 +523,6 @@ object ComposeRichText {
         return out.trim()
     }
 
-    internal fun stripHtmlToPlainText(html: String): String = htmlFragmentToPlainText(html)
-
     private fun htmlFragmentToPlainText(html: String): String =
         decodeHtmlEntities(
             stripNonContentBlocks(html)
