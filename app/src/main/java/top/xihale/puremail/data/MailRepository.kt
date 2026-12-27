@@ -1108,61 +1108,12 @@ class MailRepository(
     ): List<ThreadSummary> =
         withContext(ioDispatcher) {
             if (memberThreadIds.isEmpty()) return@withContext emptyList()
-            val limit = maxOf(100, memberThreadIds.size * 4)
-            val byThreadId = LinkedHashMap<String, ThreadSummary>()
-
-            if (mailboxId.isNotBlank()) {
-                val page =
-                    listThreads(
-                        scope = ThreadScope.Mailbox(mailboxId),
-                        limit = limit,
-                    )
-                page.threads.forEach { thread ->
-                    if (thread.threadId in memberThreadIds && (accountId.isBlank() || thread.accountId == accountId)) {
-                        byThreadId.putIfAbsent(thread.threadId, thread)
-                    }
-                }
-            }
-
-            if (byThreadId.size < memberThreadIds.size) {
-                val unifiedPage =
-                    listThreads(
-                        scope = ThreadScope.Unified,
-                        limit = limit,
-                    )
-                unifiedPage.threads.forEach { thread ->
-                    if (thread.threadId in memberThreadIds && (accountId.isBlank() || thread.accountId == accountId)) {
-                        byThreadId.putIfAbsent(thread.threadId, thread)
-                    }
-                }
-            }
-
-            if (byThreadId.size < memberThreadIds.size && accountId.isNotBlank()) {
-                val extraMailboxes =
-                    _mailboxes.value
-                        .asSequence()
-                        .filter {
-                            it.accountId == accountId &&
-                                it.id != mailboxId &&
-                                (it.role == null || it.role == MailboxRole.INBOX)
-                        }.map { it.id }
-                        .toList()
-                for (otherMailboxId in extraMailboxes) {
-                    if (byThreadId.size >= memberThreadIds.size) break
-                    val page =
-                        listThreads(
-                            scope = ThreadScope.Mailbox(otherMailboxId),
-                            limit = limit,
-                        )
-                    page.threads.forEach { thread ->
-                        if (thread.threadId in memberThreadIds && thread.accountId == accountId) {
-                            byThreadId.putIfAbsent(thread.threadId, thread)
-                        }
-                    }
-                }
-            }
-
-            byThreadId.values.sortedByDescending { it.lastReceivedAt }
+            gateway
+                .threadSummariesByIds(
+                    threadIds = memberThreadIds.toList(),
+                    accountId = accountId.takeIf { it.isNotBlank() },
+                    preferredMailboxId = mailboxId.takeIf { it.isNotBlank() },
+                ).sortedByDescending { it.lastReceivedAt }
         }
 
     suspend fun threadEmails(
@@ -1182,21 +1133,7 @@ class MailRepository(
         memoryCache.findThreadCategory(mailboxId, threadId)?.let { return it }
         return withContext(ioDispatcher) {
             runSuspendCatching {
-                gateway
-                    .listThreads(
-                        scope = ThreadScope.Mailbox(mailboxId),
-                        filter =
-                            ThreadFilter(
-                                unread = true,
-                                flagged = true,
-                                keepThreadIds = listOf(threadId),
-                            ),
-                        category = null,
-                        cursor = null,
-                        limit = 50,
-                    ).threads
-                    .firstOrNull { it.threadId == threadId }
-                    ?.category
+                gateway.threadCategory(mailboxId, threadId)
             }.getOrNull()
         }
     }

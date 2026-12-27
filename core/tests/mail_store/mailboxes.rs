@@ -248,3 +248,308 @@ fn mailbox_remote_names_batches_distinct_lookups_in_single_query() {
     );
     assert_eq!(names.get(&999_999), None);
 }
+
+fn email_exists(store: &Store, email_id: i64) -> bool {
+    let connection = store.read();
+    connection
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM email WHERE id = ?1)",
+            [email_id],
+            |row| row.get(0),
+        )
+        .unwrap()
+}
+
+fn insert_unlinked_email(store: &Store, account_id: &str, message_id: &str) -> i64 {
+    store
+        .write(|tx| {
+            tx.execute(
+                "INSERT INTO thread (account_id, root) VALUES (?1, ?2)",
+                params![account_id, message_id],
+            )
+            .storage()?;
+            let thread_id = tx.last_insert_rowid();
+            tx.execute(
+                "INSERT INTO email (
+                   account_id, thread_id, message_id, subject,
+                   from_json, to_json, cc_json, reply_to_json, received_at
+                 ) VALUES (?1, ?2, ?3, 'Orphan', '[]', '[]', '[]', '[]', 1000)",
+                params![account_id, thread_id, message_id],
+            )
+            .storage()?;
+            Ok(tx.last_insert_rowid())
+        })
+        .unwrap()
+}
+
+fn fetched(uid: u32, message_id: &str, subject: &str) -> mail_model::FetchedMessage {
+    mail_model::FetchedMessage {
+        uid,
+        flags: mail_model::Flags::default(),
+        internal_date: Some(i64::from(uid) * 1000),
+        size: 10,
+        headers: mail_model::ParsedHeaders {
+            message_id: Some(message_id.into()),
+            subject: Some(subject.into()),
+            ..mail_model::ParsedHeaders::default()
+        },
+    }
+}
+
+#[test]
+fn replace_mailboxes_zero_delete_tracks_changed_and_skips_orphan_sweep() {
+    let (store, _directory) = test_support::store();
+    store
+        .insert_account(&test_support::account("alice"))
+        .unwrap();
+    let initial = [
+        remote("INBOX", Some(MailboxRole::Inbox)),
+        remote("Archive", Some(MailboxRole::Archive)),
+    ];
+    assert!(store.replace_mailboxes("alice", &initial).unwrap());
+
+    let inbox_id = store
+        .mailbox_by_role("alice", MailboxRole::Inbox)
+        .unwrap()
+        .unwrap()
+        .id;
+    store
+        .insert_messages(
+            "alice",
+            inbox_id,
+            &[fetched(1, "<inbox-1@example.com>", "Inbox message")],
+        )
+        .unwrap();
+    let unlinked_id = insert_unlinked_email(&store, "alice", "<unlinked@example.com>");
+
+    // Identical list: no mailbox changes, no deletes -> changed is false and email table is untouched.
+    assert!(!store.replace_mailboxes("alice", &initial).unwrap());
+    assert!(email_exists(&store, unlinked_id));
+
+    // Adding a mailbox with zero deletes -> changed is true and email table is still untouched.
+    let with_sent = [
+        remote("INBOX", Some(MailboxRole::Inbox)),
+        remote("Archive", Some(MailboxRole::Archive)),
+        remote("Sent", Some(MailboxRole::Sent)),
+    ];
+    assert!(store.replace_mailboxes("alice", &with_sent).unwrap());
+    assert!(email_exists(&store, unlinked_id));
+
+    // Updating metadata with zero deletes -> changed is true and email table is still untouched.
+    let renamed_display = [
+        remote("INBOX", Some(MailboxRole::Inbox)),
+        RemoteMailbox {
+            name: "All Archive".into(),
+            ..remote("Archive", Some(MailboxRole::Archive))
+        },
+        remote("Sent", Some(MailboxRole::Sent)),
+    ];
+    assert!(store.replace_mailboxes("alice", &renamed_display).unwrap());
+    assert!(email_exists(&store, unlinked_id));
+}
+
+#[test]
+fn replace_mailboxes_deleting_mailbox_removes_only_orphaned_emails_and_keeps_shared_ones() {
+    let (store, _directory) = test_support::store();
+    store
+        .insert_account(&test_support::account("alice"))
+        .unwrap();
+    store
+        .replace_mailboxes(
+            "alice",
+            &[
+                remote("INBOX", Some(MailboxRole::Inbox)),
+                remote("Archive", Some(MailboxRole::Archive)),
+                remote("Empty", None),
+            ],
+        )
+        .unwrap();
+
+    let inbox_id = store
+        .mailbox_by_role("alice", MailboxRole::Inbox)
+        .unwrap()
+        .unwrap()
+        .id;
+    let archive_id = store
+        .mailbox_by_role("alice", MailboxRole::Archive)
+        .unwrap()
+        .unwrap()
+        .id;
+
+    store
+        .insert_messages(
+            "alice",
+            inbox_id,
+            &[
+                fetched(1, "<inbox-only@example.com>", "Inbox only"),
+                fetched(2, "<shared@example.com>", "Shared message"),
+            ],
+        )
+        .unwrap();
+    store
+        .insert_messages(
+            "alice",
+            archive_id,
+            &[
+                fetched(10, "<archive-only@example.com>", "Archive only"),
+                fetched(11, "<shared@example.com>", "Shared message"),
+            ],
+        )
+        .unwrap();
+    let unrelated_unlinked_id = insert_unlinked_email(&store, "alice", "<unrelated@example.com>");
+
+    let id_for = |message_id: &str| -> i64 {
+        let connection = store.read();
+        connection
+            .query_row(
+                "SELECT id FROM email WHERE account_id = 'alice' AND message_id = ?1",
+                [message_id],
+                |row| row.get(0),
+            )
+            .unwrap()
+    };
+    let inbox_only_id = id_for("<inbox-only@example.com>");
+    let archive_only_id = id_for("<archive-only@example.com>");
+    let shared_id = id_for("<shared@example.com>");
+
+    // Remove Archive and Empty while keeping INBOX.
+    assert!(
+        store
+            .replace_mailboxes("alice", &[remote("INBOX", Some(MailboxRole::Inbox))])
+            .unwrap()
+    );
+
+    assert_eq!(store.list_mailboxes(Some("alice")).unwrap().len(), 1);
+    assert!(!email_exists(&store, archive_only_id));
+    assert!(email_exists(&store, inbox_only_id));
+    assert!(email_exists(&store, shared_id));
+    // Scoped cleanup only evaluates candidate emails from deleted mailboxes.
+    assert!(email_exists(&store, unrelated_unlinked_id));
+}
+
+#[test]
+fn replace_mailboxes_preserves_stale_mailbox_with_unsynced_local_draft() {
+    let (store, _directory) = test_support::store();
+    store
+        .insert_account(&test_support::account("alice"))
+        .unwrap();
+    store
+        .replace_mailboxes(
+            "alice",
+            &[
+                remote("INBOX", Some(MailboxRole::Inbox)),
+                remote("Drafts", Some(MailboxRole::Drafts)),
+            ],
+        )
+        .unwrap();
+    let drafts_id = store
+        .mailbox_by_role("alice", MailboxRole::Drafts)
+        .unwrap()
+        .unwrap()
+        .id;
+    let draft_email_id = insert_unlinked_email(&store, "alice", "<local-draft@example.com>");
+    store
+        .write(|tx| {
+            tx.execute(
+                "INSERT INTO email_mailbox (mailbox_id, email_id, uid, is_draft)
+                 VALUES (?1, ?2, NULL, 1)",
+                params![drafts_id, draft_email_id],
+            )
+            .storage()?;
+            Ok(())
+        })
+        .unwrap();
+
+    // Omitting Drafts must not delete it while it holds an unsynced local draft (uid IS NULL).
+    assert!(
+        !store
+            .replace_mailboxes("alice", &[remote("INBOX", Some(MailboxRole::Inbox))])
+            .unwrap()
+    );
+    assert!(store.mailbox(drafts_id).is_ok());
+    assert!(email_exists(&store, draft_email_id));
+}
+
+#[test]
+#[ignore = "benchmark"]
+fn benchmark_replace_mailboxes_zero_delete_scales_independently_of_email_count() {
+    for email_count in [50_000i64, 100_000i64] {
+        let (store, _directory) = test_support::store();
+        store
+            .insert_account(&test_support::account("alice"))
+            .unwrap();
+        let listed = [
+            remote("INBOX", Some(MailboxRole::Inbox)),
+            remote("Sent", Some(MailboxRole::Sent)),
+            remote("Drafts", Some(MailboxRole::Drafts)),
+            remote("Archive", Some(MailboxRole::Archive)),
+            remote("Trash", Some(MailboxRole::Trash)),
+        ];
+        store.replace_mailboxes("alice", &listed).unwrap();
+        let inbox_id = store
+            .mailbox_by_role("alice", MailboxRole::Inbox)
+            .unwrap()
+            .unwrap()
+            .id;
+        store
+            .write(|tx| {
+                tx.execute(
+                    "WITH RECURSIVE seq(n) AS (
+                       SELECT 1 UNION ALL SELECT n + 1 FROM seq WHERE n < ?1
+                     )
+                     INSERT INTO thread (id, account_id, root)
+                     SELECT n, 'alice', printf('<m-%d@example.com>', n) FROM seq",
+                    [email_count],
+                )
+                .storage()?;
+                tx.execute(
+                    "WITH RECURSIVE seq(n) AS (
+                       SELECT 1 UNION ALL SELECT n + 1 FROM seq WHERE n < ?1
+                     )
+                     INSERT INTO email (
+                       id, account_id, thread_id, message_id, subject,
+                       from_json, to_json, cc_json, reply_to_json, received_at
+                     )
+                     SELECT n, 'alice', n, printf('<m-%d@example.com>', n), 'Subject',
+                            '[]', '[]', '[]', '[]', n * 1000
+                     FROM seq",
+                    [email_count],
+                )
+                .storage()?;
+                tx.execute(
+                    "WITH RECURSIVE seq(n) AS (
+                       SELECT 1 UNION ALL SELECT n + 1 FROM seq WHERE n < ?1
+                     )
+                     INSERT INTO email_mailbox (mailbox_id, email_id, uid)
+                     SELECT ?2, n, n FROM seq",
+                    params![email_count, inbox_id],
+                )
+                .storage()?;
+                Ok(())
+            })
+            .unwrap();
+
+        // Warmup
+        assert!(!store.replace_mailboxes("alice", &listed).unwrap());
+
+        let iterations = 25;
+        let mut samples = Vec::with_capacity(iterations);
+        for _ in 0..iterations {
+            let start = std::time::Instant::now();
+            assert!(!store.replace_mailboxes("alice", &listed).unwrap());
+            samples.push(start.elapsed());
+        }
+        samples.sort_unstable();
+        let median = samples[iterations / 2];
+        let p95 = samples[(iterations * 95) / 100];
+        eprintln!(
+            "[BENCH replace_mailboxes zero-delete] emails={email_count} median={:.3}ms p95={:.3}ms",
+            median.as_secs_f64() * 1000.0,
+            p95.as_secs_f64() * 1000.0,
+        );
+        assert!(
+            median.as_millis() < 5,
+            "zero-delete replace_mailboxes took {median:?} at {email_count} emails"
+        );
+    }
+}

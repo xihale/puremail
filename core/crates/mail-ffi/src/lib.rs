@@ -1820,6 +1820,38 @@ impl MailCore {
         })
     }
 
+    pub async fn thread_summaries_by_ids(
+        &self,
+        thread_ids: Vec<String>,
+        account_id: Option<String>,
+        preferred_mailbox_id: Option<String>,
+    ) -> CoreResult<Vec<ThreadSummary>> {
+        if thread_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let thread_ids = parse_ids(&thread_ids)?;
+        let account_id = account_id.and_then(|id| {
+            let trimmed = id.trim();
+            (!trimmed.is_empty()).then(|| trimmed.to_owned())
+        });
+        let preferred_mailbox_id = preferred_mailbox_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+            .map(parse_id)
+            .transpose()?;
+        Ok(convert_all(
+            self.blocking(move |engine| {
+                engine.thread_summaries_by_ids(
+                    &thread_ids,
+                    account_id.as_deref(),
+                    preferred_mailbox_id,
+                )
+            })
+            .await?,
+        ))
+    }
+
     pub async fn unread_categories(
         &self,
         scope: ThreadScope,
@@ -2388,6 +2420,18 @@ impl MailCore {
             remind_at: remind_at.map(|at| at as f64),
             reminded,
         })
+    }
+
+    pub async fn thread_category(
+        &self,
+        mailbox_id: String,
+        thread_id: String,
+    ) -> CoreResult<Option<Category>> {
+        let (mailbox_id, thread_id) = (parse_id(&mailbox_id)?, parse_id(&thread_id)?);
+        let category = self
+            .blocking(move |engine| engine.thread_category(mailbox_id, thread_id))
+            .await?;
+        Ok(category.map(Into::into))
     }
 
     pub async fn pending_reminders(&self) -> CoreResult<Vec<String>> {

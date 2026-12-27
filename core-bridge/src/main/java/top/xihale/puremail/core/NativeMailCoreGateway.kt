@@ -219,6 +219,21 @@ class NativeMailCoreGateway private constructor(
                 ).toDomain()
         }
 
+    override suspend fun threadSummariesByIds(
+        threadIds: List<String>,
+        accountId: String?,
+        preferredMailboxId: String?,
+    ): List<ThreadSummary> =
+        withIo {
+            if (threadIds.isEmpty()) return@withIo emptyList()
+            core
+                .threadSummariesByIds(
+                    threadIds = threadIds,
+                    accountId = accountId,
+                    preferredMailboxId = preferredMailboxId,
+                ).map { it.toDomain() }
+        }
+
     override suspend fun unreadCategories(
         scope: ThreadScope,
         filter: ThreadFilter,
@@ -500,6 +515,11 @@ class NativeMailCoreGateway private constructor(
         mailboxId: String,
         threadId: String,
     ): ThreadReminder = withIo { core.threadReminder(mailboxId, threadId).toDomain() }
+
+    override suspend fun threadCategory(
+        mailboxId: String,
+        threadId: String,
+    ): Category? = withIo { core.threadCategory(mailboxId, threadId)?.toDomain() }
 
     override suspend fun pendingReminders(): List<String> = withIo { core.pendingReminders() }
 

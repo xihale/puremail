@@ -60,6 +60,7 @@ import top.xihale.puremail.core.ThreadPage
 import top.xihale.puremail.core.ThreadRelocation
 import top.xihale.puremail.core.ThreadReminder
 import top.xihale.puremail.core.ThreadScope
+import top.xihale.puremail.core.ThreadSummary
 import top.xihale.puremail.core.UnsubscribeOutcome
 import top.xihale.puremail.data.cache.CacheManager
 import top.xihale.puremail.data.diagnostics.DiagnosticLogStore
@@ -408,6 +409,12 @@ internal class LazyMailCoreGateway(
         limit: Int,
     ): ThreadPage = awaitGateway().listThreads(scope, filter, category, cursor, limit)
 
+    override suspend fun threadSummariesByIds(
+        threadIds: List<String>,
+        accountId: String?,
+        preferredMailboxId: String?,
+    ): List<ThreadSummary> = awaitGateway().threadSummariesByIds(threadIds, accountId, preferredMailboxId)
+
     override suspend fun unreadCategories(
         scope: ThreadScope,
         filter: ThreadFilter,
@@ -625,6 +632,11 @@ internal class LazyMailCoreGateway(
         mailboxId: String,
         threadId: String,
     ): ThreadReminder = awaitGateway().threadReminder(mailboxId, threadId)
+
+    override suspend fun threadCategory(
+        mailboxId: String,
+        threadId: String,
+    ): Category? = awaitGateway().threadCategory(mailboxId, threadId)
 
     override suspend fun pendingReminders(): List<String> = awaitGateway().pendingReminders()
 

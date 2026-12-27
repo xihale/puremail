@@ -1036,6 +1036,16 @@ impl Engine {
             .list_threads(scope, filter, category, cursor, limit)
     }
 
+    pub fn thread_summaries_by_ids(
+        &self,
+        thread_ids: &[i64],
+        account_id: Option<&str>,
+        preferred_mailbox_id: Option<i64>,
+    ) -> Result<Vec<mail_model::ThreadSummary>> {
+        self.store
+            .thread_summaries_by_ids(thread_ids, account_id, preferred_mailbox_id)
+    }
+
     pub fn unread_categories(
         &self,
         scope: ThreadScope,
@@ -1510,6 +1520,10 @@ impl Engine {
 
     pub fn thread_reminder(&self, mailbox_id: i64, thread_id: i64) -> Result<(Option<i64>, bool)> {
         self.store.thread_reminder(mailbox_id, thread_id)
+    }
+
+    pub fn thread_category(&self, mailbox_id: i64, thread_id: i64) -> Result<Option<Category>> {
+        self.store.thread_category(mailbox_id, thread_id)
     }
 
     pub fn pending_reminders(&self) -> Result<Vec<i64>> {
@@ -2210,8 +2224,7 @@ impl Engine {
         let not_a_list = || Error::InvalidInput("not from a mailing list".into());
         let unsubscribe = self
             .store
-            .body(email_id)?
-            .and_then(|body| body.unsubscribe)
+            .body_unsubscribe(email_id)?
             .ok_or_else(not_a_list)?;
         if let (true, Some(url)) = (unsubscribe.one_click, unsubscribe.https_url.as_deref())
             && post_one_click(url).is_ok()

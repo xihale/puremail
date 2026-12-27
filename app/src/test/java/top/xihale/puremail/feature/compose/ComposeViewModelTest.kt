@@ -3,8 +3,10 @@ package top.xihale.puremail.feature.compose
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
@@ -46,6 +48,8 @@ import top.xihale.puremail.data.UndoManager
 import top.xihale.puremail.data.UserSettings
 import top.xihale.puremail.feature.inbox.formatFullDateTime
 import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.coroutines.CoroutineContext
 import kotlin.io.path.createTempDirectory
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -182,6 +186,7 @@ class ComposeViewModelTest {
             // Attachment add & remove
             val att = OutgoingAttachment("/tmp/report.pdf", "report.pdf", "application/pdf")
             vm.addAttachments(listOf(att))
+            runCurrent()
             assertEquals(1, vm.uiState.value.attachments.size)
 
             // Body update & undo
@@ -389,6 +394,7 @@ class ComposeViewModelTest {
             vm.updateBody("Edited reply body")
             val attachment = OutgoingAttachment("/tmp/spec.pdf", "spec.pdf", "application/pdf")
             vm.addAttachments(listOf(attachment))
+            runCurrent()
 
             vm.send()
             runCurrent()
@@ -1071,6 +1077,7 @@ class ComposeViewModelTest {
                     newAttachments = listOf(oversizedAttachment),
                     knownSizes = mapOf(oversizedAttachment.path to MAX_COMPOSE_ATTACHMENT_BYTES + 1L),
                 )
+                runCurrent()
                 assertTrue(
                     vm.uiState.value.attachments
                         .isEmpty(),
@@ -1116,6 +1123,7 @@ class ComposeViewModelTest {
                             attC.path to sizeC,
                         ),
                 )
+                runCurrent()
 
                 val afterAdd = vm.uiState.value
                 assertEquals(listOf(attA, attB), afterAdd.attachments)
@@ -1578,6 +1586,7 @@ class ComposeViewModelTest {
             val freshVm = ComposeViewModel(repo, settings, savedStateHandle = SavedStateHandle())
             advanceUntilIdle()
             freshVm.resumeLocalFallbackDraft(savedLocal.id)
+            advanceUntilIdle()
             assertEquals(savedLocal.id, freshVm.uiState.value.localDraftId)
             assertEquals("Recoverable Draft", freshVm.uiState.value.subject)
             assertEquals("Important body text", freshVm.uiState.value.body)
@@ -1619,6 +1628,7 @@ class ComposeViewModelTest {
                 firstVm.updateSubject("Project proposal")
                 firstVm.updateBody("See attached PDF.")
                 firstVm.addAttachments(listOf(att))
+                runCurrent()
                 assertTrue(handle.contains(ComposeViewModel.KEY_ATTACHMENTS))
 
                 // Simulate process death BEFORE first autosave completes.
@@ -1692,6 +1702,7 @@ class ComposeViewModelTest {
 
                 firstVm.updateBody("Replying with notes attached.")
                 firstVm.addAttachments(listOf(att))
+                runCurrent()
                 firstVm.viewModelScope.cancel()
 
                 val recoveredVm =
@@ -1860,6 +1871,7 @@ class ComposeViewModelTest {
 
                 // User attaches a local-only file and process dies before autosave runs, and the file vanishes.
                 firstVm.addAttachments(listOf(localAtt))
+                runCurrent()
                 firstVm.viewModelScope.cancel()
                 assertTrue(localFile.delete())
 
@@ -3790,6 +3802,138 @@ class ComposeViewModelTest {
                 assertEquals(3, batchCalls.size)
                 assertEquals(3, recoveredVm.uiState.value.attachments.size)
                 assertNull(recoveredVm.uiState.value.errorResId)
+            } finally {
+                stagingRoot.deleteRecursively()
+            }
+        }
+
+    @Test
+    fun `file checks, attachment edits, discard, and onCleared cleanup dispatch onto injected ioDispatcher`() =
+        runTest(testDispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settings = InMemorySettingsRepository(UserSettings(undoSendDelaySeconds = 0))
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+            repo.boot()
+            advanceUntilIdle()
+
+            val ioDispatches = AtomicInteger(0)
+            val trackingIoDispatcher =
+                object : CoroutineDispatcher() {
+                    override fun dispatch(
+                        context: CoroutineContext,
+                        block: Runnable,
+                    ) {
+                        ioDispatches.incrementAndGet()
+                        testDispatcher.dispatch(context, block)
+                    }
+                }
+
+            val stagingRoot = createTempDirectory("puremail-io-dispatcher").toFile()
+            try {
+                val pickedDir = File(stagingRoot, ComposeAttachmentStaging.SUBDIR_PICKED).apply { mkdirs() }
+                val sharedFile = File(pickedDir, "shared.pdf").apply { writeBytes(ByteArray(512)) }
+                val pickedFile = File(pickedDir, "picked.pdf").apply { writeBytes(ByteArray(1024)) }
+                val unknownSizeFile = File(pickedDir, "unknown.pdf").apply { writeBytes(ByteArray(256)) }
+                val oversizedFile = File(pickedDir, "oversized.bin").apply { writeBytes(ByteArray(64)) }
+                val outboxFile = File(stagingRoot, "outbox-edit.txt").apply { writeBytes(ByteArray(128)) }
+
+                val sharedAtt = OutgoingAttachment(sharedFile.absolutePath, "shared.pdf", "application/pdf")
+                val pickedAtt = OutgoingAttachment(pickedFile.absolutePath, "picked.pdf", "application/pdf")
+                val unknownSizeAtt = OutgoingAttachment(unknownSizeFile.absolutePath, "unknown.pdf", "application/pdf")
+                val oversizedAtt = OutgoingAttachment(oversizedFile.absolutePath, "oversized.bin", "application/octet-stream")
+
+                val handle = SavedStateHandle()
+                val vm =
+                    ComposeViewModel(
+                        mailRepository = repo,
+                        settingsRepository = settings,
+                        initialParams = ComposeInitialParams(mode = ComposeMode.NEW, sharedAttachments = listOf(sharedAtt)),
+                        savedStateHandle = handle,
+                        operationScope = backgroundScope,
+                        attachmentCacheDir = stagingRoot,
+                        ioDispatcher = trackingIoDispatcher,
+                    )
+                // Constructor must not stat sharedAttachments synchronously on the main thread.
+                assertTrue(
+                    vm.uiState.value.attachmentSizes
+                        .isEmpty(),
+                )
+                assertEquals(0, ioDispatches.get())
+
+                advanceUntilIdle()
+                assertEquals(512L, vm.uiState.value.attachmentSizes[sharedAtt.path])
+                val dispatchesAfterInit = ioDispatches.get()
+                assertTrue("Expected initialize() to dispatch file checks onto ioDispatcher", dispatchesAfterInit > 0)
+
+                // Document picker path with knownSizes updates UI state and SavedStateHandle immediately,
+                // while deleting rejected oversized files and syncing staging paths on ioDispatcher.
+                vm.addAttachments(
+                    newAttachments = listOf(pickedAtt, oversizedAtt),
+                    knownSizes =
+                        mapOf(
+                            pickedAtt.path to 1024L,
+                            oversizedAtt.path to MAX_COMPOSE_ATTACHMENT_BYTES + 1L,
+                        ),
+                )
+                assertTrue(pickedAtt in vm.uiState.value.attachments)
+                assertTrue(handle.contains(ComposeViewModel.KEY_ATTACHMENTS))
+                assertTrue("Oversized file deletion should not run synchronously on main thread", oversizedFile.exists())
+
+                runCurrent()
+                assertFalse(oversizedFile.exists())
+                val dispatchesAfterKnownAdd = ioDispatches.get()
+                assertTrue(dispatchesAfterKnownAdd > dispatchesAfterInit)
+
+                // Missing knownSizes dispatches size resolution onto ioDispatcher.
+                vm.addAttachments(listOf(unknownSizeAtt))
+                assertFalse(unknownSizeAtt in vm.uiState.value.attachments)
+                runCurrent()
+                assertEquals(256L, vm.uiState.value.attachmentSizes[unknownSizeAtt.path])
+                val dispatchesAfterUnknownAdd = ioDispatches.get()
+                assertTrue(dispatchesAfterUnknownAdd > dispatchesAfterKnownAdd)
+
+                // No-draft discardDraft dispatches staged cleanup onto ioDispatcher.
+                vm.discardDraft()
+                assertTrue("No-draft discard cleanup should not run synchronously on main thread", sharedFile.exists())
+                runCurrent()
+                assertFalse(sharedFile.exists())
+                assertFalse(pickedFile.exists())
+                assertFalse(unknownSizeFile.exists())
+                val dispatchesAfterDiscard = ioDispatches.get()
+                assertTrue(dispatchesAfterDiscard > dispatchesAfterUnknownAdd)
+
+                // onCleared dispatches outbox staged file deletion onto ioDispatcher via operationScope.
+                val outboxAtt = OutgoingAttachment(outboxFile.absolutePath, "outbox-edit.txt", "text/plain")
+                val store = androidx.lifecycle.ViewModelStore()
+                androidx.lifecycle.ViewModelProvider(
+                    store,
+                    object : androidx.lifecycle.ViewModelProvider.Factory {
+                        @Suppress("UNCHECKED_CAST")
+                        override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T =
+                            ComposeViewModel(
+                                mailRepository = repo,
+                                settingsRepository = settings,
+                                initialParams =
+                                    ComposeInitialParams(
+                                        mode = ComposeMode.NEW,
+                                        outboxOpId = "outbox-op-io-test",
+                                        sharedAttachments = listOf(outboxAtt),
+                                    ),
+                                savedStateHandle = SavedStateHandle(),
+                                operationScope = backgroundScope,
+                                attachmentCacheDir = stagingRoot,
+                                ioDispatcher = trackingIoDispatcher,
+                            ) as T
+                    },
+                )[ComposeViewModel::class.java]
+                advanceUntilIdle()
+                val dispatchesBeforeClear = ioDispatches.get()
+
+                store.clear()
+                assertTrue("onCleared cleanup should not delete files synchronously on main thread", outboxFile.exists())
+                runCurrent()
+                assertFalse(outboxFile.exists())
+                assertTrue(ioDispatches.get() > dispatchesBeforeClear)
             } finally {
                 stagingRoot.deleteRecursively()
             }
