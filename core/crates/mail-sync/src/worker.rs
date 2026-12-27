@@ -1962,9 +1962,7 @@ async fn save_attachment_with<C: AttachmentFetchClient>(
     let store_for_lookup = store.clone();
     let (remote_name, uid, cached_attachment) = run_blocking(move || {
         let (remote_name, uid) = store_for_lookup.fetch_location(email_id)?;
-        let cached_attachment = store_for_lookup
-            .body(email_id)?
-            .and_then(|body| body.attachments.into_iter().find(|att| att.index == index));
+        let cached_attachment = store_for_lookup.body_attachment(email_id, index)?;
         Ok((remote_name, uid, cached_attachment))
     })
     .await?;

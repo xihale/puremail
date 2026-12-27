@@ -12,6 +12,7 @@ import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -25,6 +26,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -54,6 +56,7 @@ import top.xihale.puremail.util.runSuspendCatching
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 internal const val MAX_COMPOSE_ATTACHMENT_BYTES = 26_214_400L // Matches core mail_model::MAX_ATTACHMENTS_BYTES (25 MiB)
 internal const val MAX_RECIPIENT_SUGGESTIONS = 8
@@ -317,6 +320,7 @@ class ComposeViewModel(
     private val autosaveDebounceMs: Long = DEFAULT_AUTOSAVE_DEBOUNCE_MS,
     private val deviceContactsRepository: DeviceContactsRepository = NoOpDeviceContactsRepository,
     private val is24HourSystem: Boolean = true,
+    private val ioDispatcher: CoroutineDispatcher = mailRepository.ioDispatcher,
 ) : ViewModel() {
     private val _uiState =
         MutableStateFlow(
@@ -326,7 +330,7 @@ class ComposeViewModel(
                 localDraftId = initialParams.localDraftId,
                 outboxOpId = initialParams.outboxOpId,
                 attachments = initialParams.sharedAttachments,
-                attachmentSizes = resolveAttachmentSizes(initialParams.sharedAttachments),
+                attachmentSizes = emptyMap(),
                 hasContactsPermission = deviceContactsRepository.hasReadContactsPermission(),
                 contactsPermissionBannerDismissed = settingsRepository.settings.value.contactsPermissionBannerDismissed,
                 contactsPermissionRequested = settingsRepository.settings.value.contactsPermissionRequested,
@@ -347,8 +351,8 @@ class ComposeViewModel(
     private var lastSavedFingerprint: String? = null
     private var isInitialized = false
     private val sessionId: String = UUID.randomUUID().toString()
-    private val sessionStagedPaths = mutableSetOf<String>()
-    private val outboxStagedAttachmentPaths = mutableSetOf<String>()
+    private val sessionStagedPaths = ConcurrentHashMap.newKeySet<String>()
+    private val outboxStagedAttachmentPaths = ConcurrentHashMap.newKeySet<String>()
     private var outboxCommitHandedOffToUndo = false
 
     init {
@@ -369,8 +373,13 @@ class ComposeViewModel(
             releaseOutboxEditAsync(pendingOutboxOpId, state.attachments)
         } else {
             ComposeAttachmentStaging.clearActivePaths(sessionId)
-            if (!outboxCommitHandedOffToUndo && outboxStagedAttachmentPaths.isNotEmpty()) {
-                deleteOutboxStagedFiles()
+            if (!outboxCommitHandedOffToUndo) {
+                val outboxPathsSnapshot = snapshotAndClearOutboxStagedPaths()
+                if (outboxPathsSnapshot.isNotEmpty()) {
+                    operationScope.launch(ioDispatcher) {
+                        deleteOutboxStagedFiles(outboxPathsSnapshot)
+                    }
+                }
             }
         }
     }
@@ -502,7 +511,7 @@ class ComposeViewModel(
                         mode = initialParams.mode,
                         priorMissingNames = priorMissingNames,
                     )
-                val restoredAttachmentSizes = resolveAttachmentSizes(recovery.attachments, recovery.knownSizes)
+                val restoredAttachmentSizes = resolveAttachmentSizesOnIo(recovery.attachments, recovery.knownSizes)
                 val isBlockedByMissing = recovery.missingNames.isNotEmpty()
                 val restoredState =
                     _uiState.value.copy(
@@ -875,7 +884,7 @@ class ComposeViewModel(
                     }
                 }
 
-            val loadedAttachmentSizes = resolveAttachmentSizes(loadedAttachments, draftKnownSizes)
+            val loadedAttachmentSizes = resolveAttachmentSizesOnIo(loadedAttachments, draftKnownSizes)
             val loadedTotalAttachmentBytes = loadedAttachments.sumOf { loadedAttachmentSizes[it.path] ?: 0L }
             val initialAttachmentError =
                 if (loadedTotalAttachmentBytes > MAX_COMPOSE_ATTACHMENT_BYTES) {
@@ -981,7 +990,10 @@ class ComposeViewModel(
             )
         }
 
-        val (present, missingOnDisk) = restoredAttachments.partition { isAttachmentFilePresent(it.path) }
+        val (present, missingOnDisk) =
+            withContext(ioDispatcher) {
+                restoredAttachments.partition { isAttachmentFilePresent(it.path) }
+            }
         val recovered = mutableListOf<OutgoingAttachment>()
         val knownSizes = mutableMapOf<String, Long>()
         val unresolvedMissing = mutableListOf<String>()
@@ -1049,10 +1061,12 @@ class ComposeViewModel(
     ): ExtractedAttachmentsResult {
         if (attachments.isEmpty()) return ExtractedAttachmentsResult(emptyList(), 0)
         val cacheDir =
-            File(
-                attachmentCacheDir ?: File(System.getProperty("java.io.tmpdir"), "puremail"),
-                "$cacheSubdir/$emailId",
-            ).apply { mkdirs() }
+            withContext(ioDispatcher) {
+                File(
+                    attachmentCacheDir ?: File(System.getProperty("java.io.tmpdir"), "puremail"),
+                    "$cacheSubdir/$emailId",
+                ).apply { mkdirs() }
+            }
         val extracted = mutableListOf<OutgoingAttachment>()
         val knownSizes = mutableMapOf<String, Long>()
         val failedFilenames = mutableListOf<String>()
@@ -1075,7 +1089,7 @@ class ComposeViewModel(
                         filename = att.filename,
                         mimeType = att.mimeType,
                     )
-                val diskSize = resolveAttachmentSize(savedPath)
+                val diskSize = resolveAttachmentSizeOnIo(savedPath)
                 knownSizes[savedPath] = if (diskSize > 0L) diskSize else att.size.toLong().coerceAtLeast(0L)
             } else {
                 failedCount++
@@ -1641,6 +1655,42 @@ class ComposeViewModel(
     ) {
         if (newAttachments.isEmpty() && oversizedFilenames.isEmpty() && unreadableFilenames.isEmpty()) return
 
+        val existingPaths =
+            _uiState.value.attachments
+                .map { it.path }
+                .toSet()
+        val deduped = newAttachments.filterNot { it.path in existingPaths }
+        val needsDiskSizeRead = deduped.any { it.path !in knownSizes }
+        if (!needsDiskSizeRead) {
+            applyAddedAttachments(
+                newAttachments = newAttachments,
+                resolvedSizes = knownSizes,
+                oversizedFilenames = oversizedFilenames,
+                unreadableFilenames = unreadableFilenames,
+            )
+            return
+        }
+
+        viewModelScope.launch {
+            val resolvedSizes =
+                withContext(ioDispatcher) {
+                    resolveAttachmentSizes(deduped, knownSizes)
+                }
+            applyAddedAttachments(
+                newAttachments = newAttachments,
+                resolvedSizes = resolvedSizes,
+                oversizedFilenames = oversizedFilenames,
+                unreadableFilenames = unreadableFilenames,
+            )
+        }
+    }
+
+    private fun applyAddedAttachments(
+        newAttachments: List<OutgoingAttachment>,
+        resolvedSizes: Map<String, Long>,
+        oversizedFilenames: List<String>,
+        unreadableFilenames: List<String>,
+    ) {
         val currentState = _uiState.value
         val existingPaths = currentState.attachments.map { it.path }.toSet()
         val deduped = newAttachments.filterNot { it.path in existingPaths }
@@ -1649,16 +1699,25 @@ class ComposeViewModel(
         val accepted = mutableListOf<OutgoingAttachment>()
         val acceptedSizes = mutableMapOf<String, Long>()
         val rejectedOversized = oversizedFilenames.toMutableList()
+        val rejectedPathsToDelete = mutableListOf<String>()
 
         for (attachment in deduped) {
-            val sizeBytes = knownSizes[attachment.path]?.coerceAtLeast(0L) ?: resolveAttachmentSize(attachment.path)
+            val sizeBytes = resolvedSizes[attachment.path]?.coerceAtLeast(0L) ?: 0L
             if (sizeBytes > MAX_COMPOSE_ATTACHMENT_BYTES || runningTotal + sizeBytes > MAX_COMPOSE_ATTACHMENT_BYTES) {
                 rejectedOversized += attachment.filename
-                runCatching { File(attachment.path).delete() }
+                rejectedPathsToDelete += attachment.path
             } else {
                 runningTotal += sizeBytes
                 accepted += attachment
                 acceptedSizes[attachment.path] = sizeBytes
+            }
+        }
+
+        if (rejectedPathsToDelete.isNotEmpty()) {
+            operationScope.launch(ioDispatcher) {
+                rejectedPathsToDelete.forEach { path ->
+                    runCatching { File(path).delete() }
+                }
             }
         }
 
@@ -1706,8 +1765,11 @@ class ComposeViewModel(
             )
         }
         if (accepted.isNotEmpty()) {
-            syncActiveStagedPaths(_uiState.value.attachments)
             onDraftContentMutated()
+            val updatedAttachments = _uiState.value.attachments
+            viewModelScope.launch {
+                syncActiveStagedPaths(updatedAttachments)
+            }
         }
     }
 
@@ -1729,7 +1791,10 @@ class ComposeViewModel(
                 errorArg = if (clearLimitError) null else state.errorArg,
             )
         }
-        syncActiveStagedPaths(_uiState.value.attachments)
+        val updatedAttachments = _uiState.value.attachments
+        viewModelScope.launch {
+            syncActiveStagedPaths(updatedAttachments)
+        }
         onDraftContentMutated()
     }
 
@@ -1783,7 +1848,11 @@ class ComposeViewModel(
                 return@launch
             }
 
-            val presentAttachments = _uiState.value.attachments.filter { isAttachmentFilePresent(it.path) }
+            val currentAttachments = _uiState.value.attachments
+            val presentAttachments =
+                withContext(ioDispatcher) {
+                    currentAttachments.filter { isAttachmentFilePresent(it.path) }
+                }
             val remainingPresent = presentAttachments.toMutableList()
             val toExtract = mutableListOf<Attachment>()
             for (serverAttachment in draftBody.attachments) {
@@ -1813,9 +1882,12 @@ class ComposeViewModel(
                 }
 
             val latest = _uiState.value
-            val latestPresent = latest.attachments.filter { isAttachmentFilePresent(it.path) }
+            val latestPresent =
+                withContext(ioDispatcher) {
+                    latest.attachments.filter { isAttachmentFilePresent(it.path) }
+                }
             val mergedAttachments = (latestPresent + extracted.attachments).distinctBy { it.path }
-            val mergedSizes = resolveAttachmentSizes(mergedAttachments, latest.attachmentSizes + extracted.knownSizes)
+            val mergedSizes = resolveAttachmentSizesOnIo(mergedAttachments, latest.attachmentSizes + extracted.knownSizes)
             val remainingMissing =
                 if (extracted.failedCount > 0) {
                     extracted.failedFilenames
@@ -1988,17 +2060,19 @@ class ComposeViewModel(
     fun resumeLocalFallbackDraft(localDraftId: String) {
         val fallback = mailRepository.localFallbackDrafts.value.firstOrNull { it.id == localDraftId } ?: return
         autosaveJob?.cancel()
-        val accounts = _uiState.value.accounts.ifEmpty { mailRepository.accounts.value }
-        val settings = settingsRepository.settings.value
-        val restored =
-            buildUiStateFromLocalFallback(
-                fallback = fallback,
-                accounts = accounts,
-                settings = settings,
-            )
-        _uiState.value = restored
-        lastSavedFingerprint = computeFingerprint(restored)
-        persistState(restored)
+        viewModelScope.launch {
+            val accounts = _uiState.value.accounts.ifEmpty { mailRepository.accounts.value }
+            val settings = settingsRepository.settings.value
+            val restored =
+                buildUiStateFromLocalFallback(
+                    fallback = fallback,
+                    accounts = accounts,
+                    settings = settings,
+                )
+            _uiState.value = restored
+            lastSavedFingerprint = computeFingerprint(restored)
+            persistState(restored)
+        }
     }
 
     fun discardLocalFallbackDraft(localDraftId: String) {
@@ -2516,7 +2590,9 @@ class ComposeViewModel(
                 }
             }
         } else {
-            cleanupStagedAttachments(attachmentsSnapshot)
+            operationScope.launch(ioDispatcher) {
+                cleanupStagedAttachments(attachmentsSnapshot)
+            }
         }
     }
 
@@ -2649,14 +2725,33 @@ class ComposeViewModel(
         savedStateHandle.remove<ArrayList<String>>(KEY_MISSING_ATTACHMENTS)
     }
 
-    private fun syncActiveStagedPaths(attachments: List<OutgoingAttachment>) {
-        val paths = attachments.map { it.path }
-        paths.forEach { path ->
-            if (ComposeAttachmentStaging.isManagedPath(path, attachmentCacheDir)) {
-                sessionStagedPaths += path
+    private suspend fun resolveAttachmentSizeOnIo(path: String): Long =
+        withContext(ioDispatcher) {
+            resolveAttachmentSize(path)
+        }
+
+    private suspend fun resolveAttachmentSizesOnIo(
+        attachments: List<OutgoingAttachment>,
+        knownSizes: Map<String, Long> = emptyMap(),
+    ): Map<String, Long> =
+        if (attachments.isEmpty()) {
+            emptyMap()
+        } else {
+            withContext(ioDispatcher) {
+                resolveAttachmentSizes(attachments, knownSizes)
             }
         }
-        ComposeAttachmentStaging.updateActivePaths(sessionId, paths)
+
+    private suspend fun syncActiveStagedPaths(attachments: List<OutgoingAttachment>) {
+        val paths = attachments.map { it.path }
+        withContext(ioDispatcher) {
+            paths.forEach { path ->
+                if (ComposeAttachmentStaging.isManagedPath(path, attachmentCacheDir)) {
+                    sessionStagedPaths += path
+                }
+            }
+            ComposeAttachmentStaging.updateActivePaths(sessionId, paths)
+        }
     }
 
     private fun releaseOutboxEditAsync(
@@ -2669,8 +2764,14 @@ class ComposeViewModel(
         }
     }
 
-    private fun deleteOutboxStagedFiles() {
-        for (path in outboxStagedAttachmentPaths.toList()) {
+    private fun snapshotAndClearOutboxStagedPaths(): List<String> {
+        val snapshot = outboxStagedAttachmentPaths.toList()
+        outboxStagedAttachmentPaths.removeAll(snapshot.toSet())
+        return snapshot
+    }
+
+    private fun deleteOutboxStagedFiles(paths: Collection<String>) {
+        for (path in paths) {
             runCatching {
                 val file = File(path)
                 if (file.isFile) {
@@ -2678,15 +2779,17 @@ class ComposeViewModel(
                 }
             }
         }
-        outboxStagedAttachmentPaths.clear()
     }
 
-    private fun cleanupStagedAttachments(attachments: List<OutgoingAttachment>) {
-        val pathsToDelete = (sessionStagedPaths + attachments.map { it.path }).toSet()
-        ComposeAttachmentStaging.clearActivePaths(sessionId)
-        ComposeAttachmentStaging.deleteManagedFiles(pathsToDelete, attachmentCacheDir)
-        deleteOutboxStagedFiles()
+    private suspend fun cleanupStagedAttachments(attachments: List<OutgoingAttachment>) {
+        val pathsToDelete = (sessionStagedPaths.toSet() + attachments.map { it.path }).toSet()
+        val outboxPathsToDelete = snapshotAndClearOutboxStagedPaths()
         sessionStagedPaths.clear()
+        ComposeAttachmentStaging.clearActivePaths(sessionId)
+        withContext(ioDispatcher) {
+            ComposeAttachmentStaging.deleteManagedFiles(pathsToDelete, attachmentCacheDir)
+            deleteOutboxStagedFiles(outboxPathsToDelete)
+        }
     }
 
     private fun buildDraft(
@@ -2736,7 +2839,7 @@ class ComposeViewModel(
             updatedAtMs = System.currentTimeMillis(),
         )
 
-    private fun buildUiStateFromLocalFallback(
+    private suspend fun buildUiStateFromLocalFallback(
         fallback: LocalFallbackDraft,
         accounts: List<Account>,
         settings: top.xihale.puremail.data.UserSettings,
@@ -2762,10 +2865,14 @@ class ComposeViewModel(
         val ccList = fallback.cc.map { it.toAddress() }
         val bccList = fallback.bcc.map { it.toAddress() }
         val rawAttachments = fallback.attachments.map { it.toOutgoingAttachment() }
-        val (presentAttachments, missingAttachments) = rawAttachments.partition { isAttachmentFilePresent(it.path) }
+        val (presentAttachments, missingAttachments) =
+            withContext(ioDispatcher) {
+                rawAttachments.partition { isAttachmentFilePresent(it.path) }
+            }
         val missingNames = missingAttachments.map { it.filename }.distinct()
         val missingError = buildMissingAttachmentError(missingNames)
         syncActiveStagedPaths(presentAttachments)
+        val presentAttachmentSizes = resolveAttachmentSizesOnIo(presentAttachments)
         val resolvedMode = runCatching { ComposeMode.valueOf(fallback.mode) }.getOrDefault(ComposeMode.EDIT_DRAFT)
         return _uiState.value.copy(
             mode = resolvedMode,
@@ -2787,7 +2894,7 @@ class ComposeViewModel(
             includeSentFromFooter = fallback.includeSentFromFooter,
             quotedText = fallback.quotedText,
             attachments = presentAttachments,
-            attachmentSizes = resolveAttachmentSizes(presentAttachments),
+            attachmentSizes = presentAttachmentSizes,
             missingAttachmentNames = missingNames,
             inReplyToEmailId = fallback.inReplyToEmailId,
             draftEmailId = fallback.draftEmailId,
@@ -2974,6 +3081,7 @@ class ComposeViewModel(
             attachmentCacheDir: File? = null,
             deviceContactsRepository: DeviceContactsRepository = NoOpDeviceContactsRepository,
             is24HourSystem: Boolean = true,
+            ioDispatcher: CoroutineDispatcher = mailRepository.ioDispatcher,
         ): ViewModelProvider.Factory =
             viewModelFactory {
                 initializer {
@@ -2985,6 +3093,7 @@ class ComposeViewModel(
                         attachmentCacheDir = attachmentCacheDir,
                         deviceContactsRepository = deviceContactsRepository,
                         is24HourSystem = is24HourSystem,
+                        ioDispatcher = ioDispatcher,
                     )
                 }
             }

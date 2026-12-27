@@ -11,9 +11,9 @@ PureMail adopts a **Things 3–inspired tactile paper-on-tray aesthetic** built 
    - **Light Mode**: Crisp `#FFFFFF` elevated paper cards on a cool, calm `#F5F6F8` tray canvas with `1.dp` `#E4E7EC` hairlines and whisper-soft `1.dp–2.dp` diffuse shadow elevation.
    - **Dark Mode**: Deep cool slate `#1B1F25` tray canvas with `#242932` elevated slate paper cards and crisp `#313844` hairlines (never harsh pure black unless the user explicitly enables Pure Dark).
 2. **Surgical Micro-Accents (92% Neutral)**:
-   - **Inbox Blue (`#2D7FF9` Light / `#4C96FF` Dark)** — primary CTAs, signature circular Magic Plus (`+`) compose FAB, unread dots, active selections, section headings.
+   - **Inbox Blue (`#1B66D8` Light / `#4C96FF` Dark)** — primary CTAs, signature circular Magic Plus (`+`) compose FAB, unread dots, active selections, section headings.
    - **Today Yellow (`#E6A800` Light / `#FFC933` Dark)** — starred/VIP messages and Today focus markers.
-   - **Verified Teal (`#219A8F` Light / `#3CC2B5` Dark)** — one-tap OTP verification pills, verified/TLS badges, checked-off/done states.
+   - **Verified Teal (`#0F766E` Light / `#3CC2B5` Dark)** — one-tap OTP verification pills, verified/TLS badges, checked-off/done states.
 3. **Calm, Jargon-Free Guidance**: Main credential forms stay minimal and familiar (generic `密码` / `Password` field, silent Google App Password space-stripping). Setup steps and direct provider URLs live in an on-demand `?` `ModalBottomSheet`.
 4. **Generous Breathing Room**: Separate sections with `20.dp–24.dp` rhythm and crisp `1.dp` hairlines rather than heavy borders or nested cards.
 
@@ -42,12 +42,12 @@ Defined in `app/src/main/java/top/xihale/puremail/theme/Color.kt` & `Theme.kt`. 
 | **Hairline Border** | `outlineVariant` | `#E4E7EC` | `#313844` | Card strokes, inset list dividers, input unfocused borders |
 | **Primary Ink** | `onSurface` / `onBackground` | `#1C2129` | `#F2F4F8` | Headlines, unread subjects, primary reading body |
 | **Secondary Ink** | `onSurfaceVariant` | `#667085` | `#9AA3B2` | Read subjects, metadata, snippets, subtitles |
-| **Inbox Blue** | `primary` | `#2D7FF9` | `#4C96FF` | Primary CTAs, Magic Plus (`+`) FAB, unread dots, focus rings |
+| **Inbox Blue** | `primary` | `#1B66D8` | `#4C96FF` | Primary CTAs, Magic Plus (`+`) FAB, unread dots, focus rings |
 | **Inbox Blue Soft** | `primaryContainer` / `onPrimaryContainer` | `#E8F1FF` / `#0B3D91` | `#1E3252` / `#BFD9FF` | Featured Google tile, Step 2 emblem badge, active drawer pill |
-| **Verified Teal** | `tertiary` | `#219A8F` | `#3CC2B5` | OTP copy pills, verified TLS badges, done/archived states |
+| **Verified Teal** | `tertiary` | `#0F766E` | `#3CC2B5` | OTP copy pills, verified TLS badges, done/archived states |
 | **Verified Teal Soft** | `tertiaryContainer` / `onTertiaryContainer` | `#E3F5F3` / `#0D4F49` | `#193836` / `#A7EAE3` | OTP verification chip fill, privacy/verified badge wells |
 | **Today Yellow** | `ThingsTodayYellowLight` / `ThingsTodayYellowDark` | `#E6A800` | `#FFC933` | Starred threads, VIP markers, Today highlights |
-| **Coral Destructive** | `error` / `errorContainer` | `#E54D4D` / `#FDECEC` | `#FF6B6B` / `#4A1F24` | Delete actions and inline error banners only |
+| **Coral Destructive** | `error` / `errorContainer` | `#CC3333` / `#FDECEC` | `#FF6B6B` / `#4A1F24` | Delete actions and inline error banners only |
 
 ### Pure Dark (OLED) Neutral Surface Ladder
 When Pure Dark is enabled (`Theme.kt` & `OpenMailboxPureDarkColorScheme` in `Color.kt`), surface containers step monotonically through neutral OLED charcoal so they harmonize with both the default palette and Material You Dynamic Color without blue cast:
