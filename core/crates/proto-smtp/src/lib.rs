@@ -253,56 +253,77 @@ fn validate_crlf(raw: &[u8]) -> Result<()> {
     Ok(())
 }
 
-pub async fn verify(
+async fn run_with_route<T, ProxiedOp, DirectOp>(
     endpoint: &ServerEndpoint,
-    username: &str,
-    credential: &Credential,
-) -> Result<()> {
+    auth: Option<(&str, &Credential)>,
+    timeout: Duration,
+    timeout_message: &str,
+    proxied_op: ProxiedOp,
+    direct_op: DirectOp,
+) -> Result<T>
+where
+    ProxiedOp: AsyncFnOnce(&mut AsyncSmtpConnection, &str) -> Result<T>,
+    DirectOp: AsyncFnOnce(&AsyncSmtpTransport<Tokio1Executor>, &str) -> Result<T>,
+{
     let mut via = "direct".to_owned();
     if let Some(proxy) = mail_model::http_proxy_for(&endpoint.host, endpoint.port) {
-        let outcome = tokio::time::timeout(TIMEOUT, async {
+        let proxy_label = format!("proxy({}:{})", proxy.host, proxy.port);
+        let outcome = tokio::time::timeout(timeout, async {
             let Some((stream, proxy_via)) = connect_proxy_tunnel(&proxy, endpoint).await? else {
                 return Ok(None);
             };
-            let mut connection =
-                connect_proxied_smtp(stream, endpoint, username, credential, &proxy_via).await?;
-            let connected = connection.test_connected().await;
+            let mut connection = match auth {
+                Some((username, credential)) => {
+                    connect_proxied_smtp(stream, endpoint, username, credential, &proxy_via).await?
+                }
+                None => connect_proxied_transport(stream, endpoint, &proxy_via).await?,
+            };
+            let output = proxied_op(&mut connection, &proxy_via).await?;
             let _ = connection.quit().await;
-            Ok(Some((connected, proxy_via)))
+            Ok(Some(output))
         })
         .await
         .map_err(|_| {
             with_route(
-                Error::Network("SMTP connection timed out".into()),
+                Error::Network(timeout_message.into()),
                 endpoint,
-                &format!("proxy({}:{})", proxy.host, proxy.port),
+                &proxy_label,
             )
         })??;
-        if let Some((connected, proxy_via)) = outcome {
-            return if connected {
-                Ok(())
-            } else {
-                Err(with_route(
-                    Error::Network("SMTP server unreachable".into()),
-                    endpoint,
-                    &proxy_via,
-                ))
-            };
+        if let Some(output) = outcome {
+            return Ok(output);
         }
         via = "direct-fallback".to_owned();
     }
 
-    let transport = transport(endpoint, username, credential)?;
-    let connected = tokio::time::timeout(TIMEOUT, transport.test_connection())
+    let transport = match auth {
+        Some((username, credential)) => transport(endpoint, username, credential)?,
+        None => transport_builder(endpoint)?.build(),
+    };
+    tokio::time::timeout(timeout, direct_op(&transport, &via))
         .await
-        .map_err(|_| {
-            with_route(
-                Error::Network("SMTP connection timed out".into()),
-                endpoint,
-                &via,
-            )
-        })?
-        .map_err(|error| with_route(map_error(error), endpoint, &via))?;
+        .map_err(|_| with_route(Error::Network(timeout_message.into()), endpoint, &via))?
+}
+
+async fn check_connection(
+    endpoint: &ServerEndpoint,
+    auth: Option<(&str, &Credential)>,
+) -> Result<()> {
+    let (connected, via) = run_with_route(
+        endpoint,
+        auth,
+        TIMEOUT,
+        "SMTP connection timed out",
+        async |connection, via| Ok((connection.test_connected().await, via.to_owned())),
+        async |transport, via| {
+            let connected = transport
+                .test_connection()
+                .await
+                .map_err(|error| with_route(map_error(error), endpoint, via))?;
+            Ok((connected, via.to_owned()))
+        },
+    )
+    .await?;
     if connected {
         Ok(())
     } else {
@@ -314,60 +335,16 @@ pub async fn verify(
     }
 }
 
-pub async fn probe(endpoint: &ServerEndpoint) -> Result<()> {
-    let mut via = "direct".to_owned();
-    if let Some(proxy) = mail_model::http_proxy_for(&endpoint.host, endpoint.port) {
-        let outcome = tokio::time::timeout(TIMEOUT, async {
-            let Some((stream, proxy_via)) = connect_proxy_tunnel(&proxy, endpoint).await? else {
-                return Ok(None);
-            };
-            let mut connection = connect_proxied_transport(stream, endpoint, &proxy_via).await?;
-            let connected = connection.test_connected().await;
-            let _ = connection.quit().await;
-            Ok(Some((connected, proxy_via)))
-        })
-        .await
-        .map_err(|_| {
-            with_route(
-                Error::Network("SMTP connection timed out".into()),
-                endpoint,
-                &format!("proxy({}:{})", proxy.host, proxy.port),
-            )
-        })??;
-        if let Some((connected, proxy_via)) = outcome {
-            return if connected {
-                Ok(())
-            } else {
-                Err(with_route(
-                    Error::Network("SMTP server unreachable".into()),
-                    endpoint,
-                    &proxy_via,
-                ))
-            };
-        }
-        via = "direct-fallback".to_owned();
-    }
+pub async fn verify(
+    endpoint: &ServerEndpoint,
+    username: &str,
+    credential: &Credential,
+) -> Result<()> {
+    check_connection(endpoint, Some((username, credential))).await
+}
 
-    let transport: AsyncSmtpTransport<Tokio1Executor> = transport_builder(endpoint)?.build();
-    let connected = tokio::time::timeout(TIMEOUT, transport.test_connection())
-        .await
-        .map_err(|_| {
-            with_route(
-                Error::Network("SMTP connection timed out".into()),
-                endpoint,
-                &via,
-            )
-        })?
-        .map_err(|error| with_route(map_error(error), endpoint, &via))?;
-    if connected {
-        Ok(())
-    } else {
-        Err(with_route(
-            Error::Network("SMTP server unreachable".into()),
-            endpoint,
-            &via,
-        ))
-    }
+pub async fn probe(endpoint: &ServerEndpoint) -> Result<()> {
+    check_connection(endpoint, None).await
 }
 
 pub async fn send(
@@ -391,41 +368,27 @@ pub async fn send(
     let envelope = Envelope::new(Some(parse(envelope_from)?), recipients)
         .map_err(|error| Error::InvalidInput(error.to_string()))?;
 
-    let mut via = "direct".to_owned();
-    if let Some(proxy) = mail_model::http_proxy_for(&endpoint.host, endpoint.port) {
-        let outcome = tokio::time::timeout(SEND_TIMEOUT, async {
-            let Some((stream, proxy_via)) = connect_proxy_tunnel(&proxy, endpoint).await? else {
-                return Ok(None);
-            };
-            let mut connection =
-                connect_proxied_smtp(stream, endpoint, username, credential, &proxy_via).await?;
+    run_with_route(
+        endpoint,
+        Some((username, credential)),
+        SEND_TIMEOUT,
+        "SMTP send timed out",
+        async |connection, via| {
             connection
                 .send(&envelope, raw)
                 .await
-                .map_err(|error| with_route(map_error(error), endpoint, &proxy_via))?;
-            let _ = connection.quit().await;
-            Ok(Some(()))
-        })
-        .await
-        .map_err(|_| {
-            with_route(
-                Error::Network("SMTP send timed out".into()),
-                endpoint,
-                &format!("proxy({}:{})", proxy.host, proxy.port),
-            )
-        })??;
-        if outcome.is_some() {
-            return Ok(());
-        }
-        via = "direct-fallback".to_owned();
-    }
-
-    let transport = transport(endpoint, username, credential)?;
-    tokio::time::timeout(SEND_TIMEOUT, transport.send_raw(&envelope, raw))
-        .await
-        .map_err(|_| with_route(Error::Network("SMTP send timed out".into()), endpoint, &via))?
-        .map_err(|error| with_route(map_error(error), endpoint, &via))?;
-    Ok(())
+                .map_err(|error| with_route(map_error(error), endpoint, via))?;
+            Ok(())
+        },
+        async |transport, via| {
+            transport
+                .send_raw(&envelope, raw)
+                .await
+                .map_err(|error| with_route(map_error(error), endpoint, via))?;
+            Ok(())
+        },
+    )
+    .await
 }
 
 #[cfg(test)]
@@ -435,6 +398,32 @@ mod tests;
 #[cfg(test)]
 mod security_tests {
     use super::*;
+    use std::sync::LazyLock;
+    use tokio::sync::Mutex;
+
+    static PROXY_TEST_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
+
+    struct ProxyGuard;
+
+    impl ProxyGuard {
+        fn set(proxy: Option<mail_model::HttpProxy>) -> Self {
+            mail_model::set_http_proxy(proxy);
+            Self
+        }
+    }
+
+    impl Drop for ProxyGuard {
+        fn drop(&mut self) {
+            mail_model::set_http_proxy(None);
+        }
+    }
+
+    async fn unused_local_port() -> u16 {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+        port
+    }
 
     #[test]
     fn validate_crlf_accepts_rfc5321_crlf_lines() {
@@ -463,6 +452,32 @@ mod security_tests {
         assert!(matches!(
             validate_crlf(b"Body\r\r\n"),
             Err(Error::InvalidInput(_))
+        ));
+    }
+
+    #[test]
+    fn with_route_only_annotates_network_errors() {
+        let endpoint = ServerEndpoint {
+            host: "smtp.example.com".into(),
+            port: 465,
+            security: Security::Tls,
+        };
+
+        assert!(matches!(
+            with_route(Error::Network("timed out".into()), &endpoint, "direct"),
+            Error::Network(message) if message == "timed out [smtp.example.com:465 via=direct]"
+        ));
+        assert!(matches!(
+            with_route(Error::Auth, &endpoint, "direct"),
+            Error::Auth
+        ));
+        assert!(matches!(
+            with_route(Error::Server("550 rejected".into()), &endpoint, "direct"),
+            Error::Server(message) if message == "550 rejected"
+        ));
+        assert!(matches!(
+            with_route(Error::InvalidInput("bad address".into()), &endpoint, "direct"),
+            Error::InvalidInput(message) if message == "bad address"
         ));
     }
 
@@ -525,5 +540,216 @@ mod security_tests {
             "unexpected error message: {message}"
         );
         server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn run_with_route_falls_back_to_direct_on_proxy_refusal() {
+        let _lock = PROXY_TEST_LOCK.lock().await;
+        let refused_port = unused_local_port().await;
+        let _proxy = ProxyGuard::set(Some(mail_model::HttpProxy {
+            host: "127.0.0.1".into(),
+            port: refused_port,
+            exclusion_list: Vec::new(),
+        }));
+        let endpoint = ServerEndpoint {
+            host: "smtp.example.com".into(),
+            port: 465,
+            security: Security::Tls,
+        };
+        let credential = Credential::Password("secret".into());
+
+        for auth in [None, Some(("user@example.com", &credential))] {
+            let via = run_with_route(
+                &endpoint,
+                auth,
+                Duration::from_millis(200),
+                "SMTP connection timed out",
+                async |_, _| panic!("proxied path should not run when proxy refuses connection"),
+                async |_, via| Ok(via.to_owned()),
+            )
+            .await
+            .unwrap();
+            assert_eq!(via, "direct-fallback");
+        }
+    }
+
+    #[tokio::test]
+    async fn run_with_route_labels_timeouts_for_direct_proxy_and_fallback() {
+        let _lock = PROXY_TEST_LOCK.lock().await;
+        let endpoint = ServerEndpoint {
+            host: "smtp.example.com".into(),
+            port: 587,
+            security: Security::StartTls,
+        };
+
+        {
+            let _proxy = ProxyGuard::set(None);
+            let err = run_with_route(
+                &endpoint,
+                None,
+                Duration::from_millis(20),
+                "SMTP send timed out",
+                async |_, _| Ok(()),
+                async |_, _| std::future::pending::<Result<()>>().await,
+            )
+            .await
+            .unwrap_err();
+            assert!(matches!(
+                err,
+                Error::Network(message)
+                    if message == "SMTP send timed out [smtp.example.com:587 via=direct]"
+            ));
+        }
+
+        {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let server = tokio::spawn(async move {
+                let (_socket, _) = listener.accept().await.unwrap();
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            });
+            let _proxy = ProxyGuard::set(Some(mail_model::HttpProxy {
+                host: addr.ip().to_string(),
+                port: addr.port(),
+                exclusion_list: Vec::new(),
+            }));
+
+            let err = run_with_route(
+                &endpoint,
+                None,
+                Duration::from_millis(20),
+                "SMTP connection timed out",
+                async |_, _| Ok(()),
+                async |_, _| Ok(()),
+            )
+            .await
+            .unwrap_err();
+            assert!(matches!(
+                err,
+                Error::Network(message)
+                    if message
+                        == format!(
+                            "SMTP connection timed out [smtp.example.com:587 via=proxy({}:{})]",
+                            addr.ip(),
+                            addr.port()
+                        )
+            ));
+            server.await.unwrap();
+        }
+
+        {
+            let refused_port = unused_local_port().await;
+            let _proxy = ProxyGuard::set(Some(mail_model::HttpProxy {
+                host: "127.0.0.1".into(),
+                port: refused_port,
+                exclusion_list: Vec::new(),
+            }));
+
+            let err = run_with_route(
+                &endpoint,
+                None,
+                Duration::from_millis(20),
+                "SMTP connection timed out",
+                async |_, _| Ok(()),
+                async |_, _| std::future::pending::<Result<()>>().await,
+            )
+            .await
+            .unwrap_err();
+            assert!(matches!(
+                err,
+                Error::Network(message)
+                    if message
+                        == "SMTP connection timed out [smtp.example.com:587 via=direct-fallback]"
+            ));
+        }
+    }
+
+    #[tokio::test]
+    async fn probe_and_verify_share_direct_and_proxied_routing() {
+        use tokio::io::AsyncWriteExt;
+
+        let _lock = PROXY_TEST_LOCK.lock().await;
+        let credential = Credential::Password("secret".into());
+
+        // Direct path against a closed local port.
+        {
+            let _proxy = ProxyGuard::set(None);
+            let closed_port = unused_local_port().await;
+            let endpoint = ServerEndpoint {
+                host: "127.0.0.1".into(),
+                port: closed_port,
+                security: Security::StartTls,
+            };
+            let expected_route = format!("[127.0.0.1:{closed_port} via=direct]");
+
+            let probe_err = probe(&endpoint).await.unwrap_err().to_string();
+            assert!(
+                probe_err.contains(&expected_route),
+                "unexpected probe error: {probe_err}"
+            );
+
+            let verify_err = verify(&endpoint, "user@example.com", &credential)
+                .await
+                .unwrap_err()
+                .to_string();
+            assert!(
+                verify_err.contains(&expected_route),
+                "unexpected verify error: {verify_err}"
+            );
+        }
+
+        // Proxied path through a mock HTTP CONNECT proxy that rejects CONNECT.
+        {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let server = tokio::spawn(async move {
+                for _ in 0..2 {
+                    let (mut socket, _) = listener.accept().await.unwrap();
+                    let _ = proto_transport::read_until_delimiter(
+                        &mut socket,
+                        b"\r\n\r\n",
+                        4096,
+                        || Error::Network("proxy CONNECT request too large".into()),
+                    )
+                    .await
+                    .unwrap();
+                    socket
+                        .write_all(b"HTTP/1.1 403 Forbidden\r\n\r\n")
+                        .await
+                        .unwrap();
+                }
+            });
+            let _proxy = ProxyGuard::set(Some(mail_model::HttpProxy {
+                host: addr.ip().to_string(),
+                port: addr.port(),
+                exclusion_list: Vec::new(),
+            }));
+            let endpoint = ServerEndpoint {
+                host: "smtp.example.com".into(),
+                port: 587,
+                security: Security::StartTls,
+            };
+            let expected_route = format!(
+                "[smtp.example.com:587 via=proxy({}:{})]",
+                addr.ip(),
+                addr.port()
+            );
+
+            let probe_err = probe(&endpoint).await.unwrap_err().to_string();
+            assert!(
+                probe_err.contains(&expected_route),
+                "unexpected proxied probe error: {probe_err}"
+            );
+
+            let verify_err = verify(&endpoint, "user@example.com", &credential)
+                .await
+                .unwrap_err()
+                .to_string();
+            assert!(
+                verify_err.contains(&expected_route),
+                "unexpected proxied verify error: {verify_err}"
+            );
+            server.await.unwrap();
+        }
     }
 }
