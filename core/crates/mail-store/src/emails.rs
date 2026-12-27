@@ -1,10 +1,11 @@
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::Ordering;
 
 use mail_model::{
-    Address, BypassSignals, Category, Error, FetchedMessage, Flags, Keyword, NewMessage,
-    ParsedSearchQuery, RenderedBody, Result, SearchHit, SendingSignals, StreamKey, ThreadRef,
-    now_millis,
+    Address, Attachment, BypassSignals, Category, Error, FetchedMessage, Flags, Keyword,
+    NewMessage, ParsedSearchQuery, RenderedBody, Result, SearchHit, SendingSignals, StreamKey,
+    ThreadRef, Unsubscribe, now_millis,
 };
 use rusqlite::types::Value;
 use rusqlite::{Connection, OptionalExtension, Transaction, params, params_from_iter};
@@ -822,6 +823,7 @@ impl Store {
     }
 
     pub fn body(&self, email_id: i64) -> Result<Option<RenderedBody>> {
+        self.body_reads.fetch_add(1, Ordering::Relaxed);
         let connection = self.read();
         connection
             .query_row(
@@ -846,6 +848,32 @@ impl Store {
             )
             .optional()
             .storage()
+    }
+
+    pub fn body_attachment(&self, email_id: i64, index: u32) -> Result<Option<Attachment>> {
+        let connection = self.read();
+        let attachments_json: Option<String> = connection
+            .prepare_cached("SELECT attachments_json FROM email_body WHERE email_id = ?1")
+            .storage()?
+            .query_row([email_id], |row| row.get(0))
+            .optional()
+            .storage()?
+            .flatten();
+        Ok(attachments_json
+            .and_then(|json| serde_json::from_str::<Vec<Attachment>>(&json).ok())
+            .and_then(|attachments| attachments.into_iter().find(|att| att.index == index)))
+    }
+
+    pub fn body_unsubscribe(&self, email_id: i64) -> Result<Option<Unsubscribe>> {
+        let connection = self.read();
+        let unsubscribe_json: Option<String> = connection
+            .prepare_cached("SELECT unsubscribe_json FROM email_body WHERE email_id = ?1")
+            .storage()?
+            .query_row([email_id], |row| row.get(0))
+            .optional()
+            .storage()?
+            .flatten();
+        Ok(unsubscribe_json.and_then(|json| serde_json::from_str(&json).ok()))
     }
 
     pub fn save_body(&self, email_id: i64, body: &RenderedBody) -> Result<Vec<i64>> {

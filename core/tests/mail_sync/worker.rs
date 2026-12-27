@@ -1762,6 +1762,83 @@ Content-Type: multipart/mixed; boundary=\"m\"\r\n\r\n\
 }
 
 #[tokio::test]
+async fn save_attachment_with_reads_only_attachment_metadata_without_loading_body() {
+    let (store, _events, inbox, _) = setup_fake_sync();
+
+    let pdf_b64 = b"JVBERi0xLjQgc21hbGw=";
+    let raw = format!(
+        "From: sender@example.com\r\nTo: alice@example.com\r\nSubject: Big Body\r\nMIME-Version: 1.0\r\n\
+Content-Type: multipart/mixed; boundary=\"mix\"\r\n\r\n\
+--mix\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nHello\r\n\
+--mix\r\nContent-Type: application/pdf; name=\"report.pdf\"\r\nContent-Disposition: attachment; filename=\"report.pdf\"\r\nContent-Transfer-Encoding: base64\r\n\r\n{}\r\n\
+--mix--\r\n",
+        std::str::from_utf8(pdf_b64).unwrap()
+    );
+    let bodystructure = format!(
+        concat!(
+            "(",
+            "(\"TEXT\" \"PLAIN\" (\"CHARSET\" \"UTF-8\") NIL NIL \"7BIT\" 5 1 NIL NIL NIL NIL)",
+            "(\"APPLICATION\" \"PDF\" (\"NAME\" \"report.pdf\") NIL NIL \"BASE64\" {} NIL (\"ATTACHMENT\" (\"FILENAME\" \"report.pdf\")) NIL NIL)",
+            " \"MIXED\" (\"BOUNDARY\" \"mix\") NIL NIL NIL",
+            ")"
+        ),
+        pdf_b64.len()
+    );
+
+    let uid = 250;
+    let email_id = seed_email_for_attachment_test(&store, &inbox, uid, raw.as_bytes(), false);
+    store
+        .save_body(
+            email_id,
+            &RenderedBody {
+                html: Some(format!("<p>{}</p>", "X".repeat(2 * 1024 * 1024))),
+                text: "Y".repeat(256 * 1024),
+                bcc: vec![],
+                attachments: vec![mail_model::Attachment {
+                    index: 0,
+                    filename: "report.pdf".into(),
+                    mime_type: "application/pdf".into(),
+                    size: b"%PDF-1.4 small".len() as u64,
+                }],
+                has_remote_content: false,
+                unsubscribe: None,
+                calendar: None,
+            },
+        )
+        .unwrap();
+
+    let mut sections = std::collections::HashMap::new();
+    sections.insert("2".into(), pdf_b64.to_vec());
+    let mut messages = std::collections::HashMap::new();
+    messages.insert(
+        uid,
+        MockImapMessage {
+            raw: raw.into_bytes(),
+            bodystructure_reply: bodystructure,
+            sections,
+        },
+    );
+    let mut client = spawn_mock_imap_server(messages).await;
+    let dir = temp_attachment_dir("narrow-meta");
+
+    let before_body_reads = store.body_read_count();
+    let saved_path = save_attachment_with(&mut client, &store, email_id, 0, &dir)
+        .await
+        .unwrap();
+    assert_eq!(
+        store.body_read_count(),
+        before_body_reads,
+        "save_attachment_with must not call Store::body"
+    );
+    assert_eq!(std::fs::read(&saved_path).unwrap(), b"%PDF-1.4 small");
+
+    let stats = client.finish().await;
+    assert_eq!(stats.raw_fetches, 0);
+    assert_eq!(stats.section_fetches, 1);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
 async fn benchmark_15mb_four_attachments_section_fetch_vs_fetch_raw() {
     use std::time::Instant;
 
