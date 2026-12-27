@@ -39,52 +39,6 @@ fun List<StreamRule>.resolveEffectiveRule(
 }
 
 /**
- * Resolves the list of [StreamScopeKind.STREAM] keys whose effective delivery mode is
- * [DeliveryMode.INSTANT].
- *
- * When [accountId] is `null` or blank, returns distinct trimmed `INSTANT` stream keys across all
- * `STREAM` rules. When [accountId] is non-blank, applies the same normalization and
- * account-over-global precedence as [resolveEffectiveRule].
- */
-fun List<StreamRule>.resolveInstantStreamKeys(accountId: String? = null): List<String> {
-    val normalizedAccountId = accountId.normalizeAccountId()
-    if (normalizedAccountId == null) {
-        return asSequence()
-            .filter { it.scopeKind == StreamScopeKind.STREAM && it.deliveryMode == DeliveryMode.INSTANT }
-            .map { it.scopeValue.trim() }
-            .filter { it.isNotEmpty() }
-            .distinct()
-            .toList()
-    }
-
-    val globalModes = LinkedHashMap<String, DeliveryMode>()
-    val accountModes = LinkedHashMap<String, DeliveryMode>()
-    val keyOrder = LinkedHashSet<String>()
-    for (rule in this) {
-        if (rule.scopeKind != StreamScopeKind.STREAM) continue
-        val key = rule.scopeValue.normalizeScopeValue() ?: continue
-        val ruleAccountId = rule.accountId.normalizeAccountId()
-        when {
-            ruleAccountId == normalizedAccountId -> {
-                keyOrder.add(key)
-                if (key !in accountModes) {
-                    accountModes[key] = rule.deliveryMode
-                }
-            }
-
-            ruleAccountId == null -> {
-                keyOrder.add(key)
-                globalModes[key] = rule.deliveryMode
-            }
-        }
-    }
-    return keyOrder.filter { key ->
-        val effectiveMode = accountModes[key] ?: globalModes[key]
-        effectiveMode == DeliveryMode.INSTANT
-    }
-}
-
-/**
  * Resolves account-scoped [InstantStreamRule] entries for [StreamScopeKind.STREAM] rules whose
  * effective delivery mode is [DeliveryMode.INSTANT].
  *

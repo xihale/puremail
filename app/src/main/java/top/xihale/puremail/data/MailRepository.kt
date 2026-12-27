@@ -79,7 +79,6 @@ import top.xihale.puremail.core.ThreadReminder
 import top.xihale.puremail.core.ThreadScope
 import top.xihale.puremail.core.ThreadSummary
 import top.xihale.puremail.core.UnsubscribeOutcome
-import top.xihale.puremail.core.resolveInstantStreamKeys
 import top.xihale.puremail.core.resolveInstantStreamRules
 import top.xihale.puremail.data.cache.MemoryMailCache
 import top.xihale.puremail.data.cache.ThreadPageCacheKey
@@ -2535,10 +2534,5 @@ class MailRepository(
             rules: List<StreamRule>,
             accountId: String? = null,
         ): List<InstantStreamRule> = rules.resolveInstantStreamRules(accountId)
-
-        internal fun instantStreamKeysFrom(
-            rules: List<StreamRule>,
-            accountId: String? = null,
-        ): List<String> = rules.resolveInstantStreamKeys(accountId)
     }
 }
