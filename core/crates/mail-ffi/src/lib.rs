@@ -2200,10 +2200,6 @@ impl MailCore {
         self.blocking(move |engine| engine.resolve_stale_stream_summary_ids(&ids))
             .await
     }
-    pub async fn has_scheduled_digest_activity(&self) -> CoreResult<bool> {
-        self.blocking(|engine| engine.has_scheduled_digest_activity())
-            .await
-    }
 
     pub async fn drain_due_digest_items(&self, now_ms: i64) -> CoreResult<Vec<DigestItem>> {
         let items = self

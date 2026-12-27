@@ -367,8 +367,6 @@ class NativeMailCoreGateway private constructor(
 
     override suspend fun resolveStaleStreamSummaryIds(handledEmailIds: List<String>): List<Int> = withIo { core.resolveStaleStreamSummaryIds(handledEmailIds) }
 
-    override suspend fun hasScheduledDigestActivity(): Boolean = withIo { core.hasScheduledDigestActivity() }
-
     override suspend fun drainDueDigestItems(nowMs: Long): List<DigestItem> = withIo { core.drainDueDigestItems(nowMs).map { it.toDomain() } }
 
     override suspend fun body(emailId: String): RenderedBody = withIo { core.body(emailId).toDomain() }

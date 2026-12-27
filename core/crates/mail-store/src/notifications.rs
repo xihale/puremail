@@ -383,29 +383,6 @@ impl Store {
         })
     }
 
-    pub fn has_scheduled_digest_activity(&self) -> Result<bool> {
-        let connection = self.read();
-        let has_rule: bool = connection
-            .query_row(
-                "SELECT EXISTS(
-                   SELECT 1 FROM stream_rule WHERE delivery_mode = 'ScheduledDigest'
-                 )",
-                [],
-                |row| row.get(0),
-            )
-            .storage()?;
-        if has_rule {
-            return Ok(true);
-        }
-        connection
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM digest_queue WHERE delivered_at IS NULL)",
-                [],
-                |row| row.get(0),
-            )
-            .storage()
-    }
-
     /// Atomically returns all undelivered, still-unread due digest items (`scheduled_for <= now_ms`),
     /// marks all due rows as delivered at `now_ms`, and prunes delivered rows older than the
     /// retention window.
@@ -700,7 +677,6 @@ mod tests {
                 ],
             )
             .unwrap();
-        assert!(store.has_scheduled_digest_activity().unwrap());
 
         // Reopen database to prove durability across process restarts.
         drop(store);
@@ -968,46 +944,8 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
-        assert!(!store.has_scheduled_digest_activity().unwrap());
-    }
-
-    #[test]
-    fn has_scheduled_digest_activity_checks_stream_rule_even_when_queue_empty() {
-        let (_dir, store, _inbox_id) = setup_store_with_inbox("acc-1");
-        let now = now_millis();
-
-        assert!(!store.has_scheduled_digest_activity().unwrap());
-
-        // Non-digest stream_rule does not activate scheduled digest activity.
-        let silent_rule = store
-            .set_stream_rule(
-                Some("acc-1"),
-                StreamScopeKind::Stream,
-                "sender:bot@example.test",
-                DeliveryMode::SilentInInbox,
-                now,
-            )
-            .unwrap();
-        assert!(!store.has_scheduled_digest_activity().unwrap());
-
-        // Adding a ScheduledDigest rule activates digest activity even with empty digest_queue.
-        let digest_rule = store
-            .set_stream_rule(
-                None,
-                StreamScopeKind::Category,
-                "promotions",
-                DeliveryMode::ScheduledDigest,
-                now + 1,
-            )
-            .unwrap();
-        assert!(store.has_scheduled_digest_activity().unwrap());
-
-        // Deleting the ScheduledDigest rule clears digest activity when queue is empty.
-        assert!(store.delete_stream_rule(digest_rule.id).unwrap());
-        assert!(!store.has_scheduled_digest_activity().unwrap());
-
-        // Cleanup check.
-        assert!(store.delete_stream_rule(silent_rule.id).unwrap());
+        assert!(store.drain_due_digest_items(1_000).unwrap().is_empty());
+        assert!(store.list_stream_rules(None).unwrap().is_empty());
     }
 
     #[test]

@@ -1141,10 +1141,6 @@ class FakeMailCoreGateway(
         return staleIds.toList()
     }
 
-    override suspend fun hasScheduledDigestActivity(): Boolean =
-        streamRules.any { it.deliveryMode == DeliveryMode.SCHEDULED_DIGEST } ||
-            fakeDigestQueue.isNotEmpty()
-
     override suspend fun drainDueDigestItems(nowMs: Long): List<DigestItem> {
         val due =
             fakeDigestQueue.entries

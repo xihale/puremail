@@ -2671,9 +2671,6 @@ impl Engine {
         self.store
             .resolve_stale_stream_summary_ids(handled_email_ids)
     }
-    pub fn has_scheduled_digest_activity(&self) -> Result<bool> {
-        self.store.has_scheduled_digest_activity()
-    }
 
     pub fn drain_due_digest_items(&self, now_ms: i64) -> Result<Vec<DigestItem>> {
         self.store.drain_due_digest_items(now_ms)

@@ -240,14 +240,13 @@ class PushReceiversAndSyncTest {
             gateway.takeNewMail("acc-1")
             assertEquals(listOf("email-1", "email-2"), gateway.pendingNotifications("acc-1").map { it.email.id })
 
-            // Downgrade stream to digest and enqueue item, then verify digest scheduling activity and drain
+            // Downgrade stream to digest and enqueue item, then verify digest drain
             gateway.setStreamRule(
                 accountId = "acc-1",
                 scopeKind = StreamScopeKind.STREAM,
                 scopeValue = "list:updates.example.org",
                 deliveryMode = DeliveryMode.SCHEDULED_DIGEST,
             )
-            assertTrue(gateway.hasScheduledDigestActivity())
             gateway.persistNotificationRoutingBatch(
                 streamStates = emptyList(),
                 digestItems =
