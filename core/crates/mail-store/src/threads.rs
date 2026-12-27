@@ -5,7 +5,7 @@ use mail_model::{
     SendingSignals, StreamKey, ThreadAttachmentPreview, ThreadFilter, ThreadPage, ThreadScope,
     ThreadSummary, is_burst_bypass_subject_or_preview, stream_display_label, stream_unbundle_key,
 };
-use rusqlite::{ToSql, Transaction, params, params_from_iter};
+use rusqlite::{OptionalExtension, ToSql, Transaction, params, params_from_iter};
 use serde::Deserialize;
 
 use crate::categories::THREAD_CATEGORY;
@@ -880,6 +880,21 @@ impl Store {
             window_ms,
             min_threads,
         )
+    }
+
+    pub fn thread_category(&self, mailbox_id: i64, thread_id: i64) -> Result<Option<Category>> {
+        let connection = self.read();
+        let mut statement = connection
+            .prepare_cached(
+                "SELECT category FROM mailbox_thread WHERE mailbox_id = ?1 AND thread_id = ?2 LIMIT 1",
+            )
+            .storage()?;
+        statement
+            .query_row(params![mailbox_id, thread_id], |row| {
+                Ok(Category::from_code(row.get(0)?))
+            })
+            .optional()
+            .storage()
     }
 
     pub fn thread_emails(

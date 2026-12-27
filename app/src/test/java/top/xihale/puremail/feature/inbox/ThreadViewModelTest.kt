@@ -755,6 +755,189 @@ class ThreadViewModelTest {
         }
 
     @Test
+    fun cacheMissThreadOpenSkipsListThreadsWhilePreservingNonPrimaryCategories() =
+        runTest {
+            val delegate = FakeMailCoreGateway(seedSampleData = true)
+            delegate.seedEmail(
+                email =
+                    EmailSummary(
+                        id = "910",
+                        accountId = "acc-1",
+                        threadId = "310",
+                        subject = "Flash sale",
+                        from = listOf(Address("Deals", "deals@promo.example")),
+                        receivedAt = 1_765_850_200_000.0,
+                        streamKey = "sender:deals@promo.example|promotions|auto",
+                    ),
+                mailboxId = "1",
+                category = Category.PROMOTIONS,
+            )
+
+            var listThreadsCalls = 0
+            var threadCategoryCalls = 0
+            val trackingGateway =
+                object : MailCoreGateway by delegate {
+                    override suspend fun listThreads(
+                        scope: ThreadScope,
+                        filter: ThreadFilter,
+                        category: Category?,
+                        cursor: String?,
+                        limit: Int,
+                    ): ThreadPage {
+                        listThreadsCalls++
+                        return delegate.listThreads(scope, filter, category, cursor, limit)
+                    }
+
+                    override suspend fun threadCategory(
+                        mailboxId: String,
+                        threadId: String,
+                    ): Category? {
+                        threadCategoryCalls++
+                        return delegate.threadCategory(mailboxId, threadId)
+                    }
+                }
+            val settings = InMemorySettingsRepository()
+            val repo =
+                MailRepository(
+                    gateway = trackingGateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settings,
+                    undoManager = UndoManager(scope = backgroundScope),
+                    scope = backgroundScope,
+                )
+            repo.boot(prefetchUi = false)
+
+            val cases =
+                listOf(
+                    Triple("202", Category.TRANSACTIONS, "transactions"),
+                    Triple("203", Category.UPDATES, "updates"),
+                    Triple("310", Category.PROMOTIONS, "promotions"),
+                )
+            for ((threadId, expectedCategory, expectedScope) in cases) {
+                val vm = ThreadViewModel(repo, settings, threadId = threadId, mailboxId = "1")
+                advanceUntilIdle()
+                assertEquals(expectedCategory, vm.uiState.value.threadCategory)
+                assertEquals(expectedScope, vm.scopeValueFor(StreamScopeKind.CATEGORY))
+            }
+
+            assertEquals(0, listThreadsCalls)
+            assertEquals(0, threadCategoryCalls)
+        }
+
+    @Test
+    fun cacheMissPrimaryEmailQueriesDirectThreadCategoryPointLookupWithoutListThreads() =
+        runTest {
+            val delegate = FakeMailCoreGateway(seedSampleData = true)
+            delegate.seedEmail(
+                email =
+                    EmailSummary(
+                        id = "911",
+                        accountId = "acc-1",
+                        threadId = "311",
+                        subject = "Recategorized thread",
+                        from = listOf(Address("Recat", "recat@example.org")),
+                        receivedAt = 1_765_850_300_000.0,
+                        category = Category.PRIMARY,
+                    ),
+                mailboxId = "1",
+                category = Category.PRIMARY,
+            )
+
+            var listThreadsCalls = 0
+            var threadCategoryCalls = 0
+            val trackingGateway =
+                object : MailCoreGateway by delegate {
+                    override suspend fun listThreads(
+                        scope: ThreadScope,
+                        filter: ThreadFilter,
+                        category: Category?,
+                        cursor: String?,
+                        limit: Int,
+                    ): ThreadPage {
+                        listThreadsCalls++
+                        return delegate.listThreads(scope, filter, category, cursor, limit)
+                    }
+
+                    override suspend fun threadCategory(
+                        mailboxId: String,
+                        threadId: String,
+                    ): Category? {
+                        threadCategoryCalls++
+                        return if (mailboxId == "1" && threadId == "311") {
+                            Category.UPDATES
+                        } else {
+                            delegate.threadCategory(mailboxId, threadId)
+                        }
+                    }
+                }
+            val settings = InMemorySettingsRepository()
+            val repo =
+                MailRepository(
+                    gateway = trackingGateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settings,
+                    undoManager = UndoManager(scope = backgroundScope),
+                    scope = backgroundScope,
+                )
+            repo.boot(prefetchUi = false)
+
+            val vm = ThreadViewModel(repo, settings, threadId = "311", mailboxId = "1")
+            advanceUntilIdle()
+
+            assertEquals(0, listThreadsCalls)
+            assertEquals(1, threadCategoryCalls)
+            assertEquals(Category.UPDATES, vm.uiState.value.threadCategory)
+            assertEquals("updates", vm.scopeValueFor(StreamScopeKind.CATEGORY))
+        }
+
+    @Test
+    fun cacheMissEmptyEmailsAndMissingThreadCategoryFallsBackToPrimary() =
+        runTest {
+            val delegate = FakeMailCoreGateway(seedSampleData = true)
+            var listThreadsCalls = 0
+            var threadCategoryCalls = 0
+            val trackingGateway =
+                object : MailCoreGateway by delegate {
+                    override suspend fun listThreads(
+                        scope: ThreadScope,
+                        filter: ThreadFilter,
+                        category: Category?,
+                        cursor: String?,
+                        limit: Int,
+                    ): ThreadPage {
+                        listThreadsCalls++
+                        return delegate.listThreads(scope, filter, category, cursor, limit)
+                    }
+
+                    override suspend fun threadCategory(
+                        mailboxId: String,
+                        threadId: String,
+                    ): Category? {
+                        threadCategoryCalls++
+                        return delegate.threadCategory(mailboxId, threadId)
+                    }
+                }
+            val settings = InMemorySettingsRepository()
+            val repo =
+                MailRepository(
+                    gateway = trackingGateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settings,
+                    undoManager = UndoManager(scope = backgroundScope),
+                    scope = backgroundScope,
+                )
+            repo.boot(prefetchUi = false)
+
+            val vm = ThreadViewModel(repo, settings, threadId = "99999", mailboxId = "1")
+            advanceUntilIdle()
+
+            assertEquals(0, listThreadsCalls)
+            assertEquals(1, threadCategoryCalls)
+            assertEquals(emptyList<EmailSummary>(), vm.uiState.value.emails)
+            assertEquals(Category.PRIMARY, vm.uiState.value.threadCategory)
+        }
+
+    @Test
     fun resetDeliveryCadenceDeletesAccountScopedRuleBeforeGlobalRule() =
         runTest {
             val gateway = FakeMailCoreGateway(seedSampleData = true)

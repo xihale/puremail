@@ -81,6 +81,11 @@ class FakeMailCoreGatewayTest {
             val reminder = gateway.threadReminder("1", "201")
             assertTrue(reminder.reminded)
 
+            assertEquals(Category.PRIMARY, gateway.threadCategory("1", "201"))
+            assertEquals(Category.TRANSACTIONS, gateway.threadCategory("1", "202"))
+            assertEquals(Category.UPDATES, gateway.threadCategory("1", "203"))
+            assertEquals(null, gateway.threadCategory("1", "99999"))
+
             val body = gateway.body("101")
             assertNotNull(body.html)
             assertEquals(1, body.attachments.size)

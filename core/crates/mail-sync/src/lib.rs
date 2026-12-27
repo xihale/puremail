@@ -1426,6 +1426,10 @@ impl Engine {
         self.store.thread_reminder(mailbox_id, thread_id)
     }
 
+    pub fn thread_category(&self, mailbox_id: i64, thread_id: i64) -> Result<Option<Category>> {
+        self.store.thread_category(mailbox_id, thread_id)
+    }
+
     pub fn pending_reminders(&self) -> Result<Vec<i64>> {
         self.store.pending_reminders()
     }

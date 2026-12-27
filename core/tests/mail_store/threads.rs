@@ -5189,3 +5189,205 @@ fn get_burst_bundle_bounded_stream_benchmark_5000_messages_21_active() {
         "expected bounded SQL ({bounded_median:?}) to be faster than unbounded SQL ({unbounded_median:?})"
     );
 }
+
+#[test]
+fn thread_category_returns_category_for_mailbox_thread_and_none_when_missing() {
+    let (store, _directory, inbox, archive) = setup();
+    let base_ts: i64 = 1_765_900_000_000;
+
+    let cases = [
+        (101i64, "primary@example.org", Category::Primary),
+        (102i64, "orders@shop.example", Category::Transactions),
+        (103i64, "alerts@service.example", Category::Updates),
+        (104i64, "deals@promo.example", Category::Promotions),
+    ];
+
+    store
+        .write(|tx| {
+            let mut ins_thread = tx
+                .prepare("INSERT INTO thread (id, account_id, root) VALUES (?1, 'alice', ?2)")
+                .storage()?;
+            let mut ins_email = tx
+                .prepare(
+                    "INSERT INTO email (id, account_id, thread_id, message_id, subject, from_json, to_json, cc_json, reply_to_json, received_at, is_seen, category, sender)
+                     VALUES (?1, 'alice', ?1, ?2, ?3, ?4, '[]', '[]', '[]', ?5, 0, ?6, ?7)",
+                )
+                .storage()?;
+            let mut ins_em = tx
+                .prepare(
+                    "INSERT INTO email_mailbox (mailbox_id, email_id, uid, is_seen) VALUES (?1, ?2, ?2, 0)",
+                )
+                .storage()?;
+            let mut ins_mt = tx
+                .prepare(
+                    "INSERT INTO mailbox_thread (mailbox_id, thread_id, account_id, unified, latest_email_id, last_received_at, message_count, unread_count, is_flagged, has_attachment, category, bypass_signals)
+                     VALUES (?1, ?2, 'alice', 1, ?2, ?3, 1, 1, 0, 0, ?4, 0)",
+                )
+                .storage()?;
+
+            for (idx, (id, sender, category)) in cases.iter().enumerate() {
+                let ts = base_ts + idx as i64 * 1_000;
+                let msg_id = format!("cat-{id}@example.org");
+                let from_json = format!(r#"[{{"name":"Sender","email":"{sender}"}}]"#);
+                ins_thread.execute(params![id, &msg_id]).storage()?;
+                ins_email
+                    .execute(params![
+                        id,
+                        &msg_id,
+                        format!("Subject {id}"),
+                        from_json,
+                        ts,
+                        category.code(),
+                        sender,
+                    ])
+                    .storage()?;
+                ins_em.execute(params![inbox, id]).storage()?;
+                ins_mt
+                    .execute(params![inbox, id, ts, category.code()])
+                    .storage()?;
+            }
+            Ok(())
+        })
+        .unwrap();
+
+    for (id, _, expected) in cases {
+        assert_eq!(store.thread_category(inbox, id).unwrap(), Some(expected));
+        assert_eq!(store.thread_category(archive, id).unwrap(), None);
+    }
+    assert_eq!(store.thread_category(inbox, 999_999).unwrap(), None);
+
+    // Recategorizing the sender updates mailbox_thread.category and is reflected immediately.
+    store
+        .set_sender_category("primary@example.org", Category::Updates)
+        .unwrap();
+    assert_eq!(
+        store.thread_category(inbox, 101).unwrap(),
+        Some(Category::Updates)
+    );
+}
+
+#[test]
+fn thread_category_point_lookup_vs_list_threads_limit_50_benchmark() {
+    let (store, _directory, inbox, _) = setup();
+    let base_ts: i64 = 1_765_900_000_000;
+    let total_threads = 500i64;
+    let target_thread_id = 1i64;
+
+    store
+        .write(|tx| {
+            let mut ins_thread = tx
+                .prepare("INSERT INTO thread (id, account_id, root) VALUES (?1, 'alice', ?2)")
+                .storage()?;
+            let mut ins_email = tx
+                .prepare(
+                    "INSERT INTO email (id, account_id, thread_id, message_id, subject, from_json, to_json, cc_json, reply_to_json, received_at, is_seen, is_flagged, category)
+                     VALUES (?1, 'alice', ?1, ?2, ?3, '[{\"name\":\"Shop\",\"email\":\"orders@shop.example\"}]', '[]', '[]', '[]', ?4, 0, 1, ?5)",
+                )
+                .storage()?;
+            let mut ins_em = tx
+                .prepare(
+                    "INSERT INTO email_mailbox (mailbox_id, email_id, uid, is_seen) VALUES (?1, ?2, ?2, 0)",
+                )
+                .storage()?;
+            let mut ins_mt = tx
+                .prepare(
+                    "INSERT INTO mailbox_thread (mailbox_id, thread_id, account_id, unified, latest_email_id, last_received_at, message_count, unread_count, is_flagged, has_attachment, category, bypass_signals)
+                     VALUES (?1, ?2, 'alice', 1, ?2, ?3, 1, 1, 1, 0, ?4, 0)",
+                )
+                .storage()?;
+
+            for i in 1..=total_threads {
+                let ts = base_ts + i * 1_000;
+                let msg_id = format!("bench-{i}@shop.example");
+                let cat = if i == target_thread_id {
+                    Category::Transactions
+                } else {
+                    Category::Updates
+                };
+                ins_thread.execute(params![i, &msg_id]).storage()?;
+                ins_email
+                    .execute(params![i, &msg_id, format!("Order #{i}"), ts, cat.code()])
+                    .storage()?;
+                ins_em.execute(params![inbox, i]).storage()?;
+                ins_mt
+                    .execute(params![inbox, i, ts, cat.code()])
+                    .storage()?;
+            }
+            tx.execute_batch("ANALYZE;").storage()?;
+            Ok(())
+        })
+        .unwrap();
+
+    // Verify primary-key point lookup query plan.
+    let plan_details: Vec<String> = {
+        let connection = store.read();
+        let mut stmt = connection
+            .prepare(
+                "EXPLAIN QUERY PLAN SELECT category FROM mailbox_thread WHERE mailbox_id = ?1 AND thread_id = ?2 LIMIT 1",
+            )
+            .unwrap();
+        stmt.query_map(params![inbox, target_thread_id], |row| {
+            row.get::<_, String>(3)
+        })
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap()
+    };
+    assert!(
+        plan_details.iter().any(|detail| {
+            detail.contains("SEARCH mailbox_thread")
+                && detail.contains("mailbox_id=? AND thread_id=?")
+        }),
+        "expected point lookup on (mailbox_id, thread_id) in query plan, got: {plan_details:?}"
+    );
+
+    let legacy_filter = ThreadFilter {
+        unread: true,
+        flagged: true,
+        keep_thread_ids: vec![target_thread_id],
+        ..ThreadFilter::default()
+    };
+
+    let mut legacy_times = Vec::with_capacity(50);
+    let mut point_times = Vec::with_capacity(50);
+    let mut legacy_rows_hydrated = 0usize;
+
+    for _ in 0..50 {
+        let start = std::time::Instant::now();
+        let page = store
+            .list_threads(ThreadScope::Mailbox(inbox), &legacy_filter, None, None, 50)
+            .unwrap();
+        legacy_times.push(start.elapsed());
+        legacy_rows_hydrated = page.threads.len();
+        let legacy_cat = page
+            .threads
+            .iter()
+            .find(|t| t.thread_id == target_thread_id)
+            .map(|t| t.category);
+
+        let start = std::time::Instant::now();
+        let point_cat = store.thread_category(inbox, target_thread_id).unwrap();
+        point_times.push(start.elapsed());
+
+        assert_eq!(legacy_rows_hydrated, 50);
+        // Legacy list_threads with limit=50 even misses the oldest thread when 50 newer unread+flagged threads exist,
+        // whereas the direct point lookup always finds the exact row.
+        assert_eq!(point_cat, Some(Category::Transactions));
+        if let Some(cat) = legacy_cat {
+            assert_eq!(cat, Category::Transactions);
+        }
+    }
+
+    legacy_times.sort();
+    point_times.sort();
+    let legacy_median = legacy_times[legacy_times.len() / 2];
+    let point_median = point_times[point_times.len() / 2];
+    let speedup = legacy_median.as_secs_f64() / point_median.as_secs_f64().max(1e-9);
+    eprintln!(
+        "[BENCH thread_category {total_threads} threads] list_threads_rows={legacy_rows_hydrated} list_threads_median={legacy_median:?} point_lookup_rows=1 point_lookup_median={point_median:?} speedup={speedup:.1}x"
+    );
+    assert!(
+        point_median < legacy_median,
+        "expected thread_category ({point_median:?}) to be faster than list_threads limit=50 ({legacy_median:?})"
+    );
+}

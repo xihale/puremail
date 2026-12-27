@@ -619,6 +619,11 @@ internal class LazyMailCoreGateway(
         threadId: String,
     ): ThreadReminder = awaitGateway().threadReminder(mailboxId, threadId)
 
+    override suspend fun threadCategory(
+        mailboxId: String,
+        threadId: String,
+    ): Category? = awaitGateway().threadCategory(mailboxId, threadId)
+
     override suspend fun pendingReminders(): List<String> = awaitGateway().pendingReminders()
 
     override suspend fun setThreadKeywords(

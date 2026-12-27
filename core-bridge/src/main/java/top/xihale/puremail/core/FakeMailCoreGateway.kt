@@ -1503,6 +1503,18 @@ class FakeMailCoreGateway(
         )
     }
 
+    override suspend fun threadCategory(
+        mailboxId: String,
+        threadId: String,
+    ): Category? {
+        val first =
+            emails.values
+                .filter { it.threadId == threadId && emailMailbox[it.id] == mailboxId }
+                .minByOrNull { it.receivedAt }
+                ?: return null
+        return categoryFor(first)
+    }
+
     override suspend fun pendingReminders(): List<String> = reminders.keys.toList()
 
     override suspend fun setThreadKeywords(
