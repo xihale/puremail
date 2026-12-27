@@ -19,6 +19,10 @@ import uniffi.mail_ffi.BodyCacheStats as FfiBodyCacheStats
 import uniffi.mail_ffi.BurstBundleConfig as FfiBurstBundleConfig
 import uniffi.mail_ffi.BypassSignals as FfiBypassSignals
 import uniffi.mail_ffi.Category as FfiCategory
+import uniffi.mail_ffi.ConnectionStageErrorKind as FfiConnectionStageErrorKind
+import uniffi.mail_ffi.ConnectionStageOutcome as FfiConnectionStageOutcome
+import uniffi.mail_ffi.ConnectionStageStatus as FfiConnectionStageStatus
+import uniffi.mail_ffi.ConnectionTestResult as FfiConnectionTestResult
 import uniffi.mail_ffi.CoreEvent as FfiCoreEvent
 import uniffi.mail_ffi.DeliveryMode as FfiDeliveryMode
 import uniffi.mail_ffi.Destination as FfiDestination
@@ -123,6 +127,22 @@ class NativeMailCoreGateway private constructor(
         email: String,
         imap: ServerEndpoint,
     ): String? = withIo { core.probeOauth(email, imap.toFfi()) }
+
+    override suspend fun testConnection(
+        email: String,
+        servers: ServerConfig,
+        secret: String?,
+        smtpSecret: String?,
+    ): ConnectionTestResult =
+        withIo {
+            core
+                .testConnection(
+                    email = email,
+                    servers = servers.toFfi(),
+                    secret = secret,
+                    smtpSecret = smtpSecret,
+                ).toDomain()
+        }
 
     override suspend fun beginServerSignIn(
         email: String,
@@ -814,6 +834,38 @@ private fun FfiCategory.toDomain(): Category =
         FfiCategory.UPDATES -> Category.UPDATES
         FfiCategory.PROMOTIONS -> Category.PROMOTIONS
     }
+
+private fun FfiConnectionStageStatus.toDomain(): ConnectionStageStatus =
+    when (this) {
+        FfiConnectionStageStatus.AUTHENTICATED -> ConnectionStageStatus.AUTHENTICATED
+        FfiConnectionStageStatus.REACHABLE -> ConnectionStageStatus.REACHABLE
+        FfiConnectionStageStatus.FAILED -> ConnectionStageStatus.FAILED
+    }
+
+private fun FfiConnectionStageErrorKind.toDomain(): ConnectionStageErrorKind =
+    when (this) {
+        FfiConnectionStageErrorKind.AUTH -> ConnectionStageErrorKind.AUTH
+        FfiConnectionStageErrorKind.TIMEOUT -> ConnectionStageErrorKind.TIMEOUT
+        FfiConnectionStageErrorKind.UNREACHABLE -> ConnectionStageErrorKind.UNREACHABLE
+        FfiConnectionStageErrorKind.TLS -> ConnectionStageErrorKind.TLS
+        FfiConnectionStageErrorKind.SERVER -> ConnectionStageErrorKind.SERVER
+        FfiConnectionStageErrorKind.INVALID_INPUT -> ConnectionStageErrorKind.INVALID_INPUT
+        FfiConnectionStageErrorKind.NETWORK -> ConnectionStageErrorKind.NETWORK
+    }
+
+private fun FfiConnectionStageOutcome.toDomain(): ConnectionStageOutcome =
+    ConnectionStageOutcome(
+        status = status.toDomain(),
+        errorKind = errorKind?.toDomain(),
+        detail = detail,
+    )
+
+private fun FfiConnectionTestResult.toDomain(): ConnectionTestResult =
+    ConnectionTestResult(
+        imap = imap.toDomain(),
+        smtp = smtp.toDomain(),
+        oauthIssuer = oauthIssuer,
+    )
 
 private fun Category.toFfi(): FfiCategory =
     when (this) {

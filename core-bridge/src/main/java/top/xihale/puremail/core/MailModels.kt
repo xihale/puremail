@@ -59,6 +59,34 @@ data class ServerConfig(
     val smtpUsername: String? = null,
 )
 
+enum class ConnectionStageStatus {
+    AUTHENTICATED,
+    REACHABLE,
+    FAILED,
+}
+
+enum class ConnectionStageErrorKind {
+    AUTH,
+    TIMEOUT,
+    UNREACHABLE,
+    TLS,
+    SERVER,
+    INVALID_INPUT,
+    NETWORK,
+}
+
+data class ConnectionStageOutcome(
+    val status: ConnectionStageStatus,
+    val errorKind: ConnectionStageErrorKind? = null,
+    val detail: String? = null,
+)
+
+data class ConnectionTestResult(
+    val imap: ConnectionStageOutcome,
+    val smtp: ConnectionStageOutcome,
+    val oauthIssuer: String? = null,
+)
+
 data class AccountConfig(
     val email: String,
     val displayName: String,

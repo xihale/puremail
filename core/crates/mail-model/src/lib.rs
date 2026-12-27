@@ -117,6 +117,38 @@ pub struct ServerConfig {
     pub smtp_username: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConnectionStageStatus {
+    Authenticated,
+    Reachable,
+    Failed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConnectionStageErrorKind {
+    Auth,
+    Timeout,
+    Unreachable,
+    Tls,
+    Server,
+    InvalidInput,
+    Network,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConnectionStageOutcome {
+    pub status: ConnectionStageStatus,
+    pub error_kind: Option<ConnectionStageErrorKind>,
+    pub detail: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConnectionTestResult {
+    pub imap: ConnectionStageOutcome,
+    pub smtp: ConnectionStageOutcome,
+    pub oauth_issuer: Option<String>,
+}
+
 #[derive(Debug, Clone)]
 pub struct AccountConfig {
     pub email: String,
