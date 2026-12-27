@@ -1518,6 +1518,44 @@ impl Engine {
         self.store.pending_reminders()
     }
 
+    pub fn list_templates(
+        &self,
+        account_id: Option<&str>,
+    ) -> Result<Vec<mail_model::EmailTemplate>> {
+        self.store.list_templates(account_id)
+    }
+
+    pub fn create_template(
+        &self,
+        title: &str,
+        subject: Option<&str>,
+        body: &str,
+        account_id: Option<&str>,
+    ) -> Result<mail_model::EmailTemplate> {
+        self.store
+            .create_template(title, subject, body, account_id, now_millis())
+    }
+
+    pub fn update_template(
+        &self,
+        id: i64,
+        title: &str,
+        subject: Option<&str>,
+        body: &str,
+        account_id: Option<&str>,
+    ) -> Result<mail_model::EmailTemplate> {
+        self.store
+            .update_template(id, title, subject, body, account_id, now_millis())
+    }
+
+    pub fn delete_template(&self, id: i64) -> Result<bool> {
+        self.store.delete_template(id)
+    }
+
+    pub fn increment_template_usage(&self, id: i64) -> Result<mail_model::EmailTemplate> {
+        self.store.increment_template_usage(id, now_millis())
+    }
+
     pub fn list_stream_rules(&self, account_id: Option<&str>) -> Result<Vec<StreamRule>> {
         self.store.list_stream_rules(account_id)
     }

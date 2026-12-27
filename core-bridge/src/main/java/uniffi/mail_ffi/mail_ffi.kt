@@ -709,11 +709,15 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_create_mailbox(
     ): Int
+    external fun uniffi_mail_ffi_checksum_method_mailcore_create_template(
+    ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_delete_draft(
     ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_delete_mailbox(
     ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_delete_stream_rule(
+    ): Int
+    external fun uniffi_mail_ffi_checksum_method_mailcore_delete_template(
     ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_discover(
     ): Int
@@ -731,6 +735,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_has_scheduled_digest_activity(
     ): Int
+    external fun uniffi_mail_ffi_checksum_method_mailcore_increment_template_usage(
+    ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_list_accounts(
     ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_list_blocked_senders(
@@ -742,6 +748,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_mail_ffi_checksum_method_mailcore_list_outbox(
     ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_list_stream_rules(
+    ): Int
+    external fun uniffi_mail_ffi_checksum_method_mailcore_list_templates(
     ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_list_threads(
     ): Int
@@ -859,6 +867,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_update_servers(
     ): Int
+    external fun uniffi_mail_ffi_checksum_method_mailcore_update_template(
+    ): Int
     external fun uniffi_mail_ffi_checksum_constructor_mailcore_open(
     ): Int
     external fun ffi_mail_ffi_uniffi_contract_version(
@@ -934,11 +944,15 @@ external fun uniffi_mail_ffi_fn_method_mailcore_compact_database(`ptr`: Long,
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_create_mailbox(`ptr`: Long,`accountId`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,`parentMailboxId`: RustBuffer.ByValue,
 ): Long
+external fun uniffi_mail_ffi_fn_method_mailcore_create_template(`ptr`: Long,`title`: RustBuffer.ByValue,`subject`: RustBuffer.ByValue,`body`: RustBuffer.ByValue,`accountId`: RustBuffer.ByValue,
+): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_delete_draft(`ptr`: Long,`accountId`: RustBuffer.ByValue,`emailId`: RustBuffer.ByValue,
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_delete_mailbox(`ptr`: Long,`mailboxId`: RustBuffer.ByValue,
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_delete_stream_rule(`ptr`: Long,`ruleId`: RustBuffer.ByValue,
+): Long
+external fun uniffi_mail_ffi_fn_method_mailcore_delete_template(`ptr`: Long,`id`: RustBuffer.ByValue,
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_discover(`ptr`: Long,`email`: RustBuffer.ByValue,
 ): Long
@@ -956,6 +970,8 @@ external fun uniffi_mail_ffi_fn_method_mailcore_get_burst_bundle(`ptr`: Long,`ac
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_has_scheduled_digest_activity(`ptr`: Long,
 ): Long
+external fun uniffi_mail_ffi_fn_method_mailcore_increment_template_usage(`ptr`: Long,`id`: RustBuffer.ByValue,
+): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_list_accounts(`ptr`: Long,
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_list_blocked_senders(`ptr`: Long,`accountId`: RustBuffer.ByValue,
@@ -967,6 +983,8 @@ external fun uniffi_mail_ffi_fn_method_mailcore_list_mailboxes(`ptr`: Long,`acco
 external fun uniffi_mail_ffi_fn_method_mailcore_list_outbox(`ptr`: Long,`accountId`: RustBuffer.ByValue,
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_list_stream_rules(`ptr`: Long,`accountId`: RustBuffer.ByValue,
+): Long
+external fun uniffi_mail_ffi_fn_method_mailcore_list_templates(`ptr`: Long,`accountId`: RustBuffer.ByValue,
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_list_threads(`ptr`: Long,`scope`: RustBuffer.ByValue,`filter`: RustBuffer.ByValue,`category`: RustBuffer.ByValue,`cursor`: RustBuffer.ByValue,`limit`: Int,
 ): Long
@@ -1083,6 +1101,8 @@ external fun uniffi_mail_ffi_fn_method_mailcore_unread_inbox_email_ids(`ptr`: Lo
 external fun uniffi_mail_ffi_fn_method_mailcore_unsubscribe(`ptr`: Long,`emailId`: RustBuffer.ByValue,
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_update_servers(`ptr`: Long,`accountId`: RustBuffer.ByValue,`servers`: RustBuffer.ByValue,`secret`: RustBuffer.ByValue,`smtpSecret`: RustBuffer.ByValue,
+): Long
+external fun uniffi_mail_ffi_fn_method_mailcore_update_template(`ptr`: Long,`id`: RustBuffer.ByValue,`title`: RustBuffer.ByValue,`subject`: RustBuffer.ByValue,`body`: RustBuffer.ByValue,`accountId`: RustBuffer.ByValue,
 ): Long
 external fun uniffi_mail_ffi_fn_func_set_http_proxy(`host`: RustBuffer.ByValue,`port`: Int,`exclusionList`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): Unit
@@ -1271,6 +1291,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_create_mailbox() != 54915) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_mail_ffi_checksum_method_mailcore_create_template() != 46248) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_delete_draft() != 14656) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1278,6 +1301,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_delete_stream_rule() != 3913) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_mail_ffi_checksum_method_mailcore_delete_template() != 65042) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_discover() != 13186) {
@@ -1304,6 +1330,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_has_scheduled_digest_activity() != 3735) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_mail_ffi_checksum_method_mailcore_increment_template_usage() != 18432) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_list_accounts() != 53732) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1320,6 +1349,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_list_stream_rules() != 6264) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_mail_ffi_checksum_method_mailcore_list_templates() != 7478) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_list_threads() != 41028) {
@@ -1494,6 +1526,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_update_servers() != 14217) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_mail_ffi_checksum_method_mailcore_update_template() != 60330) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_mail_ffi_checksum_constructor_mailcore_open() != 57857) {
@@ -2392,11 +2427,15 @@ public interface MailCoreInterface {
     
     suspend fun `createMailbox`(`accountId`: kotlin.String, `name`: kotlin.String, `parentMailboxId`: kotlin.String?): Mailbox
     
+    suspend fun `createTemplate`(`title`: kotlin.String, `subject`: kotlin.String?, `body`: kotlin.String, `accountId`: kotlin.String?): EmailTemplate
+    
     suspend fun `deleteDraft`(`accountId`: kotlin.String, `emailId`: kotlin.String)
     
     suspend fun `deleteMailbox`(`mailboxId`: kotlin.String)
     
     suspend fun `deleteStreamRule`(`ruleId`: kotlin.String): kotlin.Boolean
+    
+    suspend fun `deleteTemplate`(`id`: kotlin.String): kotlin.Boolean
     
     suspend fun `discover`(`email`: kotlin.String): ServerConfig
     
@@ -2414,6 +2453,8 @@ public interface MailCoreInterface {
     
     suspend fun `hasScheduledDigestActivity`(): kotlin.Boolean
     
+    suspend fun `incrementTemplateUsage`(`id`: kotlin.String): EmailTemplate
+    
     suspend fun `listAccounts`(): List<Account>
     
     suspend fun `listBlockedSenders`(`accountId`: kotlin.String?): List<StreamRule>
@@ -2425,6 +2466,8 @@ public interface MailCoreInterface {
     suspend fun `listOutbox`(`accountId`: kotlin.String?): List<OutboxMessage>
     
     suspend fun `listStreamRules`(`accountId`: kotlin.String?): List<StreamRule>
+    
+    suspend fun `listTemplates`(`accountId`: kotlin.String?): List<EmailTemplate>
     
     suspend fun `listThreads`(`scope`: ThreadScope, `filter`: ThreadFilter, `category`: Category?, `cursor`: kotlin.String?, `limit`: kotlin.UInt): ThreadPage
     
@@ -2541,6 +2584,8 @@ public interface MailCoreInterface {
     suspend fun `unsubscribe`(`emailId`: kotlin.String): UnsubscribeOutcome
     
     suspend fun `updateServers`(`accountId`: kotlin.String, `servers`: ServerConfig, `secret`: kotlin.String?, `smtpSecret`: kotlin.String?)
+    
+    suspend fun `updateTemplate`(`id`: kotlin.String, `title`: kotlin.String, `subject`: kotlin.String?, `body`: kotlin.String, `accountId`: kotlin.String?): EmailTemplate
     
     companion object
 }
@@ -3055,6 +3100,27 @@ open class MailCore: Disposable, AutoCloseable, MailCoreInterface
     
     @Throws(CoreException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `createTemplate`(`title`: kotlin.String, `subject`: kotlin.String?, `body`: kotlin.String, `accountId`: kotlin.String?) : EmailTemplate {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_mail_ffi_fn_method_mailcore_create_template(
+                uniffiHandle,
+                FfiConverterString.lower(`title`),FfiConverterOptionalString.lower(`subject`),FfiConverterString.lower(`body`),FfiConverterOptionalString.lower(`accountId`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_mail_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_mail_ffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_mail_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterTypeEmailTemplate.lift(it) },
+        // Error FFI converter
+        CoreException.ErrorHandler,
+    )
+    }
+
+    
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
     override suspend fun `deleteDraft`(`accountId`: kotlin.String, `emailId`: kotlin.String) {
         return uniffiRustCallAsync(
         callWithHandle { uniffiHandle ->
@@ -3105,6 +3171,27 @@ open class MailCore: Disposable, AutoCloseable, MailCoreInterface
             UniffiLib.uniffi_mail_ffi_fn_method_mailcore_delete_stream_rule(
                 uniffiHandle,
                 FfiConverterString.lower(`ruleId`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_mail_ffi_rust_future_poll_i8(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_mail_ffi_rust_future_complete_i8(future, continuation) },
+        { future -> UniffiLib.ffi_mail_ffi_rust_future_free_i8(future) },
+        // lift function
+        { FfiConverterBoolean.lift(it) },
+        // Error FFI converter
+        CoreException.ErrorHandler,
+    )
+    }
+
+    
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `deleteTemplate`(`id`: kotlin.String) : kotlin.Boolean {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_mail_ffi_fn_method_mailcore_delete_template(
+                uniffiHandle,
+                FfiConverterString.lower(`id`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_mail_ffi_rust_future_poll_i8(future, callback, continuation) },
@@ -3290,6 +3377,27 @@ open class MailCore: Disposable, AutoCloseable, MailCoreInterface
     
     @Throws(CoreException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `incrementTemplateUsage`(`id`: kotlin.String) : EmailTemplate {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_mail_ffi_fn_method_mailcore_increment_template_usage(
+                uniffiHandle,
+                FfiConverterString.lower(`id`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_mail_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_mail_ffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_mail_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterTypeEmailTemplate.lift(it) },
+        // Error FFI converter
+        CoreException.ErrorHandler,
+    )
+    }
+
+    
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
     override suspend fun `listAccounts`() : List<Account> {
         return uniffiRustCallAsync(
         callWithHandle { uniffiHandle ->
@@ -3408,6 +3516,27 @@ open class MailCore: Disposable, AutoCloseable, MailCoreInterface
         { future -> UniffiLib.ffi_mail_ffi_rust_future_free_rust_buffer(future) },
         // lift function
         { FfiConverterSequenceTypeStreamRule.lift(it) },
+        // Error FFI converter
+        CoreException.ErrorHandler,
+    )
+    }
+
+    
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `listTemplates`(`accountId`: kotlin.String?) : List<EmailTemplate> {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_mail_ffi_fn_method_mailcore_list_templates(
+                uniffiHandle,
+                FfiConverterOptionalString.lower(`accountId`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_mail_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_mail_ffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_mail_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterSequenceTypeEmailTemplate.lift(it) },
         // Error FFI converter
         CoreException.ErrorHandler,
     )
@@ -4586,6 +4715,27 @@ open class MailCore: Disposable, AutoCloseable, MailCoreInterface
     }
 
     
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `updateTemplate`(`id`: kotlin.String, `title`: kotlin.String, `subject`: kotlin.String?, `body`: kotlin.String, `accountId`: kotlin.String?) : EmailTemplate {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_mail_ffi_fn_method_mailcore_update_template(
+                uniffiHandle,
+                FfiConverterString.lower(`id`),FfiConverterString.lower(`title`),FfiConverterOptionalString.lower(`subject`),FfiConverterString.lower(`body`),FfiConverterOptionalString.lower(`accountId`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_mail_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_mail_ffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_mail_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterTypeEmailTemplate.lift(it) },
+        // Error FFI converter
+        CoreException.ErrorHandler,
+    )
+    }
+
+    
 
     
 
@@ -5366,6 +5516,74 @@ public object FfiConverterTypeEmailSummary: FfiConverterRustBuffer<EmailSummary>
             FfiConverterOptionalString.write(value.`streamKey`, buf)
             FfiConverterTypeBypassSignals.write(value.`bypassSignals`, buf)
             FfiConverterTypeCategory.write(value.`category`, buf)
+    }
+}
+
+
+
+data class EmailTemplate (
+    var `id`: kotlin.String
+    , 
+    var `title`: kotlin.String
+    , 
+    var `subject`: kotlin.String?
+    , 
+    var `body`: kotlin.String
+    , 
+    var `accountId`: kotlin.String?
+    , 
+    var `usageCount`: kotlin.ULong
+    , 
+    var `createdAt`: kotlin.Long
+    , 
+    var `updatedAt`: kotlin.Long
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeEmailTemplate: FfiConverterRustBuffer<EmailTemplate> {
+    override fun read(buf: ByteBuffer): EmailTemplate {
+        return EmailTemplate(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterULong.read(buf),
+            FfiConverterLong.read(buf),
+            FfiConverterLong.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: EmailTemplate) = (
+            FfiConverterString.allocationSize(value.`id`) +
+            FfiConverterString.allocationSize(value.`title`) +
+            FfiConverterOptionalString.allocationSize(value.`subject`) +
+            FfiConverterString.allocationSize(value.`body`) +
+            FfiConverterOptionalString.allocationSize(value.`accountId`) +
+            FfiConverterULong.allocationSize(value.`usageCount`) +
+            FfiConverterLong.allocationSize(value.`createdAt`) +
+            FfiConverterLong.allocationSize(value.`updatedAt`)
+    )
+
+    override fun write(value: EmailTemplate, buf: ByteBuffer) {
+            FfiConverterString.write(value.`id`, buf)
+            FfiConverterString.write(value.`title`, buf)
+            FfiConverterOptionalString.write(value.`subject`, buf)
+            FfiConverterString.write(value.`body`, buf)
+            FfiConverterOptionalString.write(value.`accountId`, buf)
+            FfiConverterULong.write(value.`usageCount`, buf)
+            FfiConverterLong.write(value.`createdAt`, buf)
+            FfiConverterLong.write(value.`updatedAt`, buf)
     }
 }
 
@@ -8656,6 +8874,34 @@ public object FfiConverterSequenceTypeEmailSummary: FfiConverterRustBuffer<List<
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeEmailSummary.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeEmailTemplate: FfiConverterRustBuffer<List<EmailTemplate>> {
+    override fun read(buf: ByteBuffer): List<EmailTemplate> {
+        val len = buf.getInt()
+        return List<EmailTemplate>(len) {
+            FfiConverterTypeEmailTemplate.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<EmailTemplate>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeEmailTemplate.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<EmailTemplate>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeEmailTemplate.write(it, buf)
         }
     }
 }

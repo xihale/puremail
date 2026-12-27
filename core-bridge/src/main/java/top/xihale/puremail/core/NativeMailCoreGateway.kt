@@ -27,6 +27,7 @@ import uniffi.mail_ffi.DigestItem as FfiDigestItem
 import uniffi.mail_ffi.Draft as FfiDraft
 import uniffi.mail_ffi.EmailMove as FfiEmailMove
 import uniffi.mail_ffi.EmailSummary as FfiEmailSummary
+import uniffi.mail_ffi.EmailTemplate as FfiEmailTemplate
 import uniffi.mail_ffi.InboxListItem as FfiInboxListItem
 import uniffi.mail_ffi.InboxListPage as FfiInboxListPage
 import uniffi.mail_ffi.InstantStreamRule as FfiInstantStreamRule
@@ -622,6 +623,27 @@ class NativeMailCoreGateway private constructor(
         core.setBackgroundWatch(enabled)
     }
 
+    override suspend fun listTemplates(accountId: String?): List<EmailTemplate> = withIo { core.listTemplates(accountId).map { it.toDomain() } }
+
+    override suspend fun createTemplate(
+        title: String,
+        subject: String?,
+        body: String,
+        accountId: String?,
+    ): EmailTemplate = withIo { core.createTemplate(title, subject, body, accountId).toDomain() }
+
+    override suspend fun updateTemplate(
+        id: String,
+        title: String,
+        subject: String?,
+        body: String,
+        accountId: String?,
+    ): EmailTemplate = withIo { core.updateTemplate(id, title, subject, body, accountId).toDomain() }
+
+    override suspend fun deleteTemplate(id: String): Boolean = withIo { core.deleteTemplate(id) }
+
+    override suspend fun incrementTemplateUsage(id: String): EmailTemplate = withIo { core.incrementTemplateUsage(id).toDomain() }
+
     private suspend fun <T> withIo(block: suspend () -> T): T =
         withContext(ioDispatcher) {
             try {
@@ -765,6 +787,18 @@ private fun FfiMailbox.toDomain(): Mailbox =
     )
 
 private fun FfiAddress.toDomain(): Address = Address(name = name, email = email)
+
+private fun FfiEmailTemplate.toDomain(): EmailTemplate =
+    EmailTemplate(
+        id = id,
+        title = title,
+        subject = subject,
+        body = body,
+        accountId = accountId,
+        usageCount = usageCount.toLong(),
+        createdAt = createdAt,
+        updatedAt = updatedAt,
+    )
 
 private fun Address.toFfi(): FfiAddress = FfiAddress(name = name, email = email)
 

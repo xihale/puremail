@@ -107,6 +107,20 @@ class BackupManager(
         val accountOrderEmails =
             currentSettings.accountOrder
                 .mapNotNull { idToEmail[it] }
+        val templateBackups =
+            mailRepository
+                .listTemplates(accountId = null)
+                .map { template ->
+                    TemplateBackup(
+                        title = template.title,
+                        subject = template.subject,
+                        body = template.body,
+                        accountEmail = template.accountId?.let { idToEmail[it] },
+                        usageCount = template.usageCount,
+                        createdAt = template.createdAt,
+                        updatedAt = template.updatedAt,
+                    )
+                }
 
         val archive =
             BackupArchive(
@@ -120,6 +134,7 @@ class BackupManager(
                 defaultAccountEmail = defaultAccountEmail,
                 silencedAccountEmails = silencedAccountEmails,
                 accountOrderEmails = accountOrderEmails,
+                templates = templateBackups,
             )
 
         withContext(ioDispatcher) {
@@ -322,6 +337,12 @@ class BackupManager(
             archive = archive,
             emailToAccountId = emailToAccountId,
             newlyImportedEmails = newlyImportedEmails,
+            conflictPolicy = conflictPolicy,
+        )
+
+        restoreTemplates(
+            archive = archive,
+            emailToAccountId = emailToAccountId,
             conflictPolicy = conflictPolicy,
         )
 
@@ -619,6 +640,52 @@ class BackupManager(
                         silencedAccountIds = current.silencedAccountIds + newSilenced,
                         accountOrder = newOrder,
                     )
+                }
+            }
+        }
+    }
+
+    private suspend fun restoreTemplates(
+        archive: BackupArchive,
+        emailToAccountId: Map<String, String>,
+        conflictPolicy: ConflictPolicy,
+    ) {
+        if (archive.templates.isEmpty()) return
+        val existingTemplates = mailRepository.listTemplates(accountId = null)
+        val existingByKey =
+            existingTemplates.associateBy { template ->
+                template.title.trim().lowercase() to template.accountId
+            }
+
+        for (backup in archive.templates) {
+            val normalizedTitle = backup.title.trim()
+            if (normalizedTitle.isEmpty()) continue
+            val remappedAccountId = backup.accountEmail?.lowercase()?.let { emailToAccountId[it] }
+            val key = normalizedTitle.lowercase() to remappedAccountId
+            val existing = existingByKey[key]
+
+            when {
+                existing == null -> {
+                    mailRepository.createTemplate(
+                        title = normalizedTitle,
+                        subject = backup.subject,
+                        body = backup.body,
+                        accountId = remappedAccountId,
+                    )
+                }
+
+                conflictPolicy == ConflictPolicy.OVERWRITE -> {
+                    mailRepository.updateTemplate(
+                        id = existing.id,
+                        title = normalizedTitle,
+                        subject = backup.subject,
+                        body = backup.body,
+                        accountId = remappedAccountId,
+                    )
+                }
+
+                else -> {
+                    // SKIP and MERGE preserve existing local templates with matching title and scope.
                 }
             }
         }

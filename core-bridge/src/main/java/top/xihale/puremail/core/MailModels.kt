@@ -557,6 +557,17 @@ data class OutboxMessage(
     val inFlight: Boolean = false,
 )
 
+data class EmailTemplate(
+    val id: String,
+    val title: String,
+    val subject: String? = null,
+    val body: String,
+    val accountId: String? = null,
+    val usageCount: Long = 0L,
+    val createdAt: Long = 0L,
+    val updatedAt: Long = 0L,
+)
+
 sealed class CoreEvent {
     data class MailboxesChanged(
         val mailboxIds: List<String>,

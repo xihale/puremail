@@ -148,8 +148,10 @@ import top.xihale.puremail.ui.components.stationeryTextFieldColors
 import top.xihale.puremail.ui.components.thingsPaperBorder
 import top.xihale.puremail.ui.components.thingsPaperShadowElevation
 import top.xihale.puremail.ui.icons.AttachFile
+import top.xihale.puremail.ui.icons.BookmarkAdd
 import top.xihale.puremail.ui.icons.Contacts
 import top.xihale.puremail.ui.icons.DeleteOutline
+import top.xihale.puremail.ui.icons.Description
 import top.xihale.puremail.ui.icons.ErrorOutline
 import top.xihale.puremail.ui.icons.ExpandLess
 import top.xihale.puremail.ui.icons.ExpandMore
@@ -226,6 +228,7 @@ fun ComposeScreen(
     settingsRepository: SettingsRepository,
     onNavigateBack: () -> Unit,
     modifier: Modifier = Modifier,
+    onManageTemplates: () -> Unit = {},
     initialParams: ComposeInitialParams = ComposeInitialParams(),
     deviceContactsRepository: DeviceContactsRepository = rememberDeviceContactsRepository(),
     viewModel: ComposeViewModel =
@@ -487,6 +490,58 @@ fun ComposeScreen(
                 viewModel.scheduleSend(scheduledAtMillis)
             },
             onDismiss = { showScheduleSheet = false },
+        )
+    }
+
+    LaunchedEffect(state.templateFeedbackResId) {
+        val resId = state.templateFeedbackResId ?: return@LaunchedEffect
+        snackbarHostState.currentSnackbarData?.dismiss()
+        snackbarHostState.showSnackbar(
+            message = resources.getString(resId),
+            duration = SnackbarDuration.Short,
+        )
+        viewModel.clearTemplateFeedback()
+    }
+
+    if (state.showTemplatePicker) {
+        TemplatesPickerSheet(
+            templates = state.templates,
+            searchQuery = state.templateSearchQuery,
+            onSearchQueryChange = viewModel::updateTemplateSearchQuery,
+            onSelectTemplate = viewModel::selectTemplate,
+            onSaveDraftAsTemplate = viewModel::openSaveTemplateDialog,
+            onManageTemplates = {
+                viewModel.dismissTemplatePicker()
+                onManageTemplates()
+            },
+            onDismiss = viewModel::dismissTemplatePicker,
+        )
+    }
+
+    state.pendingPlaceholderTemplate?.let { template ->
+        TemplatePlaceholderFillSheet(
+            template = template,
+            onInsert = viewModel::confirmPlaceholderValues,
+            onDismiss = viewModel::dismissPlaceholderPrompt,
+        )
+    }
+
+    state.pendingSubjectReplaceConfirmation?.let { pending ->
+        SubjectReplaceConfirmDialog(
+            templateSubject = pending.resolvedSubject.orEmpty(),
+            onReplaceSubject = { viewModel.confirmSubjectReplacement(replaceSubject = true) },
+            onKeepCurrentSubject = { viewModel.confirmSubjectReplacement(replaceSubject = false) },
+            onDismiss = viewModel::dismissSubjectReplaceConfirmation,
+        )
+    }
+
+    if (state.showSaveTemplateDialog) {
+        SaveTemplateDialog(
+            initialSubject = state.subject,
+            initialBody = state.body,
+            hasActiveAccount = state.selectedAccountId != null,
+            onSave = viewModel::saveAsTemplate,
+            onDismiss = viewModel::dismissSaveTemplateDialog,
         )
     }
 
@@ -820,6 +875,8 @@ fun ComposeScreen(
                             }
                         },
                         onSend = viewModel::send,
+                        saveAsTemplateEnabled = !state.isSending && !state.isLoading,
+                        onSaveAsTemplate = viewModel::openSaveTemplateDialog,
                     )
                 },
             )
@@ -829,7 +886,9 @@ fun ComposeScreen(
                 activeFormats = activeFormats,
                 canUndo = state.canUndoBody,
                 enabled = !state.isSending,
+                templatesActive = state.showTemplatePicker,
                 onAttach = { documentPickerLauncher.launch(arrayOf("*/*")) },
+                onTemplates = viewModel::openTemplatePicker,
                 onBold = { viewModel.applyFormat(ComposeFormatAction.BOLD) },
                 onItalic = { viewModel.applyFormat(ComposeFormatAction.ITALIC) },
                 onBulletList = { viewModel.applyFormat(ComposeFormatAction.BULLET_LIST) },
@@ -1561,6 +1620,8 @@ internal fun ComposeTopBarActions(
     onScheduleSend: () -> Unit,
     onSend: () -> Unit,
     modifier: Modifier = Modifier,
+    saveAsTemplateEnabled: Boolean = discardEnabled,
+    onSaveAsTemplate: (() -> Unit)? = null,
 ) {
     Row(
         modifier = modifier,
@@ -1580,6 +1641,16 @@ internal fun ComposeTopBarActions(
             contentDescription = stringResource(R.string.compose_schedule_send_options),
             enabled = sendControlsEnabled,
         )
+        if (onSaveAsTemplate != null) {
+            Spacer(modifier = Modifier.width(OpenMailboxSpacing.xs))
+            StationeryIconButton(
+                onClick = onSaveAsTemplate,
+                imageVector = Icons.Rounded.BookmarkAdd,
+                contentDescription = stringResource(R.string.compose_save_as_template),
+                enabled = saveAsTemplateEnabled,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         Spacer(modifier = Modifier.width(OpenMailboxSpacing.sm))
         StationeryPillButton(
             onClick = onSend,
@@ -2273,7 +2344,9 @@ private fun ComposeAccessoryBar(
     activeFormats: ActiveFormatState,
     canUndo: Boolean,
     enabled: Boolean,
+    templatesActive: Boolean,
     onAttach: () -> Unit,
+    onTemplates: () -> Unit,
     onBold: () -> Unit,
     onItalic: () -> Unit,
     onBulletList: () -> Unit,
@@ -2295,28 +2368,49 @@ private fun ComposeAccessoryBar(
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Row(
-                modifier =
-                    Modifier
-                        .clip(MaterialTheme.shapes.extraSmall)
-                        .clickable(enabled = enabled, onClick = onAttach)
-                        .padding(horizontal = 8.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.AttachFile,
-                    contentDescription = stringResource(R.string.compose_attach_file),
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(19.dp),
-                )
-                Text(
-                    text = stringResource(R.string.inbox_attachment_badge),
-                    style =
-                        MaterialTheme.typography.labelLarge.copy(
-                            fontWeight = FontWeight.Medium,
-                        ),
-                    color = MaterialTheme.colorScheme.primary,
-                )
+                Row(
+                    modifier =
+                        Modifier
+                            .clip(MaterialTheme.shapes.extraSmall)
+                            .clickable(enabled = enabled, onClick = onAttach)
+                            .padding(horizontal = 8.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.AttachFile,
+                        contentDescription = stringResource(R.string.compose_attach_file),
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(19.dp),
+                    )
+                    Text(
+                        text = stringResource(R.string.inbox_attachment_badge),
+                        style =
+                            MaterialTheme.typography.labelLarge.copy(
+                                fontWeight = FontWeight.Medium,
+                            ),
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                FormatToggleButton(
+                    active = templatesActive,
+                    onClick = { if (enabled) onTemplates() },
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Description,
+                        contentDescription = stringResource(R.string.compose_templates),
+                        tint =
+                            if (templatesActive) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.primary
+                            },
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
             }
 
             Row(
