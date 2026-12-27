@@ -490,8 +490,6 @@ internal class LazyMailCoreGateway(
 
     override suspend fun resolveStaleStreamSummaryIds(handledEmailIds: List<String>): List<Int> = awaitGateway().resolveStaleStreamSummaryIds(handledEmailIds)
 
-    override suspend fun hasScheduledDigestActivity(): Boolean = awaitGateway().hasScheduledDigestActivity()
-
     override suspend fun drainDueDigestItems(nowMs: Long): List<DigestItem> = awaitGateway().drainDueDigestItems(nowMs)
 
     override suspend fun body(emailId: String): RenderedBody = awaitGateway().body(emailId)

@@ -177,8 +177,6 @@ interface MailCoreGateway {
 
     suspend fun resolveStaleStreamSummaryIds(handledEmailIds: List<String>): List<Int> = emptyList()
 
-    suspend fun hasScheduledDigestActivity(): Boolean = false
-
     suspend fun drainDueDigestItems(nowMs: Long): List<DigestItem> = emptyList()
 
     suspend fun body(emailId: String): RenderedBody
