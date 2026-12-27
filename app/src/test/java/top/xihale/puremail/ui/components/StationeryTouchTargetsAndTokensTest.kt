@@ -2,11 +2,15 @@ package top.xihale.puremail.ui.components
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -22,6 +26,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.height
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -37,12 +43,17 @@ import top.xihale.puremail.core.Category
 import top.xihale.puremail.core.EmailSummary
 import top.xihale.puremail.core.OutboxMessage
 import top.xihale.puremail.core.OutboxStatus
+import top.xihale.puremail.core.RenderedBody
 import top.xihale.puremail.core.Security
 import top.xihale.puremail.core.ServerEndpoint
+import top.xihale.puremail.core.ThreadAttachmentPreview
 import top.xihale.puremail.core.ThreadSummary
 import top.xihale.puremail.data.SwipeAction
 import top.xihale.puremail.data.ThemePreference
 import top.xihale.puremail.data.TimeFormatPreference
+import top.xihale.puremail.feature.compose.ComposeInlineErrorBanner
+import top.xihale.puremail.feature.compose.ComposeLocalDraftRecoveryBanner
+import top.xihale.puremail.feature.compose.ComposeQuotedTextCard
 import top.xihale.puremail.feature.compose.ComposeTopBarActions
 import top.xihale.puremail.feature.compose.ContactsPermissionBanner
 import top.xihale.puremail.feature.compose.RecipientChipRow
@@ -51,6 +62,7 @@ import top.xihale.puremail.feature.mailboxes.AggregateSyncState
 import top.xihale.puremail.feature.mailboxes.SyncStatusPill
 import top.xihale.puremail.feature.outbox.OutboxMessageCard
 import top.xihale.puremail.feature.settings.PerAccountNotificationCard
+import top.xihale.puremail.feature.thread.MessageCard
 import top.xihale.puremail.feature.thread.NotSpamUnblockDialog
 import top.xihale.puremail.feature.thread.SpamWarningBanner
 import top.xihale.puremail.feature.thread.ThreadSubjectHeader
@@ -474,5 +486,462 @@ class StationeryTouchTargetsAndTokensTest {
             .onNodeWithContentDescription("Close")
             .assertWidthIsAtLeast(48.dp)
             .assertHeightIsAtLeast(48.dp)
+    }
+
+    @Test
+    fun composeBannersAndQuotedTextDismissButtons_meet48dpInLightTheme() {
+        assertComposeBannersAndQuotedTextTouchTargets(ThemePreference.LIGHT)
+    }
+
+    @Test
+    fun composeBannersAndQuotedTextDismissButtons_meet48dpInDarkTheme() {
+        assertComposeBannersAndQuotedTextTouchTargets(ThemePreference.DARK)
+    }
+
+    private fun assertComposeBannersAndQuotedTextTouchTargets(themePreference: ThemePreference) {
+        var recoveryDismissClicks = 0
+        var errorDismissClicks = 0
+        var removeQuotedClicks = 0
+
+        composeRule.setContent {
+            WithFontScale(fontScale = 1.0f, themePreference = themePreference) {
+                val quotedState = rememberTextFieldState("On Mon, Maya wrote:\n> See attached notes.")
+                Column(
+                    modifier =
+                        Modifier
+                            .width(360.dp)
+                            .verticalScroll(rememberScrollState()),
+                ) {
+                    ComposeLocalDraftRecoveryBanner(
+                        draftSubject = "Q4 Planning",
+                        draftBody = "Draft body",
+                        onResume = {},
+                        onDiscard = {},
+                        onDismiss = { recoveryDismissClicks++ },
+                    )
+                    ComposeInlineErrorBanner(
+                        errorText = "Unable to save draft",
+                        onDismiss = { errorDismissClicks++ },
+                    )
+                    ComposeQuotedTextCard(
+                        quotedFieldState = quotedState,
+                        showQuoted = true,
+                        onToggleShowQuoted = {},
+                        onRemoveQuoted = { removeQuotedClicks++ },
+                    )
+                }
+            }
+        }
+
+        val recoveryDismiss = composeRule.onNodeWithContentDescription(resString(R.string.compose_close))
+        val errorDismiss = composeRule.onNodeWithContentDescription(resString(R.string.compose_dismiss_error))
+        val removeQuoted = composeRule.onNodeWithContentDescription(resString(R.string.compose_remove_quoted))
+
+        recoveryDismiss.assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp).performClick()
+        errorDismiss.assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp).performClick()
+        removeQuoted.assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp).performClick()
+
+        assertEquals(1, recoveryDismissClicks)
+        assertEquals(1, errorDismissClicks)
+        assertEquals(1, removeQuotedClicks)
+    }
+
+    @Test
+    fun threadDraftEditAndBlockedImagesOverflow_meet48dpInLightTheme() {
+        assertThreadDraftAndRemoteImagesTouchTargets(ThemePreference.LIGHT)
+    }
+
+    @Test
+    fun threadDraftEditAndBlockedImagesOverflow_meet48dpInDarkTheme() {
+        assertThreadDraftAndRemoteImagesTouchTargets(ThemePreference.DARK)
+    }
+
+    private fun assertThreadDraftAndRemoteImagesTouchTargets(themePreference: ThemePreference) {
+        var editDraftClicks = 0
+        var alwaysAllowClicks = 0
+        val draftEmail =
+            EmailSummary(
+                id = "draft-1",
+                accountId = "acc-1",
+                threadId = "t-1",
+                subject = "Inline draft",
+                from = listOf(Address("Alex", "alex@puremail.app")),
+                to = listOf(Address("Maya", "maya@studio.co")),
+                preview = "Draft preview",
+                receivedAt = 1_765_850_000_000.0,
+                isDraft = true,
+            )
+        val body =
+            RenderedBody(
+                html = null,
+                text = "Draft message body",
+                hasRemoteContent = true,
+            )
+
+        composeRule.setContent {
+            WithFontScale(fontScale = 1.0f, themePreference = themePreference) {
+                Column(
+                    modifier =
+                        Modifier
+                            .width(360.dp)
+                            .verticalScroll(rememberScrollState()),
+                ) {
+                    MessageCard(
+                        email = draftEmail,
+                        threadSubject = "Inline draft",
+                        body = body,
+                        bodyMeta = null,
+                        isExpanded = true,
+                        canCollapse = false,
+                        isBodyLoading = false,
+                        allowRemoteImages = false,
+                        isUnsubscribing = false,
+                        isUnsubscribed = false,
+                        inviteAnswer = null,
+                        showContactPicture = false,
+                        timeFormat = TimeFormatPreference.H24,
+                        hapticsEnabled = false,
+                        isParentScrollingProvider = { false },
+                        onToggleExpand = {},
+                        onOpenCategory = {},
+                        onOpenDeliveryCadence = {},
+                        onAllowRemoteImages = {},
+                        onAlwaysAllowRemoteImagesFromSender = { alwaysAllowClicks++ },
+                        onUnsubscribe = {},
+                        onAnswerInvite = {},
+                        onOpenAttachment = {},
+                        onReply = {},
+                        onReplyAll = {},
+                        onForward = {},
+                        onPrint = {},
+                        onExportSource = {},
+                        onEditDraft = { editDraftClicks++ },
+                    )
+                }
+            }
+        }
+
+        val editDraftNode = composeRule.onNodeWithContentDescription(resString(R.string.thread_cd_edit_draft))
+        val remoteImagesOverflowNode = composeRule.onNodeWithContentDescription(resString(R.string.thread_cd_more_options))
+
+        editDraftNode.assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp).performClick()
+        remoteImagesOverflowNode.assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp).performClick()
+
+        composeRule
+            .onNodeWithText(resString(R.string.thread_always_show_remote_images_from_sender))
+            .assertIsDisplayed()
+            .performClick()
+
+        assertEquals(1, editDraftClicks)
+        assertEquals(1, alwaysAllowClicks)
+    }
+
+    @Test
+    fun inboxThreadRowChips_meet48dpInLightThemeAndStayCompactInSelectionMode() {
+        assertInboxThreadRowChipTouchTargets(ThemePreference.LIGHT)
+    }
+
+    @Test
+    fun inboxThreadRowChips_meet48dpInDarkThemeAndStayCompactInSelectionMode() {
+        assertInboxThreadRowChipTouchTargets(ThemePreference.DARK)
+    }
+
+    private fun assertInboxThreadRowChipTouchTargets(themePreference: ThemePreference) {
+        var copiedCode: String? = null
+        var openedAttachment: String? = null
+        var overflowClicks = 0
+        var badgeRowClicks = 0
+
+        val otpEmail =
+            EmailSummary(
+                id = "e-otp",
+                accountId = "acc-1",
+                threadId = "t-otp",
+                subject = "Your sign-in verification code",
+                from = listOf(Address("GitHub", "noreply@github.com")),
+                preview = "Your verification code is 482910. This code will expire in 10 minutes.",
+                receivedAt = 1_765_850_000_000.0,
+            )
+        val otpThread =
+            ThreadSummary(
+                key = "k-otp",
+                threadId = "t-otp",
+                mailboxId = "INBOX",
+                accountId = "acc-1",
+                latest = otpEmail,
+                messageCount = 1,
+                unreadCount = 1,
+                isFlagged = false,
+                hasAttachment = false,
+                lastReceivedAt = otpEmail.receivedAt,
+                category = Category.PRIMARY,
+            )
+
+        val attachmentsEmail =
+            EmailSummary(
+                id = "e-att",
+                accountId = "acc-1",
+                threadId = "t-att",
+                subject = "Q4 invoice and receipt",
+                from = listOf(Address("Stripe Billing", "billing@stripe.com")),
+                preview = "Attached are your itemized Q4 statement and receipt.",
+                receivedAt = 1_765_850_000_000.0,
+            )
+        val attachments =
+            listOf(
+                ThreadAttachmentPreview(
+                    emailId = "e-att",
+                    index = 0,
+                    filename = "Q4_Report.pdf",
+                    mimeType = "application/pdf",
+                    size = 1024.0,
+                ),
+                ThreadAttachmentPreview(
+                    emailId = "e-att",
+                    index = 1,
+                    filename = "Receipt_12.png",
+                    mimeType = "image/png",
+                    size = 512.0,
+                ),
+                ThreadAttachmentPreview(
+                    emailId = "e-att",
+                    index = 2,
+                    filename = "Summary.csv",
+                    mimeType = "text/csv",
+                    size = 256.0,
+                ),
+            )
+        val attachmentsThread =
+            ThreadSummary(
+                key = "k-att",
+                threadId = "t-att",
+                mailboxId = "INBOX",
+                accountId = "acc-1",
+                latest = attachmentsEmail,
+                messageCount = 1,
+                unreadCount = 1,
+                isFlagged = false,
+                hasAttachment = true,
+                attachments = attachments,
+                lastReceivedAt = attachmentsEmail.receivedAt,
+                category = Category.PRIMARY,
+            )
+
+        val badgeOnlyEmail =
+            EmailSummary(
+                id = "e-badge",
+                accountId = "acc-1",
+                threadId = "t-badge",
+                subject = "Design deck attached",
+                from = listOf(Address("Maya", "maya@studio.co")),
+                preview = "Sharing the latest deck.",
+                receivedAt = 1_765_850_000_000.0,
+            )
+        val badgeOnlyThread =
+            ThreadSummary(
+                key = "k-badge",
+                threadId = "t-badge",
+                mailboxId = "INBOX",
+                accountId = "acc-1",
+                latest = badgeOnlyEmail,
+                messageCount = 1,
+                unreadCount = 0,
+                isFlagged = false,
+                hasAttachment = true,
+                attachments = emptyList(),
+                lastReceivedAt = badgeOnlyEmail.receivedAt,
+                category = Category.PRIMARY,
+            )
+
+        val selectionEmail =
+            EmailSummary(
+                id = "e-sel",
+                accountId = "acc-1",
+                threadId = "t-sel",
+                subject = "Selected attachment thread",
+                from = listOf(Address("Linear", "notifications@linear.app")),
+                preview = "Selection mode row.",
+                receivedAt = 1_765_850_000_000.0,
+            )
+        val selectionThread =
+            ThreadSummary(
+                key = "k-sel",
+                threadId = "t-sel",
+                mailboxId = "INBOX",
+                accountId = "acc-1",
+                latest = selectionEmail,
+                messageCount = 1,
+                unreadCount = 0,
+                isFlagged = false,
+                hasAttachment = true,
+                attachments =
+                    listOf(
+                        ThreadAttachmentPreview(
+                            emailId = "e-sel",
+                            index = 0,
+                            filename = "SelectedSpec.pdf",
+                            mimeType = "application/pdf",
+                            size = 2048.0,
+                        ),
+                    ),
+                lastReceivedAt = selectionEmail.receivedAt,
+                category = Category.PRIMARY,
+            )
+
+        composeRule.setContent {
+            WithFontScale(fontScale = 1.0f, themePreference = themePreference) {
+                Column(
+                    modifier =
+                        Modifier
+                            .width(411.dp)
+                            .verticalScroll(rememberScrollState()),
+                ) {
+                    ThreadRow(
+                        thread = otpThread,
+                        isSelected = false,
+                        isSelectionMode = false,
+                        accountDotColor = null,
+                        showContactPicture = false,
+                        timeFormat = TimeFormatPreference.H24,
+                        swipeLeftAction = SwipeAction.ARCHIVE,
+                        swipeRightAction = SwipeAction.MARK_READ,
+                        hapticsEnabled = false,
+                        onClick = {},
+                        onLongClick = {},
+                        onToggleFlag = {},
+                        onSwipeAction = {},
+                        onCopyVerificationCode = { copiedCode = it },
+                    )
+                    ThreadRow(
+                        thread = attachmentsThread,
+                        isSelected = false,
+                        isSelectionMode = false,
+                        accountDotColor = null,
+                        showContactPicture = false,
+                        timeFormat = TimeFormatPreference.H24,
+                        swipeLeftAction = SwipeAction.ARCHIVE,
+                        swipeRightAction = SwipeAction.MARK_READ,
+                        hapticsEnabled = false,
+                        onClick = {},
+                        onLongClick = {},
+                        onToggleFlag = {},
+                        onSwipeAction = {},
+                        onOpenAttachment = { _, attachment -> openedAttachment = attachment.filename },
+                        onShowAttachments = { overflowClicks++ },
+                    )
+                    ThreadRow(
+                        thread = badgeOnlyThread,
+                        isSelected = false,
+                        isSelectionMode = false,
+                        accountDotColor = null,
+                        showContactPicture = false,
+                        timeFormat = TimeFormatPreference.H24,
+                        swipeLeftAction = SwipeAction.ARCHIVE,
+                        swipeRightAction = SwipeAction.MARK_READ,
+                        hapticsEnabled = false,
+                        onClick = { badgeRowClicks++ },
+                        onLongClick = {},
+                        onToggleFlag = {},
+                        onSwipeAction = {},
+                    )
+                    ThreadRow(
+                        thread = selectionThread,
+                        isSelected = true,
+                        isSelectionMode = true,
+                        accountDotColor = null,
+                        showContactPicture = false,
+                        timeFormat = TimeFormatPreference.H24,
+                        swipeLeftAction = SwipeAction.ARCHIVE,
+                        swipeRightAction = SwipeAction.MARK_READ,
+                        hapticsEnabled = false,
+                        onClick = {},
+                        onLongClick = {},
+                        onToggleFlag = {},
+                        onSwipeAction = {},
+                        onOpenAttachment = { _, _ -> },
+                    )
+                }
+            }
+        }
+
+        val otpChip = composeRule.onNodeWithText("482910")
+        val previewChip = composeRule.onNodeWithText("Q4_Report")
+        val secondPreviewChip = composeRule.onNodeWithText("Receipt_12")
+        val overflowChip = composeRule.onNodeWithText("+1")
+        val badgeChip = composeRule.onNodeWithText(resString(R.string.inbox_attachment_badge))
+
+        otpChip.assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp).performClick()
+        previewChip.assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp).performClick()
+        secondPreviewChip.assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
+        overflowChip.assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp).performClick()
+        badgeChip.assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp).performClick()
+
+        val firstBounds = previewChip.getUnclippedBoundsInRoot()
+        val secondBounds = secondPreviewChip.getUnclippedBoundsInRoot()
+        val overflowBounds = overflowChip.getUnclippedBoundsInRoot()
+        val chipsSeparated =
+            secondBounds.left >= firstBounds.right || secondBounds.top >= firstBounds.bottom
+        assertTrue("Adjacent attachment chips must not overlap", chipsSeparated)
+        val overflowSeparated =
+            overflowBounds.left >= secondBounds.right || overflowBounds.top >= secondBounds.bottom
+        assertTrue("Overflow pill must not overlap adjacent chip", overflowSeparated)
+
+        assertEquals("482910", copiedCode)
+        assertEquals("Q4_Report.pdf", openedAttachment)
+        assertEquals(1, overflowClicks)
+        assertEquals(1, badgeRowClicks)
+
+        // Selection mode renders lightweight non-clickable attachment chip without 48dp expansion
+        val selectionChipBounds =
+            composeRule
+                .onNodeWithText("SelectedSpec", useUnmergedTree = true)
+                .getUnclippedBoundsInRoot()
+        assertTrue(
+            "Expected non-clickable selection-mode chip height < 48.dp, got ${selectionChipBounds.height}",
+            selectionChipBounds.height < 48.dp,
+        )
+    }
+
+    @Test
+    fun stationeryCompactChipHitTarget_expandsOnlyWhenClickable() {
+        var clicks = 0
+        composeRule.setContent {
+            WithFontScale(fontScale = 1.0f) {
+                Column {
+                    StationeryCompactChipHitTarget(
+                        shape = CircleShape,
+                        containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                        onClick = { clicks++ },
+                    ) {
+                        Text(
+                            text = "Clickable",
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                        )
+                    }
+                    StationeryCompactChipHitTarget(
+                        shape = CircleShape,
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        onClick = null,
+                    ) {
+                        Text(
+                            text = "StaticBadge",
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                        )
+                    }
+                }
+            }
+        }
+
+        val clickableNode = composeRule.onNodeWithText("Clickable")
+        clickableNode.assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp).performClick()
+        assertEquals(1, clicks)
+
+        val staticBounds = composeRule.onNodeWithText("StaticBadge").getUnclippedBoundsInRoot()
+        assertTrue(
+            "Expected non-clickable chip height < 48.dp, got ${staticBounds.height}",
+            staticBounds.height < 48.dp,
+        )
     }
 }

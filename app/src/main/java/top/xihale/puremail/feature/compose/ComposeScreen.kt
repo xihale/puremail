@@ -44,6 +44,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -845,73 +846,14 @@ fun ComposeScreen(
                 ) {
                     val draft = recoverableLocalDraft
                     if (draft != null) {
-                        Surface(
-                            shape = StationeryInputShape,
-                            color = MaterialTheme.colorScheme.secondaryContainer,
-                            modifier =
-                                Modifier
-                                    .fillMaxWidth()
-                                    .padding(bottom = OpenMailboxSpacing.sm),
-                        ) {
-                            Row(
-                                modifier =
-                                    Modifier.padding(
-                                        horizontal = OpenMailboxSpacing.md,
-                                        vertical = OpenMailboxSpacing.sm,
-                                    ),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = stringResource(R.string.compose_local_draft_recovery_title),
-                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Text(
-                                        text =
-                                            draft.subject.ifBlank {
-                                                draft.body
-                                                    .trim()
-                                                    .lineSequence()
-                                                    .firstOrNull()
-                                                    ?.take(60)
-                                                    ?: stringResource(R.string.compose_local_draft_no_subject)
-                                            },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                                TextButton(
-                                    onClick = { viewModel.resumeLocalFallbackDraft(draft.id) },
-                                ) {
-                                    Text(stringResource(R.string.compose_local_draft_resume))
-                                }
-                                TextButton(
-                                    onClick = { viewModel.discardLocalFallbackDraft(draft.id) },
-                                ) {
-                                    Text(
-                                        text = stringResource(R.string.compose_discard),
-                                        color = MaterialTheme.colorScheme.error,
-                                    )
-                                }
-                                IconButton(
-                                    onClick = { dismissedRecoveryBanner = true },
-                                    modifier = Modifier.size(24.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Close,
-                                        contentDescription = stringResource(R.string.compose_close),
-                                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                }
-                            }
-                        }
+                        ComposeLocalDraftRecoveryBanner(
+                            draftSubject = draft.subject,
+                            draftBody = draft.body,
+                            onResume = { viewModel.resumeLocalFallbackDraft(draft.id) },
+                            onDiscard = { viewModel.discardLocalFallbackDraft(draft.id) },
+                            onDismiss = { dismissedRecoveryBanner = true },
+                            modifier = Modifier.padding(bottom = OpenMailboxSpacing.sm),
+                        )
                     }
                 }
 
@@ -935,85 +877,16 @@ fun ComposeScreen(
                     enter = PureMailMotion.expandEnter(),
                     exit = PureMailMotion.shrinkExit(),
                 ) {
-                    Surface(
-                        shape = StationeryInputShape,
-                        color = MaterialTheme.colorScheme.errorContainer,
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .padding(bottom = OpenMailboxSpacing.sm),
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(OpenMailboxSpacing.md),
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.ErrorOutline,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onErrorContainer,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                                Spacer(modifier = Modifier.width(OpenMailboxSpacing.sm))
-                                Text(
-                                    text = resolvedError.orEmpty(),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onErrorContainer,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                IconButton(
-                                    onClick = viewModel::clearError,
-                                    modifier = Modifier.size(24.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Close,
-                                        contentDescription = stringResource(R.string.compose_dismiss_error),
-                                        tint = MaterialTheme.colorScheme.onErrorContainer,
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                }
-                            }
-                            if (state.isAutosaveBlockedByMissingAttachments) {
-                                Row(
-                                    modifier = Modifier.padding(top = OpenMailboxSpacing.xs),
-                                    horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.xs),
-                                ) {
-                                    if (state.canRetryDraftAttachments) {
-                                        TextButton(
-                                            onClick = viewModel::retryDraftAttachmentExtraction,
-                                            enabled = !state.isRetryingAttachments,
-                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                            colors =
-                                                ButtonDefaults.textButtonColors(
-                                                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                                                ),
-                                        ) {
-                                            Text(
-                                                text = stringResource(R.string.compose_action_retry_attachments),
-                                                style = MaterialTheme.typography.labelMedium,
-                                                fontWeight = FontWeight.SemiBold,
-                                            )
-                                        }
-                                    }
-                                    TextButton(
-                                        onClick = viewModel::dismissMissingAttachmentsGuard,
-                                        enabled = !state.isRetryingAttachments,
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                        colors =
-                                            ButtonDefaults.textButtonColors(
-                                                contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                                            ),
-                                    ) {
-                                        Text(
-                                            text = stringResource(R.string.compose_action_continue_without_attachments),
-                                            style = MaterialTheme.typography.labelMedium,
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    ComposeInlineErrorBanner(
+                        errorText = resolvedError.orEmpty(),
+                        isAutosaveBlockedByMissingAttachments = state.isAutosaveBlockedByMissingAttachments,
+                        canRetryDraftAttachments = state.canRetryDraftAttachments,
+                        isRetryingAttachments = state.isRetryingAttachments,
+                        onDismiss = viewModel::clearError,
+                        onRetryAttachments = viewModel::retryDraftAttachmentExtraction,
+                        onContinueWithoutAttachments = viewModel::dismissMissingAttachmentsGuard,
+                        modifier = Modifier.padding(bottom = OpenMailboxSpacing.sm),
+                    )
                 }
 
                 // 1. Open, unboxed Addressing block (From / To / Cc / Bcc) directly on `surface`
@@ -1365,85 +1238,16 @@ fun ComposeScreen(
                             value = state.quotedText.orEmpty(),
                             onValueChange = viewModel::updateQuotedText,
                         )
-                    Surface(
-                        shape = StationeryIconBadgeShape,
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .padding(top = 12.dp),
-                    ) {
-                        Column(modifier = Modifier.padding(12.dp)) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                    modifier =
-                                        Modifier
-                                            .weight(1f)
-                                            .clip(StationeryIconBadgeShape)
-                                            .clickable(role = Role.Button) { showQuoted = !showQuoted }
-                                            .padding(vertical = 2.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = if (showQuoted) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                    Text(
-                                        text =
-                                            if (showQuoted) {
-                                                stringResource(R.string.compose_hide_quoted)
-                                            } else {
-                                                stringResource(R.string.compose_show_quoted)
-                                            },
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.primary,
-                                    )
-                                }
-                                if (showQuoted) {
-                                    IconButton(
-                                        onClick = {
-                                            showQuoted = false
-                                            viewModel.clearQuotedText()
-                                        },
-                                        modifier = Modifier.size(28.dp),
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Close,
-                                            contentDescription = stringResource(R.string.compose_remove_quoted),
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(18.dp),
-                                        )
-                                    }
-                                }
-                            }
-                            AnimatedVisibility(
-                                visible = showQuoted,
-                                enter = PureMailMotion.expandEnter(),
-                                exit = PureMailMotion.shrinkExit(),
-                            ) {
-                                BasicTextField(
-                                    state = quotedFieldState,
-                                    textStyle =
-                                        MaterialTheme.typography.bodySmall.copy(
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        ),
-                                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                                    lineLimits = TextFieldLineLimits.MultiLine(),
-                                    modifier =
-                                        Modifier
-                                            .fillMaxWidth()
-                                            .padding(top = OpenMailboxSpacing.sm),
-                                )
-                            }
-                        }
-                    }
+                    ComposeQuotedTextCard(
+                        quotedFieldState = quotedFieldState,
+                        showQuoted = showQuoted,
+                        onToggleShowQuoted = { showQuoted = !showQuoted },
+                        onRemoveQuoted = {
+                            showQuoted = false
+                            viewModel.clearQuotedText()
+                        },
+                        modifier = Modifier.padding(top = 12.dp),
+                    )
                 }
 
                 Spacer(modifier = Modifier.height(OpenMailboxSpacing.xl))
@@ -1716,6 +1520,258 @@ internal fun ComposeTopBarActions(
                         MaterialTheme.typography.labelLarge.copy(
                             fontWeight = FontWeight.SemiBold,
                         ),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ComposeLocalDraftRecoveryBanner(
+    draftSubject: String,
+    draftBody: String,
+    onResume: () -> Unit,
+    onDiscard: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        shape = StationeryInputShape,
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier =
+                Modifier.padding(
+                    start = OpenMailboxSpacing.md,
+                    end = OpenMailboxSpacing.xs,
+                    top = OpenMailboxSpacing.xs,
+                    bottom = OpenMailboxSpacing.xs,
+                ),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.xs),
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = stringResource(R.string.compose_local_draft_recovery_title),
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text =
+                        draftSubject.ifBlank {
+                            draftBody
+                                .trim()
+                                .lineSequence()
+                                .firstOrNull()
+                                ?.take(60)
+                                ?: stringResource(R.string.compose_local_draft_no_subject)
+                        },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            TextButton(onClick = onResume) {
+                Text(stringResource(R.string.compose_local_draft_resume))
+            }
+            TextButton(onClick = onDiscard) {
+                Text(
+                    text = stringResource(R.string.compose_discard),
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+            StationeryIconButton(
+                onClick = onDismiss,
+                imageVector = Icons.Rounded.Close,
+                contentDescription = stringResource(R.string.compose_close),
+                iconSize = 16.dp,
+                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+            )
+        }
+    }
+}
+
+@Composable
+internal fun ComposeInlineErrorBanner(
+    errorText: String,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+    isAutosaveBlockedByMissingAttachments: Boolean = false,
+    canRetryDraftAttachments: Boolean = false,
+    isRetryingAttachments: Boolean = false,
+    onRetryAttachments: () -> Unit = {},
+    onContinueWithoutAttachments: () -> Unit = {},
+) {
+    Surface(
+        shape = StationeryInputShape,
+        color = MaterialTheme.colorScheme.errorContainer,
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier =
+                Modifier.padding(
+                    start = OpenMailboxSpacing.md,
+                    end = OpenMailboxSpacing.xs,
+                    top = OpenMailboxSpacing.xs,
+                    bottom =
+                        if (isAutosaveBlockedByMissingAttachments) {
+                            OpenMailboxSpacing.sm
+                        } else {
+                            OpenMailboxSpacing.xs
+                        },
+                ),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.ErrorOutline,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onErrorContainer,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(OpenMailboxSpacing.sm))
+                Text(
+                    text = errorText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                    modifier = Modifier.weight(1f),
+                )
+                StationeryIconButton(
+                    onClick = onDismiss,
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = stringResource(R.string.compose_dismiss_error),
+                    iconSize = 16.dp,
+                    tint = MaterialTheme.colorScheme.onErrorContainer,
+                )
+            }
+            if (isAutosaveBlockedByMissingAttachments) {
+                Row(
+                    modifier = Modifier.padding(top = OpenMailboxSpacing.xs),
+                    horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.xs),
+                ) {
+                    if (canRetryDraftAttachments) {
+                        TextButton(
+                            onClick = onRetryAttachments,
+                            enabled = !isRetryingAttachments,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            colors =
+                                ButtonDefaults.textButtonColors(
+                                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                                ),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.compose_action_retry_attachments),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    }
+                    TextButton(
+                        onClick = onContinueWithoutAttachments,
+                        enabled = !isRetryingAttachments,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        colors =
+                            ButtonDefaults.textButtonColors(
+                                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                            ),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.compose_action_continue_without_attachments),
+                            style = MaterialTheme.typography.labelMedium,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ComposeQuotedTextCard(
+    quotedFieldState: TextFieldState,
+    showQuoted: Boolean,
+    onToggleShowQuoted: () -> Unit,
+    onRemoveQuoted: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        shape = StationeryIconBadgeShape,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier =
+                Modifier.padding(
+                    start = 12.dp,
+                    end = if (showQuoted) 4.dp else 12.dp,
+                    top = if (showQuoted) 4.dp else 12.dp,
+                    bottom = 12.dp,
+                ),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier =
+                        Modifier
+                            .weight(1f)
+                            .clip(StationeryIconBadgeShape)
+                            .clickable(role = Role.Button, onClick = onToggleShowQuoted)
+                            .padding(vertical = 2.dp),
+                ) {
+                    Icon(
+                        imageVector = if (showQuoted) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        text =
+                            if (showQuoted) {
+                                stringResource(R.string.compose_hide_quoted)
+                            } else {
+                                stringResource(R.string.compose_show_quoted)
+                            },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                if (showQuoted) {
+                    StationeryIconButton(
+                        onClick = onRemoveQuoted,
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = stringResource(R.string.compose_remove_quoted),
+                        iconSize = 18.dp,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            AnimatedVisibility(
+                visible = showQuoted,
+                enter = PureMailMotion.expandEnter(),
+                exit = PureMailMotion.shrinkExit(),
+            ) {
+                BasicTextField(
+                    state = quotedFieldState,
+                    textStyle =
+                        MaterialTheme.typography.bodySmall.copy(
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        ),
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    lineLimits = TextFieldLineLimits.MultiLine(),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(top = OpenMailboxSpacing.xs, end = 8.dp),
                 )
             }
         }
