@@ -1,16 +1,26 @@
 use std::collections::HashSet;
 
 use mail_model::{
-    Category, DigestEnqueueItem, DigestItem, NewMessage, Result, SendingSignals,
-    StreamNotificationState, StreamStateKey, now_millis,
+    Category, DigestEnqueueItem, DigestItem, NewMessage, Result, StreamNotificationState,
+    StreamStateKey, now_millis,
 };
 use rusqlite::{params, params_from_iter};
 
-use crate::{EMAIL_COLUMNS, StorageResult, Store, email_from_row, placeholders};
+use crate::{
+    EMAIL_COLUMNS, NEW_MESSAGE_COLUMN_COUNT, StorageResult, Store, new_message_from_row,
+    placeholders,
+};
 
 const MAX_RECENT_SUBJECTS: usize = 6;
 const STREAM_STATE_LOOKUP_CHUNK: usize = 400;
 const DELIVERED_DIGEST_RETENTION_MS: i64 = 30 * 24 * 60 * 60 * 1_000;
+
+const PENDING_NOTIFICATIONS_FROM_CLAUSE: &str = "nq.mailbox_id, COALESCE(e.category, nq.category),
+   COALESCE(e.signals, 0)
+ FROM notification_queue nq
+ JOIN email e ON e.id = nq.email_id
+ JOIN email_mailbox em ON em.email_id = nq.email_id AND em.mailbox_id = nq.mailbox_id";
+const PENDING_NOTIFICATIONS_ORDER_BY: &str = "ORDER BY e.received_at, e.id";
 
 const UPSERT_STREAM_NOTIFICATION_STATE_SQL: &str = "INSERT INTO stream_notification_state
    (account_id, stream_key, window_started_at,
@@ -76,31 +86,13 @@ impl Store {
             Some(account_id) => {
                 let mut statement = connection
                     .prepare_cached(&format!(
-                        "SELECT {EMAIL_COLUMNS}, nq.mailbox_id, COALESCE(e.category, nq.category),
-                                COALESCE(e.signals, 0)
-                         FROM notification_queue nq
-                         JOIN email e ON e.id = nq.email_id
-                         JOIN email_mailbox em ON em.email_id = nq.email_id AND em.mailbox_id = nq.mailbox_id
+                        "SELECT {EMAIL_COLUMNS}, {PENDING_NOTIFICATIONS_FROM_CLAUSE}
                          WHERE nq.account_id = ?1 AND em.is_seen = 0
-                         ORDER BY e.received_at, e.id"
+                         {PENDING_NOTIFICATIONS_ORDER_BY}"
                     ))
                     .storage()?;
                 statement
-                    .query_map([account_id], |row| {
-                        let email = email_from_row(row, 0)?;
-                        let list_id = email.list_id.clone();
-                        let stream_key = email.stream_key.clone();
-                        let bypass_signals = email.bypass_signals;
-                        Ok(NewMessage {
-                            email,
-                            mailbox_id: row.get(20)?,
-                            category: Category::from_code(row.get(21)?),
-                            list_id,
-                            stream_key,
-                            bypass_signals,
-                            signals: SendingSignals::from_bits(row.get(22)?),
-                        })
-                    })
+                    .query_map([account_id], |row| new_message_from_row(row, 0))
                     .storage()?
                     .collect::<rusqlite::Result<_>>()
                     .storage()
@@ -108,31 +100,13 @@ impl Store {
             None => {
                 let mut statement = connection
                     .prepare_cached(&format!(
-                        "SELECT {EMAIL_COLUMNS}, nq.mailbox_id, COALESCE(e.category, nq.category),
-                                COALESCE(e.signals, 0)
-                         FROM notification_queue nq
-                         JOIN email e ON e.id = nq.email_id
-                         JOIN email_mailbox em ON em.email_id = nq.email_id AND em.mailbox_id = nq.mailbox_id
+                        "SELECT {EMAIL_COLUMNS}, {PENDING_NOTIFICATIONS_FROM_CLAUSE}
                          WHERE em.is_seen = 0
-                         ORDER BY e.received_at, e.id"
+                         {PENDING_NOTIFICATIONS_ORDER_BY}"
                     ))
                     .storage()?;
                 statement
-                    .query_map([], |row| {
-                        let email = email_from_row(row, 0)?;
-                        let list_id = email.list_id.clone();
-                        let stream_key = email.stream_key.clone();
-                        let bypass_signals = email.bypass_signals;
-                        Ok(NewMessage {
-                            email,
-                            mailbox_id: row.get(20)?,
-                            category: Category::from_code(row.get(21)?),
-                            list_id,
-                            stream_key,
-                            bypass_signals,
-                            signals: SendingSignals::from_bits(row.get(22)?),
-                        })
-                    })
+                    .query_map([], |row| new_message_from_row(row, 0))
                     .storage()?
                     .collect::<rusqlite::Result<_>>()
                     .storage()
@@ -453,23 +427,11 @@ impl Store {
                     .storage()?;
                 statement
                     .query_map([now_ms], |row| {
-                        let email = email_from_row(row, 0)?;
-                        let list_id = email.list_id.clone();
-                        let stream_key = email.stream_key.clone();
-                        let bypass_signals = email.bypass_signals;
                         Ok(DigestItem {
-                            message: NewMessage {
-                                email,
-                                mailbox_id: row.get(20)?,
-                                category: Category::from_code(row.get(21)?),
-                                list_id,
-                                stream_key,
-                                bypass_signals,
-                                signals: SendingSignals::from_bits(row.get(22)?),
-                            },
-                            stream_key: row.get(23)?,
-                            enqueued_at: row.get(24)?,
-                            scheduled_for: row.get(25)?,
+                            message: new_message_from_row(row, 0)?,
+                            stream_key: row.get(NEW_MESSAGE_COLUMN_COUNT)?,
+                            enqueued_at: row.get(NEW_MESSAGE_COLUMN_COUNT + 1)?,
+                            scheduled_for: row.get(NEW_MESSAGE_COLUMN_COUNT + 2)?,
                         })
                     })
                     .storage()?
@@ -606,6 +568,93 @@ mod tests {
             .acknowledge_notifications(&[remaining[0].email.id])
             .unwrap();
         assert!(reopened.pending_notifications(None).unwrap().is_empty());
+    }
+
+    #[test]
+    fn pending_notifications_filters_by_account_and_preserves_mapped_fields() {
+        let (_dir, store, inbox_1) = setup_store_with_inbox("acc-1");
+        store.insert_account(&account("acc-2")).unwrap();
+        store
+            .replace_mailboxes(
+                "acc-2",
+                &[RemoteMailbox {
+                    remote_name: "INBOX".into(),
+                    name: "Inbox".into(),
+                    depth: 0,
+                    role: Some(MailboxRole::Inbox),
+                    selectable: true,
+                }],
+            )
+            .unwrap();
+        let inbox_2 = store
+            .mailbox_by_role("acc-2", MailboxRole::Inbox)
+            .unwrap()
+            .unwrap()
+            .id;
+
+        let now = now_millis();
+        store
+            .insert_messages(
+                "acc-1",
+                inbox_1,
+                &[fetched(
+                    1,
+                    "Acc1 Alert",
+                    now - 2_000,
+                    Some("<ops-1.example.test>"),
+                )],
+            )
+            .unwrap();
+        store
+            .insert_messages(
+                "acc-2",
+                inbox_2,
+                &[fetched(
+                    2,
+                    "Acc2 Alert",
+                    now - 1_000,
+                    Some("<ops-2.example.test>"),
+                )],
+            )
+            .unwrap();
+
+        let taken_1 = store.take_new_mail("acc-1").unwrap();
+        let taken_2 = store.take_new_mail("acc-2").unwrap();
+        assert_eq!(taken_1.len(), 1);
+        assert_eq!(taken_2.len(), 1);
+
+        let pending_1 = store.pending_notifications(Some("acc-1")).unwrap();
+        assert_eq!(pending_1.len(), 1);
+        assert_eq!(pending_1[0].email.id, taken_1[0].email.id);
+        assert_eq!(pending_1[0].email.account_id, "acc-1");
+        assert_eq!(pending_1[0].email.subject.as_deref(), Some("Acc1 Alert"));
+        assert_eq!(pending_1[0].mailbox_id, inbox_1);
+        assert_eq!(pending_1[0].category, taken_1[0].category);
+        assert_eq!(pending_1[0].list_id.as_deref(), Some("ops-1.example.test"));
+        assert_eq!(pending_1[0].stream_key, taken_1[0].stream_key);
+        assert_eq!(pending_1[0].bypass_signals, taken_1[0].bypass_signals);
+        assert_eq!(pending_1[0].signals, taken_1[0].signals);
+        assert!(pending_1[0].signals.automated);
+        assert!(pending_1[0].signals.bulk);
+
+        let pending_2 = store.pending_notifications(Some("acc-2")).unwrap();
+        assert_eq!(pending_2.len(), 1);
+        assert_eq!(pending_2[0].email.id, taken_2[0].email.id);
+        assert_eq!(pending_2[0].email.account_id, "acc-2");
+        assert_eq!(pending_2[0].email.subject.as_deref(), Some("Acc2 Alert"));
+        assert_eq!(pending_2[0].mailbox_id, inbox_2);
+        assert_eq!(pending_2[0].category, taken_2[0].category);
+        assert_eq!(pending_2[0].list_id.as_deref(), Some("ops-2.example.test"));
+        assert_eq!(pending_2[0].stream_key, taken_2[0].stream_key);
+        assert_eq!(pending_2[0].bypass_signals, taken_2[0].bypass_signals);
+        assert_eq!(pending_2[0].signals, taken_2[0].signals);
+
+        let pending_all = store.pending_notifications(None).unwrap();
+        assert_eq!(pending_all.len(), 2);
+        assert_eq!(pending_all[0].email.id, taken_1[0].email.id);
+        assert_eq!(pending_all[0].mailbox_id, inbox_1);
+        assert_eq!(pending_all[1].email.id, taken_2[0].email.id);
+        assert_eq!(pending_all[1].mailbox_id, inbox_2);
     }
 
     #[test]

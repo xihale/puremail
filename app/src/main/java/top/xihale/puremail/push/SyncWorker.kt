@@ -121,7 +121,6 @@ class SyncScheduler(
     fun reconcile(
         settings: UserSettings,
         mailRepository: MailRepository? = null,
-        hasDigestStreams: Boolean = false,
     ) {
         PushAlarmReceiver.cancel(appContext)
 
@@ -171,16 +170,10 @@ class SyncScheduler(
             }
         }
 
-        reconcileDigestSchedule(
-            settings = settings,
-            hasDigestStreams = hasDigestStreams,
-        )
+        reconcileDigestSchedule(settings = settings)
     }
 
-    fun reconcileDigestSchedule(
-        settings: UserSettings,
-        @Suppress("UNUSED_PARAMETER") hasDigestStreams: Boolean = false,
-    ) {
+    fun reconcileDigestSchedule(settings: UserSettings) {
         if (!shouldScheduleDigest(settings)) {
             DigestAlarmReceiver.cancel(appContext)
             DigestWorker.cancel(appContext)

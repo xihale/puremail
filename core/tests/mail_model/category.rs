@@ -552,4 +552,92 @@ fn burst_bypass_detects_otp_verification_and_security_alerts() {
         Some("Release check passed on main"),
         Some("All 42 workflow checks succeeded in 3m 18s"),
     ));
+    assert!(!is_burst_bypass_subject_or_preview(None, None));
+    assert!(!is_burst_bypass_subject_or_preview(Some(""), Some("")));
+}
+
+#[test]
+fn burst_bypass_subject_handles_empty_none_and_matches_detect_bypass_signals() {
+    assert!(!is_burst_bypass_subject(None));
+    assert!(!is_burst_bypass_subject(Some("")));
+    assert!(!is_burst_bypass_subject(Some("   ")));
+    assert!(!is_burst_bypass_subject(Some("Your weekly digest is here")));
+
+    for subject in [
+        "Your verification code is 482910",
+        "Your PIN is 739104",
+        "Security alert: new login detected",
+        "One-time passcode",
+    ] {
+        assert!(
+            is_burst_bypass_subject(Some(subject)),
+            "expected bypass for subject: {subject}"
+        );
+        assert_eq!(
+            is_burst_bypass_subject(Some(subject)),
+            detect_bypass_signals(Some(subject)).any()
+        );
+    }
+}
+
+#[test]
+fn automated_sender_matches_classify_automated_gate() {
+    let neutral_subject = Some("Weekly status report");
+
+    let automated_cases = [
+        (Some("alice@example.com"), LIST),
+        (Some("alice@example.com"), AUTOMATED),
+        (Some("alice@example.com"), MARKETING),
+        (
+            Some("alice@example.com"),
+            SendingSignals {
+                one_click: true,
+                ..PLAIN
+            },
+        ),
+        (Some("billing@shop.example"), PLAIN),
+        (Some("orders@billing.shop.example"), PLAIN),
+        (Some("promo@brand.example"), PLAIN),
+        (Some("no-reply@service.example"), PLAIN),
+        (Some("notifications@app.example"), PLAIN),
+        (Some("hello@mail.service.example"), PLAIN),
+        (Some("hello@alerts.service.example"), PLAIN),
+    ];
+
+    for (sender, signals) in automated_cases {
+        assert!(
+            is_automated_sender(sender, signals),
+            "expected automated sender for {sender:?} with {signals:?}"
+        );
+        assert_ne!(
+            classify(sender, neutral_subject, signals),
+            Category::Primary,
+            "expected non-primary classification for automated sender {sender:?}"
+        );
+    }
+
+    // mailer-daemon is detected as automated, while classify explicitly keeps bounces in Primary.
+    assert!(is_automated_sender(Some("mailer-daemon@mx.example"), PLAIN));
+    assert_eq!(
+        classify(Some("mailer-daemon@mx.example"), neutral_subject, PLAIN),
+        Category::Primary
+    );
+
+    // Non-automated senders stay Primary in classify unless spam-tagged.
+    for sender in [None, Some(""), Some("claire.dubois@example.com")] {
+        assert!(
+            !is_automated_sender(sender, PLAIN),
+            "expected human sender for {sender:?}"
+        );
+        assert_eq!(
+            classify(sender, neutral_subject, PLAIN),
+            Category::Primary,
+            "expected Primary for non-automated sender {sender:?}"
+        );
+        assert_eq!(
+            classify(sender, Some("[SPAM] Buy now"), PLAIN),
+            Category::Promotions,
+            "expected SPAM_TAGS to still classify as Promotions before automated gate"
+        );
+    }
 }

@@ -38,18 +38,7 @@ class BootReceiver : BroadcastReceiver() {
                 val settings = container.settingsRepository.settings.value
                 if (isTimeChangeAction(action)) {
                     if (settings.setupGuideCompleted) {
-                        val hasDigestStreams =
-                            if (settings.notificationsEnabled && !settings.notificationDigestEnabled) {
-                                runSuspendCatching {
-                                    container.mailRepository.hasScheduledDigestActivity()
-                                }.getOrDefault(false)
-                            } else {
-                                false
-                            }
-                        container.syncScheduler.reconcileDigestSchedule(
-                            settings = settings,
-                            hasDigestStreams = hasDigestStreams,
-                        )
+                        container.syncScheduler.reconcileDigestSchedule(settings = settings)
                         runSuspendCatching {
                             container.reconcileScheduledSendAlarm()
                         }

@@ -31,7 +31,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -96,11 +95,13 @@ import top.xihale.puremail.ui.components.EmptyState
 import top.xihale.puremail.ui.components.ErrorState
 import top.xihale.puremail.ui.components.ExpressiveLoadingIndicator
 import top.xihale.puremail.ui.components.InlineErrorBanner
+import top.xihale.puremail.ui.components.StationeryDialog
+import top.xihale.puremail.ui.components.StationeryDialogConfirmButton
+import top.xihale.puremail.ui.components.StationeryDialogDismissButton
 import top.xihale.puremail.ui.components.StationeryInputShape
 import top.xihale.puremail.ui.components.StationerySheetShape
 import top.xihale.puremail.ui.components.rememberSyncedTextFieldState
 import top.xihale.puremail.ui.components.stationeryTextFieldColors
-import top.xihale.puremail.ui.components.thingsDialogContainerColor
 import top.xihale.puremail.ui.components.thingsPaperBorder
 import top.xihale.puremail.ui.components.thingsPaperShadowElevation
 import top.xihale.puremail.ui.components.thingsSheetContainerColor
@@ -818,10 +819,8 @@ private fun FromFilterDialog(
     onClear: () -> Unit,
 ) {
     var senderInput by remember(initialSender) { mutableStateOf(initialSender) }
-    AlertDialog(
+    StationeryDialog(
         onDismissRequest = onDismiss,
-        containerColor = thingsDialogContainerColor(),
-        shape = MaterialTheme.shapes.extraLarge,
         title = {
             Text(
                 text = stringResource(R.string.search_from_dialog_title),
@@ -862,18 +861,16 @@ private fun FromFilterDialog(
             }
         },
         confirmButton = {
-            Button(
+            StationeryDialogConfirmButton(
                 onClick = { onApply(senderInput) },
-                shape = CircleShape,
                 modifier = Modifier.defaultMinSize(minHeight = 48.dp),
             ) {
                 Text(stringResource(R.string.search_from_dialog_apply))
             }
         },
         dismissButton = {
-            TextButton(
+            StationeryDialogDismissButton(
                 onClick = onDismiss,
-                shape = CircleShape,
                 modifier = Modifier.defaultMinSize(minHeight = 48.dp),
             ) {
                 Text(stringResource(R.string.common_cancel))

@@ -11,13 +11,12 @@ use std::time::Duration;
 
 use mail_mime::{AttachmentContent, OutgoingMessage};
 use mail_model::{
-    Account, AccountConfig, Address, Authentication, BurstStreamSummary, Category, CoreEvent,
-    Credential, DeliveryMode, DigestEnqueueItem, DigestItem, Draft, EmailSummary, Error, Keyword,
-    MAX_ATTACHMENTS_BYTES, Mailbox, MailboxRole, NewMessage, OutboxMessage, OutboxStatus,
-    OutgoingAttachment, ParsedSearchQuery, RemoteSearchResult, RenderedBody, Result, SearchHit,
-    ServerConfig, StreamNotificationState, StreamRule, StreamScopeKind, StreamStateKey,
-    ThreadFilter, ThreadKey, ThreadPage, ThreadRelocation, ThreadScope, UnsubscribeOutcome,
-    now_millis,
+    Account, AccountConfig, Address, Authentication, Category, CoreEvent, Credential, DeliveryMode,
+    DigestEnqueueItem, DigestItem, Draft, EmailSummary, Error, Keyword, MAX_ATTACHMENTS_BYTES,
+    Mailbox, MailboxRole, NewMessage, OutboxMessage, OutboxStatus, OutgoingAttachment,
+    ParsedSearchQuery, RemoteSearchResult, RenderedBody, Result, SearchHit, ServerConfig,
+    StreamNotificationState, StreamRule, StreamScopeKind, StreamStateKey, ThreadFilter, ThreadKey,
+    ThreadPage, ThreadRelocation, ThreadScope, UnsubscribeOutcome, now_millis,
 };
 use mail_store::{OutboxOperation, Store, WriteTx};
 use tokio::runtime::Handle;
@@ -1054,17 +1053,6 @@ impl Engine {
         self.store.unread_categories(scope, filter)
     }
 
-    pub fn list_active_bursts(
-        &self,
-        account_id: &str,
-        mailbox_id: i64,
-        window_minutes: Option<u32>,
-        min_threads: Option<u32>,
-    ) -> Result<Vec<BurstStreamSummary>> {
-        self.store
-            .list_active_bursts(account_id, mailbox_id, window_minutes, min_threads, None)
-    }
-
     pub fn list_inbox_items(
         &self,
         scope: ThreadScope,
@@ -1888,13 +1876,36 @@ impl Engine {
         if remember_recipients {
             self.store.record_sent(&recipients, now_millis())?;
         }
-        emit_outbox_changed(
-            &self.events,
-            Some(draft.account_id.clone()),
-            self.store.failed_send_count(None).unwrap_or(0),
-        );
+        self.notify_outbox_changed(draft.account_id.clone());
         self.dispatch(&draft.account_id, Command::DrainOperations);
         Ok(op_id)
+    }
+
+    fn load_mutable_outbox_operation(&self, op_id: i64) -> Result<OutboxOperation> {
+        let Some(existing) = self.store.outbox_operation(op_id)? else {
+            return Err(Error::NotFound);
+        };
+        if existing.in_flight {
+            return Err(Error::InvalidInput("send is currently in progress".into()));
+        }
+        if existing.edit_paused {
+            return Err(Error::InvalidInput(
+                "message is currently being edited".into(),
+            ));
+        }
+        Ok(existing)
+    }
+
+    fn require_outbox_transition<T>(value: Option<T>) -> Result<T> {
+        value.ok_or_else(|| Error::InvalidInput("send is currently in progress".into()))
+    }
+
+    fn notify_outbox_changed(&self, account_id: String) {
+        emit_outbox_changed(
+            &self.events,
+            Some(account_id),
+            self.store.failed_send_count(None).unwrap_or(0),
+        );
     }
 
     pub fn list_outbox(&self, account_id: Option<&str>) -> Result<Vec<OutboxMessage>> {
@@ -1911,49 +1922,23 @@ impl Engine {
                 "scheduled time must be in the future".into(),
             ));
         }
-        let Some(existing) = self.store.outbox_operation(op_id)? else {
-            return Err(Error::NotFound);
-        };
-        if existing.in_flight {
-            return Err(Error::InvalidInput("send is currently in progress".into()));
-        }
-        if existing.edit_paused {
-            return Err(Error::InvalidInput(
-                "message is currently being edited".into(),
-            ));
-        }
+        let existing = self.load_mutable_outbox_operation(op_id)?;
         if existing.failed {
             return Err(Error::InvalidInput(
                 "failed sends cannot be rescheduled".into(),
             ));
         }
-        let Some(account_id) = self
-            .store
-            .reschedule_outbox_operation(op_id, scheduled_at)?
-        else {
-            return Err(Error::InvalidInput("send is currently in progress".into()));
-        };
-        emit_outbox_changed(
-            &self.events,
-            Some(account_id.clone()),
-            self.store.failed_send_count(None).unwrap_or(0),
-        );
+        let account_id = Self::require_outbox_transition(
+            self.store
+                .reschedule_outbox_operation(op_id, scheduled_at)?,
+        )?;
+        self.notify_outbox_changed(account_id.clone());
         self.dispatch(&account_id, Command::DrainOperations);
         Ok(())
     }
 
     pub fn cancel_scheduled_send(&self, op_id: i64, attachment_directory: &Path) -> Result<()> {
-        let Some(existing) = self.store.outbox_operation(op_id)? else {
-            return Err(Error::NotFound);
-        };
-        if existing.in_flight {
-            return Err(Error::InvalidInput("send is currently in progress".into()));
-        }
-        if existing.edit_paused {
-            return Err(Error::InvalidInput(
-                "message is currently being edited".into(),
-            ));
-        }
+        let existing = self.load_mutable_outbox_operation(op_id)?;
         if self
             .store
             .mailbox_by_role(&existing.account_id, MailboxRole::Drafts)?
@@ -1961,9 +1946,8 @@ impl Engine {
         {
             return Err(Error::InvalidInput("no drafts mailbox".into()));
         }
-        let Some((deleted, raw_blob)) = self.store.take_outbox_operation_with_blob(op_id)? else {
-            return Err(Error::InvalidInput("send is currently in progress".into()));
-        };
+        let (deleted, raw_blob) =
+            Self::require_outbox_transition(self.store.take_outbox_operation_with_blob(op_id)?)?;
         let draft = reconstruct_draft_from_outbox(&deleted, raw_blob, attachment_directory)?;
         let temp_attachments: Vec<String> =
             draft.attachments.iter().map(|a| a.path.clone()).collect();
@@ -1971,11 +1955,7 @@ impl Engine {
         for path in temp_attachments {
             let _ = std::fs::remove_file(path);
         }
-        emit_outbox_changed(
-            &self.events,
-            Some(deleted.account_id),
-            self.store.failed_send_count(None).unwrap_or(0),
-        );
+        self.notify_outbox_changed(deleted.account_id);
         save_result
     }
 
@@ -2011,67 +1991,25 @@ impl Engine {
     }
 
     pub fn retry_outbox_message(&self, op_id: i64) -> Result<()> {
-        let Some(existing) = self.store.outbox_operation(op_id)? else {
-            return Err(Error::NotFound);
-        };
-        if existing.in_flight {
-            return Err(Error::InvalidInput("send is currently in progress".into()));
-        }
-        if existing.edit_paused {
-            return Err(Error::InvalidInput(
-                "message is currently being edited".into(),
-            ));
-        }
-        let Some(account_id) = self.store.retry_outbox_operation(op_id, None)? else {
-            return Err(Error::InvalidInput("send is currently in progress".into()));
-        };
-        emit_outbox_changed(
-            &self.events,
-            Some(account_id.clone()),
-            self.store.failed_send_count(None).unwrap_or(0),
-        );
+        self.load_mutable_outbox_operation(op_id)?;
+        let account_id =
+            Self::require_outbox_transition(self.store.retry_outbox_operation(op_id, None)?)?;
+        self.notify_outbox_changed(account_id.clone());
         self.dispatch(&account_id, Command::DrainOperations);
         Ok(())
     }
 
     pub fn cancel_outbox_message(&self, op_id: i64) -> Result<()> {
-        let Some(existing) = self.store.outbox_operation(op_id)? else {
-            return Err(Error::NotFound);
-        };
-        if existing.in_flight {
-            return Err(Error::InvalidInput("send is currently in progress".into()));
-        }
-        if existing.edit_paused {
-            return Err(Error::InvalidInput(
-                "message is currently being edited".into(),
-            ));
-        }
-        let Some(deleted) = self.store.delete_outbox_operation(op_id)? else {
-            return Err(Error::InvalidInput("send is currently in progress".into()));
-        };
-        emit_outbox_changed(
-            &self.events,
-            Some(deleted.account_id),
-            self.store.failed_send_count(None).unwrap_or(0),
-        );
+        self.load_mutable_outbox_operation(op_id)?;
+        let deleted = Self::require_outbox_transition(self.store.delete_outbox_operation(op_id)?)?;
+        self.notify_outbox_changed(deleted.account_id);
         Ok(())
     }
 
     pub fn edit_outbox_message(&self, op_id: i64, attachment_directory: &Path) -> Result<Draft> {
-        let Some(existing) = self.store.outbox_operation(op_id)? else {
-            return Err(Error::NotFound);
-        };
-        if existing.in_flight {
-            return Err(Error::InvalidInput("send is currently in progress".into()));
-        }
-        if existing.edit_paused {
-            return Err(Error::InvalidInput(
-                "message is currently being edited".into(),
-            ));
-        }
-        let Some((paused, raw_blob)) = self.store.pause_outbox_operation_with_blob(op_id)? else {
-            return Err(Error::InvalidInput("send is currently in progress".into()));
-        };
+        self.load_mutable_outbox_operation(op_id)?;
+        let (paused, raw_blob) =
+            Self::require_outbox_transition(self.store.pause_outbox_operation_with_blob(op_id)?)?;
         let draft = match reconstruct_draft_from_outbox(&paused, raw_blob, attachment_directory) {
             Ok(draft) => draft,
             Err(error) => {
@@ -2081,11 +2019,7 @@ impl Engine {
                 return Err(error);
             }
         };
-        emit_outbox_changed(
-            &self.events,
-            Some(paused.account_id),
-            self.store.failed_send_count(None).unwrap_or(0),
-        );
+        self.notify_outbox_changed(paused.account_id);
         Ok(draft)
     }
 
@@ -2096,11 +2030,7 @@ impl Engine {
         else {
             return Ok(());
         };
-        emit_outbox_changed(
-            &self.events,
-            Some(outcome.account_id.clone()),
-            self.store.failed_send_count(None).unwrap_or(0),
-        );
+        self.notify_outbox_changed(outcome.account_id.clone());
         if outcome.should_drain {
             self.dispatch(&outcome.account_id, Command::DrainOperations);
         }
@@ -2136,11 +2066,7 @@ impl Engine {
             self.drop_draft(&draft.account_id, email_id)?;
         }
         if replace_outbox_op_id.is_some() {
-            emit_outbox_changed(
-                &self.events,
-                Some(draft.account_id.clone()),
-                self.store.failed_send_count(None).unwrap_or(0),
-            );
+            self.notify_outbox_changed(draft.account_id.clone());
         }
         self.dispatch(&draft.account_id, Command::DrainOperations);
         Ok(())

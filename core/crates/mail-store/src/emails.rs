@@ -4,8 +4,8 @@ use std::sync::atomic::Ordering;
 
 use mail_model::{
     Address, Attachment, BypassSignals, Category, Error, FetchedMessage, Flags, Keyword,
-    NewMessage, ParsedSearchQuery, RenderedBody, Result, SearchHit, SendingSignals, StreamKey,
-    ThreadRef, Unsubscribe, now_millis,
+    NewMessage, ParsedSearchQuery, RenderedBody, Result, SearchHit, StreamKey, ThreadRef,
+    Unsubscribe, now_millis,
 };
 use rusqlite::types::Value;
 use rusqlite::{Connection, OptionalExtension, Transaction, params, params_from_iter};
@@ -16,7 +16,7 @@ use crate::correspondents::record_received;
 use crate::threads::refresh_threads;
 use crate::{
     EMAIL_COLUMNS, StorageResult, Store, WriteTx, addresses_from_json, addresses_to_json,
-    email_from_row, placeholders,
+    email_from_row, new_message_from_row, placeholders,
 };
 
 const INDEXED_BODY_LIMIT: usize = 20_000;
@@ -56,21 +56,7 @@ fn new_mail(connection: &Connection, account_id: &str) -> Result<Vec<NewMessage>
         ))
         .storage()?;
     statement
-        .query_map([account_id], |row| {
-            let email = email_from_row(row, 0)?;
-            let list_id = email.list_id.clone();
-            let stream_key = email.stream_key.clone();
-            let bypass_signals = email.bypass_signals;
-            Ok(NewMessage {
-                email,
-                mailbox_id: row.get(20)?,
-                category: Category::from_code(row.get(21)?),
-                list_id,
-                stream_key,
-                bypass_signals,
-                signals: SendingSignals::from_bits(row.get(22)?),
-            })
-        })
+        .query_map([account_id], |row| new_message_from_row(row, 0))
         .storage()?
         .collect::<rusqlite::Result<_>>()
         .storage()

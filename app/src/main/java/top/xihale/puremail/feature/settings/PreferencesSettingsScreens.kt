@@ -34,7 +34,6 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -107,6 +106,8 @@ import top.xihale.puremail.ui.components.SectionRadioItem
 import top.xihale.puremail.ui.components.SectionSwitchItem
 import top.xihale.puremail.ui.components.SettingsSubpageTopBar
 import top.xihale.puremail.ui.components.SingleChoicePickerDialog
+import top.xihale.puremail.ui.components.StationeryDialog
+import top.xihale.puremail.ui.components.StationeryDialogDismissButton
 import top.xihale.puremail.ui.components.StationeryIconBadgeShape
 import top.xihale.puremail.ui.components.StationeryInputShape
 import top.xihale.puremail.ui.components.StationeryModalBottomSheet
@@ -114,7 +115,6 @@ import top.xihale.puremail.ui.components.SyncIntervalSlider
 import top.xihale.puremail.ui.components.displayLabel
 import top.xihale.puremail.ui.components.formatStreamScopeValue
 import top.xihale.puremail.ui.components.rememberOnResumeState
-import top.xihale.puremail.ui.components.thingsDialogContainerColor
 import top.xihale.puremail.ui.components.thingsPaperBorder
 import top.xihale.puremail.ui.components.thingsPaperShadowElevation
 import top.xihale.puremail.ui.components.thingsSheetItemContainerColor
@@ -1867,10 +1867,8 @@ private fun DigestTimePickerDialog(
             initialMinute = initialMinute.coerceIn(0, 59),
             is24Hour = is24Hour,
         )
-    AlertDialog(
+    StationeryDialog(
         onDismissRequest = onDismiss,
-        shape = MaterialTheme.shapes.extraLarge,
-        containerColor = thingsDialogContainerColor(),
         title = {
             Text(
                 text = stringResource(R.string.settings_notifications_digest_time_dialog),
@@ -1881,14 +1879,13 @@ private fun DigestTimePickerDialog(
             TimePicker(state = timePickerState)
         },
         dismissButton = {
-            TextButton(onClick = onDismiss, shape = CircleShape) {
+            StationeryDialogDismissButton(onClick = onDismiss) {
                 Text(stringResource(R.string.settings_cancel))
             }
         },
         confirmButton = {
-            TextButton(
+            StationeryDialogDismissButton(
                 onClick = { onConfirm(timePickerState.hour, timePickerState.minute) },
-                shape = CircleShape,
             ) {
                 Text(stringResource(R.string.settings_save))
             }

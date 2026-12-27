@@ -17,14 +17,12 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -46,9 +44,9 @@ import androidx.fragment.app.FragmentActivity
 import top.xihale.puremail.R
 import top.xihale.puremail.theme.LocalReduceMotion
 import top.xihale.puremail.theme.OpenMailboxSpacing
+import top.xihale.puremail.ui.components.ConfirmDialog
 import top.xihale.puremail.ui.components.PureMailSealBadge
 import top.xihale.puremail.ui.components.rememberOnResumeState
-import top.xihale.puremail.ui.components.thingsDialogContainerColor
 import top.xihale.puremail.ui.icons.Fingerprint
 import top.xihale.puremail.ui.icons.Security
 
@@ -98,42 +96,15 @@ fun AppLockOverlay(
     }
 
     if (showDisableConfirmDialog && overlayMode == AppLockOverlayMode.SCREEN_LOCK_RECOVERY) {
-        AlertDialog(
-            onDismissRequest = { showDisableConfirmDialog = false },
-            shape = MaterialTheme.shapes.extraLarge,
-            containerColor = thingsDialogContainerColor(),
-            title = {
-                Text(
-                    text = stringResource(R.string.security_turn_off_app_lock_dialog_title),
-                    style = MaterialTheme.typography.headlineSmall,
-                )
+        ConfirmDialog(
+            title = stringResource(R.string.security_turn_off_app_lock_dialog_title),
+            message = stringResource(R.string.security_turn_off_app_lock_dialog_message),
+            confirmLabel = stringResource(R.string.security_turn_off_app_lock_confirm),
+            onConfirm = {
+                showDisableConfirmDialog = false
+                onDisableAppLock()
             },
-            text = {
-                Text(
-                    text = stringResource(R.string.security_turn_off_app_lock_dialog_message),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        showDisableConfirmDialog = false
-                        onDisableAppLock()
-                    },
-                    shape = CircleShape,
-                ) {
-                    Text(stringResource(R.string.security_turn_off_app_lock_confirm))
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = { showDisableConfirmDialog = false },
-                    shape = CircleShape,
-                ) {
-                    Text(stringResource(R.string.common_cancel))
-                }
-            },
+            onDismiss = { showDisableConfirmDialog = false },
         )
     }
 

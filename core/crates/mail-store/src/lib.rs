@@ -1,5 +1,4 @@
 mod accounts;
-mod bursts;
 mod categories;
 mod correspondents;
 mod emails;
@@ -14,7 +13,9 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, TryLockError};
 
-use mail_model::{Address, BypassSignals, Category, EmailSummary, Error, Result};
+use mail_model::{
+    Address, BypassSignals, Category, EmailSummary, Error, NewMessage, Result, SendingSignals,
+};
 use rusqlite::{Connection, Row, Transaction};
 
 pub use emails::{MessageLocation, ReplyContext};
@@ -236,6 +237,9 @@ impl<T> StorageResult<T> for rusqlite::Result<T> {
     }
 }
 
+pub(crate) const EMAIL_COLUMN_COUNT: usize = 20;
+pub(crate) const NEW_MESSAGE_COLUMN_COUNT: usize = EMAIL_COLUMN_COUNT + 3;
+
 pub(crate) const EMAIL_COLUMNS: &str = "e.id, e.account_id, e.thread_id, e.subject, e.from_json, e.to_json, \
      e.cc_json, e.preview, e.received_at, e.is_seen, e.is_flagged, e.is_answered, e.has_attachment, \
      e.original_sender, e.reply_to_json, e.list_id, e.stream_key, e.bypass_signals, e.is_draft, \
@@ -269,6 +273,22 @@ pub(crate) fn email_from_row(row: &Row, offset: usize) -> rusqlite::Result<Email
         stream_key: row.get(offset + 16)?,
         bypass_signals: BypassSignals::from_bits(row.get(offset + 17)?),
         category: Category::from_code(row.get(offset + 19)?),
+    })
+}
+
+pub(crate) fn new_message_from_row(row: &Row, offset: usize) -> rusqlite::Result<NewMessage> {
+    let email = email_from_row(row, offset)?;
+    let list_id = email.list_id.clone();
+    let stream_key = email.stream_key.clone();
+    let bypass_signals = email.bypass_signals;
+    Ok(NewMessage {
+        email,
+        mailbox_id: row.get(offset + EMAIL_COLUMN_COUNT)?,
+        category: Category::from_code(row.get(offset + EMAIL_COLUMN_COUNT + 1)?),
+        list_id,
+        stream_key,
+        bypass_signals,
+        signals: SendingSignals::from_bits(row.get(offset + EMAIL_COLUMN_COUNT + 2)?),
     })
 }
 

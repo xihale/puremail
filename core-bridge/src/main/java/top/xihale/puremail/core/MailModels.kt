@@ -248,18 +248,6 @@ data class NewMessage(
     val signals: SendingSignals = SendingSignals(),
 )
 
-data class BurstStreamSummary(
-    val accountId: String,
-    val mailboxId: String,
-    val streamKey: String,
-    val listId: String? = null,
-    val threadIds: List<String> = emptyList(),
-    val threadCount: Int = threadIds.size,
-    val messageCount: Int = threadCount,
-    val latestReceivedAt: Double = 0.0,
-    val windowStartAt: Double = 0.0,
-)
-
 data class DigestItem(
     val streamKey: String,
     val enqueuedAt: Long,

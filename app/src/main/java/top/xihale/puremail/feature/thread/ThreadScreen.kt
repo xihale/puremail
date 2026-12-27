@@ -9,7 +9,6 @@ import android.content.Intent
 import android.os.Build
 import android.os.PersistableBundle
 import android.text.format.DateFormat
-import android.webkit.WebView
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
@@ -92,7 +91,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -118,9 +116,7 @@ import androidx.core.content.FileProvider
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import top.xihale.puremail.R
@@ -176,7 +172,6 @@ import top.xihale.puremail.ui.haptics.rememberPureMailHaptics
 import top.xihale.puremail.ui.icons.Alarm
 import top.xihale.puremail.ui.icons.AlarmOff
 import top.xihale.puremail.ui.icons.Archive
-import top.xihale.puremail.ui.icons.Article
 import top.xihale.puremail.ui.icons.AttachFile
 import top.xihale.puremail.ui.icons.Block
 import top.xihale.puremail.ui.icons.Code
@@ -190,7 +185,6 @@ import top.xihale.puremail.ui.icons.HideImage
 import top.xihale.puremail.ui.icons.Image
 import top.xihale.puremail.ui.icons.Inbox
 import top.xihale.puremail.ui.icons.Label
-import top.xihale.puremail.ui.icons.Language
 import top.xihale.puremail.ui.icons.MarkEmailUnread
 import top.xihale.puremail.ui.icons.Print
 import top.xihale.puremail.ui.icons.Reply
@@ -199,7 +193,6 @@ import top.xihale.puremail.ui.icons.ReportGmailerrorred
 import top.xihale.puremail.ui.icons.StarOutline
 import top.xihale.puremail.ui.icons.Tune
 import top.xihale.puremail.ui.icons.Unsubscribe
-import top.xihale.puremail.ui.icons.Web
 import top.xihale.puremail.ui.motion.PureMailMotion
 import top.xihale.puremail.util.ExtractedVerificationCode
 import top.xihale.puremail.util.VerificationCodeExtractor
@@ -258,19 +251,12 @@ fun ThreadScreen(
         }
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     var overflowExpanded by remember { mutableStateOf(false) }
-    var activePrintWebView by remember { mutableStateOf<WebView?>(null) }
-    var activePrintJob by remember { mutableStateOf<Job?>(null) }
-
-    DisposableEffect(Unit) {
-        onDispose {
-            activePrintJob?.cancel()
-            activePrintJob = null
-            activePrintWebView?.stopLoading()
-            activePrintWebView?.destroy()
-            activePrintWebView = null
-            viewModel.onPrintFinished()
-        }
-    }
+    val printController =
+        rememberEmailPrintController(
+            snackbarHostState = snackbarHostState,
+            concurrentPrintPolicy = ConcurrentPrintPolicy.IGNORE_IF_ACTIVE,
+            onPrintFinished = viewModel::onPrintFinished,
+        )
 
     UndoSnackbarEffect(
         activeUndoFlow = mailRepository.undoManager.activeEntry,
@@ -365,50 +351,13 @@ fun ThreadScreen(
                 }
 
                 is ThreadEvent.PrintDocument -> {
-                    if (activePrintWebView != null || activePrintJob?.isActive == true) {
-                        return@collect
-                    }
-                    val currentTimeFormat = viewModel.settings.value.timeFormat
-                    val is24Hour = DateFormat.is24HourFormat(context)
-                    activePrintJob =
-                        coroutineScope.launch {
-                            try {
-                                val webView =
-                                    EmailPrintHelper.print(
-                                        context = context,
-                                        jobTitle = event.jobTitle,
-                                        messages = event.messages,
-                                        allowRemoteImages = event.allowRemoteImages,
-                                        timeFormat = currentTimeFormat,
-                                        is24HourSystem = is24Hour,
-                                        onError = {
-                                            activePrintWebView = null
-                                            viewModel.onPrintFinished()
-                                            coroutineScope.launch {
-                                                snackbarHostState.showSnackbar(
-                                                    resources.getString(R.string.thread_error_print),
-                                                )
-                                            }
-                                        },
-                                        onPrintStarted = {
-                                            activePrintWebView = null
-                                            viewModel.onPrintFinished()
-                                        },
-                                    )
-                                if (webView != null) {
-                                    activePrintWebView = webView
-                                } else {
-                                    viewModel.onPrintFinished()
-                                }
-                            } catch (e: CancellationException) {
-                                viewModel.onPrintFinished()
-                                throw e
-                            } finally {
-                                if (activePrintJob == coroutineContext[Job]) {
-                                    activePrintJob = null
-                                }
-                            }
-                        }
+                    printController.print(
+                        jobTitle = event.jobTitle,
+                        messages = event.messages,
+                        allowRemoteImages = event.allowRemoteImages,
+                        timeFormat = viewModel.settings.value.timeFormat,
+                        is24HourSystem = DateFormat.is24HourFormat(context),
+                    )
                 }
             }
         }
@@ -1156,8 +1105,6 @@ private fun MessageCard(
     onEditDraft: (() -> Unit)? = null,
     onRetryBody: () -> Unit = {},
 ) {
-    val context = LocalContext.current
-    val translateChooserTitle = stringResource(R.string.thread_translate_chooser_title)
     val unknownSender = stringResource(R.string.inbox_unknown_sender)
     val yesterdayLabel = stringResource(R.string.inbox_yesterday)
     val senderName =
@@ -1571,95 +1518,19 @@ private fun MessageCard(
                                             HorizontalDivider()
                                         }
                                     }
-                                    if (hasRenderModeOption) {
-                                        val switchToClean = renderMode == HtmlRenderMode.ORIGINAL
-                                        DropdownMenuItem(
-                                            text = {
-                                                Text(
-                                                    stringResource(
-                                                        if (switchToClean) {
-                                                            R.string.thread_view_clean_reader
-                                                        } else {
-                                                            R.string.thread_view_original_html
-                                                        },
-                                                    ),
-                                                )
-                                            },
-                                            leadingIcon = {
-                                                Icon(
-                                                    imageVector =
-                                                        if (switchToClean) {
-                                                            Icons.AutoMirrored.Outlined.Article
-                                                        } else {
-                                                            Icons.Outlined.Web
-                                                        },
-                                                    contentDescription = null,
-                                                )
-                                            },
-                                            onClick = {
-                                                messageMenuExpanded = false
-                                                showPlainTextFallback = false
-                                                renderMode =
-                                                    if (switchToClean) {
-                                                        HtmlRenderMode.CLEAN
-                                                    } else {
-                                                        HtmlRenderMode.ORIGINAL
-                                                    }
-                                            },
-                                        )
-                                    }
-                                    if (hasPlainTextOption) {
-                                        DropdownMenuItem(
-                                            text = {
-                                                Text(
-                                                    stringResource(
-                                                        if (showPlainTextFallback) {
-                                                            R.string.thread_view_formatted
-                                                        } else {
-                                                            R.string.thread_view_plain_text
-                                                        },
-                                                    ),
-                                                )
-                                            },
-                                            leadingIcon = {
-                                                Icon(
-                                                    imageVector = Icons.Outlined.Code,
-                                                    contentDescription = null,
-                                                )
-                                            },
-                                            onClick = {
-                                                messageMenuExpanded = false
-                                                showPlainTextFallback = !showPlainTextFallback
-                                            },
-                                        )
-                                    }
-                                    if (hasTranslateOption) {
-                                        DropdownMenuItem(
-                                            text = { Text(stringResource(R.string.thread_view_translate)) },
-                                            leadingIcon = {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.Language,
-                                                    contentDescription = null,
-                                                )
-                                            },
-                                            onClick = {
-                                                messageMenuExpanded = false
-                                                val translationText =
-                                                    MessageTranslationHelper.extractTranslationText(
-                                                        subject = threadSubject,
-                                                        bodyText = body.text,
-                                                        bodyHtml = html,
-                                                    )
-                                                if (translationText.isNotEmpty()) {
-                                                    MessageTranslationHelper.launchExternalTranslation(
-                                                        context = context,
-                                                        text = translationText,
-                                                        chooserTitle = translateChooserTitle,
-                                                    )
-                                                }
-                                            },
-                                        )
-                                    }
+                                    MessageReaderMenuItems(
+                                        hasRenderModeOption = hasRenderModeOption,
+                                        hasPlainTextOption = hasPlainTextOption,
+                                        hasTranslateOption = hasTranslateOption,
+                                        renderMode = renderMode,
+                                        showPlainTextFallback = showPlainTextFallback,
+                                        subject = threadSubject,
+                                        bodyText = body?.text,
+                                        bodyHtml = html,
+                                        onDismissMenu = { messageMenuExpanded = false },
+                                        onRenderModeChange = { renderMode = it },
+                                        onShowPlainTextFallbackChange = { showPlainTextFallback = it },
+                                    )
                                 }
                             }
                         }

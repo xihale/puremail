@@ -1016,8 +1016,7 @@ func (s *relayServer) recordDeliveryOutcome(userID, endpoint string, now time.Ti
 		s.users[userID] = u
 		needPersist = (hadFailures || staleSuccess) && s.persistEnabled()
 	} else {
-		var statusErr *relay.HTTPStatusError
-		if errors.As(sendErr, &statusErr) && (statusErr.StatusCode == http.StatusNotFound || statusErr.StatusCode == http.StatusGone) {
+		if statusErr, ok := errors.AsType[*relay.HTTPStatusError](sendErr); ok && (statusErr.StatusCode == http.StatusNotFound || statusErr.StatusCode == http.StatusGone) {
 			delete(u.Devices, endpoint)
 			s.users[userID] = u
 			pruned = true

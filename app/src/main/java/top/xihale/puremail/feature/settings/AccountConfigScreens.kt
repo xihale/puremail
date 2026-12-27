@@ -20,7 +20,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -67,10 +66,10 @@ import top.xihale.puremail.ui.components.SectionCard
 import top.xihale.puremail.ui.components.SectionHeader
 import top.xihale.puremail.ui.components.SectionItem
 import top.xihale.puremail.ui.components.SettingsSubpageTopBar
+import top.xihale.puremail.ui.components.StationeryDialog
 import top.xihale.puremail.ui.components.StationeryInputShape
 import top.xihale.puremail.ui.components.StationeryTextField
 import top.xihale.puremail.ui.components.stationeryTextFieldColors
-import top.xihale.puremail.ui.components.thingsDialogContainerColor
 import top.xihale.puremail.ui.icons.AlternateEmail
 import top.xihale.puremail.ui.icons.DeleteOutline
 import top.xihale.puremail.ui.icons.Visibility
@@ -303,11 +302,9 @@ private fun AddAliasDialog(
     val isEmailValid = isValidEmailAddress(trimmedEmail)
     val showEmailError = trimmedEmail.isNotEmpty() && !isEmailValid
 
-    AlertDialog(
+    StationeryDialog(
         onDismissRequest = onDismiss,
-        shape = MaterialTheme.shapes.extraLarge,
-        containerColor = thingsDialogContainerColor(),
-        title = { Text(stringResource(R.string.account_add_alias_dialog_title), style = MaterialTheme.typography.headlineSmall) },
+        title = stringResource(R.string.account_add_alias_dialog_title),
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md)) {
                 OutlinedTextField(
@@ -339,23 +336,18 @@ private fun AddAliasDialog(
                 )
             }
         },
-        confirmButton = {
-            Button(
-                onClick = {
-                    if (isEmailValid) {
-                        onAdd(name.trim(), trimmedEmail)
-                    }
-                },
-                enabled = isEmailValid,
-                shape = CircleShape,
-            ) {
-                Text(stringResource(R.string.account_add_button_short))
+        onConfirm = {
+            if (isEmailValid) {
+                onAdd(name.trim(), trimmedEmail)
             }
         },
-        dismissButton = {
-            TextButton(onClick = onDismiss, shape = CircleShape) {
-                Text(stringResource(R.string.settings_cancel))
-            }
+        confirmEnabled = isEmailValid,
+        confirmContent = {
+            Text(stringResource(R.string.account_add_button_short))
+        },
+        onDismiss = onDismiss,
+        dismissContent = {
+            Text(stringResource(R.string.settings_cancel))
         },
     )
 }
