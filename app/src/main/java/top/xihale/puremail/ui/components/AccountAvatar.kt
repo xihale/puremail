@@ -29,6 +29,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import top.xihale.puremail.theme.avatarColorFor
+import top.xihale.puremail.theme.contrastingForegroundFor
 import java.security.MessageDigest
 
 /**
@@ -117,7 +118,7 @@ fun AccountAvatar(
             if (!imageLoaded) {
                 Text(
                     text = initials,
-                    color = Color.White,
+                    color = contrastingForegroundFor(bgColor),
                     style =
                         MaterialTheme.typography.labelLarge.copy(
                             fontWeight = FontWeight.SemiBold,
