@@ -417,36 +417,6 @@ val Icons.Rounded.Bedtime: ImageVector
     }
 private var _rounded_Bedtime: ImageVector? = null
 
-val Icons.Rounded.BookmarkBorder: ImageVector
-    get() {
-        if (_rounded_BookmarkBorder != null) return _rounded_BookmarkBorder!!
-        _rounded_BookmarkBorder =
-            materialIcon(name = "Rounded.BookmarkBorder") {
-                materialPath {
-                    moveTo(17.0f, 3.0f)
-                    lineTo(7.0f, 3.0f)
-                    curveToRelative(-1.1f, 0.0f, -2.0f, 0.9f, -2.0f, 2.0f)
-                    verticalLineToRelative(16.0f)
-                    lineToRelative(7.0f, -3.0f)
-                    lineToRelative(7.0f, 3.0f)
-                    lineTo(19.0f, 5.0f)
-                    curveToRelative(0.0f, -1.1f, -0.9f, -2.0f, -2.0f, -2.0f)
-                    close()
-                    moveTo(17.0f, 18.0f)
-                    lineToRelative(-5.0f, -2.18f)
-                    lineTo(7.0f, 18.0f)
-                    lineTo(7.0f, 6.0f)
-                    curveToRelative(0.0f, -0.55f, 0.45f, -1.0f, 1.0f, -1.0f)
-                    horizontalLineToRelative(8.0f)
-                    curveToRelative(0.55f, 0.0f, 1.0f, 0.45f, 1.0f, 1.0f)
-                    verticalLineToRelative(12.0f)
-                    close()
-                }
-            }
-        return _rounded_BookmarkBorder!!
-    }
-private var _rounded_BookmarkBorder: ImageVector? = null
-
 val Icons.Rounded.BrightnessAuto: ImageVector
     get() {
         if (_rounded_BrightnessAuto != null) return _rounded_BrightnessAuto!!

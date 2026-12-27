@@ -130,7 +130,7 @@ fun SectionHeader(
  * Dark / Pure Dark mode via [thingsPaperBorder].
  *
  * Prefer this divider-free tonal grouping (or vertical spacing) over inner `HorizontalDivider`
- * / [EditorialHairline] calls; reserve hairlines only for dense key-value rows.
+ * calls; reserve hairlines only for dense key-value rows.
  */
 @Composable
 fun SectionCard(

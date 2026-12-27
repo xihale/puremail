@@ -527,15 +527,6 @@ interface SettingsRepository {
 
     suspend fun setUnifiedPushDistributorPackage(packageName: String) = update { it.copy(unifiedPushDistributorPackage = packageName.trim()) }
 
-    suspend fun setPushRelayAccountOptIn(
-        accountId: String,
-        optedIn: Boolean,
-    ) = update { current ->
-        val updated = current.pushRelayAccountIds.toMutableSet()
-        if (optedIn) updated.add(accountId) else updated.remove(accountId)
-        current.copy(pushRelayAccountIds = updated)
-    }
-
     suspend fun setPushRelayAccountIds(accountIds: Set<String>) = update { it.copy(pushRelayAccountIds = accountIds) }
 
     suspend fun updatePushRelayConfig(
