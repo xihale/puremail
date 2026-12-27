@@ -1062,7 +1062,7 @@ internal fun ThreadSubjectHeader(
 }
 
 @Composable
-private fun MessageCard(
+internal fun MessageCard(
     email: EmailSummary,
     threadSubject: String,
     body: RenderedBody?,
@@ -1352,17 +1352,13 @@ private fun MessageCard(
                         }
                     }
                     if (email.isDraft && onEditDraft != null) {
-                        IconButton(
+                        StationeryIconButton(
                             onClick = onEditDraft,
-                            modifier = Modifier.size(32.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Edit,
-                                contentDescription = stringResource(R.string.thread_cd_edit_draft),
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
+                            imageVector = Icons.Outlined.Edit,
+                            contentDescription = stringResource(R.string.thread_cd_edit_draft),
+                            iconSize = 18.dp,
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
                     }
                     if (hasMenuOptions) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1659,7 +1655,7 @@ private fun MessageCard(
                             modifier =
                                 Modifier
                                     .fillMaxWidth()
-                                    .padding(start = 10.dp, end = 4.dp),
+                                    .padding(start = 10.dp, end = if (hasMoreActions) 0.dp else 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Icon(
@@ -1690,21 +1686,13 @@ private fun MessageCard(
                             )
                             if (hasMoreActions) {
                                 Box {
-                                    Box(
-                                        contentAlignment = Alignment.Center,
-                                        modifier =
-                                            Modifier
-                                                .size(32.dp)
-                                                .clip(CircleShape)
-                                                .clickable { remoteImagesMenuExpanded = true },
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.KeyboardArrowDown,
-                                            contentDescription = stringResource(R.string.thread_cd_more_options),
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(18.dp),
-                                        )
-                                    }
+                                    StationeryIconButton(
+                                        onClick = { remoteImagesMenuExpanded = true },
+                                        imageVector = Icons.Outlined.KeyboardArrowDown,
+                                        contentDescription = stringResource(R.string.thread_cd_more_options),
+                                        iconSize = 18.dp,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
                                     DropdownMenu(
                                         expanded = remoteImagesMenuExpanded,
                                         onDismissRequest = { remoteImagesMenuExpanded = false },

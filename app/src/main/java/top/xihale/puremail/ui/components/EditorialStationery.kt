@@ -3,6 +3,7 @@ package top.xihale.puremail.ui.components
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
@@ -60,12 +61,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -777,6 +780,56 @@ fun StationeryCompactTonalIconButton(
             imageVector = imageVector,
             contentDescription = contentDescription,
             modifier = Modifier.size(iconSize),
+        )
+    }
+}
+
+/**
+ * Compact pill/chip wrapper enforcing [StationeryMinTouchTarget] (`48.dp × 48.dp`) interactive
+ * bounds around a visually compact [Surface] whenever [onClick] is non-null per `DESIGN.md` §8.
+ *
+ * When [onClick] is null (for example, non-clickable badges in selection mode), renders only the
+ * lightweight [Surface] without expanding layout bounds.
+ */
+@Composable
+fun StationeryCompactChipHitTarget(
+    shape: Shape,
+    containerColor: Color,
+    contentColor: Color,
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null,
+    enabled: Boolean = true,
+    content: @Composable () -> Unit,
+) {
+    if (onClick != null) {
+        Box(
+            modifier =
+                modifier
+                    .sizeIn(
+                        minWidth = StationeryMinTouchTarget,
+                        minHeight = StationeryMinTouchTarget,
+                    ).clip(shape)
+                    .clickable(
+                        enabled = enabled,
+                        role = Role.Button,
+                        onClick = onClick,
+                    ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Surface(
+                shape = shape,
+                color = containerColor,
+                contentColor = contentColor,
+                content = content,
+            )
+        }
+    } else {
+        Surface(
+            modifier = modifier,
+            shape = shape,
+            color = containerColor,
+            contentColor = contentColor,
+            content = content,
         )
     }
 }

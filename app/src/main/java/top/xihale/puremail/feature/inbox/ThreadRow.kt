@@ -28,14 +28,12 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.SwipeToDismissBoxState
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -58,7 +56,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
@@ -71,6 +68,7 @@ import top.xihale.puremail.data.TimeFormatPreference
 import top.xihale.puremail.theme.LocalIs24HourClock
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.AccountAvatar
+import top.xihale.puremail.ui.components.StationeryCompactChipHitTarget
 import top.xihale.puremail.ui.components.StationeryIconBadgeShape
 import top.xihale.puremail.ui.components.StationeryMinTouchTarget
 import top.xihale.puremail.ui.components.thingsTodayYellowColor
@@ -276,6 +274,19 @@ private fun ThreadRowContent(
     val subject = thread.latest.subject?.takeIf { it.isNotBlank() } ?: stringResource(R.string.inbox_no_subject)
     val preview = computed.preview
     val extractedCode = computed.extractedCode
+    val hasInteractiveAttachmentChips =
+        !isSelectionMode &&
+            if (thread.attachments.isNotEmpty()) {
+                val visibleAttachments = thread.attachments.take(MAX_VISIBLE_ATTACHMENT_CHIPS)
+                val hasClickablePreview =
+                    onOpenAttachment != null && visibleAttachments.any { it.emailId.isNotBlank() }
+                val hasClickableOverflow =
+                    thread.attachments.size > visibleAttachments.size && onShowAttachments != null
+                hasClickablePreview || hasClickableOverflow
+            } else {
+                thread.hasAttachment
+            }
+    val hasInteractiveChips = extractedCode != null || hasInteractiveAttachmentChips
 
     val rowShape = if (isSelected) MaterialTheme.shapes.medium else MaterialTheme.shapes.extraSmall
     Row(
@@ -288,8 +299,10 @@ private fun ThreadRowContent(
                     onClick = onClick,
                     onLongClick = if (isSelectionMode) null else onLongClick,
                 ).padding(
-                    horizontal = OpenMailboxSpacing.lg,
-                    vertical = OpenMailboxSpacing.md,
+                    start = OpenMailboxSpacing.lg,
+                    end = OpenMailboxSpacing.lg,
+                    top = OpenMailboxSpacing.md,
+                    bottom = if (hasInteractiveChips) OpenMailboxSpacing.xs else OpenMailboxSpacing.md,
                 ),
         verticalAlignment = Alignment.Top,
     ) {
@@ -464,9 +477,10 @@ private fun ThreadRowContent(
 
                     if (extractedCode != null || thread.hasAttachment || thread.attachments.isNotEmpty()) {
                         FlowRow(
-                            modifier = Modifier.padding(top = 5.dp),
+                            modifier = Modifier.padding(top = if (hasInteractiveChips) 0.dp else 5.dp),
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(5.dp),
+                            verticalArrangement =
+                                Arrangement.spacedBy(if (hasInteractiveChips) 0.dp else 5.dp),
                         ) {
                             if (extractedCode != null) {
                                 VerificationCodeChip(
@@ -966,41 +980,39 @@ private fun VerificationCodeChip(
     val containerColor = lerp(scheme.tertiaryContainer, scheme.tertiary, copiedProgress)
     val contentColor = lerp(scheme.onTertiaryContainer, scheme.onTertiary, copiedProgress)
 
-    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
-        Surface(
-            onClick = {
-                onCopyCode?.invoke(code)
-                haptics.confirm()
-                copied = true
-            },
-            shape = CircleShape,
-            color = containerColor,
-            contentColor = contentColor,
-            modifier = modifier,
+    StationeryCompactChipHitTarget(
+        shape = CircleShape,
+        containerColor = containerColor,
+        contentColor = contentColor,
+        modifier = modifier,
+        onClick = {
+            onCopyCode?.invoke(code)
+            haptics.confirm()
+            copied = true
+        },
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-            ) {
-                Icon(
-                    imageVector = if (copied) Icons.Filled.Check else Icons.Outlined.ContentCopy,
-                    contentDescription =
-                        stringResource(
-                            if (copied) R.string.inbox_cd_copied_code else R.string.inbox_cd_copy_code,
-                        ),
-                    modifier = Modifier.size(14.dp),
-                )
-                Text(
-                    text = code,
-                    style =
-                        MaterialTheme.typography.labelMedium.copy(
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 1.sp,
-                        ),
-                )
-            }
+            Icon(
+                imageVector = if (copied) Icons.Filled.Check else Icons.Outlined.ContentCopy,
+                contentDescription =
+                    stringResource(
+                        if (copied) R.string.inbox_cd_copied_code else R.string.inbox_cd_copy_code,
+                    ),
+                modifier = Modifier.size(14.dp),
+            )
+            Text(
+                text = code,
+                style =
+                    MaterialTheme.typography.labelMedium.copy(
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.sp,
+                    ),
+            )
         }
     }
 }
@@ -1155,7 +1167,7 @@ private fun AttachmentPreviewChip(
         }
     val chipContent: @Composable () -> Unit = {
         Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
@@ -1195,26 +1207,14 @@ private fun AttachmentPreviewChip(
         }
     }
 
-    if (onClick != null) {
-        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
-            Surface(
-                onClick = onClick,
-                shape = StationeryIconBadgeShape,
-                color = MaterialTheme.colorScheme.secondaryContainer,
-                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                modifier = modifier,
-                content = chipContent,
-            )
-        }
-    } else {
-        Surface(
-            shape = StationeryIconBadgeShape,
-            color = MaterialTheme.colorScheme.secondaryContainer,
-            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-            modifier = modifier,
-            content = chipContent,
-        )
-    }
+    StationeryCompactChipHitTarget(
+        shape = StationeryIconBadgeShape,
+        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        modifier = modifier,
+        onClick = onClick,
+        content = chipContent,
+    )
 }
 
 @Composable
@@ -1234,31 +1234,19 @@ private fun AttachmentOverflowPill(
                 ),
             modifier =
                 Modifier
-                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                    .padding(horizontal = 8.dp, vertical = 5.dp)
                     .semantics { contentDescription = description },
         )
     }
 
-    if (onClick != null) {
-        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
-            Surface(
-                onClick = onClick,
-                shape = StationeryIconBadgeShape,
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = modifier,
-                content = pillContent,
-            )
-        }
-    } else {
-        Surface(
-            shape = StationeryIconBadgeShape,
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = modifier,
-            content = pillContent,
-        )
-    }
+    StationeryCompactChipHitTarget(
+        shape = StationeryIconBadgeShape,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = modifier,
+        onClick = onClick,
+        content = pillContent,
+    )
 }
 
 @Composable
@@ -1268,7 +1256,7 @@ private fun AttachmentBadgePill(
 ) {
     val pillContent: @Composable () -> Unit = {
         Row(
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
@@ -1287,24 +1275,12 @@ private fun AttachmentBadgePill(
         }
     }
 
-    if (onClick != null) {
-        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
-            Surface(
-                onClick = onClick,
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.secondaryContainer,
-                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                modifier = modifier,
-                content = pillContent,
-            )
-        }
-    } else {
-        Surface(
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.secondaryContainer,
-            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-            modifier = modifier,
-            content = pillContent,
-        )
-    }
+    StationeryCompactChipHitTarget(
+        shape = CircleShape,
+        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        modifier = modifier,
+        onClick = onClick,
+        content = pillContent,
+    )
 }
