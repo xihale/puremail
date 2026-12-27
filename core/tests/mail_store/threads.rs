@@ -3247,8 +3247,14 @@ fn seed_large_multi_message_inbox(
                 .storage()?;
             let mut ins_body = tx
                 .prepare(
-                    "INSERT INTO email_body (email_id, html, text, attachments_json, has_remote_content, unsubscribe_json, calendar, bcc_json, last_accessed_at, byte_size)
-                     VALUES (?1, NULL, 'body text', '[]', 0, NULL, NULL, '[]', ?2, 9)",
+                    "INSERT INTO email_body (email_id, html, text)
+                     VALUES (?1, NULL, 'body text')",
+                )
+                .storage()?;
+            let mut ins_body_meta = tx
+                .prepare(
+                    "INSERT INTO email_body_meta (email_id, attachments_json, has_remote_content, unsubscribe_json, calendar, bcc_json, last_accessed_at, byte_size)
+                     VALUES (?1, '[]', 0, NULL, NULL, '[]', ?2, 9)",
                 )
                 .storage()?;
             let mut ins_mt = tx
@@ -3297,7 +3303,8 @@ fn seed_large_multi_message_inbox(
                     ins_em
                         .execute(params![inbox, email_id, msg_seen])
                         .storage()?;
-                    ins_body
+                    ins_body.execute(params![email_id]).storage()?;
+                    ins_body_meta
                         .execute(params![email_id, received_at])
                         .storage()?;
                     latest_email_id = email_id;
@@ -4317,8 +4324,16 @@ fn get_burst_bundle_handles_malformed_ids_boundaries_legacy_nulls_and_chunked_at
     store
         .write(|tx| {
             tx.execute(
-                "INSERT INTO email_body (email_id, html, text, attachments_json, has_remote_content)
-                 SELECT e.id, NULL, 'body',
+                "INSERT INTO email_body (email_id, html, text)
+                 SELECT e.id, NULL, 'body'
+                 FROM email e
+                 WHERE e.stream_key = ?1",
+                params![chunk_stream_key],
+            )
+            .storage()?;
+            tx.execute(
+                "INSERT INTO email_body_meta (email_id, attachments_json, has_remote_content)
+                 SELECT e.id,
                    '[{\"index\":0,\"filename\":\"report.pdf\",\"mime_type\":\"application/pdf\",\"size\":128}]',
                    0
                  FROM email e
@@ -6256,4 +6271,175 @@ fn pinned_threads_ordered_most_recently_pinned_and_excluded_from_chronological_a
         .unwrap();
     assert_eq!(pinned_after_remote_unpin.len(), 1);
     assert_eq!(pinned_after_remote_unpin[0].thread_id, second.thread_id);
+}
+
+#[test]
+fn list_inbox_items_defers_lookahead_attachment_hydration_past_min_cutoff() {
+    let (store, _dir, inbox, _trash) = setup();
+    let base_ts: i64 = 1_766_000_000_000;
+    let stream_list = Some("Alerts <alerts.lists.example.org>");
+
+    // Two threads on page 1 (limit = 2) plus one retained lookahead thread within the 60s window,
+    // and one discarded lookahead thread far older than min_cutoff.
+    let mut m1 = automated_message(
+        1,
+        "lookahead-1@ops.example",
+        ("Alerts", "alerts@ops.example"),
+        "Alert #1",
+        base_ts,
+        stream_list,
+        false,
+    );
+    m1.headers.has_attachment = true;
+
+    let mut m2 = automated_message(
+        2,
+        "lookahead-2@ops.example",
+        ("Alerts", "alerts@ops.example"),
+        "Alert #2",
+        base_ts - 10_000,
+        stream_list,
+        false,
+    );
+    m2.headers.has_attachment = true;
+
+    let mut m3_retained = automated_message(
+        3,
+        "lookahead-3@ops.example",
+        ("Alerts", "alerts@ops.example"),
+        "Alert #3 retained",
+        base_ts - 20_000,
+        stream_list,
+        false,
+    );
+    m3_retained.headers.has_attachment = true;
+
+    let mut m4_discarded = automated_message(
+        4,
+        "lookahead-4@ops.example",
+        ("Alerts", "alerts@ops.example"),
+        "Alert #4 discarded",
+        base_ts - 600_000,
+        stream_list,
+        false,
+    );
+    m4_discarded.headers.has_attachment = true;
+
+    store
+        .insert_messages("alice", inbox, &[m1, m2, m3_retained, m4_discarded])
+        .unwrap();
+
+    let email_id_for_uid = |uid: u32| -> i64 {
+        let conn = store.read();
+        conn.query_row(
+            "SELECT email_id FROM email_mailbox WHERE mailbox_id = ?1 AND uid = ?2",
+            params![inbox, uid],
+            |row| row.get(0),
+        )
+        .unwrap()
+    };
+    let e1 = email_id_for_uid(1);
+    let e2 = email_id_for_uid(2);
+    let e3 = email_id_for_uid(3);
+    let e4 = email_id_for_uid(4);
+
+    let body_with_pdf = |name: &str| mail_model::RenderedBody {
+        html: None,
+        text: format!("body {name}"),
+        bcc: vec![],
+        attachments: vec![mail_model::Attachment {
+            index: 0,
+            filename: name.into(),
+            mime_type: "application/pdf".into(),
+            size: 512,
+        }],
+        has_remote_content: false,
+        unsubscribe: None,
+        calendar: None,
+    };
+    store.save_body(e1, &body_with_pdf("first.pdf")).unwrap();
+    store.save_body(e2, &body_with_pdf("second.pdf")).unwrap();
+    store.save_body(e3, &body_with_pdf("retained.pdf")).unwrap();
+    store
+        .save_body(e4, &body_with_pdf("discarded.pdf"))
+        .unwrap();
+
+    // Corrupt attachments_json on the discarded lookahead thread with non-UTF-8 bytes.
+    // If hydrate_thread_attachments were called before min_cutoff filtering, reading it
+    // as String would fail with a storage error.
+    store
+        .write(|tx| {
+            tx.execute(
+                "UPDATE email_body_meta SET attachments_json = X'FFFE' WHERE email_id = ?1",
+                [e4],
+            )
+            .storage()?;
+            Ok(())
+        })
+        .unwrap();
+
+    let config = mail_model::BurstBundleConfig {
+        window_ms: 60_000,
+        min_threads: 2,
+        ..mail_model::BurstBundleConfig::default()
+    };
+
+    // Page 1 with limit = 2 triggers lookahead, retains m3 (within window), and discards m4
+    // (past min_cutoff) without hydrating m4.
+    let page = store
+        .list_inbox_items(
+            mail_model::ThreadScope::Mailbox(inbox),
+            &mail_model::ThreadFilter::default(),
+            None,
+            None,
+            2,
+            &config,
+        )
+        .expect("discarded lookahead thread must not be hydrated");
+    assert_eq!(page.raw_thread_count, 3);
+    assert!(page.next_cursor.is_some());
+
+    let bundle_id = match page.items.as_slice() {
+        [
+            mail_model::InboxListItem::BurstBundle {
+                bundle_id,
+                total_count,
+                ..
+            },
+        ] => {
+            assert_eq!(*total_count, 3);
+            bundle_id.clone()
+        }
+        other => panic!("expected a single 3-thread burst bundle, got {other:?}"),
+    };
+
+    // Unbundling the burst bundle exposes all 3 retained threads (including retained lookahead m3)
+    // and confirms every retained thread received its exact attachment preview.
+    let unbundled_config = mail_model::BurstBundleConfig {
+        unbundled_bundle_ids: vec![bundle_id],
+        ..config
+    };
+    let unbundled_page = store
+        .list_inbox_items(
+            mail_model::ThreadScope::Mailbox(inbox),
+            &mail_model::ThreadFilter::default(),
+            None,
+            None,
+            2,
+            &unbundled_config,
+        )
+        .expect("unbundled list_inbox_items must still skip discarded lookahead thread");
+    assert_eq!(unbundled_page.items.len(), 3);
+    let filenames: Vec<String> = unbundled_page
+        .items
+        .iter()
+        .map(|item| match item {
+            mail_model::InboxListItem::SingleThread { thread } => {
+                assert_eq!(thread.attachments.len(), 1);
+                thread.attachments[0].filename.clone()
+            }
+            other => panic!("expected SingleThread when unbundled, got {other:?}"),
+        })
+        .collect();
+    assert_eq!(filenames, vec!["first.pdf", "second.pdf", "retained.pdf"]);
 }

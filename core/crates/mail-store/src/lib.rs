@@ -74,6 +74,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("migrations/0046_email_templates.sql"),
     include_str!("migrations/0047_pinned_threads.sql"),
     include_str!("migrations/0048_follow_up_reminders.sql"),
+    include_str!("migrations/0049_split_email_body_meta.sql"),
 ];
 
 pub struct Store {
