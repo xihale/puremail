@@ -814,4 +814,266 @@ class PushReceiversAndSyncTest {
             assertEquals(listOf(listOf(summaryId)), clearedStreamIds)
             assertEquals(null, undoManager.activeEntry.value)
         }
+
+    @Test
+    fun notificationActionWorker_deleteRoutesThroughRepositoryAndClearsPairedAndStaleStreamNotifications() =
+        runBlocking {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settings = InMemorySettingsRepository()
+            val scope = CoroutineScope(SupervisorJob())
+            val undoManager = UndoManager(scope)
+            val handledEmails = mutableListOf<List<String>>()
+            val clearedStreamIds = mutableListOf<List<Int>>()
+            val repo =
+                MailRepository(
+                    gateway = gateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settings,
+                    undoManager = undoManager,
+                    scope = scope,
+                    onEmailsHandled = { handledEmails.add(it.toList()) },
+                    onStreamNotificationsHandled = { clearedStreamIds.add(it.toList()) },
+                )
+            repo.boot()
+
+            val inboxThread = repo.listThreads(scope = ThreadScope.Unified, limit = 10).threads.first()
+            val targetEmail = repo.threadEmails(inboxThread.threadId, inboxThread.mailboxId).first()
+            val summaryId = NotificationPolicy.streamSummaryNotificationId(targetEmail.accountId, "list:alerts.example.org")
+
+            gateway.persistNotificationRoutingBatch(
+                streamStates =
+                    listOf(
+                        StreamNotificationState(
+                            accountId = targetEmail.accountId,
+                            streamKey = "list:alerts.example.org",
+                            burstCount = 1,
+                            windowStartedAt = 1_000L,
+                            lastAlertedAt = 1_000L,
+                            summaryNotificationId = summaryId,
+                            recentSubjects = listOf(targetEmail.subject.orEmpty()),
+                            burstEmailIds = listOf(targetEmail.id),
+                        ),
+                    ),
+                digestItems = emptyList(),
+            )
+
+            var cancelled = false
+            val failures = mutableListOf<Pair<String?, Boolean>>()
+            val result =
+                NotificationActionWorker.executeEmailActionAttempt(
+                    action = NotificationActionReceiver.ACTION_DELETE,
+                    emailId = targetEmail.id,
+                    mailboxId = inboxThread.mailboxId,
+                    subject = targetEmail.subject,
+                    runAttemptCount = 0,
+                    markRead = {},
+                    moveEmail = { id, fromMailboxId, destination ->
+                        assertEquals(Destination.Trash, destination)
+                        repo.moveEmails(
+                            emailIds = listOf(id),
+                            fromMailboxId = fromMailboxId,
+                            destination = destination,
+                            holdMs = 0,
+                        )
+                    },
+                    cancelNotification = { cancelled = true },
+                    notifyFailure = { subj, allowRetry -> failures += subj to allowRetry },
+                )
+
+            assertEquals(ListenableWorker.Result.success(), result)
+            assertTrue(cancelled)
+            assertTrue(failures.isEmpty())
+            assertEquals(listOf(listOf(targetEmail.id)), handledEmails)
+            assertEquals(listOf(listOf(summaryId)), clearedStreamIds)
+            assertEquals(null, undoManager.activeEntry.value)
+        }
+
+    @Test
+    fun notificationActionWorker_recoversMissingMailboxIdFromThreadMetadata() =
+        runBlocking {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settings = InMemorySettingsRepository()
+            val scope = CoroutineScope(SupervisorJob())
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(scope), scope)
+            repo.boot()
+
+            val inboxThread = repo.listThreads(scope = ThreadScope.Unified, limit = 10).threads.first()
+            val targetEmail = repo.threadEmails(inboxThread.threadId, inboxThread.mailboxId).first()
+
+            val recovered =
+                NotificationActionWorker.resolveMissingMailboxId(
+                    mailRepository = repo,
+                    emailId = targetEmail.id,
+                    threadId = inboxThread.threadId,
+                    accountId = null,
+                )
+            assertEquals(inboxThread.mailboxId, recovered.mailboxId)
+            assertEquals(targetEmail.subject?.trim()?.takeIf { it.isNotEmpty() }, recovered.subject)
+
+            val moved = mutableListOf<Triple<String, String, Destination>>()
+            var cancelled = false
+            val result =
+                NotificationActionWorker.executeEmailActionAttempt(
+                    action = NotificationActionReceiver.ACTION_ARCHIVE,
+                    emailId = targetEmail.id,
+                    mailboxId = null,
+                    subject = null,
+                    runAttemptCount = 0,
+                    resolveMissingMailboxId = {
+                        NotificationActionWorker
+                            .resolveMissingMailboxId(
+                                mailRepository = repo,
+                                emailId = targetEmail.id,
+                                threadId = inboxThread.threadId,
+                                accountId = targetEmail.accountId,
+                            ).mailboxId
+                    },
+                    markRead = {},
+                    moveEmail = { id, fromMailboxId, destination ->
+                        moved += Triple(id, fromMailboxId, destination)
+                    },
+                    cancelNotification = { cancelled = true },
+                    notifyFailure = { _, _ -> throw AssertionError("Should not notify failure when mailboxId recovers") },
+                )
+
+            assertEquals(ListenableWorker.Result.success(), result)
+            assertTrue(cancelled)
+            assertEquals(listOf(Triple(targetEmail.id, inboxThread.mailboxId, Destination.Archive)), moved)
+        }
+
+    @Test
+    fun notificationActionWorker_failsWithoutCancellingOrRetryingWhenMailboxIdUnresolvable() =
+        runBlocking {
+            for (action in listOf(NotificationActionReceiver.ACTION_ARCHIVE, NotificationActionReceiver.ACTION_DELETE)) {
+                for (missingMailboxId in listOf(null, "", "   ")) {
+                    var cancelled = false
+                    var moved = false
+                    val failures = mutableListOf<Pair<String?, Boolean>>()
+
+                    val result =
+                        NotificationActionWorker.executeEmailActionAttempt(
+                            action = action,
+                            emailId = "email-missing-mb",
+                            mailboxId = missingMailboxId,
+                            subject = "Quarterly Report",
+                            runAttemptCount = 0,
+                            resolveMissingMailboxId = { null },
+                            markRead = {},
+                            moveEmail = { _, _, _ -> moved = true },
+                            cancelNotification = { cancelled = true },
+                            notifyFailure = { subj, allowRetry -> failures += subj to allowRetry },
+                        )
+
+                    assertEquals(ListenableWorker.Result.failure(), result)
+                    assertFalse("Source notification must not be cancelled for $action", cancelled)
+                    assertFalse("Move must not run when mailboxId is missing for $action", moved)
+                    assertEquals(listOf("Quarterly Report" to false), failures)
+                }
+            }
+        }
+
+    @Test
+    fun notificationActionWorker_postsRetryableFailureAlertAfterExhaustingRetriesForAllQuickActions() =
+        runBlocking {
+            val emailActions =
+                listOf(
+                    NotificationActionReceiver.ACTION_MARK_READ,
+                    NotificationActionReceiver.ACTION_ARCHIVE,
+                    NotificationActionReceiver.ACTION_DELETE,
+                )
+            for (action in emailActions) {
+                var cancelled = false
+                val failures = mutableListOf<Pair<String?, Boolean>>()
+
+                for (attempt in 0 until NotificationActionWorker.MAX_RETRIES) {
+                    val retryResult =
+                        NotificationActionWorker.executeEmailActionAttempt(
+                            action = action,
+                            emailId = "email-1",
+                            mailboxId = "mb-inbox",
+                            subject = "Deploy notice",
+                            runAttemptCount = attempt,
+                            markRead = { throw IllegalStateException("Offline") },
+                            moveEmail = { _, _, _ -> throw IllegalStateException("Offline") },
+                            cancelNotification = { cancelled = true },
+                            notifyFailure = { subj, allowRetry -> failures += subj to allowRetry },
+                        )
+                    assertEquals(ListenableWorker.Result.retry(), retryResult)
+                }
+                assertFalse(cancelled)
+                assertTrue(failures.isEmpty())
+
+                val finalResult =
+                    NotificationActionWorker.executeEmailActionAttempt(
+                        action = action,
+                        emailId = "email-1",
+                        mailboxId = "mb-inbox",
+                        subject = "Deploy notice",
+                        runAttemptCount = NotificationActionWorker.MAX_RETRIES,
+                        markRead = { throw IllegalStateException("Offline") },
+                        moveEmail = { _, _, _ -> throw IllegalStateException("Offline") },
+                        cancelNotification = { cancelled = true },
+                        notifyFailure = { subj, allowRetry -> failures += subj to allowRetry },
+                    )
+                assertEquals(ListenableWorker.Result.failure(), finalResult)
+                assertFalse(cancelled)
+                assertEquals(listOf("Deploy notice" to true), failures)
+            }
+
+            val streamActions =
+                listOf(
+                    NotificationActionReceiver.ACTION_STREAM_TO_DIGEST,
+                    NotificationActionReceiver.ACTION_STREAM_TO_SILENT,
+                )
+            for (action in streamActions) {
+                var cancelled = false
+                val failures = mutableListOf<String>()
+
+                for (attempt in 0 until NotificationActionWorker.MAX_RETRIES) {
+                    val retryResult =
+                        NotificationActionWorker.executeStreamActionAttempt(
+                            action = action,
+                            accountId = "acc-1",
+                            streamKey = "list:ci.example.com",
+                            streamLabel = "GitHub CI",
+                            runAttemptCount = attempt,
+                            performAction = { throw IllegalStateException("Server unreachable") },
+                            cancelNotification = { cancelled = true },
+                            notifyFailure = { label -> failures += label },
+                        )
+                    assertEquals(ListenableWorker.Result.retry(), retryResult)
+                }
+                assertFalse(cancelled)
+                assertTrue(failures.isEmpty())
+
+                val finalResult =
+                    NotificationActionWorker.executeStreamActionAttempt(
+                        action = action,
+                        accountId = "acc-1",
+                        streamKey = "list:ci.example.com",
+                        streamLabel = "GitHub CI",
+                        runAttemptCount = NotificationActionWorker.MAX_RETRIES,
+                        performAction = { throw IllegalStateException("Server unreachable") },
+                        cancelNotification = { cancelled = true },
+                        notifyFailure = { label -> failures += label },
+                    )
+                assertEquals(ListenableWorker.Result.failure(), finalResult)
+                assertFalse(cancelled)
+                assertEquals(listOf("GitHub CI"), failures)
+            }
+        }
+
+    @Test
+    fun notificationActionReceiver_preservesStreamLabelInStreamModeWorkData() {
+        val work =
+            NotificationActionReceiver.resolveWorkerInputData(
+                action = NotificationActionReceiver.ACTION_STREAM_TO_DIGEST,
+                accountId = "acc-1",
+                streamKey = "list:ci.example.com",
+                streamLabel = "GitHub CI",
+                notificationId = 205_001,
+            )
+        assertNotNull(work)
+        assertEquals("GitHub CI", work!!.getString(NotificationActionReceiver.KEY_STREAM_LABEL))
+    }
 }

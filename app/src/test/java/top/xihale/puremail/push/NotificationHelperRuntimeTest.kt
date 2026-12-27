@@ -98,4 +98,101 @@ class NotificationHelperRuntimeTest {
         assertEquals(NotificationCompat.PRIORITY_HIGH, posted.priority)
         assertEquals(NotificationCompat.CATEGORY_ERROR, posted.category)
     }
+
+    @Test
+    fun notifyActionFailed_postsRetryableAlertOnSendFailuresChannel() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        val nm = app.getSystemService(NotificationManager::class.java)
+        val helper = NotificationHelper(app)
+
+        val retryIntent =
+            NotificationHelper.buildEmailActionRetryIntent(
+                context = app,
+                action = NotificationActionReceiver.ACTION_DELETE,
+                emailId = "email-99",
+                mailboxId = "mb-inbox",
+                threadId = "th-99",
+                accountId = "acc-1",
+                subject = "Quarterly Report",
+                notificationId = NotificationHelper.notificationIdForEmail("email-99"),
+            )
+        helper.notifyActionFailed(
+            action = NotificationActionReceiver.ACTION_DELETE,
+            targetId = "email-99",
+            targetLabel = "Quarterly Report",
+            retryIntent = retryIntent,
+        )
+
+        val expectedId = NotificationHelper.actionFailureNotificationId(NotificationActionReceiver.ACTION_DELETE, "email-99")
+        val posted = shadowOf(nm).getNotification(expectedId)
+        assertNotNull(posted)
+        assertEquals(NotificationHelper.CHANNEL_SEND_FAILURES, posted.channelId)
+        @Suppress("DEPRECATION")
+        assertEquals(NotificationCompat.PRIORITY_HIGH, posted.priority)
+        assertEquals(NotificationCompat.CATEGORY_ERROR, posted.category)
+        assertNotNull(posted.contentIntent)
+        assertEquals(1, posted.actions?.size ?: 0)
+        val retryAction = posted.actions[0]
+        val retryShadow = shadowOf(retryAction.actionIntent)
+        assertEquals(NotificationActionReceiver.ACTION_DELETE, retryShadow.savedIntent.action)
+        assertEquals("email-99", retryShadow.savedIntent.getStringExtra(NotificationHelper.EXTRA_EMAIL_ID))
+        assertEquals("mb-inbox", retryShadow.savedIntent.getStringExtra(NotificationHelper.EXTRA_MAILBOX_ID))
+        assertEquals(expectedId, retryShadow.savedIntent.getIntExtra(NotificationHelper.EXTRA_FAILURE_NOTIFICATION_ID, -1))
+    }
+
+    @Test
+    fun notifyActionFailed_omitsRetryActionWhenRetryIntentIsNull() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        val nm = app.getSystemService(NotificationManager::class.java)
+        val helper = NotificationHelper(app)
+
+        helper.notifyActionFailed(
+            action = NotificationActionReceiver.ACTION_ARCHIVE,
+            targetId = "email-missing-mb",
+            targetLabel = "Missing Mailbox Subject",
+            retryIntent = null,
+        )
+
+        val expectedId =
+            NotificationHelper.actionFailureNotificationId(
+                NotificationActionReceiver.ACTION_ARCHIVE,
+                "email-missing-mb",
+            )
+        val posted = shadowOf(nm).getNotification(expectedId)
+        assertNotNull(posted)
+        assertEquals(NotificationHelper.CHANNEL_SEND_FAILURES, posted.channelId)
+        assertNotNull(posted.contentIntent)
+        assertEquals(0, posted.actions?.size ?: 0)
+    }
+
+    @Test
+    fun notifyActionFailed_skipsPostingWithoutNotificationPermission() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            shadowOf(app).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        val nm = app.getSystemService(NotificationManager::class.java)
+        val helper = NotificationHelper(app)
+
+        helper.notifyActionFailed(
+            action = NotificationActionReceiver.ACTION_MARK_READ,
+            targetId = "email-denied",
+            targetLabel = "Blocked Alert",
+            retryIntent = null,
+        )
+
+        val expectedId =
+            NotificationHelper.actionFailureNotificationId(
+                NotificationActionReceiver.ACTION_MARK_READ,
+                "email-denied",
+            )
+        val posted = shadowOf(nm).getNotification(expectedId)
+        assertEquals(null, posted)
+    }
 }
