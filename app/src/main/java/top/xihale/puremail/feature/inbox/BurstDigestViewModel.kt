@@ -5,6 +5,8 @@ import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -366,35 +368,36 @@ class BurstDigestViewModel(
             bundleId: String,
             category: Category? = null,
         ): String = "burst_digest_${accountId}_${mailboxId}_${streamKey}_${bundleId}_${category?.name.orEmpty()}"
-    }
 
-    class Factory(
-        private val mailRepository: MailRepository,
-        private val settingsRepository: SettingsRepository,
-        private val accountId: String,
-        private val mailboxId: String,
-        private val streamKey: String,
-        private val bundleId: String,
-        private val category: Category? = null,
-        private val initialStreamLabel: String = "",
-        private val initialWindowStart: Double = 0.0,
-        private val initialWindowEnd: Double = 0.0,
-        private val initialMemberThreadIds: List<String> = emptyList(),
-    ) : ViewModelProvider.Factory {
-        @Suppress("UNCHECKED_CAST")
-        override fun <T : ViewModel> create(modelClass: Class<T>): T =
-            BurstDigestViewModel(
-                mailRepository = mailRepository,
-                settingsRepository = settingsRepository,
-                accountId = accountId,
-                mailboxId = mailboxId,
-                streamKey = streamKey,
-                bundleId = bundleId,
-                category = category,
-                initialStreamLabel = initialStreamLabel,
-                initialWindowStart = initialWindowStart,
-                initialWindowEnd = initialWindowEnd,
-                initialMemberThreadIds = initialMemberThreadIds,
-            ) as T
+        fun factory(
+            mailRepository: MailRepository,
+            settingsRepository: SettingsRepository,
+            accountId: String,
+            mailboxId: String,
+            streamKey: String,
+            bundleId: String,
+            category: Category? = null,
+            initialStreamLabel: String = "",
+            initialWindowStart: Double = 0.0,
+            initialWindowEnd: Double = 0.0,
+            initialMemberThreadIds: List<String> = emptyList(),
+        ): ViewModelProvider.Factory =
+            viewModelFactory {
+                initializer {
+                    BurstDigestViewModel(
+                        mailRepository = mailRepository,
+                        settingsRepository = settingsRepository,
+                        accountId = accountId,
+                        mailboxId = mailboxId,
+                        streamKey = streamKey,
+                        bundleId = bundleId,
+                        category = category,
+                        initialStreamLabel = initialStreamLabel,
+                        initialWindowStart = initialWindowStart,
+                        initialWindowEnd = initialWindowEnd,
+                        initialMemberThreadIds = initialMemberThreadIds,
+                    )
+                }
+            }
     }
 }
