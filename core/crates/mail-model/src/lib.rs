@@ -1196,6 +1196,18 @@ pub struct RemoteSearchResult {
     pub failed_accounts: Vec<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EmailTemplate {
+    pub id: i64,
+    pub title: String,
+    pub subject: Option<String>,
+    pub body: String,
+    pub account_id: Option<String>,
+    pub usage_count: u64,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
 #[cfg(test)]
 mod search_query_tests {
     use super::*;

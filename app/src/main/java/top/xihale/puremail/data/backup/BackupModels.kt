@@ -92,6 +92,23 @@ data class AccountBackup(
 }
 
 /**
+ * Serializable representation of a saved email template for `.ombak` archives.
+ *
+ * Account-scoped templates store the lowercase email address of the owning account so restoring
+ * on another device cleanly remaps to the newly minted account ID.
+ */
+@Serializable
+data class TemplateBackup(
+    val title: String,
+    val subject: String? = null,
+    val body: String,
+    val accountEmail: String? = null,
+    val usageCount: Long = 0L,
+    val createdAt: Long = 0L,
+    val updatedAt: Long = 0L,
+)
+
+/**
  * Versioned top-level schema for encrypted `.ombak` backups.
  *
  * All per-account settings are keyed by lowercase email address so restoring on a new device
@@ -109,6 +126,7 @@ data class BackupArchive(
     val defaultAccountEmail: String? = null,
     val silencedAccountEmails: Set<String> = emptySet(),
     val accountOrderEmails: List<String> = emptyList(),
+    val templates: List<TemplateBackup> = emptyList(),
 ) {
     companion object {
         const val CURRENT_SCHEMA_VERSION = 1

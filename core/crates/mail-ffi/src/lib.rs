@@ -209,6 +209,33 @@ pub struct SavedAttachmentResult {
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
+pub struct EmailTemplate {
+    pub id: String,
+    pub title: String,
+    pub subject: Option<String>,
+    pub body: String,
+    pub account_id: Option<String>,
+    pub usage_count: u64,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+impl From<mail_model::EmailTemplate> for EmailTemplate {
+    fn from(template: mail_model::EmailTemplate) -> EmailTemplate {
+        EmailTemplate {
+            id: template.id.to_string(),
+            title: template.title,
+            subject: template.subject,
+            body: template.body,
+            account_id: template.account_id,
+            usage_count: template.usage_count,
+            created_at: template.created_at,
+            updated_at: template.updated_at,
+        }
+    }
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
 pub struct Mailbox {
     pub id: String,
     pub account_id: String,
@@ -2717,6 +2744,64 @@ impl MailCore {
 
     pub fn set_background_watch(&self, enabled: bool) {
         self.engine.set_background_watch(enabled);
+    }
+
+    pub async fn list_templates(
+        &self,
+        account_id: Option<String>,
+    ) -> CoreResult<Vec<EmailTemplate>> {
+        self.blocking(move |engine| {
+            Ok(engine
+                .list_templates(account_id.as_deref())?
+                .into_iter()
+                .map(EmailTemplate::from)
+                .collect())
+        })
+        .await
+    }
+
+    pub async fn create_template(
+        &self,
+        title: String,
+        subject: Option<String>,
+        body: String,
+        account_id: Option<String>,
+    ) -> CoreResult<EmailTemplate> {
+        self.blocking(move |engine| {
+            engine
+                .create_template(&title, subject.as_deref(), &body, account_id.as_deref())
+                .map(EmailTemplate::from)
+        })
+        .await
+    }
+
+    pub async fn update_template(
+        &self,
+        id: String,
+        title: String,
+        subject: Option<String>,
+        body: String,
+        account_id: Option<String>,
+    ) -> CoreResult<EmailTemplate> {
+        let id = parse_id(&id)?;
+        self.blocking(move |engine| {
+            engine
+                .update_template(id, &title, subject.as_deref(), &body, account_id.as_deref())
+                .map(EmailTemplate::from)
+        })
+        .await
+    }
+
+    pub async fn delete_template(&self, id: String) -> CoreResult<bool> {
+        let id = parse_id(&id)?;
+        self.blocking(move |engine| engine.delete_template(id))
+            .await
+    }
+
+    pub async fn increment_template_usage(&self, id: String) -> CoreResult<EmailTemplate> {
+        let id = parse_id(&id)?;
+        self.blocking(move |engine| engine.increment_template_usage(id).map(EmailTemplate::from))
+            .await
     }
 }
 

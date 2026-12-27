@@ -32,6 +32,7 @@ import top.xihale.puremail.core.DigestItem
 import top.xihale.puremail.core.Draft
 import top.xihale.puremail.core.EmailMove
 import top.xihale.puremail.core.EmailSummary
+import top.xihale.puremail.core.EmailTemplate
 import top.xihale.puremail.core.FakeMailCoreGateway
 import top.xihale.puremail.core.InboxListItem
 import top.xihale.puremail.core.InboxListPage
@@ -601,6 +602,27 @@ internal class LazyMailCoreGateway(
     ): Category? = awaitGateway().threadCategory(mailboxId, threadId)
 
     override suspend fun pendingReminders(): List<String> = awaitGateway().pendingReminders()
+
+    override suspend fun listTemplates(accountId: String?): List<EmailTemplate> = awaitGateway().listTemplates(accountId)
+
+    override suspend fun createTemplate(
+        title: String,
+        subject: String?,
+        body: String,
+        accountId: String?,
+    ): EmailTemplate = awaitGateway().createTemplate(title, subject, body, accountId)
+
+    override suspend fun updateTemplate(
+        id: String,
+        title: String,
+        subject: String?,
+        body: String,
+        accountId: String?,
+    ): EmailTemplate = awaitGateway().updateTemplate(id, title, subject, body, accountId)
+
+    override suspend fun deleteTemplate(id: String): Boolean = awaitGateway().deleteTemplate(id)
+
+    override suspend fun incrementTemplateUsage(id: String): EmailTemplate = awaitGateway().incrementTemplateUsage(id)
 
     override suspend fun setThreadKeywords(
         mailboxId: String,

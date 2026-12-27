@@ -413,4 +413,25 @@ interface MailCoreGateway {
     fun onBackground()
 
     fun setBackgroundWatch(enabled: Boolean)
+
+    suspend fun listTemplates(accountId: String? = null): List<EmailTemplate>
+
+    suspend fun createTemplate(
+        title: String,
+        subject: String? = null,
+        body: String,
+        accountId: String? = null,
+    ): EmailTemplate
+
+    suspend fun updateTemplate(
+        id: String,
+        title: String,
+        subject: String? = null,
+        body: String,
+        accountId: String? = null,
+    ): EmailTemplate
+
+    suspend fun deleteTemplate(id: String): Boolean
+
+    suspend fun incrementTemplateUsage(id: String): EmailTemplate
 }

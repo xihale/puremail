@@ -23,6 +23,7 @@ class FakeMailCoreGateway(
     private val bodies = mutableMapOf<String, RenderedBody>()
     private val senderCategories = mutableMapOf<String, Category>()
     private val streamRules = mutableListOf<StreamRule>()
+    private val templates = mutableListOf<EmailTemplate>()
     private val reminders = mutableMapOf<String, Double>()
     private val remindedEmailIds = mutableSetOf<String>()
     private val pendingNewMail = mutableMapOf<String, MutableList<NewMessage>>()
@@ -2270,5 +2271,83 @@ class FakeMailCoreGateway(
 
     override fun setBackgroundWatch(enabled: Boolean) {
         backgroundWatchEnabled = enabled
+    }
+
+    override suspend fun listTemplates(accountId: String?): List<EmailTemplate> {
+        val scoped = accountId?.trim()?.takeIf { it.isNotEmpty() }
+        return templates
+            .filter { scoped == null || it.accountId == null || it.accountId == scoped }
+            .sortedWith(
+                compareByDescending<EmailTemplate> { it.usageCount }
+                    .thenByDescending { it.updatedAt }
+                    .thenByDescending { it.id.toLongOrNull() ?: 0L },
+            )
+    }
+
+    override suspend fun createTemplate(
+        title: String,
+        subject: String?,
+        body: String,
+        accountId: String?,
+    ): EmailTemplate {
+        val trimmedTitle = title.trim()
+        if (trimmedTitle.isEmpty()) {
+            throw MailCoreException.InvalidInput("template title cannot be empty")
+        }
+        val now = System.currentTimeMillis()
+        val template =
+            EmailTemplate(
+                id = idCounter.incrementAndGet().toString(),
+                title = trimmedTitle,
+                subject = subject?.trim()?.takeIf { it.isNotEmpty() },
+                body = body,
+                accountId = accountId?.trim()?.takeIf { it.isNotEmpty() },
+                usageCount = 0L,
+                createdAt = now,
+                updatedAt = now,
+            )
+        templates += template
+        return template
+    }
+
+    override suspend fun updateTemplate(
+        id: String,
+        title: String,
+        subject: String?,
+        body: String,
+        accountId: String?,
+    ): EmailTemplate {
+        val trimmedTitle = title.trim()
+        if (trimmedTitle.isEmpty()) {
+            throw MailCoreException.InvalidInput("template title cannot be empty")
+        }
+        val index = templates.indexOfFirst { it.id == id }
+        if (index < 0) throw MailCoreException.NotFound()
+        val existing = templates[index]
+        val updated =
+            existing.copy(
+                title = trimmedTitle,
+                subject = subject?.trim()?.takeIf { it.isNotEmpty() },
+                body = body,
+                accountId = accountId?.trim()?.takeIf { it.isNotEmpty() },
+                updatedAt = System.currentTimeMillis(),
+            )
+        templates[index] = updated
+        return updated
+    }
+
+    override suspend fun deleteTemplate(id: String): Boolean = templates.removeAll { it.id == id }
+
+    override suspend fun incrementTemplateUsage(id: String): EmailTemplate {
+        val index = templates.indexOfFirst { it.id == id }
+        if (index < 0) throw MailCoreException.NotFound()
+        val existing = templates[index]
+        val updated =
+            existing.copy(
+                usageCount = existing.usageCount + 1L,
+                updatedAt = System.currentTimeMillis(),
+            )
+        templates[index] = updated
+        return updated
     }
 }

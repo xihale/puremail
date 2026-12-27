@@ -43,6 +43,7 @@ import top.xihale.puremail.core.Address
 import top.xihale.puremail.core.Attachment
 import top.xihale.puremail.core.Draft
 import top.xihale.puremail.core.EmailSummary
+import top.xihale.puremail.core.EmailTemplate
 import top.xihale.puremail.core.MailCoreException
 import top.xihale.puremail.core.OutgoingAttachment
 import top.xihale.puremail.data.DeviceContactsRepository
@@ -336,6 +337,13 @@ sealed interface ComposeStatus {
 }
 
 @Immutable
+data class PendingTemplateInsertion(
+    val template: EmailTemplate,
+    val resolvedSubject: String?,
+    val resolvedBody: String,
+)
+
+@Immutable
 data class ComposeUiState(
     val mode: ComposeMode = ComposeMode.NEW,
     val accounts: List<Account> = emptyList(),
@@ -379,6 +387,13 @@ data class ComposeUiState(
     @StringRes val errorResId: Int? = null,
     val errorArg: String? = null,
     val hasUnsavedChanges: Boolean = false,
+    val templates: List<EmailTemplate> = emptyList(),
+    val templateSearchQuery: String = "",
+    val showTemplatePicker: Boolean = false,
+    val pendingPlaceholderTemplate: EmailTemplate? = null,
+    val pendingSubjectReplaceConfirmation: PendingTemplateInsertion? = null,
+    val showSaveTemplateDialog: Boolean = false,
+    @StringRes val templateFeedbackResId: Int? = null,
 ) {
     val isLoading: Boolean get() = status is ComposeStatus.Loading
     val isSending: Boolean get() = status is ComposeStatus.Sending
@@ -502,6 +517,7 @@ class ComposeViewModel(
         }
         observeDraftSavedEvents()
         observeContactsSettings()
+        observeTemplates()
         initialize()
     }
 
@@ -544,6 +560,27 @@ class ComposeViewModel(
             }
         }
     }
+
+    private fun observeTemplates() {
+        viewModelScope.launch {
+            mailRepository.templates.collect { allTemplates ->
+                val accountId = _uiState.value.selectedAccountId
+                val scoped = filterTemplatesForAccount(allTemplates, accountId)
+                _uiState.update { it.copy(templates = scoped) }
+            }
+        }
+        viewModelScope.launch {
+            runSuspendCatching { mailRepository.refreshTemplates() }
+        }
+    }
+
+    private fun filterTemplatesForAccount(
+        allTemplates: List<EmailTemplate>,
+        accountId: String?,
+    ): List<EmailTemplate> =
+        allTemplates.filter { template ->
+            template.accountId == null || accountId == null || template.accountId == accountId
+        }
 
     private fun observeDraftSavedEvents() {
         viewModelScope.launch {
@@ -1290,6 +1327,7 @@ class ComposeViewModel(
                 availableFromIdentities = identities,
                 selectedFrom = identities.firstOrNull(),
                 signature = signature,
+                templates = filterTemplatesForAccount(mailRepository.templates.value, account.id),
                 hasUnsavedChanges = true,
                 draftSaveStatus = clearedDraftSaveStatus(it.draftSaveStatus),
                 error = null,
@@ -1905,6 +1943,205 @@ class ComposeViewModel(
             )
         }
         onDraftContentMutated()
+    }
+
+    fun openTemplatePicker() {
+        _uiState.update {
+            it.copy(
+                showTemplatePicker = true,
+                templateSearchQuery = "",
+                templates = filterTemplatesForAccount(mailRepository.templates.value, it.selectedAccountId),
+            )
+        }
+        viewModelScope.launch {
+            runSuspendCatching { mailRepository.refreshTemplates() }
+        }
+    }
+
+    fun dismissTemplatePicker() {
+        _uiState.update { it.copy(showTemplatePicker = false) }
+    }
+
+    fun updateTemplateSearchQuery(query: String) {
+        _uiState.update { it.copy(templateSearchQuery = query) }
+    }
+
+    fun selectTemplate(template: EmailTemplate) {
+        val placeholders = TemplatePlaceholders.extract(template.subject, template.body)
+        if (placeholders.isNotEmpty()) {
+            _uiState.update {
+                it.copy(
+                    showTemplatePicker = false,
+                    pendingPlaceholderTemplate = template,
+                )
+            }
+        } else {
+            _uiState.update { it.copy(showTemplatePicker = false) }
+            prepareTemplateInsertion(
+                template = template,
+                resolvedSubject = template.subject,
+                resolvedBody = template.body,
+            )
+        }
+    }
+
+    fun dismissPlaceholderPrompt() {
+        _uiState.update { it.copy(pendingPlaceholderTemplate = null) }
+    }
+
+    fun confirmPlaceholderValues(values: Map<String, String>) {
+        val template = _uiState.value.pendingPlaceholderTemplate ?: return
+        val resolvedSubject = template.subject?.let { TemplatePlaceholders.substitute(it, values) }
+        val resolvedBody = TemplatePlaceholders.substitute(template.body, values)
+        _uiState.update { it.copy(pendingPlaceholderTemplate = null) }
+        prepareTemplateInsertion(
+            template = template,
+            resolvedSubject = resolvedSubject,
+            resolvedBody = resolvedBody,
+        )
+    }
+
+    private fun prepareTemplateInsertion(
+        template: EmailTemplate,
+        resolvedSubject: String?,
+        resolvedBody: String,
+    ) {
+        val normalizedSubject = resolvedSubject?.trim()?.takeIf { it.isNotEmpty() }
+        val currentSubject = _uiState.value.subject
+        if (normalizedSubject != null && currentSubject.isNotBlank() && currentSubject.trim() != normalizedSubject) {
+            _uiState.update {
+                it.copy(
+                    pendingSubjectReplaceConfirmation =
+                        PendingTemplateInsertion(
+                            template = template,
+                            resolvedSubject = normalizedSubject,
+                            resolvedBody = resolvedBody,
+                        ),
+                )
+            }
+        } else {
+            applyTemplateInsertion(
+                template = template,
+                resolvedSubject = normalizedSubject,
+                resolvedBody = resolvedBody,
+                replaceSubject = currentSubject.isBlank() && normalizedSubject != null,
+            )
+        }
+    }
+
+    fun dismissSubjectReplaceConfirmation() {
+        _uiState.update { it.copy(pendingSubjectReplaceConfirmation = null) }
+    }
+
+    fun confirmSubjectReplacement(replaceSubject: Boolean) {
+        val pending = _uiState.value.pendingSubjectReplaceConfirmation ?: return
+        _uiState.update { it.copy(pendingSubjectReplaceConfirmation = null) }
+        applyTemplateInsertion(
+            template = pending.template,
+            resolvedSubject = pending.resolvedSubject,
+            resolvedBody = pending.resolvedBody,
+            replaceSubject = replaceSubject,
+        )
+    }
+
+    private fun applyTemplateInsertion(
+        template: EmailTemplate,
+        resolvedSubject: String?,
+        resolvedBody: String,
+        replaceSubject: Boolean,
+    ) {
+        val current = _uiState.value.bodyValue
+        val start = current.selection.min.coerceIn(0, current.text.length)
+        val end = current.selection.max.coerceIn(start, current.text.length)
+        val updatedText =
+            buildString(current.text.length - (end - start) + resolvedBody.length) {
+                append(current.text, 0, start)
+                append(resolvedBody)
+                append(current.text, end, current.text.length)
+            }
+        val newCursor = start + resolvedBody.length
+        val updatedBodyValue =
+            TextFieldValue(
+                text = updatedText,
+                selection = TextRange(newCursor),
+            )
+        val bodyChanged = updatedText != current.text
+        if (bodyChanged) {
+            pushBodyHistory(current)
+        }
+        val shouldApplySubject = replaceSubject && !resolvedSubject.isNullOrBlank()
+        _uiState.update { state ->
+            state.copy(
+                subject = if (shouldApplySubject) resolvedSubject.orEmpty() else state.subject,
+                body = updatedBodyValue.text,
+                bodyValue = updatedBodyValue,
+                canUndoBody = bodyHistory.isNotEmpty(),
+                hasUnsavedChanges = state.hasUnsavedChanges || bodyChanged || shouldApplySubject,
+                draftSaveStatus =
+                    if (bodyChanged || shouldApplySubject) {
+                        clearedDraftSaveStatus(state.draftSaveStatus)
+                    } else {
+                        state.draftSaveStatus
+                    },
+                error = null,
+                errorResId = null,
+                errorArg = null,
+            )
+        }
+        if (bodyChanged || shouldApplySubject) {
+            onDraftContentMutated()
+        }
+        viewModelScope.launch {
+            runSuspendCatching { mailRepository.incrementTemplateUsage(template.id) }
+        }
+    }
+
+    fun openSaveTemplateDialog() {
+        _uiState.update {
+            it.copy(
+                showTemplatePicker = false,
+                showSaveTemplateDialog = true,
+            )
+        }
+    }
+
+    fun dismissSaveTemplateDialog() {
+        _uiState.update { it.copy(showSaveTemplateDialog = false) }
+    }
+
+    fun saveAsTemplate(
+        title: String,
+        subject: String?,
+        body: String,
+        scopeToCurrentAccount: Boolean,
+    ) {
+        val trimmedTitle = title.trim()
+        if (trimmedTitle.isEmpty()) return
+        val accountId = if (scopeToCurrentAccount) _uiState.value.selectedAccountId else null
+        _uiState.update { it.copy(showSaveTemplateDialog = false) }
+        viewModelScope.launch {
+            runSuspendCatching {
+                mailRepository.createTemplate(
+                    title = trimmedTitle,
+                    subject = subject?.trim()?.takeIf { it.isNotEmpty() },
+                    body = body,
+                    accountId = accountId,
+                )
+            }.onSuccess {
+                _uiState.update { it.copy(templateFeedbackResId = R.string.compose_template_saved_toast) }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        error = err.message,
+                        errorResId = R.string.compose_template_save_failed,
+                    )
+                }
+            }
+        }
+    }
+
+    fun clearTemplateFeedback() {
+        _uiState.update { it.copy(templateFeedbackResId = null) }
     }
 
     fun updateQuotedText(text: String) {
