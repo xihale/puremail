@@ -692,8 +692,13 @@ fn migration_0038_migrates_legacy_stream_notification_state_and_drops_delivery_m
     drop(conn);
 
     let burst_state = store
-        .stream_notification_state("acc-1", "list:eng.example.org")
+        .stream_notification_states(&[mail_model::StreamStateKey {
+            account_id: "acc-1".into(),
+            stream_key: "list:eng.example.org".into(),
+        }])
         .unwrap()
+        .into_iter()
+        .next()
         .expect("runtime burst state should be preserved");
     assert_eq!(burst_state.window_started_at, 1000);
     assert_eq!(burst_state.last_alerted_at, 1500);
@@ -1056,19 +1061,21 @@ fn migration_0045_adds_fk_cascade_indexes_and_eliminates_cascade_scans() {
         .collect();
     store.insert_messages("alice", inbox, &batch).unwrap();
     let taken = store.take_new_mail("alice").unwrap();
-    for msg in &taken {
-        store
-            .enqueue_digest_item(
-                "alice",
-                msg.email.id,
-                "sender:alerts@x.org",
-                msg.email.thread_id,
-                inbox,
-                mail_model::Category::Updates,
-                5_000,
-            )
-            .unwrap();
-    }
+    let digest_items: Vec<mail_model::DigestEnqueueItem> = taken
+        .iter()
+        .map(|msg| mail_model::DigestEnqueueItem {
+            account_id: "alice".into(),
+            email_id: msg.email.id,
+            stream_key: "sender:alerts@x.org".into(),
+            thread_id: msg.email.thread_id,
+            mailbox_id: inbox,
+            category: mail_model::Category::Updates,
+            scheduled_for: 5_000,
+        })
+        .collect();
+    store
+        .persist_notification_routing_batch(&[], &digest_items)
+        .unwrap();
 
     let explain = |conn: &Connection, sql: &str, params: &[i64]| -> Vec<String> {
         let mut stmt = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();

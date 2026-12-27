@@ -16,6 +16,7 @@ import org.junit.Test
 import top.xihale.puremail.core.Category
 import top.xihale.puremail.core.DeliveryMode
 import top.xihale.puremail.core.Destination
+import top.xihale.puremail.core.DigestEnqueueItem
 import top.xihale.puremail.core.DigestItem
 import top.xihale.puremail.core.Draft
 import top.xihale.puremail.core.EmailSummary
@@ -247,14 +248,20 @@ class PushReceiversAndSyncTest {
                 deliveryMode = DeliveryMode.SCHEDULED_DIGEST,
             )
             assertTrue(gateway.hasScheduledDigestActivity())
-            gateway.enqueueDigestItem(
-                accountId = "acc-1",
-                emailId = "email-2",
-                streamKey = "list:updates.example.org",
-                threadId = "th-1",
-                mailboxId = "mb-1",
-                category = Category.UPDATES,
-                scheduledFor = 5_000L,
+            gateway.persistNotificationRoutingBatch(
+                streamStates = emptyList(),
+                digestItems =
+                    listOf(
+                        DigestEnqueueItem(
+                            accountId = "acc-1",
+                            emailId = "email-2",
+                            streamKey = "list:updates.example.org",
+                            threadId = "th-1",
+                            mailboxId = "mb-1",
+                            category = Category.UPDATES,
+                            scheduledFor = 5_000L,
+                        ),
+                    ),
             )
             assertTrue(gateway.drainDueDigestItems(4_999L).isEmpty())
             val drained = gateway.drainDueDigestItems(5_000L)
@@ -780,17 +787,21 @@ class PushReceiversAndSyncTest {
             val targetEmail = threadEmails.first()
             val summaryId = NotificationPolicy.streamSummaryNotificationId(targetEmail.accountId, "list:ci.example.org")
 
-            gateway.upsertStreamNotificationState(
-                StreamNotificationState(
-                    accountId = targetEmail.accountId,
-                    streamKey = "list:ci.example.org",
-                    burstCount = 1,
-                    windowStartedAt = 1_000L,
-                    lastAlertedAt = 1_000L,
-                    summaryNotificationId = summaryId,
-                    recentSubjects = listOf(targetEmail.subject.orEmpty()),
-                    burstEmailIds = listOf(targetEmail.id),
-                ),
+            gateway.persistNotificationRoutingBatch(
+                streamStates =
+                    listOf(
+                        StreamNotificationState(
+                            accountId = targetEmail.accountId,
+                            streamKey = "list:ci.example.org",
+                            burstCount = 1,
+                            windowStartedAt = 1_000L,
+                            lastAlertedAt = 1_000L,
+                            summaryNotificationId = summaryId,
+                            recentSubjects = listOf(targetEmail.subject.orEmpty()),
+                            burstEmailIds = listOf(targetEmail.id),
+                        ),
+                    ),
+                digestItems = emptyList(),
             )
 
             repo.moveEmails(

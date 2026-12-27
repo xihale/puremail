@@ -1016,19 +1016,7 @@ class FakeMailCoreGateway(
         }
     }
 
-    override suspend fun streamNotificationState(
-        accountId: String,
-        streamKey: String,
-    ): StreamNotificationState? = fakeStreamStates[accountId to streamKey]
-
     override suspend fun streamNotificationStates(keys: List<StreamStateKey>): List<StreamNotificationState> = keys.distinct().mapNotNull { key -> fakeStreamStates[key.accountId to key.streamKey] }
-
-    override suspend fun upsertStreamNotificationState(state: StreamNotificationState) {
-        fakeStreamStates[state.accountId to state.streamKey] =
-            state.copy(
-                recentSubjects = state.recentSubjects.take(6),
-            )
-    }
 
     override suspend fun persistNotificationRoutingBatch(
         streamStates: List<StreamNotificationState>,
@@ -1093,28 +1081,6 @@ class FakeMailCoreGateway(
     override suspend fun hasScheduledDigestActivity(): Boolean =
         streamRules.any { it.deliveryMode == DeliveryMode.SCHEDULED_DIGEST } ||
             fakeDigestQueue.isNotEmpty()
-
-    override suspend fun enqueueDigestItem(
-        accountId: String,
-        emailId: String,
-        streamKey: String,
-        threadId: String,
-        mailboxId: String,
-        category: Category,
-        scheduledFor: Long,
-    ) {
-        val msg =
-            fakeNotificationQueue[emailId] ?: emails[emailId]?.let {
-                NewMessage(mailboxId = mailboxId, email = it, category = category)
-            } ?: return
-        fakeDigestQueue[accountId to emailId] =
-            DigestItem(
-                streamKey = streamKey,
-                enqueuedAt = System.currentTimeMillis(),
-                scheduledFor = scheduledFor,
-                message = msg,
-            )
-    }
 
     override suspend fun drainDueDigestItems(nowMs: Long): List<DigestItem> {
         val due =

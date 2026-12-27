@@ -466,14 +466,7 @@ internal class LazyMailCoreGateway(
 
     override suspend fun acknowledgeNotifications(emailIds: List<String>) = awaitGateway().acknowledgeNotifications(emailIds)
 
-    override suspend fun streamNotificationState(
-        accountId: String,
-        streamKey: String,
-    ): StreamNotificationState? = awaitGateway().streamNotificationState(accountId, streamKey)
-
     override suspend fun streamNotificationStates(keys: List<StreamStateKey>): List<StreamNotificationState> = awaitGateway().streamNotificationStates(keys)
-
-    override suspend fun upsertStreamNotificationState(state: StreamNotificationState) = awaitGateway().upsertStreamNotificationState(state)
 
     override suspend fun persistNotificationRoutingBatch(
         streamStates: List<StreamNotificationState>,
@@ -483,24 +476,6 @@ internal class LazyMailCoreGateway(
     override suspend fun resolveStaleStreamSummaryIds(handledEmailIds: List<String>): List<Int> = awaitGateway().resolveStaleStreamSummaryIds(handledEmailIds)
 
     override suspend fun hasScheduledDigestActivity(): Boolean = awaitGateway().hasScheduledDigestActivity()
-
-    override suspend fun enqueueDigestItem(
-        accountId: String,
-        emailId: String,
-        streamKey: String,
-        threadId: String,
-        mailboxId: String,
-        category: Category,
-        scheduledFor: Long,
-    ) = awaitGateway().enqueueDigestItem(
-        accountId = accountId,
-        emailId = emailId,
-        streamKey = streamKey,
-        threadId = threadId,
-        mailboxId = mailboxId,
-        category = category,
-        scheduledFor = scheduledFor,
-    )
 
     override suspend fun drainDueDigestItems(nowMs: Long): List<DigestItem> = awaitGateway().drainDueDigestItems(nowMs)
 

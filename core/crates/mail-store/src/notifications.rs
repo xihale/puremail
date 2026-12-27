@@ -4,7 +4,7 @@ use mail_model::{
     Category, DigestEnqueueItem, DigestItem, NewMessage, Result, StreamNotificationState,
     StreamStateKey, now_millis,
 };
-use rusqlite::{OptionalExtension, params, params_from_iter};
+use rusqlite::{params, params_from_iter};
 
 use crate::{
     EMAIL_COLUMNS, NEW_MESSAGE_COLUMN_COUNT, StorageResult, Store, new_message_from_row,
@@ -133,28 +133,6 @@ impl Store {
         })
     }
 
-    pub fn stream_notification_state(
-        &self,
-        account_id: &str,
-        stream_key: &str,
-    ) -> Result<Option<StreamNotificationState>> {
-        self.read()
-            .prepare_cached(
-                "SELECT account_id, stream_key, window_started_at,
-                        last_alerted_at, burst_count, summary_notification_id,
-                        recent_subjects_json, burst_email_ids_json
-                 FROM stream_notification_state
-                 WHERE account_id = ?1 AND stream_key = ?2",
-            )
-            .storage()?
-            .query_row(
-                params![account_id, stream_key],
-                stream_notification_state_from_row,
-            )
-            .optional()
-            .storage()
-    }
-
     /// Loads existing `StreamNotificationState` rows for a deduplicated set of
     /// `(account_id, stream_key)` pairs in a single SQLite read query (chunked only
     /// if a caller supplies more than 400 distinct keys).
@@ -200,28 +178,6 @@ impl Store {
             results.extend(rows);
         }
         Ok(results)
-    }
-
-    pub fn upsert_stream_notification_state(&self, state: &StreamNotificationState) -> Result<()> {
-        let (recent_subjects_json, burst_email_ids_json) = serialize_stream_state_json(state);
-
-        self.write(|transaction| {
-            transaction
-                .prepare_cached(UPSERT_STREAM_NOTIFICATION_STATE_SQL)
-                .storage()?
-                .execute(params![
-                    state.account_id,
-                    state.stream_key,
-                    state.window_started_at,
-                    state.last_alerted_at,
-                    i64::from(state.burst_count),
-                    state.summary_notification_id,
-                    recent_subjects_json,
-                    burst_email_ids_json,
-                ])
-                .storage()?;
-            Ok(())
-        })
     }
 
     /// Atomically upserts all modified `StreamNotificationState` rows and inserts all
@@ -448,37 +404,6 @@ impl Store {
                 |row| row.get(0),
             )
             .storage()
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub fn enqueue_digest_item(
-        &self,
-        account_id: &str,
-        email_id: i64,
-        stream_key: &str,
-        thread_id: i64,
-        mailbox_id: i64,
-        category: Category,
-        scheduled_for: i64,
-    ) -> Result<()> {
-        let enqueued_at = now_millis();
-        self.write(|transaction| {
-            transaction
-                .prepare_cached(ENQUEUE_DIGEST_ITEM_SQL)
-                .storage()?
-                .execute(params![
-                    account_id,
-                    email_id,
-                    stream_key,
-                    thread_id,
-                    mailbox_id,
-                    category.code(),
-                    enqueued_at,
-                    scheduled_for,
-                ])
-                .storage()?;
-            Ok(())
-        })
     }
 
     /// Atomically returns all undelivered, still-unread due digest items (`scheduled_for <= now_ms`),
@@ -751,25 +676,28 @@ mod tests {
         assert_eq!(taken.len(), 2);
 
         store
-            .enqueue_digest_item(
-                "acc-1",
-                taken[0].email.id,
-                "sender:notify@alerts.example.test|updates|auto",
-                taken[0].email.thread_id,
-                inbox_id,
-                Category::Updates,
-                1_000,
-            )
-            .unwrap();
-        store
-            .enqueue_digest_item(
-                "acc-1",
-                taken[1].email.id,
-                "sender:notify@alerts.example.test|updates|auto",
-                taken[1].email.thread_id,
-                inbox_id,
-                Category::Updates,
-                5_000,
+            .persist_notification_routing_batch(
+                &[],
+                &[
+                    DigestEnqueueItem {
+                        account_id: "acc-1".into(),
+                        email_id: taken[0].email.id,
+                        stream_key: "sender:notify@alerts.example.test|updates|auto".into(),
+                        thread_id: taken[0].email.thread_id,
+                        mailbox_id: inbox_id,
+                        category: Category::Updates,
+                        scheduled_for: 1_000,
+                    },
+                    DigestEnqueueItem {
+                        account_id: "acc-1".into(),
+                        email_id: taken[1].email.id,
+                        stream_key: "sender:notify@alerts.example.test|updates|auto".into(),
+                        thread_id: taken[1].email.thread_id,
+                        mailbox_id: inbox_id,
+                        category: Category::Updates,
+                        scheduled_for: 5_000,
+                    },
+                ],
             )
             .unwrap();
         assert!(store.has_scheduled_digest_activity().unwrap());
@@ -829,14 +757,17 @@ mod tests {
 
         // Enqueue and drain the old row so delivered_at = old_delivered_at.
         store
-            .enqueue_digest_item(
-                "acc-1",
-                old_email.id,
-                stream_key,
-                old_email.thread_id,
-                inbox_id,
-                Category::Updates,
-                old_delivered_at - 1_000,
+            .persist_notification_routing_batch(
+                &[],
+                &[DigestEnqueueItem {
+                    account_id: "acc-1".into(),
+                    email_id: old_email.id,
+                    stream_key: stream_key.into(),
+                    thread_id: old_email.thread_id,
+                    mailbox_id: inbox_id,
+                    category: Category::Updates,
+                    scheduled_for: old_delivered_at - 1_000,
+                }],
             )
             .unwrap();
         assert_eq!(
@@ -849,14 +780,17 @@ mod tests {
 
         // Enqueue and drain the exact-boundary row so delivered_at = drain_now - retention.
         store
-            .enqueue_digest_item(
-                "acc-1",
-                boundary_email.id,
-                stream_key,
-                boundary_email.thread_id,
-                inbox_id,
-                Category::Updates,
-                boundary_delivered_at - 1_000,
+            .persist_notification_routing_batch(
+                &[],
+                &[DigestEnqueueItem {
+                    account_id: "acc-1".into(),
+                    email_id: boundary_email.id,
+                    stream_key: stream_key.into(),
+                    thread_id: boundary_email.thread_id,
+                    mailbox_id: inbox_id,
+                    category: Category::Updates,
+                    scheduled_for: boundary_delivered_at - 1_000,
+                }],
             )
             .unwrap();
         assert_eq!(
@@ -869,14 +803,17 @@ mod tests {
 
         // Enqueue and drain the recent row so delivered_at = recent_delivered_at.
         store
-            .enqueue_digest_item(
-                "acc-1",
-                recent_email.id,
-                stream_key,
-                recent_email.thread_id,
-                inbox_id,
-                Category::Updates,
-                recent_delivered_at - 1_000,
+            .persist_notification_routing_batch(
+                &[],
+                &[DigestEnqueueItem {
+                    account_id: "acc-1".into(),
+                    email_id: recent_email.id,
+                    stream_key: stream_key.into(),
+                    thread_id: recent_email.thread_id,
+                    mailbox_id: inbox_id,
+                    category: Category::Updates,
+                    scheduled_for: recent_delivered_at - 1_000,
+                }],
             )
             .unwrap();
         assert_eq!(
@@ -889,14 +826,17 @@ mod tests {
 
         // Enqueue a future undelivered row.
         store
-            .enqueue_digest_item(
-                "acc-1",
-                future_email.id,
-                stream_key,
-                future_email.thread_id,
-                inbox_id,
-                Category::Updates,
-                future_scheduled_for,
+            .persist_notification_routing_batch(
+                &[],
+                &[DigestEnqueueItem {
+                    account_id: "acc-1".into(),
+                    email_id: future_email.id,
+                    stream_key: stream_key.into(),
+                    thread_id: future_email.thread_id,
+                    mailbox_id: inbox_id,
+                    category: Category::Updates,
+                    scheduled_for: future_scheduled_for,
+                }],
             )
             .unwrap();
 
@@ -926,14 +866,17 @@ mod tests {
         // Re-enqueueing a recently delivered email within the retention window must preserve
         // delivered_at and NOT re-deliver it.
         store
-            .enqueue_digest_item(
-                "acc-1",
-                recent_email.id,
-                stream_key,
-                recent_email.thread_id,
-                inbox_id,
-                Category::Updates,
-                drain_now,
+            .persist_notification_routing_batch(
+                &[],
+                &[DigestEnqueueItem {
+                    account_id: "acc-1".into(),
+                    email_id: recent_email.id,
+                    stream_key: stream_key.into(),
+                    thread_id: recent_email.thread_id,
+                    mailbox_id: inbox_id,
+                    category: Category::Updates,
+                    scheduled_for: drain_now,
+                }],
             )
             .unwrap();
         assert!(
@@ -970,17 +913,32 @@ mod tests {
         assert_eq!(taken.len(), 2);
 
         let stream_key = "sender:notify@alerts.example.test";
-        store
-            .upsert_stream_notification_state(&StreamNotificationState {
+        let digest_items: Vec<DigestEnqueueItem> = taken
+            .iter()
+            .map(|msg| DigestEnqueueItem {
                 account_id: "acc-1".into(),
+                email_id: msg.email.id,
                 stream_key: stream_key.into(),
-                window_started_at: now,
-                last_alerted_at: now,
-                burst_count: 3,
-                summary_notification_id: 42_001,
-                recent_subjects: vec!["Delete email".into()],
-                burst_email_ids: vec![taken[0].email.id],
+                thread_id: msg.email.thread_id,
+                mailbox_id: inbox_id,
+                category: msg.category,
+                scheduled_for: 1_000,
             })
+            .collect();
+        store
+            .persist_notification_routing_batch(
+                &[StreamNotificationState {
+                    account_id: "acc-1".into(),
+                    stream_key: stream_key.into(),
+                    window_started_at: now,
+                    last_alerted_at: now,
+                    burst_count: 3,
+                    summary_notification_id: 42_001,
+                    recent_subjects: vec!["Delete email".into()],
+                    burst_email_ids: vec![taken[0].email.id],
+                }],
+                &digest_items,
+            )
             .unwrap();
         store
             .set_stream_rule(
@@ -991,19 +949,6 @@ mod tests {
                 now,
             )
             .unwrap();
-        for msg in &taken {
-            store
-                .enqueue_digest_item(
-                    "acc-1",
-                    msg.email.id,
-                    stream_key,
-                    msg.email.thread_id,
-                    inbox_id,
-                    msg.category,
-                    1_000,
-                )
-                .unwrap();
-        }
 
         // Removing UID 20 deletes the first email and cascades to notification_queue & digest_queue.
         store.remove_uids(inbox_id, &[20]).unwrap();
@@ -1016,9 +961,12 @@ mod tests {
         assert!(store.pending_notifications(None).unwrap().is_empty());
         assert!(
             store
-                .stream_notification_state("acc-1", stream_key)
+                .stream_notification_states(&[StreamStateKey {
+                    account_id: "acc-1".into(),
+                    stream_key: stream_key.into(),
+                }])
                 .unwrap()
-                .is_none()
+                .is_empty()
         );
         assert!(!store.has_scheduled_digest_activity().unwrap());
     }
@@ -1069,32 +1017,40 @@ mod tests {
         let now = now_millis();
 
         store
-            .upsert_stream_notification_state(&StreamNotificationState {
-                account_id: "acc-1".into(),
-                stream_key: stream_key.into(),
-                window_started_at: now,
-                last_alerted_at: now,
-                burst_count: 7,
-                summary_notification_id: 205_001,
-                recent_subjects: vec![
-                    "Build #7".into(),
-                    "Build #6".into(),
-                    "Build #5".into(),
-                    "Build #4".into(),
-                    "Build #3".into(),
-                    "Build #2".into(),
-                    "Build #1".into(),
-                ],
-                burst_email_ids: vec![101, 102, 103],
-            })
+            .persist_notification_routing_batch(
+                &[StreamNotificationState {
+                    account_id: "acc-1".into(),
+                    stream_key: stream_key.into(),
+                    window_started_at: now,
+                    last_alerted_at: now,
+                    burst_count: 7,
+                    summary_notification_id: 205_001,
+                    recent_subjects: vec![
+                        "Build #7".into(),
+                        "Build #6".into(),
+                        "Build #5".into(),
+                        "Build #4".into(),
+                        "Build #3".into(),
+                        "Build #2".into(),
+                        "Build #1".into(),
+                    ],
+                    burst_email_ids: vec![101, 102, 103],
+                }],
+                &[],
+            )
             .unwrap();
 
         // Simulate process death & reopen.
         drop(store);
         let reopened = Store::open(&dir.join("mail.db")).unwrap();
         let loaded = reopened
-            .stream_notification_state("acc-1", stream_key)
+            .stream_notification_states(&[StreamStateKey {
+                account_id: "acc-1".into(),
+                stream_key: stream_key.into(),
+            }])
             .unwrap()
+            .into_iter()
+            .next()
             .expect("stream state should survive reopen");
         assert_eq!(
             loaded.recent_subjects,
@@ -1106,21 +1062,29 @@ mod tests {
 
         // Reset on a new burst window.
         reopened
-            .upsert_stream_notification_state(&StreamNotificationState {
-                account_id: "acc-1".into(),
-                stream_key: stream_key.into(),
-                window_started_at: now + 3_600_000,
-                last_alerted_at: now + 3_600_000,
-                burst_count: 1,
-                summary_notification_id: 205_001,
-                recent_subjects: vec!["Fresh window #1".into()],
-                burst_email_ids: vec![201],
-            })
+            .persist_notification_routing_batch(
+                &[StreamNotificationState {
+                    account_id: "acc-1".into(),
+                    stream_key: stream_key.into(),
+                    window_started_at: now + 3_600_000,
+                    last_alerted_at: now + 3_600_000,
+                    burst_count: 1,
+                    summary_notification_id: 205_001,
+                    recent_subjects: vec!["Fresh window #1".into()],
+                    burst_email_ids: vec![201],
+                }],
+                &[],
+            )
             .unwrap();
 
         let after_reset = reopened
-            .stream_notification_state("acc-1", stream_key)
+            .stream_notification_states(&[StreamStateKey {
+                account_id: "acc-1".into(),
+                stream_key: stream_key.into(),
+            }])
             .unwrap()
+            .into_iter()
+            .next()
             .unwrap();
         assert_eq!(after_reset.recent_subjects, vec!["Fresh window #1"]);
         assert_eq!(after_reset.burst_email_ids, vec![201]);
@@ -1162,8 +1126,13 @@ mod tests {
 
         let store = Store::open(&db_path).unwrap();
         let migrated = store
-            .stream_notification_state("acc-legacy", "list:alerts.example.test")
+            .stream_notification_states(&[StreamStateKey {
+                account_id: "acc-legacy".into(),
+                stream_key: "list:alerts.example.test".into(),
+            }])
             .unwrap()
+            .into_iter()
+            .next()
             .expect("legacy stream state row must survive migration 0037");
         assert_eq!(migrated.burst_count, 2);
         assert_eq!(migrated.summary_notification_id, 204_321);
@@ -1192,16 +1161,19 @@ mod tests {
         let id2 = taken[1].email.id;
 
         store
-            .upsert_stream_notification_state(&StreamNotificationState {
-                account_id: "acc-1".into(),
-                stream_key: "list:ops.example.test".into(),
-                window_started_at: now,
-                last_alerted_at: now,
-                burst_count: 2,
-                summary_notification_id: 210_042,
-                recent_subjects: vec!["Burst #2".into(), "Burst #1".into()],
-                burst_email_ids: vec![id1, id2],
-            })
+            .persist_notification_routing_batch(
+                &[StreamNotificationState {
+                    account_id: "acc-1".into(),
+                    stream_key: "list:ops.example.test".into(),
+                    window_started_at: now,
+                    last_alerted_at: now,
+                    burst_count: 2,
+                    summary_notification_id: 210_042,
+                    recent_subjects: vec!["Burst #2".into(), "Burst #1".into()],
+                    burst_email_ids: vec![id1, id2],
+                }],
+                &[],
+            )
             .unwrap();
 
         // Handling only the first email leaves the second unread in inbox -> do NOT cancel card.
@@ -1211,8 +1183,13 @@ mod tests {
         let stale_after_first = store.resolve_stale_stream_summary_ids(&[id1]).unwrap();
         assert!(stale_after_first.is_empty());
         let state_after_first = store
-            .stream_notification_state("acc-1", "list:ops.example.test")
+            .stream_notification_states(&[StreamStateKey {
+                account_id: "acc-1".into(),
+                stream_key: "list:ops.example.test".into(),
+            }])
             .unwrap()
+            .into_iter()
+            .next()
             .unwrap();
         assert_eq!(state_after_first.burst_email_ids, vec![id2]);
 
@@ -1223,8 +1200,13 @@ mod tests {
         let stale_after_second = store.resolve_stale_stream_summary_ids(&[id2]).unwrap();
         assert_eq!(stale_after_second, vec![210_042]);
         let state_after_second = store
-            .stream_notification_state("acc-1", "list:ops.example.test")
+            .stream_notification_states(&[StreamStateKey {
+                account_id: "acc-1".into(),
+                stream_key: "list:ops.example.test".into(),
+            }])
             .unwrap()
+            .into_iter()
+            .next()
             .unwrap();
         assert!(state_after_second.burst_email_ids.is_empty());
         assert!(state_after_second.recent_subjects.is_empty());
@@ -1424,14 +1406,24 @@ mod tests {
         assert_eq!(stale, vec![230_002]);
 
         let state_a = store
-            .stream_notification_state("acc-1", "list:a.example.test")
+            .stream_notification_states(&[StreamStateKey {
+                account_id: "acc-1".into(),
+                stream_key: "list:a.example.test".into(),
+            }])
             .unwrap()
+            .into_iter()
+            .next()
             .unwrap();
         assert_eq!(state_a.burst_email_ids, vec![a2]);
 
         let state_b = store
-            .stream_notification_state("acc-1", "list:b.example.test")
+            .stream_notification_states(&[StreamStateKey {
+                account_id: "acc-1".into(),
+                stream_key: "list:b.example.test".into(),
+            }])
             .unwrap()
+            .into_iter()
+            .next()
             .unwrap();
         assert!(state_b.burst_email_ids.is_empty());
         assert_eq!(state_b.burst_count, 0);
@@ -1707,9 +1699,12 @@ mod tests {
         );
         assert!(
             store
-                .stream_notification_state("acc-1", "list:atomic.example.test")
+                .stream_notification_states(&[StreamStateKey {
+                    account_id: "acc-1".into(),
+                    stream_key: "list:atomic.example.test".into(),
+                }])
                 .unwrap()
-                .is_none(),
+                .is_empty(),
             "stream state upsert must be rolled back when digest insert fails"
         );
     }
@@ -1751,8 +1746,13 @@ mod tests {
         for (idx, msg) in taken_seq.iter().enumerate() {
             let stream_key = msg.stream_key.as_deref().unwrap();
             let existing = store_seq
-                .stream_notification_state("acc-1", stream_key)
-                .unwrap();
+                .stream_notification_states(&[StreamStateKey {
+                    account_id: "acc-1".into(),
+                    stream_key: stream_key.into(),
+                }])
+                .unwrap()
+                .into_iter()
+                .next();
             let mut subjects = existing
                 .as_ref()
                 .map(|s| s.recent_subjects.clone())
@@ -1775,7 +1775,7 @@ mod tests {
                 burst_email_ids: email_ids,
             };
             store_seq
-                .upsert_stream_notification_state(&updated)
+                .persist_notification_routing_batch(&[updated], &[])
                 .unwrap();
         }
         let seq_elapsed = seq_start.elapsed();
@@ -1833,14 +1833,21 @@ mod tests {
 
         // Verify identical final persisted state across all 5 streams.
         for stream_idx in 1..=5 {
-            let key = format!("list:stream-{stream_idx}.example.test");
+            let key = StreamStateKey {
+                account_id: "acc-1".into(),
+                stream_key: format!("list:stream-{stream_idx}.example.test"),
+            };
             let s_seq = store_seq
-                .stream_notification_state("acc-1", &key)
+                .stream_notification_states(std::slice::from_ref(&key))
                 .unwrap()
+                .into_iter()
+                .next()
                 .unwrap();
             let s_bat = store_bat
-                .stream_notification_state("acc-1", &key)
+                .stream_notification_states(&[key])
                 .unwrap()
+                .into_iter()
+                .next()
                 .unwrap();
             assert_eq!(s_seq.burst_count, 10);
             assert_eq!(s_bat.burst_count, 10);
