@@ -225,4 +225,48 @@ class TwoPaneDetailReconciliationTest {
             ),
         )
     }
+
+    @Test
+    fun `suspends thread and burst reconciliation while a nested detail route owns the detail pane`() {
+        val t0 = summary("t0")
+        val bundle = burstBundle("bundle-1")
+        val activeBurst =
+            DetailPaneTarget.Burst(
+                accountId = bundle.accountId,
+                mailboxId = bundle.mailboxId,
+                streamKey = bundle.streamKey,
+                bundleId = bundle.bundleId,
+                streamLabel = bundle.streamLabel,
+                windowStart = bundle.windowStart,
+                windowEnd = bundle.windowEnd,
+            )
+
+        assertEquals(
+            TwoPaneReconciliationAction.Keep,
+            reconcileTwoPaneDetailTarget(
+                activeTarget = DetailPaneTarget.Thread(threadId = "t1", mailboxId = "mb-1"),
+                wasPresentInList = true,
+                isLoading = false,
+                threads = listOf(t0),
+                displayItems = emptyList(),
+                lastKnownIndex = 0,
+                autoAdvanceBehavior = AutoAdvanceBehavior.OLDER,
+                suspendReconciliation = true,
+            ),
+        )
+
+        assertEquals(
+            TwoPaneReconciliationAction.Keep,
+            reconcileTwoPaneDetailTarget(
+                activeTarget = activeBurst,
+                wasPresentInList = true,
+                isLoading = false,
+                threads = listOf(t0),
+                displayItems = emptyList(),
+                lastKnownIndex = 0,
+                autoAdvanceBehavior = AutoAdvanceBehavior.OLDER,
+                suspendReconciliation = true,
+            ),
+        )
+    }
 }

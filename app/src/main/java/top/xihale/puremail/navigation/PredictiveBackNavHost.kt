@@ -98,6 +98,8 @@ internal data class TwoPaneStackLayout(
     val masterEntry: BackStackEntry,
     val detailEntry: BackStackEntry?,
     val previousDetailEntry: BackStackEntry?,
+    val rootDetailEntry: BackStackEntry? = previousDetailEntry ?: detailEntry,
+    val isDirectMailboxDetail: Boolean = detailEntry != null && previousDetailEntry == null,
 )
 
 internal fun resolveTwoPaneStackLayout(
@@ -109,11 +111,26 @@ internal fun resolveTwoPaneStackLayout(
     if (mailboxIndex < 0) return null
     val aboveMailbox = entries.drop(mailboxIndex + 1)
     if (aboveMailbox.any { !it.route.isMailboxDetailRoute() }) return null
+    val detailEntry = aboveMailbox.lastOrNull()
+    val previousDetailEntry = aboveMailbox.getOrNull(aboveMailbox.lastIndex - 1)
     return TwoPaneStackLayout(
         masterEntry = entries[mailboxIndex],
-        detailEntry = aboveMailbox.lastOrNull(),
-        previousDetailEntry = aboveMailbox.getOrNull(aboveMailbox.lastIndex - 1),
+        detailEntry = detailEntry,
+        previousDetailEntry = previousDetailEntry,
+        rootDetailEntry = aboveMailbox.firstOrNull(),
+        isDirectMailboxDetail = detailEntry != null && previousDetailEntry == null,
     )
+}
+
+internal fun isDirectMailboxDetailEntry(
+    entry: BackStackEntry,
+    layout: TwoPaneStackLayout,
+    detailTransition: StackTransition?,
+): Boolean {
+    if (detailTransition is StackTransition.Pop && entry.id == detailTransition.from.id) {
+        return detailTransition.to.route is Route.Mailbox
+    }
+    return layout.rootDetailEntry?.id == entry.id
 }
 
 internal class PureMailBackStackController(
@@ -674,6 +691,7 @@ private fun TwoPaneDetailSlot(
 
         visibleDetailEntries.forEach { detailEntry ->
             val isUnder = underDetailEntry != null && detailEntry.id == underDetailEntry.id
+            val isDirectDetail = isDirectMailboxDetailEntry(detailEntry, layout, detailTransition)
             key(detailEntry.id) {
                 TransitionEntryLayer(
                     entry = detailEntry,
@@ -694,7 +712,7 @@ private fun TwoPaneDetailSlot(
                     isPushTransition = isDetailPush,
                     transitionProgress = detailTransitionProgress,
                     motionMetrics = motionMetrics,
-                    isInTwoPaneDetail = true,
+                    isInTwoPaneDetail = isDirectDetail,
                     twoPaneDetailPane = null,
                     content = content,
                 )
