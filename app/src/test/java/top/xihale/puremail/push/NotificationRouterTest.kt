@@ -151,7 +151,8 @@ class NotificationRouterTest {
                 listOf("Build #7", "Build #6", "Build #5", "Build #4", "Build #3", "Build #2"),
                 postedBursts[1].second,
             )
-            val persistedState = repo.streamNotificationState("acc-1", "list:ci.example.test")!!
+            val persistedState =
+                repo.streamNotificationStates(listOf(StreamStateKey("acc-1", "list:ci.example.test"))).single()
             assertEquals(
                 listOf("Build #7", "Build #6", "Build #5", "Build #4", "Build #3", "Build #2"),
                 persistedState.recentSubjects,
@@ -170,7 +171,8 @@ class NotificationRouterTest {
             assertFalse(postedBursts[2].first.silent)
             assertEquals(1, postedBursts[2].first.burstCount)
             assertEquals(listOf("Fresh Build #8"), postedBursts[2].second)
-            val resetState = repo.streamNotificationState("acc-1", "list:ci.example.test")!!
+            val resetState =
+                repo.streamNotificationStates(listOf(StreamStateKey("acc-1", "list:ci.example.test"))).single()
             assertEquals(listOf("Fresh Build #8"), resetState.recentSubjects)
             assertEquals(listOf("e-8"), resetState.burstEmailIds)
         }
@@ -179,53 +181,16 @@ class NotificationRouterTest {
     fun mixedBurstOf50MessagesUsesOneBatchReadOneBatchWriteAndOnePostPerStream() =
         runTest {
             val delegate = FakeMailCoreGateway(seedSampleData = false)
-            var singleStateReads = 0
             var batchStateReads = 0
-            var singleStateWrites = 0
-            var singleDigestWrites = 0
             var batchPersistWrites = 0
             val eventOrder = mutableListOf<String>()
 
             val countingGateway =
                 object : MailCoreGateway by delegate {
-                    override suspend fun streamNotificationState(
-                        accountId: String,
-                        streamKey: String,
-                    ): StreamNotificationState? {
-                        singleStateReads += 1
-                        return delegate.streamNotificationState(accountId, streamKey)
-                    }
-
                     override suspend fun streamNotificationStates(keys: List<StreamStateKey>): List<StreamNotificationState> {
                         batchStateReads += 1
                         eventOrder += "batch_read"
                         return delegate.streamNotificationStates(keys)
-                    }
-
-                    override suspend fun upsertStreamNotificationState(state: StreamNotificationState) {
-                        singleStateWrites += 1
-                        delegate.upsertStreamNotificationState(state)
-                    }
-
-                    override suspend fun enqueueDigestItem(
-                        accountId: String,
-                        emailId: String,
-                        streamKey: String,
-                        threadId: String,
-                        mailboxId: String,
-                        category: Category,
-                        scheduledFor: Long,
-                    ) {
-                        singleDigestWrites += 1
-                        delegate.enqueueDigestItem(
-                            accountId = accountId,
-                            emailId = emailId,
-                            streamKey = streamKey,
-                            threadId = threadId,
-                            mailboxId = mailboxId,
-                            category = category,
-                            scheduledFor = scheduledFor,
-                        )
                     }
 
                     override suspend fun persistNotificationRoutingBatch(
@@ -342,12 +307,9 @@ class NotificationRouterTest {
             delegate.takeNewMail("acc-1")
             router.processPendingNotifications("acc-1")
 
-            // O(1) FFI storage calls: 1 batch read, 1 batch write, 0 single-item calls.
+            // O(1) FFI storage calls: 1 batch read, 1 batch write.
             assertEquals(1, batchStateReads)
             assertEquals(1, batchPersistWrites)
-            assertEquals(0, singleStateReads)
-            assertEquals(0, singleStateWrites)
-            assertEquals(0, singleDigestWrites)
 
             // At most 1 coalesced summary notification per coalesced stream (5 streams).
             assertEquals(5, postedCoalesced.size)

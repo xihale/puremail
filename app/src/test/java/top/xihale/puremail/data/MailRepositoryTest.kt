@@ -1402,41 +1402,41 @@ class MailRepositoryTest {
             val streamAId = 201_001
             val streamBId = 201_002
             val streamCId = 201_003
-            repo.upsertStreamNotificationState(
-                top.xihale.puremail.core.StreamNotificationState(
-                    accountId = "acc-1",
-                    streamKey = "list:stream-a.example.test",
-                    windowStartedAt = 1_000L,
-                    lastAlertedAt = 1_000L,
-                    burstCount = 2,
-                    summaryNotificationId = streamAId,
-                    recentSubjects = listOf("A2", "A1"),
-                    burstEmailIds = e0 + e1,
-                ),
-            )
-            repo.upsertStreamNotificationState(
-                top.xihale.puremail.core.StreamNotificationState(
-                    accountId = "acc-1",
-                    streamKey = "list:stream-b.example.test",
-                    windowStartedAt = 1_000L,
-                    lastAlertedAt = 1_000L,
-                    burstCount = 1,
-                    summaryNotificationId = streamBId,
-                    recentSubjects = listOf("B1"),
-                    burstEmailIds = e2,
-                ),
-            )
-            repo.upsertStreamNotificationState(
-                top.xihale.puremail.core.StreamNotificationState(
-                    accountId = "acc-1",
-                    streamKey = "list:stream-c.example.test",
-                    windowStartedAt = 1_000L,
-                    lastAlertedAt = 1_000L,
-                    burstCount = 1,
-                    summaryNotificationId = streamCId,
-                    recentSubjects = listOf("C1"),
-                    burstEmailIds = e3,
-                ),
+            repo.persistNotificationRoutingBatch(
+                streamStates =
+                    listOf(
+                        top.xihale.puremail.core.StreamNotificationState(
+                            accountId = "acc-1",
+                            streamKey = "list:stream-a.example.test",
+                            windowStartedAt = 1_000L,
+                            lastAlertedAt = 1_000L,
+                            burstCount = 2,
+                            summaryNotificationId = streamAId,
+                            recentSubjects = listOf("A2", "A1"),
+                            burstEmailIds = e0 + e1,
+                        ),
+                        top.xihale.puremail.core.StreamNotificationState(
+                            accountId = "acc-1",
+                            streamKey = "list:stream-b.example.test",
+                            windowStartedAt = 1_000L,
+                            lastAlertedAt = 1_000L,
+                            burstCount = 1,
+                            summaryNotificationId = streamBId,
+                            recentSubjects = listOf("B1"),
+                            burstEmailIds = e2,
+                        ),
+                        top.xihale.puremail.core.StreamNotificationState(
+                            accountId = "acc-1",
+                            streamKey = "list:stream-c.example.test",
+                            windowStartedAt = 1_000L,
+                            lastAlertedAt = 1_000L,
+                            burstCount = 1,
+                            summaryNotificationId = streamCId,
+                            recentSubjects = listOf("C1"),
+                            burstEmailIds = e3,
+                        ),
+                    ),
+                digestItems = emptyList(),
             )
 
             // 1. Handling only t0 via setKeywords leaves t1 unread -> streamA card must NOT be cancelled yet.
@@ -1457,17 +1457,21 @@ class MailRepositoryTest {
 
             // 3. Re-seed stream A on t0 (mark unread first) and verify setThreadKeywords(add=[SEEN]) cancels it.
             repo.setKeywords(e0, remove = listOf(Keyword.SEEN))
-            repo.upsertStreamNotificationState(
-                top.xihale.puremail.core.StreamNotificationState(
-                    accountId = "acc-1",
-                    streamKey = "list:stream-a.example.test",
-                    windowStartedAt = 2_000L,
-                    lastAlertedAt = 2_000L,
-                    burstCount = 1,
-                    summaryNotificationId = streamAId,
-                    recentSubjects = listOf("A3"),
-                    burstEmailIds = e0,
-                ),
+            repo.persistNotificationRoutingBatch(
+                streamStates =
+                    listOf(
+                        top.xihale.puremail.core.StreamNotificationState(
+                            accountId = "acc-1",
+                            streamKey = "list:stream-a.example.test",
+                            windowStartedAt = 2_000L,
+                            lastAlertedAt = 2_000L,
+                            burstCount = 1,
+                            summaryNotificationId = streamAId,
+                            recentSubjects = listOf("A3"),
+                            burstEmailIds = e0,
+                        ),
+                    ),
+                digestItems = emptyList(),
             )
             handledEmailBatches.clear()
             cancelledStreamIds.clear()

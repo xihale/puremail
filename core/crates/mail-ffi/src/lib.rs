@@ -2016,17 +2016,6 @@ impl MailCore {
             .await
     }
 
-    pub async fn stream_notification_state(
-        &self,
-        account_id: String,
-        stream_key: String,
-    ) -> CoreResult<Option<StreamNotificationState>> {
-        let state = self
-            .blocking(move |engine| engine.stream_notification_state(&account_id, &stream_key))
-            .await?;
-        Ok(state.map(StreamNotificationState::from))
-    }
-
     pub async fn stream_notification_states(
         &self,
         keys: Vec<StreamStateKey>,
@@ -2043,15 +2032,6 @@ impl MailCore {
             .into_iter()
             .map(StreamNotificationState::from)
             .collect())
-    }
-
-    pub async fn upsert_stream_notification_state(
-        &self,
-        state: StreamNotificationState,
-    ) -> CoreResult<()> {
-        let model_state: mail_model::StreamNotificationState = state.into();
-        self.blocking(move |engine| engine.upsert_stream_notification_state(&model_state))
-            .await
     }
 
     pub async fn persist_notification_routing_batch(
@@ -2091,35 +2071,6 @@ impl MailCore {
     pub async fn has_scheduled_digest_activity(&self) -> CoreResult<bool> {
         self.blocking(|engine| engine.has_scheduled_digest_activity())
             .await
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub async fn enqueue_digest_item(
-        &self,
-        account_id: String,
-        email_id: String,
-        stream_key: String,
-        thread_id: String,
-        mailbox_id: String,
-        category: Category,
-        scheduled_for: i64,
-    ) -> CoreResult<()> {
-        let email_id = parse_id(&email_id)?;
-        let thread_id = parse_id(&thread_id)?;
-        let mailbox_id = parse_id(&mailbox_id)?;
-        let model_category: mail_model::Category = category.into();
-        self.blocking(move |engine| {
-            engine.enqueue_digest_item(
-                &account_id,
-                email_id,
-                &stream_key,
-                thread_id,
-                mailbox_id,
-                model_category,
-                scheduled_for,
-            )
-        })
-        .await
     }
 
     pub async fn drain_due_digest_items(&self, now_ms: i64) -> CoreResult<Vec<DigestItem>> {

@@ -328,17 +328,10 @@ class NativeMailCoreGateway private constructor(
 
     override suspend fun acknowledgeNotifications(emailIds: List<String>) = withIo { core.acknowledgeNotifications(emailIds) }
 
-    override suspend fun streamNotificationState(
-        accountId: String,
-        streamKey: String,
-    ): StreamNotificationState? = withIo { core.streamNotificationState(accountId, streamKey)?.toDomain() }
-
     override suspend fun streamNotificationStates(keys: List<StreamStateKey>): List<StreamNotificationState> {
         if (keys.isEmpty()) return emptyList()
         return withIo { core.streamNotificationStates(keys.map { it.toFfi() }).map { it.toDomain() } }
     }
-
-    override suspend fun upsertStreamNotificationState(state: StreamNotificationState) = withIo { core.upsertStreamNotificationState(state.toFfi()) }
 
     override suspend fun persistNotificationRoutingBatch(
         streamStates: List<StreamNotificationState>,
@@ -356,26 +349,6 @@ class NativeMailCoreGateway private constructor(
     override suspend fun resolveStaleStreamSummaryIds(handledEmailIds: List<String>): List<Int> = withIo { core.resolveStaleStreamSummaryIds(handledEmailIds) }
 
     override suspend fun hasScheduledDigestActivity(): Boolean = withIo { core.hasScheduledDigestActivity() }
-
-    override suspend fun enqueueDigestItem(
-        accountId: String,
-        emailId: String,
-        streamKey: String,
-        threadId: String,
-        mailboxId: String,
-        category: Category,
-        scheduledFor: Long,
-    ) = withIo {
-        core.enqueueDigestItem(
-            accountId = accountId,
-            emailId = emailId,
-            streamKey = streamKey,
-            threadId = threadId,
-            mailboxId = mailboxId,
-            category = category.toFfi(),
-            scheduledFor = scheduledFor,
-        )
-    }
 
     override suspend fun drainDueDigestItems(nowMs: Long): List<DigestItem> = withIo { core.drainDueDigestItems(nowMs).map { it.toDomain() } }
 

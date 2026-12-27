@@ -2497,23 +2497,11 @@ impl Engine {
         self.store.acknowledge_notifications(email_ids)
     }
 
-    pub fn stream_notification_state(
-        &self,
-        account_id: &str,
-        stream_key: &str,
-    ) -> Result<Option<StreamNotificationState>> {
-        self.store.stream_notification_state(account_id, stream_key)
-    }
-
     pub fn stream_notification_states(
         &self,
         keys: &[StreamStateKey],
     ) -> Result<Vec<StreamNotificationState>> {
         self.store.stream_notification_states(keys)
-    }
-
-    pub fn upsert_stream_notification_state(&self, state: &StreamNotificationState) -> Result<()> {
-        self.store.upsert_stream_notification_state(state)
     }
 
     pub fn persist_notification_routing_batch(
@@ -2531,28 +2519,6 @@ impl Engine {
     }
     pub fn has_scheduled_digest_activity(&self) -> Result<bool> {
         self.store.has_scheduled_digest_activity()
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub fn enqueue_digest_item(
-        &self,
-        account_id: &str,
-        email_id: i64,
-        stream_key: &str,
-        thread_id: i64,
-        mailbox_id: i64,
-        category: Category,
-        scheduled_for: i64,
-    ) -> Result<()> {
-        self.store.enqueue_digest_item(
-            account_id,
-            email_id,
-            stream_key,
-            thread_id,
-            mailbox_id,
-            category,
-            scheduled_for,
-        )
     }
 
     pub fn drain_due_digest_items(&self, now_ms: i64) -> Result<Vec<DigestItem>> {

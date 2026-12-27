@@ -325,16 +325,20 @@ class SpamAndBlockSenderTest {
                 scopeValue = streamKey,
                 deliveryMode = DeliveryMode.INSTANT,
             )
-            gateway.upsertStreamNotificationState(
-                StreamNotificationState(
-                    accountId = firstEmail.accountId,
-                    streamKey = streamKey,
-                    burstCount = expectedEmailIds.size,
-                    windowStartedAt = 1_700_000_000_000L,
-                    lastAlertedAt = 1_700_000_000_000L,
-                    summaryNotificationId = summaryNotificationId,
-                    burstEmailIds = expectedEmailIds,
-                ),
+            gateway.persistNotificationRoutingBatch(
+                streamStates =
+                    listOf(
+                        StreamNotificationState(
+                            accountId = firstEmail.accountId,
+                            streamKey = streamKey,
+                            burstCount = expectedEmailIds.size,
+                            windowStartedAt = 1_700_000_000_000L,
+                            lastAlertedAt = 1_700_000_000_000L,
+                            summaryNotificationId = summaryNotificationId,
+                            burstEmailIds = expectedEmailIds,
+                        ),
+                    ),
+                digestItems = emptyList(),
             )
 
             vm.openBlockSenderSheet(firstEmail.accountId, senderEmail)

@@ -2303,16 +2303,9 @@ class MailRepository(
 
     suspend fun acknowledgeNotifications(emailIds: List<String>) = withContext(ioDispatcher) { gateway.acknowledgeNotifications(emailIds) }
 
-    suspend fun streamNotificationState(
-        accountId: String,
-        streamKey: String,
-    ): top.xihale.puremail.core.StreamNotificationState? = withContext(ioDispatcher) { gateway.streamNotificationState(accountId, streamKey) }
-
     suspend fun streamNotificationStates(
         keys: List<top.xihale.puremail.core.StreamStateKey>,
     ): List<top.xihale.puremail.core.StreamNotificationState> = withContext(ioDispatcher) { gateway.streamNotificationStates(keys) }
-
-    suspend fun upsertStreamNotificationState(state: top.xihale.puremail.core.StreamNotificationState) = withContext(ioDispatcher) { gateway.upsertStreamNotificationState(state) }
 
     suspend fun persistNotificationRoutingBatch(
         streamStates: List<top.xihale.puremail.core.StreamNotificationState>,
@@ -2325,26 +2318,6 @@ class MailRepository(
     }
 
     suspend fun hasScheduledDigestActivity(): Boolean = withContext(ioDispatcher) { gateway.hasScheduledDigestActivity() }
-
-    suspend fun enqueueDigestItem(
-        accountId: String,
-        emailId: String,
-        streamKey: String,
-        threadId: String,
-        mailboxId: String,
-        category: Category,
-        scheduledFor: Long,
-    ) = withContext(ioDispatcher) {
-        gateway.enqueueDigestItem(
-            accountId = accountId,
-            emailId = emailId,
-            streamKey = streamKey,
-            threadId = threadId,
-            mailboxId = mailboxId,
-            category = category,
-            scheduledFor = scheduledFor,
-        )
-    }
 
     suspend fun drainDueDigestItems(nowMs: Long = System.currentTimeMillis()): List<top.xihale.puremail.core.DigestItem> = withContext(ioDispatcher) { gateway.drainDueDigestItems(nowMs) }
 
