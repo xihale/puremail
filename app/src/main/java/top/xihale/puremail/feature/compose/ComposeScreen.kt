@@ -163,6 +163,7 @@ import top.xihale.puremail.ui.icons.Undo
 import top.xihale.puremail.ui.motion.PureMailMotion
 import top.xihale.puremail.util.isContactsPermissionPermanentlyDenied
 import top.xihale.puremail.util.openAppDetailsSettings
+import java.io.File
 
 @Composable
 private fun composeViewModelExtras(): CreationExtras {

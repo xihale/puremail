@@ -31,7 +31,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import top.xihale.puremail.R
 import top.xihale.puremail.data.TimeFormatPreference
-import top.xihale.puremail.feature.inbox.resolveUse24HourClock
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.FutureDateTimePickerDialogs
 import top.xihale.puremail.ui.components.FutureTimeValidationMode

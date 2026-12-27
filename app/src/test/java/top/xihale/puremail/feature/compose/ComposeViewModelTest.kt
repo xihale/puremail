@@ -3939,7 +3939,6 @@ class ComposeViewModelTest {
             }
         }
 
-
     @Test
     fun `removeRecipient stores undo snapshot and undoPendingRemoval restores exact field and index`() =
         runTest(testDispatcher) {
@@ -4172,8 +4171,6 @@ class ComposeViewModelTest {
                 stagingRoot.deleteRecursively()
             }
         }
-
-
 
     private fun kotlinx.coroutines.test.TestScope.awaitLatchPumpingMain(
         latch: java.util.concurrent.CountDownLatch,
@@ -4579,5 +4576,4 @@ class ComposeViewModelTest {
                 stagingRoot.deleteRecursively()
             }
         }
-
 }
