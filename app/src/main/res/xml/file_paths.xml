@@ -12,6 +12,9 @@
     <files-path
         name="attachments_files"
         path="attachments/" />
+    <files-path
+        name="compose_staging"
+        path="compose_staging/" />
     <external-files-path
         name="external_downloads"
         path="Download/" />
