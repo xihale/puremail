@@ -1543,7 +1543,10 @@ fn refresh_threads_query_plan_does_not_scan_unread_index_or_use_correlated_subqu
 
     let plan_lines: Vec<String> = store
         .write(|tx| {
-            let eqp_sql = format!("EXPLAIN QUERY PLAN {}", refresh_thread_upsert_sql());
+            let eqp_sql = format!(
+                "EXPLAIN QUERY PLAN {}",
+                refresh_thread_upsert_sql(&placeholders(1))
+            );
             let mut stmt = tx.prepare(&eqp_sql).storage()?;
             let rows = stmt
                 .query_map(params![sample_thread_id, 1_700_000_000_000i64], |row| {
@@ -6442,4 +6445,169 @@ fn list_inbox_items_defers_lookahead_attachment_hydration_past_min_cutoff() {
         })
         .collect();
     assert_eq!(filenames, vec!["first.pdf", "second.pdf", "retained.pdf"]);
+}
+
+#[test]
+fn refresh_threads_chunks_over_500_threads_preserving_per_thread_aggregates_and_pruning_stale_rows()
+{
+    let (store, dir, inbox, archive) = setup();
+    let total_threads = THREAD_LOOKUP_CHUNK_SIZE + 50;
+
+    let (thread_ids, expected_latest, stale_thread_id, empty_thread_id) = store
+        .write(|tx| {
+            // Empty set should be a clean no-op.
+            refresh_threads(tx, &HashSet::new())?;
+
+            let mut ins_thread = tx
+                .prepare("INSERT INTO thread (account_id, root) VALUES ('alice', ?1)")
+                .storage()?;
+            let mut ins_email = tx
+                .prepare(
+                    "INSERT INTO email (account_id, thread_id, message_id, subject, from_json, to_json, cc_json, reply_to_json, received_at, is_seen, is_flagged)
+                     VALUES ('alice', ?1, ?2, ?3, '[]', '[]', '[]', '[]', ?4, ?5, ?6)",
+                )
+                .storage()?;
+            let mut ins_em = tx
+                .prepare(
+                    "INSERT INTO email_mailbox (mailbox_id, email_id, uid, is_seen, is_flagged)
+                     VALUES (?1, ?2, ?3, ?4, ?5)",
+                )
+                .storage()?;
+
+            let mut all_threads = HashSet::new();
+            let mut expected_latest: HashMap<i64, (i64, i64, i64, bool)> = HashMap::new();
+            let mut uid_counter = 1_i64;
+            let mut stale_thread_id = 0_i64;
+
+            for i in 0..total_threads {
+                ins_thread.execute([format!("<chunk-root-{i}@x>")]).storage()?;
+                let tid = tx.last_insert_rowid();
+                all_threads.insert(tid);
+
+                // First message in thread
+                let ts1 = 1_700_000_000_000 + (i as i64) * 100;
+                let seen1 = i % 2 == 0;
+                let flagged1 = i % 3 == 0;
+                ins_email
+                    .execute(params![
+                        tid,
+                        format!("<chunk-m1-{i}@x>"),
+                        format!("Thread {i} msg 1"),
+                        ts1,
+                        seen1,
+                        flagged1
+                    ])
+                    .storage()?;
+                let eid1 = tx.last_insert_rowid();
+                ins_em
+                    .execute(params![inbox, eid1, uid_counter, seen1, flagged1])
+                    .storage()?;
+                uid_counter += 1;
+
+                // Every 5th thread gets a second newer message so PARTITION BY (mailbox_id, thread_id)
+                // and GROUP BY (mailbox_id, thread_id) are exercised across >500 threads in one mailbox.
+                if i % 5 == 0 {
+                    let ts2 = ts1 + 50;
+                    let seen2 = false;
+                    let flagged2 = i % 10 == 0;
+                    ins_email
+                        .execute(params![
+                            tid,
+                            format!("<chunk-m2-{i}@x>"),
+                            format!("Thread {i} msg 2"),
+                            ts2,
+                            seen2,
+                            flagged2
+                        ])
+                        .storage()?;
+                    let eid2 = tx.last_insert_rowid();
+                    ins_em
+                        .execute(params![inbox, eid2, uid_counter, seen2, flagged2])
+                        .storage()?;
+                    uid_counter += 1;
+                    let unread = i64::from(!seen1) + 1;
+                    expected_latest.insert(tid, (eid2, 2, unread, flagged1 || flagged2));
+                } else {
+                    let unread = i64::from(!seen1);
+                    expected_latest.insert(tid, (eid1, 1, unread, flagged1));
+                }
+
+                // Seed a stale mailbox_thread row in archive for thread 0 (no email_mailbox link in archive).
+                if i == 0 {
+                    stale_thread_id = tid;
+                    tx.execute(
+                        "INSERT INTO mailbox_thread (mailbox_id, thread_id, account_id, unified, latest_email_id,
+                           last_received_at, message_count, unread_count, is_flagged, has_attachment, category,
+                           remind_at, reminded, bypass_signals)
+                         VALUES (?1, ?2, 'alice', 0, ?3, ?4, 1, 0, 0, 0, 0, NULL, 0, 0)",
+                        params![archive, tid, eid1, ts1],
+                    )
+                    .storage()?;
+                }
+            }
+
+            // Add an empty thread with no emails to verify chunked empty-thread deletion.
+            ins_thread.execute(["<chunk-empty@x>"]).storage()?;
+            let empty_tid = tx.last_insert_rowid();
+            all_threads.insert(empty_tid);
+
+            refresh_threads(tx, &all_threads)?;
+            Ok((all_threads, expected_latest, stale_thread_id, empty_tid))
+        })
+        .unwrap();
+
+    assert_eq!(thread_ids.len(), total_threads + 1);
+
+    store
+        .write(|tx| {
+            let mut stmt = tx
+                .prepare(
+                    "SELECT thread_id, latest_email_id, message_count, unread_count, is_flagged
+                     FROM mailbox_thread
+                     WHERE mailbox_id = ?1",
+                )
+                .storage()?;
+            let actual: HashMap<i64, (i64, i64, i64, bool)> = stmt
+                .query_map([inbox], |row| {
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        (
+                            row.get::<_, i64>(1)?,
+                            row.get::<_, i64>(2)?,
+                            row.get::<_, i64>(3)?,
+                            row.get::<_, bool>(4)?,
+                        ),
+                    ))
+                })
+                .storage()?
+                .collect::<rusqlite::Result<_>>()
+                .storage()?;
+            assert_eq!(actual.len(), total_threads);
+            assert_eq!(actual, expected_latest);
+
+            // Stale archive mailbox_thread row must have been pruned.
+            let stale_count: i64 = tx
+                .query_row(
+                    "SELECT COUNT(*) FROM mailbox_thread WHERE mailbox_id = ?1 AND thread_id = ?2",
+                    params![archive, stale_thread_id],
+                    |row| row.get(0),
+                )
+                .storage()?;
+            assert_eq!(stale_count, 0);
+
+            // Empty thread row must have been pruned.
+            let empty_count: i64 = tx
+                .query_row(
+                    "SELECT COUNT(*) FROM thread WHERE id = ?1",
+                    [empty_thread_id],
+                    |row| row.get(0),
+                )
+                .storage()?;
+            assert_eq!(empty_count, 0);
+
+            Ok(())
+        })
+        .unwrap();
+
+    let _ = std::fs::remove_dir_all(dir);
 }

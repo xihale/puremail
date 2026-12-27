@@ -220,7 +220,13 @@ impl Store {
     ) -> Result<Vec<u32>> {
         self.write(|transaction| {
             let mut touched_threads = HashSet::new();
+            let mut flag_sync_email_ids = Vec::new();
             let mut rejected_duplicate_uids = Vec::new();
+            let mut next_email_id: i64 = transaction
+                .query_row("SELECT COALESCE(MAX(id), 0) + 1 FROM email", [], |row| {
+                    row.get(0)
+                })
+                .storage()?;
             let account_email: String = transaction
                 .query_row(
                     "SELECT email FROM account WHERE id = ?1",
@@ -298,8 +304,11 @@ impl Store {
                     None => {
                         let (category, bypass_signals) =
                             category_of(transaction, &account_email, &message.headers)?;
+                        let email_id = next_email_id;
+                        next_email_id += 1;
                         let inserted = insert_email(
                             transaction,
+                            email_id,
                             account_id,
                             mailbox_id,
                             message,
@@ -371,7 +380,7 @@ impl Store {
                             .storage()?;
                     }
                     if existing.is_some() {
-                        sync_email_flag_projection(transaction, email_id)?;
+                        flag_sync_email_ids.push(email_id);
                     }
                 }
                 touched_threads.insert(thread_id);
@@ -379,6 +388,7 @@ impl Store {
             drop(existing_link);
             drop(link_mailbox);
             drop(ignore_duplicate);
+            sync_email_flag_projections(transaction, &flag_sync_email_ids)?;
             refresh_threads(transaction, &touched_threads)?;
             Ok(rejected_duplicate_uids)
         })
@@ -395,7 +405,7 @@ impl Store {
         sync_pinned: bool,
     ) -> Result<bool> {
         self.write(|transaction| {
-            let mut touched_threads = HashSet::new();
+            let mut changed_email_ids = Vec::new();
             let sql = if sync_pinned {
                 "UPDATE email_mailbox
                  SET is_seen = ?3, is_flagged = ?4, is_answered = ?5, is_draft = ?6, is_pinned = ?7
@@ -412,8 +422,6 @@ impl Store {
                  RETURNING email_id"
             };
             let mut update = transaction.prepare_cached(sql).storage()?;
-            let mut find_thread = transaction
-                .prepare_cached("SELECT thread_id FROM email WHERE id = ?1")
                 .storage()?;
             for (uid, flags) in updates {
                 let incoming = Flags {
@@ -436,15 +444,15 @@ impl Store {
                     .optional()
                     .storage()?
                 {
-                    sync_email_flag_projection(transaction, email_id)?;
-                    let thread_id: i64 = find_thread
-                        .query_row([email_id], |row| row.get(0))
-                        .storage()?;
-                    touched_threads.insert(thread_id);
+                    changed_email_ids.push(email_id);
                 }
             }
             drop(update);
-            drop(find_thread);
+            if changed_email_ids.is_empty() {
+                return Ok(false);
+            }
+            sync_email_flag_projections(transaction, &changed_email_ids)?;
+            let touched_threads = thread_ids_of(transaction, &changed_email_ids)?;
             refresh_threads(transaction, &touched_threads)?;
             Ok(!touched_threads.is_empty())
         })
@@ -1192,20 +1200,37 @@ fn find_by_message_id(
         .storage()
 }
 
-fn sync_email_flag_projection(transaction: &Transaction, email_id: i64) -> Result<()> {
-    transaction
-        .prepare_cached(
-            "UPDATE email
-             SET
-               is_seen = COALESCE((SELECT MIN(is_seen) FROM email_mailbox WHERE email_id = ?1), is_seen),
-               is_flagged = COALESCE((SELECT MAX(is_flagged) FROM email_mailbox WHERE email_id = ?1), is_flagged),
-               is_answered = COALESCE((SELECT MAX(is_answered) FROM email_mailbox WHERE email_id = ?1), is_answered),
-               is_draft = COALESCE((SELECT MAX(is_draft) FROM email_mailbox WHERE email_id = ?1), is_draft)
-             WHERE id = ?1",
-        )
-        .storage()?
-        .execute([email_id])
-        .storage()?;
+fn sync_email_flag_projections(transaction: &Transaction, email_ids: &[i64]) -> Result<()> {
+    if email_ids.is_empty() {
+        return Ok(());
+    }
+    for chunk in email_ids.chunks(SQLITE_IN_CHUNK_SIZE) {
+        let id_list = placeholders(chunk.len());
+        transaction
+            .prepare(&format!(
+                "UPDATE email
+                 SET
+                   is_seen = agg.min_seen,
+                   is_flagged = agg.max_flagged,
+                   is_answered = agg.max_answered,
+                   is_draft = agg.max_draft
+                 FROM (
+                   SELECT
+                     email_id,
+                     MIN(is_seen) AS min_seen,
+                     MAX(is_flagged) AS max_flagged,
+                     MAX(is_answered) AS max_answered,
+                     MAX(is_draft) AS max_draft
+                   FROM email_mailbox
+                   WHERE email_id IN ({id_list})
+                   GROUP BY email_id
+                 ) AS agg
+                 WHERE email.id = agg.email_id"
+            ))
+            .storage()?
+            .execute(params_from_iter(chunk))
+            .storage()?;
+    }
     Ok(())
 }
 
@@ -1290,6 +1315,7 @@ fn wake_snoozed_thread_on_reply(
 
 fn insert_email(
     transaction: &Transaction,
+    email_id: i64,
     account_id: &str,
     mailbox_id: i64,
     message: &FetchedMessage,
@@ -1313,55 +1339,49 @@ fn insert_email(
         .internal_date
         .or(headers.date)
         .unwrap_or_else(now_millis);
+    let search_key = (received_at << 20) | (email_id & 0xF_FFFF);
     let references = (!headers.references.is_empty()).then(|| headers.references.join(" "));
     let effective_sender = headers.effective_sender().map(str::to_lowercase);
     let list_id = headers.normalized_list_id();
     let stream_key = StreamKey::derive_from_headers(headers).map(StreamKey::into_string);
-    let email_id: i64 = transaction
-        .prepare_cached(
-            "INSERT INTO email (account_id, thread_id, message_id, references_header, subject, from_json, to_json,
-               cc_json, reply_to_json, received_at, size, preview, has_attachment, attachment_verified, is_seen, is_flagged,
-               is_answered, is_draft, category, sender, signals, original_sender, list_id, stream_key, has_calendar, bypass_signals)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, 1, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25)
-             RETURNING id",
-        )
-        .storage()?
-        .query_row(
-            params![
-                account_id,
-                thread_id,
-                headers.message_id,
-                references,
-                headers.subject,
-                addresses_to_json(&headers.from),
-                addresses_to_json(&headers.to),
-                addresses_to_json(&headers.cc),
-                addresses_to_json(&headers.reply_to),
-                received_at,
-                message.size,
-                headers.preview,
-                headers.has_attachment,
-                message.flags.seen,
-                message.flags.flagged,
-                message.flags.answered,
-                message.flags.draft,
-                category.code(),
-                effective_sender,
-                headers.signals.bits(),
-                headers.original_sender,
-                list_id,
-                stream_key,
-                headers.has_calendar,
-                bypass_signals.bits(),
-            ],
-            |row| row.get(0),
-        )
-        .storage()?;
-    let search_key = (received_at << 20) | (email_id & 0xF_FFFF);
     transaction
-        .prepare_cached("UPDATE email SET search_key = ?2 WHERE id = ?1")
+        .prepare_cached(
+            "INSERT INTO email (id, account_id, thread_id, message_id, references_header, subject, from_json, to_json,
+               cc_json, reply_to_json, received_at, search_key, size, preview, has_attachment, attachment_verified, is_seen,
+               is_flagged, is_answered, is_draft, category, sender, signals, original_sender, list_id, stream_key,
+               has_calendar, bypass_signals)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, 1, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27)",
+        )
         .storage()?
-        .execute([email_id, search_key])
+        .execute(params![
+            email_id,
+            account_id,
+            thread_id,
+            headers.message_id,
+            references,
+            headers.subject,
+            addresses_to_json(&headers.from),
+            addresses_to_json(&headers.to),
+            addresses_to_json(&headers.cc),
+            addresses_to_json(&headers.reply_to),
+            received_at,
+            search_key,
+            message.size,
+            headers.preview,
+            headers.has_attachment,
+            message.flags.seen,
+            message.flags.flagged,
+            message.flags.answered,
+            message.flags.draft,
+            category.code(),
+            effective_sender,
+            headers.signals.bits(),
+            headers.original_sender,
+            list_id,
+            stream_key,
+            headers.has_calendar,
+            bypass_signals.bits(),
+        ])
         .storage()?;
     let participants = headers
         .from
@@ -1534,7 +1554,6 @@ fn set_keywords_tx(
     if email_ids.is_empty() {
         return Ok((Vec::new(), Vec::new()));
     }
-    let mut touched_threads = HashSet::new();
     let mut touched_emails = HashSet::new();
     let changes = add
         .iter()
@@ -1582,22 +1601,17 @@ fn set_keywords_tx(
             }
         }
     }
-    let mut find_thread = transaction
-        .prepare_cached("SELECT thread_id FROM email WHERE id = ?1")
-        .storage()?;
     let mut changed_email_ids: Vec<i64> = Vec::with_capacity(touched_emails.len());
     for email_id in email_ids {
         if touched_emails.remove(email_id) {
             changed_email_ids.push(*email_id);
-            sync_email_flag_projection(transaction, *email_id)?;
-            let thread_id: i64 = find_thread
-                .query_row([*email_id], |row| row.get(0))
-                .storage()?;
-            touched_threads.insert(thread_id);
         }
     }
-    drop(find_thread);
-    refresh_threads(transaction, &touched_threads)?;
+    if !changed_email_ids.is_empty() {
+        sync_email_flag_projections(transaction, &changed_email_ids)?;
+        let touched_threads = thread_ids_of(transaction, &changed_email_ids)?;
+        refresh_threads(transaction, &touched_threads)?;
+    }
     let changed_mailboxes = if changed_email_ids.is_empty() {
         Vec::new()
     } else {
@@ -2342,31 +2356,34 @@ fn delete_evicted_bodies(transaction: &Transaction, email_ids: &[i64]) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mail_model::{MailboxRole, ParsedHeaders, RemoteMailbox};
+    use crate::test_support::{account, store};
+    use mail_model::{
+        Address, FetchedMessage, Flags, Keyword, MailboxRole, ParsedHeaders, RemoteMailbox,
+    };
+
+    fn remote_mailbox(name: &str, role: MailboxRole) -> RemoteMailbox {
+        RemoteMailbox {
+            remote_name: name.into(),
+            name: name.into(),
+            depth: 0,
+            role: Some(role),
+            selectable: true,
+        }
+    }
 
     fn setup_search_store() -> (Store, std::path::PathBuf, i64, i64) {
-        let (store, dir) = crate::test_support::store();
-        store
-            .insert_account(&crate::test_support::account("alice"))
-            .unwrap();
+        setup_mailboxes()
+    }
+
+    fn setup_mailboxes() -> (Store, std::path::PathBuf, i64, i64) {
+        let (store, dir) = store();
+        store.insert_account(&account("alice")).unwrap();
         store
             .replace_mailboxes(
                 "alice",
                 &[
-                    RemoteMailbox {
-                        remote_name: "INBOX".into(),
-                        name: "INBOX".into(),
-                        depth: 0,
-                        role: Some(MailboxRole::Inbox),
-                        selectable: true,
-                    },
-                    RemoteMailbox {
-                        remote_name: "Archive".into(),
-                        name: "Archive".into(),
-                        depth: 0,
-                        role: Some(MailboxRole::Archive),
-                        selectable: true,
-                    },
+                    remote_mailbox("INBOX", MailboxRole::Inbox),
+                    remote_mailbox("Archive", MailboxRole::Archive),
                 ],
             )
             .unwrap();
@@ -2763,5 +2780,283 @@ mod tests {
         );
 
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    fn fetched(
+        uid: u32,
+        message_id: &str,
+        subject: &str,
+        received_at: i64,
+        flags: Flags,
+    ) -> FetchedMessage {
+        FetchedMessage {
+            uid,
+            flags,
+            internal_date: Some(received_at),
+            size: 128,
+            headers: ParsedHeaders {
+                message_id: Some(message_id.into()),
+                subject: Some(subject.into()),
+                from: vec![Address {
+                    name: Some("Bob".into()),
+                    email: "bob@example.com".into(),
+                }],
+                preview: Some(format!("Preview for {subject}")),
+                ..ParsedHeaders::default()
+            },
+        }
+    }
+
+    #[test]
+    fn single_pass_insert_preserves_search_key_and_fts_rowid_parity() {
+        let (store, dir, inbox, _) = setup_mailboxes();
+
+        // Seed an initial message and then insert a batch so MAX(id) + 1 starts > 1.
+        store
+            .insert_messages(
+                "alice",
+                inbox,
+                &[fetched(
+                    1,
+                    "<seed@example.com>",
+                    "Seed message",
+                    1_700_000_000_000,
+                    Flags::default(),
+                )],
+            )
+            .unwrap();
+
+        let batch: Vec<FetchedMessage> = (2..=25)
+            .map(|i| {
+                fetched(
+                    i,
+                    &format!("<msg-{i}@example.com>"),
+                    &format!("Quarterly report {i}"),
+                    1_700_000_000_000 + i64::from(i) * 1_000,
+                    Flags::default(),
+                )
+            })
+            .collect();
+        store.insert_messages("alice", inbox, &batch).unwrap();
+
+        let rows: Vec<(i64, i64, i64, Option<i64>)> = store
+            .write(|tx| {
+                let mut stmt = tx
+                    .prepare(
+                        "SELECT e.id, e.received_at, e.search_key, f.rowid
+                         FROM email e
+                         LEFT JOIN email_fts f ON f.rowid = e.search_key
+                         ORDER BY e.id ASC",
+                    )
+                    .storage()?;
+                let mapped = stmt
+                    .query_map([], |row| {
+                        Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+                    })
+                    .storage()?
+                    .collect::<rusqlite::Result<Vec<_>>>()
+                    .storage()?;
+                Ok(mapped)
+            })
+            .unwrap();
+
+        assert_eq!(rows.len(), 25);
+        for (idx, (id, received_at, search_key, fts_rowid)) in rows.into_iter().enumerate() {
+            assert_eq!(id, (idx + 1) as i64);
+            let expected_key = (received_at << 20) | (id & 0xF_FFFF);
+            assert_eq!(search_key, expected_key);
+            assert_eq!(fts_rowid, Some(expected_key));
+        }
+
+        let hits = store.search("Quarterly", 50, &[inbox]).unwrap();
+        assert_eq!(hits.len(), 24);
+        assert_eq!(
+            hits[0].email.subject.as_deref(),
+            Some("Quarterly report 25")
+        );
+        assert_eq!(
+            hits[23].email.subject.as_deref(),
+            Some("Quarterly report 2")
+        );
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn batched_flag_projections_aggregate_across_mailboxes_for_insert_update_and_keywords() {
+        let (store, dir, inbox, archive) = setup_mailboxes();
+
+        // Insert into inbox: seen=true, flagged=false, answered=true, draft=false
+        store
+            .insert_messages(
+                "alice",
+                inbox,
+                &[fetched(
+                    10,
+                    "<shared@example.com>",
+                    "Shared message",
+                    1_700_000_010_000,
+                    Flags {
+                        seen: true,
+                        flagged: false,
+                        answered: true,
+                        draft: false,
+                        deleted: false,
+                        pinned: false,
+                    },
+                )],
+            )
+            .unwrap();
+
+        // Insert duplicate into archive: seen=false, flagged=true, answered=false, draft=true
+        let rejected = store
+            .insert_messages_tracking_duplicates(
+                "alice",
+                archive,
+                &[fetched(
+                    20,
+                    "<shared@example.com>",
+                    "Shared message",
+                    1_700_000_010_000,
+                    Flags {
+                        seen: false,
+                        flagged: true,
+                        answered: false,
+                        draft: true,
+                        deleted: false,
+                        pinned: false,
+                    },
+                )],
+            )
+            .unwrap();
+        assert!(rejected.is_empty());
+
+        let email_flags = |store: &Store| -> (i64, bool, bool, bool, bool) {
+            store
+                .write(|tx| {
+                    tx.query_row(
+                        "SELECT id, is_seen, is_flagged, is_answered, is_draft
+                         FROM email WHERE message_id = '<shared@example.com>'",
+                        [],
+                        |row| {
+                            Ok((
+                                row.get(0)?,
+                                row.get(1)?,
+                                row.get(2)?,
+                                row.get(3)?,
+                                row.get(4)?,
+                            ))
+                        },
+                    )
+                    .storage()
+                })
+                .unwrap()
+        };
+
+        // MIN(seen)=false, MAX(flagged)=true, MAX(answered)=true, MAX(draft)=true
+        let (email_id, seen, flagged, answered, draft) = email_flags(&store);
+        assert!(!seen);
+        assert!(flagged);
+        assert!(answered);
+        assert!(draft);
+
+        // Update archive flags via update_flags so archive is now seen=true, all others false.
+        let changed = store
+            .update_flags(
+                archive,
+                &[(
+                    20,
+                    Flags {
+                        seen: true,
+                        flagged: false,
+                        answered: false,
+                        draft: false,
+                        deleted: false,
+                        pinned: false,
+                    },
+                )],
+            )
+            .unwrap();
+        assert!(changed);
+
+        // Now MIN(seen)=true, MAX(flagged)=false, MAX(answered)=true (from inbox), MAX(draft)=false.
+        let (_, seen, flagged, answered, draft) = email_flags(&store);
+        assert!(seen);
+        assert!(!flagged);
+        assert!(answered);
+        assert!(!draft);
+
+        // Update keywords via WriteTx::set_keywords_returning_changed.
+        let (changed_mailboxes, changed_emails) = store
+            .write_tx(|tx| {
+                tx.set_keywords_returning_changed(
+                    &[email_id],
+                    &[Keyword::Flagged],
+                    &[Keyword::Seen],
+                )
+            })
+            .unwrap();
+        assert_eq!(changed_emails, vec![email_id]);
+        assert_eq!(changed_mailboxes.len(), 2);
+
+        let (_, seen, flagged, answered, draft) = email_flags(&store);
+        assert!(!seen);
+        assert!(flagged);
+        assert!(answered);
+        assert!(!draft);
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn sync_email_flag_projections_preserves_flags_when_email_has_no_mailbox_links() {
+        let (store, dir, inbox, _) = setup_mailboxes();
+
+        store
+            .insert_messages(
+                "alice",
+                inbox,
+                &[fetched(
+                    1,
+                    "<orphan-flags@example.com>",
+                    "No links",
+                    1_700_000_020_000,
+                    Flags {
+                        seen: true,
+                        flagged: true,
+                        answered: true,
+                        draft: true,
+                        deleted: false,
+                        pinned: false,
+                    },
+                )],
+            )
+            .unwrap();
+
+        let flags = store
+            .write(|tx| {
+                let email_id: i64 = tx
+                    .query_row(
+                        "SELECT id FROM email WHERE message_id = '<orphan-flags@example.com>'",
+                        [],
+                        |row| row.get(0),
+                    )
+                    .storage()?;
+                tx.execute("DELETE FROM email_mailbox WHERE email_id = ?1", [email_id])
+                    .storage()?;
+                sync_email_flag_projections(tx, &[email_id])?;
+                tx.query_row(
+                    "SELECT is_seen, is_flagged, is_answered, is_draft FROM email WHERE id = ?1",
+                    [email_id],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+                )
+                .storage()
+            })
+            .unwrap();
+
+        assert_eq!(flags, (true, true, true, true));
+
+        let _ = std::fs::remove_dir_all(dir);
+>>>>>>> origin/stitch/batch-mail-store-inserts-flags-threads-jm1-2609b499-680d-40e6-8472-8a77c58bd8a5
     }
 }

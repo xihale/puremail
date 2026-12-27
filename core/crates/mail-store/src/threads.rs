@@ -11,7 +11,7 @@ use rusqlite::{OptionalExtension, ToSql, Transaction, params, params_from_iter};
 use serde::Deserialize;
 
 use crate::categories::THREAD_CATEGORY;
-use crate::{SCOPED_EMAIL_COLUMNS, StorageResult, Store, email_from_row};
+use crate::{SCOPED_EMAIL_COLUMNS, StorageResult, Store, email_from_row, placeholders};
 
 const NO_MAILBOX: i64 = -1;
 const MAX_THREAD_ATTACHMENT_PREVIEWS: usize = 10;
@@ -76,18 +76,18 @@ fn now_millis() -> i64 {
         .unwrap_or(0)
 }
 
-fn refresh_thread_upsert_sql() -> String {
+fn refresh_thread_upsert_sql(id_list: &str, now_param_idx: usize) -> String {
     format!(
         "WITH thread_messages AS (
            SELECT em.mailbox_id, e.thread_id, e.account_id, COALESCE(m.role = 'inbox', 0) AS unified,
              e.id, e.received_at, em.is_seen, em.is_flagged, em.is_pinned, e.has_attachment, e.category,
              e.bypass_signals, em.is_answered, r.remind_at, r.surfaced_at, r.kind AS reminder_kind,
-             ROW_NUMBER() OVER (PARTITION BY em.mailbox_id ORDER BY e.received_at DESC, e.id DESC) AS rn
+             ROW_NUMBER() OVER (PARTITION BY em.mailbox_id, e.thread_id ORDER BY e.received_at DESC, e.id DESC) AS rn
            FROM email e
            JOIN email_mailbox em ON em.email_id = e.id
            JOIN mailbox m ON m.id = em.mailbox_id
            LEFT JOIN reminder r ON r.email_id = e.id
-           WHERE e.thread_id = ?1
+           WHERE e.thread_id IN ({id_list})
          )
          INSERT INTO mailbox_thread (mailbox_id, thread_id, account_id, unified, latest_email_id,
            last_received_at, message_count, unread_count, is_flagged, is_pinned, pinned_at,
@@ -96,7 +96,7 @@ fn refresh_thread_upsert_sql() -> String {
            MAX(CASE WHEN e.rn = 1 THEN e.id END),
            max(MAX(e.received_at), COALESCE(MAX(CASE WHEN e.surfaced_at IS NOT NULL THEN e.remind_at END), 0)),
            COUNT(*), SUM(1 - e.is_seen), SUM(e.is_flagged) > 0, SUM(e.is_pinned) > 0,
-           CASE WHEN SUM(e.is_pinned) > 0 THEN ?2 ELSE NULL END,
+           CASE WHEN SUM(e.is_pinned) > 0 THEN ?{now_param_idx} ELSE NULL END,
            SUM(e.has_attachment) > 0,
            {THREAD_CATEGORY},
            MIN(CASE WHEN e.surfaced_at IS NULL THEN e.remind_at END),
@@ -111,7 +111,7 @@ fn refresh_thread_upsert_sql() -> String {
            | (CASE WHEN SUM((e.bypass_signals & 8) != 0) > 0 THEN 8 ELSE 0 END)
            | (CASE WHEN SUM(e.is_flagged) > 0 OR SUM(e.is_answered) > 0 THEN 16 ELSE 0 END)
          FROM thread_messages e
-         GROUP BY e.mailbox_id
+         GROUP BY e.mailbox_id, e.thread_id
          ON CONFLICT (mailbox_id, thread_id) DO UPDATE SET
            unified = excluded.unified,
            latest_email_id = excluded.latest_email_id,
@@ -208,25 +208,48 @@ fn project_surfaced_follow_up_to_inbox(transaction: &Transaction, thread_id: i64
 }
 
 pub(crate) fn refresh_threads(transaction: &Transaction, thread_ids: &HashSet<i64>) -> Result<()> {
-    let mut remove_stale = transaction
-        .prepare_cached(
-            "DELETE FROM mailbox_thread WHERE thread_id = ?1
-             AND mailbox_id NOT IN (
-               SELECT em.mailbox_id FROM email_mailbox em JOIN email e ON e.id = em.email_id WHERE e.thread_id = ?1
-             )",
-        )
-        .storage()?;
-    let upsert_sql = refresh_thread_upsert_sql();
-    let mut upsert = transaction.prepare_cached(&upsert_sql).storage()?;
-    let mut remove_empty = transaction
-        .prepare_cached("DELETE FROM thread WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM email WHERE thread_id = ?1)")
-        .storage()?;
+    if thread_ids.is_empty() {
+        return Ok(());
+    }
     let now_ms = now_millis();
-    for thread_id in thread_ids {
-        remove_stale.execute([thread_id]).storage()?;
-        upsert.execute(params![thread_id, now_ms]).storage()?;
-        project_surfaced_follow_up_to_inbox(transaction, *thread_id)?;
-        remove_empty.execute([thread_id]).storage()?;
+    let ids: Vec<i64> = thread_ids.iter().copied().collect();
+    for chunk in ids.chunks(THREAD_LOOKUP_CHUNK_SIZE) {
+        let id_list = placeholders(chunk.len());
+        transaction
+            .prepare(&format!(
+                "DELETE FROM mailbox_thread
+                 WHERE thread_id IN ({id_list})
+                   AND NOT EXISTS (
+                     SELECT 1 FROM email_mailbox em
+                     JOIN email e ON e.id = em.email_id
+                     WHERE e.thread_id = mailbox_thread.thread_id
+                       AND em.mailbox_id = mailbox_thread.mailbox_id
+                   )"
+            ))
+            .storage()?
+            .execute(params_from_iter(chunk))
+            .storage()?;
+        let upsert_sql = refresh_thread_upsert_sql(&id_list, chunk.len() + 1);
+        let mut upsert_params: Vec<i64> = Vec::with_capacity(chunk.len() + 1);
+        upsert_params.extend_from_slice(chunk);
+        upsert_params.push(now_ms);
+        transaction
+            .prepare(&upsert_sql)
+            .storage()?
+            .execute(params_from_iter(upsert_params))
+            .storage()?;
+        for thread_id in chunk {
+            project_surfaced_follow_up_to_inbox(transaction, *thread_id)?;
+        }
+        transaction
+            .prepare(&format!(
+                "DELETE FROM thread
+                 WHERE id IN ({id_list})
+                   AND NOT EXISTS (SELECT 1 FROM email WHERE thread_id = thread.id)"
+            ))
+            .storage()?
+            .execute(params_from_iter(chunk))
+            .storage()?;
     }
     Ok(())
 }
