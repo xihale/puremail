@@ -28,6 +28,13 @@ interface MailCoreGateway {
         imap: ServerEndpoint,
     ): String?
 
+    suspend fun testConnection(
+        email: String,
+        servers: ServerConfig,
+        secret: String? = null,
+        smtpSecret: String? = null,
+    ): ConnectionTestResult
+
     suspend fun beginServerSignIn(
         email: String,
         servers: ServerConfig,
@@ -125,6 +132,12 @@ interface MailCoreGateway {
             rawThreadCount = page.threads.size,
         )
     }
+
+    suspend fun listPinnedThreads(
+        scope: ThreadScope,
+        filter: ThreadFilter = ThreadFilter(),
+        category: Category? = null,
+    ): List<ThreadSummary> = emptyList()
 
     suspend fun getBurstBundle(
         accountId: String,
@@ -406,4 +419,25 @@ interface MailCoreGateway {
     fun onBackground()
 
     fun setBackgroundWatch(enabled: Boolean)
+
+    suspend fun listTemplates(accountId: String? = null): List<EmailTemplate>
+
+    suspend fun createTemplate(
+        title: String,
+        subject: String? = null,
+        body: String,
+        accountId: String? = null,
+    ): EmailTemplate
+
+    suspend fun updateTemplate(
+        id: String,
+        title: String,
+        subject: String? = null,
+        body: String,
+        accountId: String? = null,
+    ): EmailTemplate
+
+    suspend fun deleteTemplate(id: String): Boolean
+
+    suspend fun incrementTemplateUsage(id: String): EmailTemplate
 }

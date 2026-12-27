@@ -557,6 +557,150 @@ impl Engine {
             .map(|metadata| metadata.issuer))
     }
 
+    pub async fn test_connection(
+        &self,
+        email: &str,
+        servers: &ServerConfig,
+        secret: Option<&str>,
+        smtp_secret: Option<&str>,
+    ) -> mail_model::ConnectionTestResult {
+        const STAGE_TIMEOUT: Duration = Duration::from_secs(15);
+
+        let email = email.trim();
+        let imap_username = if servers.username.trim().is_empty() {
+            email
+        } else {
+            servers.username.trim()
+        };
+        let smtp_username = servers
+            .smtp_username
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .unwrap_or(imap_username);
+
+        let imap_secret = secret.filter(|value| !value.is_empty());
+        let effective_smtp_secret = smtp_secret
+            .filter(|value| !value.is_empty())
+            .or(imap_secret);
+
+        let secrets_to_redact: Vec<&str> = [imap_secret, effective_smtp_secret]
+            .into_iter()
+            .flatten()
+            .collect();
+
+        let (imap, oauth_issuer) = if let Some(password) = imap_secret {
+            let credential = Credential::Password(password.to_owned());
+            match tokio::time::timeout(
+                STAGE_TIMEOUT,
+                proto_imap::connect(&servers.imap, imap_username, &credential),
+            )
+            .await
+            {
+                Ok(Ok(connection)) => {
+                    let _ = tokio::time::timeout(Duration::from_secs(3), connection.logout()).await;
+                    (
+                        mail_model::ConnectionStageOutcome {
+                            status: mail_model::ConnectionStageStatus::Authenticated,
+                            error_kind: None,
+                            detail: None,
+                        },
+                        None,
+                    )
+                }
+                Ok(Err(error)) => (classify_stage_error(&error, &secrets_to_redact), None),
+                Err(_) => (
+                    mail_model::ConnectionStageOutcome {
+                        status: mail_model::ConnectionStageStatus::Failed,
+                        error_kind: Some(mail_model::ConnectionStageErrorKind::Timeout),
+                        detail: None,
+                    },
+                    None,
+                ),
+            }
+        } else {
+            match tokio::time::timeout(
+                STAGE_TIMEOUT,
+                proto_imap::oauth_configuration(&servers.imap, email),
+            )
+            .await
+            {
+                Ok(Ok(configuration)) => {
+                    let issuer = match configuration {
+                        Some(config_url) => tokio::time::timeout(
+                            STAGE_TIMEOUT,
+                            mail_auth::server::discover(&config_url),
+                        )
+                        .await
+                        .ok()
+                        .and_then(std::result::Result::ok)
+                        .map(|metadata| metadata.issuer),
+                        None => None,
+                    };
+                    (
+                        mail_model::ConnectionStageOutcome {
+                            status: mail_model::ConnectionStageStatus::Reachable,
+                            error_kind: None,
+                            detail: None,
+                        },
+                        issuer,
+                    )
+                }
+                Ok(Err(error)) => (classify_stage_error(&error, &secrets_to_redact), None),
+                Err(_) => (
+                    mail_model::ConnectionStageOutcome {
+                        status: mail_model::ConnectionStageStatus::Failed,
+                        error_kind: Some(mail_model::ConnectionStageErrorKind::Timeout),
+                        detail: None,
+                    },
+                    None,
+                ),
+            }
+        };
+
+        let smtp = if let Some(password) = effective_smtp_secret {
+            let credential = Credential::Password(password.to_owned());
+            match tokio::time::timeout(
+                STAGE_TIMEOUT,
+                proto_smtp::verify(&servers.smtp, smtp_username, &credential),
+            )
+            .await
+            {
+                Ok(Ok(())) => mail_model::ConnectionStageOutcome {
+                    status: mail_model::ConnectionStageStatus::Authenticated,
+                    error_kind: None,
+                    detail: None,
+                },
+                Ok(Err(error)) => classify_stage_error(&error, &secrets_to_redact),
+                Err(_) => mail_model::ConnectionStageOutcome {
+                    status: mail_model::ConnectionStageStatus::Failed,
+                    error_kind: Some(mail_model::ConnectionStageErrorKind::Timeout),
+                    detail: None,
+                },
+            }
+        } else {
+            match tokio::time::timeout(STAGE_TIMEOUT, proto_smtp::probe(&servers.smtp)).await {
+                Ok(Ok(())) => mail_model::ConnectionStageOutcome {
+                    status: mail_model::ConnectionStageStatus::Reachable,
+                    error_kind: None,
+                    detail: None,
+                },
+                Ok(Err(error)) => classify_stage_error(&error, &secrets_to_redact),
+                Err(_) => mail_model::ConnectionStageOutcome {
+                    status: mail_model::ConnectionStageStatus::Failed,
+                    error_kind: Some(mail_model::ConnectionStageErrorKind::Timeout),
+                    detail: None,
+                },
+            }
+        };
+
+        mail_model::ConnectionTestResult {
+            imap,
+            smtp,
+            oauth_issuer,
+        }
+    }
+
     pub async fn begin_server_sign_in(
         &self,
         email: &str,
@@ -1066,6 +1210,15 @@ impl Engine {
             .list_inbox_items(scope, filter, category, cursor, limit, config)
     }
 
+    pub fn list_pinned_threads(
+        &self,
+        scope: ThreadScope,
+        filter: &ThreadFilter,
+        category: Option<Category>,
+    ) -> Result<Vec<mail_model::ThreadSummary>> {
+        self.store.list_pinned_threads(scope, filter, category)
+    }
+
     pub fn get_burst_bundle(
         &self,
         account_id: &str,
@@ -1497,17 +1650,28 @@ impl Engine {
     }
 
     pub fn surface_due_reminders(&self) -> Result<Vec<i64>> {
-        let (email_ids, changed) = self.store.surface_due_reminders(now_millis())?;
+        let (email_ids, snooze_email_ids, changed) =
+            self.store.surface_due_reminders_split(now_millis())?;
         if email_ids.is_empty() {
             return Ok(email_ids);
         }
         self.events.mailboxes_changed(changed);
-        self.set_keywords(&email_ids, &[], &[Keyword::Seen])?;
+        if !snooze_email_ids.is_empty() {
+            self.set_keywords(&snooze_email_ids, &[], &[Keyword::Seen])?;
+        }
         Ok(email_ids)
     }
 
     pub fn thread_reminder(&self, mailbox_id: i64, thread_id: i64) -> Result<(Option<i64>, bool)> {
         self.store.thread_reminder(mailbox_id, thread_id)
+    }
+
+    pub fn thread_reminder_with_kind(
+        &self,
+        mailbox_id: i64,
+        thread_id: i64,
+    ) -> Result<(Option<i64>, bool, Option<mail_model::ReminderKind>)> {
+        self.store.thread_reminder_with_kind(mailbox_id, thread_id)
     }
 
     pub fn thread_category(&self, mailbox_id: i64, thread_id: i64) -> Result<Option<Category>> {
@@ -1516,6 +1680,44 @@ impl Engine {
 
     pub fn pending_reminders(&self) -> Result<Vec<i64>> {
         self.store.pending_reminders()
+    }
+
+    pub fn list_templates(
+        &self,
+        account_id: Option<&str>,
+    ) -> Result<Vec<mail_model::EmailTemplate>> {
+        self.store.list_templates(account_id)
+    }
+
+    pub fn create_template(
+        &self,
+        title: &str,
+        subject: Option<&str>,
+        body: &str,
+        account_id: Option<&str>,
+    ) -> Result<mail_model::EmailTemplate> {
+        self.store
+            .create_template(title, subject, body, account_id, now_millis())
+    }
+
+    pub fn update_template(
+        &self,
+        id: i64,
+        title: &str,
+        subject: Option<&str>,
+        body: &str,
+        account_id: Option<&str>,
+    ) -> Result<mail_model::EmailTemplate> {
+        self.store
+            .update_template(id, title, subject, body, account_id, now_millis())
+    }
+
+    pub fn delete_template(&self, id: i64) -> Result<bool> {
+        self.store.delete_template(id)
+    }
+
+    pub fn increment_template_usage(&self, id: i64) -> Result<mail_model::EmailTemplate> {
+        self.store.increment_template_usage(id, now_millis())
     }
 
     pub fn list_stream_rules(&self, account_id: Option<&str>) -> Result<Vec<StreamRule>> {
@@ -1847,6 +2049,19 @@ impl Engine {
         if draft.to.is_empty() && draft.cc.is_empty() && draft.bcc.is_empty() {
             return Err(Error::InvalidInput("no recipient".into()));
         }
+        if let Some(follow_up_at) = draft.follow_up_at {
+            if let Some(scheduled) = scheduled_at {
+                if follow_up_at <= scheduled {
+                    return Err(Error::InvalidInput(
+                        "follow-up time must be after scheduled send time".into(),
+                    ));
+                }
+            } else if follow_up_at <= now_millis() {
+                return Err(Error::InvalidInput(
+                    "follow-up time must be in the future".into(),
+                ));
+            }
+        }
         let built = self.build(&draft, false)?;
         operations::cancel_waiting_drafts(&self.store, &draft.account_id, draft.draft_email_id)?;
         let op_id = operations::enqueue_send_replacing(
@@ -1858,6 +2073,8 @@ impl Engine {
             draft.subject.clone(),
             operations::SendState::Queued,
             scheduled_at,
+            Some(built.message_id),
+            draft.follow_up_at,
             replace_outbox_op_id,
         )?;
         if let Some(email_id) = draft.in_reply_to_email_id {
@@ -1926,6 +2143,16 @@ impl Engine {
         if existing.failed {
             return Err(Error::InvalidInput(
                 "failed sends cannot be rescheduled".into(),
+            ));
+        }
+        if let Ok(Operation::Send {
+            follow_up_at: Some(follow_up_at),
+            ..
+        }) = serde_json::from_str::<Operation>(&existing.payload)
+            && follow_up_at <= scheduled_at
+        {
+            return Err(Error::InvalidInput(
+                "follow-up time must be after scheduled send time".into(),
             ));
         }
         let account_id = Self::require_outbox_transition(
@@ -2191,6 +2418,7 @@ impl Engine {
             attachments: vec![],
             from: None,
             calendar: None,
+            follow_up_at: None,
         })
     }
 
@@ -2897,7 +3125,10 @@ fn reconstruct_draft_from_outbox(
     attachment_directory: &Path,
 ) -> Result<Draft> {
     let Operation::Send {
-        raw, recipients, ..
+        raw,
+        recipients,
+        follow_up_at,
+        ..
     } = serde_json::from_str::<Operation>(&op.payload)
         .map_err(|_| Error::InvalidInput("unreadable outbox operation".into()))?
     else {
@@ -2958,6 +3189,7 @@ fn reconstruct_draft_from_outbox(
         attachments,
         from: saved.from.into_iter().next(),
         calendar: saved.body.calendar,
+        follow_up_at,
     })
 }
 
@@ -3059,6 +3291,82 @@ pub(crate) fn emit_outbox_failed_op(store: &Store, events: &Events, op: &OutboxO
     );
 }
 
+fn sanitize_diagnostic_detail(message: &str, secrets: &[&str]) -> Option<String> {
+    let mut sanitized = message.trim().to_owned();
+    for secret in secrets {
+        if !secret.is_empty() {
+            sanitized = sanitized.replace(secret, "[REDACTED]");
+        }
+    }
+    let single_line: String = sanitized
+        .chars()
+        .map(|ch| if ch.is_control() { ' ' } else { ch })
+        .collect();
+    let trimmed = single_line.split_whitespace().collect::<Vec<_>>().join(" ");
+    if trimmed.is_empty() {
+        return None;
+    }
+    let truncated: String = trimmed.chars().take(160).collect();
+    Some(truncated)
+}
+
+fn classify_stage_error(error: &Error, secrets: &[&str]) -> mail_model::ConnectionStageOutcome {
+    use mail_model::{ConnectionStageErrorKind, ConnectionStageOutcome, ConnectionStageStatus};
+
+    let (error_kind, detail) = match error {
+        Error::Auth => (ConnectionStageErrorKind::Auth, None),
+        Error::InvalidInput(message) => (
+            ConnectionStageErrorKind::InvalidInput,
+            sanitize_diagnostic_detail(message, secrets),
+        ),
+        Error::Server(message) => {
+            let lower = message.to_ascii_lowercase();
+            let kind = if lower.contains("starttls") || lower.contains("tls") {
+                ConnectionStageErrorKind::Tls
+            } else {
+                ConnectionStageErrorKind::Server
+            };
+            (kind, sanitize_diagnostic_detail(message, secrets))
+        }
+        Error::Network(message) => {
+            let lower = message.to_ascii_lowercase();
+            let kind = if lower.contains("timed out") || lower.contains("timeout") {
+                ConnectionStageErrorKind::Timeout
+            } else if lower.contains("tls")
+                || lower.contains("ssl")
+                || lower.contains("starttls")
+                || lower.contains("certificate")
+                || lower.contains("handshake")
+                || lower.contains("invalid dnsname")
+                || lower.contains("unexpected eof")
+            {
+                ConnectionStageErrorKind::Tls
+            } else if lower.contains("connection refused")
+                || lower.contains("unreachable")
+                || lower.contains("failed to lookup")
+                || lower.contains("dns")
+                || lower.contains("no route")
+                || lower.contains("connection reset")
+            {
+                ConnectionStageErrorKind::Unreachable
+            } else {
+                ConnectionStageErrorKind::Network
+            };
+            (kind, sanitize_diagnostic_detail(message, secrets))
+        }
+        other => (
+            ConnectionStageErrorKind::Network,
+            sanitize_diagnostic_detail(&other.to_string(), secrets),
+        ),
+    };
+
+    ConnectionStageOutcome {
+        status: ConnectionStageStatus::Failed,
+        error_kind: Some(error_kind),
+        detail,
+    }
+}
+
 #[cfg(test)]
 #[path = "../../../tests/mail_sync/test_support.rs"]
 pub(crate) mod test_support;
@@ -3070,6 +3378,44 @@ mod tests;
 #[cfg(test)]
 mod security_tests {
     use super::*;
+
+    #[test]
+    fn classify_stage_error_redacts_secrets_and_maps_kinds() {
+        let auth = classify_stage_error(&Error::Auth, &["s3cr3t"]);
+        assert_eq!(auth.status, mail_model::ConnectionStageStatus::Failed);
+        assert_eq!(
+            auth.error_kind,
+            Some(mail_model::ConnectionStageErrorKind::Auth)
+        );
+        assert_eq!(auth.detail, None);
+
+        let refused = classify_stage_error(
+            &Error::Network("Connection refused for s3cr3t".into()),
+            &["s3cr3t"],
+        );
+        assert_eq!(
+            refused.error_kind,
+            Some(mail_model::ConnectionStageErrorKind::Unreachable)
+        );
+        assert!(refused.detail.as_deref().unwrap().contains("[REDACTED]"));
+        assert!(!refused.detail.as_deref().unwrap().contains("s3cr3t"));
+
+        let tls = classify_stage_error(
+            &Error::Network("TLS handshake failed: invalid certificate".into()),
+            &[],
+        );
+        assert_eq!(
+            tls.error_kind,
+            Some(mail_model::ConnectionStageErrorKind::Tls)
+        );
+
+        let timeout =
+            classify_stage_error(&Error::Network("SMTP connection timed out".into()), &[]);
+        assert_eq!(
+            timeout.error_kind,
+            Some(mail_model::ConnectionStageErrorKind::Timeout)
+        );
+    }
 
     #[test]
     fn safe_file_name_sanitizes_traversal_and_control_chars() {

@@ -73,6 +73,7 @@ import top.xihale.puremail.feature.settings.ServersSettingsScreen
 import top.xihale.puremail.feature.settings.SettingsScreen
 import top.xihale.puremail.feature.settings.SettingsViewModel
 import top.xihale.puremail.feature.settings.StorageSettingsScreen
+import top.xihale.puremail.feature.settings.TemplatesSettingsScreen
 import top.xihale.puremail.feature.settings.rememberBackupImportController
 import top.xihale.puremail.feature.thread.MessageFileScreen
 import top.xihale.puremail.feature.thread.ThreadNavQueue
@@ -176,6 +177,9 @@ sealed interface Route {
 
     @Serializable
     data object SettingsAccounts : Route
+
+    @Serializable
+    data object SettingsTemplates : Route
 
     @Serializable
     data class SettingsAccountDetail(
@@ -927,6 +931,7 @@ fun PureMailRouteContent(
                                 prefillFromEmail = draft.from?.email,
                                 prefillFromName = draft.from?.name,
                                 sharedAttachments = draft.attachments,
+                                prefillFollowUpAtMillis = draft.followUpAt,
                             )
                         RouteLaunchState.pendingComposePrefill = params
                         onNavigate(
@@ -1116,6 +1121,7 @@ fun PureMailRouteContent(
                     settingsRepository = settingsRepository,
                     initialParams = initialParams,
                     onNavigateBack = onNavigateBack,
+                    onManageTemplates = { onNavigate(Route.SettingsTemplates) },
                 )
             }
 
@@ -1135,6 +1141,7 @@ fun PureMailRouteContent(
                     onOpenSecurity = { onNavigate(Route.SettingsSecurity) },
                     onOpenStorage = { onNavigate(Route.SettingsStorage) },
                     onOpenHelpDiagnostics = { onNavigate(Route.SettingsHelpDiagnostics) },
+                    onOpenTemplates = { onNavigate(Route.SettingsTemplates) },
                     onOpenAbout = { onNavigate(Route.SettingsAbout) },
                     viewModel = settingsViewModel,
                 )
@@ -1153,6 +1160,13 @@ fun PureMailRouteContent(
                         onNavigate(Route.AddAccount(EmailProvider.GOOGLE.name))
                     },
                     viewModel = settingsViewModel,
+                )
+            }
+
+            Route.SettingsTemplates -> {
+                TemplatesSettingsScreen(
+                    mailRepository = mailRepository,
+                    onNavigateBack = onNavigateBack,
                 )
             }
 

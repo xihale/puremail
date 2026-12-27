@@ -4576,4 +4576,82 @@ class ComposeViewModelTest {
                 stagingRoot.deleteRecursively()
             }
         }
+
+    @Test
+    fun `setFollowUpReminder and clearFollowUpReminder update state and pass followUpAt on send`() =
+        runTest(testDispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settings = InMemorySettingsRepository()
+            settings.setUndoSendDelaySeconds(0)
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+            repo.boot()
+            advanceUntilIdle()
+
+            val vm =
+                ComposeViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    savedStateHandle = SavedStateHandle(),
+                    operationScope = backgroundScope,
+                    ioDispatcher = testDispatcher,
+                )
+            advanceUntilIdle()
+
+            val followUpAt = System.currentTimeMillis() + 86_400_000L
+            vm.setFollowUpReminder(followUpAt)
+            assertEquals(followUpAt, vm.uiState.value.followUpAtMillis)
+
+            vm.clearFollowUpReminder()
+            assertNull(vm.uiState.value.followUpAtMillis)
+
+            vm.setFollowUpReminder(followUpAt)
+            vm.updateRecipientInput(RecipientField.TO, "maya@design.studio,")
+            vm.updateSubject("Proposal follow-up")
+            vm.updateBody("Please let me know what you think.")
+            vm.send()
+            advanceUntilIdle()
+
+            assertEquals(1, gateway.sentDrafts.size)
+            assertEquals(followUpAt, gateway.sentDrafts.single().followUpAt)
+        }
+
+    @Test
+    fun `scheduleSend rejects followUpAt at or before scheduledAt and allows followUpAt after scheduledAt`() =
+        runTest(testDispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settings = InMemorySettingsRepository()
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+            repo.boot()
+            advanceUntilIdle()
+
+            val vm =
+                ComposeViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    savedStateHandle = SavedStateHandle(),
+                    operationScope = backgroundScope,
+                    ioDispatcher = testDispatcher,
+                )
+            advanceUntilIdle()
+
+            vm.updateRecipientInput(RecipientField.TO, "maya@design.studio,")
+            vm.updateSubject("Scheduled proposal")
+            vm.updateBody("See attached.")
+
+            val scheduledAt = System.currentTimeMillis() + 7_200_000L
+            vm.setFollowUpReminder(scheduledAt)
+            vm.scheduleSend(scheduledAt)
+            advanceUntilIdle()
+
+            assertEquals(R.string.compose_follow_up_after_schedule_error, vm.uiState.value.errorResId)
+            assertEquals(ComposeStatus.Editing, vm.uiState.value.status)
+
+            val laterFollowUp = scheduledAt + 86_400_000L
+            vm.setFollowUpReminder(laterFollowUp)
+            vm.scheduleSend(scheduledAt)
+            advanceUntilIdle()
+
+            assertNull(vm.uiState.value.errorResId)
+            assertEquals(ComposeStatus.Queued, vm.uiState.value.status)
+        }
 }

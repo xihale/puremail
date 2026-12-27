@@ -388,6 +388,12 @@
     <string name="inbox_undo_moved">Conversation moved</string>
     <string name="inbox_undo_moved_to_inbox">Moved to Inbox</string>
     <string name="inbox_undo_moved_to_junk">Moved to Spam</string>
+    <string name="inbox_undo_pinned">Pinned to top</string>
+    <string name="inbox_undo_unpinned">Unpinned</string>
+    <string name="inbox_section_pinned">Pinned</string>
+    <string name="inbox_section_inbox">Inbox</string>
+    <string name="inbox_cd_pinned_expanded">Expanded</string>
+    <string name="inbox_cd_pinned_collapsed">Collapsed</string>
     <string name="inbox_search_mail">Search mail</string>
     <string name="inbox_search_mailbox">Search %1$s</string>
     <string name="inbox_mailbox_fallback">mailbox</string>
@@ -408,6 +414,9 @@
     <string name="inbox_action_delete">Delete</string>
     <string name="inbox_action_mark_read">Mark read</string>
     <string name="inbox_action_mark_unread">Mark unread</string>
+    <string name="inbox_action_pin">Pin to top</string>
+    <string name="inbox_action_unpin">Unpin</string>
+    <string name="inbox_action_toggle_pin">Pin / Unpin</string>
     <string name="inbox_action_toggle_flag">Toggle flag</string>
     <string name="inbox_action_move">Move</string>
     <string name="inbox_cd_open_drawer">Open mailboxes drawer</string>
@@ -481,6 +490,7 @@
     <string name="filter_section_attributes">Attributes</string>
     <string name="filter_unread">Unread</string>
     <string name="filter_flagged">Flagged</string>
+    <string name="filter_pinned">Pinned</string>
     <string name="filter_to_me">To Me</string>
     <string name="filter_cc_me">CC Me</string>
     <string name="filter_attachments">Attachments</string>
@@ -536,6 +546,9 @@
     <string name="thread_cd_mark_unread">Mark unread</string>
     <string name="thread_cd_more_options">More options</string>
     <string name="thread_menu_move_to_folder">Move to folder</string>
+    <string name="thread_menu_pin">Pin to top</string>
+    <string name="thread_menu_unpin">Unpin</string>
+    <string name="thread_error_update_pin">Could not update pin state</string>
     <string name="thread_menu_change_category">Change category</string>
     <string name="thread_menu_remind_me">Remind me</string>
     <string name="thread_menu_print_all">Print all</string>
@@ -754,6 +767,7 @@
     <string name="settings_swipe_delete">Delete</string>
     <string name="settings_swipe_mark_read">Mark read / unread</string>
     <string name="settings_swipe_flag">Star / Flag</string>
+    <string name="settings_swipe_pin">Pin / Unpin</string>
     <string name="settings_swipe_remind">Remind me</string>
     <string name="settings_swipe_none">None</string>
     <string name="settings_reading_section_navigation">Conversation actions</string>
@@ -1029,8 +1043,23 @@
     <string name="account_error_server_oauth_start_failed">Unable to start server OAuth sign-in.</string>
     <string name="account_error_oauth_failed">OAuth sign-in failed.</string>
     <string name="account_error_valid_email">Enter a valid email address.</string>
-    <string name="account_test_reachable_oauth">Server reachable (%1$s:%2$d) · OAuth supported</string>
-    <string name="account_test_config_valid">Configuration valid (%1$s:%2$d / %3$s:%4$d)</string>
+    <string name="account_diag_imap_verified">IMAP verified</string>
+    <string name="account_diag_imap_reachable">IMAP reachable</string>
+    <string name="account_diag_imap_failed">IMAP failed</string>
+    <string name="account_diag_smtp_verified">SMTP verified</string>
+    <string name="account_diag_smtp_reachable">SMTP reachable</string>
+    <string name="account_diag_smtp_failed">SMTP failed</string>
+    <string name="account_diag_detail_login_ok">%1$s:%2$d · Login OK</string>
+    <string name="account_diag_detail_unverified">%1$s:%2$d · Credentials not verified</string>
+    <string name="account_diag_detail_oauth_unverified">%1$s:%2$d · OAuth supported · Credentials not verified</string>
+    <string name="account_diag_detail_failed">%1$s:%2$d · %3$s</string>
+    <string name="account_diag_hint_auth">Authentication failed. Check username or password.</string>
+    <string name="account_diag_hint_timeout">Connection timed out. Check host, port, or network.</string>
+    <string name="account_diag_hint_unreachable">Connection refused or unreachable. Check port or TLS.</string>
+    <string name="account_diag_hint_tls">TLS handshake failed. Check port or TLS/STARTTLS mode.</string>
+    <string name="account_diag_hint_server">Server rejected the connection. Check server settings.</string>
+    <string name="account_diag_hint_invalid_input">Invalid server host or port.</string>
+    <string name="account_diag_hint_network">Network error. Check server address and connection.</string>
     <string name="account_error_connection_test_failed">Connection test failed.</string>
     <string name="account_error_enter_password">Enter your password or app-specific password.</string>
     <string name="account_error_connect_failed">Could not connect to mail server.</string>
@@ -1387,6 +1416,14 @@
         <item quantity="one">Unflagged %1$d conversation</item>
         <item quantity="other">Unflagged %1$d conversations</item>
     </plurals>
+    <plurals name="inbox_undo_pinned_count">
+        <item quantity="one">Pinned %1$d conversation</item>
+        <item quantity="other">Pinned %1$d conversations</item>
+    </plurals>
+    <plurals name="inbox_undo_unpinned_count">
+        <item quantity="one">Unpinned %1$d conversation</item>
+        <item quantity="other">Unpinned %1$d conversations</item>
+    </plurals>
     <plurals name="inbox_undo_moved_count">
         <item quantity="one">%1$d moved</item>
         <item quantity="other">%1$d moved</item>
@@ -1539,4 +1576,64 @@
     <string name="blocked_senders_no_matches">No blocked senders match \"%1$s\".</string>
     <string name="blocked_senders_action_unblock">Unblock</string>
     <string name="blocked_senders_all_accounts">All accounts</string>
+
+    <!-- Email templates -->
+    <string name="compose_templates">Templates</string>
+    <string name="compose_save_as_template">Save as template</string>
+    <string name="compose_template_saved_toast">Saved as template</string>
+    <string name="compose_template_save_failed">Could not save template</string>
+    <string name="templates_sheet_title">Templates</string>
+    <string name="templates_manage">Manage</string>
+    <string name="templates_search_placeholder">Search templates</string>
+    <string name="templates_search_clear">Clear search</string>
+    <string name="templates_save_draft_action">Save draft as template</string>
+    <string name="templates_empty_title">No saved templates</string>
+    <string name="templates_empty_subtitle">Save reusable replies with {{placeholders}} to insert them in two taps.</string>
+    <string name="templates_search_empty_title">No matching templates</string>
+    <string name="templates_search_empty_subtitle">Try a different keyword or create a new template.</string>
+    <string name="templates_subject_preview">Subject: %1$s</string>
+    <string name="templates_fill_placeholders_title">Fill placeholders</string>
+    <string name="templates_fill_placeholders_subtitle">Leave any field blank to keep its placeholder editable in %1$s.</string>
+    <string name="templates_insert_action">Insert</string>
+    <string name="templates_save_dialog_title">Save as template</string>
+    <string name="templates_new_dialog_title">New template</string>
+    <string name="templates_edit_dialog_title">Edit template</string>
+    <string name="templates_field_title">Title</string>
+    <string name="templates_field_title_placeholder">e.g. Meeting Follow-Up</string>
+    <string name="templates_field_subject">Subject (optional)</string>
+    <string name="templates_field_subject_placeholder">e.g. Notes from {{meeting_name}}</string>
+    <string name="templates_field_body">Body</string>
+    <string name="templates_field_body_placeholder">Use {{first_name}} for fillable placeholders</string>
+    <string name="templates_scope_current_account">Only for current account</string>
+    <string name="templates_scope_label">Account</string>
+    <string name="templates_scope_all_accounts">All accounts</string>
+    <string name="templates_save_action">Save</string>
+    <string name="templates_replace_subject_title">Replace subject?</string>
+    <string name="templates_replace_subject_message">Replace the current subject with \"%1$s\"?</string>
+    <string name="templates_replace_subject_confirm">Replace</string>
+    <string name="templates_keep_current_subject">Keep current</string>
+    <string name="settings_templates_title">Templates</string>
+    <string name="settings_templates_subtitle">Reusable replies and placeholders</string>
+    <string name="templates_create_fab">New template</string>
+    <string name="templates_preview_action">Preview template</string>
+    <string name="templates_edit_action">Edit</string>
+    <string name="templates_delete_action">Delete</string>
+    <string name="templates_delete_dialog_title">Delete template?</string>
+    <string name="templates_delete_dialog_message">Delete \"%1$s\"? This cannot be undone.</string>
+    <string name="templates_deleted_toast">Template deleted</string>
+    <string name="templates_updated_toast">Template updated</string>
+    <plurals name="templates_usage_count">
+        <item quantity="one">Used %1$d time</item>
+        <item quantity="other">Used %1$d times</item>
+    </plurals>
+
+    <!-- Follow-up reminders -->
+    <string name="compose_follow_up_reminder">Follow-up reminder</string>
+    <string name="compose_follow_up_chip">Follow up if no reply · %1$s</string>
+    <string name="compose_follow_up_remove">Remove follow-up reminder</string>
+    <string name="compose_follow_up_after_schedule_error">Follow-up reminder must be after scheduled send time.</string>
+    <string name="follow_up_sheet_title">Remind me if no reply</string>
+    <string name="follow_up_in_2_days">In 2 days</string>
+    <string name="follow_up_clear">Remove follow-up</string>
+    <string name="inbox_badge_follow_up">Follow-up</string>
 </resources>

@@ -1,8 +1,8 @@
 use std::collections::HashSet;
 
 use mail_model::{
-    Category, DigestEnqueueItem, DigestItem, NewMessage, Result, StreamNotificationState,
-    StreamStateKey, now_millis,
+    DigestEnqueueItem, DigestItem, NewMessage, Result, StreamNotificationState, StreamStateKey,
+    now_millis,
 };
 use rusqlite::{params, params_from_iter};
 

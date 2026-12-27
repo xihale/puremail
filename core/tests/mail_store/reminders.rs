@@ -804,3 +804,204 @@ fn list_mailboxes_uses_covering_snoozed_unread_index() {
         .unwrap();
     assert_eq!(inbox_after.unread_count, 500);
 }
+
+fn setup_inbox_and_sent() -> (Store, std::path::PathBuf, i64, i64) {
+    let (store, directory) = test_support::store();
+    store
+        .insert_account(&test_support::account("alice"))
+        .unwrap();
+    store
+        .replace_mailboxes(
+            "alice",
+            &[
+                RemoteMailbox {
+                    remote_name: "INBOX".into(),
+                    name: "INBOX".into(),
+                    depth: 0,
+                    role: Some(MailboxRole::Inbox),
+                    selectable: true,
+                },
+                RemoteMailbox {
+                    remote_name: "Sent".into(),
+                    name: "Sent".into(),
+                    depth: 0,
+                    role: Some(MailboxRole::Sent),
+                    selectable: true,
+                },
+            ],
+        )
+        .unwrap();
+    let inbox = store
+        .mailbox_by_role("alice", MailboxRole::Inbox)
+        .unwrap()
+        .unwrap()
+        .id;
+    let sent = store
+        .mailbox_by_role("alice", MailboxRole::Sent)
+        .unwrap()
+        .unwrap()
+        .id;
+    (store, directory, inbox, sent)
+}
+
+fn sent_message(
+    uid: u32,
+    message_id: &str,
+    references: &[&str],
+    received_at: i64,
+) -> FetchedMessage {
+    FetchedMessage {
+        uid,
+        flags: Flags {
+            seen: true,
+            ..Flags::default()
+        },
+        internal_date: Some(received_at),
+        size: 100,
+        headers: ParsedHeaders {
+            message_id: Some(message_id.into()),
+            references: references.iter().map(|value| value.to_string()).collect(),
+            subject: Some(format!("Sent {uid}")),
+            from: vec![Address {
+                name: Some("Alice".into()),
+                email: "alice@example.com".into(),
+            }],
+            to: vec![Address {
+                name: Some("Bob".into()),
+                email: "bob@example.com".into(),
+            }],
+            preview: Some(format!("sent preview {message_id}")),
+            ..ParsedHeaders::default()
+        },
+    }
+}
+
+#[test]
+fn pending_follow_up_binds_by_message_id_and_surfaces_sent_thread_to_inbox() {
+    use mail_model::ReminderKind;
+
+    let (store, _dir, inbox, sent) = setup_inbox_and_sent();
+    store
+        .insert_messages("alice", inbox, &[message(1, "other@x", &[], 5_000)])
+        .unwrap();
+
+    // Register pending follow-up before the sent message syncs into Sent.
+    store
+        .register_pending_follow_up("alice", "<sent-1@example.com>", 20_000)
+        .unwrap();
+    assert!(store.pending_reminders().unwrap().is_empty());
+
+    // Sent copy syncs back into Sent mailbox -> binds follow_up reminder and does not self-cancel.
+    store
+        .insert_messages(
+            "alice",
+            sent,
+            &[sent_message(10, "sent-1@example.com", &[], 6_000)],
+        )
+        .unwrap();
+
+    assert_eq!(store.pending_reminders().unwrap().len(), 1);
+    // Not yet due -> Inbox still has only the unrelated thread.
+    assert_eq!(subjects(&store), ["Subject 1"]);
+    let snoozed = snoozed_threads(&store);
+    assert_eq!(snoozed.len(), 1);
+    assert_eq!(snoozed[0].remind_at, Some(20_000));
+    assert_eq!(snoozed[0].reminder_kind, Some(ReminderKind::FollowUp));
+
+    // Once remind_at passes, surface_due_reminders surfaces the sent thread to the top of Inbox.
+    let (surfaced, changed_mailboxes) = store.surface_due_reminders(25_000).unwrap();
+    assert_eq!(surfaced.len(), 1);
+    assert!(changed_mailboxes.contains(&inbox));
+    assert!(store.pending_reminders().unwrap().is_empty());
+
+    assert_eq!(subjects(&store), ["Sent 10", "Subject 1"]);
+    let inbox_follow_up = thread_with(&store, "Sent 10");
+    assert_eq!(inbox_follow_up.mailbox_id, inbox);
+    assert_eq!(inbox_follow_up.remind_at, None);
+    assert!(inbox_follow_up.reminded);
+    assert_eq!(inbox_follow_up.reminder_kind, Some(ReminderKind::FollowUp));
+    assert_eq!(inbox_follow_up.last_received_at, 20_000);
+    assert_eq!(
+        store
+            .thread_reminder_with_kind(inbox, inbox_follow_up.thread_id)
+            .unwrap(),
+        (None, true, Some(ReminderKind::FollowUp))
+    );
+
+    // Clearing the reminder removes the surfaced follow-up from Inbox cleanly.
+    store
+        .clear_thread_reminders(inbox_follow_up.thread_id)
+        .unwrap();
+    assert_eq!(subjects(&store), ["Subject 1"]);
+}
+
+#[test]
+fn non_self_reply_cancels_pending_follow_up_without_surfacing() {
+    let (store, _dir, inbox, sent) = setup_inbox_and_sent();
+    store
+        .register_pending_follow_up("alice", "sent-2@example.com", 50_000)
+        .unwrap();
+    store
+        .insert_messages(
+            "alice",
+            sent,
+            &[sent_message(11, "sent-2@example.com", &[], 10_000)],
+        )
+        .unwrap();
+    assert_eq!(store.pending_reminders().unwrap().len(), 1);
+
+    // Recipient (Bob) replies before remind_at -> pending follow-up is deleted, not surfaced.
+    let mut bob_reply = message(20, "bob-reply@example.com", &["sent-2@example.com"], 15_000);
+    bob_reply.flags.seen = false;
+    store.insert_messages("alice", inbox, &[bob_reply]).unwrap();
+
+    assert!(store.pending_reminders().unwrap().is_empty());
+    let inbox_thread = thread_with(&store, "Subject 20");
+    assert_eq!(inbox_thread.remind_at, None);
+    assert!(!inbox_thread.reminded);
+    assert_eq!(inbox_thread.reminder_kind, None);
+
+    // Even after remind_at passes, nothing surfaces.
+    assert_eq!(
+        store.surface_due_reminders(60_000).unwrap(),
+        (vec![], vec![])
+    );
+}
+
+#[test]
+fn self_reply_and_sent_copy_do_not_cancel_pending_follow_up() {
+    use mail_model::ReminderKind;
+
+    let (store, _dir, _inbox, sent) = setup_inbox_and_sent();
+    store
+        .register_pending_follow_up("alice", "sent-3@example.com", 50_000)
+        .unwrap();
+    store
+        .insert_messages(
+            "alice",
+            sent,
+            &[sent_message(12, "sent-3@example.com", &[], 10_000)],
+        )
+        .unwrap();
+    assert_eq!(store.pending_reminders().unwrap().len(), 1);
+
+    // User sends a second self-reply in the same thread -> follow-up must stay active.
+    store
+        .insert_messages(
+            "alice",
+            sent,
+            &[sent_message(
+                13,
+                "sent-3-followup@example.com",
+                &["sent-3@example.com"],
+                12_000,
+            )],
+        )
+        .unwrap();
+
+    assert_eq!(store.pending_reminders().unwrap().len(), 1);
+    let snoozed = snoozed_threads(&store);
+    assert_eq!(snoozed.len(), 1);
+    assert_eq!(snoozed[0].remind_at, Some(50_000));
+    assert_eq!(snoozed[0].reminder_kind, Some(ReminderKind::FollowUp));
+}

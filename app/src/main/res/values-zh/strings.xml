@@ -388,6 +388,12 @@
     <string name="inbox_undo_moved">已移动会话</string>
     <string name="inbox_undo_moved_to_inbox">已移至收件箱</string>
     <string name="inbox_undo_moved_to_junk">已移至垃圾邮件</string>
+    <string name="inbox_undo_pinned">已置顶</string>
+    <string name="inbox_undo_unpinned">已取消置顶</string>
+    <string name="inbox_section_pinned">已置顶</string>
+    <string name="inbox_section_inbox">收件箱</string>
+    <string name="inbox_cd_pinned_expanded">已展开</string>
+    <string name="inbox_cd_pinned_collapsed">已折叠</string>
     <string name="inbox_search_mail">搜索邮件</string>
     <string name="inbox_search_mailbox">搜索 %1$s</string>
     <string name="inbox_mailbox_fallback">邮箱</string>
@@ -408,6 +414,9 @@
     <string name="inbox_action_delete">删除</string>
     <string name="inbox_action_mark_read">标为已读</string>
     <string name="inbox_action_mark_unread">标为未读</string>
+    <string name="inbox_action_pin">置顶</string>
+    <string name="inbox_action_unpin">取消置顶</string>
+    <string name="inbox_action_toggle_pin">置顶 / 取消置顶</string>
     <string name="inbox_action_toggle_flag">切换星标</string>
     <string name="inbox_action_move">移动</string>
     <string name="inbox_cd_open_drawer">打开邮箱抽屉</string>
@@ -481,6 +490,7 @@
     <string name="filter_section_attributes">属性</string>
     <string name="filter_unread">未读</string>
     <string name="filter_flagged">星标</string>
+    <string name="filter_pinned">已置顶</string>
     <string name="filter_to_me">发给我</string>
     <string name="filter_cc_me">抄送给我</string>
     <string name="filter_attachments">有附件</string>
@@ -536,6 +546,9 @@
     <string name="thread_cd_mark_unread">标为未读</string>
     <string name="thread_cd_more_options">更多选项</string>
     <string name="thread_menu_move_to_folder">移至文件夹</string>
+    <string name="thread_menu_pin">置顶</string>
+    <string name="thread_menu_unpin">取消置顶</string>
+    <string name="thread_error_update_pin">无法更新置顶状态</string>
     <string name="thread_menu_change_category">更改分类</string>
     <string name="thread_menu_remind_me">稍后提醒</string>
     <string name="thread_menu_print_all">打印全部</string>
@@ -754,6 +767,7 @@
     <string name="settings_swipe_delete">删除</string>
     <string name="settings_swipe_mark_read">标记为已读 / 未读</string>
     <string name="settings_swipe_flag">星标 / 标记</string>
+    <string name="settings_swipe_pin">置顶 / 取消置顶</string>
     <string name="settings_swipe_remind">稍后提醒</string>
     <string name="settings_swipe_none">无操作</string>
     <string name="settings_reading_section_navigation">会话操作</string>
@@ -1029,8 +1043,23 @@
     <string name="account_error_server_oauth_start_failed">无法启动服务器 OAuth 登录。</string>
     <string name="account_error_oauth_failed">OAuth 登录失败。</string>
     <string name="account_error_valid_email">请输入有效的邮箱地址。</string>
-    <string name="account_test_reachable_oauth">服务器可连接（%1$s:%2$d）· 支持 OAuth</string>
-    <string name="account_test_config_valid">配置有效（%1$s:%2$d / %3$s:%4$d）</string>
+    <string name="account_diag_imap_verified">IMAP 验证通过</string>
+    <string name="account_diag_imap_reachable">IMAP 服务器可连接</string>
+    <string name="account_diag_imap_failed">IMAP 连接失败</string>
+    <string name="account_diag_smtp_verified">SMTP 验证通过</string>
+    <string name="account_diag_smtp_reachable">SMTP 服务器可连接</string>
+    <string name="account_diag_smtp_failed">SMTP 连接失败</string>
+    <string name="account_diag_detail_login_ok">%1$s:%2$d · 登录成功</string>
+    <string name="account_diag_detail_unverified">%1$s:%2$d · 尚未验证凭据</string>
+    <string name="account_diag_detail_oauth_unverified">%1$s:%2$d · 支持 OAuth · 尚未验证凭据</string>
+    <string name="account_diag_detail_failed">%1$s:%2$d · %3$s</string>
+    <string name="account_diag_hint_auth">身份验证失败，请检查用户名或密码/授权码。</string>
+    <string name="account_diag_hint_timeout">连接超时，请检查主机、端口或网络。</string>
+    <string name="account_diag_hint_unreachable">连接被拒绝或无法访问，请检查端口或加密方式。</string>
+    <string name="account_diag_hint_tls">TLS 握手失败，请检查端口或 TLS/STARTTLS 设置。</string>
+    <string name="account_diag_hint_server">服务器拒绝了连接，请检查服务器设置。</string>
+    <string name="account_diag_hint_invalid_input">服务器主机或端口无效。</string>
+    <string name="account_diag_hint_network">网络错误，请检查服务器地址与网络连接。</string>
     <string name="account_error_connection_test_failed">连接测试失败。</string>
     <string name="account_error_enter_password">请输入密码或应用专用密码。</string>
     <string name="account_error_connect_failed">无法连接到邮件服务器。</string>
@@ -1367,6 +1396,12 @@
     <plurals name="inbox_undo_unflagged_count">
         <item quantity="other">已取消 %1$d 封会话的标星</item>
     </plurals>
+    <plurals name="inbox_undo_pinned_count">
+        <item quantity="other">已置顶 %1$d 封会话</item>
+    </plurals>
+    <plurals name="inbox_undo_unpinned_count">
+        <item quantity="other">已取消置顶 %1$d 封会话</item>
+    </plurals>
     <plurals name="inbox_undo_moved_count">
         <item quantity="other">已移动 %1$d 封会话</item>
     </plurals>
@@ -1496,4 +1531,63 @@
     <string name="blocked_senders_no_matches">没有与“%1$s”匹配的已屏蔽发件人。</string>
     <string name="blocked_senders_action_unblock">取消屏蔽</string>
     <string name="blocked_senders_all_accounts">所有账号</string>
+
+    <!-- 邮件模板 -->
+    <string name="compose_templates">模板</string>
+    <string name="compose_save_as_template">保存为模板</string>
+    <string name="compose_template_saved_toast">已保存为模板</string>
+    <string name="compose_template_save_failed">无法保存模板</string>
+    <string name="templates_sheet_title">模板</string>
+    <string name="templates_manage">管理</string>
+    <string name="templates_search_placeholder">搜索模板</string>
+    <string name="templates_search_clear">清除搜索</string>
+    <string name="templates_save_draft_action">将草稿保存为模板</string>
+    <string name="templates_empty_title">暂无保存的模板</string>
+    <string name="templates_empty_subtitle">保存包含 {{占位符}} 的常用回复，撰写邮件时可两步插入。</string>
+    <string name="templates_search_empty_title">未找到匹配的模板</string>
+    <string name="templates_search_empty_subtitle">尝试其他关键词或新建模板。</string>
+    <string name="templates_subject_preview">主题：%1$s</string>
+    <string name="templates_fill_placeholders_title">填写占位符</string>
+    <string name="templates_fill_placeholders_subtitle">留空则保留占位符以便在“%1$s”中稍后编辑。</string>
+    <string name="templates_insert_action">插入</string>
+    <string name="templates_save_dialog_title">保存为模板</string>
+    <string name="templates_new_dialog_title">新建模板</string>
+    <string name="templates_edit_dialog_title">编辑模板</string>
+    <string name="templates_field_title">标题</string>
+    <string name="templates_field_title_placeholder">例如：会议跟进</string>
+    <string name="templates_field_subject">主题（可选）</string>
+    <string name="templates_field_subject_placeholder">例如：{{meeting_name}} 会议纪要</string>
+    <string name="templates_field_body">正文</string>
+    <string name="templates_field_body_placeholder">使用 {{first_name}} 添加可填写的占位符</string>
+    <string name="templates_scope_current_account">仅限当前账号</string>
+    <string name="templates_scope_label">账号</string>
+    <string name="templates_scope_all_accounts">所有账号</string>
+    <string name="templates_save_action">保存</string>
+    <string name="templates_replace_subject_title">替换主题？</string>
+    <string name="templates_replace_subject_message">是否将当前主题替换为“%1$s”？</string>
+    <string name="templates_replace_subject_confirm">替换</string>
+    <string name="templates_keep_current_subject">保留当前主题</string>
+    <string name="settings_templates_title">模板</string>
+    <string name="settings_templates_subtitle">常用回复与占位符</string>
+    <string name="templates_create_fab">新建模板</string>
+    <string name="templates_preview_action">预览模板</string>
+    <string name="templates_edit_action">编辑</string>
+    <string name="templates_delete_action">删除</string>
+    <string name="templates_delete_dialog_title">删除模板？</string>
+    <string name="templates_delete_dialog_message">确定删除“%1$s”？此操作无法撤销。</string>
+    <string name="templates_deleted_toast">模板已删除</string>
+    <string name="templates_updated_toast">模板已更新</string>
+    <plurals name="templates_usage_count">
+        <item quantity="other">已使用 %1$d 次</item>
+    </plurals>
+
+    <!-- 跟进提醒 -->
+    <string name="compose_follow_up_reminder">跟进提醒</string>
+    <string name="compose_follow_up_chip">未回复时跟进 · %1$s</string>
+    <string name="compose_follow_up_remove">移除跟进提醒</string>
+    <string name="compose_follow_up_after_schedule_error">跟进提醒时间必须晚于定时发送时间。</string>
+    <string name="follow_up_sheet_title">未回复时提醒我</string>
+    <string name="follow_up_in_2_days">2 天后</string>
+    <string name="follow_up_clear">移除跟进提醒</string>
+    <string name="inbox_badge_follow_up">待跟进</string>
 </resources>

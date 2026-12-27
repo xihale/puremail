@@ -59,6 +59,34 @@ data class ServerConfig(
     val smtpUsername: String? = null,
 )
 
+enum class ConnectionStageStatus {
+    AUTHENTICATED,
+    REACHABLE,
+    FAILED,
+}
+
+enum class ConnectionStageErrorKind {
+    AUTH,
+    TIMEOUT,
+    UNREACHABLE,
+    TLS,
+    SERVER,
+    INVALID_INPUT,
+    NETWORK,
+}
+
+data class ConnectionStageOutcome(
+    val status: ConnectionStageStatus,
+    val errorKind: ConnectionStageErrorKind? = null,
+    val detail: String? = null,
+)
+
+data class ConnectionTestResult(
+    val imap: ConnectionStageOutcome,
+    val smtp: ConnectionStageOutcome,
+    val oauthIssuer: String? = null,
+)
+
 data class AccountConfig(
     val email: String,
     val displayName: String,
@@ -180,6 +208,11 @@ data class ThreadAttachmentPreview(
     val size: Double = 0.0,
 )
 
+enum class ReminderKind {
+    SNOOZE,
+    FOLLOW_UP,
+}
+
 data class ThreadSummary(
     val key: String,
     val threadId: String,
@@ -189,18 +222,22 @@ data class ThreadSummary(
     val messageCount: Int,
     val unreadCount: Int,
     val isFlagged: Boolean,
+    val isPinned: Boolean = false,
+    val pinnedAt: Double? = null,
     val hasAttachment: Boolean,
     val attachments: List<ThreadAttachmentPreview> = emptyList(),
     val lastReceivedAt: Double,
     val category: Category,
     val remindAt: Double? = null,
     val reminded: Boolean = false,
+    val reminderKind: ReminderKind? = null,
     val bypassSignals: BypassSignals = BypassSignals(),
 )
 
 data class ThreadReminder(
     val remindAt: Double? = null,
     val reminded: Boolean = false,
+    val reminderKind: ReminderKind? = null,
 )
 
 data class SendingSignals(
@@ -411,6 +448,7 @@ data class Draft(
     val attachments: List<OutgoingAttachment> = emptyList(),
     val from: Address? = null,
     val calendar: String? = null,
+    val followUpAt: Long? = null,
 )
 
 data class SavedMessage(
@@ -426,6 +464,7 @@ enum class Keyword {
     SEEN,
     FLAGGED,
     ANSWERED,
+    PINNED,
 }
 
 sealed class Destination {
@@ -501,6 +540,7 @@ sealed class ThreadScope {
 data class ThreadFilter(
     val unread: Boolean = false,
     val flagged: Boolean = false,
+    val pinned: Boolean = false,
     val toMe: Boolean = false,
     val ccMe: Boolean = false,
     val withAttachment: Boolean = false,
@@ -555,6 +595,17 @@ data class OutboxMessage(
     val attempts: Int = 0,
     val lastError: String? = null,
     val inFlight: Boolean = false,
+)
+
+data class EmailTemplate(
+    val id: String,
+    val title: String,
+    val subject: String? = null,
+    val body: String,
+    val accountId: String? = null,
+    val usageCount: Long = 0L,
+    val createdAt: Long = 0L,
+    val updatedAt: Long = 0L,
 )
 
 sealed class CoreEvent {

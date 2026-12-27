@@ -76,6 +76,82 @@ pub struct ServerConfig {
     pub smtp_username: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum ConnectionStageStatus {
+    Authenticated,
+    Reachable,
+    Failed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum ConnectionStageErrorKind {
+    Auth,
+    Timeout,
+    Unreachable,
+    Tls,
+    Server,
+    InvalidInput,
+    Network,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ConnectionStageOutcome {
+    pub status: ConnectionStageStatus,
+    pub error_kind: Option<ConnectionStageErrorKind>,
+    pub detail: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ConnectionTestResult {
+    pub imap: ConnectionStageOutcome,
+    pub smtp: ConnectionStageOutcome,
+    pub oauth_issuer: Option<String>,
+}
+
+impl From<mail_model::ConnectionStageStatus> for ConnectionStageStatus {
+    fn from(status: mail_model::ConnectionStageStatus) -> Self {
+        match status {
+            mail_model::ConnectionStageStatus::Authenticated => Self::Authenticated,
+            mail_model::ConnectionStageStatus::Reachable => Self::Reachable,
+            mail_model::ConnectionStageStatus::Failed => Self::Failed,
+        }
+    }
+}
+
+impl From<mail_model::ConnectionStageErrorKind> for ConnectionStageErrorKind {
+    fn from(kind: mail_model::ConnectionStageErrorKind) -> Self {
+        match kind {
+            mail_model::ConnectionStageErrorKind::Auth => Self::Auth,
+            mail_model::ConnectionStageErrorKind::Timeout => Self::Timeout,
+            mail_model::ConnectionStageErrorKind::Unreachable => Self::Unreachable,
+            mail_model::ConnectionStageErrorKind::Tls => Self::Tls,
+            mail_model::ConnectionStageErrorKind::Server => Self::Server,
+            mail_model::ConnectionStageErrorKind::InvalidInput => Self::InvalidInput,
+            mail_model::ConnectionStageErrorKind::Network => Self::Network,
+        }
+    }
+}
+
+impl From<mail_model::ConnectionStageOutcome> for ConnectionStageOutcome {
+    fn from(outcome: mail_model::ConnectionStageOutcome) -> Self {
+        Self {
+            status: outcome.status.into(),
+            error_kind: outcome.error_kind.map(Into::into),
+            detail: outcome.detail,
+        }
+    }
+}
+
+impl From<mail_model::ConnectionTestResult> for ConnectionTestResult {
+    fn from(result: mail_model::ConnectionTestResult) -> Self {
+        Self {
+            imap: result.imap.into(),
+            smtp: result.smtp.into(),
+            oauth_issuer: result.oauth_issuer,
+        }
+    }
+}
+
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct AccountConfig {
     pub email: String,
@@ -130,6 +206,33 @@ pub struct SavedAttachmentResult {
     pub index: u32,
     pub path: Option<String>,
     pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct EmailTemplate {
+    pub id: String,
+    pub title: String,
+    pub subject: Option<String>,
+    pub body: String,
+    pub account_id: Option<String>,
+    pub usage_count: u64,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+impl From<mail_model::EmailTemplate> for EmailTemplate {
+    fn from(template: mail_model::EmailTemplate) -> EmailTemplate {
+        EmailTemplate {
+            id: template.id.to_string(),
+            title: template.title,
+            subject: template.subject,
+            body: template.body,
+            account_id: template.account_id,
+            usage_count: template.usage_count,
+            created_at: template.created_at,
+            updated_at: template.updated_at,
+        }
+    }
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -280,6 +383,21 @@ pub struct ThreadAttachmentPreview {
     pub size: f64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum ReminderKind {
+    Snooze,
+    FollowUp,
+}
+
+impl From<mail_model::ReminderKind> for ReminderKind {
+    fn from(kind: mail_model::ReminderKind) -> ReminderKind {
+        match kind {
+            mail_model::ReminderKind::Snooze => ReminderKind::Snooze,
+            mail_model::ReminderKind::FollowUp => ReminderKind::FollowUp,
+        }
+    }
+}
+
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct ThreadSummary {
     pub key: String,
@@ -290,12 +408,15 @@ pub struct ThreadSummary {
     pub message_count: u32,
     pub unread_count: u32,
     pub is_flagged: bool,
+    pub is_pinned: bool,
+    pub pinned_at: Option<f64>,
     pub has_attachment: bool,
     pub attachments: Vec<ThreadAttachmentPreview>,
     pub last_received_at: f64,
     pub category: Category,
     pub remind_at: Option<f64>,
     pub reminded: bool,
+    pub reminder_kind: Option<ReminderKind>,
     pub bypass_signals: BypassSignals,
 }
 
@@ -303,6 +424,7 @@ pub struct ThreadSummary {
 pub struct ThreadReminder {
     pub remind_at: Option<f64>,
     pub reminded: bool,
+    pub reminder_kind: Option<ReminderKind>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
@@ -601,6 +723,7 @@ pub struct Draft {
     pub attachments: Vec<OutgoingAttachment>,
     pub from: Option<Address>,
     pub calendar: Option<String>,
+    pub follow_up_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -658,6 +781,7 @@ impl From<mail_model::Draft> for Draft {
             attachments: draft.attachments.into_iter().map(Into::into).collect(),
             from: draft.from.map(Into::into),
             calendar: draft.calendar,
+            follow_up_at: draft.follow_up_at,
         }
     }
 }
@@ -717,6 +841,7 @@ pub enum Keyword {
     Seen,
     Flagged,
     Answered,
+    Pinned,
 }
 
 #[derive(Debug, Clone, uniffi::Enum)]
@@ -907,6 +1032,7 @@ pub enum ThreadScope {
 pub struct ThreadFilter {
     pub unread: bool,
     pub flagged: bool,
+    pub pinned: bool,
     pub to_me: bool,
     pub cc_me: bool,
     pub with_attachment: bool,
@@ -922,6 +1048,7 @@ impl TryFrom<ThreadFilter> for mail_model::ThreadFilter {
         Ok(Self {
             unread: filter.unread,
             flagged: filter.flagged,
+            pinned: filter.pinned,
             to_me: filter.to_me,
             cc_me: filter.cc_me,
             with_attachment: filter.with_attachment,
@@ -1207,6 +1334,7 @@ fn model_draft(draft: Draft) -> CoreResult<mail_model::Draft> {
             .collect(),
         from: draft.from.map(Into::into),
         calendar: draft.calendar,
+        follow_up_at: draft.follow_up_at,
     })
 }
 
@@ -1252,6 +1380,8 @@ impl From<mail_model::ThreadSummary> for ThreadSummary {
             message_count: thread.message_count,
             unread_count: thread.unread_count,
             is_flagged: thread.is_flagged,
+            is_pinned: thread.is_pinned,
+            pinned_at: thread.pinned_at.map(|at| at as f64),
             has_attachment: thread.has_attachment,
             attachments: thread
                 .attachments
@@ -1268,6 +1398,7 @@ impl From<mail_model::ThreadSummary> for ThreadSummary {
             category: thread.category.into(),
             remind_at: thread.remind_at.map(|at| at as f64),
             reminded: thread.reminded,
+            reminder_kind: thread.reminder_kind.map(Into::into),
             bypass_signals: thread.bypass_signals.into(),
         }
     }
@@ -1306,6 +1437,7 @@ impl From<Keyword> for mail_model::Keyword {
             Keyword::Seen => mail_model::Keyword::Seen,
             Keyword::Flagged => mail_model::Keyword::Flagged,
             Keyword::Answered => mail_model::Keyword::Answered,
+            Keyword::Pinned => mail_model::Keyword::Pinned,
         }
     }
 }
@@ -1618,6 +1750,29 @@ impl MailCore {
             .await
     }
 
+    pub async fn test_connection(
+        &self,
+        email: String,
+        servers: ServerConfig,
+        secret: Option<String>,
+        smtp_secret: Option<String>,
+    ) -> CoreResult<ConnectionTestResult> {
+        let servers = mail_model::ServerConfig {
+            imap: servers.imap.into(),
+            smtp: servers.smtp.into(),
+            username: servers.username,
+            smtp_username: servers.smtp_username,
+        };
+        let result = self
+            .asynchronous(async move |engine| {
+                Ok(engine
+                    .test_connection(&email, &servers, secret.as_deref(), smtp_secret.as_deref())
+                    .await)
+            })
+            .await?;
+        Ok(result.into())
+    }
+
     pub async fn begin_server_sign_in(
         &self,
         email: String,
@@ -1877,6 +2032,28 @@ impl MailCore {
             next_cursor: page.next_cursor,
             raw_thread_count: page.raw_thread_count,
         })
+    }
+
+    pub async fn list_pinned_threads(
+        &self,
+        scope: ThreadScope,
+        filter: ThreadFilter,
+        category: Option<Category>,
+    ) -> CoreResult<Vec<ThreadSummary>> {
+        let filter = mail_model::ThreadFilter::try_from(filter)?;
+        let scope = match scope {
+            ThreadScope::Unified => mail_model::ThreadScope::Unified,
+            ThreadScope::Mailbox { mailbox_id } => {
+                mail_model::ThreadScope::Mailbox(parse_id(&mailbox_id)?)
+            }
+            ThreadScope::Snoozed => mail_model::ThreadScope::Snoozed,
+        };
+        Ok(convert_all(
+            self.blocking(move |engine| {
+                engine.list_pinned_threads(scope, &filter, category.map(Into::into))
+            })
+            .await?,
+        ))
     }
 
     pub async fn get_burst_bundle(
@@ -2319,12 +2496,13 @@ impl MailCore {
         thread_id: String,
     ) -> CoreResult<ThreadReminder> {
         let (mailbox_id, thread_id) = (parse_id(&mailbox_id)?, parse_id(&thread_id)?);
-        let (remind_at, reminded) = self
-            .blocking(move |engine| engine.thread_reminder(mailbox_id, thread_id))
+        let (remind_at, reminded, reminder_kind) = self
+            .blocking(move |engine| engine.thread_reminder_with_kind(mailbox_id, thread_id))
             .await?;
         Ok(ThreadReminder {
             remind_at: remind_at.map(|at| at as f64),
             reminded,
+            reminder_kind: reminder_kind.map(Into::into),
         })
     }
 
@@ -2618,6 +2796,64 @@ impl MailCore {
 
     pub fn set_background_watch(&self, enabled: bool) {
         self.engine.set_background_watch(enabled);
+    }
+
+    pub async fn list_templates(
+        &self,
+        account_id: Option<String>,
+    ) -> CoreResult<Vec<EmailTemplate>> {
+        self.blocking(move |engine| {
+            Ok(engine
+                .list_templates(account_id.as_deref())?
+                .into_iter()
+                .map(EmailTemplate::from)
+                .collect())
+        })
+        .await
+    }
+
+    pub async fn create_template(
+        &self,
+        title: String,
+        subject: Option<String>,
+        body: String,
+        account_id: Option<String>,
+    ) -> CoreResult<EmailTemplate> {
+        self.blocking(move |engine| {
+            engine
+                .create_template(&title, subject.as_deref(), &body, account_id.as_deref())
+                .map(EmailTemplate::from)
+        })
+        .await
+    }
+
+    pub async fn update_template(
+        &self,
+        id: String,
+        title: String,
+        subject: Option<String>,
+        body: String,
+        account_id: Option<String>,
+    ) -> CoreResult<EmailTemplate> {
+        let id = parse_id(&id)?;
+        self.blocking(move |engine| {
+            engine
+                .update_template(id, &title, subject.as_deref(), &body, account_id.as_deref())
+                .map(EmailTemplate::from)
+        })
+        .await
+    }
+
+    pub async fn delete_template(&self, id: String) -> CoreResult<bool> {
+        let id = parse_id(&id)?;
+        self.blocking(move |engine| engine.delete_template(id))
+            .await
+    }
+
+    pub async fn increment_template_usage(&self, id: String) -> CoreResult<EmailTemplate> {
+        let id = parse_id(&id)?;
+        self.blocking(move |engine| engine.increment_template_usage(id).map(EmailTemplate::from))
+            .await
     }
 }
 

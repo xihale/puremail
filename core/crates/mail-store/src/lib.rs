@@ -7,6 +7,7 @@ mod notifications;
 mod operations;
 mod reminders;
 mod stream_rules;
+mod templates;
 mod threads;
 
 use std::path::Path;
@@ -70,6 +71,9 @@ const MIGRATIONS: &[&str] = &[
     include_str!("migrations/0043_pending_op_edit_paused.sql"),
     include_str!("migrations/0044_stream_notification_active_burst_index.sql"),
     include_str!("migrations/0045_fk_cascade_indexes.sql"),
+    include_str!("migrations/0046_email_templates.sql"),
+    include_str!("migrations/0047_pinned_threads.sql"),
+    include_str!("migrations/0048_follow_up_reminders.sql"),
 ];
 
 pub struct Store {

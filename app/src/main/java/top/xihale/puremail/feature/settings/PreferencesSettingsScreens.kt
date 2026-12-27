@@ -787,6 +787,7 @@ private fun SwipeAction.displayLabel(): String =
         SwipeAction.REPORT_SPAM -> stringResource(R.string.settings_swipe_report_spam)
         SwipeAction.MARK_READ -> stringResource(R.string.settings_swipe_mark_read)
         SwipeAction.FLAG -> stringResource(R.string.settings_swipe_flag)
+        SwipeAction.PIN -> stringResource(R.string.settings_swipe_pin)
         SwipeAction.REMIND -> stringResource(R.string.settings_swipe_remind)
         SwipeAction.NONE -> stringResource(R.string.settings_swipe_none)
     }

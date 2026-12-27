@@ -64,6 +64,7 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import top.xihale.puremail.R
 import top.xihale.puremail.core.Attachment
+import top.xihale.puremail.core.ReminderKind
 import top.xihale.puremail.core.ThreadAttachmentPreview
 import top.xihale.puremail.core.ThreadSummary
 import top.xihale.puremail.data.SwipeAction
@@ -90,6 +91,7 @@ import top.xihale.puremail.ui.icons.InsertDriveFile
 import top.xihale.puremail.ui.icons.MarkEmailRead
 import top.xihale.puremail.ui.icons.MarkEmailUnread
 import top.xihale.puremail.ui.icons.PictureAsPdf
+import top.xihale.puremail.ui.icons.PushPin
 import top.xihale.puremail.ui.icons.ReportGmailerrorred
 import top.xihale.puremail.ui.icons.StarOutline
 import top.xihale.puremail.ui.icons.VideoFile
@@ -298,6 +300,7 @@ private fun ThreadRowContent(
         buildList {
             if (isUnread) add(stringResource(R.string.filter_unread))
             if (thread.isFlagged) add(stringResource(R.string.filter_flagged))
+            if (thread.isPinned) add(stringResource(R.string.filter_pinned))
             if (isSelected) add(stringResource(R.string.inbox_cd_selected))
         }.joinToString(separator = ", ")
 
@@ -467,7 +470,35 @@ private fun ThreadRowContent(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f),
                         )
-                        if (thread.remindAt != null || thread.reminded) {
+                        if (thread.reminded && thread.reminderKind == ReminderKind.FOLLOW_UP) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Alarm,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.size(12.dp),
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.inbox_badge_follow_up),
+                                        style =
+                                            MaterialTheme.typography.labelSmall.copy(
+                                                fontWeight = FontWeight.SemiBold,
+                                            ),
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        } else if (thread.remindAt != null || thread.reminded) {
                             Icon(
                                 imageVector = Icons.Outlined.Alarm,
                                 contentDescription = stringResource(R.string.inbox_cd_reminder_set),
@@ -695,6 +726,10 @@ internal fun swipeActionContentDescription(
             stringResource(R.string.inbox_cd_flag)
         }
 
+        SwipeAction.PIN -> {
+            stringResource(R.string.inbox_action_toggle_pin)
+        }
+
         SwipeAction.REMIND -> {
             stringResource(R.string.inbox_swipe_remind)
         }
@@ -747,6 +782,14 @@ private fun swipeActionStyle(
                 MaterialTheme.colorScheme.tertiaryContainer,
                 MaterialTheme.colorScheme.onTertiaryContainer,
                 Icons.Outlined.StarOutline,
+            )
+        }
+
+        SwipeAction.PIN -> {
+            Triple(
+                MaterialTheme.colorScheme.primaryContainer,
+                MaterialTheme.colorScheme.onPrimaryContainer,
+                Icons.Outlined.PushPin,
             )
         }
 

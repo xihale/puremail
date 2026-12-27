@@ -2770,3 +2770,77 @@ val Icons.Rounded.Block: ImageVector
         return _rounded_Block!!
     }
 private var _rounded_Block: ImageVector? = null
+
+val Icons.Rounded.BookmarkAdd: ImageVector
+    get() {
+        if (_rounded_BookmarkAdd != null) return _rounded_BookmarkAdd!!
+        _rounded_BookmarkAdd =
+            materialIcon(name = "Rounded.BookmarkAdd") {
+                materialPath {
+                    moveTo(21.0f, 7.0f)
+                    horizontalLineToRelative(-2.0f)
+                    verticalLineToRelative(2.0f)
+                    horizontalLineToRelative(-2.0f)
+                    verticalLineTo(7.0f)
+                    horizontalLineToRelative(-2.0f)
+                    verticalLineTo(5.0f)
+                    horizontalLineToRelative(2.0f)
+                    verticalLineTo(3.0f)
+                    horizontalLineToRelative(2.0f)
+                    verticalLineToRelative(2.0f)
+                    horizontalLineToRelative(2.0f)
+                    verticalLineTo(7.0f)
+                    close()
+                    moveTo(19.0f, 21.0f)
+                    lineToRelative(-7.0f, -3.0f)
+                    lineToRelative(-7.0f, 3.0f)
+                    verticalLineTo(5.0f)
+                    curveToRelative(0.0f, -1.1f, 0.9f, -2.0f, 2.0f, -2.0f)
+                    horizontalLineToRelative(7.0f)
+                    curveToRelative(-0.63f, 0.84f, -1.0f, 1.87f, -1.0f, 3.0f)
+                    curveToRelative(0.0f, 2.76f, 2.24f, 5.0f, 5.0f, 5.0f)
+                    curveToRelative(0.34f, 0.0f, 0.68f, -0.03f, 1.0f, -0.1f)
+                    verticalLineTo(21.0f)
+                    close()
+                }
+            }
+        return _rounded_BookmarkAdd!!
+    }
+private var _rounded_BookmarkAdd: ImageVector? = null
+
+val Icons.Rounded.PushPin: ImageVector
+    get() {
+        if (_rounded_PushPin != null) return _rounded_PushPin!!
+        _rounded_PushPin =
+            materialIcon(name = "Rounded.PushPin") {
+                materialPath {
+                    moveTo(19.0f, 12.87f)
+                    curveToRelative(0.0f, -0.47f, -0.34f, -0.85f, -0.8f, -0.98f)
+                    curveTo(16.93f, 11.54f, 16.0f, 10.38f, 16.0f, 9.0f)
+                    verticalLineTo(4.0f)
+                    lineToRelative(1.0f, 0.0f)
+                    curveToRelative(0.55f, 0.0f, 1.0f, -0.45f, 1.0f, -1.0f)
+                    curveToRelative(0.0f, -0.55f, -0.45f, -1.0f, -1.0f, -1.0f)
+                    horizontalLineTo(7.0f)
+                    curveTo(6.45f, 2.0f, 6.0f, 2.45f, 6.0f, 3.0f)
+                    curveToRelative(0.0f, 0.55f, 0.45f, 1.0f, 1.0f, 1.0f)
+                    lineToRelative(1.0f, 0.0f)
+                    verticalLineToRelative(5.0f)
+                    curveToRelative(0.0f, 1.38f, -0.93f, 2.54f, -2.2f, 2.89f)
+                    curveTo(5.34f, 12.02f, 5.0f, 12.4f, 5.0f, 12.87f)
+                    verticalLineTo(13.0f)
+                    curveToRelative(0.0f, 0.55f, 0.45f, 1.0f, 1.0f, 1.0f)
+                    horizontalLineToRelative(4.98f)
+                    lineTo(11.0f, 21.0f)
+                    curveToRelative(0.0f, 0.55f, 0.45f, 1.0f, 1.0f, 1.0f)
+                    curveToRelative(0.55f, 0.0f, 1.0f, -0.45f, 1.0f, -1.0f)
+                    lineToRelative(-0.02f, -7.0f)
+                    horizontalLineTo(18.0f)
+                    curveToRelative(0.55f, 0.0f, 1.0f, -0.45f, 1.0f, -1.0f)
+                    verticalLineTo(12.87f)
+                    close()
+                }
+            }
+        return _rounded_PushPin!!
+    }
+private var _rounded_PushPin: ImageVector? = null

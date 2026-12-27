@@ -23,6 +23,7 @@ import top.xihale.puremail.core.Authentication
 import top.xihale.puremail.core.BodyCacheStats
 import top.xihale.puremail.core.BurstBundleConfig
 import top.xihale.puremail.core.Category
+import top.xihale.puremail.core.ConnectionTestResult
 import top.xihale.puremail.core.CoreEvent
 import top.xihale.puremail.core.DeliveryMode
 import top.xihale.puremail.core.Destination
@@ -31,6 +32,7 @@ import top.xihale.puremail.core.DigestItem
 import top.xihale.puremail.core.Draft
 import top.xihale.puremail.core.EmailMove
 import top.xihale.puremail.core.EmailSummary
+import top.xihale.puremail.core.EmailTemplate
 import top.xihale.puremail.core.FakeMailCoreGateway
 import top.xihale.puremail.core.InboxListItem
 import top.xihale.puremail.core.InboxListPage
@@ -326,6 +328,13 @@ internal class LazyMailCoreGateway(
         imap: ServerEndpoint,
     ): String? = awaitGateway().probeOAuth(email, imap)
 
+    override suspend fun testConnection(
+        email: String,
+        servers: ServerConfig,
+        secret: String?,
+        smtpSecret: String?,
+    ): ConnectionTestResult = awaitGateway().testConnection(email, servers, secret, smtpSecret)
+
     override suspend fun beginServerSignIn(
         email: String,
         servers: ServerConfig,
@@ -400,6 +409,12 @@ internal class LazyMailCoreGateway(
         cursor: String?,
         limit: Int,
     ): ThreadPage = awaitGateway().listThreads(scope, filter, category, cursor, limit)
+
+    override suspend fun listPinnedThreads(
+        scope: ThreadScope,
+        filter: ThreadFilter,
+        category: Category?,
+    ): List<ThreadSummary> = awaitGateway().listPinnedThreads(scope, filter, category)
 
     override suspend fun threadSummariesByIds(
         threadIds: List<String>,
@@ -593,6 +608,27 @@ internal class LazyMailCoreGateway(
     ): Category? = awaitGateway().threadCategory(mailboxId, threadId)
 
     override suspend fun pendingReminders(): List<String> = awaitGateway().pendingReminders()
+
+    override suspend fun listTemplates(accountId: String?): List<EmailTemplate> = awaitGateway().listTemplates(accountId)
+
+    override suspend fun createTemplate(
+        title: String,
+        subject: String?,
+        body: String,
+        accountId: String?,
+    ): EmailTemplate = awaitGateway().createTemplate(title, subject, body, accountId)
+
+    override suspend fun updateTemplate(
+        id: String,
+        title: String,
+        subject: String?,
+        body: String,
+        accountId: String?,
+    ): EmailTemplate = awaitGateway().updateTemplate(id, title, subject, body, accountId)
+
+    override suspend fun deleteTemplate(id: String): Boolean = awaitGateway().deleteTemplate(id)
+
+    override suspend fun incrementTemplateUsage(id: String): EmailTemplate = awaitGateway().incrementTemplateUsage(id)
 
     override suspend fun setThreadKeywords(
         mailboxId: String,

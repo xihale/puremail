@@ -246,8 +246,8 @@ impl Store {
                 .storage()?;
             let mut link_mailbox = transaction
                 .prepare_cached(
-                    "INSERT INTO email_mailbox (mailbox_id, email_id, uid, is_seen, is_flagged, is_answered, is_draft)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                    "INSERT INTO email_mailbox (mailbox_id, email_id, uid, is_seen, is_flagged, is_answered, is_draft, is_pinned)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
                      ON CONFLICT (mailbox_id, email_id) DO UPDATE SET
                        uid = CASE
                          WHEN email_mailbox.uid IS NULL OR excluded.uid > email_mailbox.uid
@@ -273,6 +273,12 @@ impl Store {
                          WHEN email_mailbox.uid IS NULL OR excluded.uid >= email_mailbox.uid
                          THEN excluded.is_draft
                          ELSE email_mailbox.is_draft
+                       END,
+                       is_pinned = CASE
+                         WHEN (email_mailbox.uid IS NULL OR excluded.uid >= email_mailbox.uid)
+                           AND excluded.is_pinned != 0
+                         THEN 1
+                         ELSE email_mailbox.is_pinned
                        END",
                 )
                 .storage()?;
@@ -306,8 +312,22 @@ impl Store {
                             &message.headers.from,
                             message.internal_date.unwrap_or_default(),
                         )?;
+                        crate::reminders::bind_pending_follow_up_in_tx(
+                            transaction,
+                            account_id,
+                            &account_email,
+                            inserted.0,
+                            inserted.1,
+                            message.headers.message_id.as_deref(),
+                        )?;
                         if wakes_snoozed {
-                            wake_snoozed_thread_on_reply(transaction, inserted.1, inserted.0)?;
+                            wake_snoozed_thread_on_reply(
+                                transaction,
+                                &account_email,
+                                inserted.1,
+                                inserted.0,
+                                &message.headers.from,
+                            )?;
                         }
                         inserted
                     }
@@ -336,6 +356,7 @@ impl Store {
                         flags.flagged,
                         flags.answered,
                         flags.draft,
+                        flags.pinned,
                     ])
                     .storage()?;
                 if kept_older_duplicate {
@@ -364,17 +385,33 @@ impl Store {
     }
 
     pub fn update_flags(&self, mailbox_id: i64, updates: &[(u32, Flags)]) -> Result<bool> {
+        self.update_flags_with_pinned(mailbox_id, updates, true)
+    }
+
+    pub fn update_flags_with_pinned(
+        &self,
+        mailbox_id: i64,
+        updates: &[(u32, Flags)],
+        sync_pinned: bool,
+    ) -> Result<bool> {
         self.write(|transaction| {
             let mut touched_threads = HashSet::new();
-            let mut update = transaction
-                .prepare_cached(
-                    "UPDATE email_mailbox
-                     SET is_seen = ?3, is_flagged = ?4, is_answered = ?5, is_draft = ?6
-                     WHERE mailbox_id = ?1 AND uid = ?2
-                       AND (is_seen != ?3 OR is_flagged != ?4 OR is_answered != ?5 OR is_draft != ?6)
-                     RETURNING email_id",
-                )
-                .storage()?;
+            let sql = if sync_pinned {
+                "UPDATE email_mailbox
+                 SET is_seen = ?3, is_flagged = ?4, is_answered = ?5, is_draft = ?6, is_pinned = ?7
+                 WHERE mailbox_id = ?1 AND uid = ?2
+                   AND (is_seen != ?3 OR is_flagged != ?4 OR is_answered != ?5 OR is_draft != ?6 OR is_pinned != ?7)
+                 RETURNING email_id"
+            } else {
+                "UPDATE email_mailbox
+                 SET is_seen = ?3, is_flagged = ?4, is_answered = ?5, is_draft = ?6,
+                     is_pinned = CASE WHEN ?7 != 0 THEN 1 ELSE is_pinned END
+                 WHERE mailbox_id = ?1 AND uid = ?2
+                   AND (is_seen != ?3 OR is_flagged != ?4 OR is_answered != ?5 OR is_draft != ?6
+                        OR (?7 != 0 AND is_pinned = 0))
+                 RETURNING email_id"
+            };
+            let mut update = transaction.prepare_cached(sql).storage()?;
             let mut find_thread = transaction
                 .prepare_cached("SELECT thread_id FROM email WHERE id = ?1")
                 .storage()?;
@@ -392,6 +429,7 @@ impl Store {
                             incoming.flagged,
                             incoming.answered,
                             incoming.draft,
+                            incoming.pinned,
                         ],
                         |row| row.get::<_, i64>(0),
                     )
@@ -1054,10 +1092,22 @@ impl Store {
     }
 
     pub fn search(&self, query: &str, limit: u32, mailbox_ids: &[i64]) -> Result<Vec<SearchHit>> {
-        let Some((sql, values)) = build_search_query(query, limit, mailbox_ids) else {
+        let parsed = ParsedSearchQuery::parse(query);
+        let match_expression = fts_match_expression(&parsed);
+        if match_expression.is_empty() && !parsed.has_structured_filters() {
             return Ok(Vec::new());
-        };
+        }
         let connection = self.read();
+        let prefer_mailbox_scan = !mailbox_ids.is_empty()
+            && match_expression.is_empty()
+            && scoped_mailbox_count_is_small(&connection, mailbox_ids)?;
+        let (sql, values) = build_search_query_for_parsed(
+            &parsed,
+            match_expression,
+            limit,
+            mailbox_ids,
+            prefer_mailbox_scan,
+        );
         let mut statement = connection.prepare_cached(&sql).storage()?;
         let rows = statement
             .query_map(params_from_iter(values), |row| {
@@ -1152,21 +1202,45 @@ fn sync_email_flag_projection(transaction: &Transaction, email_id: i64) -> Resul
 
 fn wake_snoozed_thread_on_reply(
     transaction: &Transaction,
+    account_email: &str,
     thread_id: i64,
     new_email_id: i64,
+    from_addresses: &[Address],
 ) -> Result<()> {
     let new_received_at: i64 = transaction
         .prepare_cached("SELECT received_at FROM email WHERE id = ?1")
         .storage()?
         .query_row([new_email_id], |row| row.get(0))
         .storage()?;
-    let has_older_pending: bool = transaction
+    let is_self_sender = from_addresses
+        .iter()
+        .any(|addr| addr.email.trim().eq_ignore_ascii_case(account_email.trim()));
+
+    if !is_self_sender {
+        transaction
+            .prepare_cached(
+                "DELETE FROM reminder
+                 WHERE cancel_on_reply = 1
+                   AND email_id IN (
+                     SELECT id FROM email
+                     WHERE thread_id = ?1
+                       AND id != ?2
+                       AND (received_at < ?3 OR (received_at = ?3 AND id < ?2))
+                   )",
+            )
+            .storage()?
+            .execute(params![thread_id, new_email_id, new_received_at])
+            .storage()?;
+    }
+
+    let has_older_pending_snooze: bool = transaction
         .prepare_cached(
             "SELECT EXISTS(
                SELECT 1 FROM reminder r
                JOIN email e ON e.id = r.email_id
                WHERE e.thread_id = ?1
                  AND r.surfaced_at IS NULL
+                 AND r.cancel_on_reply = 0
                  AND r.email_id != ?2
                  AND (e.received_at < ?3 OR (e.received_at = ?3 AND e.id < ?2))
              )",
@@ -1176,13 +1250,14 @@ fn wake_snoozed_thread_on_reply(
             row.get(0)
         })
         .storage()?;
-    if !has_older_pending {
+    if !has_older_pending_snooze {
         return Ok(());
     }
     transaction
         .prepare_cached(
             "DELETE FROM reminder
              WHERE surfaced_at IS NULL
+               AND cancel_on_reply = 0
                AND email_id IN (SELECT id FROM email WHERE thread_id = ?1)",
         )
         .storage()?
@@ -1190,11 +1265,13 @@ fn wake_snoozed_thread_on_reply(
         .storage()?;
     transaction
         .prepare_cached(
-            "INSERT INTO reminder (email_id, remind_at, surfaced_at)
-             VALUES (?1, ?2, ?2)
+            "INSERT INTO reminder (email_id, remind_at, surfaced_at, kind, cancel_on_reply)
+             VALUES (?1, ?2, ?2, 'snooze', 0)
              ON CONFLICT (email_id) DO UPDATE SET
                remind_at = excluded.remind_at,
-               surfaced_at = excluded.surfaced_at",
+               surfaced_at = excluded.surfaced_at,
+               kind = excluded.kind,
+               cancel_on_reply = excluded.cancel_on_reply",
         )
         .storage()?
         .execute(params![new_email_id, new_received_at])
@@ -1535,7 +1612,7 @@ fn move_emails_tx(
         let mut statement = transaction
             .prepare(&format!(
                 "DELETE FROM email_mailbox WHERE mailbox_id = ? AND email_id IN ({id_list})
-                 RETURNING email_id, uid, is_seen, is_flagged, is_answered, is_draft"
+                 RETURNING email_id, uid, is_seen, is_flagged, is_answered, is_draft, is_pinned"
             ))
             .storage()?;
         let rows = statement
@@ -1554,6 +1631,7 @@ fn move_emails_tx(
                             answered: row.get(4)?,
                             draft: row.get(5)?,
                             deleted: false,
+                            pinned: row.get(6)?,
                         },
                     ))
                 },
@@ -1574,8 +1652,8 @@ fn move_emails_tx(
         Some(target) => {
             let mut link = transaction
                 .prepare_cached(
-                    "INSERT INTO email_mailbox (mailbox_id, email_id, uid, is_seen, is_flagged, is_answered, is_draft)
-                     VALUES (?1, ?2, NULL, ?3, ?4, ?5, ?6)
+                    "INSERT INTO email_mailbox (mailbox_id, email_id, uid, is_seen, is_flagged, is_answered, is_draft, is_pinned)
+                     VALUES (?1, ?2, NULL, ?3, ?4, ?5, ?6, ?7)
                      ON CONFLICT DO NOTHING",
                 )
                 .storage()?;
@@ -1587,6 +1665,7 @@ fn move_emails_tx(
                     flags.flagged,
                     flags.answered,
                     flags.draft,
+                    flags.pinned,
                 ])
                 .storage()?;
             }
@@ -1674,18 +1753,54 @@ fn adjust_counts(
 }
 
 const MAX_SEARCH_KEY_MILLIS: i64 = i64::MAX >> 20;
+const SMALL_MAILBOX_SCAN_THRESHOLD: i64 = 500;
+const SCOPED_MAILBOX_COUNT_PROBE_SQL: &str = "SELECT COUNT(*) FROM (
+    SELECT 1
+    FROM (SELECT DISTINCT value FROM json_each(?1)) j
+    CROSS JOIN email_mailbox em ON em.mailbox_id = j.value
+    LIMIT ?2
+)";
 
+fn scoped_mailbox_count_is_small(connection: &Connection, mailbox_ids: &[i64]) -> Result<bool> {
+    let scope = serde_json::to_string(mailbox_ids).unwrap_or_else(|_| "[]".to_owned());
+    let count: i64 = connection
+        .prepare_cached(SCOPED_MAILBOX_COUNT_PROBE_SQL)
+        .storage()?
+        .query_row(params![scope, SMALL_MAILBOX_SCAN_THRESHOLD + 1], |row| {
+            row.get(0)
+        })
+        .storage()?;
+    Ok(count <= SMALL_MAILBOX_SCAN_THRESHOLD)
+}
+
+#[cfg(test)]
 pub(crate) fn build_search_query(
     query: &str,
     limit: u32,
     mailbox_ids: &[i64],
+    prefer_mailbox_scan: bool,
 ) -> Option<(String, Vec<Value>)> {
     let parsed = ParsedSearchQuery::parse(query);
-    let match_expression = fts_query_terms(&parsed.terms);
+    let match_expression = fts_match_expression(&parsed);
     if match_expression.is_empty() && !parsed.has_structured_filters() {
         return None;
     }
+    Some(build_search_query_for_parsed(
+        &parsed,
+        match_expression,
+        limit,
+        mailbox_ids,
+        prefer_mailbox_scan,
+    ))
+}
 
+fn build_search_query_for_parsed(
+    parsed: &ParsedSearchQuery,
+    match_expression: String,
+    limit: u32,
+    mailbox_ids: &[i64],
+    prefer_mailbox_scan: bool,
+) -> (String, Vec<Value>) {
     let mut values: Vec<Value> = Vec::new();
     values.push(Value::Integer(i64::from(limit)));
 
@@ -1703,7 +1818,7 @@ pub(crate) fn build_search_query(
     let matched_subquery = if !match_expression.is_empty() {
         values.push(Value::Text(match_expression));
         let fts_param = values.len();
-        let structured = build_structured_predicates("fe", &parsed, &mut values);
+        let structured = build_structured_predicates("fe", parsed, &mut values);
         format!(
             "SELECT email_fts.rowid
              FROM email_fts
@@ -1717,8 +1832,20 @@ pub(crate) fn build_search_query(
              ORDER BY email_fts.rowid DESC
              LIMIT ?1"
         )
+    } else if prefer_mailbox_scan && !mailbox_ids.is_empty() {
+        let structured = build_structured_predicates("e", parsed, &mut values);
+        format!(
+            "SELECT DISTINCT e.search_key
+             FROM scoped_mailboxes sm
+             CROSS JOIN email_mailbox em ON em.mailbox_id = sm.id
+             CROSS JOIN email e ON e.id = em.email_id
+             WHERE 1 = 1
+               {structured}
+             ORDER BY e.search_key DESC
+             LIMIT ?1"
+        )
     } else {
-        let structured = build_structured_predicates("e", &parsed, &mut values);
+        let structured = build_structured_predicates("e", parsed, &mut values);
         format!(
             "SELECT e.search_key
              FROM email e
@@ -1744,7 +1871,7 @@ pub(crate) fn build_search_query(
          ORDER BY matched.search_key DESC"
     );
 
-    Some((sql, values))
+    (sql, values)
 }
 
 fn build_structured_predicates(
@@ -1801,6 +1928,17 @@ fn build_structured_predicates(
     clauses
 }
 
+fn fts_match_expression(parsed: &ParsedSearchQuery) -> String {
+    let text_terms = fts_query_terms(&parsed.terms);
+    let participant_terms = fts_participant_terms(&parsed.from, &parsed.to);
+    match (text_terms.is_empty(), participant_terms.is_empty()) {
+        (true, true) => String::new(),
+        (false, true) => text_terms,
+        (true, false) => participant_terms,
+        (false, false) => format!("{text_terms} {participant_terms}"),
+    }
+}
+
 fn fts_query_terms(terms: &[String]) -> String {
     terms
         .iter()
@@ -1810,6 +1948,37 @@ fn fts_query_terms(terms: &[String]) -> String {
         .map(|term| format!("\"{term}\"*"))
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+fn fts_participant_terms(from: &[String], to: &[String]) -> String {
+    let mut clauses = Vec::new();
+    for raw in from.iter().chain(to.iter()) {
+        let normalized = searchable(raw).replace('"', "");
+        let omit_tld = normalized
+            .split_once('@')
+            .and_then(|(_, domain)| domain.rsplit_once('.'))
+            .is_some_and(|(domain_prefix, tld)| {
+                domain_prefix.chars().any(char::is_alphanumeric)
+                    && tld.chars().any(char::is_alphanumeric)
+            });
+        let mut tokens: Vec<&str> = normalized
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|token| !token.is_empty())
+            .collect();
+        if omit_tld && tokens.len() > 1 {
+            tokens.pop();
+        }
+        match tokens.as_slice() {
+            [] => {}
+            [single] => clauses.push(format!("participants : \"{single}\"*")),
+            multiple => {
+                for token in multiple {
+                    clauses.push(format!("participants : \"{token}\""));
+                }
+            }
+        }
+    }
+    clauses.join(" ")
 }
 
 fn written_without_spaces(character: char) -> bool {
@@ -2147,4 +2316,431 @@ fn delete_evicted_bodies(transaction: &Transaction, email_ids: &[i64]) -> Result
             .storage()?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mail_model::{MailboxRole, ParsedHeaders, RemoteMailbox};
+
+    fn setup_search_store() -> (Store, std::path::PathBuf, i64, i64) {
+        let (store, dir) = crate::test_support::store();
+        store
+            .insert_account(&crate::test_support::account("alice"))
+            .unwrap();
+        store
+            .replace_mailboxes(
+                "alice",
+                &[
+                    RemoteMailbox {
+                        remote_name: "INBOX".into(),
+                        name: "INBOX".into(),
+                        depth: 0,
+                        role: Some(MailboxRole::Inbox),
+                        selectable: true,
+                    },
+                    RemoteMailbox {
+                        remote_name: "Archive".into(),
+                        name: "Archive".into(),
+                        depth: 0,
+                        role: Some(MailboxRole::Archive),
+                        selectable: true,
+                    },
+                ],
+            )
+            .unwrap();
+        let inbox = store
+            .mailbox_by_role("alice", MailboxRole::Inbox)
+            .unwrap()
+            .unwrap()
+            .id;
+        let archive = store
+            .mailbox_by_role("alice", MailboxRole::Archive)
+            .unwrap()
+            .unwrap()
+            .id;
+        (store, dir, inbox, archive)
+    }
+
+    #[test]
+    fn fts_participant_terms_handles_prefixes_emails_cjk_and_punctuation() {
+        assert_eq!(
+            fts_participant_terms(&["alice".into()], &[]),
+            "participants : \"alice\"*"
+        );
+        assert_eq!(
+            fts_participant_terms(&["sender199@example.com".into()], &[]),
+            "participants : \"sender199\" participants : \"example\""
+        );
+        assert_eq!(
+            fts_participant_terms(&["sender199@sub.example.co.uk".into()], &[]),
+            "participants : \"sender199\" participants : \"sub\" participants : \"example\" participants : \"co\""
+        );
+        assert_eq!(
+            fts_participant_terms(&["山田太郎".into()], &[]),
+            "participants : \"山\" participants : \"田\" participants : \"太\" participants : \"郎\""
+        );
+        assert_eq!(fts_participant_terms(&["@@@".into()], &["---".into()]), "");
+        assert_eq!(
+            fts_participant_terms(&["\"alice\"".into()], &["bob@example.org".into()]),
+            "participants : \"alice\"* participants : \"bob\" participants : \"example\""
+        );
+    }
+
+    #[test]
+    fn participant_search_enforces_field_isolation_prefixes_cjk_punctuation_and_combined_queries() {
+        let (store, dir, inbox, _archive) = setup_search_store();
+        let base_ts = 1_750_000_000_000_i64;
+        let messages = vec![
+            FetchedMessage {
+                uid: 1,
+                flags: Flags::default(),
+                internal_date: Some(base_ts + 1_000),
+                size: 100,
+                headers: ParsedHeaders {
+                    message_id: Some("<m1@example.com>".into()),
+                    subject: Some("Monthly invoice".into()),
+                    from: vec![Address {
+                        name: Some("Sender 199".into()),
+                        email: "sender199@example.com".into(),
+                    }],
+                    to: vec![Address {
+                        name: Some("Primary Recipient".into()),
+                        email: "recipient1@example.org".into(),
+                    }],
+                    cc: vec![Address {
+                        name: Some("Carbon Copy".into()),
+                        email: "cconly@example.net".into(),
+                    }],
+                    preview: Some("Invoice attached".into()),
+                    ..ParsedHeaders::default()
+                },
+            },
+            FetchedMessage {
+                uid: 2,
+                flags: Flags::default(),
+                internal_date: Some(base_ts + 2_000),
+                size: 100,
+                headers: ParsedHeaders {
+                    message_id: Some("<m2@example.com>".into()),
+                    subject: Some("Reply thread".into()),
+                    from: vec![Address {
+                        name: Some("Other Person".into()),
+                        email: "other@example.org".into(),
+                    }],
+                    to: vec![Address {
+                        name: Some("Sender 199".into()),
+                        email: "sender199@example.com".into(),
+                    }],
+                    cc: vec![Address {
+                        name: Some("Sender 199".into()),
+                        email: "sender199@example.com".into(),
+                    }],
+                    preview: Some("Following up".into()),
+                    ..ParsedHeaders::default()
+                },
+            },
+            FetchedMessage {
+                uid: 3,
+                flags: Flags::default(),
+                internal_date: Some(base_ts + 3_000),
+                size: 100,
+                headers: ParsedHeaders {
+                    message_id: Some("<m3@example.com>".into()),
+                    subject: Some("CC leak check".into()),
+                    from: vec![Address {
+                        name: Some("Another".into()),
+                        email: "another@example.org".into(),
+                    }],
+                    to: vec![Address {
+                        name: Some("Someone".into()),
+                        email: "someone@example.org".into(),
+                    }],
+                    cc: vec![Address {
+                        name: Some("Sender 199".into()),
+                        email: "sender199@example.com".into(),
+                    }],
+                    preview: Some("CC only".into()),
+                    ..ParsedHeaders::default()
+                },
+            },
+            FetchedMessage {
+                uid: 4,
+                flags: Flags::default(),
+                internal_date: Some(base_ts + 4_000),
+                size: 100,
+                headers: ParsedHeaders {
+                    message_id: Some("<m4@example.com>".into()),
+                    subject: Some("会議のお知らせ".into()),
+                    from: vec![Address {
+                        name: Some("山田太郎".into()),
+                        email: "taro@example.jp".into(),
+                    }],
+                    to: vec![Address {
+                        name: Some("佐藤花子".into()),
+                        email: "hanako@example.jp".into(),
+                    }],
+                    preview: Some("明日の会議について".into()),
+                    ..ParsedHeaders::default()
+                },
+            },
+        ];
+        store.insert_messages("alice", inbox, &messages).unwrap();
+
+        // Full email address in from: must not leak messages where address is only in to/cc.
+        let from_exact = store.search("from:sender199@example.com", 20, &[]).unwrap();
+        assert_eq!(from_exact.len(), 1);
+        assert_eq!(
+            from_exact[0].email.subject.as_deref(),
+            Some("Monthly invoice")
+        );
+
+        // Full email address in to: must not leak messages where address is only in from/cc.
+        let to_exact = store.search("to:sender199@example.com", 20, &[]).unwrap();
+        assert_eq!(to_exact.len(), 1);
+        assert_eq!(to_exact[0].email.subject.as_deref(), Some("Reply thread"));
+
+        // CC-only address must not match from: or to:.
+        assert!(
+            store
+                .search("from:cconly@example.net", 20, &[])
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            store
+                .search("to:cconly@example.net", 20, &[])
+                .unwrap()
+                .is_empty()
+        );
+
+        // Partial prefixes work for both from: and to:.
+        let from_prefix = store.search("from:send", 20, &[]).unwrap();
+        assert_eq!(from_prefix.len(), 1);
+        assert_eq!(
+            from_prefix[0].email.subject.as_deref(),
+            Some("Monthly invoice")
+        );
+        let to_prefix = store.search("to:recip", 20, &[]).unwrap();
+        assert_eq!(to_prefix.len(), 1);
+        assert_eq!(
+            to_prefix[0].email.subject.as_deref(),
+            Some("Monthly invoice")
+        );
+
+        // CJK names work for from: and to:.
+        let from_cjk = store.search("from:山田太郎", 20, &[]).unwrap();
+        assert_eq!(from_cjk.len(), 1);
+        assert_eq!(from_cjk[0].email.subject.as_deref(), Some("会議のお知らせ"));
+        let to_cjk = store.search("to:花子", 20, &[]).unwrap();
+        assert_eq!(to_cjk.len(), 1);
+        assert_eq!(to_cjk[0].email.subject.as_deref(), Some("会議のお知らせ"));
+
+        // Punctuation-only filters fall back safely without FTS5 syntax errors.
+        assert!(store.search("from:@@@", 20, &[]).unwrap().is_empty());
+        assert!(store.search("to:---", 20, &[]).unwrap().is_empty());
+
+        // Combined free-text + from: query.
+        let combined = store
+            .search("invoice from:sender199@example.com", 20, &[])
+            .unwrap();
+        assert_eq!(combined.len(), 1);
+        assert_eq!(
+            combined[0].email.subject.as_deref(),
+            Some("Monthly invoice")
+        );
+        assert!(
+            store
+                .search("nonexistent from:sender199@example.com", 20, &[])
+                .unwrap()
+                .is_empty()
+        );
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn folder_scoped_has_attachment_works_for_small_and_large_folders() {
+        let (store, dir, inbox, archive) = setup_search_store();
+        let base_ts = 1_750_000_000_000_i64;
+
+        // Large folder (> 500 emails) in inbox.
+        let large_batch: Vec<FetchedMessage> = (1..=520u32)
+            .map(|i| FetchedMessage {
+                uid: i,
+                flags: Flags::default(),
+                internal_date: Some(base_ts + i64::from(i) * 1_000),
+                size: 100,
+                headers: ParsedHeaders {
+                    message_id: Some(format!("<inbox-{i}@example.com>")),
+                    subject: Some(format!("Inbox message {i}")),
+                    has_attachment: i % 100 == 0,
+                    ..ParsedHeaders::default()
+                },
+            })
+            .collect();
+        store.insert_messages("alice", inbox, &large_batch).unwrap();
+
+        // Small folder (<= 500 emails) in archive.
+        let small_batch: Vec<FetchedMessage> = (1..=12u32)
+            .map(|i| FetchedMessage {
+                uid: i,
+                flags: Flags::default(),
+                internal_date: Some(base_ts + 1_000_000 + i64::from(i) * 1_000),
+                size: 100,
+                headers: ParsedHeaders {
+                    message_id: Some(format!("<archive-{i}@example.com>")),
+                    subject: Some(format!("Archive message {i}")),
+                    has_attachment: i % 4 == 0,
+                    ..ParsedHeaders::default()
+                },
+            })
+            .collect();
+        store
+            .insert_messages("alice", archive, &small_batch)
+            .unwrap();
+
+        {
+            let conn = store.read();
+            assert!(scoped_mailbox_count_is_small(&conn, &[archive]).unwrap());
+            assert!(!scoped_mailbox_count_is_small(&conn, &[inbox]).unwrap());
+        }
+
+        let small_hits = store.search("has:attachment", 50, &[archive]).unwrap();
+        assert_eq!(small_hits.len(), 3);
+        assert_eq!(
+            small_hits
+                .iter()
+                .map(|h| h.email.subject.as_deref().unwrap())
+                .collect::<Vec<_>>(),
+            vec![
+                "Archive message 12",
+                "Archive message 8",
+                "Archive message 4"
+            ]
+        );
+        assert!(small_hits.iter().all(|h| h.mailbox_id == archive));
+
+        let large_hits = store.search("has:attachment", 50, &[inbox]).unwrap();
+        assert_eq!(large_hits.len(), 5);
+        assert_eq!(
+            large_hits
+                .iter()
+                .map(|h| h.email.subject.as_deref().unwrap())
+                .collect::<Vec<_>>(),
+            vec![
+                "Inbox message 500",
+                "Inbox message 400",
+                "Inbox message 300",
+                "Inbox message 200",
+                "Inbox message 100",
+            ]
+        );
+        assert!(large_hits.iter().all(|h| h.mailbox_id == inbox));
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn search_query_plan_uses_fts_for_participants_and_mailbox_first_for_small_folders() {
+        let (store, dir, inbox, archive) = setup_search_store();
+        let base_ts = 1_750_000_000_000_i64;
+        let batch: Vec<FetchedMessage> = (1..=20u32)
+            .map(|i| FetchedMessage {
+                uid: i,
+                flags: Flags::default(),
+                internal_date: Some(base_ts + i64::from(i) * 1_000),
+                size: 100,
+                headers: ParsedHeaders {
+                    message_id: Some(format!("<plan-{i}@example.com>")),
+                    subject: Some(format!("Plan test {i}")),
+                    from: vec![Address {
+                        name: Some(format!("Sender {i}")),
+                        email: format!("sender{i}@example.com"),
+                    }],
+                    to: vec![Address {
+                        name: Some("Alice".into()),
+                        email: "alice@example.com".into(),
+                    }],
+                    has_attachment: i % 5 == 0,
+                    ..ParsedHeaders::default()
+                },
+            })
+            .collect();
+        store.insert_messages("alice", inbox, &batch).unwrap();
+
+        let conn = store.read();
+        let explain =
+            |query: &str, mailbox_ids: &[i64], prefer_mailbox_scan: bool| -> Vec<String> {
+                let (sql, values) =
+                    build_search_query(query, 50, mailbox_ids, prefer_mailbox_scan).unwrap();
+                let mut stmt = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+                stmt.query_map(params_from_iter(values), |row| row.get::<_, String>(3))
+                    .unwrap()
+                    .map(|r| r.unwrap())
+                    .collect()
+            };
+
+        let from_plan = explain("from:sender1@example.com", &[], false);
+        assert!(
+            from_plan
+                .iter()
+                .any(|line| line.contains("email_fts VIRTUAL TABLE")),
+            "from: query should use email_fts, got:\n{}",
+            from_plan.join("\n")
+        );
+
+        let to_plan = explain("to:alice@example.com", &[], false);
+        assert!(
+            to_plan
+                .iter()
+                .any(|line| line.contains("email_fts VIRTUAL TABLE")),
+            "to: query should use email_fts, got:\n{}",
+            to_plan.join("\n")
+        );
+
+        let small_folder_plan = explain("has:attachment", &[archive], true);
+        let small_joined = small_folder_plan.join("\n");
+        let em_idx = small_folder_plan
+            .iter()
+            .position(|line| line.contains("SEARCH em USING") && line.contains("(mailbox_id=?)"));
+        let email_idx = small_folder_plan
+            .iter()
+            .position(|line| line.contains("SEARCH e USING INTEGER PRIMARY KEY (rowid=?)"));
+        assert!(
+            em_idx.is_some() && email_idx.is_some() && em_idx < email_idx,
+            "small folder-scoped has:attachment should drive from email_mailbox before email, got:\n{small_joined}"
+        );
+
+        let large_folder_plan = explain("has:attachment", &[inbox], false);
+        assert!(
+            large_folder_plan
+                .iter()
+                .any(|line| line.contains("email_attachment_by_search_key")),
+            "large folder-scoped has:attachment should keep email_attachment_by_search_key, got:\n{}",
+            large_folder_plan.join("\n")
+        );
+
+        let probe_plan: Vec<String> = conn
+            .prepare(&format!(
+                "EXPLAIN QUERY PLAN {SCOPED_MAILBOX_COUNT_PROBE_SQL}"
+            ))
+            .unwrap()
+            .query_map(
+                params![format!("[{archive}]"), SMALL_MAILBOX_SCAN_THRESHOLD + 1],
+                |row| row.get::<_, String>(3),
+            )
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect();
+        assert!(
+            probe_plan
+                .iter()
+                .any(|line| line.contains("SEARCH em USING") && line.contains("(mailbox_id=?)")),
+            "bounded count probe should use email_mailbox index on mailbox_id, got:\n{}",
+            probe_plan.join("\n")
+        );
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
 }

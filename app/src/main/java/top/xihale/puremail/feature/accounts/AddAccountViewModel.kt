@@ -17,6 +17,10 @@ import top.xihale.puremail.R
 import top.xihale.puremail.core.Account
 import top.xihale.puremail.core.AccountConfig
 import top.xihale.puremail.core.Authentication
+import top.xihale.puremail.core.ConnectionStageErrorKind
+import top.xihale.puremail.core.ConnectionStageOutcome
+import top.xihale.puremail.core.ConnectionStageStatus
+import top.xihale.puremail.core.ConnectionTestResult
 import top.xihale.puremail.core.MailCoreException
 import top.xihale.puremail.core.Security
 import top.xihale.puremail.core.ServerConfig
@@ -181,6 +185,30 @@ enum class AccountSetupOp {
     CONNECTING,
 }
 
+enum class DiagnosticRowTone {
+    VERIFIED,
+    NEUTRAL,
+    FAILED,
+}
+
+@Immutable
+data class DiagnosticStageRowUi(
+    val status: ConnectionStageStatus,
+    val tone: DiagnosticRowTone,
+    val host: String,
+    val port: Int,
+    val titleText: LocalizedText,
+    val detailText: LocalizedText,
+    val hintText: LocalizedText? = null,
+)
+
+@Immutable
+data class ConnectionDiagnosticsUi(
+    val imap: DiagnosticStageRowUi,
+    val smtp: DiagnosticStageRowUi,
+    val oauthIssuer: String? = null,
+)
+
 @Immutable
 data class AddAccountUiState(
     val provider: EmailProvider = EmailProvider.GOOGLE,
@@ -202,6 +230,7 @@ data class AddAccountUiState(
     val activeOp: AccountSetupOp? = null,
     val connectionTestMessage: String? = null,
     val connectionTestText: LocalizedText? = null,
+    val connectionDiagnostics: ConnectionDiagnosticsUi? = null,
     val pendingSignInRequest: SignInRequest? = null,
     val error: String? = null,
     val errorText: LocalizedText? = null,
@@ -231,6 +260,7 @@ class AddAccountViewModel(
                 isOAuthError = false,
                 connectionTestMessage = null,
                 connectionTestText = null,
+                connectionDiagnostics = null,
             )
         }
     }
@@ -240,23 +270,63 @@ class AddAccountViewModel(
     }
 
     fun updatePassword(value: String) {
-        _uiState.update { it.copy(password = value, error = null, errorText = null, isOAuthError = false) }
+        _uiState.update {
+            it.copy(
+                password = value,
+                error = null,
+                errorText = null,
+                isOAuthError = false,
+                connectionDiagnostics = null,
+            )
+        }
     }
 
     fun updateUsername(value: String) {
-        _uiState.update { it.copy(username = value, error = null, errorText = null, isOAuthError = false) }
+        _uiState.update {
+            it.copy(
+                username = value,
+                error = null,
+                errorText = null,
+                isOAuthError = false,
+                connectionDiagnostics = null,
+            )
+        }
     }
 
     fun setUseSeparateSmtpCredentials(enabled: Boolean) {
-        _uiState.update { it.copy(useSeparateSmtpCredentials = enabled, error = null, errorText = null, isOAuthError = false) }
+        _uiState.update {
+            it.copy(
+                useSeparateSmtpCredentials = enabled,
+                error = null,
+                errorText = null,
+                isOAuthError = false,
+                connectionDiagnostics = null,
+            )
+        }
     }
 
     fun updateSmtpUsername(value: String) {
-        _uiState.update { it.copy(smtpUsername = value, error = null, errorText = null, isOAuthError = false) }
+        _uiState.update {
+            it.copy(
+                smtpUsername = value,
+                error = null,
+                errorText = null,
+                isOAuthError = false,
+                connectionDiagnostics = null,
+            )
+        }
     }
 
     fun updateSmtpPassword(value: String) {
-        _uiState.update { it.copy(smtpPassword = value, error = null, errorText = null, isOAuthError = false) }
+        _uiState.update {
+            it.copy(
+                smtpPassword = value,
+                error = null,
+                errorText = null,
+                isOAuthError = false,
+                connectionDiagnostics = null,
+            )
+        }
     }
 
     fun updateImapHost(value: String) {
@@ -269,13 +339,20 @@ class AddAccountViewModel(
                 isOAuthError = false,
                 connectionTestMessage = null,
                 connectionTestText = null,
+                connectionDiagnostics = null,
             )
         }
     }
 
     fun updateImapPort(value: String) {
         _uiState.update {
-            it.copy(imapPort = value.filter { ch -> ch.isDigit() }, error = null, errorText = null, isOAuthError = false)
+            it.copy(
+                imapPort = value.filter { ch -> ch.isDigit() },
+                error = null,
+                errorText = null,
+                isOAuthError = false,
+                connectionDiagnostics = null,
+            )
         }
     }
 
@@ -287,7 +364,14 @@ class AddAccountViewModel(
                     current.imapPort == "143" && security == Security.TLS -> "993"
                     else -> current.imapPort
                 }
-            current.copy(imapSecurity = security, imapPort = updatedPort, error = null, errorText = null, isOAuthError = false)
+            current.copy(
+                imapSecurity = security,
+                imapPort = updatedPort,
+                error = null,
+                errorText = null,
+                isOAuthError = false,
+                connectionDiagnostics = null,
+            )
         }
     }
 
@@ -300,13 +384,20 @@ class AddAccountViewModel(
                 isOAuthError = false,
                 connectionTestMessage = null,
                 connectionTestText = null,
+                connectionDiagnostics = null,
             )
         }
     }
 
     fun updateSmtpPort(value: String) {
         _uiState.update {
-            it.copy(smtpPort = value.filter { ch -> ch.isDigit() }, error = null, errorText = null, isOAuthError = false)
+            it.copy(
+                smtpPort = value.filter { ch -> ch.isDigit() },
+                error = null,
+                errorText = null,
+                isOAuthError = false,
+                connectionDiagnostics = null,
+            )
         }
     }
 
@@ -318,7 +409,14 @@ class AddAccountViewModel(
                     current.smtpPort == "587" && security == Security.TLS -> "465"
                     else -> current.smtpPort
                 }
-            current.copy(smtpSecurity = security, smtpPort = updatedPort, error = null, errorText = null, isOAuthError = false)
+            current.copy(
+                smtpSecurity = security,
+                smtpPort = updatedPort,
+                error = null,
+                errorText = null,
+                isOAuthError = false,
+                connectionDiagnostics = null,
+            )
         }
     }
 
@@ -358,6 +456,7 @@ class AddAccountViewModel(
                     errorText = null,
                     connectionTestMessage = null,
                     connectionTestText = null,
+                    connectionDiagnostics = null,
                 )
             }
             runSuspendCatching {
@@ -534,7 +633,8 @@ class AddAccountViewModel(
     }
 
     /**
-     * Validates server fields and tests discovery/endpoint reachability before connecting.
+     * Validates server fields and tests IMAP and SMTP endpoints (with optional credentials)
+     * without persisting account records or secrets.
      */
     fun testConnection() {
         val state = _uiState.value
@@ -550,6 +650,14 @@ class AddAccountViewModel(
             return
         }
         val servers = buildServerConfig(state) ?: return
+        val normalizedPassword =
+            normalizePassword(state.provider, state.password).takeIf { it.isNotEmpty() }
+        val smtpSecret =
+            if (state.useSeparateSmtpCredentials && state.smtpPassword.isNotEmpty()) {
+                normalizePassword(state.provider, state.smtpPassword).takeIf { it.isNotEmpty() }
+            } else {
+                null
+            }
 
         viewModelScope.launch {
             _uiState.update {
@@ -559,35 +667,23 @@ class AddAccountViewModel(
                     errorText = null,
                     connectionTestMessage = null,
                     connectionTestText = null,
+                    connectionDiagnostics = null,
                 )
             }
             runSuspendCatching {
-                mailRepository.probeOAuth(email, servers.imap)
-            }.onSuccess { issuer ->
-                val message =
-                    if (issuer != null) {
-                        "Server reachable (${servers.imap.host}:${servers.imap.port}) · OAuth supported"
-                    } else {
-                        "Configuration valid (${servers.imap.host}:${servers.imap.port} / ${servers.smtp.host}:${servers.smtp.port})"
-                    }
-                val localizedMessage =
-                    if (issuer != null) {
-                        LocalizedText(
-                            R.string.account_test_reachable_oauth,
-                            listOf(servers.imap.host, servers.imap.port),
-                        )
-                    } else {
-                        LocalizedText(
-                            R.string.account_test_config_valid,
-                            listOf(servers.imap.host, servers.imap.port, servers.smtp.host, servers.smtp.port),
-                        )
-                    }
+                mailRepository.testConnection(
+                    email = email,
+                    servers = servers,
+                    secret = normalizedPassword,
+                    smtpSecret = smtpSecret,
+                )
+            }.onSuccess { result ->
+                val diagnostics = buildDiagnosticsUi(servers, result)
                 _uiState.update {
                     it.copy(
                         activeOp = null,
-                        discoveredOAuthIssuer = issuer,
-                        connectionTestMessage = message,
-                        connectionTestText = localizedMessage,
+                        discoveredOAuthIssuer = result.oauthIssuer,
+                        connectionDiagnostics = diagnostics,
                     )
                 }
             }.onFailure { err ->
@@ -607,6 +703,110 @@ class AddAccountViewModel(
             }
         }
     }
+
+    private fun buildDiagnosticsUi(
+        servers: ServerConfig,
+        result: ConnectionTestResult,
+    ): ConnectionDiagnosticsUi =
+        ConnectionDiagnosticsUi(
+            imap =
+                buildStageRowUi(
+                    isImap = true,
+                    endpoint = servers.imap,
+                    outcome = result.imap,
+                    oauthSupported = result.oauthIssuer != null,
+                ),
+            smtp =
+                buildStageRowUi(
+                    isImap = false,
+                    endpoint = servers.smtp,
+                    outcome = result.smtp,
+                    oauthSupported = false,
+                ),
+            oauthIssuer = result.oauthIssuer,
+        )
+
+    private fun buildStageRowUi(
+        isImap: Boolean,
+        endpoint: ServerEndpoint,
+        outcome: ConnectionStageOutcome,
+        oauthSupported: Boolean,
+    ): DiagnosticStageRowUi {
+        val tone =
+            when (outcome.status) {
+                ConnectionStageStatus.AUTHENTICATED -> DiagnosticRowTone.VERIFIED
+                ConnectionStageStatus.REACHABLE -> DiagnosticRowTone.NEUTRAL
+                ConnectionStageStatus.FAILED -> DiagnosticRowTone.FAILED
+            }
+        val titleRes =
+            when (outcome.status) {
+                ConnectionStageStatus.AUTHENTICATED -> {
+                    if (isImap) R.string.account_diag_imap_verified else R.string.account_diag_smtp_verified
+                }
+
+                ConnectionStageStatus.REACHABLE -> {
+                    if (isImap) R.string.account_diag_imap_reachable else R.string.account_diag_smtp_reachable
+                }
+
+                ConnectionStageStatus.FAILED -> {
+                    if (isImap) R.string.account_diag_imap_failed else R.string.account_diag_smtp_failed
+                }
+            }
+        val hintText =
+            if (outcome.status == ConnectionStageStatus.FAILED) {
+                LocalizedText(hintResForErrorKind(outcome.errorKind))
+            } else {
+                null
+            }
+        val detailText =
+            when (outcome.status) {
+                ConnectionStageStatus.AUTHENTICATED -> {
+                    LocalizedText(
+                        R.string.account_diag_detail_login_ok,
+                        listOf(endpoint.host, endpoint.port),
+                    )
+                }
+
+                ConnectionStageStatus.REACHABLE -> {
+                    LocalizedText(
+                        if (isImap && oauthSupported) {
+                            R.string.account_diag_detail_oauth_unverified
+                        } else {
+                            R.string.account_diag_detail_unverified
+                        },
+                        listOf(endpoint.host, endpoint.port),
+                    )
+                }
+
+                ConnectionStageStatus.FAILED -> {
+                    LocalizedText(
+                        R.string.account_diag_detail_failed,
+                        listOf(endpoint.host, endpoint.port),
+                    )
+                }
+            }
+        return DiagnosticStageRowUi(
+            status = outcome.status,
+            tone = tone,
+            host = endpoint.host,
+            port = endpoint.port,
+            titleText = LocalizedText(titleRes),
+            detailText = detailText,
+            hintText = hintText,
+        )
+    }
+
+    @StringRes
+    private fun hintResForErrorKind(kind: ConnectionStageErrorKind?): Int =
+        when (kind) {
+            ConnectionStageErrorKind.AUTH -> R.string.account_diag_hint_auth
+            ConnectionStageErrorKind.TIMEOUT -> R.string.account_diag_hint_timeout
+            ConnectionStageErrorKind.UNREACHABLE -> R.string.account_diag_hint_unreachable
+            ConnectionStageErrorKind.TLS -> R.string.account_diag_hint_tls
+            ConnectionStageErrorKind.SERVER -> R.string.account_diag_hint_server
+            ConnectionStageErrorKind.INVALID_INPUT -> R.string.account_diag_hint_invalid_input
+            ConnectionStageErrorKind.NETWORK, null -> R.string.account_diag_hint_network
+        }
 
     /**
      * Connects a manual IMAP/SMTP account and persists credentials securely via [MailRepository].

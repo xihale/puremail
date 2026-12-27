@@ -1307,15 +1307,66 @@ impl Worker {
                 })
                 .await?;
                 for (mailbox_id, remote_name, uids) in grouped {
-                    let added: Vec<&str> = add.iter().map(|keyword| keyword.imap_flag()).collect();
-                    let removed: Vec<&str> =
-                        remove.iter().map(|keyword| keyword.imap_flag()).collect();
+                    let (added_custom, added_standard): (
+                        Vec<mail_model::Keyword>,
+                        Vec<mail_model::Keyword>,
+                    ) = add
+                        .iter()
+                        .copied()
+                        .partition(|keyword| keyword.is_custom_keyword());
+                    let (removed_custom, removed_standard): (
+                        Vec<mail_model::Keyword>,
+                        Vec<mail_model::Keyword>,
+                    ) = remove
+                        .iter()
+                        .copied()
+                        .partition(|keyword| keyword.is_custom_keyword());
+                    let added_standard_flags: Vec<&str> = added_standard
+                        .iter()
+                        .map(|keyword| keyword.imap_flag())
+                        .collect();
+                    let removed_standard_flags: Vec<&str> = removed_standard
+                        .iter()
+                        .map(|keyword| keyword.imap_flag())
+                        .collect();
+                    let added_custom_flags: Vec<&str> = added_custom
+                        .iter()
+                        .map(|keyword| keyword.imap_flag())
+                        .collect();
+                    let removed_custom_flags: Vec<&str> = removed_custom
+                        .iter()
+                        .map(|keyword| keyword.imap_flag())
+                        .collect();
                     self.with_imap(Some(&remote_name), async |connection| {
-                        if !added.is_empty() {
-                            connection.store_flags(&uids, true, &added).await?;
+                        if !added_standard_flags.is_empty() {
+                            connection
+                                .store_flags(&uids, true, &added_standard_flags)
+                                .await?;
                         }
-                        if !removed.is_empty() {
-                            connection.store_flags(&uids, false, &removed).await?;
+                        if !removed_standard_flags.is_empty() {
+                            connection
+                                .store_flags(&uids, false, &removed_standard_flags)
+                                .await?;
+                        }
+                        if connection.selected_supports_pinned_keyword() {
+                            if !added_custom_flags.is_empty() {
+                                match connection
+                                    .store_flags(&uids, true, &added_custom_flags)
+                                    .await
+                                {
+                                    Ok(()) | Err(Error::Server(_)) => {}
+                                    Err(err) => return Err(err),
+                                }
+                            }
+                            if !removed_custom_flags.is_empty() {
+                                match connection
+                                    .store_flags(&uids, false, &removed_custom_flags)
+                                    .await
+                                {
+                                    Ok(()) | Err(Error::Server(_)) => {}
+                                    Err(err) => return Err(err),
+                                }
+                            }
                         }
                         Ok(())
                     })
@@ -1452,9 +1503,14 @@ impl Worker {
                 let store = self.store.clone();
                 let store_for_load = self.store.clone();
                 let account_id = self.account.id.clone();
-                let inline_raw = match operation {
-                    Operation::Send { raw, .. } => raw.clone(),
-                    _ => String::new(),
+                let (inline_raw, follow_up_registration) = match operation {
+                    Operation::Send {
+                        raw,
+                        message_id,
+                        follow_up_at,
+                        ..
+                    } => (raw.clone(), message_id.clone().zip(*follow_up_at)),
+                    _ => (String::new(), None),
                 };
                 let (sent_mailbox, raw_bytes) = run_bg_blocking(&self.bg_blocking, move || {
                     let sent = store_for_load.mailbox_by_role(&account_id, MailboxRole::Sent)?;
@@ -1469,6 +1525,8 @@ impl Worker {
                 let tokens = self.tokens.clone();
                 let events = self.events.clone();
                 let graph_raw = Arc::clone(&raw_bytes);
+                let store_for_follow_up = self.store.clone();
+                let bg_for_follow_up = self.bg_blocking.clone();
                 let appended = execute_send_with(
                     &store,
                     op_id,
@@ -1494,8 +1552,8 @@ impl Worker {
                             raw_bytes,
                         )
                         .await;
-                        match sent {
-                            Ok(()) => Ok(account.is_gmail()),
+                        let filed_by_server = match sent {
+                            Ok(()) => account.is_gmail(),
                             Err(error) if sends_through_graph(account.authentication, &error) => {
                                 let token =
                                     credentials::graph_token(&account, &secret, &tokens, &events)
@@ -1507,10 +1565,23 @@ impl Worker {
                                 })
                                 .await?;
                                 mail_auth::graph::send_mail(&token, prefix, graph_raw).await?;
-                                Ok(true)
+                                true
                             }
-                            Err(error) => Err(error),
+                            Err(error) => return Err(error),
+                        };
+                        if let Some((message_id, remind_at)) = follow_up_registration.clone() {
+                            let account_id = account.id.clone();
+                            let store = store_for_follow_up.clone();
+                            let _ = run_bg_blocking(&bg_for_follow_up, move || {
+                                store.register_pending_follow_up(
+                                    &account_id,
+                                    &message_id,
+                                    remind_at,
+                                )
+                            })
+                            .await?;
                         }
+                        Ok(filed_by_server)
                     },
                     async |raw_bytes| {
                         let Some(sent) = &sent_mailbox else {
@@ -3330,7 +3401,11 @@ async fn finish_mailbox_sync_with<C: MailboxSyncClient>(
     let final_changed = run_bg_blocking_opt(semaphore, move || {
         let mut changed = changed;
         if !local_changes_pending {
-            changed |= store_for_finish.update_flags(mailbox_id, &updates)?;
+            changed |= store_for_finish.update_flags_with_pinned(
+                mailbox_id,
+                &updates,
+                selected.supports_pinned_keyword,
+            )?;
             changed |= store_for_finish.clear_unconfirmed_links(mailbox_id)?;
             let (target_unread, remote_unfetched) = reconciled_sync_counts(
                 is_inbox,

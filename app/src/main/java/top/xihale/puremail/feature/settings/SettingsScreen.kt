@@ -46,6 +46,7 @@ import top.xihale.puremail.ui.components.horizontalCutoutPadding
 import top.xihale.puremail.ui.icons.AccessibilityNew
 import top.xihale.puremail.ui.icons.Backup
 import top.xihale.puremail.ui.icons.CloudSync
+import top.xihale.puremail.ui.icons.Description
 import top.xihale.puremail.ui.icons.HelpOutline
 import top.xihale.puremail.ui.icons.MarkEmailRead
 import top.xihale.puremail.ui.icons.Palette
@@ -73,12 +74,14 @@ fun SettingsScreen(
     onOpenStorage: () -> Unit = {},
     onOpenPushRelay: () -> Unit = {},
     onOpenHelpDiagnostics: () -> Unit = {},
+    onOpenTemplates: () -> Unit = {},
     viewModel: SettingsViewModel =
         viewModel(
             factory = SettingsViewModel.factory(mailRepository, settingsRepository),
         ),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val templates by mailRepository.templates.collectAsStateWithLifecycle()
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
     val themeLabel =
@@ -176,39 +179,54 @@ fun SettingsScreen(
             ) {
                 SectionHeader(stringResource(R.string.settings_section_mail))
                 SectionCard(
-                    itemCount = 1,
+                    itemCount = 2,
                     containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                ) {
-                    SectionItem(
-                        title = stringResource(R.string.settings_accounts_title),
-                        subtitle =
-                            if (state.accounts.isEmpty()) {
-                                stringResource(R.string.settings_accounts_empty_subtitle)
-                            } else {
-                                state.accounts.joinToString(", ") { it.email }
-                            },
-                        icon = Icons.Rounded.AccountCircle,
-                        showIconBadge = true,
-                        badgeText =
-                            if (authIssuesCount > 0) {
-                                pluralStringResource(R.plurals.settings_accounts_reconnect_badge, authIssuesCount, authIssuesCount)
-                            } else {
-                                state.accounts.size.toString()
-                            },
-                        badgeContainerColor =
-                            if (authIssuesCount > 0) {
-                                MaterialTheme.colorScheme.errorContainer
-                            } else {
-                                MaterialTheme.colorScheme.secondaryContainer
-                            },
-                        badgeContentColor =
-                            if (authIssuesCount > 0) {
-                                MaterialTheme.colorScheme.onErrorContainer
-                            } else {
-                                MaterialTheme.colorScheme.onSecondaryContainer
-                            },
-                        onClick = onOpenAccounts,
-                    )
+                ) { index ->
+                    when (index) {
+                        0 -> {
+                            SectionItem(
+                                title = stringResource(R.string.settings_accounts_title),
+                                subtitle =
+                                    if (state.accounts.isEmpty()) {
+                                        stringResource(R.string.settings_accounts_empty_subtitle)
+                                    } else {
+                                        state.accounts.joinToString(", ") { it.email }
+                                    },
+                                icon = Icons.Rounded.AccountCircle,
+                                showIconBadge = true,
+                                badgeText =
+                                    if (authIssuesCount > 0) {
+                                        pluralStringResource(R.plurals.settings_accounts_reconnect_badge, authIssuesCount, authIssuesCount)
+                                    } else {
+                                        state.accounts.size.toString()
+                                    },
+                                badgeContainerColor =
+                                    if (authIssuesCount > 0) {
+                                        MaterialTheme.colorScheme.errorContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.secondaryContainer
+                                    },
+                                badgeContentColor =
+                                    if (authIssuesCount > 0) {
+                                        MaterialTheme.colorScheme.onErrorContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSecondaryContainer
+                                    },
+                                onClick = onOpenAccounts,
+                            )
+                        }
+
+                        else -> {
+                            SectionItem(
+                                title = stringResource(R.string.settings_templates_title),
+                                subtitle = stringResource(R.string.settings_templates_subtitle),
+                                icon = Icons.Rounded.Description,
+                                showIconBadge = true,
+                                badgeText = if (templates.isNotEmpty()) templates.size.toString() else null,
+                                onClick = onOpenTemplates,
+                            )
+                        }
+                    }
                 }
 
                 SectionHeader(stringResource(R.string.settings_section_preferences))

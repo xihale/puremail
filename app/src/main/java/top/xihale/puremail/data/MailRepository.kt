@@ -41,12 +41,14 @@ import top.xihale.puremail.core.Authentication
 import top.xihale.puremail.core.BodyCacheStats
 import top.xihale.puremail.core.BurstBundleConfig
 import top.xihale.puremail.core.Category
+import top.xihale.puremail.core.ConnectionTestResult
 import top.xihale.puremail.core.CoreEvent
 import top.xihale.puremail.core.DeliveryMode
 import top.xihale.puremail.core.Destination
 import top.xihale.puremail.core.Draft
 import top.xihale.puremail.core.EmailMove
 import top.xihale.puremail.core.EmailSummary
+import top.xihale.puremail.core.EmailTemplate
 import top.xihale.puremail.core.InboxListItem
 import top.xihale.puremail.core.InboxListPage
 import top.xihale.puremail.core.InstantStreamRule
@@ -213,6 +215,9 @@ class MailRepository(
 
     private val _outboxMessages = MutableStateFlow<List<OutboxMessage>>(emptyList())
     val outboxMessages: StateFlow<List<OutboxMessage>> = _outboxMessages.asStateFlow()
+
+    private val _templates = MutableStateFlow<List<EmailTemplate>>(emptyList())
+    val templates: StateFlow<List<EmailTemplate>> = _templates.asStateFlow()
 
     private val _failedSendCount = MutableStateFlow(0)
     val failedSendCount: StateFlow<Int> = _failedSendCount.asStateFlow()
@@ -811,6 +816,13 @@ class MailRepository(
         imap: ServerEndpoint,
     ): String? = withContext(ioDispatcher) { gateway.probeOAuth(email, imap) }
 
+    suspend fun testConnection(
+        email: String,
+        servers: ServerConfig,
+        secret: String? = null,
+        smtpSecret: String? = null,
+    ): ConnectionTestResult = withContext(ioDispatcher) { gateway.testConnection(email, servers, secret, smtpSecret) }
+
     suspend fun beginServerSignIn(
         email: String,
         servers: ServerConfig,
@@ -927,6 +939,15 @@ class MailRepository(
     ): ThreadPage =
         withContext(ioDispatcher) {
             gateway.listThreads(scope, filter, category, cursor, limit)
+        }
+
+    suspend fun listPinnedThreads(
+        scope: ThreadScope,
+        filter: ThreadFilter = ThreadFilter(),
+        category: Category? = null,
+    ): List<ThreadSummary> =
+        withContext(ioDispatcher) {
+            gateway.listPinnedThreads(scope, filter, category)
         }
 
     suspend fun unreadCategories(
@@ -1428,6 +1449,41 @@ class MailRepository(
             changedEmailIds
         }
 
+    suspend fun setThreadKeywordsWithUndo(
+        mailboxId: String,
+        threadId: String,
+        add: List<Keyword> = emptyList(),
+        remove: List<Keyword> = emptyList(),
+        undoMessage: String,
+        holdMs: Long = UndoManager.DEFAULT_HOLD_MS,
+    ): List<String> =
+        withContext(ioDispatcher) {
+            val changedEmailIds =
+                gateway.setThreadsKeywords(
+                    listOf(ThreadKey(mailboxId = mailboxId, threadId = threadId)),
+                    add,
+                    remove,
+                )
+            if (Keyword.SEEN in add) {
+                notifyEmailsHandled(changedEmailIds)
+            }
+            if (changedEmailIds.isNotEmpty()) {
+                undoManager.enqueue(
+                    message = undoMessage,
+                    holdMs = holdMs,
+                ) {
+                    withContext(ioDispatcher) {
+                        gateway.setKeywords(
+                            emailIds = changedEmailIds,
+                            add = remove,
+                            remove = add,
+                        )
+                    }
+                }
+            }
+            changedEmailIds
+        }
+
     suspend fun markThreadUnreadWithUndo(
         mailboxId: String,
         threadId: String,
@@ -1818,6 +1874,63 @@ class MailRepository(
     ): ThreadReminder = withContext(ioDispatcher) { gateway.threadReminder(mailboxId, threadId) }
 
     suspend fun pendingReminders(): List<String> = withContext(ioDispatcher) { gateway.pendingReminders() }
+
+    // --- Email Templates ---
+
+    suspend fun refreshTemplates(): List<EmailTemplate> =
+        withContext(ioDispatcher) {
+            val loaded = gateway.listTemplates(accountId = null)
+            _templates.value = loaded
+            loaded
+        }
+
+    suspend fun listTemplates(accountId: String? = null): List<EmailTemplate> =
+        withContext(ioDispatcher) {
+            val loaded = gateway.listTemplates(accountId)
+            if (accountId == null) {
+                _templates.value = loaded
+            }
+            loaded
+        }
+
+    suspend fun createTemplate(
+        title: String,
+        subject: String? = null,
+        body: String,
+        accountId: String? = null,
+    ): EmailTemplate =
+        withContext(ioDispatcher) {
+            val created = gateway.createTemplate(title, subject, body, accountId)
+            _templates.value = gateway.listTemplates(accountId = null)
+            created
+        }
+
+    suspend fun updateTemplate(
+        id: String,
+        title: String,
+        subject: String? = null,
+        body: String,
+        accountId: String? = null,
+    ): EmailTemplate =
+        withContext(ioDispatcher) {
+            val updated = gateway.updateTemplate(id, title, subject, body, accountId)
+            _templates.value = gateway.listTemplates(accountId = null)
+            updated
+        }
+
+    suspend fun deleteTemplate(id: String): Boolean =
+        withContext(ioDispatcher) {
+            val deleted = gateway.deleteTemplate(id)
+            _templates.value = gateway.listTemplates(accountId = null)
+            deleted
+        }
+
+    suspend fun incrementTemplateUsage(id: String): EmailTemplate =
+        withContext(ioDispatcher) {
+            val updated = gateway.incrementTemplateUsage(id)
+            _templates.value = gateway.listTemplates(accountId = null)
+            updated
+        }
 
     // --- Compose, Attachments & Misc ---
 

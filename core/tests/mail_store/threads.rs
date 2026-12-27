@@ -1546,7 +1546,9 @@ fn refresh_threads_query_plan_does_not_scan_unread_index_or_use_correlated_subqu
             let eqp_sql = format!("EXPLAIN QUERY PLAN {}", refresh_thread_upsert_sql());
             let mut stmt = tx.prepare(&eqp_sql).storage()?;
             let rows = stmt
-                .query_map([sample_thread_id], |row| row.get::<_, String>(3))
+                .query_map(params![sample_thread_id, 1_700_000_000_000i64], |row| {
+                    row.get::<_, String>(3)
+                })
                 .storage()?
                 .collect::<rusqlite::Result<Vec<_>>>()
                 .storage()?;
@@ -1947,6 +1949,7 @@ fn list_threads_and_inbox_items_queries_share_clause_and_bindings() {
     let rich_filter = ThreadFilter {
         unread: true,
         flagged: true,
+        pinned: false,
         to_me: true,
         cc_me: false,
         with_attachment: true,
@@ -5123,8 +5126,8 @@ fn get_burst_bundle_bounded_stream_benchmark_5000_messages_21_active() {
     let min_last_received_at = base_ts.saturating_sub(config.window_ms);
     let unbounded_sql = format!(
         "SELECT mt.thread_id, mt.mailbox_id, mt.message_count, mt.unread_count, mt.is_flagged,
-           mt.has_attachment, mt.last_received_at, mt.category, mt.remind_at, mt.reminded,
-           mt.bypass_signals, COALESCE(e.signals, 0), e.list_id, {SCOPED_EMAIL_COLUMNS}
+           mt.is_pinned, mt.pinned_at, mt.has_attachment, mt.last_received_at, mt.category,
+           mt.remind_at, mt.reminded, mt.reminder_kind, mt.bypass_signals, COALESCE(e.signals, 0), e.list_id, {SCOPED_EMAIL_COLUMNS}
          FROM email e
          CROSS JOIN mailbox_thread mt
            ON mt.mailbox_id = ?1
@@ -6102,4 +6105,155 @@ fn canonical_stream_key_matches_across_email_inbox_items_and_new_message() {
         })
         .collect();
     assert_eq!(inbox_bundle_keys, expected_keys);
+}
+
+#[test]
+fn pinned_threads_ordered_most_recently_pinned_and_excluded_from_chronological_and_bursts() {
+    let (store, _directory, inbox, _) = setup();
+    let base_ts: i64 = 1_766_000_000_000;
+
+    // Insert 4 automated messages in the same burst window (3+ would normally form a burst bundle).
+    let mut batch = Vec::new();
+    for i in 0..4u32 {
+        batch.push(automated_message(
+            100 + i,
+            &format!("pin-burst-{i}@ops.example"),
+            ("Ops", "notify@ops.example"),
+            &format!("Deploy #{i}"),
+            base_ts + i64::from(i) * 60_000,
+            Some("<ops.example>"),
+            false,
+        ));
+    }
+    store.insert_messages("alice", inbox, &batch).unwrap();
+
+    let all_before = store
+        .list_threads(
+            ThreadScope::Mailbox(inbox),
+            &ThreadFilter::default(),
+            None,
+            None,
+            10,
+        )
+        .unwrap();
+    assert_eq!(all_before.threads.len(), 4);
+
+    // Pin the oldest thread first, then a newer thread after a brief pause so pinned_at differs.
+    let oldest = &all_before.threads[3];
+    let second = &all_before.threads[2];
+    store
+        .set_keywords(&[oldest.latest.id], &[mail_model::Keyword::Pinned], &[])
+        .unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    store
+        .set_keywords(&[second.latest.id], &[mail_model::Keyword::Pinned], &[])
+        .unwrap();
+
+    // Pinned list returns most recently pinned first, with pinned_at populated.
+    let pinned = store
+        .list_pinned_threads(ThreadScope::Unified, &ThreadFilter::default(), None)
+        .unwrap();
+    assert_eq!(pinned.len(), 2);
+    assert_eq!(pinned[0].thread_id, second.thread_id);
+    assert_eq!(pinned[1].thread_id, oldest.thread_id);
+    assert!(pinned[0].is_pinned);
+    assert!(pinned[1].is_pinned);
+    assert!(pinned[0].pinned_at.unwrap() >= pinned[1].pinned_at.unwrap());
+    let preserved_pinned_at = pinned[1].pinned_at;
+
+    // Chronological inbox items exclude pinned threads (only 2 remain, so no burst bundle forms).
+    let chrono_page = store
+        .list_inbox_items(
+            ThreadScope::Unified,
+            &ThreadFilter::default(),
+            None,
+            None,
+            10,
+            &BurstBundleConfig::default(),
+        )
+        .unwrap();
+    assert_eq!(chrono_page.raw_thread_count, 2);
+    for item in &chrono_page.items {
+        match item {
+            InboxListItem::SingleThread { thread } => {
+                assert!(!thread.is_pinned);
+            }
+            InboxListItem::BurstBundle { threads, .. } => {
+                assert!(threads.iter().all(|t| !t.is_pinned));
+            }
+        }
+    }
+
+    // ThreadFilter { pinned: true } isolates pinned threads.
+    let pinned_filter = ThreadFilter {
+        pinned: true,
+        ..ThreadFilter::default()
+    };
+    let filtered = store
+        .list_threads(ThreadScope::Unified, &pinned_filter, None, None, 10)
+        .unwrap();
+    assert_eq!(filtered.threads.len(), 2);
+    assert!(filtered.threads.iter().all(|t| t.is_pinned));
+
+    // Refreshing a pinned thread (e.g. toggling Seen) preserves its original pinned_at.
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    store
+        .set_keywords(&[oldest.latest.id], &[mail_model::Keyword::Seen], &[])
+        .unwrap();
+    let pinned_after_refresh = store
+        .list_pinned_threads(ThreadScope::Mailbox(inbox), &ThreadFilter::default(), None)
+        .unwrap();
+    let oldest_after = pinned_after_refresh
+        .iter()
+        .find(|t| t.thread_id == oldest.thread_id)
+        .unwrap();
+    assert!(oldest_after.is_pinned);
+    assert_eq!(oldest_after.pinned_at, preserved_pinned_at);
+
+    // Flag sync on a server without custom keyword support (sync_pinned = false) preserves local pin.
+    store
+        .update_flags_with_pinned(
+            inbox,
+            &[(
+                100,
+                mail_model::Flags {
+                    seen: true,
+                    flagged: false,
+                    answered: false,
+                    draft: false,
+                    deleted: false,
+                    pinned: false,
+                },
+            )],
+            false,
+        )
+        .unwrap();
+    let pinned_after_local_fallback = store
+        .list_pinned_threads(ThreadScope::Mailbox(inbox), &ThreadFilter::default(), None)
+        .unwrap();
+    assert_eq!(pinned_after_local_fallback.len(), 2);
+
+    // Flag sync on a server with custom keyword support (sync_pinned = true) reconciles unpin.
+    store
+        .update_flags_with_pinned(
+            inbox,
+            &[(
+                100,
+                mail_model::Flags {
+                    seen: true,
+                    flagged: false,
+                    answered: false,
+                    draft: false,
+                    deleted: false,
+                    pinned: false,
+                },
+            )],
+            true,
+        )
+        .unwrap();
+    let pinned_after_remote_unpin = store
+        .list_pinned_threads(ThreadScope::Mailbox(inbox), &ThreadFilter::default(), None)
+        .unwrap();
+    assert_eq!(pinned_after_remote_unpin.len(), 1);
+    assert_eq!(pinned_after_remote_unpin[0].thread_id, second.thread_id);
 }

@@ -117,6 +117,38 @@ pub struct ServerConfig {
     pub smtp_username: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConnectionStageStatus {
+    Authenticated,
+    Reachable,
+    Failed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConnectionStageErrorKind {
+    Auth,
+    Timeout,
+    Unreachable,
+    Tls,
+    Server,
+    InvalidInput,
+    Network,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConnectionStageOutcome {
+    pub status: ConnectionStageStatus,
+    pub error_kind: Option<ConnectionStageErrorKind>,
+    pub detail: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConnectionTestResult {
+    pub imap: ConnectionStageOutcome,
+    pub smtp: ConnectionStageOutcome,
+    pub oauth_issuer: Option<String>,
+}
+
 #[derive(Debug, Clone)]
 pub struct AccountConfig {
     pub email: String,
@@ -232,6 +264,7 @@ pub enum Keyword {
     Seen,
     Flagged,
     Answered,
+    Pinned,
 }
 
 impl Keyword {
@@ -240,6 +273,7 @@ impl Keyword {
             Keyword::Seen => "\\Seen",
             Keyword::Flagged => "\\Flagged",
             Keyword::Answered => "\\Answered",
+            Keyword::Pinned => "$Pinned",
         }
     }
 
@@ -248,7 +282,12 @@ impl Keyword {
             Keyword::Seen => "is_seen",
             Keyword::Flagged => "is_flagged",
             Keyword::Answered => "is_answered",
+            Keyword::Pinned => "is_pinned",
         }
+    }
+
+    pub fn is_custom_keyword(self) -> bool {
+        matches!(self, Keyword::Pinned)
     }
 }
 
@@ -259,6 +298,7 @@ pub struct Flags {
     pub answered: bool,
     pub draft: bool,
     pub deleted: bool,
+    pub pinned: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -300,6 +340,30 @@ pub struct ThreadAttachmentPreview {
     pub size: u64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReminderKind {
+    Snooze,
+    FollowUp,
+}
+
+impl ReminderKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ReminderKind::Snooze => "snooze",
+            ReminderKind::FollowUp => "follow_up",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<ReminderKind> {
+        match value {
+            "snooze" => Some(ReminderKind::Snooze),
+            "follow_up" => Some(ReminderKind::FollowUp),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct ThreadSummary {
     pub thread_id: i64,
@@ -309,12 +373,15 @@ pub struct ThreadSummary {
     pub message_count: u32,
     pub unread_count: u32,
     pub is_flagged: bool,
+    pub is_pinned: bool,
+    pub pinned_at: Option<i64>,
     pub has_attachment: bool,
     pub attachments: Vec<ThreadAttachmentPreview>,
     pub last_received_at: i64,
     pub category: Category,
     pub remind_at: Option<i64>,
     pub reminded: bool,
+    pub reminder_kind: Option<ReminderKind>,
     pub bypass_signals: BypassSignals,
 }
 
@@ -335,6 +402,7 @@ pub enum ThreadScope {
 pub struct ThreadFilter {
     pub unread: bool,
     pub flagged: bool,
+    pub pinned: bool,
     pub to_me: bool,
     pub cc_me: bool,
     pub with_attachment: bool,
@@ -534,6 +602,7 @@ pub struct Draft {
     pub attachments: Vec<OutgoingAttachment>,
     pub from: Option<Address>,
     pub calendar: Option<String>,
+    pub follow_up_at: Option<i64>,
 }
 
 #[derive(Debug, Clone)]
@@ -1162,6 +1231,18 @@ pub struct RemoteSearchResult {
     pub hits: Vec<SearchHit>,
     pub fetched_count: u32,
     pub failed_accounts: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EmailTemplate {
+    pub id: i64,
+    pub title: String,
+    pub subject: Option<String>,
+    pub body: String,
+    pub account_id: Option<String>,
+    pub usage_count: u64,
+    pub created_at: i64,
+    pub updated_at: i64,
 }
 
 #[cfg(test)]

@@ -189,6 +189,7 @@ import top.xihale.puremail.ui.icons.Inbox
 import top.xihale.puremail.ui.icons.Label
 import top.xihale.puremail.ui.icons.MarkEmailUnread
 import top.xihale.puremail.ui.icons.Print
+import top.xihale.puremail.ui.icons.PushPin
 import top.xihale.puremail.ui.icons.Reply
 import top.xihale.puremail.ui.icons.ReplyAll
 import top.xihale.puremail.ui.icons.ReportGmailerrorred
@@ -266,6 +267,7 @@ fun ThreadScreen(
         onUndo = {
             mailRepository.applicationScope.launch(Dispatchers.IO) {
                 runSuspendCatching { mailRepository.undoManager.undo() }
+                viewModel.refreshPinState()
             }
         },
         onDismiss = mailRepository.undoManager::dismiss,
@@ -433,6 +435,33 @@ fun ThreadScreen(
                             expanded = overflowExpanded,
                             onDismissRequest = { overflowExpanded = false },
                         ) {
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        stringResource(
+                                            if (uiState.isPinned) R.string.thread_menu_unpin else R.string.thread_menu_pin,
+                                        ),
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector =
+                                            if (uiState.isPinned) {
+                                                Icons.Rounded.PushPin
+                                            } else {
+                                                Icons.Outlined.PushPin
+                                            },
+                                        contentDescription = null,
+                                    )
+                                },
+                                onClick = {
+                                    overflowExpanded = false
+                                    viewModel.togglePin(
+                                        pinnedUndoMessage = resources.getString(R.string.inbox_undo_pinned),
+                                        unpinnedUndoMessage = resources.getString(R.string.inbox_undo_unpinned),
+                                    )
+                                },
+                            )
                             DropdownMenuItem(
                                 text = {
                                     Text(

@@ -130,6 +130,7 @@ data class ThreadUiState(
     val sendingInviteAnswers: Map<String, String> = emptyMap(),
     val reminder: ThreadReminder = ThreadReminder(),
     val threadCategory: Category = Category.PRIMARY,
+    val isPinned: Boolean = false,
     val isLoading: Boolean = true,
     val isPreparingPrint: Boolean = false,
     val errorMessage: String? = null,
@@ -214,6 +215,7 @@ class ThreadViewModel(
         val reminder: ThreadReminder,
         val initialBodyResult: Pair<String, Pair<RenderedBody, PreparedBodyMeta>>?,
         val threadCategory: Category,
+        val isPinned: Boolean,
     )
 
     fun loadThread() {
@@ -236,6 +238,18 @@ class ThreadViewModel(
                                     runSuspendCatching {
                                         mailRepository.threadReminder(mailboxId, threadId)
                                     }.getOrDefault(ThreadReminder())
+                                }
+                            val pinnedDeferred =
+                                async {
+                                    runSuspendCatching {
+                                        mailRepository.gateway
+                                            .threadSummariesByIds(
+                                                threadIds = listOf(threadId),
+                                                accountId = null,
+                                                preferredMailboxId = mailboxId,
+                                            ).firstOrNull()
+                                            ?.isPinned == true
+                                    }.getOrDefault(false)
                                 }
                             val emails = emailsDeferred.await()
                             val latest = emails.lastOrNull()
@@ -262,6 +276,7 @@ class ThreadViewModel(
                                 reminder = reminderDeferred.await(),
                                 initialBodyResult = initialBodyResult,
                                 threadCategory = resolvedCategory,
+                                isPinned = pinnedDeferred.await(),
                             )
                         }
                     }
@@ -285,6 +300,7 @@ class ThreadViewModel(
                             expandedEmailIds = defaultExpanded,
                             reminder = reminder,
                             threadCategory = result.threadCategory,
+                            isPinned = result.isPinned,
                             isLoading = false,
                             errorMessage = null,
                             errorMessageRes = null,
@@ -443,6 +459,49 @@ class ThreadViewModel(
                 _events.tryEmit(ThreadEvent.ActionCompleted(ThreadTriageAction.ARCHIVE))
             }.onFailure { err ->
                 emitError(err, R.string.thread_error_archive)
+            }
+        }
+    }
+
+    fun refreshPinState() {
+        viewModelScope.launch {
+            val pinned =
+                withContext(ioDispatcher) {
+                    runSuspendCatching {
+                        mailRepository.gateway
+                            .threadSummariesByIds(
+                                threadIds = listOf(threadId),
+                                accountId = null,
+                                preferredMailboxId = mailboxId,
+                            ).firstOrNull()
+                            ?.isPinned == true
+                    }.getOrNull()
+                }
+            if (pinned != null) {
+                _uiState.update { it.copy(isPinned = pinned) }
+            }
+        }
+    }
+
+    fun togglePin(
+        pinnedUndoMessage: String = "Pinned to top",
+        unpinnedUndoMessage: String = "Unpinned",
+    ) {
+        val previous = _uiState.value.isPinned
+        val nextPinned = !previous
+        _uiState.update { it.copy(isPinned = nextPinned) }
+        viewModelScope.launch {
+            runSuspendCatching {
+                mailRepository.setThreadKeywordsWithUndo(
+                    mailboxId = mailboxId,
+                    threadId = threadId,
+                    add = if (nextPinned) listOf(Keyword.PINNED) else emptyList(),
+                    remove = if (nextPinned) emptyList() else listOf(Keyword.PINNED),
+                    undoMessage = if (nextPinned) pinnedUndoMessage else unpinnedUndoMessage,
+                )
+            }.onFailure { err ->
+                _uiState.update { it.copy(isPinned = previous) }
+                emitError(err, R.string.thread_error_update_pin)
             }
         }
     }

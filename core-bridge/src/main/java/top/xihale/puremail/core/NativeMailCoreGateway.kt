@@ -19,6 +19,10 @@ import uniffi.mail_ffi.BodyCacheStats as FfiBodyCacheStats
 import uniffi.mail_ffi.BurstBundleConfig as FfiBurstBundleConfig
 import uniffi.mail_ffi.BypassSignals as FfiBypassSignals
 import uniffi.mail_ffi.Category as FfiCategory
+import uniffi.mail_ffi.ConnectionStageErrorKind as FfiConnectionStageErrorKind
+import uniffi.mail_ffi.ConnectionStageOutcome as FfiConnectionStageOutcome
+import uniffi.mail_ffi.ConnectionStageStatus as FfiConnectionStageStatus
+import uniffi.mail_ffi.ConnectionTestResult as FfiConnectionTestResult
 import uniffi.mail_ffi.CoreEvent as FfiCoreEvent
 import uniffi.mail_ffi.DeliveryMode as FfiDeliveryMode
 import uniffi.mail_ffi.Destination as FfiDestination
@@ -27,6 +31,7 @@ import uniffi.mail_ffi.DigestItem as FfiDigestItem
 import uniffi.mail_ffi.Draft as FfiDraft
 import uniffi.mail_ffi.EmailMove as FfiEmailMove
 import uniffi.mail_ffi.EmailSummary as FfiEmailSummary
+import uniffi.mail_ffi.EmailTemplate as FfiEmailTemplate
 import uniffi.mail_ffi.InboxListItem as FfiInboxListItem
 import uniffi.mail_ffi.InboxListPage as FfiInboxListPage
 import uniffi.mail_ffi.InstantStreamRule as FfiInstantStreamRule
@@ -38,6 +43,7 @@ import uniffi.mail_ffi.OutboxMessage as FfiOutboxMessage
 import uniffi.mail_ffi.OutboxStatus as FfiOutboxStatus
 import uniffi.mail_ffi.OutgoingAttachment as FfiOutgoingAttachment
 import uniffi.mail_ffi.Relocation as FfiRelocation
+import uniffi.mail_ffi.ReminderKind as FfiReminderKind
 import uniffi.mail_ffi.RemoteSearchResult as FfiRemoteSearchResult
 import uniffi.mail_ffi.RenderedBody as FfiRenderedBody
 import uniffi.mail_ffi.SavedAttachmentResult as FfiSavedAttachmentResult
@@ -123,6 +129,22 @@ class NativeMailCoreGateway private constructor(
         email: String,
         imap: ServerEndpoint,
     ): String? = withIo { core.probeOauth(email, imap.toFfi()) }
+
+    override suspend fun testConnection(
+        email: String,
+        servers: ServerConfig,
+        secret: String?,
+        smtpSecret: String?,
+    ): ConnectionTestResult =
+        withIo {
+            core
+                .testConnection(
+                    email = email,
+                    servers = servers.toFfi(),
+                    secret = secret,
+                    smtpSecret = smtpSecret,
+                ).toDomain()
+        }
 
     override suspend fun beginServerSignIn(
         email: String,
@@ -263,6 +285,20 @@ class NativeMailCoreGateway private constructor(
                     limit = limit.toUInt(),
                     config = config.toFfi(),
                 ).toDomain()
+        }
+
+    override suspend fun listPinnedThreads(
+        scope: ThreadScope,
+        filter: ThreadFilter,
+        category: Category?,
+    ): List<ThreadSummary> =
+        withIo {
+            core
+                .listPinnedThreads(
+                    scope = scope.toFfi(),
+                    filter = filter.toFfi(),
+                    category = category?.toFfi(),
+                ).map { it.toDomain() }
         }
 
     override suspend fun getBurstBundle(
@@ -622,6 +658,27 @@ class NativeMailCoreGateway private constructor(
         core.setBackgroundWatch(enabled)
     }
 
+    override suspend fun listTemplates(accountId: String?): List<EmailTemplate> = withIo { core.listTemplates(accountId).map { it.toDomain() } }
+
+    override suspend fun createTemplate(
+        title: String,
+        subject: String?,
+        body: String,
+        accountId: String?,
+    ): EmailTemplate = withIo { core.createTemplate(title, subject, body, accountId).toDomain() }
+
+    override suspend fun updateTemplate(
+        id: String,
+        title: String,
+        subject: String?,
+        body: String,
+        accountId: String?,
+    ): EmailTemplate = withIo { core.updateTemplate(id, title, subject, body, accountId).toDomain() }
+
+    override suspend fun deleteTemplate(id: String): Boolean = withIo { core.deleteTemplate(id) }
+
+    override suspend fun incrementTemplateUsage(id: String): EmailTemplate = withIo { core.incrementTemplateUsage(id).toDomain() }
+
     private suspend fun <T> withIo(block: suspend () -> T): T =
         withContext(ioDispatcher) {
             try {
@@ -766,6 +823,18 @@ private fun FfiMailbox.toDomain(): Mailbox =
 
 private fun FfiAddress.toDomain(): Address = Address(name = name, email = email)
 
+private fun FfiEmailTemplate.toDomain(): EmailTemplate =
+    EmailTemplate(
+        id = id,
+        title = title,
+        subject = subject,
+        body = body,
+        accountId = accountId,
+        usageCount = usageCount.toLong(),
+        createdAt = createdAt,
+        updatedAt = updatedAt,
+    )
+
 private fun Address.toFfi(): FfiAddress = FfiAddress(name = name, email = email)
 
 private fun FfiEmailSummary.toDomain(): EmailSummary =
@@ -815,12 +884,50 @@ private fun FfiCategory.toDomain(): Category =
         FfiCategory.PROMOTIONS -> Category.PROMOTIONS
     }
 
+private fun FfiConnectionStageStatus.toDomain(): ConnectionStageStatus =
+    when (this) {
+        FfiConnectionStageStatus.AUTHENTICATED -> ConnectionStageStatus.AUTHENTICATED
+        FfiConnectionStageStatus.REACHABLE -> ConnectionStageStatus.REACHABLE
+        FfiConnectionStageStatus.FAILED -> ConnectionStageStatus.FAILED
+    }
+
+private fun FfiConnectionStageErrorKind.toDomain(): ConnectionStageErrorKind =
+    when (this) {
+        FfiConnectionStageErrorKind.AUTH -> ConnectionStageErrorKind.AUTH
+        FfiConnectionStageErrorKind.TIMEOUT -> ConnectionStageErrorKind.TIMEOUT
+        FfiConnectionStageErrorKind.UNREACHABLE -> ConnectionStageErrorKind.UNREACHABLE
+        FfiConnectionStageErrorKind.TLS -> ConnectionStageErrorKind.TLS
+        FfiConnectionStageErrorKind.SERVER -> ConnectionStageErrorKind.SERVER
+        FfiConnectionStageErrorKind.INVALID_INPUT -> ConnectionStageErrorKind.INVALID_INPUT
+        FfiConnectionStageErrorKind.NETWORK -> ConnectionStageErrorKind.NETWORK
+    }
+
+private fun FfiConnectionStageOutcome.toDomain(): ConnectionStageOutcome =
+    ConnectionStageOutcome(
+        status = status.toDomain(),
+        errorKind = errorKind?.toDomain(),
+        detail = detail,
+    )
+
+private fun FfiConnectionTestResult.toDomain(): ConnectionTestResult =
+    ConnectionTestResult(
+        imap = imap.toDomain(),
+        smtp = smtp.toDomain(),
+        oauthIssuer = oauthIssuer,
+    )
+
 private fun Category.toFfi(): FfiCategory =
     when (this) {
         Category.PRIMARY -> FfiCategory.PRIMARY
         Category.TRANSACTIONS -> FfiCategory.TRANSACTIONS
         Category.UPDATES -> FfiCategory.UPDATES
         Category.PROMOTIONS -> FfiCategory.PROMOTIONS
+    }
+
+private fun FfiReminderKind.toDomain(): ReminderKind =
+    when (this) {
+        FfiReminderKind.SNOOZE -> ReminderKind.SNOOZE
+        FfiReminderKind.FOLLOW_UP -> ReminderKind.FOLLOW_UP
     }
 
 private fun FfiThreadSummary.toDomain(): ThreadSummary =
@@ -833,6 +940,8 @@ private fun FfiThreadSummary.toDomain(): ThreadSummary =
         messageCount = messageCount.toInt(),
         unreadCount = unreadCount.toInt(),
         isFlagged = isFlagged,
+        isPinned = isPinned,
+        pinnedAt = pinnedAt,
         hasAttachment = hasAttachment,
         attachments =
             attachments.map { preview ->
@@ -848,6 +957,7 @@ private fun FfiThreadSummary.toDomain(): ThreadSummary =
         category = category.toDomain(),
         remindAt = remindAt,
         reminded = reminded,
+        reminderKind = reminderKind?.toDomain(),
         bypassSignals = bypassSignals.toDomain(),
     )
 
@@ -855,6 +965,7 @@ private fun FfiThreadReminder.toDomain(): ThreadReminder =
     ThreadReminder(
         remindAt = remindAt,
         reminded = reminded,
+        reminderKind = reminderKind?.toDomain(),
     )
 
 private fun FfiSendingSignals.toDomain(): SendingSignals =
@@ -1021,6 +1132,7 @@ private fun Draft.toFfi(): FfiDraft =
         attachments = attachments.map { it.toFfi() },
         from = from?.toFfi(),
         calendar = calendar,
+        followUpAt = followUpAt,
     )
 
 private fun FfiSavedAttachmentResult.toDomain(): SavedAttachmentResult =
@@ -1045,6 +1157,7 @@ private fun Keyword.toFfi(): FfiKeyword =
         Keyword.SEEN -> FfiKeyword.SEEN
         Keyword.FLAGGED -> FfiKeyword.FLAGGED
         Keyword.ANSWERED -> FfiKeyword.ANSWERED
+        Keyword.PINNED -> FfiKeyword.PINNED
     }
 
 private fun Destination.toFfi(): FfiDestination =
@@ -1154,6 +1267,7 @@ private fun ThreadFilter.toFfi(): FfiThreadFilter =
     FfiThreadFilter(
         unread = unread,
         flagged = flagged,
+        pinned = pinned,
         toMe = toMe,
         ccMe = ccMe,
         withAttachment = withAttachment,
@@ -1220,6 +1334,7 @@ private fun FfiDraft.toDomain(): Draft =
         attachments = attachments.map { it.toDomain() },
         from = from?.toDomain(),
         calendar = calendar,
+        followUpAt = followUpAt,
     )
 
 private fun FfiCoreEvent.toDomain(): CoreEvent =

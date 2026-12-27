@@ -108,6 +108,7 @@ internal fun buildDraftPayload(
     inReplyToEmailId: String?,
     draftEmailId: String?,
     attachments: List<OutgoingAttachment>,
+    followUpAt: Long? = null,
 ): Draft {
     val isRich = ComposeRichText.hasRichFormatting(body)
     val plainCore =
@@ -157,6 +158,7 @@ internal fun buildDraftPayload(
         draftEmailId = draftEmailId,
         attachments = attachments,
         from = from,
+        followUpAt = followUpAt,
     )
 }
 
