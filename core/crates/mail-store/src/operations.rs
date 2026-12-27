@@ -205,18 +205,6 @@ impl Store {
         self.write(|transaction| rewrite_operations_tx(transaction, rewrites))
     }
 
-    pub fn update_operation_payload(&self, id: i64, payload: &str) -> Result<()> {
-        self.write(|transaction| {
-            transaction
-                .execute(
-                    "UPDATE pending_op SET payload = ?2 WHERE id = ?1",
-                    params![id, payload],
-                )
-                .storage()?;
-            Ok(())
-        })
-    }
-
     pub fn update_send_state(&self, id: i64, state: &str) -> Result<()> {
         self.write(|transaction| {
             transaction

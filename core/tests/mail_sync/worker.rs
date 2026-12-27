@@ -2632,11 +2632,13 @@ async fn locate_on_server_groups_by_mailbox_batches_searches_and_preserves_dupli
     insert(sent.id, 2001, "sent@example.com");
 
     let inbox_locs = store.locations(&[1, 2, 3]).unwrap();
+    let email_ids: Vec<i64> = inbox_locs.iter().map(|l| l.email_id).collect();
+    let message_ids = store.email_message_ids(&email_ids).unwrap();
     let id_for = |mid: &str| {
-        inbox_locs
+        email_ids
             .iter()
-            .map(|l| l.email_id)
-            .find(|&id| store.email_message_id(id).unwrap().as_deref() == Some(mid))
+            .copied()
+            .find(|id| message_ids.get(id).map(String::as_str) == Some(mid))
             .unwrap()
     };
     let dup_email_id = id_for("dup@example.com");
@@ -2990,16 +2992,17 @@ async fn benchmark_locate_on_server_100_unresolved_across_5_mailboxes() {
     }
     assert_eq!(sources.len(), 100);
 
-    // Measure legacy N + 2M sequential run_blocking lookups (100 email_message_id + 5 mailbox + 5 mailbox in Move/Delete).
+    // Measure legacy N + 2M sequential run_blocking lookups (100 single-id email_message_ids + 5 mailbox + 5 mailbox in Move/Delete).
     let legacy_reads_before = store.read_query_count();
     let legacy_start = std::time::Instant::now();
     let mut legacy_mailboxes: BTreeMap<i64, Vec<String>> = BTreeMap::new();
     for source in &sources {
         let store_clone = Arc::clone(&store);
         let email_id = source.email_id;
-        let mid = run_blocking(move || store_clone.email_message_id(email_id))
+        let mid = run_blocking(move || store_clone.email_message_ids(&[email_id]))
             .await
             .unwrap()
+            .remove(&email_id)
             .unwrap();
         legacy_mailboxes
             .entry(source.mailbox_id)
