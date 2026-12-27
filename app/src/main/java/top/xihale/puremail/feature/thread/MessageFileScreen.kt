@@ -2,7 +2,6 @@ package top.xihale.puremail.feature.thread
 
 import android.content.ActivityNotFoundException
 import android.util.Log
-import android.webkit.WebView
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.animateFloatAsState
@@ -25,7 +24,6 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -38,7 +36,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -58,7 +55,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import top.xihale.puremail.R
 import top.xihale.puremail.core.Attachment
@@ -77,15 +73,11 @@ import top.xihale.puremail.ui.components.FullScreenExpressiveLoading
 import top.xihale.puremail.ui.components.PureMailSnackbarHost
 import top.xihale.puremail.ui.components.StationeryIconBadgeShape
 import top.xihale.puremail.ui.components.StationeryPaperCard
-import top.xihale.puremail.ui.icons.Article
 import top.xihale.puremail.ui.icons.AttachFile
-import top.xihale.puremail.ui.icons.Code
 import top.xihale.puremail.ui.icons.Description
 import top.xihale.puremail.ui.icons.ExpandMore
 import top.xihale.puremail.ui.icons.HideImage
-import top.xihale.puremail.ui.icons.Language
 import top.xihale.puremail.ui.icons.Print
-import top.xihale.puremail.ui.icons.Web
 import top.xihale.puremail.ui.motion.PureMailMotion
 import top.xihale.puremail.util.UserFacingErrorMapper
 
@@ -120,7 +112,11 @@ fun MessageFileScreen(
     val is24HourSystem = LocalIs24HourClock.current
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
-    val translateChooserTitle = stringResource(R.string.thread_translate_chooser_title)
+    val printController =
+        rememberEmailPrintController(
+            snackbarHostState = snackbarHostState,
+            concurrentPrintPolicy = ConcurrentPrintPolicy.REPLACE_ACTIVE,
+        )
 
     var message by remember(filePath) { mutableStateOf<SavedMessage?>(null) }
     var isLoading by remember(filePath) { mutableStateOf(true) }
@@ -133,18 +129,6 @@ fun MessageFileScreen(
     var showPlainTextFallback by remember(filePath) { mutableStateOf(false) }
     var overflowExpanded by remember(filePath) { mutableStateOf(false) }
     var retryCount by remember(filePath) { mutableIntStateOf(0) }
-    var activePrintWebView by remember { mutableStateOf<WebView?>(null) }
-    var activePrintJob by remember { mutableStateOf<Job?>(null) }
-
-    DisposableEffect(Unit) {
-        onDispose {
-            activePrintJob?.cancel()
-            activePrintJob = null
-            activePrintWebView?.stopLoading()
-            activePrintWebView?.destroy()
-            activePrintWebView = null
-        }
-    }
 
     LaunchedEffect(filePath, retryCount) {
         isLoading = true
@@ -205,13 +189,6 @@ fun MessageFileScreen(
 
                         IconButton(
                             onClick = {
-                                activePrintJob?.cancel()
-                                activePrintJob = null
-                                activePrintWebView?.let { previous ->
-                                    previous.stopLoading()
-                                    previous.destroy()
-                                }
-                                activePrintWebView = null
                                 val printableSubject =
                                     loadedMessage.subject.ifBlank {
                                         resources.getString(R.string.thread_no_subject)
@@ -228,40 +205,13 @@ fun MessageFileScreen(
                                             textBody = loadedMessage.body.text,
                                         ),
                                     )
-                                val currentAllowRemoteImages = allowRemoteImages
-                                val currentTimeFormat = settings.timeFormat
-                                activePrintJob =
-                                    coroutineScope.launch {
-                                        try {
-                                            val webView =
-                                                EmailPrintHelper.print(
-                                                    context = context,
-                                                    jobTitle = printableSubject,
-                                                    messages = printableMessages,
-                                                    allowRemoteImages = currentAllowRemoteImages,
-                                                    timeFormat = currentTimeFormat,
-                                                    is24HourSystem = is24HourSystem,
-                                                    onError = {
-                                                        activePrintWebView = null
-                                                        coroutineScope.launch {
-                                                            snackbarHostState.showSnackbar(
-                                                                resources.getString(R.string.thread_error_print),
-                                                            )
-                                                        }
-                                                    },
-                                                    onPrintStarted = {
-                                                        activePrintWebView = null
-                                                    },
-                                                )
-                                            if (webView != null) {
-                                                activePrintWebView = webView
-                                            }
-                                        } finally {
-                                            if (activePrintJob == coroutineContext[Job]) {
-                                                activePrintJob = null
-                                            }
-                                        }
-                                    }
+                                printController.print(
+                                    jobTitle = printableSubject,
+                                    messages = printableMessages,
+                                    allowRemoteImages = allowRemoteImages,
+                                    timeFormat = settings.timeFormat,
+                                    is24HourSystem = is24HourSystem,
+                                )
                             },
                         ) {
                             Icon(
@@ -282,95 +232,19 @@ fun MessageFileScreen(
                                     expanded = overflowExpanded,
                                     onDismissRequest = { overflowExpanded = false },
                                 ) {
-                                    if (hasRenderModeOption) {
-                                        val switchToClean = renderMode == HtmlRenderMode.ORIGINAL
-                                        DropdownMenuItem(
-                                            text = {
-                                                Text(
-                                                    stringResource(
-                                                        if (switchToClean) {
-                                                            R.string.thread_view_clean_reader
-                                                        } else {
-                                                            R.string.thread_view_original_html
-                                                        },
-                                                    ),
-                                                )
-                                            },
-                                            leadingIcon = {
-                                                Icon(
-                                                    imageVector =
-                                                        if (switchToClean) {
-                                                            Icons.AutoMirrored.Outlined.Article
-                                                        } else {
-                                                            Icons.Outlined.Web
-                                                        },
-                                                    contentDescription = null,
-                                                )
-                                            },
-                                            onClick = {
-                                                overflowExpanded = false
-                                                showPlainTextFallback = false
-                                                renderMode =
-                                                    if (switchToClean) {
-                                                        HtmlRenderMode.CLEAN
-                                                    } else {
-                                                        HtmlRenderMode.ORIGINAL
-                                                    }
-                                            },
-                                        )
-                                    }
-                                    if (hasPlainTextOption) {
-                                        DropdownMenuItem(
-                                            text = {
-                                                Text(
-                                                    stringResource(
-                                                        if (showPlainTextFallback) {
-                                                            R.string.thread_view_formatted
-                                                        } else {
-                                                            R.string.thread_view_plain_text
-                                                        },
-                                                    ),
-                                                )
-                                            },
-                                            leadingIcon = {
-                                                Icon(
-                                                    imageVector = Icons.Outlined.Code,
-                                                    contentDescription = null,
-                                                )
-                                            },
-                                            onClick = {
-                                                overflowExpanded = false
-                                                showPlainTextFallback = !showPlainTextFallback
-                                            },
-                                        )
-                                    }
-                                    if (hasTranslateOption) {
-                                        DropdownMenuItem(
-                                            text = { Text(stringResource(R.string.thread_view_translate)) },
-                                            leadingIcon = {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.Language,
-                                                    contentDescription = null,
-                                                )
-                                            },
-                                            onClick = {
-                                                overflowExpanded = false
-                                                val translationText =
-                                                    MessageTranslationHelper.extractTranslationText(
-                                                        subject = loadedMessage.subject,
-                                                        bodyText = loadedMessage.body.text,
-                                                        bodyHtml = loadedMessage.body.html,
-                                                    )
-                                                if (translationText.isNotEmpty()) {
-                                                    MessageTranslationHelper.launchExternalTranslation(
-                                                        context = context,
-                                                        text = translationText,
-                                                        chooserTitle = translateChooserTitle,
-                                                    )
-                                                }
-                                            },
-                                        )
-                                    }
+                                    MessageReaderMenuItems(
+                                        hasRenderModeOption = hasRenderModeOption,
+                                        hasPlainTextOption = hasPlainTextOption,
+                                        hasTranslateOption = hasTranslateOption,
+                                        renderMode = renderMode,
+                                        showPlainTextFallback = showPlainTextFallback,
+                                        subject = loadedMessage.subject,
+                                        bodyText = loadedMessage.body.text,
+                                        bodyHtml = loadedMessage.body.html,
+                                        onDismissMenu = { overflowExpanded = false },
+                                        onRenderModeChange = { renderMode = it },
+                                        onShowPlainTextFallbackChange = { showPlainTextFallback = it },
+                                    )
                                 }
                             }
                         }
