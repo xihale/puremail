@@ -1458,7 +1458,8 @@ impl Worker {
                 };
                 let (sent_mailbox, raw_bytes) = run_bg_blocking(&self.bg_blocking, move || {
                     let sent = store_for_load.mailbox_by_role(&account_id, MailboxRole::Sent)?;
-                    let raw_bytes = operations::load_raw(&store_for_load, op_id, &inline_raw)?;
+                    let raw_bytes: Arc<[u8]> =
+                        operations::load_raw(&store_for_load, op_id, &inline_raw)?.into();
                     Ok((sent, raw_bytes))
                 })
                 .await?;
@@ -1467,6 +1468,7 @@ impl Worker {
                 let smtp_secret = self.smtp_secret.clone();
                 let tokens = self.tokens.clone();
                 let events = self.events.clone();
+                let graph_raw = Arc::clone(&raw_bytes);
                 let appended = execute_send_with(
                     &store,
                     op_id,
@@ -1498,11 +1500,13 @@ impl Worker {
                                 let token =
                                     credentials::graph_token(&account, &secret, &tokens, &events)
                                         .await?;
-                                mail_auth::graph::send_mail(
-                                    &token,
-                                    &mail_mime::with_bcc_header(raw_bytes, recipients),
-                                )
+                                let bcc_raw = Arc::clone(&graph_raw);
+                                let bcc_recipients = recipients.to_vec();
+                                let prefix = run_blocking(move || {
+                                    Ok(mail_mime::bcc_header_prefix(&bcc_raw, &bcc_recipients))
+                                })
                                 .await?;
+                                mail_auth::graph::send_mail(&token, prefix, graph_raw).await?;
                                 Ok(true)
                             }
                             Err(error) => Err(error),

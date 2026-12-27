@@ -791,3 +791,119 @@ fn parse_summary_slices_at_header_boundary_when_partial_text_is_empty() {
     let lf_headers = parse_summary(lf_msg.as_bytes(), b"");
     assert_eq!(lf_headers.subject.as_deref(), Some("Header Only LF"));
 }
+
+#[test]
+fn bcc_header_prefix_handles_crlf_lf_headerless_and_sanitization() {
+    // CRLF headers with visible To/Cc (case-insensitive) and hidden Bcc.
+    let crlf = b"From: alice@example.com\r\nTo: Bob@Example.com\r\nCc: carol@example.com\r\nSubject: Hi\r\n\r\nBody";
+    let recipients = vec![
+        "bob@example.com".to_owned(),
+        "CAROL@example.com".to_owned(),
+        "dave@example.com".to_owned(),
+        "erin@example.com".to_owned(),
+    ];
+    assert_eq!(
+        bcc_header_prefix(crlf, &recipients),
+        Some(b"Bcc: dave@example.com, erin@example.com\r\n".to_vec())
+    );
+    let mut expected = b"Bcc: dave@example.com, erin@example.com\r\n".to_vec();
+    expected.extend_from_slice(crlf);
+    assert_eq!(with_bcc_header(crlf, &recipients), expected);
+
+    // Visible-only recipient list returns None and leaves raw untouched.
+    let visible_only = vec!["bob@example.com".to_owned(), "carol@example.com".to_owned()];
+    assert_eq!(bcc_header_prefix(crlf, &visible_only), None);
+    assert_eq!(with_bcc_header(crlf, &visible_only), crlf);
+
+    // LF headers.
+    let lf = b"From: alice@example.com\nTo: bob@example.com\nSubject: Hi\n\nBody";
+    assert_eq!(
+        bcc_header_prefix(
+            lf,
+            &[
+                "bob@example.com".to_owned(),
+                "hidden@example.com".to_owned()
+            ]
+        ),
+        Some(b"Bcc: hidden@example.com\r\n".to_vec())
+    );
+
+    // Header block without blank-line terminator.
+    let no_blank = b"From: alice@example.com\r\nTo: bob@example.com\r\n";
+    assert_eq!(
+        bcc_header_prefix(no_blank, &["bob@example.com".to_owned()]),
+        None
+    );
+    assert_eq!(
+        bcc_header_prefix(
+            no_blank,
+            &[
+                "bob@example.com".to_owned(),
+                "hidden@example.com".to_owned()
+            ]
+        ),
+        Some(b"Bcc: hidden@example.com\r\n".to_vec())
+    );
+
+    // Headerless / empty edge cases.
+    assert_eq!(
+        bcc_header_prefix(b"", &["hidden@example.com".to_owned()]),
+        Some(b"Bcc: hidden@example.com\r\n".to_vec())
+    );
+    assert_eq!(
+        bcc_header_prefix(
+            b"just a body without headers",
+            &["hidden@example.com".to_owned()]
+        ),
+        Some(b"Bcc: hidden@example.com\r\n".to_vec())
+    );
+    assert_eq!(bcc_header_prefix(crlf, &[]), None);
+
+    // Control-character injection attempts are rejected identically.
+    let injected = vec![
+        "evil@example.com\r\nX-Injected: yes".to_owned(),
+        "bad\naddr@example.com".to_owned(),
+        "null\0@example.com".to_owned(),
+        "not-an-email".to_owned(),
+    ];
+    assert_eq!(bcc_header_prefix(crlf, &injected), None);
+    assert_eq!(with_bcc_header(crlf, &injected), crlf);
+}
+
+#[test]
+fn bcc_header_prefix_scans_only_headers_on_large_attachment_payload() {
+    let attachment_body = "A".repeat(8 * 1024 * 1024);
+    let raw = format!(
+        "From: alice@example.com\r\n\
+         To: bob@example.com\r\n\
+         Subject: Large attachment\r\n\
+         Content-Type: multipart/mixed; boundary=\"b\"\r\n\r\n\
+         --b\r\n\
+         Content-Type: text/plain\r\n\r\n\
+         To: hidden@example.com\r\n\
+         --b\r\n\
+         Content-Type: application/octet-stream\r\n\
+         Content-Transfer-Encoding: base64\r\n\r\n\
+         {attachment_body}\r\n\
+         --b--\r\n"
+    );
+    let recipients = vec![
+        "bob@example.com".to_owned(),
+        "hidden@example.com".to_owned(),
+    ];
+
+    assert!(
+        header_section(raw.as_bytes()).len() < 256,
+        "header_section must stop at the header boundary"
+    );
+
+    let start = std::time::Instant::now();
+    let prefix = bcc_header_prefix(raw.as_bytes(), &recipients);
+    let elapsed = start.elapsed();
+
+    assert_eq!(prefix, Some(b"Bcc: hidden@example.com\r\n".to_vec()));
+    assert!(
+        elapsed < std::time::Duration::from_millis(100),
+        "bcc_header_prefix should run in O(header size), took {elapsed:?}"
+    );
+}

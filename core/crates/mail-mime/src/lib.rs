@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::HashSet;
 
 use base64::Engine;
@@ -24,35 +25,32 @@ const PREVIEW_LENGTH: usize = 180;
 const INLINE_IMAGE_LIMIT: usize = 2 * 1024 * 1024;
 
 fn header_section(bytes: &[u8]) -> &[u8] {
-    let crlf = bytes
-        .windows(4)
-        .position(|window| window == b"\r\n\r\n")
-        .map(|index| index + 4);
-    let lf = bytes
-        .windows(2)
-        .position(|window| window == b"\n\n")
-        .map(|index| index + 2);
-    match (crlf, lf) {
-        (Some(a), Some(b)) => &bytes[..a.min(b)],
-        (Some(a), None) => &bytes[..a],
-        (None, Some(b)) => &bytes[..b],
-        (None, None) => bytes,
+    for (i, window) in bytes.windows(2).enumerate() {
+        if window == b"\n\n" {
+            return &bytes[..i + 2];
+        }
+        if window == b"\r\n" && bytes.get(i + 2..i + 4) == Some(b"\r\n") {
+            return &bytes[..i + 4];
+        }
+    }
+    bytes
+}
+
+fn header_block(bytes: &[u8]) -> Cow<'_, [u8]> {
+    let header = header_section(bytes);
+    if header.ends_with(b"\r\n\r\n") || header.ends_with(b"\n\n") {
+        Cow::Borrowed(header)
+    } else {
+        let mut raw = Vec::with_capacity(header.len() + 2);
+        raw.extend_from_slice(header);
+        raw.extend_from_slice(b"\r\n");
+        Cow::Owned(raw)
     }
 }
 
 pub fn parse_summary(header: &[u8], partial_text: &[u8]) -> ParsedHeaders {
-    let owned: Vec<u8>;
-    let slice: &[u8] = if partial_text.is_empty() {
-        let header = header_section(header);
-        if header.ends_with(b"\r\n\r\n") || header.ends_with(b"\n\n") {
-            header
-        } else {
-            let mut raw = Vec::with_capacity(header.len() + 2);
-            raw.extend_from_slice(header);
-            raw.extend_from_slice(b"\r\n");
-            owned = raw;
-            &owned
-        }
+    let owned: Cow<'_, [u8]> = if partial_text.is_empty() {
+        header_block(header)
     } else {
         let mut raw = Vec::with_capacity(header.len() + partial_text.len() + 2);
         raw.extend_from_slice(header);
@@ -60,10 +58,9 @@ pub fn parse_summary(header: &[u8], partial_text: &[u8]) -> ParsedHeaders {
             raw.extend_from_slice(b"\r\n");
         }
         raw.extend_from_slice(partial_text);
-        owned = raw;
-        &owned
+        Cow::Owned(raw)
     };
-    let Some(message) = charsets::parse(slice) else {
+    let Some(message) = charsets::parse(&owned) else {
         return ParsedHeaders::default();
     };
     let empty_cids = HashSet::new();
@@ -236,8 +233,12 @@ fn normalize_whitespace(text: &str, max_characters: usize) -> String {
     out
 }
 
-pub fn with_bcc_header(raw: &[u8], recipients: &[String]) -> Vec<u8> {
-    let visible: HashSet<String> = charsets::parse(raw)
+pub fn bcc_header_prefix(raw: &[u8], recipients: &[String]) -> Option<Vec<u8>> {
+    if recipients.is_empty() {
+        return None;
+    }
+    let header = header_block(raw);
+    let visible: HashSet<String> = charsets::parse(&header)
         .map(|message| {
             addresses(message.to())
                 .into_iter()
@@ -254,11 +255,18 @@ pub fn with_bcc_header(raw: &[u8], recipients: &[String]) -> Vec<u8> {
         .filter(|address| !visible.contains(&address.to_lowercase()))
         .collect();
     if hidden.is_empty() {
-        return raw.to_vec();
+        return None;
     }
-    let mut with_header = format!("Bcc: {}\r\n", hidden.join(", ")).into_bytes();
-    with_header.extend_from_slice(raw);
-    with_header
+    Some(format!("Bcc: {}\r\n", hidden.join(", ")).into_bytes())
+}
+
+pub fn with_bcc_header(raw: &[u8], recipients: &[String]) -> Vec<u8> {
+    let Some(mut prefix) = bcc_header_prefix(raw, recipients) else {
+        return raw.to_vec();
+    };
+    prefix.reserve_exact(raw.len());
+    prefix.extend_from_slice(raw);
+    prefix
 }
 
 pub struct DecodedAttachment {
