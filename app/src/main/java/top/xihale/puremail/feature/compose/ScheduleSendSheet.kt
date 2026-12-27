@@ -11,22 +11,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material3.Button
-import androidx.compose.material3.DatePicker
-import androidx.compose.material3.DatePickerDefaults
-import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SelectableDates
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TimePicker
-import androidx.compose.material3.rememberDatePickerState
-import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -40,11 +30,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import top.xihale.puremail.R
 import top.xihale.puremail.data.TimeFormatPreference
+import top.xihale.puremail.feature.inbox.resolveUse24HourClock
 import top.xihale.puremail.theme.OpenMailboxSpacing
-import top.xihale.puremail.ui.components.StationeryDialog
+import top.xihale.puremail.ui.components.FutureDateTimePickerDialogs
+import top.xihale.puremail.ui.components.FutureTimeValidationMode
 import top.xihale.puremail.ui.components.StationeryModalBottomSheet
 import top.xihale.puremail.ui.components.rememberStationerySheetState
-import top.xihale.puremail.ui.components.thingsDialogContainerColor
 import top.xihale.puremail.ui.icons.CalendarMonth
 import top.xihale.puremail.ui.icons.Schedule
 import java.time.DayOfWeek
@@ -64,19 +55,6 @@ data class ScheduleSendPreset(
 )
 
 /**
- * Resolves whether 24-hour clock format should be used based on user preference and system setting.
- */
-internal fun resolveUse24Hour(
-    timeFormat: TimeFormatPreference,
-    is24HourSystem: Boolean,
-): Boolean =
-    when (timeFormat) {
-        TimeFormatPreference.H24 -> true
-        TimeFormatPreference.H12 -> false
-        TimeFormatPreference.SYSTEM -> is24HourSystem
-    }
-
-/**
  * Formats a scheduled delivery epoch timestamp in the user's local timezone and 12h/24h format,
  * e.g. `Dec 25, 8:00 AM` or `Dec 25, 08:00`.
  */
@@ -87,7 +65,7 @@ fun formatScheduledSendTimestamp(
     zone: ZoneId = ZoneId.systemDefault(),
     locale: Locale = Locale.getDefault(),
 ): String {
-    val use24Hour = resolveUse24Hour(timeFormat, is24HourSystem)
+    val use24Hour = resolveUse24HourClock(timeFormat = timeFormat, is24HourSystem = is24HourSystem)
     val pattern = if (use24Hour) "MMM d, HH:mm" else "MMM d, h:mm a"
     val formatter = DateTimeFormatter.ofPattern(pattern, locale)
     return Instant.ofEpochMilli(epochMillis).atZone(zone).format(formatter)
@@ -161,21 +139,6 @@ internal fun buildScheduleSendPresets(
 }
 
 /**
- * Validates that a custom picked local date + time is strictly in the future relative to [nowMillis].
- * Returns the epoch millis if valid, or `null` if the timestamp is in the past or present.
- */
-internal fun validateFutureScheduleTime(
-    date: LocalDate,
-    hour: Int,
-    minute: Int,
-    zone: ZoneId = ZoneId.systemDefault(),
-    nowMillis: Long = System.currentTimeMillis(),
-): Long? {
-    val candidate = ZonedDateTime.of(date, LocalTime.of(hour, minute), zone).toInstant().toEpochMilli()
-    return candidate.takeIf { it > nowMillis }
-}
-
-/**
  * Computes the default [ZonedDateTime] for the custom time picker given the user's [pickedDate].
  *
  * - If [initialScheduledAt] is provided and falls on [pickedDate] strictly in the future,
@@ -238,7 +201,10 @@ fun ScheduleSendSheet(
 ) {
     val context = LocalContext.current
     val is24HourSystem = remember(context) { DateFormat.is24HourFormat(context) }
-    val use24Hour = remember(timeFormat, is24HourSystem) { resolveUse24Hour(timeFormat, is24HourSystem) }
+    val use24Hour =
+        remember(timeFormat, is24HourSystem) {
+            resolveUse24HourClock(timeFormat = timeFormat, is24HourSystem = is24HourSystem)
+        }
     val sheetState = rememberStationerySheetState()
     val nowZoned = remember { ZonedDateTime.now() }
     val timezoneAbbr = remember(nowZoned) { formatLocalTimezoneAbbreviation(nowZoned) }
@@ -267,11 +233,7 @@ fun ScheduleSendSheet(
                     .withNano(0)
         }
 
-    var showDatePicker by remember { mutableStateOf(false) }
-    var showTimePicker by remember { mutableStateOf(false) }
-    var pickedDate by remember { mutableStateOf(initialZoned.toLocalDate()) }
-    var pickedTime by remember { mutableStateOf(initialZoned.toLocalTime()) }
-    var pastTimeError by remember { mutableStateOf(false) }
+    var showCustomPicker by remember { mutableStateOf(false) }
 
     StationeryModalBottomSheet(
         onDismiss = onDismiss,
@@ -357,8 +319,7 @@ fun ScheduleSendSheet(
                     Modifier
                         .fillMaxWidth()
                         .clickable {
-                            pastTimeError = false
-                            showDatePicker = true
+                            showCustomPicker = true
                         }.padding(horizontal = 24.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -381,125 +342,31 @@ fun ScheduleSendSheet(
         }
     }
 
-    if (showDatePicker) {
-        val todayStartUtcMillis =
-            remember {
-                LocalDate
-                    .now()
-                    .atStartOfDay(ZoneId.of("UTC"))
-                    .toInstant()
-                    .toEpochMilli()
-            }
-        val datePickerState =
-            rememberDatePickerState(
-                initialSelectedDateMillis =
-                    pickedDate
-                        .atStartOfDay(ZoneId.of("UTC"))
-                        .toInstant()
-                        .toEpochMilli()
-                        .coerceAtLeast(todayStartUtcMillis),
-                selectableDates =
-                    object : SelectableDates {
-                        override fun isSelectableDate(utcTimeMillis: Long): Boolean = utcTimeMillis >= todayStartUtcMillis
-
-                        override fun isSelectableYear(year: Int): Boolean = year >= LocalDate.now().year
-                    },
-            )
-        val datePickerColors =
-            DatePickerDefaults.colors(
-                containerColor = thingsDialogContainerColor(),
-            )
-        DatePickerDialog(
-            onDismissRequest = { showDatePicker = false },
-            shape = MaterialTheme.shapes.extraLarge,
-            colors = datePickerColors,
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val selectedDate =
-                            datePickerState.selectedDateMillis?.let { millis ->
-                                Instant
-                                    .ofEpochMilli(millis)
-                                    .atZone(ZoneId.of("UTC"))
-                                    .toLocalDate()
-                            } ?: pickedDate
-                        val resolved =
-                            resolveDefaultScheduleDateTime(
-                                pickedDate = selectedDate,
-                                now = ZonedDateTime.now(),
-                                initialScheduledAt = explicitInitialZoned,
-                            )
-                        pickedDate = resolved.toLocalDate()
-                        pickedTime = resolved.toLocalTime()
-                        pastTimeError = false
-                        showDatePicker = false
-                        showTimePicker = true
-                    },
-                    shape = CircleShape,
-                ) {
-                    Text(stringResource(R.string.remind_next))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showDatePicker = false }, shape = CircleShape) {
-                    Text(stringResource(R.string.remind_cancel))
-                }
-            },
-        ) {
-            DatePicker(
-                state = datePickerState,
-                colors = datePickerColors,
-            )
-        }
-    }
-
-    if (showTimePicker) {
-        val timePickerState =
-            rememberTimePickerState(
-                initialHour = pickedTime.hour,
-                initialMinute = pickedTime.minute,
-                is24Hour = use24Hour,
-            )
-        StationeryDialog(
-            onDismissRequest = { showTimePicker = false },
-            title = stringResource(R.string.remind_select_time),
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TimePicker(state = timePickerState)
-                    if (pastTimeError) {
-                        Text(
-                            text = stringResource(R.string.schedule_send_error_past_time),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    }
-                }
-            },
-            onConfirm = {
-                val validTarget =
-                    validateFutureScheduleTime(
-                        date = pickedDate,
-                        hour = timePickerState.hour,
-                        minute = timePickerState.minute,
+    if (showCustomPicker) {
+        FutureDateTimePickerDialogs(
+            initialDate = initialZoned.toLocalDate(),
+            initialHour = initialZoned.hour,
+            initialMinute = initialZoned.minute,
+            is24Hour = use24Hour,
+            confirmLabel = stringResource(R.string.schedule_send_confirm),
+            pastTimeErrorText = stringResource(R.string.schedule_send_error_past_time),
+            validationMode = FutureTimeValidationMode.ON_CONFIRM,
+            clampInitialDateToToday = true,
+            requireSelectedDateToAdvance = false,
+            onDateSelected = { selectedDate ->
+                val resolved =
+                    resolveDefaultScheduleDateTime(
+                        pickedDate = selectedDate,
+                        now = ZonedDateTime.now(),
+                        initialScheduledAt = explicitInitialZoned,
                     )
-                if (validTarget == null) {
-                    pastTimeError = true
-                } else {
-                    pastTimeError = false
-                    showTimePicker = false
-                    sheetState.hide { onSelectScheduledAt(validTarget) }
-                }
+                resolved.toLocalDate() to resolved.toLocalTime()
             },
-            confirmContent = {
-                Text(stringResource(R.string.schedule_send_confirm))
+            onConfirm = { targetMillis ->
+                showCustomPicker = false
+                sheetState.hide { onSelectScheduledAt(targetMillis) }
             },
-            onDismiss = {
-                pastTimeError = false
-                showTimePicker = false
-            },
-            dismissContent = {
-                Text(stringResource(R.string.remind_cancel))
-            },
+            onDismiss = { showCustomPicker = false },
         )
     }
 }
