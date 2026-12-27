@@ -28,6 +28,13 @@ interface MailCoreGateway {
         imap: ServerEndpoint,
     ): String?
 
+    suspend fun testConnection(
+        email: String,
+        servers: ServerConfig,
+        secret: String? = null,
+        smtpSecret: String? = null,
+    ): ConnectionTestResult
+
     suspend fun beginServerSignIn(
         email: String,
         servers: ServerConfig,

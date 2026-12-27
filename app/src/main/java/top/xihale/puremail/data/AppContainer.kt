@@ -23,6 +23,7 @@ import top.xihale.puremail.core.Authentication
 import top.xihale.puremail.core.BodyCacheStats
 import top.xihale.puremail.core.BurstBundleConfig
 import top.xihale.puremail.core.Category
+import top.xihale.puremail.core.ConnectionTestResult
 import top.xihale.puremail.core.CoreEvent
 import top.xihale.puremail.core.DeliveryMode
 import top.xihale.puremail.core.Destination
@@ -325,6 +326,13 @@ internal class LazyMailCoreGateway(
         email: String,
         imap: ServerEndpoint,
     ): String? = awaitGateway().probeOAuth(email, imap)
+
+    override suspend fun testConnection(
+        email: String,
+        servers: ServerConfig,
+        secret: String?,
+        smtpSecret: String?,
+    ): ConnectionTestResult = awaitGateway().testConnection(email, servers, secret, smtpSecret)
 
     override suspend fun beginServerSignIn(
         email: String,

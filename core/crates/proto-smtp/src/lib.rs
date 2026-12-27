@@ -103,15 +103,13 @@ async fn connect_proxy_tunnel(
     Ok(Some((stream, via)))
 }
 
-async fn connect_proxied_smtp(
+async fn connect_proxied_transport(
     stream: TcpStream,
     endpoint: &ServerEndpoint,
-    username: &str,
-    credential: &Credential,
     via: &str,
 ) -> Result<AsyncSmtpConnection> {
     let hello = ClientId::default();
-    let mut connection = match endpoint.security {
+    match endpoint.security {
         Security::Tls => {
             let server_name = ServerName::try_from(endpoint.host.clone())
                 .map_err(|error| Error::InvalidInput(error.to_string()))?;
@@ -121,7 +119,7 @@ async fn connect_proxied_smtp(
                 .map_err(|error| with_route(Error::Network(error.to_string()), endpoint, via))?;
             AsyncSmtpConnection::connect_with_transport(Box::new(SmtpTlsStream(tls_stream)), &hello)
                 .await
-                .map_err(|error| with_route(map_error(error), endpoint, via))?
+                .map_err(|error| with_route(map_error(error), endpoint, via))
         }
         Security::StartTls => {
             let mut connection =
@@ -140,9 +138,19 @@ async fn connect_proxied_smtp(
                 .starttls(tls_parameters, &hello)
                 .await
                 .map_err(|error| with_route(map_error(error), endpoint, via))?;
-            connection
+            Ok(connection)
         }
-    };
+    }
+}
+
+async fn connect_proxied_smtp(
+    stream: TcpStream,
+    endpoint: &ServerEndpoint,
+    username: &str,
+    credential: &Credential,
+    via: &str,
+) -> Result<AsyncSmtpConnection> {
+    let mut connection = connect_proxied_transport(stream, endpoint, via).await?;
     let (credentials, mechanisms): (Credentials, &[Mechanism]) = match credential {
         Credential::Password(password) => (
             Credentials::new(username.to_owned(), password.to_owned()),
@@ -160,11 +168,9 @@ async fn connect_proxied_smtp(
     Ok(connection)
 }
 
-fn transport(
+fn transport_builder(
     endpoint: &ServerEndpoint,
-    username: &str,
-    credential: &Credential,
-) -> Result<AsyncSmtpTransport<Tokio1Executor>> {
+) -> Result<lettre::transport::smtp::AsyncSmtpTransportBuilder> {
     let builder = match endpoint.security {
         Security::Tls => AsyncSmtpTransport::<Tokio1Executor>::relay(&endpoint.host),
         Security::StartTls => AsyncSmtpTransport::<Tokio1Executor>::starttls_relay(&endpoint.host),
@@ -181,7 +187,15 @@ fn transport(
     } else {
         builder
     };
-    let builder = builder.port(endpoint.port).timeout(Some(TIMEOUT));
+    Ok(builder.port(endpoint.port).timeout(Some(TIMEOUT)))
+}
+
+fn transport(
+    endpoint: &ServerEndpoint,
+    username: &str,
+    credential: &Credential,
+) -> Result<AsyncSmtpTransport<Tokio1Executor>> {
+    let builder = transport_builder(endpoint)?;
     Ok(match credential {
         Credential::Password(password) => {
             builder.credentials(Credentials::new(username.to_owned(), password.to_owned()))
@@ -279,6 +293,62 @@ pub async fn verify(
     }
 
     let transport = transport(endpoint, username, credential)?;
+    let connected = tokio::time::timeout(TIMEOUT, transport.test_connection())
+        .await
+        .map_err(|_| {
+            with_route(
+                Error::Network("SMTP connection timed out".into()),
+                endpoint,
+                &via,
+            )
+        })?
+        .map_err(|error| with_route(map_error(error), endpoint, &via))?;
+    if connected {
+        Ok(())
+    } else {
+        Err(with_route(
+            Error::Network("SMTP server unreachable".into()),
+            endpoint,
+            &via,
+        ))
+    }
+}
+
+pub async fn probe(endpoint: &ServerEndpoint) -> Result<()> {
+    let mut via = "direct".to_owned();
+    if let Some(proxy) = mail_model::http_proxy_for(&endpoint.host, endpoint.port) {
+        let outcome = tokio::time::timeout(TIMEOUT, async {
+            let Some((stream, proxy_via)) = connect_proxy_tunnel(&proxy, endpoint).await? else {
+                return Ok(None);
+            };
+            let mut connection = connect_proxied_transport(stream, endpoint, &proxy_via).await?;
+            let connected = connection.test_connected().await;
+            let _ = connection.quit().await;
+            Ok(Some((connected, proxy_via)))
+        })
+        .await
+        .map_err(|_| {
+            with_route(
+                Error::Network("SMTP connection timed out".into()),
+                endpoint,
+                &format!("proxy({}:{})", proxy.host, proxy.port),
+            )
+        })??;
+        if let Some((connected, proxy_via)) = outcome {
+            return if connected {
+                Ok(())
+            } else {
+                Err(with_route(
+                    Error::Network("SMTP server unreachable".into()),
+                    endpoint,
+                    &proxy_via,
+                ))
+            };
+        }
+        via = "direct-fallback".to_owned();
+    }
+
+    let transport: AsyncSmtpTransport<Tokio1Executor> = transport_builder(endpoint)?.build();
     let connected = tokio::time::timeout(TIMEOUT, transport.test_connection())
         .await
         .map_err(|_| {

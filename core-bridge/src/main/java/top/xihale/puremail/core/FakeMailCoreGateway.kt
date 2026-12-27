@@ -350,10 +350,45 @@ class FakeMailCoreGateway(
         )
     }
 
+    var testConnectionHandler: ((String, ServerConfig, String?, String?) -> ConnectionTestResult)? = null
+
     override suspend fun probeOAuth(
         email: String,
         imap: ServerEndpoint,
     ): String? = null
+
+    override suspend fun testConnection(
+        email: String,
+        servers: ServerConfig,
+        secret: String?,
+        smtpSecret: String?,
+    ): ConnectionTestResult {
+        testConnectionHandler?.let { return it(email, servers, secret, smtpSecret) }
+        val hasImapCreds = !secret.isNullOrEmpty()
+        val hasSmtpCreds = !smtpSecret.isNullOrEmpty() || hasImapCreds
+        val oauthIssuer = if (!hasImapCreds) probeOAuth(email, servers.imap) else null
+        return ConnectionTestResult(
+            imap =
+                ConnectionStageOutcome(
+                    status =
+                        if (hasImapCreds) {
+                            ConnectionStageStatus.AUTHENTICATED
+                        } else {
+                            ConnectionStageStatus.REACHABLE
+                        },
+                ),
+            smtp =
+                ConnectionStageOutcome(
+                    status =
+                        if (hasSmtpCreds) {
+                            ConnectionStageStatus.AUTHENTICATED
+                        } else {
+                            ConnectionStageStatus.REACHABLE
+                        },
+                ),
+            oauthIssuer = oauthIssuer,
+        )
+    }
 
     override suspend fun beginServerSignIn(
         email: String,
