@@ -181,6 +181,11 @@ fn main() {
         );
     }
     let (alice_inbox, bob_inbox) = (inboxes[0], inboxes[1]);
+    let alice_archive = store
+        .mailbox_by_role("alice", MailboxRole::Archive)
+        .unwrap()
+        .unwrap()
+        .id;
     let trash = store
         .mailbox_by_role("alice", MailboxRole::Trash)
         .unwrap()
@@ -203,6 +208,37 @@ fn main() {
     }
     let insert_total = started.elapsed();
     batch_durations.sort();
+
+    let archive_messages: Vec<FetchedMessage> = (0..20)
+        .map(|index| FetchedMessage {
+            uid: index as u32 + 1,
+            flags: Flags {
+                seen: index % 5 != 0,
+                flagged: index % 10 == 0,
+                ..Flags::default()
+            },
+            internal_date: Some(now - (20 - index) as i64 * 60_000),
+            size: 8_000,
+            headers: ParsedHeaders {
+                message_id: Some(format!("archive.{index}@example.com")),
+                subject: Some(format!("archive dossier {index}")),
+                from: vec![Address {
+                    name: Some(format!("Archive Contact {index}")),
+                    email: format!("archive{index}@example.org"),
+                }],
+                to: vec![Address {
+                    name: None,
+                    email: "alice@example.com".into(),
+                }],
+                preview: Some("archive preview".into()),
+                has_attachment: index % 4 == 0,
+                ..ParsedHeaders::default()
+            },
+        })
+        .collect();
+    store
+        .insert_messages("alice", alice_archive, &archive_messages)
+        .unwrap();
 
     println!("\n{count} messages, 2 accounts, batches of {BATCH_SIZE}\n");
     println!(
@@ -324,6 +360,28 @@ fn main() {
     report(
         "Search, no match",
         measure(SAMPLES, |_| store.search("introuvable", 100, &[]).unwrap()),
+    );
+    report(
+        "Search, structured from:",
+        measure(SAMPLES, |_| {
+            store
+                .search("from:contact199@example.org", 100, &[])
+                .unwrap()
+        }),
+    );
+    report(
+        "Search, small folder has:attachment",
+        measure(SAMPLES, |_| {
+            store
+                .search("has:attachment", 100, &[alice_archive])
+                .unwrap()
+        }),
+    );
+    report(
+        "Search, large folder has:attachment",
+        measure(SAMPLES, |_| {
+            store.search("has:attachment", 100, &[alice_inbox]).unwrap()
+        }),
     );
     report(
         "Mark a thread as read and unread",
