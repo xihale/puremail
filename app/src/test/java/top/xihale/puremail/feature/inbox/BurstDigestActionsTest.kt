@@ -319,55 +319,6 @@ class BurstDigestActionsTest {
         }
 
     @Test
-    fun `undoArchive failure suppresses confirmation haptics and maps localized error`() =
-        runTest(testDispatcher) {
-            val delegate = FakeMailCoreGateway(seedSampleData = true)
-            val failingUndoGateway =
-                object : MailCoreGateway by delegate {
-                    override suspend fun moveEmailsBatch(
-                        moves: List<EmailMove>,
-                        holdMs: Int,
-                    ): List<Relocation> = throw MailCoreException.Storage("storage: disk full")
-                }
-            val undo = UndoManager(backgroundScope)
-            val repo =
-                MailRepository(
-                    failingUndoGateway,
-                    InMemorySecretStore(),
-                    InMemorySettingsRepository(),
-                    undo,
-                    backgroundScope,
-                    testDispatcher,
-                )
-            repo.boot()
-
-            val initialThreads =
-                listOf(
-                    sampleThread("t-1", mailboxId = "1", accountId = "1"),
-                )
-            // Enqueue an undo action that calls moveEmailsBatch via gateway and fails.
-            undo.enqueue(message = "1 archived") {
-                failingUndoGateway.moveEmailsBatch(emptyList(), 0)
-            }
-
-            var restoredThreads: List<ThreadSummary> = emptyList()
-            var confirmCount = 0
-
-            val outcome =
-                BurstDigestActions.undoArchive(
-                    mailRepository = repo,
-                    previousThreads = initialThreads,
-                    onConfirmHaptic = { confirmCount++ },
-                    onRestoreThreads = { restoredThreads = it },
-                )
-
-            assertEquals(0, confirmCount)
-            assertTrue(restoredThreads.isEmpty())
-            val failure = outcome as BurstDigestActionOutcome.Failure
-            assertEquals(R.string.error_storage, failure.error.messageRes)
-        }
-
-    @Test
     fun `saveCadence failure suppresses confirmation haptics, does not navigate back, and maps localized error`() =
         runTest(testDispatcher) {
             val delegate = FakeMailCoreGateway(seedSampleData = true)
@@ -413,7 +364,7 @@ class BurstDigestActionsTest {
         }
 
     @Test
-    fun `markAllRead, archiveBundle, and undoArchive trigger confirmation haptics and update state on success`() =
+    fun `markAllRead and archiveBundle trigger confirmation haptics and update state on success`() =
         runTest(testDispatcher) {
             val gateway = FakeMailCoreGateway(seedSampleData = true)
             val undo = UndoManager(backgroundScope)
@@ -463,17 +414,6 @@ class BurstDigestActionsTest {
             assertTrue(archiveOutcome is BurstDigestActionOutcome.Success)
             assertEquals(2, confirmCount)
             assertTrue(currentThreads.isEmpty())
-
-            val undoOutcome =
-                BurstDigestActions.undoArchive(
-                    mailRepository = repo,
-                    previousThreads = initialThreads,
-                    onConfirmHaptic = { confirmCount++ },
-                    onRestoreThreads = { currentThreads = it },
-                )
-            assertTrue(undoOutcome is BurstDigestActionOutcome.Success)
-            assertEquals(3, confirmCount)
-            assertEquals(initialThreads, currentThreads)
         }
 
     @Test

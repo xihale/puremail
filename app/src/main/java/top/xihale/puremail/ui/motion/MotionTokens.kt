@@ -26,11 +26,6 @@ import top.xihale.puremail.theme.LocalReduceMotion
 @Suppress("ktlint:standard:property-naming")
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 object PureMailMotion {
-    const val SharedAxisXEnterOffsetFraction = 0.16f
-    const val SharedAxisXExitOffsetFraction = 0.06f
-    const val ModalRiseOffsetFraction = 0.10f
-    const val FadeThroughScale = 0.96f
-    const val ModalBackgroundScale = 0.96f
     const val ReducedMotionFadeDurationMs = 120
 
     /**

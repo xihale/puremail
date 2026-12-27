@@ -29,6 +29,7 @@ import top.xihale.puremail.core.MailCoreException
 import top.xihale.puremail.core.MailCoreGateway
 import top.xihale.puremail.core.MailboxRole
 import top.xihale.puremail.core.Relocation
+import top.xihale.puremail.core.StreamScopeKind
 import top.xihale.puremail.core.SyncErrorKind
 import top.xihale.puremail.core.SyncStatus
 import top.xihale.puremail.core.ThreadFilter
@@ -1744,11 +1745,16 @@ class MailboxViewModelTest {
             advanceUntilIdle()
             assertEquals(50, vm.uiState.value.threads.size)
 
-            // Scroll again to 100, then change streamCadences -> resets to 50
+            // Scroll again to 100, then change stream rules -> resets to 50
             vm.loadMore()
             advanceUntilIdle()
             assertEquals(100, vm.uiState.value.threads.size)
-            vm.setStreamCadence("list:builds", DeliveryMode.INSTANT)
+            repo.setStreamRule(
+                accountId = null,
+                scopeKind = StreamScopeKind.STREAM,
+                scopeValue = "list:builds",
+                deliveryMode = DeliveryMode.INSTANT,
+            )
             advanceUntilIdle()
             assertEquals(50, vm.uiState.value.threads.size)
 
@@ -1759,36 +1765,6 @@ class MailboxViewModelTest {
             vm.applyFilter(FilterCriteria(unread = true))
             advanceUntilIdle()
             assertEquals(50, vm.uiState.value.threads.size)
-        }
-
-    @Test
-    fun setStreamCadenceScheduledDigestAutoEnablesDigestWithoutEnablingGlobalNotifications() =
-        runTest {
-            val gateway = FakeMailCoreGateway(seedSampleData = true)
-            val settings = InMemorySettingsRepository(UserSettings(notificationsEnabled = false, notificationDigestEnabled = false))
-            val repo =
-                MailRepository(
-                    gateway = gateway,
-                    secretStore = InMemorySecretStore(),
-                    settingsRepository = settings,
-                    undoManager = UndoManager(scope = backgroundScope),
-                    scope = backgroundScope,
-                )
-            repo.boot(prefetchUi = false)
-
-            val vm = MailboxViewModel(repo, settings)
-            advanceUntilIdle()
-
-            // Non-digest mode leaves digest disabled
-            vm.setStreamCadence("list:builds", DeliveryMode.SILENT_IN_INBOX, accountId = "acc-1")
-            advanceUntilIdle()
-            assertFalse(settings.settings.value.notificationDigestEnabled)
-
-            // SCHEDULED_DIGEST auto-enables digest while keeping notificationsEnabled off
-            vm.setStreamCadence("list:builds", DeliveryMode.SCHEDULED_DIGEST, accountId = "acc-1")
-            advanceUntilIdle()
-            assertTrue(settings.settings.value.notificationDigestEnabled)
-            assertFalse(settings.settings.value.notificationsEnabled)
         }
 
     @Test

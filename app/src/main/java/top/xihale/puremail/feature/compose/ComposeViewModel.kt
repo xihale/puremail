@@ -1001,7 +1001,7 @@ class ComposeViewModel(
                                         extractAttachmentsToCache(
                                             emailId = refEmailId,
                                             attachments = refBody.attachments,
-                                            cacheSubdir = "forward-attachments",
+                                            cacheSubdir = ComposeAttachmentStaging.SUBDIR_FORWARD_ATTACHMENTS,
                                         )
                                     if (result.attachments.isNotEmpty()) {
                                         loadedAttachments =

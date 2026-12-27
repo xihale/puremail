@@ -39,14 +39,12 @@ import top.xihale.puremail.R
 import top.xihale.puremail.core.Account
 import top.xihale.puremail.core.BurstBundleConfig
 import top.xihale.puremail.core.Category
-import top.xihale.puremail.core.DeliveryMode
 import top.xihale.puremail.core.Destination
 import top.xihale.puremail.core.InboxListItem
 import top.xihale.puremail.core.InboxListPage
 import top.xihale.puremail.core.Keyword
 import top.xihale.puremail.core.Mailbox
 import top.xihale.puremail.core.MailboxRole
-import top.xihale.puremail.core.StreamScopeKind
 import top.xihale.puremail.core.SyncStatus
 import top.xihale.puremail.core.ThreadFilter
 import top.xihale.puremail.core.ThreadPage
@@ -1667,30 +1665,6 @@ class MailboxViewModel(
                 )
             }.onFailure { err ->
                 reportError(err, R.string.burst_error_unbundle)
-            }
-        }
-    }
-
-    fun setStreamCadence(
-        streamKey: String,
-        deliveryMode: DeliveryMode,
-        accountId: String? = null,
-    ) {
-        viewModelScope.launch {
-            runSuspendCatching {
-                mailRepository.setStreamRule(
-                    accountId = accountId?.takeIf { it.isNotBlank() },
-                    scopeKind = StreamScopeKind.STREAM,
-                    scopeValue = streamKey,
-                    deliveryMode = deliveryMode,
-                )
-                if (deliveryMode == DeliveryMode.SCHEDULED_DIGEST &&
-                    !settingsRepository.settings.value.notificationDigestEnabled
-                ) {
-                    settingsRepository.setNotificationDigestEnabled(true)
-                }
-            }.onFailure { err ->
-                reportError(err, R.string.thread_error_update_cadence)
             }
         }
     }
