@@ -1545,7 +1545,7 @@ fn refresh_threads_query_plan_does_not_scan_unread_index_or_use_correlated_subqu
         .write(|tx| {
             let eqp_sql = format!(
                 "EXPLAIN QUERY PLAN {}",
-                refresh_thread_upsert_sql(&placeholders(1))
+                refresh_thread_upsert_sql(&placeholders(1), 2)
             );
             let mut stmt = tx.prepare(&eqp_sql).storage()?;
             let rows = stmt

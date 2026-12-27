@@ -422,7 +422,6 @@ impl Store {
                  RETURNING email_id"
             };
             let mut update = transaction.prepare_cached(sql).storage()?;
-                .storage()?;
             for (uid, flags) in updates {
                 let incoming = Flags {
                     deleted: false,
@@ -3057,6 +3056,5 @@ mod tests {
         assert_eq!(flags, (true, true, true, true));
 
         let _ = std::fs::remove_dir_all(dir);
->>>>>>> origin/stitch/batch-mail-store-inserts-flags-threads-jm1-2609b499-680d-40e6-8472-8a77c58bd8a5
     }
 }
