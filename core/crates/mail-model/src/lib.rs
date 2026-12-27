@@ -117,6 +117,96 @@ pub struct ServerConfig {
     pub smtp_username: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConnectionStageStatus {
+    Authenticated,
+    Reachable,
+    Failed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConnectionErrorKind {
+    Network,
+    Auth,
+    Server,
+    InvalidInput,
+    Timeout,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConnectionStageResult {
+    pub status: ConnectionStageStatus,
+    pub error_kind: Option<ConnectionErrorKind>,
+    pub detail: Option<String>,
+}
+
+impl ConnectionStageResult {
+    pub fn authenticated() -> Self {
+        Self {
+            status: ConnectionStageStatus::Authenticated,
+            error_kind: None,
+            detail: None,
+        }
+    }
+
+    pub fn reachable() -> Self {
+        Self {
+            status: ConnectionStageStatus::Reachable,
+            error_kind: None,
+            detail: None,
+        }
+    }
+
+    pub fn timed_out() -> Self {
+        Self {
+            status: ConnectionStageStatus::Failed,
+            error_kind: Some(ConnectionErrorKind::Timeout),
+            detail: None,
+        }
+    }
+
+    pub fn from_error(error: Error) -> Self {
+        let (error_kind, detail) = match error {
+            Error::Auth => (ConnectionErrorKind::Auth, None),
+            Error::Network(message) => {
+                let kind = if message.to_ascii_lowercase().contains("timed out") {
+                    ConnectionErrorKind::Timeout
+                } else {
+                    ConnectionErrorKind::Network
+                };
+                (kind, Some(message.chars().take(200).collect()))
+            }
+            Error::Server(message) => (
+                ConnectionErrorKind::Server,
+                Some(message.chars().take(200).collect()),
+            ),
+            Error::InvalidInput(message) => (
+                ConnectionErrorKind::InvalidInput,
+                Some(message.chars().take(200).collect()),
+            ),
+            Error::Storage(message) => (
+                ConnectionErrorKind::Server,
+                Some(message.chars().take(200).collect()),
+            ),
+            Error::NotFound | Error::Cancelled | Error::AccountExists => {
+                (ConnectionErrorKind::Server, None)
+            }
+        };
+        Self {
+            status: ConnectionStageStatus::Failed,
+            error_kind: Some(error_kind),
+            detail,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConnectionTestResult {
+    pub imap: ConnectionStageResult,
+    pub smtp: ConnectionStageResult,
+    pub oauth_issuer: Option<String>,
+}
+
 #[derive(Debug, Clone)]
 pub struct AccountConfig {
     pub email: String,
@@ -1368,5 +1458,22 @@ mod delivery_mode_tests {
             ),
             DeliveryMode::Block
         );
+    }
+
+    #[test]
+    fn connection_stage_result_classifies_errors_without_leaking_auth_details() {
+        let auth = ConnectionStageResult::from_error(Error::Auth);
+        assert_eq!(auth.status, ConnectionStageStatus::Failed);
+        assert_eq!(auth.error_kind, Some(ConnectionErrorKind::Auth));
+        assert_eq!(auth.detail, None);
+
+        let timeout = ConnectionStageResult::from_error(Error::Network("connect timed out".into()));
+        assert_eq!(timeout.status, ConnectionStageStatus::Failed);
+        assert_eq!(timeout.error_kind, Some(ConnectionErrorKind::Timeout));
+
+        let refused =
+            ConnectionStageResult::from_error(Error::Network("connection refused".into()));
+        assert_eq!(refused.status, ConnectionStageStatus::Failed);
+        assert_eq!(refused.error_kind, Some(ConnectionErrorKind::Network));
     }
 }

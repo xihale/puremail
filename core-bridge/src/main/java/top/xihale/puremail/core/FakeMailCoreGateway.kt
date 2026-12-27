@@ -355,6 +355,38 @@ class FakeMailCoreGateway(
         imap: ServerEndpoint,
     ): String? = null
 
+    override suspend fun testConnection(
+        email: String,
+        servers: ServerConfig,
+        secret: String?,
+        smtpSecret: String?,
+    ): ConnectionTestResult {
+        val hasImapSecret = !secret.isNullOrEmpty()
+        val hasSmtpSecret = !smtpSecret.isNullOrEmpty() || hasImapSecret
+        val oauthIssuer = if (!hasImapSecret) probeOAuth(email, servers.imap) else null
+        return ConnectionTestResult(
+            imap =
+                ConnectionStageResult(
+                    status =
+                        if (hasImapSecret) {
+                            ConnectionStageStatus.AUTHENTICATED
+                        } else {
+                            ConnectionStageStatus.REACHABLE
+                        },
+                ),
+            smtp =
+                ConnectionStageResult(
+                    status =
+                        if (hasSmtpSecret) {
+                            ConnectionStageStatus.AUTHENTICATED
+                        } else {
+                            ConnectionStageStatus.REACHABLE
+                        },
+                ),
+            oauthIssuer = oauthIssuer,
+        )
+    }
+
     override suspend fun beginServerSignIn(
         email: String,
         servers: ServerConfig,

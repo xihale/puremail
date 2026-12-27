@@ -837,6 +837,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_take_new_mail(
     ): Int
+    external fun uniffi_mail_ffi_checksum_method_mailcore_test_connection(
+    ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_thread_category(
     ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_thread_emails(
@@ -1061,6 +1063,8 @@ external fun uniffi_mail_ffi_fn_method_mailcore_surface_due_reminders(`ptr`: Lon
 external fun uniffi_mail_ffi_fn_method_mailcore_sync_now(`ptr`: Long,`accountId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): Unit
 external fun uniffi_mail_ffi_fn_method_mailcore_take_new_mail(`ptr`: Long,`accountId`: RustBuffer.ByValue,
+): Long
+external fun uniffi_mail_ffi_fn_method_mailcore_test_connection(`ptr`: Long,`email`: RustBuffer.ByValue,`servers`: RustBuffer.ByValue,`secret`: RustBuffer.ByValue,`smtpSecret`: RustBuffer.ByValue,
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_thread_category(`ptr`: Long,`mailboxId`: RustBuffer.ByValue,`threadId`: RustBuffer.ByValue,
 ): Long
@@ -1461,6 +1465,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_take_new_mail() != 5795) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_mail_ffi_checksum_method_mailcore_test_connection() != 44572) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_thread_category() != 18071) {
@@ -2519,6 +2526,8 @@ public interface MailCoreInterface {
     fun `syncNow`(`accountId`: kotlin.String?)
     
     suspend fun `takeNewMail`(`accountId`: kotlin.String): List<NewMessage>
+    
+    suspend fun `testConnection`(`email`: kotlin.String, `servers`: ServerConfig, `secret`: kotlin.String?, `smtpSecret`: kotlin.String?): ConnectionTestResult
     
     suspend fun `threadCategory`(`mailboxId`: kotlin.String, `threadId`: kotlin.String): Category?
     
@@ -4374,6 +4383,27 @@ open class MailCore: Disposable, AutoCloseable, MailCoreInterface
     
     @Throws(CoreException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `testConnection`(`email`: kotlin.String, `servers`: ServerConfig, `secret`: kotlin.String?, `smtpSecret`: kotlin.String?) : ConnectionTestResult {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_mail_ffi_fn_method_mailcore_test_connection(
+                uniffiHandle,
+                FfiConverterString.lower(`email`),FfiConverterTypeServerConfig.lower(`servers`),FfiConverterOptionalString.lower(`secret`),FfiConverterOptionalString.lower(`smtpSecret`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_mail_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_mail_ffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_mail_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterTypeConnectionTestResult.lift(it) },
+        // Error FFI converter
+        CoreException.ErrorHandler,
+    )
+    }
+
+    
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
     override suspend fun `threadCategory`(`mailboxId`: kotlin.String, `threadId`: kotlin.String) : Category? {
         return uniffiRustCallAsync(
         callWithHandle { uniffiHandle ->
@@ -4996,6 +5026,92 @@ public object FfiConverterTypeBypassSignals: FfiConverterRustBuffer<BypassSignal
             FfiConverterBoolean.write(value.`hasCalendar`, buf)
             FfiConverterBoolean.write(value.`humanCorrespondent`, buf)
             FfiConverterBoolean.write(value.`userRepliedOrStarred`, buf)
+    }
+}
+
+
+
+data class ConnectionStageResult (
+    var `status`: ConnectionStageStatus
+    , 
+    var `errorKind`: ConnectionErrorKind?
+    , 
+    var `detail`: kotlin.String?
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeConnectionStageResult: FfiConverterRustBuffer<ConnectionStageResult> {
+    override fun read(buf: ByteBuffer): ConnectionStageResult {
+        return ConnectionStageResult(
+            FfiConverterTypeConnectionStageStatus.read(buf),
+            FfiConverterOptionalTypeConnectionErrorKind.read(buf),
+            FfiConverterOptionalString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: ConnectionStageResult) = (
+            FfiConverterTypeConnectionStageStatus.allocationSize(value.`status`) +
+            FfiConverterOptionalTypeConnectionErrorKind.allocationSize(value.`errorKind`) +
+            FfiConverterOptionalString.allocationSize(value.`detail`)
+    )
+
+    override fun write(value: ConnectionStageResult, buf: ByteBuffer) {
+            FfiConverterTypeConnectionStageStatus.write(value.`status`, buf)
+            FfiConverterOptionalTypeConnectionErrorKind.write(value.`errorKind`, buf)
+            FfiConverterOptionalString.write(value.`detail`, buf)
+    }
+}
+
+
+
+data class ConnectionTestResult (
+    var `imap`: ConnectionStageResult
+    , 
+    var `smtp`: ConnectionStageResult
+    , 
+    var `oauthIssuer`: kotlin.String?
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeConnectionTestResult: FfiConverterRustBuffer<ConnectionTestResult> {
+    override fun read(buf: ByteBuffer): ConnectionTestResult {
+        return ConnectionTestResult(
+            FfiConverterTypeConnectionStageResult.read(buf),
+            FfiConverterTypeConnectionStageResult.read(buf),
+            FfiConverterOptionalString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: ConnectionTestResult) = (
+            FfiConverterTypeConnectionStageResult.allocationSize(value.`imap`) +
+            FfiConverterTypeConnectionStageResult.allocationSize(value.`smtp`) +
+            FfiConverterOptionalString.allocationSize(value.`oauthIssuer`)
+    )
+
+    override fun write(value: ConnectionTestResult, buf: ByteBuffer) {
+            FfiConverterTypeConnectionStageResult.write(value.`imap`, buf)
+            FfiConverterTypeConnectionStageResult.write(value.`smtp`, buf)
+            FfiConverterOptionalString.write(value.`oauthIssuer`, buf)
     }
 }
 
@@ -6835,6 +6951,78 @@ public object FfiConverterTypeCategory: FfiConverterRustBuffer<Category> {
 
 
 
+enum class ConnectionErrorKind {
+    
+    NETWORK,
+    AUTH,
+    SERVER,
+    INVALID_INPUT,
+    TIMEOUT;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeConnectionErrorKind: FfiConverterRustBuffer<ConnectionErrorKind> {
+    override fun read(buf: ByteBuffer) = try {
+        ConnectionErrorKind.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: ConnectionErrorKind) = 4UL
+
+    override fun write(value: ConnectionErrorKind, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+
+enum class ConnectionStageStatus {
+    
+    AUTHENTICATED,
+    REACHABLE,
+    FAILED;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeConnectionStageStatus: FfiConverterRustBuffer<ConnectionStageStatus> {
+    override fun read(buf: ByteBuffer) = try {
+        ConnectionStageStatus.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: ConnectionStageStatus) = 4UL
+
+    override fun write(value: ConnectionStageStatus, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+
 
 sealed class CoreException: kotlin.Exception() {
     
@@ -8312,6 +8500,38 @@ public object FfiConverterOptionalTypeCategory: FfiConverterRustBuffer<Category?
         } else {
             buf.put(1)
             FfiConverterTypeCategory.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeConnectionErrorKind: FfiConverterRustBuffer<ConnectionErrorKind?> {
+    override fun read(buf: ByteBuffer): ConnectionErrorKind? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeConnectionErrorKind.read(buf)
+    }
+
+    override fun allocationSize(value: ConnectionErrorKind?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeConnectionErrorKind.allocationSize(value)
+        }
+    }
+
+    override fun write(value: ConnectionErrorKind?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeConnectionErrorKind.write(value, buf)
         }
     }
 }

@@ -22,10 +22,15 @@ import org.junit.Test
 import top.xihale.puremail.R
 import top.xihale.puremail.core.Account
 import top.xihale.puremail.core.Authentication
+import top.xihale.puremail.core.ConnectionErrorKind
+import top.xihale.puremail.core.ConnectionStageResult
+import top.xihale.puremail.core.ConnectionStageStatus
+import top.xihale.puremail.core.ConnectionTestResult
 import top.xihale.puremail.core.FakeMailCoreGateway
 import top.xihale.puremail.core.MailCoreException
 import top.xihale.puremail.core.MailCoreGateway
 import top.xihale.puremail.core.Security
+import top.xihale.puremail.core.ServerConfig
 import top.xihale.puremail.core.ServerEndpoint
 import top.xihale.puremail.core.SignInRequest
 import top.xihale.puremail.data.InMemorySecretStore
@@ -37,6 +42,7 @@ import top.xihale.puremail.feature.accounts.AddAccountViewModel
 import top.xihale.puremail.feature.accounts.CredentialsDockActions
 import top.xihale.puremail.feature.accounts.CredentialsDockPrimaryAction
 import top.xihale.puremail.feature.accounts.CredentialsDockSecondaryAction
+import top.xihale.puremail.feature.accounts.DiagnosticStageStatus
 import top.xihale.puremail.feature.accounts.EmailProvider
 import top.xihale.puremail.feature.accounts.resolveCredentialsDockActions
 import top.xihale.puremail.navigation.RouteLaunchState
@@ -632,6 +638,226 @@ class AddAccountViewModelTest {
             assertTrue(vm.uiState.value.isOAuthError)
         }
 
+    @Test
+    fun `testConnection full pass verifies both IMAP and SMTP with normalized credentials without persisting account`() =
+        runTest(testDispatcher) {
+            var capturedSecret: String? = null
+            var capturedSmtpSecret: String? = null
+            var capturedServers: ServerConfig? = null
+            val gateway =
+                ConnectionTestGateway(
+                    onTestConnection = { _, servers, secret, smtpSecret ->
+                        capturedServers = servers
+                        capturedSecret = secret
+                        capturedSmtpSecret = smtpSecret
+                        ConnectionTestResult(
+                            imap = ConnectionStageResult(ConnectionStageStatus.AUTHENTICATED),
+                            smtp = ConnectionStageResult(ConnectionStageStatus.AUTHENTICATED),
+                            oauthIssuer = null,
+                        )
+                    },
+                )
+            val secrets = InMemorySecretStore()
+            val repo =
+                MailRepository(
+                    gateway,
+                    secrets,
+                    InMemorySettingsRepository(),
+                    UndoManager(backgroundScope),
+                    backgroundScope,
+                )
+            repo.boot()
+            advanceUntilIdle()
+
+            val vm = AddAccountViewModel(repo, initialProvider = EmailProvider.GOOGLE)
+            vm.setShowManualServerFields(true)
+            vm.updateEmail("alex@gmail.com")
+            vm.updatePassword("abcd efgh ijkl mnop")
+            vm.setUseSeparateSmtpCredentials(true)
+            vm.updateSmtpUsername("smtp-user@gmail.com")
+            vm.updateSmtpPassword("qrst uvwx yzab cdef")
+
+            vm.testConnection()
+            advanceUntilIdle()
+
+            assertEquals("abcdefghijklmnop", capturedSecret)
+            assertEquals("qrstuvwxyzabcdef", capturedSmtpSecret)
+            assertEquals("imap.gmail.com", capturedServers?.imap?.host)
+            assertEquals(993, capturedServers?.imap?.port)
+            assertEquals("smtp.gmail.com", capturedServers?.smtp?.host)
+            assertEquals(465, capturedServers?.smtp?.port)
+            assertEquals("smtp-user@gmail.com", capturedServers?.smtpUsername)
+
+            val state = vm.uiState.value
+            val diagnostic = state.connectionDiagnostic
+            assertNotNull(diagnostic)
+            assertEquals(DiagnosticStageStatus.VERIFIED, diagnostic!!.imap.status)
+            assertEquals(R.string.account_diag_imap_verified, diagnostic.imap.headlineText.resId)
+            assertEquals(R.string.account_diag_stage_login_ok, diagnostic.imap.detailText.resId)
+            assertEquals(listOf<Any>("imap.gmail.com", 993), diagnostic.imap.detailText.args)
+            assertEquals(DiagnosticStageStatus.VERIFIED, diagnostic.smtp.status)
+            assertEquals(R.string.account_diag_smtp_verified, diagnostic.smtp.headlineText.resId)
+            assertEquals(R.string.account_diag_stage_login_ok, diagnostic.smtp.detailText.resId)
+            assertEquals(listOf<Any>("smtp.gmail.com", 465), diagnostic.smtp.detailText.args)
+            assertNull(state.addedAccount)
+            assertTrue(repo.accounts.value.isEmpty())
+            assertTrue(gateway.listAccounts().isEmpty())
+        }
+
+    @Test
+    fun `testConnection partial pass marks IMAP verified and SMTP failed with fix hint while keeping inputs intact`() =
+        runTest(testDispatcher) {
+            val gateway =
+                ConnectionTestGateway(
+                    onTestConnection = { _, _, _, _ ->
+                        ConnectionTestResult(
+                            imap = ConnectionStageResult(ConnectionStageStatus.AUTHENTICATED),
+                            smtp =
+                                ConnectionStageResult(
+                                    status = ConnectionStageStatus.FAILED,
+                                    errorKind = ConnectionErrorKind.NETWORK,
+                                    detail = "connection refused",
+                                ),
+                            oauthIssuer = null,
+                        )
+                    },
+                )
+            val repo =
+                MailRepository(
+                    gateway,
+                    InMemorySecretStore(),
+                    InMemorySettingsRepository(),
+                    UndoManager(backgroundScope),
+                    backgroundScope,
+                )
+            repo.boot()
+            advanceUntilIdle()
+
+            val vm = AddAccountViewModel(repo, initialProvider = EmailProvider.CUSTOM)
+            vm.updateEmail("alex@example.com")
+            vm.updatePassword("my-secret")
+            vm.updateImapHost("imap.example.com")
+            vm.updateImapPort("993")
+            vm.updateSmtpHost("smtp.example.com")
+            vm.updateSmtpPort("465")
+
+            vm.testConnection()
+            advanceUntilIdle()
+
+            val state = vm.uiState.value
+            val diagnostic = state.connectionDiagnostic
+            assertNotNull(diagnostic)
+            assertEquals(DiagnosticStageStatus.VERIFIED, diagnostic!!.imap.status)
+            assertEquals(R.string.account_diag_imap_verified, diagnostic.imap.headlineText.resId)
+            assertEquals(DiagnosticStageStatus.FAILED, diagnostic.smtp.status)
+            assertEquals(R.string.account_diag_smtp_failed, diagnostic.smtp.headlineText.resId)
+            assertEquals(R.string.account_diag_hint_network, diagnostic.smtp.detailText.resId)
+            assertEquals(listOf<Any>("smtp.example.com", 465), diagnostic.smtp.detailText.args)
+
+            // Form inputs remain intact for immediate editing
+            assertEquals("alex@example.com", state.email)
+            assertEquals("my-secret", state.password)
+            assertEquals("imap.example.com", state.imapHost)
+            assertEquals("smtp.example.com", state.smtpHost)
+            assertEquals("465", state.smtpPort)
+
+            // Editing SMTP port clears stale diagnostic
+            vm.updateSmtpPort("587")
+            assertNull(vm.uiState.value.connectionDiagnostic)
+        }
+
+    @Test
+    fun `testConnection with SMTP auth failure maps to actionable auth fix hint`() =
+        runTest(testDispatcher) {
+            val gateway =
+                ConnectionTestGateway(
+                    onTestConnection = { _, _, _, _ ->
+                        ConnectionTestResult(
+                            imap = ConnectionStageResult(ConnectionStageStatus.AUTHENTICATED),
+                            smtp =
+                                ConnectionStageResult(
+                                    status = ConnectionStageStatus.FAILED,
+                                    errorKind = ConnectionErrorKind.AUTH,
+                                ),
+                            oauthIssuer = null,
+                        )
+                    },
+                )
+            val repo =
+                MailRepository(
+                    gateway,
+                    InMemorySecretStore(),
+                    InMemorySettingsRepository(),
+                    UndoManager(backgroundScope),
+                    backgroundScope,
+                )
+            repo.boot()
+            advanceUntilIdle()
+
+            val vm = AddAccountViewModel(repo, initialProvider = EmailProvider.CUSTOM)
+            vm.updateEmail("alex@example.com")
+            vm.updatePassword("wrong-smtp-password")
+            vm.updateImapHost("imap.example.com")
+            vm.updateSmtpHost("smtp.example.com")
+
+            vm.testConnection()
+            advanceUntilIdle()
+
+            val diagnostic = vm.uiState.value.connectionDiagnostic
+            assertNotNull(diagnostic)
+            assertEquals(DiagnosticStageStatus.VERIFIED, diagnostic!!.imap.status)
+            assertEquals(DiagnosticStageStatus.FAILED, diagnostic.smtp.status)
+            assertEquals(R.string.account_diag_hint_auth, diagnostic.smtp.detailText.resId)
+        }
+
+    @Test
+    fun `testConnection with blank password probes reachability and OAuth without claiming auth succeeded`() =
+        runTest(testDispatcher) {
+            var capturedSecret: String? = "non-null-sentinel"
+            val gateway =
+                ConnectionTestGateway(
+                    onTestConnection = { _, _, secret, _ ->
+                        capturedSecret = secret
+                        ConnectionTestResult(
+                            imap = ConnectionStageResult(ConnectionStageStatus.REACHABLE),
+                            smtp = ConnectionStageResult(ConnectionStageStatus.REACHABLE),
+                            oauthIssuer = "https://auth.example.com",
+                        )
+                    },
+                )
+            val repo =
+                MailRepository(
+                    gateway,
+                    InMemorySecretStore(),
+                    InMemorySettingsRepository(),
+                    UndoManager(backgroundScope),
+                    backgroundScope,
+                )
+            repo.boot()
+            advanceUntilIdle()
+
+            val vm = AddAccountViewModel(repo, initialProvider = EmailProvider.CUSTOM)
+            vm.updateEmail("alex@example.com")
+            vm.updateImapHost("imap.example.com")
+            vm.updateSmtpHost("smtp.example.com")
+
+            vm.testConnection()
+            advanceUntilIdle()
+
+            assertNull(capturedSecret)
+            val state = vm.uiState.value
+            assertEquals("https://auth.example.com", state.discoveredOAuthIssuer)
+            val diagnostic = state.connectionDiagnostic
+            assertNotNull(diagnostic)
+            assertEquals(DiagnosticStageStatus.REACHABLE, diagnostic!!.imap.status)
+            assertEquals(R.string.account_diag_imap_reachable, diagnostic.imap.headlineText.resId)
+            assertEquals(R.string.account_diag_stage_reachable_oauth, diagnostic.imap.detailText.resId)
+            assertEquals(DiagnosticStageStatus.REACHABLE, diagnostic.smtp.status)
+            assertEquals(R.string.account_diag_smtp_reachable, diagnostic.smtp.headlineText.resId)
+            assertEquals(R.string.account_diag_stage_reachable_unverified, diagnostic.smtp.detailText.resId)
+            assertTrue(repo.accounts.value.isEmpty())
+        }
+
     private class RecordingOAuthGateway(
         private val delegate: FakeMailCoreGateway = FakeMailCoreGateway(seedSampleData = false),
         private val onAddOAuthAccount: (String, String) -> Unit = { _, _ -> },
@@ -656,6 +882,37 @@ class AddAccountViewModelTest {
             imap: ServerEndpoint,
         ): String? = probeHandler(email, imap)
 
+        override suspend fun testConnection(
+            email: String,
+            servers: ServerConfig,
+            secret: String?,
+            smtpSecret: String?,
+        ): ConnectionTestResult {
+            val hasSecret = !secret.isNullOrEmpty()
+            val issuer = if (!hasSecret) probeHandler(email, servers.imap) else null
+            return ConnectionTestResult(
+                imap =
+                    ConnectionStageResult(
+                        status =
+                            if (hasSecret) {
+                                ConnectionStageStatus.AUTHENTICATED
+                            } else {
+                                ConnectionStageStatus.REACHABLE
+                            },
+                    ),
+                smtp =
+                    ConnectionStageResult(
+                        status =
+                            if (!smtpSecret.isNullOrEmpty() || hasSecret) {
+                                ConnectionStageStatus.AUTHENTICATED
+                            } else {
+                                ConnectionStageStatus.REACHABLE
+                            },
+                    ),
+                oauthIssuer = issuer,
+            )
+        }
+
         override suspend fun beginServerSignIn(
             email: String,
             servers: top.xihale.puremail.core.ServerConfig,
@@ -671,6 +928,18 @@ class AddAccountViewModelTest {
             onAddOAuthAccount(callbackUrl, displayName)
             return delegate.addOAuthAccount(callbackUrl, displayName)
         }
+    }
+
+    private class ConnectionTestGateway(
+        private val delegate: FakeMailCoreGateway = FakeMailCoreGateway(seedSampleData = false),
+        private val onTestConnection: (String, ServerConfig, String?, String?) -> ConnectionTestResult,
+    ) : MailCoreGateway by delegate {
+        override suspend fun testConnection(
+            email: String,
+            servers: ServerConfig,
+            secret: String?,
+            smtpSecret: String?,
+        ): ConnectionTestResult = onTestConnection(email, servers, secret, smtpSecret)
     }
 
     private class FailingOAuthGateway(

@@ -38,6 +38,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -718,9 +719,20 @@ internal fun EditorialCredentialsStep(
                 }
             }
 
-            // Success Banner
+            // Per-stage Connection Diagnostic Card (IMAP + SMTP)
             AnimatedVisibility(
-                visible = resolvedConnectionTest != null,
+                visible = state.connectionDiagnostic != null,
+                enter = PureMailMotion.expandEnter(),
+                exit = PureMailMotion.shrinkExit(),
+            ) {
+                state.connectionDiagnostic?.let { diagnostic ->
+                    ConnectionDiagnosticCard(diagnostic = diagnostic)
+                }
+            }
+
+            // Server Discovery Banner (shown after auto-discover before a connection test is run)
+            AnimatedVisibility(
+                visible = state.connectionDiagnostic == null && resolvedConnectionTest != null,
                 enter = PureMailMotion.expandEnter(),
                 exit = PureMailMotion.shrinkExit(),
             ) {
@@ -1845,6 +1857,123 @@ private fun SecuritySelectorRow(
                         modifier = Modifier.padding(horizontal = 13.dp, vertical = 6.dp),
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun resolveDiagnosticText(text: LocalizedText): String =
+    if (text.args.isEmpty()) {
+        stringResource(text.resId)
+    } else {
+        stringResource(text.resId, *text.args.toTypedArray())
+    }
+
+@Composable
+private fun ConnectionDiagnosticCard(
+    diagnostic: ConnectionDiagnosticResult,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        shape = StationeryTileShape,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = thingsPaperBorder(),
+        shadowElevation = thingsPaperShadowElevation(),
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            ConnectionDiagnosticRow(stage = diagnostic.imap)
+            ConnectionDiagnosticRow(stage = diagnostic.smtp)
+        }
+    }
+}
+
+@Composable
+private fun ConnectionDiagnosticRow(
+    stage: ConnectionStageDiagnostic,
+    modifier: Modifier = Modifier,
+) {
+    val rowBackground =
+        when (stage.status) {
+            DiagnosticStageStatus.VERIFIED -> MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.65f)
+            DiagnosticStageStatus.FAILED -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.70f)
+            DiagnosticStageStatus.REACHABLE -> MaterialTheme.colorScheme.surfaceContainer
+        }
+    val badgeBackground =
+        when (stage.status) {
+            DiagnosticStageStatus.VERIFIED -> MaterialTheme.colorScheme.tertiary.copy(alpha = 0.16f)
+            DiagnosticStageStatus.FAILED -> MaterialTheme.colorScheme.error.copy(alpha = 0.15f)
+            DiagnosticStageStatus.REACHABLE -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.12f)
+        }
+    val accentColor =
+        when (stage.status) {
+            DiagnosticStageStatus.VERIFIED -> MaterialTheme.colorScheme.tertiary
+            DiagnosticStageStatus.FAILED -> MaterialTheme.colorScheme.error
+            DiagnosticStageStatus.REACHABLE -> MaterialTheme.colorScheme.onSurfaceVariant
+        }
+    val headlineColor =
+        when (stage.status) {
+            DiagnosticStageStatus.VERIFIED -> MaterialTheme.colorScheme.tertiary
+            DiagnosticStageStatus.FAILED -> MaterialTheme.colorScheme.error
+            DiagnosticStageStatus.REACHABLE -> MaterialTheme.colorScheme.onSurface
+        }
+    val icon =
+        when (stage.status) {
+            DiagnosticStageStatus.VERIFIED -> Icons.Rounded.CheckCircle
+            DiagnosticStageStatus.FAILED -> Icons.Rounded.ErrorOutline
+            DiagnosticStageStatus.REACHABLE -> Icons.Rounded.Info
+        }
+    val headline = resolveDiagnosticText(stage.headlineText)
+    val detail = resolveDiagnosticText(stage.detailText)
+
+    Surface(
+        shape = StationeryIconBadgeShape,
+        color = rowBackground,
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(
+                modifier =
+                    Modifier
+                        .padding(top = 1.dp)
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(badgeBackground),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = accentColor,
+                    modifier = Modifier.size(17.dp),
+                )
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = headline,
+                    style =
+                        MaterialTheme.typography.labelLarge.copy(
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        ),
+                    color = headlineColor,
+                )
+                Text(
+                    text = detail,
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
     }

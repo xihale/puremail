@@ -41,6 +41,7 @@ import top.xihale.puremail.core.Authentication
 import top.xihale.puremail.core.BodyCacheStats
 import top.xihale.puremail.core.BurstBundleConfig
 import top.xihale.puremail.core.Category
+import top.xihale.puremail.core.ConnectionTestResult
 import top.xihale.puremail.core.CoreEvent
 import top.xihale.puremail.core.DeliveryMode
 import top.xihale.puremail.core.Destination
@@ -810,6 +811,13 @@ class MailRepository(
         email: String,
         imap: ServerEndpoint,
     ): String? = withContext(ioDispatcher) { gateway.probeOAuth(email, imap) }
+
+    suspend fun testConnection(
+        email: String,
+        servers: ServerConfig,
+        secret: String? = null,
+        smtpSecret: String? = null,
+    ): ConnectionTestResult = withContext(ioDispatcher) { gateway.testConnection(email, servers, secret, smtpSecret) }
 
     suspend fun beginServerSignIn(
         email: String,

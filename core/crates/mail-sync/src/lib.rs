@@ -11,12 +11,13 @@ use std::time::Duration;
 
 use mail_mime::{AttachmentContent, OutgoingMessage};
 use mail_model::{
-    Account, AccountConfig, Address, Authentication, Category, CoreEvent, Credential, DeliveryMode,
-    DigestEnqueueItem, DigestItem, Draft, EmailSummary, Error, Keyword, MAX_ATTACHMENTS_BYTES,
-    Mailbox, MailboxRole, NewMessage, OutboxMessage, OutboxStatus, OutgoingAttachment,
-    ParsedSearchQuery, RemoteSearchResult, RenderedBody, Result, SearchHit, ServerConfig,
-    StreamNotificationState, StreamRule, StreamScopeKind, StreamStateKey, ThreadFilter, ThreadKey,
-    ThreadPage, ThreadRelocation, ThreadScope, UnsubscribeOutcome, now_millis,
+    Account, AccountConfig, Address, Authentication, Category, ConnectionStageResult,
+    ConnectionTestResult, CoreEvent, Credential, DeliveryMode, DigestEnqueueItem, DigestItem,
+    Draft, EmailSummary, Error, Keyword, MAX_ATTACHMENTS_BYTES, Mailbox, MailboxRole, NewMessage,
+    OutboxMessage, OutboxStatus, OutgoingAttachment, ParsedSearchQuery, RemoteSearchResult,
+    RenderedBody, Result, SearchHit, ServerConfig, StreamNotificationState, StreamRule,
+    StreamScopeKind, StreamStateKey, ThreadFilter, ThreadKey, ThreadPage, ThreadRelocation,
+    ThreadScope, UnsubscribeOutcome, now_millis,
 };
 use mail_store::{OutboxOperation, Store, WriteTx};
 use tokio::runtime::Handle;
@@ -37,6 +38,7 @@ const PERIODIC_SYNC_INTERVAL_FALLBACK: Duration = Duration::from_secs(3 * 60);
 const IDLE_RENEWAL: Duration = Duration::from_secs(14 * 60);
 const IDLE_BACKOFF_SECS: [u64; 5] = [15, 30, 60, 300, 900];
 const UNSUBSCRIBE_TIMEOUT: Duration = Duration::from_secs(15);
+const CONNECTION_TEST_STAGE_TIMEOUT: Duration = Duration::from_secs(15);
 const STALLED_WORKER_TIMEOUT_MS: i64 = 20 * 60 * 1000;
 pub(crate) const BACKGROUND_BLOCKING_PERMITS: usize = 4;
 const BODY_TOUCH_FLUSH_INTERVAL: Duration = Duration::from_millis(500);
@@ -555,6 +557,92 @@ impl Engine {
             .await
             .ok()
             .map(|metadata| metadata.issuer))
+    }
+
+    /// Verifies IMAP and SMTP endpoints (and optional credentials) without persisting any account,
+    /// secret, or background sync state.
+    pub async fn test_connection(
+        &self,
+        email: &str,
+        servers: &ServerConfig,
+        secret: Option<String>,
+        smtp_secret: Option<String>,
+    ) -> Result<ConnectionTestResult> {
+        let email = email.trim();
+        let imap_secret = secret.filter(|value| !value.is_empty());
+        let effective_smtp_secret = smtp_secret
+            .filter(|value| !value.is_empty())
+            .or_else(|| imap_secret.clone());
+        let imap_username = if servers.username.trim().is_empty() {
+            email
+        } else {
+            servers.username.trim()
+        };
+        let smtp_username = servers
+            .smtp_username
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .unwrap_or(imap_username);
+
+        let (imap, oauth_issuer) = if let Some(ref password) = imap_secret {
+            let credential = Credential::Password(password.clone());
+            let stage = tokio::time::timeout(CONNECTION_TEST_STAGE_TIMEOUT, async {
+                let connection =
+                    proto_imap::connect(&servers.imap, imap_username, &credential).await?;
+                connection.logout().await;
+                Ok::<(), Error>(())
+            })
+            .await;
+            let result = match stage {
+                Ok(Ok(())) => ConnectionStageResult::authenticated(),
+                Ok(Err(error)) => ConnectionStageResult::from_error(error),
+                Err(_) => ConnectionStageResult::timed_out(),
+            };
+            (result, None)
+        } else {
+            match tokio::time::timeout(
+                CONNECTION_TEST_STAGE_TIMEOUT,
+                self.probe_oauth(email, &servers.imap),
+            )
+            .await
+            {
+                Ok(Ok(issuer)) => (ConnectionStageResult::reachable(), issuer),
+                Ok(Err(error)) => (ConnectionStageResult::from_error(error), None),
+                Err(_) => (ConnectionStageResult::timed_out(), None),
+            }
+        };
+
+        let smtp = if let Some(ref password) = effective_smtp_secret {
+            let credential = Credential::Password(password.clone());
+            match tokio::time::timeout(
+                CONNECTION_TEST_STAGE_TIMEOUT,
+                proto_smtp::verify(&servers.smtp, smtp_username, &credential),
+            )
+            .await
+            {
+                Ok(Ok(())) => ConnectionStageResult::authenticated(),
+                Ok(Err(error)) => ConnectionStageResult::from_error(error),
+                Err(_) => ConnectionStageResult::timed_out(),
+            }
+        } else {
+            match tokio::time::timeout(
+                CONNECTION_TEST_STAGE_TIMEOUT,
+                proto_smtp::probe_reachability(&servers.smtp),
+            )
+            .await
+            {
+                Ok(Ok(())) => ConnectionStageResult::reachable(),
+                Ok(Err(error)) => ConnectionStageResult::from_error(error),
+                Err(_) => ConnectionStageResult::timed_out(),
+            }
+        };
+
+        Ok(ConnectionTestResult {
+            imap,
+            smtp,
+            oauth_issuer,
+        })
     }
 
     pub async fn begin_server_sign_in(
@@ -3111,5 +3199,77 @@ mod security_tests {
         }
 
         std::fs::remove_dir_all(&base).ok();
+    }
+
+    #[tokio::test]
+    async fn test_connection_does_not_persist_accounts_or_workers_on_failure() {
+        let dir = std::env::temp_dir().join(format!(
+            "mail-sync-test-conn-{}-{}",
+            std::process::id(),
+            mail_model::now_millis()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let engine = Engine::open(&dir, Handle::current()).unwrap();
+        // Bind and immediately drop two ephemeral loopback listeners so both ports refuse connections.
+        let imap_port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let smtp_port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let servers = ServerConfig {
+            imap: mail_model::ServerEndpoint {
+                host: "127.0.0.1".into(),
+                port: imap_port,
+                security: mail_model::Security::Tls,
+            },
+            smtp: mail_model::ServerEndpoint {
+                host: "127.0.0.1".into(),
+                port: smtp_port,
+                security: mail_model::Security::Tls,
+            },
+            username: "user@example.com".into(),
+            smtp_username: None,
+        };
+
+        let result = engine
+            .test_connection(
+                "user@example.com",
+                &servers,
+                Some("super-secret-password".into()),
+                None,
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(
+            result.imap.status,
+            mail_model::ConnectionStageStatus::Failed
+        );
+        assert_eq!(
+            result.smtp.status,
+            mail_model::ConnectionStageStatus::Failed
+        );
+        assert_eq!(result.oauth_issuer, None);
+        assert!(
+            result
+                .imap
+                .detail
+                .as_deref()
+                .is_none_or(|d| !d.contains("super-secret-password"))
+        );
+        assert!(
+            result
+                .smtp
+                .detail
+                .as_deref()
+                .is_none_or(|d| !d.contains("super-secret-password"))
+        );
+        assert!(engine.list_accounts().unwrap().is_empty());
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

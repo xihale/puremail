@@ -103,11 +103,10 @@ async fn connect_proxy_tunnel(
     Ok(Some((stream, via)))
 }
 
-async fn connect_proxied_smtp(
+async fn connect_proxied_smtp_inner(
     stream: TcpStream,
     endpoint: &ServerEndpoint,
-    username: &str,
-    credential: &Credential,
+    auth: Option<(&str, &Credential)>,
     via: &str,
 ) -> Result<AsyncSmtpConnection> {
     let hello = ClientId::default();
@@ -143,27 +142,38 @@ async fn connect_proxied_smtp(
             connection
         }
     };
-    let (credentials, mechanisms): (Credentials, &[Mechanism]) = match credential {
-        Credential::Password(password) => (
-            Credentials::new(username.to_owned(), password.to_owned()),
-            &[Mechanism::Plain, Mechanism::Login],
-        ),
-        Credential::AccessToken(token) | Credential::OAuthBearer(token) => (
-            Credentials::new(username.to_owned(), token.to_owned()),
-            &[Mechanism::Xoauth2],
-        ),
-    };
-    connection
-        .auth(mechanisms, &credentials)
-        .await
-        .map_err(|error| with_route(map_error(error), endpoint, via))?;
+    if let Some((username, credential)) = auth {
+        let (credentials, mechanisms): (Credentials, &[Mechanism]) = match credential {
+            Credential::Password(password) => (
+                Credentials::new(username.to_owned(), password.to_owned()),
+                &[Mechanism::Plain, Mechanism::Login],
+            ),
+            Credential::AccessToken(token) | Credential::OAuthBearer(token) => (
+                Credentials::new(username.to_owned(), token.to_owned()),
+                &[Mechanism::Xoauth2],
+            ),
+        };
+        connection
+            .auth(mechanisms, &credentials)
+            .await
+            .map_err(|error| with_route(map_error(error), endpoint, via))?;
+    }
     Ok(connection)
 }
 
-fn transport(
+async fn connect_proxied_smtp(
+    stream: TcpStream,
     endpoint: &ServerEndpoint,
     username: &str,
     credential: &Credential,
+    via: &str,
+) -> Result<AsyncSmtpConnection> {
+    connect_proxied_smtp_inner(stream, endpoint, Some((username, credential)), via).await
+}
+
+fn transport_inner(
+    endpoint: &ServerEndpoint,
+    auth: Option<(&str, &Credential)>,
 ) -> Result<AsyncSmtpTransport<Tokio1Executor>> {
     let builder = match endpoint.security {
         Security::Tls => AsyncSmtpTransport::<Tokio1Executor>::relay(&endpoint.host),
@@ -182,15 +192,26 @@ fn transport(
         builder
     };
     let builder = builder.port(endpoint.port).timeout(Some(TIMEOUT));
-    Ok(match credential {
-        Credential::Password(password) => {
+    let builder = match auth {
+        Some((username, Credential::Password(password))) => {
             builder.credentials(Credentials::new(username.to_owned(), password.to_owned()))
         }
-        Credential::AccessToken(token) | Credential::OAuthBearer(token) => builder
-            .credentials(Credentials::new(username.to_owned(), token.to_owned()))
-            .authentication(vec![Mechanism::Xoauth2]),
-    }
-    .build())
+        Some((username, Credential::AccessToken(token) | Credential::OAuthBearer(token))) => {
+            builder
+                .credentials(Credentials::new(username.to_owned(), token.to_owned()))
+                .authentication(vec![Mechanism::Xoauth2])
+        }
+        None => builder,
+    };
+    Ok(builder.build())
+}
+
+fn transport(
+    endpoint: &ServerEndpoint,
+    username: &str,
+    credential: &Credential,
+) -> Result<AsyncSmtpTransport<Tokio1Executor>> {
+    transport_inner(endpoint, Some((username, credential)))
 }
 
 fn map_error(error: lettre::transport::smtp::Error) -> Error {
@@ -239,11 +260,7 @@ fn validate_crlf(raw: &[u8]) -> Result<()> {
     Ok(())
 }
 
-pub async fn verify(
-    endpoint: &ServerEndpoint,
-    username: &str,
-    credential: &Credential,
-) -> Result<()> {
+async fn verify_inner(endpoint: &ServerEndpoint, auth: Option<(&str, &Credential)>) -> Result<()> {
     let mut via = "direct".to_owned();
     if let Some(proxy) = mail_model::http_proxy_for(&endpoint.host, endpoint.port) {
         let outcome = tokio::time::timeout(TIMEOUT, async {
@@ -251,7 +268,7 @@ pub async fn verify(
                 return Ok(None);
             };
             let mut connection =
-                connect_proxied_smtp(stream, endpoint, username, credential, &proxy_via).await?;
+                connect_proxied_smtp_inner(stream, endpoint, auth, &proxy_via).await?;
             let connected = connection.test_connected().await;
             let _ = connection.quit().await;
             Ok(Some((connected, proxy_via)))
@@ -278,7 +295,7 @@ pub async fn verify(
         via = "direct-fallback".to_owned();
     }
 
-    let transport = transport(endpoint, username, credential)?;
+    let transport = transport_inner(endpoint, auth)?;
     let connected = tokio::time::timeout(TIMEOUT, transport.test_connection())
         .await
         .map_err(|_| {
@@ -298,6 +315,18 @@ pub async fn verify(
             &via,
         ))
     }
+}
+
+pub async fn verify(
+    endpoint: &ServerEndpoint,
+    username: &str,
+    credential: &Credential,
+) -> Result<()> {
+    verify_inner(endpoint, Some((username, credential))).await
+}
+
+pub async fn probe_reachability(endpoint: &ServerEndpoint) -> Result<()> {
+    verify_inner(endpoint, None).await
 }
 
 pub async fn send(

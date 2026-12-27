@@ -76,6 +76,36 @@ pub struct ServerConfig {
     pub smtp_username: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum ConnectionStageStatus {
+    Authenticated,
+    Reachable,
+    Failed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum ConnectionErrorKind {
+    Network,
+    Auth,
+    Server,
+    InvalidInput,
+    Timeout,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct ConnectionStageResult {
+    pub status: ConnectionStageStatus,
+    pub error_kind: Option<ConnectionErrorKind>,
+    pub detail: Option<String>,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct ConnectionTestResult {
+    pub imap: ConnectionStageResult,
+    pub smtp: ConnectionStageResult,
+    pub oauth_issuer: Option<String>,
+}
+
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct AccountConfig {
     pub email: String,
@@ -1133,6 +1163,50 @@ impl From<Authentication> for mail_model::Authentication {
     }
 }
 
+impl From<mail_model::ConnectionStageStatus> for ConnectionStageStatus {
+    fn from(status: mail_model::ConnectionStageStatus) -> ConnectionStageStatus {
+        match status {
+            mail_model::ConnectionStageStatus::Authenticated => {
+                ConnectionStageStatus::Authenticated
+            }
+            mail_model::ConnectionStageStatus::Reachable => ConnectionStageStatus::Reachable,
+            mail_model::ConnectionStageStatus::Failed => ConnectionStageStatus::Failed,
+        }
+    }
+}
+
+impl From<mail_model::ConnectionErrorKind> for ConnectionErrorKind {
+    fn from(kind: mail_model::ConnectionErrorKind) -> ConnectionErrorKind {
+        match kind {
+            mail_model::ConnectionErrorKind::Network => ConnectionErrorKind::Network,
+            mail_model::ConnectionErrorKind::Auth => ConnectionErrorKind::Auth,
+            mail_model::ConnectionErrorKind::Server => ConnectionErrorKind::Server,
+            mail_model::ConnectionErrorKind::InvalidInput => ConnectionErrorKind::InvalidInput,
+            mail_model::ConnectionErrorKind::Timeout => ConnectionErrorKind::Timeout,
+        }
+    }
+}
+
+impl From<mail_model::ConnectionStageResult> for ConnectionStageResult {
+    fn from(stage: mail_model::ConnectionStageResult) -> ConnectionStageResult {
+        ConnectionStageResult {
+            status: stage.status.into(),
+            error_kind: stage.error_kind.map(Into::into),
+            detail: stage.detail,
+        }
+    }
+}
+
+impl From<mail_model::ConnectionTestResult> for ConnectionTestResult {
+    fn from(result: mail_model::ConnectionTestResult) -> ConnectionTestResult {
+        ConnectionTestResult {
+            imap: result.imap.into(),
+            smtp: result.smtp.into(),
+            oauth_issuer: result.oauth_issuer,
+        }
+    }
+}
+
 impl From<mail_model::MailboxRole> for MailboxRole {
     fn from(role: mail_model::MailboxRole) -> MailboxRole {
         use mail_model::MailboxRole as Role;
@@ -1616,6 +1690,29 @@ impl MailCore {
         let imap: mail_model::ServerEndpoint = imap.into();
         self.asynchronous(async move |engine| engine.probe_oauth(&email, &imap).await)
             .await
+    }
+
+    pub async fn test_connection(
+        &self,
+        email: String,
+        servers: ServerConfig,
+        secret: Option<String>,
+        smtp_secret: Option<String>,
+    ) -> CoreResult<ConnectionTestResult> {
+        let servers = mail_model::ServerConfig {
+            imap: servers.imap.into(),
+            smtp: servers.smtp.into(),
+            username: servers.username,
+            smtp_username: servers.smtp_username,
+        };
+        let result = self
+            .asynchronous(async move |engine| {
+                engine
+                    .test_connection(&email, &servers, secret, smtp_secret)
+                    .await
+            })
+            .await?;
+        Ok(result.into())
     }
 
     pub async fn begin_server_sign_in(
