@@ -56,7 +56,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
@@ -77,6 +76,7 @@ import top.xihale.puremail.feature.accounts.launchCustomTab
 import top.xihale.puremail.theme.ACCOUNT_COLOR_OPTIONS
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.theme.accountColorFromArgb
+import top.xihale.puremail.theme.contrastingForegroundFor
 import top.xihale.puremail.ui.components.AccountAvatar
 import top.xihale.puremail.ui.components.ConfirmDialog
 import top.xihale.puremail.ui.components.EmptyState
@@ -531,7 +531,7 @@ fun AccountDetailSettingsScreen(
                                         Icon(
                                             imageVector = Icons.Rounded.Check,
                                             contentDescription = null,
-                                            tint = Color.White,
+                                            tint = contrastingForegroundFor(option.color),
                                             modifier = Modifier.size(18.dp),
                                         )
                                     }

@@ -67,7 +67,8 @@ const MIGRATIONS: &[&str] = &[
     include_str!("migrations/0041_stream_rule_block_mode.sql"),
     include_str!("migrations/0042_drop_redundant_email_indexes.sql"),
     include_str!("migrations/0043_pending_op_edit_paused.sql"),
-    include_str!("migrations/0044_fk_cascade_indexes.sql"),
+    include_str!("migrations/0044_stream_notification_active_burst_index.sql"),
+    include_str!("migrations/0045_fk_cascade_indexes.sql"),
 ];
 
 pub struct Store {
@@ -75,6 +76,7 @@ pub struct Store {
     readers: [Mutex<Connection>; 2],
     write_transactions: AtomicU64,
     read_queries: AtomicU64,
+    body_reads: AtomicU64,
 }
 
 pub struct WriteTx<'a> {
@@ -92,6 +94,7 @@ impl Store {
             readers: [Mutex::new(reader_primary), Mutex::new(reader_secondary)],
             write_transactions: AtomicU64::new(0),
             read_queries: AtomicU64::new(0),
+            body_reads: AtomicU64::new(0),
         })
     }
 
@@ -101,6 +104,10 @@ impl Store {
 
     pub fn read_query_count(&self) -> u64 {
         self.read_queries.load(Ordering::Relaxed)
+    }
+
+    pub fn body_read_count(&self) -> u64 {
+        self.body_reads.load(Ordering::Relaxed)
     }
 
     pub fn write_tx<T>(&self, operation: impl FnOnce(&mut WriteTx<'_>) -> Result<T>) -> Result<T> {

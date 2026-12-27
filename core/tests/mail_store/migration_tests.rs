@@ -975,15 +975,15 @@ fn migration_0043_adds_edit_paused_and_supports_pause_release_and_recovery() {
 }
 
 #[test]
-fn migration_0044_adds_fk_cascade_indexes_and_eliminates_cascade_scans() {
-    let directory = std::env::temp_dir().join(format!("mail-store-mig44-{}", std::process::id()));
+fn migration_0045_adds_fk_cascade_indexes_and_eliminates_cascade_scans() {
+    let directory = std::env::temp_dir().join(format!("mail-store-mig45-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&directory);
     std::fs::create_dir_all(&directory).unwrap();
     let path = directory.join("mail.db");
 
     {
         let connection = Connection::open(&path).unwrap();
-        migrate_with(&connection, &MIGRATIONS[..43]).unwrap();
+        migrate_with(&connection, &MIGRATIONS[..44]).unwrap();
     }
 
     let store = Store::open(&path).unwrap();
@@ -992,7 +992,7 @@ fn migration_0044_adds_fk_cascade_indexes_and_eliminates_cascade_scans() {
         let user_version: i64 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert!(user_version >= 44);
+        assert!(user_version >= 45);
 
         for expected_index in [
             "ignored_uid_canonical_email",

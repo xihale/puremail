@@ -31,7 +31,6 @@ const (
 	defaultPollInterval = 15 * time.Second // Fallback poll interval when server lacks IDLE
 	dialTimeout         = 15 * time.Second
 	stepTimeout         = 20 * time.Second
-	pollCmdTimeout      = 15 * time.Second
 	initialBackoff      = 2 * time.Second
 	maxBackoff          = 60 * time.Second
 	maxConcurrentWakeup = 4
@@ -43,6 +42,7 @@ var (
 		KeepAlive: 30 * time.Second,
 	}
 	imapTLSSessionCache = tls.NewLRUClientSessionCache(128)
+	pollCmdTimeout      = 15 * time.Second
 )
 
 // mailboxState tracks the observed INBOX high-water marks across IDLE refreshes and reconnects.
@@ -647,14 +647,16 @@ func pollMailboxStatus(
 ) error {
 	var statusData *goimap.StatusData
 	if err := runWithWatchdog(ctx, pollCmdTimeout, abortConn, func() error {
-		if err := client.Noop().Wait(); err != nil {
+		noopCmd := client.Noop()
+		statusCmd := client.Status(mailbox, &goimap.StatusOptions{
+			NumMessages: true,
+			UIDNext:     true,
+		})
+		if err := noopCmd.Wait(); err != nil {
 			return fmt.Errorf("%s: %w", noopErrLabel, err)
 		}
 		var stErr error
-		statusData, stErr = client.Status(mailbox, &goimap.StatusOptions{
-			NumMessages: true,
-			UIDNext:     true,
-		}).Wait()
+		statusData, stErr = statusCmd.Wait()
 		if stErr != nil {
 			return fmt.Errorf("%s: %w", statusErrLabel, stErr)
 		}

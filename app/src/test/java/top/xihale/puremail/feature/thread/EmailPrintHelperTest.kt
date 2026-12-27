@@ -1,12 +1,38 @@
 package top.xihale.puremail.feature.thread
 
+import android.app.Activity
+import android.webkit.WebView
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Runnable
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import top.xihale.puremail.core.Address
 import top.xihale.puremail.core.Attachment
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.coroutines.CoroutineContext
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
 class EmailPrintHelperTest {
     @Test
     fun escapeHtml_escapesAllReservedCharacters() {
@@ -443,4 +469,387 @@ class EmailPrintHelperTest {
         assertTrue(html.contains("512 B"))
         assertFalse(html.contains("invoice <Q4>"))
     }
+
+    @Test
+    fun print_offloadsHtmlPreparationToInjectedDispatcherAndCreatesWebViewOnMain() =
+        runBlocking {
+            val activity = Robolectric.buildActivity(Activity::class.java).create().get()
+            val workerThreadName = "print-html-bg-worker"
+            val bgExecutor =
+                Executors.newSingleThreadExecutor { runnable ->
+                    Thread(runnable, workerThreadName)
+                }
+            val observedBgThread = AtomicReference<String?>(null)
+            val observedMainThread = AtomicReference<String?>(null)
+            val bgDispatchCount = AtomicInteger(0)
+            val errorCalled = AtomicBoolean(false)
+
+            val recordingBgDispatcher =
+                object : CoroutineDispatcher() {
+                    private val delegate = bgExecutor.asCoroutineDispatcher()
+
+                    override fun dispatch(
+                        context: CoroutineContext,
+                        block: Runnable,
+                    ) {
+                        delegate.dispatch(context) {
+                            bgDispatchCount.incrementAndGet()
+                            observedBgThread.set(Thread.currentThread().name)
+                            block.run()
+                        }
+                    }
+                }
+            val callerThreadName = Thread.currentThread().name
+            val directMainDispatcher =
+                object : CoroutineDispatcher() {
+                    override fun dispatch(
+                        context: CoroutineContext,
+                        block: Runnable,
+                    ) {
+                        block.run()
+                    }
+                }
+
+            try {
+                val webView =
+                    EmailPrintHelper.printInternal(
+                        context = activity,
+                        jobTitle = "Async Print Test",
+                        messages =
+                            listOf(
+                                PrintableMessage(
+                                    subject = "Async Print Test",
+                                    from = listOf(Address(name = "Alice", email = "alice@example.com")),
+                                    to = listOf(Address(email = "me@example.com")),
+                                    cc = emptyList(),
+                                    receivedAt = 1_765_850_000_000.0,
+                                    htmlBody = "<style>body { background: #000; }</style><p>Hello</p>",
+                                    textBody = "Hello",
+                                ),
+                            ),
+                        dispatcher = recordingBgDispatcher,
+                        mainDispatcher = directMainDispatcher,
+                        webViewFactory = { ctx ->
+                            observedMainThread.set(Thread.currentThread().name)
+                            WebView(ctx)
+                        },
+                        onError = { errorCalled.set(true) },
+                    )
+
+                assertNotNull(webView)
+                assertFalse(errorCalled.get())
+                assertEquals(1, bgDispatchCount.get())
+                assertEquals(workerThreadName, observedBgThread.get())
+                assertFalse(
+                    "HTML preparation should not run on caller thread",
+                    observedBgThread.get() == callerThreadName,
+                )
+                assertNotNull(observedMainThread.get())
+            } finally {
+                bgExecutor.shutdownNow()
+            }
+        }
+
+    @Test
+    fun print_cancellationBeforeBackgroundRunsAbortsBeforeWebViewCreation() =
+        runTest {
+            val activity = Robolectric.buildActivity(Activity::class.java).create().get()
+            val queuedBgTasks = ArrayDeque<Runnable>()
+            val queuedBgDispatcher =
+                object : CoroutineDispatcher() {
+                    override fun dispatch(
+                        context: CoroutineContext,
+                        block: Runnable,
+                    ) {
+                        queuedBgTasks.addLast(block)
+                    }
+                }
+            val mainDispatcher = StandardTestDispatcher(testScheduler)
+            val webViewCreations = AtomicInteger(0)
+            val errorCalled = AtomicBoolean(false)
+            val caughtCancellation = AtomicBoolean(false)
+
+            val job =
+                launch(start = CoroutineStart.UNDISPATCHED) {
+                    try {
+                        EmailPrintHelper.printInternal(
+                            context = activity,
+                            jobTitle = "Cancelled Print",
+                            messages =
+                                listOf(
+                                    PrintableMessage(
+                                        subject = "Cancelled Print",
+                                        from = listOf(Address(email = "sender@example.com")),
+                                        to = listOf(Address(email = "me@example.com")),
+                                        cc = emptyList(),
+                                        receivedAt = 1_765_850_000_000.0,
+                                        htmlBody = "<p>Cancel me</p>",
+                                        textBody = "Cancel me",
+                                    ),
+                                ),
+                            dispatcher = queuedBgDispatcher,
+                            mainDispatcher = mainDispatcher,
+                            webViewFactory = { ctx ->
+                                webViewCreations.incrementAndGet()
+                                WebView(ctx)
+                            },
+                            onError = { errorCalled.set(true) },
+                        )
+                    } catch (e: CancellationException) {
+                        caughtCancellation.set(true)
+                        throw e
+                    }
+                }
+
+            assertEquals(1, queuedBgTasks.size)
+            job.cancel()
+            while (queuedBgTasks.isNotEmpty()) {
+                queuedBgTasks.removeFirst().run()
+            }
+            testScheduler.advanceUntilIdle()
+
+            assertTrue(job.isCancelled)
+            assertTrue(caughtCancellation.get())
+            assertEquals(0, webViewCreations.get())
+            assertFalse(errorCalled.get())
+        }
+
+    @Test
+    fun print_cancellationWhileBuildingHtmlAbortsBeforeWebViewCreation() =
+        runBlocking {
+            val activity = Robolectric.buildActivity(Activity::class.java).create().get()
+            val bgExecutor = Executors.newSingleThreadExecutor()
+            val enteredBackground = CountDownLatch(1)
+            val allowBackgroundToFinish = CountDownLatch(1)
+            val webViewCreations = AtomicInteger(0)
+            val errorCalled = AtomicBoolean(false)
+            val caughtCancellation = AtomicBoolean(false)
+
+            val gatedBgDispatcher =
+                object : CoroutineDispatcher() {
+                    private val delegate = bgExecutor.asCoroutineDispatcher()
+
+                    override fun dispatch(
+                        context: CoroutineContext,
+                        block: Runnable,
+                    ) {
+                        delegate.dispatch(context) {
+                            enteredBackground.countDown()
+                            allowBackgroundToFinish.await(5, TimeUnit.SECONDS)
+                            block.run()
+                        }
+                    }
+                }
+            val directMainDispatcher =
+                object : CoroutineDispatcher() {
+                    override fun dispatch(
+                        context: CoroutineContext,
+                        block: Runnable,
+                    ) {
+                        block.run()
+                    }
+                }
+
+            try {
+                val job =
+                    launch(start = CoroutineStart.UNDISPATCHED) {
+                        try {
+                            EmailPrintHelper.printInternal(
+                                context = activity,
+                                jobTitle = "In-Flight Cancel",
+                                messages =
+                                    listOf(
+                                        PrintableMessage(
+                                            subject = "In-Flight Cancel",
+                                            from = listOf(Address(email = "sender@example.com")),
+                                            to = listOf(Address(email = "me@example.com")),
+                                            cc = emptyList(),
+                                            receivedAt = 1_765_850_000_000.0,
+                                            htmlBody = "<style>body { color: red; }</style><p>Working</p>",
+                                            textBody = "Working",
+                                        ),
+                                    ),
+                                dispatcher = gatedBgDispatcher,
+                                mainDispatcher = directMainDispatcher,
+                                webViewFactory = { ctx ->
+                                    webViewCreations.incrementAndGet()
+                                    WebView(ctx)
+                                },
+                                onError = { errorCalled.set(true) },
+                            )
+                        } catch (e: CancellationException) {
+                            caughtCancellation.set(true)
+                            throw e
+                        }
+                    }
+
+                assertTrue(enteredBackground.await(5, TimeUnit.SECONDS))
+                job.cancel()
+                allowBackgroundToFinish.countDown()
+                job.join()
+
+                assertTrue(job.isCancelled)
+                assertTrue(caughtCancellation.get())
+                assertEquals(0, webViewCreations.get())
+                assertFalse(errorCalled.get())
+            } finally {
+                allowBackgroundToFinish.countDown()
+                bgExecutor.shutdownNow()
+            }
+        }
+
+    @Test
+    fun print_returnsNullWithoutCreatingWebViewWhenActivityIsFinishing() =
+        runTest {
+            val activity = Robolectric.buildActivity(Activity::class.java).create().get()
+            activity.finish()
+            val bgDispatcher = StandardTestDispatcher(testScheduler)
+            val mainDispatcher = StandardTestDispatcher(testScheduler)
+            val webViewCreations = AtomicInteger(0)
+            val errorCalled = AtomicBoolean(false)
+
+            val result =
+                EmailPrintHelper.printInternal(
+                    context = activity,
+                    jobTitle = "Finishing Activity",
+                    messages =
+                        listOf(
+                            PrintableMessage(
+                                subject = "Finishing Activity",
+                                from = listOf(Address(email = "sender@example.com")),
+                                to = listOf(Address(email = "me@example.com")),
+                                cc = emptyList(),
+                                receivedAt = 1_765_850_000_000.0,
+                                htmlBody = "<p>Body</p>",
+                                textBody = "Body",
+                            ),
+                        ),
+                    dispatcher = bgDispatcher,
+                    mainDispatcher = mainDispatcher,
+                    webViewFactory = { ctx ->
+                        webViewCreations.incrementAndGet()
+                        WebView(ctx)
+                    },
+                    onError = { errorCalled.set(true) },
+                )
+
+            assertNull(result)
+            assertEquals(0, webViewCreations.get())
+            assertFalse(errorCalled.get())
+        }
+
+    @Test
+    fun print_multiMessageHtmlPayloadDoesNotBlockCallerThreadDuringSanitization() =
+        runBlocking {
+            val activity = Robolectric.buildActivity(Activity::class.java).create().get()
+            val heavyStyle =
+                buildString {
+                    append("<style>")
+                    repeat(60) { idx ->
+                        append(
+                            "@media (prefers-color-scheme: dark) { body, .msg-$idx { background: #111 !important; color: #eee; } } ",
+                        )
+                        append(
+                            ".card-$idx p, .card-$idx table td { margin: 4px; background-image: url('https://tracker.example.com/bg-$idx.png'); } ",
+                        )
+                    }
+                    append("</style>")
+                }
+            val heavyBody =
+                buildString {
+                    append(heavyStyle)
+                    repeat(60) { idx ->
+                        append(
+                            """<div class="card-$idx" style="background-image: url('https://cdn.example.com/$idx.png'); color: #222;">""" +
+                                """<img src="https://cdn.example.com/img-$idx.png" /><p>Paragraph $idx</p></div>""",
+                        )
+                    }
+                }
+            val messages =
+                List(20) { index ->
+                    PrintableMessage(
+                        subject = "Heavy Thread #$index",
+                        from = listOf(Address(name = "Sender $index", email = "sender$index@example.com")),
+                        to = listOf(Address(email = "me@example.com")),
+                        cc = emptyList(),
+                        receivedAt = 1_765_850_000_000.0 + index * 60_000.0,
+                        htmlBody = heavyBody,
+                        textBody = "Fallback $index",
+                        allowRemoteImages = false,
+                    )
+                }
+
+            val bgExecutor = Executors.newSingleThreadExecutor()
+            val bgStarted = CountDownLatch(1)
+            val bgCompleted = CountDownLatch(1)
+            val bgDispatcher =
+                object : CoroutineDispatcher() {
+                    private val delegate = bgExecutor.asCoroutineDispatcher()
+
+                    override fun dispatch(
+                        context: CoroutineContext,
+                        block: Runnable,
+                    ) {
+                        delegate.dispatch(context) {
+                            bgStarted.countDown()
+                            try {
+                                block.run()
+                            } finally {
+                                bgCompleted.countDown()
+                            }
+                        }
+                    }
+                }
+            val directMainDispatcher =
+                object : CoroutineDispatcher() {
+                    override fun dispatch(
+                        context: CoroutineContext,
+                        block: Runnable,
+                    ) {
+                        block.run()
+                    }
+                }
+
+            try {
+                val syncStartNs = System.nanoTime()
+                val syncHtml =
+                    EmailPrintHelper.buildPrintHtml(
+                        threadSubject = "Heavy Thread",
+                        messages = messages,
+                        allowRemoteImages = false,
+                    )
+                val syncDurationMs = (System.nanoTime() - syncStartNs) / 1_000_000.0
+                assertTrue(syncHtml.isNotBlank())
+
+                val dispatchStartNs = System.nanoTime()
+                val job =
+                    launch(start = CoroutineStart.UNDISPATCHED) {
+                        EmailPrintHelper.printInternal(
+                            context = activity,
+                            jobTitle = "Heavy Thread",
+                            messages = messages,
+                            allowRemoteImages = false,
+                            dispatcher = bgDispatcher,
+                            mainDispatcher = directMainDispatcher,
+                            webViewFactory = { ctx -> WebView(ctx) },
+                        )
+                    }
+                // CoroutineStart.UNDISPATCHED runs synchronously on the caller thread up to the first suspension point (withContext(bgDispatcher)).
+                val callerDispatchMs = (System.nanoTime() - dispatchStartNs) / 1_000_000.0
+                assertTrue(bgStarted.await(5, TimeUnit.SECONDS))
+                assertTrue(bgCompleted.await(30, TimeUnit.SECONDS))
+                job.join()
+
+                println(
+                    "EmailPrintHelperTest timing: sync buildPrintHtml=%.2fms, async caller dispatch=%.2fms"
+                        .format(syncDurationMs, callerDispatchMs),
+                )
+                assertTrue(
+                    "Expected async caller dispatch (${callerDispatchMs}ms) to be faster than synchronous buildPrintHtml (${syncDurationMs}ms)",
+                    callerDispatchMs < syncDurationMs,
+                )
+            } finally {
+                bgExecutor.shutdownNow()
+            }
+        }
 }
