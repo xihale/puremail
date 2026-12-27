@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -51,8 +52,10 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -170,6 +173,7 @@ fun ThreadRow(
         isSelectionMode = isSelectionMode,
         swipeLeftAction = swipeLeftAction,
         swipeRightAction = swipeRightAction,
+        isUnread = thread.unreadCount > 0,
         haptics = haptics,
         onSwipeAction = onSwipeAction,
         backgroundContent = { dismissState ->
@@ -185,7 +189,7 @@ fun ThreadRow(
             }
         },
         modifier = modifier,
-    ) {
+    ) { customActionsModifier ->
         ThreadRowContent(
             thread = thread,
             isSelected = isSelected,
@@ -207,6 +211,7 @@ fun ThreadRow(
             onOpenAttachment = onOpenAttachment,
             onShowAttachments = onShowAttachments,
             onCopyVerificationCode = onCopyVerificationCode,
+            modifier = customActionsModifier,
         )
     }
 }
@@ -232,6 +237,7 @@ private fun ThreadRowContent(
     onOpenAttachment: ((emailId: String, attachment: Attachment) -> Unit)?,
     onShowAttachments: (() -> Unit)?,
     onCopyVerificationCode: ((String) -> Unit)?,
+    modifier: Modifier = Modifier,
 ) {
     val haptics = rememberPureMailHaptics(enabled = hapticsEnabled)
     val isUnread = thread.unreadCount > 0
@@ -288,6 +294,13 @@ private fun ThreadRowContent(
             }
     val hasInteractiveChips = extractedCode != null || hasInteractiveAttachmentChips
 
+    val rowStateDescription =
+        buildList {
+            if (isUnread) add(stringResource(R.string.filter_unread))
+            if (thread.isFlagged) add(stringResource(R.string.filter_flagged))
+            if (isSelected) add(stringResource(R.string.inbox_cd_selected))
+        }.joinToString(separator = ", ")
+
     val rowShape = if (isSelected) MaterialTheme.shapes.medium else MaterialTheme.shapes.extraSmall
     Row(
         modifier =
@@ -295,7 +308,16 @@ private fun ThreadRowContent(
                 .fillMaxWidth()
                 .then(if (isSelected) Modifier.clip(rowShape) else Modifier)
                 .background(containerColor)
-                .combinedClickable(
+                .then(modifier)
+                .then(
+                    if (rowStateDescription.isNotEmpty()) {
+                        Modifier.semantics {
+                            stateDescription = rowStateDescription
+                        }
+                    } else {
+                        Modifier
+                    },
+                ).combinedClickable(
                     onClick = onClick,
                     onLongClick = if (isSelectionMode) null else onLongClick,
                 ).padding(
@@ -316,7 +338,7 @@ private fun ThreadRowContent(
             ) {
                 Icon(
                     imageVector = Icons.Filled.Check,
-                    contentDescription = stringResource(R.string.inbox_cd_selected),
+                    contentDescription = null,
                     tint = MaterialTheme.colorScheme.onPrimary,
                     modifier = Modifier.size(22.dp),
                 )
@@ -548,7 +570,11 @@ private fun ThreadRowContent(
                                 minWidth = StationeryMinTouchTarget,
                                 minHeight = StationeryMinTouchTarget,
                             ).clip(CircleShape)
-                            .combinedClickable(onClick = onToggleFlag),
+                            .toggleable(
+                                value = thread.isFlagged,
+                                role = Role.Switch,
+                                onValueChange = { onToggleFlag() },
+                            ),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
@@ -642,7 +668,7 @@ internal fun SwipeBackground(
 }
 
 @Composable
-private fun swipeActionContentDescription(
+internal fun swipeActionContentDescription(
     action: SwipeAction,
     isUnread: Boolean,
 ): String? =

@@ -47,6 +47,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -115,12 +117,14 @@ fun SectionHeader(
             ),
         color = MaterialTheme.colorScheme.primary,
         modifier =
-            modifier.padding(
-                start = 24.dp,
-                end = OpenMailboxSpacing.lg,
-                top = 20.dp,
-                bottom = OpenMailboxSpacing.sm,
-            ),
+            modifier
+                .semantics { heading() }
+                .padding(
+                    start = 24.dp,
+                    end = OpenMailboxSpacing.lg,
+                    top = 20.dp,
+                    bottom = OpenMailboxSpacing.sm,
+                ),
     )
 }
 
