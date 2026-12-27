@@ -3938,4 +3938,237 @@ class ComposeViewModelTest {
                 stagingRoot.deleteRecursively()
             }
         }
+
+    @Test
+    fun `removeRecipient stores undo snapshot and undoPendingRemoval restores exact field and index`() =
+        runTest(testDispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settings = InMemorySettingsRepository(UserSettings())
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+            repo.boot()
+            advanceUntilIdle()
+
+            val vm =
+                ComposeViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    initialParams =
+                        ComposeInitialParams(
+                            mode = ComposeMode.NEW,
+                            prefillTo = listOf("Alice <alice@example.com>", "Bob <bob@example.com>", "Carol <carol@example.com>"),
+                            prefillCc = listOf("Dan <dan@example.com>", "Eve <eve@example.com>"),
+                            prefillBcc = listOf("Frank <frank@example.com>"),
+                        ),
+                    savedStateHandle = SavedStateHandle(),
+                )
+            advanceUntilIdle()
+
+            // Remove middle recipient from To
+            vm.removeRecipient(RecipientField.TO, "bob@example.com")
+            assertEquals(
+                listOf("alice@example.com", "carol@example.com"),
+                vm.uiState.value.to
+                    .map { it.email },
+            )
+            val toUndo = vm.uiState.value.pendingUndo as? ComposeUndoAction.RemovedRecipient
+            assertNotNull(toUndo)
+            assertEquals(RecipientField.TO, toUndo!!.field)
+            assertEquals(1, toUndo.index)
+            assertEquals("Bob", toUndo.address.name)
+
+            // Undo restores Bob at index 1
+            vm.undoPendingRemoval()
+            assertNull(vm.uiState.value.pendingUndo)
+            assertEquals(
+                listOf("alice@example.com", "bob@example.com", "carol@example.com"),
+                vm.uiState.value.to
+                    .map { it.email },
+            )
+            assertEquals(
+                "Bob",
+                vm.uiState.value.to[1]
+                    .name,
+            )
+
+            // Remove from Cc and restore at index 0
+            vm.removeRecipient(RecipientField.CC, "dan@example.com")
+            assertEquals(
+                listOf("eve@example.com"),
+                vm.uiState.value.cc
+                    .map { it.email },
+            )
+            vm.undoPendingRemoval()
+            assertEquals(
+                listOf("dan@example.com", "eve@example.com"),
+                vm.uiState.value.cc
+                    .map { it.email },
+            )
+
+            // Remove from Bcc and restore
+            vm.removeRecipient(RecipientField.BCC, "frank@example.com")
+            assertTrue(
+                vm.uiState.value.bcc
+                    .isEmpty(),
+            )
+            vm.undoPendingRemoval()
+            assertEquals(
+                listOf("frank@example.com"),
+                vm.uiState.value.bcc
+                    .map { it.email },
+            )
+        }
+
+    @Test
+    fun `moveRecipient moves address across To, Cc, and Bcc and expands CcBcc`() =
+        runTest(testDispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settings = InMemorySettingsRepository(UserSettings())
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+            repo.boot()
+            advanceUntilIdle()
+
+            val vm =
+                ComposeViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    initialParams =
+                        ComposeInitialParams(
+                            mode = ComposeMode.NEW,
+                            prefillTo = listOf("Elena Rostova <elena@studio-north.design>"),
+                        ),
+                    savedStateHandle = SavedStateHandle(),
+                )
+            advanceUntilIdle()
+            assertFalse(vm.uiState.value.showCcBcc)
+
+            vm.moveRecipient(RecipientField.TO, RecipientField.CC, "elena@studio-north.design")
+            assertTrue(
+                vm.uiState.value.to
+                    .isEmpty(),
+            )
+            assertEquals(
+                listOf("elena@studio-north.design"),
+                vm.uiState.value.cc
+                    .map { it.email },
+            )
+            assertEquals(
+                "Elena Rostova",
+                vm.uiState.value.cc
+                    .first()
+                    .name,
+            )
+            assertTrue(vm.uiState.value.showCcBcc)
+
+            vm.moveRecipient(RecipientField.CC, RecipientField.BCC, "elena@studio-north.design")
+            assertTrue(
+                vm.uiState.value.cc
+                    .isEmpty(),
+            )
+            assertEquals(
+                listOf("elena@studio-north.design"),
+                vm.uiState.value.bcc
+                    .map { it.email },
+            )
+
+            vm.moveRecipient(RecipientField.BCC, RecipientField.TO, "elena@studio-north.design")
+            assertTrue(
+                vm.uiState.value.bcc
+                    .isEmpty(),
+            )
+            assertEquals(
+                listOf("elena@studio-north.design"),
+                vm.uiState.value.to
+                    .map { it.email },
+            )
+        }
+
+    @Test
+    fun `removeAttachment protects staged path until undo completes or is dismissed`() =
+        runTest(testDispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settings = InMemorySettingsRepository(UserSettings())
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+            repo.boot()
+            advanceUntilIdle()
+
+            val stagingRoot = createTempDirectory("compose-undo-staging").toFile()
+            try {
+                val pickedDir = File(stagingRoot, ComposeAttachmentStaging.SUBDIR_PICKED).apply { mkdirs() }
+                val file1 = File(pickedDir, "first.pdf").apply { writeBytes(ByteArray(1024)) }
+                val file2 = File(pickedDir, "second.xlsx").apply { writeBytes(ByteArray(2048)) }
+                val att1 = OutgoingAttachment(path = file1.absolutePath, filename = "first.pdf", mimeType = "application/pdf")
+                val att2 = OutgoingAttachment(path = file2.absolutePath, filename = "second.xlsx", mimeType = "application/vnd.ms-excel")
+
+                val vm =
+                    ComposeViewModel(
+                        mailRepository = repo,
+                        settingsRepository = settings,
+                        initialParams = ComposeInitialParams(mode = ComposeMode.NEW),
+                        savedStateHandle = SavedStateHandle(),
+                        operationScope = backgroundScope,
+                        attachmentCacheDir = stagingRoot,
+                        ioDispatcher = testDispatcher,
+                    )
+                advanceUntilIdle()
+
+                vm.addAttachments(
+                    newAttachments = listOf(att1, att2),
+                    knownSizes = mapOf(att1.path to 1024L, att2.path to 2048L),
+                )
+                advanceUntilIdle()
+
+                // Remove first attachment
+                vm.removeAttachment(att1.path)
+                advanceUntilIdle()
+
+                assertEquals(listOf(att2), vm.uiState.value.attachments)
+                assertFalse(att1.path in vm.uiState.value.attachmentSizes)
+                val attUndo = vm.uiState.value.pendingUndo as? ComposeUndoAction.RemovedAttachment
+                assertNotNull(attUndo)
+                assertEquals(0, attUndo!!.index)
+                assertEquals(1024L, attUndo.sizeBytes)
+                // Removed file path stays protected in ComposeAttachmentStaging while undo is active
+                assertTrue(file1.canonicalPath in ComposeAttachmentStaging.activePaths())
+
+                // Undo restores att1 at index 0 with exact byte size
+                vm.undoPendingRemoval()
+                advanceUntilIdle()
+
+                assertNull(vm.uiState.value.pendingUndo)
+                assertEquals(listOf(att1, att2), vm.uiState.value.attachments)
+                assertEquals(1024L, vm.uiState.value.attachmentSizes[att1.path])
+                assertTrue(file1.canonicalPath in ComposeAttachmentStaging.activePaths())
+
+                // Remove again and dismiss undo -> path is no longer protected and no error is leaked
+                vm.removeAttachment(att1.path)
+                advanceUntilIdle()
+                val secondUndoId =
+                    vm.uiState.value.pendingUndo!!
+                        .id
+                assertTrue(file1.canonicalPath in ComposeAttachmentStaging.activePaths())
+
+                vm.dismissPendingUndo(secondUndoId)
+                advanceUntilIdle()
+
+                assertNull(vm.uiState.value.pendingUndo)
+                assertNull(vm.uiState.value.error)
+                assertFalse(file1.canonicalPath in ComposeAttachmentStaging.activePaths())
+                assertTrue(file2.canonicalPath in ComposeAttachmentStaging.activePaths())
+
+                // Stale undoId dismissal does not clear a newer removal's undo snapshot
+                vm.removeAttachment(att2.path)
+                advanceUntilIdle()
+                val thirdUndoId =
+                    vm.uiState.value.pendingUndo!!
+                        .id
+                vm.dismissPendingUndo(secondUndoId)
+                assertEquals(
+                    thirdUndoId,
+                    vm.uiState.value.pendingUndo
+                        ?.id,
+                )
+            } finally {
+                stagingRoot.deleteRecursively()
+            }
+        }
 }

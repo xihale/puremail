@@ -201,6 +201,17 @@
     <string name="compose_suggestion_source_contacts">Contacts</string>
     <string name="compose_error_contact_no_email">Selected contact does not have an email address.</string>
     <string name="compose_remove_attachment">Remove attachment</string>
+    <string name="compose_remove_attachment_named">Remove %1$s</string>
+    <string name="compose_recipient_copy_address">Copy address</string>
+    <string name="compose_recipient_address_copied">Address copied</string>
+    <string name="compose_recipient_move_to">Move to %1$s</string>
+    <string name="compose_recipient_remove_action">Remove recipient</string>
+    <string name="compose_recipient_removed_snackbar">Removed %1$s</string>
+    <string name="compose_attachment_preview_action">Preview</string>
+    <string name="compose_attachment_preview_unavailable">Couldn\'t open attachment preview</string>
+    <string name="compose_attachment_remove_action">Remove attachment</string>
+    <string name="compose_attachment_removed_snackbar">Removed %1$s</string>
+    <string name="compose_attachment_unknown_type">Unknown file type</string>
     <string name="compose_format_bold">Bold</string>
     <string name="compose_format_italic">Italic</string>
     <string name="compose_format_bullet_list">Bullet list</string>

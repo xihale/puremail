@@ -168,6 +168,27 @@ sealed interface ComposeCloseResult {
     ) : ComposeCloseResult
 }
 
+@Immutable
+sealed interface ComposeUndoAction {
+    val id: Long
+
+    @Immutable
+    data class RemovedRecipient(
+        override val id: Long,
+        val field: RecipientField,
+        val address: Address,
+        val index: Int,
+    ) : ComposeUndoAction
+
+    @Immutable
+    data class RemovedAttachment(
+        override val id: Long,
+        val attachment: OutgoingAttachment,
+        val sizeBytes: Long?,
+        val index: Int,
+    ) : ComposeUndoAction
+}
+
 data class ComposeInitialParams(
     val mode: ComposeMode = ComposeMode.NEW,
     val accountId: String? = null,
@@ -250,6 +271,7 @@ data class ComposeUiState(
     val outboxOpId: String? = null,
     val draftSaveStatus: DraftSaveStatus = DraftSaveStatus.IDLE,
     val canUndoBody: Boolean = false,
+    val pendingUndo: ComposeUndoAction? = null,
     val status: ComposeStatus = ComposeStatus.Editing,
     val error: String? = null,
     @StringRes val errorResId: Int? = null,
@@ -354,6 +376,7 @@ class ComposeViewModel(
     private val sessionStagedPaths = ConcurrentHashMap.newKeySet<String>()
     private val outboxStagedAttachmentPaths = ConcurrentHashMap.newKeySet<String>()
     private var outboxCommitHandedOffToUndo = false
+    private var nextUndoId: Long = 0L
 
     init {
         if (initialParams.outboxOpId != null) {
@@ -1334,35 +1357,172 @@ class ComposeViewModel(
         field: RecipientField,
         email: String,
     ) {
+        var removedSnapshot: ComposeUndoAction.RemovedRecipient? = null
+        var supersededAttachmentUndo = false
         _uiState.update { state ->
-            when (field) {
-                RecipientField.TO -> {
-                    state.copy(
-                        to = state.to.filterNot { it.email.equals(email, ignoreCase = true) },
-                        hasUnsavedChanges = true,
-                        draftSaveStatus = clearedDraftSaveStatus(state.draftSaveStatus),
-                    )
-                }
+            val currentList = recipientsFor(state, field)
+            val index = currentList.indexOfFirst { it.email.equals(email, ignoreCase = true) }
+            if (index < 0) return@update state
 
-                RecipientField.CC -> {
-                    state.copy(
-                        cc = state.cc.filterNot { it.email.equals(email, ignoreCase = true) },
-                        hasUnsavedChanges = true,
-                        draftSaveStatus = clearedDraftSaveStatus(state.draftSaveStatus),
-                    )
-                }
-
-                RecipientField.BCC -> {
-                    state.copy(
-                        bcc = state.bcc.filterNot { it.email.equals(email, ignoreCase = true) },
-                        hasUnsavedChanges = true,
-                        draftSaveStatus = clearedDraftSaveStatus(state.draftSaveStatus),
-                    )
-                }
+            val removedAddress = currentList[index]
+            supersededAttachmentUndo = state.pendingUndo is ComposeUndoAction.RemovedAttachment
+            val undo =
+                ComposeUndoAction.RemovedRecipient(
+                    id = ++nextUndoId,
+                    field = field,
+                    address = removedAddress,
+                    index = index,
+                )
+            removedSnapshot = undo
+            val updatedList = currentList.toMutableList().apply { removeAt(index) }
+            withRecipients(state, field, updatedList).copy(
+                pendingUndo = undo,
+                hasUnsavedChanges = true,
+                draftSaveStatus = clearedDraftSaveStatus(state.draftSaveStatus),
+            )
+        }
+        if (removedSnapshot == null) return
+        if (supersededAttachmentUndo) {
+            val updatedAttachments = _uiState.value.attachments
+            viewModelScope.launch {
+                syncActiveStagedPaths(updatedAttachments)
             }
         }
         onDraftContentMutated()
     }
+
+    fun moveRecipient(
+        from: RecipientField,
+        to: RecipientField,
+        email: String,
+    ) {
+        if (from == to) return
+        var moved = false
+        _uiState.update { state ->
+            val sourceList = recipientsFor(state, from)
+            val index = sourceList.indexOfFirst { it.email.equals(email, ignoreCase = true) }
+            if (index < 0) return@update state
+
+            val address = sourceList[index]
+            val updatedSource = sourceList.toMutableList().apply { removeAt(index) }
+            val targetList = recipientsFor(state, to)
+            val updatedTarget =
+                if (targetList.any { it.email.equals(address.email, ignoreCase = true) }) {
+                    targetList
+                } else {
+                    targetList + address
+                }
+            moved = true
+            val afterSource = withRecipients(state, from, updatedSource)
+            withRecipients(afterSource, to, updatedTarget).copy(
+                showCcBcc = state.showCcBcc || to == RecipientField.CC || to == RecipientField.BCC,
+                hasUnsavedChanges = true,
+                draftSaveStatus = clearedDraftSaveStatus(state.draftSaveStatus),
+            )
+        }
+        if (moved) {
+            onDraftContentMutated()
+        }
+    }
+
+    fun undoPendingRemoval() {
+        val undo = _uiState.value.pendingUndo ?: return
+        when (undo) {
+            is ComposeUndoAction.RemovedRecipient -> {
+                _uiState.update { state ->
+                    if (state.pendingUndo?.id != undo.id) return@update state
+                    val currentList = recipientsFor(state, undo.field)
+                    val restoredList =
+                        if (currentList.any { it.email.equals(undo.address.email, ignoreCase = true) }) {
+                            currentList
+                        } else {
+                            currentList.toMutableList().apply {
+                                add(undo.index.coerceIn(0, size), undo.address)
+                            }
+                        }
+                    withRecipients(state, undo.field, restoredList).copy(
+                        showCcBcc =
+                            state.showCcBcc ||
+                                undo.field == RecipientField.CC ||
+                                undo.field == RecipientField.BCC,
+                        pendingUndo = null,
+                        hasUnsavedChanges = true,
+                        draftSaveStatus = clearedDraftSaveStatus(state.draftSaveStatus),
+                    )
+                }
+                onDraftContentMutated()
+            }
+
+            is ComposeUndoAction.RemovedAttachment -> {
+                _uiState.update { state ->
+                    if (state.pendingUndo?.id != undo.id) return@update state
+                    val restoredAttachments =
+                        if (state.attachments.any { it.path == undo.attachment.path }) {
+                            state.attachments
+                        } else {
+                            state.attachments.toMutableList().apply {
+                                add(undo.index.coerceIn(0, size), undo.attachment)
+                            }
+                        }
+                    val restoredSizes =
+                        if (undo.sizeBytes != null) {
+                            state.attachmentSizes + (undo.attachment.path to undo.sizeBytes)
+                        } else {
+                            state.attachmentSizes
+                        }
+                    state.copy(
+                        attachments = restoredAttachments,
+                        attachmentSizes = restoredSizes,
+                        pendingUndo = null,
+                        hasUnsavedChanges = true,
+                        draftSaveStatus = clearedDraftSaveStatus(state.draftSaveStatus),
+                    )
+                }
+                val updatedAttachments = _uiState.value.attachments
+                viewModelScope.launch {
+                    syncActiveStagedPaths(updatedAttachments)
+                }
+                onDraftContentMutated()
+            }
+        }
+    }
+
+    fun dismissPendingUndo(undoId: Long? = null) {
+        var dismissedAttachmentUndo = false
+        _uiState.update { state ->
+            val current = state.pendingUndo ?: return@update state
+            if (undoId != null && current.id != undoId) return@update state
+            dismissedAttachmentUndo = current is ComposeUndoAction.RemovedAttachment
+            state.copy(pendingUndo = null)
+        }
+        if (dismissedAttachmentUndo) {
+            val updatedAttachments = _uiState.value.attachments
+            viewModelScope.launch {
+                syncActiveStagedPaths(updatedAttachments)
+            }
+        }
+    }
+
+    private fun recipientsFor(
+        state: ComposeUiState,
+        field: RecipientField,
+    ): List<Address> =
+        when (field) {
+            RecipientField.TO -> state.to
+            RecipientField.CC -> state.cc
+            RecipientField.BCC -> state.bcc
+        }
+
+    private fun withRecipients(
+        state: ComposeUiState,
+        field: RecipientField,
+        recipients: List<Address>,
+    ): ComposeUiState =
+        when (field) {
+            RecipientField.TO -> state.copy(to = recipients)
+            RecipientField.CC -> state.copy(cc = recipients)
+            RecipientField.BCC -> state.copy(bcc = recipients)
+        }
 
     private fun addRecipientToken(
         field: RecipientField,
@@ -1788,8 +1948,22 @@ class ComposeViewModel(
     }
 
     fun removeAttachment(path: String) {
+        var removedSnapshot: ComposeUndoAction.RemovedAttachment? = null
         _uiState.update { state ->
-            val updatedAttachments = state.attachments.filterNot { it.path == path }
+            val index = state.attachments.indexOfFirst { it.path == path }
+            if (index < 0) return@update state
+
+            val removedAttachment = state.attachments[index]
+            val removedSize = state.attachmentSizes[path]
+            val undo =
+                ComposeUndoAction.RemovedAttachment(
+                    id = ++nextUndoId,
+                    attachment = removedAttachment,
+                    sizeBytes = removedSize,
+                    index = index,
+                )
+            removedSnapshot = undo
+            val updatedAttachments = state.attachments.toMutableList().apply { removeAt(index) }
             val updatedSizes = state.attachmentSizes - path
             val updatedTotal = updatedAttachments.sumOf { updatedSizes[it.path] ?: 0L }
             val clearLimitError =
@@ -1798,6 +1972,7 @@ class ComposeViewModel(
             state.copy(
                 attachments = updatedAttachments,
                 attachmentSizes = updatedSizes,
+                pendingUndo = undo,
                 hasUnsavedChanges = true,
                 draftSaveStatus = clearedDraftSaveStatus(state.draftSaveStatus),
                 error = if (clearLimitError) null else state.error,
@@ -1805,6 +1980,7 @@ class ComposeViewModel(
                 errorArg = if (clearLimitError) null else state.errorArg,
             )
         }
+        if (removedSnapshot == null) return
         val updatedAttachments = _uiState.value.attachments
         viewModelScope.launch {
             syncActiveStagedPaths(updatedAttachments)
@@ -2344,6 +2520,7 @@ class ComposeViewModel(
         _uiState.update {
             it.copy(
                 status = ComposeStatus.Sending,
+                pendingUndo = null,
                 missingAttachmentNames = emptyList(),
                 error = null,
                 errorResId = null,
@@ -2446,6 +2623,7 @@ class ComposeViewModel(
         _uiState.update {
             it.copy(
                 status = ComposeStatus.Sending,
+                pendingUndo = null,
                 missingAttachmentNames = emptyList(),
                 error = null,
                 errorResId = null,
@@ -2568,6 +2746,7 @@ class ComposeViewModel(
         _uiState.update {
             it.copy(
                 status = ComposeStatus.Discarded,
+                pendingUndo = null,
                 hasUnsavedChanges = false,
                 draftEmailId = null,
                 localDraftId = null,
@@ -2757,7 +2936,15 @@ class ComposeViewModel(
         }
 
     private suspend fun syncActiveStagedPaths(attachments: List<OutgoingAttachment>) {
-        val paths = attachments.map { it.path }
+        val pendingUndoPath =
+            (_uiState.value.pendingUndo as? ComposeUndoAction.RemovedAttachment)?.attachment?.path
+        val paths =
+            buildList(attachments.size + if (pendingUndoPath != null) 1 else 0) {
+                attachments.forEach { add(it.path) }
+                if (pendingUndoPath != null) {
+                    add(pendingUndoPath)
+                }
+            }
         withContext(ioDispatcher) {
             paths.forEach { path ->
                 if (ComposeAttachmentStaging.isManagedPath(path, attachmentCacheDir)) {
