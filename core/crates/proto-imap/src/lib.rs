@@ -59,6 +59,7 @@ pub struct MailboxStatus {
     pub uid_next: Option<u32>,
     pub uid_validity: Option<u32>,
     pub highest_modseq: Option<u64>,
+    pub supports_pinned_keyword: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -97,12 +98,17 @@ pub struct ImapConnection {
     host: String,
     pub capabilities: Capabilities,
     selected: Option<String>,
+    selected_supports_pinned_keyword: bool,
     poisoned: bool,
 }
 
 impl ImapConnection {
     pub fn is_poisoned(&self) -> bool {
         self.poisoned
+    }
+
+    pub fn selected_supports_pinned_keyword(&self) -> bool {
+        self.selected_supports_pinned_keyword
     }
 
     pub fn selected_mailbox(&self) -> Option<&str> {
@@ -461,6 +467,7 @@ pub async fn connect(
         host: endpoint.host.clone(),
         capabilities,
         selected: None,
+        selected_supports_pinned_keyword: false,
         poisoned: false,
     })
 }
@@ -562,10 +569,19 @@ fn flags_from<'a>(names: impl Iterator<Item = Flag<'a>>) -> Flags {
             Flag::Answered => flags.answered = true,
             Flag::Draft => flags.draft = true,
             Flag::Deleted => flags.deleted = true,
+            Flag::Custom(name) if name.eq_ignore_ascii_case("$Pinned") => flags.pinned = true,
             _ => {}
         }
     }
     flags
+}
+
+pub fn permanent_flags_support_pinned<'a>(flags: impl IntoIterator<Item = &'a Flag<'a>>) -> bool {
+    flags.into_iter().any(|flag| match flag {
+        Flag::MayCreate => true,
+        Flag::Custom(name) => name.eq_ignore_ascii_case("$Pinned"),
+        _ => false,
+    })
 }
 
 fn declared_role(attributes: &[NameAttribute]) -> Option<MailboxRole> {
@@ -828,6 +844,7 @@ impl ImapConnection {
             uid_next: mailbox.uid_next,
             uid_validity: mailbox.uid_validity,
             highest_modseq: mailbox.highest_modseq,
+            supports_pinned_keyword: false,
         })
     }
 
@@ -839,13 +856,16 @@ impl ImapConnection {
             self.capabilities.condstore,
         )
         .await?;
+        let supports_pinned_keyword = permanent_flags_support_pinned(&mailbox.permanent_flags);
         self.selected = Some(remote_name.to_owned());
+        self.selected_supports_pinned_keyword = supports_pinned_keyword;
         Ok(MailboxStatus {
             messages: mailbox.exists,
             unseen: mailbox.unseen.unwrap_or_default(),
             uid_next: mailbox.uid_next,
             uid_validity: mailbox.uid_validity,
             highest_modseq: mailbox.highest_modseq,
+            supports_pinned_keyword,
         })
     }
 
@@ -1383,6 +1403,7 @@ impl ImapConnection {
             host,
             capabilities,
             selected,
+            selected_supports_pinned_keyword,
             mut poisoned,
         } = self;
         let mut idle = session.idle();
@@ -1407,6 +1428,7 @@ impl ImapConnection {
                 host,
                 capabilities,
                 selected,
+                selected_supports_pinned_keyword,
                 poisoned,
             },
             changed,
@@ -3312,5 +3334,45 @@ mod regression_tests {
         assert!(validate_non_empty_mailbox_name("   ").is_err());
         assert!(validate_non_empty_mailbox_name("Work\x07").is_err());
         assert!(validate_non_empty_mailbox_name("Work/Q4").is_ok());
+    }
+
+    #[test]
+    fn parses_pinned_custom_keyword_case_insensitively() {
+        let flags = flags_from(
+            [
+                Flag::Seen,
+                Flag::Custom(std::borrow::Cow::Borrowed("$Pinned")),
+            ]
+            .into_iter(),
+        );
+        assert!(flags.seen);
+        assert!(flags.pinned);
+        assert!(!flags.flagged);
+
+        let lower = flags_from([Flag::Custom(std::borrow::Cow::Borrowed("$pinned"))].into_iter());
+        assert!(lower.pinned);
+
+        let unrelated =
+            flags_from([Flag::Custom(std::borrow::Cow::Borrowed("$Forwarded"))].into_iter());
+        assert!(!unrelated.pinned);
+    }
+
+    #[test]
+    fn detects_permanent_flags_support_for_pinned_keyword() {
+        assert!(permanent_flags_support_pinned(&[
+            Flag::Seen,
+            Flag::Flagged,
+            Flag::MayCreate,
+        ]));
+        assert!(permanent_flags_support_pinned(&[
+            Flag::Seen,
+            Flag::Custom(std::borrow::Cow::Borrowed("$Pinned")),
+        ]));
+        assert!(!permanent_flags_support_pinned(&[
+            Flag::Seen,
+            Flag::Flagged,
+            Flag::Answered,
+        ]));
+        assert!(!permanent_flags_support_pinned(&[]));
     }
 }

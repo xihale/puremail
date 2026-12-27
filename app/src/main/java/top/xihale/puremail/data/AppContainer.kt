@@ -410,6 +410,12 @@ internal class LazyMailCoreGateway(
         limit: Int,
     ): ThreadPage = awaitGateway().listThreads(scope, filter, category, cursor, limit)
 
+    override suspend fun listPinnedThreads(
+        scope: ThreadScope,
+        filter: ThreadFilter,
+        category: Category?,
+    ): List<ThreadSummary> = awaitGateway().listPinnedThreads(scope, filter, category)
+
     override suspend fun threadSummariesByIds(
         threadIds: List<String>,
         accountId: String?,

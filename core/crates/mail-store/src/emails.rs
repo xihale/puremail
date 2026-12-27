@@ -246,8 +246,8 @@ impl Store {
                 .storage()?;
             let mut link_mailbox = transaction
                 .prepare_cached(
-                    "INSERT INTO email_mailbox (mailbox_id, email_id, uid, is_seen, is_flagged, is_answered, is_draft)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                    "INSERT INTO email_mailbox (mailbox_id, email_id, uid, is_seen, is_flagged, is_answered, is_draft, is_pinned)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
                      ON CONFLICT (mailbox_id, email_id) DO UPDATE SET
                        uid = CASE
                          WHEN email_mailbox.uid IS NULL OR excluded.uid > email_mailbox.uid
@@ -273,6 +273,12 @@ impl Store {
                          WHEN email_mailbox.uid IS NULL OR excluded.uid >= email_mailbox.uid
                          THEN excluded.is_draft
                          ELSE email_mailbox.is_draft
+                       END,
+                       is_pinned = CASE
+                         WHEN (email_mailbox.uid IS NULL OR excluded.uid >= email_mailbox.uid)
+                           AND excluded.is_pinned != 0
+                         THEN 1
+                         ELSE email_mailbox.is_pinned
                        END",
                 )
                 .storage()?;
@@ -336,6 +342,7 @@ impl Store {
                         flags.flagged,
                         flags.answered,
                         flags.draft,
+                        flags.pinned,
                     ])
                     .storage()?;
                 if kept_older_duplicate {
@@ -364,17 +371,33 @@ impl Store {
     }
 
     pub fn update_flags(&self, mailbox_id: i64, updates: &[(u32, Flags)]) -> Result<bool> {
+        self.update_flags_with_pinned(mailbox_id, updates, true)
+    }
+
+    pub fn update_flags_with_pinned(
+        &self,
+        mailbox_id: i64,
+        updates: &[(u32, Flags)],
+        sync_pinned: bool,
+    ) -> Result<bool> {
         self.write(|transaction| {
             let mut touched_threads = HashSet::new();
-            let mut update = transaction
-                .prepare_cached(
-                    "UPDATE email_mailbox
-                     SET is_seen = ?3, is_flagged = ?4, is_answered = ?5, is_draft = ?6
-                     WHERE mailbox_id = ?1 AND uid = ?2
-                       AND (is_seen != ?3 OR is_flagged != ?4 OR is_answered != ?5 OR is_draft != ?6)
-                     RETURNING email_id",
-                )
-                .storage()?;
+            let sql = if sync_pinned {
+                "UPDATE email_mailbox
+                 SET is_seen = ?3, is_flagged = ?4, is_answered = ?5, is_draft = ?6, is_pinned = ?7
+                 WHERE mailbox_id = ?1 AND uid = ?2
+                   AND (is_seen != ?3 OR is_flagged != ?4 OR is_answered != ?5 OR is_draft != ?6 OR is_pinned != ?7)
+                 RETURNING email_id"
+            } else {
+                "UPDATE email_mailbox
+                 SET is_seen = ?3, is_flagged = ?4, is_answered = ?5, is_draft = ?6,
+                     is_pinned = CASE WHEN ?7 != 0 THEN 1 ELSE is_pinned END
+                 WHERE mailbox_id = ?1 AND uid = ?2
+                   AND (is_seen != ?3 OR is_flagged != ?4 OR is_answered != ?5 OR is_draft != ?6
+                        OR (?7 != 0 AND is_pinned = 0))
+                 RETURNING email_id"
+            };
+            let mut update = transaction.prepare_cached(sql).storage()?;
             let mut find_thread = transaction
                 .prepare_cached("SELECT thread_id FROM email WHERE id = ?1")
                 .storage()?;
@@ -392,6 +415,7 @@ impl Store {
                             incoming.flagged,
                             incoming.answered,
                             incoming.draft,
+                            incoming.pinned,
                         ],
                         |row| row.get::<_, i64>(0),
                     )
@@ -1535,7 +1559,7 @@ fn move_emails_tx(
         let mut statement = transaction
             .prepare(&format!(
                 "DELETE FROM email_mailbox WHERE mailbox_id = ? AND email_id IN ({id_list})
-                 RETURNING email_id, uid, is_seen, is_flagged, is_answered, is_draft"
+                 RETURNING email_id, uid, is_seen, is_flagged, is_answered, is_draft, is_pinned"
             ))
             .storage()?;
         let rows = statement
@@ -1554,6 +1578,7 @@ fn move_emails_tx(
                             answered: row.get(4)?,
                             draft: row.get(5)?,
                             deleted: false,
+                            pinned: row.get(6)?,
                         },
                     ))
                 },
@@ -1574,8 +1599,8 @@ fn move_emails_tx(
         Some(target) => {
             let mut link = transaction
                 .prepare_cached(
-                    "INSERT INTO email_mailbox (mailbox_id, email_id, uid, is_seen, is_flagged, is_answered, is_draft)
-                     VALUES (?1, ?2, NULL, ?3, ?4, ?5, ?6)
+                    "INSERT INTO email_mailbox (mailbox_id, email_id, uid, is_seen, is_flagged, is_answered, is_draft, is_pinned)
+                     VALUES (?1, ?2, NULL, ?3, ?4, ?5, ?6, ?7)
                      ON CONFLICT DO NOTHING",
                 )
                 .storage()?;
@@ -1587,6 +1612,7 @@ fn move_emails_tx(
                     flags.flagged,
                     flags.answered,
                     flags.draft,
+                    flags.pinned,
                 ])
                 .storage()?;
             }

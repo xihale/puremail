@@ -941,6 +941,15 @@ class MailRepository(
             gateway.listThreads(scope, filter, category, cursor, limit)
         }
 
+    suspend fun listPinnedThreads(
+        scope: ThreadScope,
+        filter: ThreadFilter = ThreadFilter(),
+        category: Category? = null,
+    ): List<ThreadSummary> =
+        withContext(ioDispatcher) {
+            gateway.listPinnedThreads(scope, filter, category)
+        }
+
     suspend fun unreadCategories(
         scope: ThreadScope,
         filter: ThreadFilter = ThreadFilter(),
@@ -1420,6 +1429,41 @@ class MailRepository(
             if (threads.isEmpty()) return@withContext emptyList()
             val keys = threads.map { ThreadKey(mailboxId = it.mailboxId, threadId = it.threadId) }
             val changedEmailIds = gateway.setThreadsKeywords(keys, add, remove)
+            if (Keyword.SEEN in add) {
+                notifyEmailsHandled(changedEmailIds)
+            }
+            if (changedEmailIds.isNotEmpty()) {
+                undoManager.enqueue(
+                    message = undoMessage,
+                    holdMs = holdMs,
+                ) {
+                    withContext(ioDispatcher) {
+                        gateway.setKeywords(
+                            emailIds = changedEmailIds,
+                            add = remove,
+                            remove = add,
+                        )
+                    }
+                }
+            }
+            changedEmailIds
+        }
+
+    suspend fun setThreadKeywordsWithUndo(
+        mailboxId: String,
+        threadId: String,
+        add: List<Keyword> = emptyList(),
+        remove: List<Keyword> = emptyList(),
+        undoMessage: String,
+        holdMs: Long = UndoManager.DEFAULT_HOLD_MS,
+    ): List<String> =
+        withContext(ioDispatcher) {
+            val changedEmailIds =
+                gateway.setThreadsKeywords(
+                    listOf(ThreadKey(mailboxId = mailboxId, threadId = threadId)),
+                    add,
+                    remove,
+                )
             if (Keyword.SEEN in add) {
                 notifyEmailsHandled(changedEmailIds)
             }

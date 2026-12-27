@@ -12,6 +12,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -19,6 +20,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -30,6 +32,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -108,6 +111,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -161,6 +168,7 @@ import top.xihale.puremail.ui.components.StationeryDialog
 import top.xihale.puremail.ui.components.StationeryIconBadgeShape
 import top.xihale.puremail.ui.components.StationeryIconButton
 import top.xihale.puremail.ui.components.StationeryInputShape
+import top.xihale.puremail.ui.components.StationeryMinTouchTarget
 import top.xihale.puremail.ui.components.StationeryModalBottomSheet
 import top.xihale.puremail.ui.components.UndoSnackbarEffect
 import top.xihale.puremail.ui.components.displayLabel
@@ -176,11 +184,13 @@ import top.xihale.puremail.ui.icons.CloudOff
 import top.xihale.puremail.ui.icons.DeleteOutline
 import top.xihale.puremail.ui.icons.DriveFileMove
 import top.xihale.puremail.ui.icons.ErrorOutline
+import top.xihale.puremail.ui.icons.ExpandMore
 import top.xihale.puremail.ui.icons.FilterList
 import top.xihale.puremail.ui.icons.Folder
 import top.xihale.puremail.ui.icons.Inbox
 import top.xihale.puremail.ui.icons.MarkEmailRead
 import top.xihale.puremail.ui.icons.MarkEmailUnread
+import top.xihale.puremail.ui.icons.PushPin
 import top.xihale.puremail.ui.icons.ReportGmailerrorred
 import top.xihale.puremail.ui.icons.Schedule
 import top.xihale.puremail.ui.icons.SelectAll
@@ -430,7 +440,7 @@ fun MailboxScreen(
     var lastSelectedThreadIndex by remember(activeDetailTarget) { mutableIntStateOf(-1) }
     var lastAutoAdvancedFromTarget by remember { mutableStateOf<DetailPaneTarget.Thread?>(null) }
     var attachmentSheetThread by remember { mutableStateOf<ThreadSummary?>(null) }
-    val latestThreads by rememberUpdatedState(uiState.threads)
+    val latestThreads by rememberUpdatedState(uiState.allVisibleThreads)
     val latestSettings by rememberUpdatedState(settings)
     val latestOnReconcileDetailThread by rememberUpdatedState(onReconcileDetailThread)
     val latestOnClearDetail by rememberUpdatedState(onClearDetail)
@@ -469,15 +479,17 @@ fun MailboxScreen(
         isTwoPane,
         activeDetailTarget,
         suspendDetailReconciliation,
+        uiState.pinnedThreads,
         uiState.threads,
         uiState.displayItems,
         uiState.isLoading,
     ) {
         if (!isTwoPane || activeDetailTarget == null) return@LaunchedEffect
+        val visibleThreads = uiState.allVisibleThreads
         when (activeDetailTarget) {
             is DetailPaneTarget.Thread -> {
                 val idx =
-                    uiState.threads.indexOfFirst {
+                    visibleThreads.indexOfFirst {
                         it.threadId == activeDetailTarget.threadId && it.mailboxId == activeDetailTarget.mailboxId
                     }
                 if (idx >= 0) {
@@ -509,7 +521,7 @@ fun MailboxScreen(
                     activeTarget = activeDetailTarget,
                     wasPresentInList = wasActiveDetailPresentInList,
                     isLoading = uiState.isLoading,
-                    threads = uiState.threads,
+                    threads = visibleThreads,
                     displayItems = uiState.displayItems,
                     lastKnownIndex = lastSelectedThreadIndex,
                     autoAdvanceBehavior = settings.autoAdvance,
@@ -1070,7 +1082,7 @@ fun MailboxScreen(
                             val showRemoteUnreadBanner =
                                 !uiState.isLoading &&
                                     !isFilterActive &&
-                                    uiState.threads.isNotEmpty() &&
+                                    uiState.allVisibleThreads.isNotEmpty() &&
                                     scopedUnfetchedUnread > 0
                             AnimatedVisibility(
                                 visible = showRemoteUnreadBanner,
@@ -1136,7 +1148,7 @@ fun MailboxScreen(
                             )
 
                             AnimatedVisibility(
-                                visible = resolvedError != null && uiState.threads.isNotEmpty(),
+                                visible = resolvedError != null && uiState.allVisibleThreads.isNotEmpty(),
                                 enter = PureMailMotion.expandEnter(),
                                 exit = PureMailMotion.shrinkExit(),
                             ) {
@@ -1208,8 +1220,13 @@ fun MailboxScreen(
                                     val deleteUndoMsg = stringResource(R.string.inbox_undo_moved_to_trash)
                                     val reportSpamUndoMsg = stringResource(R.string.inbox_undo_reported_spam)
                                     val notSpamUndoMsg = stringResource(R.string.inbox_undo_marked_not_spam)
+                                    val pinnedUndoMsg = stringResource(R.string.inbox_undo_pinned)
+                                    val unpinnedUndoMsg = stringResource(R.string.inbox_undo_unpinned)
                                     val unsnoozeUndoMsg = stringResource(R.string.snoozed_undo_unsnoozed)
                                     val rowPlacementSpec = PureMailMotion.defaultSpatialSpec<IntOffset>()
+                                    val isPinnedExpanded =
+                                        !settings.pinnedSectionCollapsed ||
+                                            (isFilterActive && effectiveFilterCriteria.pinned)
 
                                     LazyColumn(
                                         state = listState,
@@ -1242,6 +1259,176 @@ fun MailboxScreen(
                                                     onOpen = { onEditLocalDraft?.invoke(draft) },
                                                     onDiscard = { viewModel.discardLocalFallbackDraft(draft.id) },
                                                 )
+                                            }
+                                        }
+                                        if (uiState.pinnedThreads.isNotEmpty()) {
+                                            item(
+                                                key = "pinned_section_header",
+                                                contentType = "pinned_section_header",
+                                            ) {
+                                                PinnedSectionHeader(
+                                                    count = uiState.pinnedThreads.size,
+                                                    expanded = isPinnedExpanded,
+                                                    onToggle = {
+                                                        haptics.segmentTick()
+                                                        viewModel.togglePinnedSectionCollapsed()
+                                                    },
+                                                )
+                                            }
+                                            if (isPinnedExpanded) {
+                                                itemsIndexed(
+                                                    items = uiState.pinnedThreads,
+                                                    key = { _, thread -> "pinned_${thread.key}" },
+                                                    contentType = { _, _ -> "pinned_thread" },
+                                                ) { _, thread ->
+                                                    val isSelected = thread.key in uiState.selectedThreadKeys
+                                                    val activeThread = activeDetailTarget as? DetailPaneTarget.Thread
+                                                    val isActiveDetail =
+                                                        isTwoPane && !isSelectionMode &&
+                                                            activeThread != null &&
+                                                            thread.threadId == activeThread.threadId &&
+                                                            thread.mailboxId == activeThread.mailboxId
+                                                    val dotColor =
+                                                        if (showAccountDot) {
+                                                            accountColorById[thread.accountId]
+                                                        } else {
+                                                            null
+                                                        }
+                                                    val onPinnedRowClick =
+                                                        remember(
+                                                            thread.key,
+                                                            thread.threadId,
+                                                            thread.mailboxId,
+                                                            isSelectionMode,
+                                                        ) {
+                                                            {
+                                                                if (isSelectionMode) {
+                                                                    viewModel.toggleSelection(thread.key)
+                                                                } else {
+                                                                    lastAutoAdvancedFromTarget = null
+                                                                    val queue =
+                                                                        ThreadNavQueue.fromItems(
+                                                                            items =
+                                                                                latestThreads.map {
+                                                                                    ThreadQueueItem(
+                                                                                        threadId = it.threadId,
+                                                                                        mailboxId = it.mailboxId,
+                                                                                    )
+                                                                                },
+                                                                            selectedThreadId = thread.threadId,
+                                                                            selectedMailboxId = thread.mailboxId,
+                                                                        )
+                                                                    onOpenThread(thread.threadId, thread.mailboxId, queue)
+                                                                }
+                                                            }
+                                                        }
+                                                    val onPinnedRowLongClick =
+                                                        remember(thread.key) {
+                                                            { viewModel.toggleSelection(thread.key) }
+                                                        }
+                                                    val onPinnedRowToggleFlag =
+                                                        remember(thread) {
+                                                            { viewModel.toggleFlag(thread) }
+                                                        }
+                                                    val onPinnedRowSwipeAction =
+                                                        remember(
+                                                            thread,
+                                                            archiveUndoMsg,
+                                                            deleteUndoMsg,
+                                                            reportSpamUndoMsg,
+                                                            notSpamUndoMsg,
+                                                            pinnedUndoMsg,
+                                                            unpinnedUndoMsg,
+                                                        ) {
+                                                            { action: top.xihale.puremail.data.SwipeAction ->
+                                                                viewModel.performSwipeAction(
+                                                                    thread = thread,
+                                                                    action = action,
+                                                                    archiveUndoMessage = archiveUndoMsg,
+                                                                    deleteUndoMessage = deleteUndoMsg,
+                                                                    reportSpamUndoMessage = reportSpamUndoMsg,
+                                                                    notSpamUndoMessage = notSpamUndoMsg,
+                                                                    pinnedUndoMessage = pinnedUndoMsg,
+                                                                    unpinnedUndoMessage = unpinnedUndoMsg,
+                                                                )
+                                                            }
+                                                        }
+                                                    val onPinnedRowShowAttachments =
+                                                        remember(thread, onOpenAttachment) {
+                                                            if (onOpenAttachment != null && thread.attachments.size > 2) {
+                                                                { attachmentSheetThread = thread }
+                                                            } else {
+                                                                null
+                                                            }
+                                                        }
+                                                    val pinnedItemModifier =
+                                                        if (reduceMotion) {
+                                                            Modifier
+                                                        } else {
+                                                            Modifier.animateItem(
+                                                                fadeInSpec = null,
+                                                                placementSpec = rowPlacementSpec,
+                                                                fadeOutSpec = null,
+                                                            )
+                                                        }
+                                                    Surface(
+                                                        shape = MaterialTheme.shapes.medium,
+                                                        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                                                        shadowElevation = thingsPaperShadowElevation(),
+                                                        modifier =
+                                                            pinnedItemModifier
+                                                                .fillMaxWidth()
+                                                                .padding(
+                                                                    horizontal = OpenMailboxSpacing.sm,
+                                                                    vertical = 2.dp,
+                                                                ),
+                                                    ) {
+                                                        ThreadRow(
+                                                            thread = thread,
+                                                            isSelected = isSelected,
+                                                            isActiveDetail = isActiveDetail,
+                                                            isSelectionMode = isSelectionMode,
+                                                            accountDotColor = dotColor,
+                                                            showContactPicture = settings.contactPictures,
+                                                            timeFormat = settings.timeFormat,
+                                                            swipeLeftAction = settings.swipeLeft,
+                                                            swipeRightAction = settings.swipeRight,
+                                                            hapticsEnabled = settings.hapticsEnabled,
+                                                            onClick = onPinnedRowClick,
+                                                            onLongClick = onPinnedRowLongClick,
+                                                            onToggleFlag = onPinnedRowToggleFlag,
+                                                            onSwipeAction = onPinnedRowSwipeAction,
+                                                            onOpenAttachment = onOpenAttachment,
+                                                            onShowAttachments = onPinnedRowShowAttachments,
+                                                            onCopyVerificationCode = onCopyVerificationCode,
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            if (uiState.displayItems.isNotEmpty()) {
+                                                item(
+                                                    key = "inbox_section_header",
+                                                    contentType = "inbox_section_header",
+                                                ) {
+                                                    Column(modifier = Modifier.fillMaxWidth()) {
+                                                        Spacer(
+                                                            modifier =
+                                                                Modifier.height(
+                                                                    if (isPinnedExpanded) 20.dp else 12.dp,
+                                                                ),
+                                                        )
+                                                        Text(
+                                                            text = stringResource(R.string.inbox_section_inbox),
+                                                            style = MaterialTheme.typography.labelMedium,
+                                                            color = MaterialTheme.colorScheme.outline,
+                                                            modifier =
+                                                                Modifier.padding(
+                                                                    horizontal = OpenMailboxSpacing.lg,
+                                                                    vertical = OpenMailboxSpacing.xs,
+                                                                ),
+                                                        )
+                                                    }
+                                                }
                                             }
                                         }
                                         itemsIndexed(
@@ -1318,7 +1505,15 @@ fun MailboxScreen(
                                                             { viewModel.toggleFlag(thread) }
                                                         }
                                                     val onRowSwipeAction =
-                                                        remember(thread, archiveUndoMsg, deleteUndoMsg, reportSpamUndoMsg, notSpamUndoMsg) {
+                                                        remember(
+                                                            thread,
+                                                            archiveUndoMsg,
+                                                            deleteUndoMsg,
+                                                            reportSpamUndoMsg,
+                                                            notSpamUndoMsg,
+                                                            pinnedUndoMsg,
+                                                            unpinnedUndoMsg,
+                                                        ) {
                                                             { action: top.xihale.puremail.data.SwipeAction ->
                                                                 viewModel.performSwipeAction(
                                                                     thread = thread,
@@ -1327,6 +1522,8 @@ fun MailboxScreen(
                                                                     deleteUndoMessage = deleteUndoMsg,
                                                                     reportSpamUndoMessage = reportSpamUndoMsg,
                                                                     notSpamUndoMessage = notSpamUndoMsg,
+                                                                    pinnedUndoMessage = pinnedUndoMsg,
+                                                                    unpinnedUndoMessage = unpinnedUndoMsg,
                                                                 )
                                                             }
                                                         }
@@ -1486,6 +1683,14 @@ fun MailboxScreen(
                                                                             else -> resources.getString(R.string.inbox_undo_unflagged_count, count)
                                                                         }
                                                                     },
+                                                                    pinUndoMessage = { pinned, count ->
+                                                                        when {
+                                                                            pinned && count == 1 -> resources.getString(R.string.inbox_undo_pinned)
+                                                                            pinned -> resources.getQuantityString(R.plurals.inbox_undo_pinned_count, count, count)
+                                                                            count == 1 -> resources.getString(R.string.inbox_undo_unpinned)
+                                                                            else -> resources.getQuantityString(R.plurals.inbox_undo_unpinned_count, count, count)
+                                                                        }
+                                                                    },
                                                                 )
                                                             }
                                                         }
@@ -1572,9 +1777,9 @@ fun MailboxScreen(
                                         }
                                     }
 
-                                    if ((uiState.isLoading || uiState.isRefreshing) && uiState.threads.isEmpty() && visibleLocalDrafts.isEmpty()) {
+                                    if ((uiState.isLoading || uiState.isRefreshing) && uiState.allVisibleThreads.isEmpty() && visibleLocalDrafts.isEmpty()) {
                                         FullScreenExpressiveLoading(message = stringResource(R.string.inbox_loading_conversations))
-                                    } else if (uiState.threads.isEmpty() && visibleLocalDrafts.isEmpty() && resolvedError != null) {
+                                    } else if (uiState.allVisibleThreads.isEmpty() && visibleLocalDrafts.isEmpty() && resolvedError != null) {
                                         ErrorState(
                                             icon = Icons.Outlined.CloudOff,
                                             title = stringResource(R.string.inbox_error_title),
@@ -1583,11 +1788,12 @@ fun MailboxScreen(
                                             isRetrying = uiState.isRefreshing,
                                             modifier = Modifier.fillMaxSize(),
                                         )
-                                    } else if (uiState.threads.isEmpty() && visibleLocalDrafts.isEmpty()) {
+                                    } else if (uiState.allVisibleThreads.isEmpty() && visibleLocalDrafts.isEmpty()) {
                                         val onlyUnreadOrAccount =
                                             isFilterActive &&
                                                 effectiveFilterCriteria.unread &&
                                                 !effectiveFilterCriteria.flagged &&
+                                                !effectiveFilterCriteria.pinned &&
                                                 !effectiveFilterCriteria.toMe &&
                                                 !effectiveFilterCriteria.ccMe &&
                                                 !effectiveFilterCriteria.withAttachment &&
@@ -1685,12 +1891,16 @@ fun MailboxScreen(
                                     },
                         ) {
                             val anyUnread =
-                                remember(uiState.threads, uiState.selectedThreadKeys) {
-                                    uiState.threads.any { it.key in uiState.selectedThreadKeys && it.unreadCount > 0 }
+                                remember(uiState.pinnedThreads, uiState.threads, uiState.selectedThreadKeys) {
+                                    uiState.allVisibleThreads.any { it.key in uiState.selectedThreadKeys && it.unreadCount > 0 }
+                                }
+                            val anyUnpinned =
+                                remember(uiState.pinnedThreads, uiState.threads, uiState.selectedThreadKeys) {
+                                    uiState.allVisibleThreads.any { it.key in uiState.selectedThreadKeys && !it.isPinned }
                                 }
                             val hasMultipleSelectedAccounts =
-                                remember(uiState.threads, uiState.selectedThreadKeys) {
-                                    uiState.threads
+                                remember(uiState.pinnedThreads, uiState.threads, uiState.selectedThreadKeys) {
+                                    uiState.allVisibleThreads
                                         .asSequence()
                                         .filter { it.key in uiState.selectedThreadKeys }
                                         .map { it.accountId }
@@ -1822,6 +2032,34 @@ fun MailboxScreen(
                                     },
                                 ) {
                                     Icon(Icons.Outlined.StarOutline, contentDescription = stringResource(R.string.inbox_action_toggle_flag))
+                                }
+                                IconButton(
+                                    onClick = {
+                                        haptics.segmentTick()
+                                        viewModel.batchTogglePin { shouldPin, count ->
+                                            if (shouldPin) {
+                                                if (count == 1) {
+                                                    resources.getString(R.string.inbox_undo_pinned)
+                                                } else {
+                                                    resources.getQuantityString(R.plurals.inbox_undo_pinned_count, count, count)
+                                                }
+                                            } else {
+                                                if (count == 1) {
+                                                    resources.getString(R.string.inbox_undo_unpinned)
+                                                } else {
+                                                    resources.getQuantityString(R.plurals.inbox_undo_unpinned_count, count, count)
+                                                }
+                                            }
+                                        }
+                                    },
+                                ) {
+                                    Icon(
+                                        imageVector = if (anyUnpinned) Icons.Outlined.PushPin else Icons.Rounded.PushPin,
+                                        contentDescription =
+                                            stringResource(
+                                                if (anyUnpinned) R.string.inbox_action_pin else R.string.inbox_action_unpin,
+                                            ),
+                                    )
                                 }
                                 IconButton(
                                     onClick = {
@@ -2473,6 +2711,7 @@ internal fun ActiveFiltersBar(
     val scopedCriteria = remember(criteria, scope) { criteria.scopedFor(scope) }
     val unreadLabel = stringResource(R.string.filter_unread)
     val flaggedLabel = stringResource(R.string.filter_flagged)
+    val pinnedLabel = stringResource(R.string.filter_pinned)
     val toMeLabel = stringResource(R.string.filter_to_me)
     val ccMeLabel = stringResource(R.string.filter_cc_me)
     val attachmentsLabel = stringResource(R.string.filter_attachments)
@@ -2490,6 +2729,7 @@ internal fun ActiveFiltersBar(
             accounts,
             unreadLabel,
             flaggedLabel,
+            pinnedLabel,
             toMeLabel,
             ccMeLabel,
             attachmentsLabel,
@@ -2512,6 +2752,15 @@ internal fun ActiveFiltersBar(
                             key = "flagged",
                             label = flaggedLabel,
                             onRemove = { onUpdateCriteria(criteria.copy(flagged = false)) },
+                        ),
+                    )
+                }
+                if (scopedCriteria.pinned) {
+                    add(
+                        ActiveFilterChipItem(
+                            key = "pinned",
+                            label = pinnedLabel,
+                            onRemove = { onUpdateCriteria(criteria.copy(pinned = false)) },
                         ),
                     )
                 }
@@ -3099,6 +3348,67 @@ private fun SheetPaperItem(
         modifier = modifier.fillMaxWidth(),
         content = content,
     )
+}
+
+@Composable
+private fun PinnedSectionHeader(
+    count: Int,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val reduceMotion = LocalReduceMotion.current
+    val targetRotation = if (expanded) 0f else -90f
+    val animatedRotation by animateFloatAsState(
+        targetValue = targetRotation,
+        animationSpec = PureMailMotion.defaultEffectsSpec(),
+        label = "pinnedSectionChevronRotation",
+    )
+    val chevronRotation = if (reduceMotion) targetRotation else animatedRotation
+    val stateDesc =
+        stringResource(
+            if (expanded) R.string.inbox_cd_pinned_expanded else R.string.inbox_cd_pinned_collapsed,
+        )
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .heightIn(min = StationeryMinTouchTarget)
+                .semantics { stateDescription = stateDesc }
+                .clickable(role = Role.Button, onClick = onToggle)
+                .padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.xs),
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.PushPin,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(18.dp),
+        )
+        Spacer(Modifier.width(OpenMailboxSpacing.sm))
+        Text(
+            text = stringResource(R.string.inbox_section_pinned),
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        Spacer(Modifier.width(OpenMailboxSpacing.xs))
+        Text(
+            text = count.toString(),
+            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.weight(1f))
+        Icon(
+            imageVector = Icons.Rounded.ExpandMore,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier =
+                Modifier
+                    .size(20.dp)
+                    .graphicsLayer { rotationZ = chevronRotation },
+        )
+    }
 }
 
 /**

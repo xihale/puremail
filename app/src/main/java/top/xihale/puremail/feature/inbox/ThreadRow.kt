@@ -90,6 +90,7 @@ import top.xihale.puremail.ui.icons.InsertDriveFile
 import top.xihale.puremail.ui.icons.MarkEmailRead
 import top.xihale.puremail.ui.icons.MarkEmailUnread
 import top.xihale.puremail.ui.icons.PictureAsPdf
+import top.xihale.puremail.ui.icons.PushPin
 import top.xihale.puremail.ui.icons.ReportGmailerrorred
 import top.xihale.puremail.ui.icons.StarOutline
 import top.xihale.puremail.ui.icons.VideoFile
@@ -298,6 +299,7 @@ private fun ThreadRowContent(
         buildList {
             if (isUnread) add(stringResource(R.string.filter_unread))
             if (thread.isFlagged) add(stringResource(R.string.filter_flagged))
+            if (thread.isPinned) add(stringResource(R.string.filter_pinned))
             if (isSelected) add(stringResource(R.string.inbox_cd_selected))
         }.joinToString(separator = ", ")
 
@@ -695,6 +697,10 @@ internal fun swipeActionContentDescription(
             stringResource(R.string.inbox_cd_flag)
         }
 
+        SwipeAction.PIN -> {
+            stringResource(R.string.inbox_action_toggle_pin)
+        }
+
         SwipeAction.REMIND -> {
             stringResource(R.string.inbox_swipe_remind)
         }
@@ -747,6 +753,14 @@ private fun swipeActionStyle(
                 MaterialTheme.colorScheme.tertiaryContainer,
                 MaterialTheme.colorScheme.onTertiaryContainer,
                 Icons.Outlined.StarOutline,
+            )
+        }
+
+        SwipeAction.PIN -> {
+            Triple(
+                MaterialTheme.colorScheme.primaryContainer,
+                MaterialTheme.colorScheme.onPrimaryContainer,
+                Icons.Outlined.PushPin,
             )
         }
 

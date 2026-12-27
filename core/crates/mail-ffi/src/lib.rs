@@ -393,6 +393,8 @@ pub struct ThreadSummary {
     pub message_count: u32,
     pub unread_count: u32,
     pub is_flagged: bool,
+    pub is_pinned: bool,
+    pub pinned_at: Option<f64>,
     pub has_attachment: bool,
     pub attachments: Vec<ThreadAttachmentPreview>,
     pub last_received_at: f64,
@@ -820,6 +822,7 @@ pub enum Keyword {
     Seen,
     Flagged,
     Answered,
+    Pinned,
 }
 
 #[derive(Debug, Clone, uniffi::Enum)]
@@ -1010,6 +1013,7 @@ pub enum ThreadScope {
 pub struct ThreadFilter {
     pub unread: bool,
     pub flagged: bool,
+    pub pinned: bool,
     pub to_me: bool,
     pub cc_me: bool,
     pub with_attachment: bool,
@@ -1025,6 +1029,7 @@ impl TryFrom<ThreadFilter> for mail_model::ThreadFilter {
         Ok(Self {
             unread: filter.unread,
             flagged: filter.flagged,
+            pinned: filter.pinned,
             to_me: filter.to_me,
             cc_me: filter.cc_me,
             with_attachment: filter.with_attachment,
@@ -1355,6 +1360,8 @@ impl From<mail_model::ThreadSummary> for ThreadSummary {
             message_count: thread.message_count,
             unread_count: thread.unread_count,
             is_flagged: thread.is_flagged,
+            is_pinned: thread.is_pinned,
+            pinned_at: thread.pinned_at.map(|at| at as f64),
             has_attachment: thread.has_attachment,
             attachments: thread
                 .attachments
@@ -1409,6 +1416,7 @@ impl From<Keyword> for mail_model::Keyword {
             Keyword::Seen => mail_model::Keyword::Seen,
             Keyword::Flagged => mail_model::Keyword::Flagged,
             Keyword::Answered => mail_model::Keyword::Answered,
+            Keyword::Pinned => mail_model::Keyword::Pinned,
         }
     }
 }
@@ -2003,6 +2011,28 @@ impl MailCore {
             next_cursor: page.next_cursor,
             raw_thread_count: page.raw_thread_count,
         })
+    }
+
+    pub async fn list_pinned_threads(
+        &self,
+        scope: ThreadScope,
+        filter: ThreadFilter,
+        category: Option<Category>,
+    ) -> CoreResult<Vec<ThreadSummary>> {
+        let filter = mail_model::ThreadFilter::try_from(filter)?;
+        let scope = match scope {
+            ThreadScope::Unified => mail_model::ThreadScope::Unified,
+            ThreadScope::Mailbox { mailbox_id } => {
+                mail_model::ThreadScope::Mailbox(parse_id(&mailbox_id)?)
+            }
+            ThreadScope::Snoozed => mail_model::ThreadScope::Snoozed,
+        };
+        Ok(convert_all(
+            self.blocking(move |engine| {
+                engine.list_pinned_threads(scope, &filter, category.map(Into::into))
+            })
+            .await?,
+        ))
     }
 
     pub async fn get_burst_bundle(

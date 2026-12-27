@@ -110,6 +110,7 @@ data class MailboxUiState(
     val scope: ThreadScope = ThreadScope.Unified,
     val selectedCategory: Category = Category.PRIMARY,
     val displayItems: List<InboxListItem> = emptyList(),
+    val pinnedThreads: List<ThreadSummary> = emptyList(),
     val threads: List<ThreadSummary> = emptyList(),
     val rawThreadCount: Int = 0,
     val nextCursor: String? = null,
@@ -133,6 +134,8 @@ data class MailboxUiState(
         get() = pagination is PaginationState.LoadingOlderFromServer
     val hasReachedServerEnd: Boolean
         get() = pagination is PaginationState.ReachedServerEnd
+    val allVisibleThreads: List<ThreadSummary>
+        get() = if (pinnedThreads.isEmpty()) threads else pinnedThreads + threads
 }
 
 @OptIn(FlowPreview::class)
@@ -339,8 +342,41 @@ class MailboxViewModel(
                     expectedGeneration = scopeGeneration,
                 )
             }
+            if (isInboxScope(initialScope)) {
+                refreshPinnedThreadsAsync(
+                    scope = initialScope,
+                    filter = initialFilter,
+                    category = initialCategory,
+                    expectedGeneration = scopeGeneration,
+                )
+            }
         } else {
             loadThreads(showLoading = true)
+        }
+    }
+
+    private fun refreshPinnedThreadsAsync(
+        scope: ThreadScope,
+        filter: ThreadFilter,
+        category: Category?,
+        expectedGeneration: Long,
+    ) {
+        viewModelScope.launch {
+            val pinned =
+                runSuspendCatching {
+                    mailRepository.listPinnedThreads(
+                        scope = scope,
+                        filter = filter,
+                        category = category,
+                    )
+                }.getOrNull() ?: return@launch
+            if (scopeGeneration != expectedGeneration) return@launch
+            _uiState.update { current ->
+                if (scopeGeneration != expectedGeneration || current.scope != scope) {
+                    return@update current
+                }
+                current.copy(pinnedThreads = pinned)
+            }
         }
     }
 
@@ -440,6 +476,7 @@ class MailboxViewModel(
                 selectedCategory = category,
                 showEmptyMailboxDialog = false,
                 displayItems = cached?.items ?: it.displayItems,
+                pinnedThreads = if (scope == it.scope && category == it.selectedCategory) it.pinnedThreads else emptyList(),
                 threads = cachedThreads ?: it.threads,
                 rawThreadCount = cached?.rawThreadCount ?: it.rawThreadCount,
                 nextCursor = cached?.nextCursor,
@@ -917,20 +954,47 @@ class MailboxViewModel(
             )
         val shouldReset = resetToHead || lastLoadedSnapshotKey != snapshotKey
         try {
+            val isInbox = isInboxScope(targetScope)
             val result =
                 runSuspendCatching {
-                    mailRepository.listInboxItems(
-                        scope = targetScope,
-                        filter = filter,
-                        category = category,
-                        cursor = null,
-                        limit = DEFAULT_PAGE_SIZE,
-                        burstConfig = burstConfig,
-                    )
+                    coroutineScope {
+                        val pinnedDeferred =
+                            async {
+                                if (isInbox) {
+                                    mailRepository.listPinnedThreads(
+                                        scope = targetScope,
+                                        filter = filter,
+                                        category = category,
+                                    )
+                                } else {
+                                    emptyList()
+                                }
+                            }
+                        val pageDeferred =
+                            async {
+                                if (isInbox && filter.pinned) {
+                                    InboxListPage(
+                                        items = emptyList(),
+                                        rawThreadCount = 0,
+                                        nextCursor = null,
+                                    )
+                                } else {
+                                    mailRepository.listInboxItems(
+                                        scope = targetScope,
+                                        filter = filter,
+                                        category = category,
+                                        cursor = null,
+                                        limit = DEFAULT_PAGE_SIZE,
+                                        burstConfig = burstConfig,
+                                    )
+                                }
+                            }
+                        Pair(pinnedDeferred.await(), pageDeferred.await())
+                    }
                 }
             if (scopeGeneration != expectedGeneration) return
             result
-                .onSuccess { page ->
+                .onSuccess { (pinnedThreads, page) ->
                     if (scopeGeneration != expectedGeneration) return
                     val headThreads = flattenDisplayItems(page.items)
                     _uiState.update { current ->
@@ -950,9 +1014,12 @@ class MailboxViewModel(
                             lastLoadedSnapshotKey = snapshotKey
                             lastObservedCursor = page.nextCursor
                             hasLoadedAdditionalPages = false
-                            val validKeys = headThreads.mapTo(HashSet()) { it.key }
+                            val validKeys =
+                                (pinnedThreads.asSequence() + headThreads.asSequence())
+                                    .mapTo(HashSet()) { it.key }
                             return@update current.copy(
                                 displayItems = page.items,
+                                pinnedThreads = pinnedThreads,
                                 threads = headThreads,
                                 rawThreadCount = page.rawThreadCount,
                                 nextCursor = page.nextCursor,
@@ -966,10 +1033,11 @@ class MailboxViewModel(
                         val headBoundaryKey = headBoundarySortKey(headThreads, targetScope)
                         val headItemKeys = page.items.mapTo(HashSet()) { it.listKey }
                         val headThreadKeys = headThreads.mapTo(HashSet()) { it.key }
+                        val pinnedThreadKeys = pinnedThreads.mapTo(HashSet()) { it.key }
                         val retainedTailItems =
                             current.displayItems.filter { item ->
                                 item.listKey !in headItemKeys &&
-                                    item.memberThreads.none { it.key in headThreadKeys } &&
+                                    item.memberThreads.none { it.key in headThreadKeys || it.key in pinnedThreadKeys } &&
                                     isOlderThanOrAtHeadBoundary(item, targetScope, headBoundaryKey)
                             }
                         val mergedItems =
@@ -995,9 +1063,12 @@ class MailboxViewModel(
                             hasLoadedAdditionalPages = false
                             lastObservedCursor = page.nextCursor
                         }
-                        val validKeys = mergedThreads.mapTo(HashSet()) { it.key }
+                        val validKeys =
+                            (pinnedThreads.asSequence() + mergedThreads.asSequence())
+                                .mapTo(HashSet()) { it.key }
                         current.copy(
                             displayItems = mergedItems,
+                            pinnedThreads = pinnedThreads,
                             threads = mergedThreads,
                             rawThreadCount = mergedThreads.size,
                             nextCursor = mergedNextCursor,
@@ -1248,9 +1319,11 @@ class MailboxViewModel(
                     }
                 }
             }
+            val updatedPinned = current.pinnedThreads.filter { it.key !in threadKeys }
             val updatedThreads = flattenDisplayItems(updatedItems)
             current.copy(
                 displayItems = updatedItems,
+                pinnedThreads = updatedPinned,
                 threads = updatedThreads,
                 rawThreadCount = updatedThreads.size,
                 selectedThreadKeys = current.selectedThreadKeys - threadKeys,
@@ -1294,9 +1367,19 @@ class MailboxViewModel(
                         }
                     }
                 }
+            val updatedPinned =
+                current.pinnedThreads.map { pinned ->
+                    if (pinned.key in threadKeys) {
+                        changed = true
+                        transform(pinned)
+                    } else {
+                        pinned
+                    }
+                }
             if (!changed) return@update current
             current.copy(
                 displayItems = updatedItems,
+                pinnedThreads = updatedPinned,
                 threads = flattenDisplayItems(updatedItems),
             )
         }
@@ -1340,6 +1423,7 @@ class MailboxViewModel(
         notSpamUndoMessage: String = "${bundle.threadCount} moved to Inbox",
         markReadUndoMessage: ((Boolean, Int) -> String)? = null,
         flagUndoMessage: ((Boolean, Int) -> String)? = null,
+        pinUndoMessage: ((Boolean, Int) -> String)? = null,
     ) {
         when (action) {
             SwipeAction.ARCHIVE -> {
@@ -1371,6 +1455,13 @@ class MailboxViewModel(
                 toggleBundleFlag(
                     bundle = bundle,
                     undoMessage = flagUndoMessage,
+                )
+            }
+
+            SwipeAction.PIN -> {
+                toggleBundlePin(
+                    bundle = bundle,
+                    undoMessage = pinUndoMessage,
                 )
             }
 
@@ -1516,6 +1607,29 @@ class MailboxViewModel(
         }
     }
 
+    fun toggleBundlePin(
+        bundle: InboxListItem.BurstBundle,
+        undoMessage: ((Boolean, Int) -> String)? = null,
+    ) {
+        if (bundle.threads.isEmpty()) return
+        val shouldPin = bundle.threads.any { !it.isPinned }
+        val resolvedUndoMessage =
+            undoMessage?.invoke(shouldPin, bundle.threads.size)
+                ?: if (shouldPin) "Pinned ${bundle.threads.size}" else "Unpinned ${bundle.threads.size}"
+        viewModelScope.launch {
+            runSuspendCatching {
+                mailRepository.setThreadsKeywordsWithUndo(
+                    threads = bundle.threads,
+                    add = if (shouldPin) listOf(Keyword.PINNED) else emptyList(),
+                    remove = if (shouldPin) emptyList() else listOf(Keyword.PINNED),
+                    undoMessage = resolvedUndoMessage,
+                )
+            }.onSuccess {
+                requestSoftReload()
+            }.onFailure { err -> reportError(err, R.string.thread_error_update_pin) }
+        }
+    }
+
     fun unbundleBurst(
         bundle: InboxListItem.BurstBundle,
         undoMessage: String = DEFAULT_UNBUNDLE_UNDO_MESSAGE,
@@ -1590,6 +1704,8 @@ class MailboxViewModel(
         deleteUndoMessage: String = "Moved to Trash",
         reportSpamUndoMessage: String = "Reported as spam",
         notSpamUndoMessage: String = "Moved to Inbox",
+        pinnedUndoMessage: String = "Pinned to top",
+        unpinnedUndoMessage: String = "Unpinned",
     ) {
         when (action) {
             SwipeAction.ARCHIVE -> {
@@ -1614,6 +1730,14 @@ class MailboxViewModel(
 
             SwipeAction.FLAG -> {
                 toggleFlag(thread)
+            }
+
+            SwipeAction.PIN -> {
+                togglePin(
+                    thread = thread,
+                    pinnedUndoMessage = pinnedUndoMessage,
+                    unpinnedUndoMessage = unpinnedUndoMessage,
+                )
             }
 
             SwipeAction.REMIND -> {
@@ -1756,6 +1880,34 @@ class MailboxViewModel(
         }
     }
 
+    fun togglePinnedSectionCollapsed() {
+        val next = !settingsRepository.settings.value.pinnedSectionCollapsed
+        viewModelScope.launch {
+            settingsRepository.setPinnedSectionCollapsed(next)
+        }
+    }
+
+    fun togglePin(
+        thread: ThreadSummary,
+        pinnedUndoMessage: String = "Pinned to top",
+        unpinnedUndoMessage: String = "Unpinned",
+    ) {
+        val shouldPin = !thread.isPinned
+        val undoMessage = if (shouldPin) pinnedUndoMessage else unpinnedUndoMessage
+        viewModelScope.launch {
+            runSuspendCatching {
+                mailRepository.setThreadsKeywordsWithUndo(
+                    threads = listOf(thread),
+                    add = if (shouldPin) listOf(Keyword.PINNED) else emptyList(),
+                    remove = if (shouldPin) emptyList() else listOf(Keyword.PINNED),
+                    undoMessage = undoMessage,
+                )
+            }.onSuccess {
+                requestSoftReload()
+            }.onFailure { err -> reportError(err, R.string.thread_error_update_pin) }
+        }
+    }
+
     // --- Multi-Select Mode ---
 
     fun toggleSelection(threadKey: String) {
@@ -1778,7 +1930,10 @@ class MailboxViewModel(
 
     fun selectAll() {
         _uiState.update { current ->
-            current.copy(selectedThreadKeys = current.threads.mapTo(LinkedHashSet()) { it.key })
+            val allKeys =
+                (current.pinnedThreads.asSequence() + current.threads.asSequence())
+                    .mapTo(LinkedHashSet()) { it.key }
+            current.copy(selectedThreadKeys = allKeys)
         }
     }
 
@@ -1982,6 +2137,34 @@ class MailboxViewModel(
                 }
                 requestSoftReload()
             }.onFailure { err -> reportError(err, R.string.thread_error_update_flag) }
+        }
+    }
+
+    fun batchTogglePin(
+        undoMessage: ((Boolean, Int) -> String)? = null,
+    ) {
+        val selected = selectedThreads()
+        if (selected.isEmpty()) return
+        val shouldPin = selected.any { !it.isPinned }
+        val resolvedUndoMessage =
+            undoMessage?.invoke(shouldPin, selected.size) ?: when {
+                shouldPin && selected.size == 1 -> "Pinned to top"
+                shouldPin -> "Pinned ${selected.size}"
+                selected.size == 1 -> "Unpinned"
+                else -> "Unpinned ${selected.size}"
+            }
+        clearSelection()
+        viewModelScope.launch {
+            runSuspendCatching {
+                mailRepository.setThreadsKeywordsWithUndo(
+                    threads = selected,
+                    add = if (shouldPin) listOf(Keyword.PINNED) else emptyList(),
+                    remove = if (shouldPin) emptyList() else listOf(Keyword.PINNED),
+                    undoMessage = resolvedUndoMessage,
+                )
+            }.onSuccess {
+                requestSoftReload()
+            }.onFailure { err -> reportError(err, R.string.thread_error_update_pin) }
         }
     }
 
@@ -2260,7 +2443,9 @@ class MailboxViewModel(
 
     private fun selectedThreads(): List<ThreadSummary> {
         val keys = _uiState.value.selectedThreadKeys
-        return _uiState.value.threads.filter { it.key in keys }
+        return _uiState.value.allVisibleThreads
+            .filter { it.key in keys }
+            .distinctBy { it.key }
     }
 
     private fun activeCategoryFor(

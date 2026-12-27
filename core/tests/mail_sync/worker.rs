@@ -288,6 +288,7 @@ impl FakeImap {
             uid_validity: Some(mb.uid_validity),
             uid_next: Some(mb.uid_next),
             highest_modseq: mb.highest_modseq,
+            supports_pinned_keyword: true,
         }
     }
 }

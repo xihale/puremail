@@ -38,6 +38,7 @@ enum class SwipeAction {
     DELETE,
     MARK_READ,
     FLAG,
+    PIN,
     REMIND,
     REPORT_SPAM,
     NONE,
@@ -109,13 +110,14 @@ data class AccountIdentity(
 data class FilterCriteria(
     val unread: Boolean = false,
     val flagged: Boolean = false,
+    val pinned: Boolean = false,
     val toMe: Boolean = false,
     val ccMe: Boolean = false,
     val withAttachment: Boolean = false,
     val since: Double? = null,
     val accountIds: List<String> = emptyList(),
 ) {
-    fun isEmpty(): Boolean = !unread && !flagged && !toMe && !ccMe && !withAttachment && since == null && accountIds.isEmpty()
+    fun isEmpty(): Boolean = !unread && !flagged && !pinned && !toMe && !ccMe && !withAttachment && since == null && accountIds.isEmpty()
 
     fun scopedFor(scope: ThreadScope): FilterCriteria =
         when (scope) {
@@ -127,6 +129,7 @@ data class FilterCriteria(
         ThreadFilter(
             unread = unread,
             flagged = flagged,
+            pinned = pinned,
             toMe = toMe,
             ccMe = ccMe,
             withAttachment = withAttachment,
@@ -165,6 +168,7 @@ data class UserSettings(
     val notificationCategories: Set<Category> = setOf(Category.PRIMARY, Category.TRANSACTIONS),
     val silentNotificationCategories: Set<Category> = setOf(Category.UPDATES, Category.PROMOTIONS),
     val categoriesEnabled: Boolean = true,
+    val pinnedSectionCollapsed: Boolean = false,
     val collapsedIds: Set<String> = emptySet(),
     val accountOrder: List<String> = emptyList(),
     val filterEnabled: Boolean = false,
@@ -410,6 +414,8 @@ interface SettingsRepository {
     }
 
     suspend fun setCategoriesEnabled(enabled: Boolean) = update { it.copy(categoriesEnabled = enabled) }
+
+    suspend fun setPinnedSectionCollapsed(collapsed: Boolean) = update { it.copy(pinnedSectionCollapsed = collapsed) }
 
     suspend fun toggleCollapsed(id: String) =
         update { current ->

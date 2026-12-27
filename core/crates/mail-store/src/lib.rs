@@ -72,6 +72,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("migrations/0044_stream_notification_active_burst_index.sql"),
     include_str!("migrations/0045_fk_cascade_indexes.sql"),
     include_str!("migrations/0046_email_templates.sql"),
+    include_str!("migrations/0047_pinned_threads.sql"),
 ];
 
 pub struct Store {
