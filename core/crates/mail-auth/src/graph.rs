@@ -1,15 +1,25 @@
+use std::io::Write;
+use std::sync::Arc;
 use std::time::Duration;
 
-use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
+use base64::write::EncoderStringWriter;
 use mail_model::{Error, Result};
 use serde::Deserialize;
 
 const SEND_MAIL_URL: &str = "https://graph.microsoft.com/v1.0/me/sendMail";
 const TIMEOUT: Duration = Duration::from_secs(120);
 
-fn request_body(mime: &[u8]) -> String {
-    STANDARD.encode(mime)
+fn request_body(prefix: Option<&[u8]>, mime: &[u8]) -> String {
+    let total_len = prefix.map_or(0, <[u8]>::len).saturating_add(mime.len());
+    let capacity = base64::encoded_len(total_len, true).unwrap_or(0);
+    let mut encoder =
+        EncoderStringWriter::from_consumer(String::with_capacity(capacity), &STANDARD);
+    if let Some(prefix) = prefix {
+        let _ = encoder.write_all(prefix);
+    }
+    let _ = encoder.write_all(mime);
+    encoder.into_inner()
 }
 
 #[derive(Deserialize)]
@@ -36,10 +46,12 @@ fn send_result(status: u16, body: &str) -> Result<()> {
     }
 }
 
-pub async fn send_mail(access_token: &str, mime: &[u8]) -> Result<()> {
+pub async fn send_mail(access_token: &str, prefix: Option<Vec<u8>>, mime: Arc<[u8]>) -> Result<()> {
     let authorization = format!("Bearer {access_token}");
-    let body = request_body(mime);
     let (status, answer) = tokio::task::spawn_blocking(move || {
+        let body = request_body(prefix.as_deref(), &mime);
+        drop(prefix);
+        drop(mime);
         let agent = crate::http::agent(SEND_MAIL_URL, TIMEOUT);
         let mut response = agent
             .post(SEND_MAIL_URL)
