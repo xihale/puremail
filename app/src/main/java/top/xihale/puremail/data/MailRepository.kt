@@ -2324,8 +2324,6 @@ class MailRepository(
         )
     }
 
-    suspend fun hasScheduledDigestActivity(): Boolean = withContext(ioDispatcher) { gateway.hasScheduledDigestActivity() }
-
     suspend fun enqueueDigestItem(
         accountId: String,
         emailId: String,

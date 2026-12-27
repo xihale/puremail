@@ -250,16 +250,9 @@ class DefaultAppContainer(
     }
 
     override suspend fun reconcileBackgroundSync(settings: UserSettings) {
-        val hasDigestStreams =
-            if (settings.notificationsEnabled && !settings.notificationDigestEnabled) {
-                runSuspendCatching { mailRepository.hasScheduledDigestActivity() }.getOrDefault(false)
-            } else {
-                false
-            }
         syncScheduler.reconcile(
             settings = settings,
             mailRepository = mailRepository,
-            hasDigestStreams = hasDigestStreams,
         )
     }
 
