@@ -20,6 +20,7 @@ import top.xihale.puremail.core.MailboxRole
 import top.xihale.puremail.core.ThreadScope
 import top.xihale.puremail.core.ThreadSummary
 import top.xihale.puremail.data.TimeFormatPreference
+import top.xihale.puremail.data.UserSettings
 import top.xihale.puremail.util.runSuspendCatching
 import java.time.Instant
 import java.time.LocalDate
@@ -46,7 +47,15 @@ data class PureMailWidgetSnapshot(
     val useDynamicColor: Boolean = false,
     val pureDark: Boolean = false,
     val isSyncing: Boolean = false,
-)
+    val syncStartedAtEpochMillis: Long = 0L,
+) {
+    fun isEffectivelySyncing(nowEpochMillis: Long = System.currentTimeMillis()): Boolean {
+        if (!isSyncing) return false
+        if (syncStartedAtEpochMillis <= 0L) return false
+        val elapsedMillis = nowEpochMillis - syncStartedAtEpochMillis
+        return elapsedMillis in 0L..PureMailWidgetUpdater.SYNC_STATE_EXPIRY_MS
+    }
+}
 
 /**
  * Coordinates snapshot loading and Glance AppWidget state pushes so active widget sessions
@@ -55,6 +64,7 @@ data class PureMailWidgetSnapshot(
 object PureMailWidgetUpdater {
     private const val TAG = "PureMailWidgetUpdater"
     const val MAX_WIDGET_THREADS = 5
+    const val SYNC_STATE_EXPIRY_MS = 90_000L
     private const val SETTINGS_LOAD_TIMEOUT_MS = 2_000L
 
     val KEY_SNAPSHOT_JSON = stringPreferencesKey("puremail_widget_snapshot_json")
@@ -85,15 +95,8 @@ object PureMailWidgetUpdater {
         val settings = container.settingsRepository.settings.value
 
         // Fail closed if settings have not finished loading or App Lock is enabled.
-        if (!settingsLoaded || settings.appLockEnabled) {
-            return PureMailWidgetSnapshot(
-                isLocked = true,
-                hasAccounts = true,
-                unreadCount = 0,
-                threads = emptyList(),
-                useDynamicColor = settings.dynamicColor,
-                pureDark = settings.pureDark,
-            )
+        resolveLockedSnapshotOrNull(settingsLoaded = settingsLoaded, settings = settings)?.let {
+            return it
         }
 
         if (!container.mailRepository.isBooted.value) {
@@ -166,6 +169,40 @@ object PureMailWidgetUpdater {
         )
     }
 
+    internal fun resolveLockedSnapshotOrNull(
+        settingsLoaded: Boolean,
+        settings: UserSettings,
+    ): PureMailWidgetSnapshot? {
+        if (!settingsLoaded || settings.appLockEnabled) {
+            return PureMailWidgetSnapshot(
+                isLocked = true,
+                hasAccounts = true,
+                unreadCount = 0,
+                threads = emptyList(),
+                useDynamicColor = settings.dynamicColor,
+                pureDark = settings.pureDark,
+            )
+        }
+        return null
+    }
+
+    internal fun applySyncingState(
+        snapshot: PureMailWidgetSnapshot,
+        isSyncing: Boolean,
+        nowEpochMillis: Long = System.currentTimeMillis(),
+    ): PureMailWidgetSnapshot =
+        if (snapshot.isLocked || !isSyncing) {
+            snapshot.copy(
+                isSyncing = false,
+                syncStartedAtEpochMillis = 0L,
+            )
+        } else {
+            snapshot.copy(
+                isSyncing = true,
+                syncStartedAtEpochMillis = nowEpochMillis,
+            )
+        }
+
     /**
      * Marks active [PureMailInboxWidget] snapshots with [isSyncing] so manual refresh taps can
      * render immediate progress feedback before [SyncWorker] completes and pushes a fresh snapshot.
@@ -173,6 +210,7 @@ object PureMailWidgetUpdater {
     suspend fun setSyncingState(
         context: Context,
         isSyncing: Boolean,
+        nowEpochMillis: Long = System.currentTimeMillis(),
     ) {
         val appContext = context.applicationContext
         runSuspendCatching {
@@ -193,11 +231,11 @@ object PureMailWidgetUpdater {
                         ?: fallbackSnapshot
                         ?: loadWidgetSnapshot(appContext).also { fallbackSnapshot = it }
                 val updatedSnapshot =
-                    if (baseSnapshot.isLocked) {
-                        baseSnapshot.copy(isSyncing = false)
-                    } else {
-                        baseSnapshot.copy(isSyncing = isSyncing)
-                    }
+                    applySyncingState(
+                        snapshot = baseSnapshot,
+                        isSyncing = isSyncing,
+                        nowEpochMillis = nowEpochMillis,
+                    )
                 val encoded = encodeSnapshot(updatedSnapshot)
                 if (currentEncoded == encoded) continue
 

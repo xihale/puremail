@@ -340,13 +340,14 @@ private fun CompactInboxWidget(
             verticalAlignment = Alignment.CenterVertically,
             horizontalAlignment = Alignment.End,
         ) {
+            val isSyncing = snapshot.isEffectivelySyncing()
             WidgetIconActionButton(
                 iconRes = R.drawable.ic_widget_refresh,
                 contentDescription = context.getString(R.string.widget_action_refresh),
                 backgroundColor = GlanceTheme.colors.secondaryContainer,
                 iconTint = GlanceTheme.colors.onSecondaryContainer,
-                onClick = if (snapshot.isSyncing) null else actionRunCallback<RefreshInboxWidgetAction>(),
-                isLoading = snapshot.isSyncing,
+                onClick = if (isSyncing) null else actionRunCallback<RefreshInboxWidgetAction>(),
+                isLoading = isSyncing,
             )
             WidgetIconActionButton(
                 iconRes = R.drawable.ic_widget_compose,
@@ -417,13 +418,14 @@ private fun ExpandedInboxWidget(
                 }
             }
             Spacer(modifier = GlanceModifier.defaultWeight())
+            val isSyncing = snapshot.isEffectivelySyncing()
             WidgetIconActionButton(
                 iconRes = R.drawable.ic_widget_refresh,
                 contentDescription = context.getString(R.string.widget_action_refresh),
                 backgroundColor = GlanceTheme.colors.secondaryContainer,
                 iconTint = GlanceTheme.colors.onSecondaryContainer,
-                onClick = if (snapshot.isSyncing) null else actionRunCallback<RefreshInboxWidgetAction>(),
-                isLoading = snapshot.isSyncing,
+                onClick = if (isSyncing) null else actionRunCallback<RefreshInboxWidgetAction>(),
+                isLoading = isSyncing,
             )
             WidgetIconActionButton(
                 iconRes = R.drawable.ic_widget_compose,
