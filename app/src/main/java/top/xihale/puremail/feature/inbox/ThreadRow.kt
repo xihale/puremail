@@ -64,6 +64,7 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import top.xihale.puremail.R
 import top.xihale.puremail.core.Attachment
+import top.xihale.puremail.core.ReminderKind
 import top.xihale.puremail.core.ThreadAttachmentPreview
 import top.xihale.puremail.core.ThreadSummary
 import top.xihale.puremail.data.SwipeAction
@@ -469,7 +470,35 @@ private fun ThreadRowContent(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f),
                         )
-                        if (thread.remindAt != null || thread.reminded) {
+                        if (thread.reminded && thread.reminderKind == ReminderKind.FOLLOW_UP) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Alarm,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.size(12.dp),
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.inbox_badge_follow_up),
+                                        style =
+                                            MaterialTheme.typography.labelSmall.copy(
+                                                fontWeight = FontWeight.SemiBold,
+                                            ),
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        } else if (thread.remindAt != null || thread.reminded) {
                             Icon(
                                 imageVector = Icons.Outlined.Alarm,
                                 contentDescription = stringResource(R.string.inbox_cd_reminder_set),

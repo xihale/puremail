@@ -41,6 +41,7 @@ fn draft(
         attachments: vec![],
         from: None,
         calendar: None,
+        follow_up_at: None,
     }
 }
 

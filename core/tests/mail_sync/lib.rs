@@ -577,6 +577,7 @@ fn draft_with(attachments: Vec<OutgoingAttachment>) -> Draft {
         attachments,
         from: None,
         calendar: None,
+        follow_up_at: None,
     }
 }
 
@@ -2776,6 +2777,7 @@ fn outbox_lists_queued_sending_and_failed_messages() {
             attachments: Vec::new(),
             from: None,
             calendar: None,
+            follow_up_at: None,
         })
         .unwrap();
 
@@ -2824,6 +2826,7 @@ fn outbox_retry_resets_failed_attempts_and_error() {
             attachments: Vec::new(),
             from: None,
             calendar: None,
+            follow_up_at: None,
         })
         .unwrap();
     let op_id = fixture.engine.list_outbox(None).unwrap()[0].id;
@@ -2869,6 +2872,7 @@ fn outbox_blocks_cancel_and_edit_while_in_flight() {
             attachments: Vec::new(),
             from: None,
             calendar: None,
+            follow_up_at: None,
         })
         .unwrap();
     let op_id = fixture.engine.list_outbox(None).unwrap()[0].id;
@@ -2929,6 +2933,7 @@ fn outbox_edit_reconstructs_draft_with_attachments_and_removes_stale_row() {
             }],
             from: None,
             calendar: None,
+            follow_up_at: None,
         })
         .unwrap();
 
@@ -3009,6 +3014,7 @@ fn outbox_cancel_removes_row() {
             attachments: Vec::new(),
             from: None,
             calendar: None,
+            follow_up_at: None,
         })
         .unwrap();
     let op_id = fixture.engine.list_outbox(None).unwrap()[0].id;
@@ -3034,6 +3040,8 @@ fn startup_reset_marks_interrupted_send_failed_and_emits_outbox_changed() {
             subject: None,
             state: operations::SendState::Sending,
             scheduled_at: None,
+            message_id: None,
+            follow_up_at: None,
         };
         let payload = serde_json::to_string(&op).unwrap();
         let op_id = store
@@ -3727,6 +3735,8 @@ fn update_servers_reset_in_flight_offloads_blocking_work_and_preserves_events() 
         subject: None,
         state: operations::SendState::Sending,
         scheduled_at: None,
+        message_id: None,
+        follow_up_at: None,
     })
     .unwrap();
     let legacy_op_id = store
@@ -4109,5 +4119,73 @@ fn outbox_mutation_methods_reject_missing_in_flight_and_edit_paused() {
         Err(Error::InvalidInput(ref msg)) if msg == "message is currently being edited"
     ));
 
+    std::fs::remove_dir_all(&dst_dir).ok();
+}
+
+#[test]
+fn queue_send_persists_follow_up_and_message_id_and_validates_schedule_order() {
+    let fixture = Fixture::new(&[("INBOX", MailboxRole::Inbox), ("Sent", MailboxRole::Sent)]);
+    let now = now_millis();
+    let scheduled_at = now + 3_600_000;
+
+    // Follow-up earlier than or equal to scheduled_at must be rejected.
+    let mut invalid_draft = draft_with(vec![]);
+    invalid_draft.follow_up_at = Some(scheduled_at);
+    assert!(matches!(
+        fixture.engine.schedule_send(invalid_draft, scheduled_at),
+        Err(Error::InvalidInput(ref msg)) if msg.contains("after scheduled send time")
+    ));
+
+    let mut earlier_draft = draft_with(vec![]);
+    earlier_draft.follow_up_at = Some(scheduled_at - 1_000);
+    assert!(matches!(
+        fixture.engine.schedule_send(earlier_draft, scheduled_at),
+        Err(Error::InvalidInput(ref msg)) if msg.contains("after scheduled send time")
+    ));
+
+    // Follow-up later than scheduled_at succeeds and persists message_id + follow_up_at in Operation::Send.
+    let follow_up_at = scheduled_at + 86_400_000;
+    let mut valid_draft = draft_with(vec![]);
+    valid_draft.subject = "Scheduled with follow-up".into();
+    valid_draft.follow_up_at = Some(follow_up_at);
+    let op_id = fixture
+        .engine
+        .schedule_send(valid_draft, scheduled_at)
+        .unwrap();
+
+    let op_row = fixture
+        .engine
+        .store
+        .outbox_operation(op_id)
+        .unwrap()
+        .expect("outbox op should exist");
+    let parsed: Operation = serde_json::from_str(&op_row.payload).unwrap();
+    match parsed {
+        Operation::Send {
+            message_id,
+            follow_up_at: stored_follow_up,
+            scheduled_at: stored_scheduled,
+            ..
+        } => {
+            assert!(message_id.as_deref().is_some_and(|id| !id.is_empty()));
+            assert_eq!(stored_follow_up, Some(follow_up_at));
+            assert_eq!(stored_scheduled, Some(scheduled_at));
+        }
+        other => panic!("expected Operation::Send, got {other:?}"),
+    }
+
+    // Rescheduling past follow_up_at must be rejected.
+    assert!(matches!(
+        fixture
+            .engine
+            .reschedule_outbox_message(op_id, follow_up_at),
+        Err(Error::InvalidInput(ref msg)) if msg.contains("after scheduled send time")
+    ));
+
+    // Reconstructing the draft from outbox preserves follow_up_at.
+    let dst_dir = std::env::temp_dir().join(format!("followup-edit-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dst_dir).unwrap();
+    let reconstructed = fixture.engine.edit_outbox_message(op_id, &dst_dir).unwrap();
+    assert_eq!(reconstructed.follow_up_at, Some(follow_up_at));
     std::fs::remove_dir_all(&dst_dir).ok();
 }

@@ -5127,7 +5127,7 @@ fn get_burst_bundle_bounded_stream_benchmark_5000_messages_21_active() {
     let unbounded_sql = format!(
         "SELECT mt.thread_id, mt.mailbox_id, mt.message_count, mt.unread_count, mt.is_flagged,
            mt.is_pinned, mt.pinned_at, mt.has_attachment, mt.last_received_at, mt.category,
-           mt.remind_at, mt.reminded, mt.bypass_signals, COALESCE(e.signals, 0), e.list_id, {SCOPED_EMAIL_COLUMNS}
+           mt.remind_at, mt.reminded, mt.reminder_kind, mt.bypass_signals, COALESCE(e.signals, 0), e.list_id, {SCOPED_EMAIL_COLUMNS}
          FROM email e
          CROSS JOIN mailbox_thread mt
            ON mt.mailbox_id = ?1

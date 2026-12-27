@@ -1650,17 +1650,28 @@ impl Engine {
     }
 
     pub fn surface_due_reminders(&self) -> Result<Vec<i64>> {
-        let (email_ids, changed) = self.store.surface_due_reminders(now_millis())?;
+        let (email_ids, snooze_email_ids, changed) =
+            self.store.surface_due_reminders_split(now_millis())?;
         if email_ids.is_empty() {
             return Ok(email_ids);
         }
         self.events.mailboxes_changed(changed);
-        self.set_keywords(&email_ids, &[], &[Keyword::Seen])?;
+        if !snooze_email_ids.is_empty() {
+            self.set_keywords(&snooze_email_ids, &[], &[Keyword::Seen])?;
+        }
         Ok(email_ids)
     }
 
     pub fn thread_reminder(&self, mailbox_id: i64, thread_id: i64) -> Result<(Option<i64>, bool)> {
         self.store.thread_reminder(mailbox_id, thread_id)
+    }
+
+    pub fn thread_reminder_with_kind(
+        &self,
+        mailbox_id: i64,
+        thread_id: i64,
+    ) -> Result<(Option<i64>, bool, Option<mail_model::ReminderKind>)> {
+        self.store.thread_reminder_with_kind(mailbox_id, thread_id)
     }
 
     pub fn thread_category(&self, mailbox_id: i64, thread_id: i64) -> Result<Option<Category>> {
@@ -2038,6 +2049,19 @@ impl Engine {
         if draft.to.is_empty() && draft.cc.is_empty() && draft.bcc.is_empty() {
             return Err(Error::InvalidInput("no recipient".into()));
         }
+        if let Some(follow_up_at) = draft.follow_up_at {
+            if let Some(scheduled) = scheduled_at {
+                if follow_up_at <= scheduled {
+                    return Err(Error::InvalidInput(
+                        "follow-up time must be after scheduled send time".into(),
+                    ));
+                }
+            } else if follow_up_at <= now_millis() {
+                return Err(Error::InvalidInput(
+                    "follow-up time must be in the future".into(),
+                ));
+            }
+        }
         let built = self.build(&draft, false)?;
         operations::cancel_waiting_drafts(&self.store, &draft.account_id, draft.draft_email_id)?;
         let op_id = operations::enqueue_send_replacing(
@@ -2049,6 +2073,8 @@ impl Engine {
             draft.subject.clone(),
             operations::SendState::Queued,
             scheduled_at,
+            Some(built.message_id),
+            draft.follow_up_at,
             replace_outbox_op_id,
         )?;
         if let Some(email_id) = draft.in_reply_to_email_id {
@@ -2117,6 +2143,16 @@ impl Engine {
         if existing.failed {
             return Err(Error::InvalidInput(
                 "failed sends cannot be rescheduled".into(),
+            ));
+        }
+        if let Ok(Operation::Send {
+            follow_up_at: Some(follow_up_at),
+            ..
+        }) = serde_json::from_str::<Operation>(&existing.payload)
+            && follow_up_at <= scheduled_at
+        {
+            return Err(Error::InvalidInput(
+                "follow-up time must be after scheduled send time".into(),
             ));
         }
         let account_id = Self::require_outbox_transition(
@@ -2382,6 +2418,7 @@ impl Engine {
             attachments: vec![],
             from: None,
             calendar: None,
+            follow_up_at: None,
         })
     }
 
@@ -3088,7 +3125,10 @@ fn reconstruct_draft_from_outbox(
     attachment_directory: &Path,
 ) -> Result<Draft> {
     let Operation::Send {
-        raw, recipients, ..
+        raw,
+        recipients,
+        follow_up_at,
+        ..
     } = serde_json::from_str::<Operation>(&op.payload)
         .map_err(|_| Error::InvalidInput("unreadable outbox operation".into()))?
     else {
@@ -3149,6 +3189,7 @@ fn reconstruct_draft_from_outbox(
         attachments,
         from: saved.from.into_iter().next(),
         calendar: saved.body.calendar,
+        follow_up_at,
     })
 }
 

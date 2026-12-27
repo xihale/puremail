@@ -315,6 +315,7 @@ data class ComposeInitialParams(
     val prefillSignature: String? = null,
     val prefillIncludeSentFromFooter: Boolean? = null,
     val outboxOpId: String? = null,
+    val prefillFollowUpAtMillis: Long? = null,
     val restoreExactPrefill: Boolean = false,
 )
 
@@ -379,6 +380,7 @@ data class ComposeUiState(
     val draftEmailId: String? = null,
     val localDraftId: String? = null,
     val outboxOpId: String? = null,
+    val followUpAtMillis: Long? = null,
     val draftSaveStatus: DraftSaveStatus = DraftSaveStatus.IDLE,
     val canUndoBody: Boolean = false,
     val pendingUndo: ComposeUndoAction? = null,
@@ -476,6 +478,7 @@ class ComposeViewModel(
                 draftEmailId = initialParams.draftEmailId,
                 localDraftId = initialParams.localDraftId,
                 outboxOpId = initialParams.outboxOpId,
+                followUpAtMillis = initialParams.prefillFollowUpAtMillis,
                 attachments = initialParams.sharedAttachments,
                 attachmentSizes = emptyMap(),
                 hasContactsPermission = deviceContactsRepository.hasReadContactsPermission(),
@@ -658,6 +661,12 @@ class ComposeViewModel(
                     } else {
                         initialParams.outboxOpId
                     }
+                val followUpAtMillis =
+                    if (savedStateHandle.contains(KEY_FOLLOW_UP_AT_MILLIS)) {
+                        savedStateHandle.get<Long>(KEY_FOLLOW_UP_AT_MILLIS)
+                    } else {
+                        initialParams.prefillFollowUpAtMillis
+                    }
                 val inReplyToId = savedStateHandle.get<String>(KEY_IN_REPLY_TO_EMAIL_ID)
                 val quotedText = savedStateHandle.get<String>(KEY_QUOTED_TEXT)
                 val showCcBcc =
@@ -723,6 +732,7 @@ class ComposeViewModel(
                         draftEmailId = draftEmailId,
                         localDraftId = localDraftId,
                         outboxOpId = outboxOpId,
+                        followUpAtMillis = followUpAtMillis,
                         draftSaveStatus =
                             when {
                                 isBlockedByMissing -> DraftSaveStatus.SAVED_LOCALLY
@@ -1105,6 +1115,7 @@ class ComposeViewModel(
                     inReplyToEmailId = inReplyToId,
                     draftEmailId = draftEmailId,
                     outboxOpId = initialParams.outboxOpId,
+                    followUpAtMillis = initialParams.prefillFollowUpAtMillis,
                     draftSaveStatus =
                         if (isEditDraft && draftEmailId != null && !initialParams.restoreExactPrefill) {
                             DraftSaveStatus.SAVED
@@ -3268,6 +3279,32 @@ class ComposeViewModel(
         }
     }
 
+    fun setFollowUpReminder(remindAtMillis: Long) {
+        if (_uiState.value.isSubmitting || _uiState.value.isLoading) return
+        _uiState.update { state ->
+            state.copy(
+                followUpAtMillis = remindAtMillis,
+                error = null,
+                errorResId = null,
+                errorArg = null,
+            )
+        }
+        persistState(_uiState.value)
+    }
+
+    fun clearFollowUpReminder() {
+        if (_uiState.value.isSubmitting || _uiState.value.isLoading) return
+        _uiState.update { state ->
+            state.copy(
+                followUpAtMillis = null,
+                error = null,
+                errorResId = null,
+                errorArg = null,
+            )
+        }
+        persistState(_uiState.value)
+    }
+
     fun scheduleSend(scheduledAtMillis: Long) {
         if (_uiState.value.isStagingAttachments) return
         autosaveJob?.cancel()
@@ -3277,6 +3314,17 @@ class ComposeViewModel(
                 it.copy(
                     error = "Choose a future date and time.",
                     errorResId = R.string.schedule_send_error_past_time,
+                    errorArg = null,
+                )
+            }
+            return
+        }
+        val followUpAtMillis = _uiState.value.followUpAtMillis
+        if (followUpAtMillis != null && followUpAtMillis <= scheduledAtMillis) {
+            _uiState.update {
+                it.copy(
+                    error = "Follow-up reminder must be after scheduled send time.",
+                    errorResId = R.string.compose_follow_up_after_schedule_error,
                     errorArg = null,
                 )
             }
@@ -3354,6 +3402,7 @@ class ComposeViewModel(
             prefillSignature = state.signature,
             prefillIncludeSentFromFooter = state.includeSentFromFooter,
             outboxOpId = state.outboxOpId,
+            prefillFollowUpAtMillis = state.followUpAtMillis,
             restoreExactPrefill = true,
         )
 
@@ -3548,6 +3597,7 @@ class ComposeViewModel(
         savedStateHandle[KEY_DRAFT_EMAIL_ID] = state.draftEmailId
         savedStateHandle[KEY_LOCAL_DRAFT_ID] = state.localDraftId
         savedStateHandle[KEY_OUTBOX_OP_ID] = state.outboxOpId
+        savedStateHandle[KEY_FOLLOW_UP_AT_MILLIS] = state.followUpAtMillis
         savedStateHandle[KEY_IN_REPLY_TO_EMAIL_ID] = state.inReplyToEmailId
         savedStateHandle[KEY_QUOTED_TEXT] = state.quotedText
         savedStateHandle[KEY_SIGNATURE] = state.signature
@@ -3573,6 +3623,7 @@ class ComposeViewModel(
         savedStateHandle.remove<String>(KEY_DRAFT_EMAIL_ID)
         savedStateHandle.remove<String>(KEY_LOCAL_DRAFT_ID)
         savedStateHandle.remove<String>(KEY_OUTBOX_OP_ID)
+        savedStateHandle.remove<Long>(KEY_FOLLOW_UP_AT_MILLIS)
         savedStateHandle.remove<String>(KEY_IN_REPLY_TO_EMAIL_ID)
         savedStateHandle.remove<String>(KEY_QUOTED_TEXT)
         savedStateHandle.remove<String>(KEY_SIGNATURE)
@@ -3679,6 +3730,7 @@ class ComposeViewModel(
             inReplyToEmailId = state.inReplyToEmailId,
             draftEmailId = state.draftEmailId,
             attachments = state.attachments,
+            followUpAt = state.followUpAtMillis,
         )
 
     private fun buildLocalFallbackSnapshot(
@@ -3937,6 +3989,7 @@ class ComposeViewModel(
         private const val KEY_DRAFT_EMAIL_ID = "compose_draft_email_id"
         internal const val KEY_LOCAL_DRAFT_ID = "compose_local_draft_id"
         private const val KEY_OUTBOX_OP_ID = "compose_outbox_op_id"
+        private const val KEY_FOLLOW_UP_AT_MILLIS = "compose_follow_up_at_millis"
         private const val KEY_IN_REPLY_TO_EMAIL_ID = "compose_in_reply_to_email_id"
         private const val KEY_QUOTED_TEXT = "compose_quoted_text"
         private const val KEY_SIGNATURE = "compose_signature"

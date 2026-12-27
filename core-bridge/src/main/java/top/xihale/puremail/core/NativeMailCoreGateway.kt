@@ -43,6 +43,7 @@ import uniffi.mail_ffi.OutboxMessage as FfiOutboxMessage
 import uniffi.mail_ffi.OutboxStatus as FfiOutboxStatus
 import uniffi.mail_ffi.OutgoingAttachment as FfiOutgoingAttachment
 import uniffi.mail_ffi.Relocation as FfiRelocation
+import uniffi.mail_ffi.ReminderKind as FfiReminderKind
 import uniffi.mail_ffi.RemoteSearchResult as FfiRemoteSearchResult
 import uniffi.mail_ffi.RenderedBody as FfiRenderedBody
 import uniffi.mail_ffi.SavedAttachmentResult as FfiSavedAttachmentResult
@@ -923,6 +924,12 @@ private fun Category.toFfi(): FfiCategory =
         Category.PROMOTIONS -> FfiCategory.PROMOTIONS
     }
 
+private fun FfiReminderKind.toDomain(): ReminderKind =
+    when (this) {
+        FfiReminderKind.SNOOZE -> ReminderKind.SNOOZE
+        FfiReminderKind.FOLLOW_UP -> ReminderKind.FOLLOW_UP
+    }
+
 private fun FfiThreadSummary.toDomain(): ThreadSummary =
     ThreadSummary(
         key = key,
@@ -950,6 +957,7 @@ private fun FfiThreadSummary.toDomain(): ThreadSummary =
         category = category.toDomain(),
         remindAt = remindAt,
         reminded = reminded,
+        reminderKind = reminderKind?.toDomain(),
         bypassSignals = bypassSignals.toDomain(),
     )
 
@@ -957,6 +965,7 @@ private fun FfiThreadReminder.toDomain(): ThreadReminder =
     ThreadReminder(
         remindAt = remindAt,
         reminded = reminded,
+        reminderKind = reminderKind?.toDomain(),
     )
 
 private fun FfiSendingSignals.toDomain(): SendingSignals =
@@ -1123,6 +1132,7 @@ private fun Draft.toFfi(): FfiDraft =
         attachments = attachments.map { it.toFfi() },
         from = from?.toFfi(),
         calendar = calendar,
+        followUpAt = followUpAt,
     )
 
 private fun FfiSavedAttachmentResult.toDomain(): SavedAttachmentResult =
@@ -1324,6 +1334,7 @@ private fun FfiDraft.toDomain(): Draft =
         attachments = attachments.map { it.toDomain() },
         from = from?.toDomain(),
         calendar = calendar,
+        followUpAt = followUpAt,
     )
 
 private fun FfiCoreEvent.toDomain(): CoreEvent =

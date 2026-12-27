@@ -76,6 +76,10 @@ pub enum Operation {
         state: SendState,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         scheduled_at: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        message_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        follow_up_at: Option<i64>,
     },
     AppendSent {
         #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -396,6 +400,8 @@ pub fn enqueue_send(
         state,
         scheduled_at,
         None,
+        None,
+        None,
     )
 }
 
@@ -409,6 +415,8 @@ pub fn enqueue_send_replacing(
     subject: String,
     state: SendState,
     scheduled_at: Option<i64>,
+    message_id: Option<String>,
+    follow_up_at: Option<i64>,
     replace_outbox_op_id: Option<i64>,
 ) -> Result<i64> {
     let operation = Operation::Send {
@@ -418,6 +426,8 @@ pub fn enqueue_send_replacing(
         subject: Some(subject),
         state,
         scheduled_at,
+        message_id,
+        follow_up_at,
     };
     let mut rewrites = Vec::new();
     if let Some(op_id) = replace_outbox_op_id {
@@ -532,13 +542,15 @@ pub fn enqueue(store: &Store, account_id: &str, operation: &Operation) -> Result
             subject,
             state,
             scheduled_at,
+            message_id,
+            follow_up_at,
         } if !raw.is_empty() => {
             let resolved_subject = subject.clone().unwrap_or_else(|| {
                 mail_mime::parse_summary(raw.as_bytes(), &[])
                     .subject
                     .unwrap_or_default()
             });
-            enqueue_send(
+            enqueue_send_replacing(
                 store,
                 account_id,
                 raw.as_bytes(),
@@ -547,6 +559,9 @@ pub fn enqueue(store: &Store, account_id: &str, operation: &Operation) -> Result
                 resolved_subject,
                 *state,
                 *scheduled_at,
+                message_id.clone(),
+                *follow_up_at,
+                None,
             )?;
         }
         Operation::AppendSent { raw } if !raw.is_empty() => {
