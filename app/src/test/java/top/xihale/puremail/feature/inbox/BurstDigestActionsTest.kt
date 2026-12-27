@@ -135,9 +135,11 @@ class BurstDigestActionsTest {
             var confirmCount = 0
             var backCalled = false
 
+            assertFalse(settings.settings.value.notificationDigestEnabled)
             val outcome =
                 BurstDigestActions.saveCadence(
                     mailRepository = repo,
+                    settingsRepository = settings,
                     accountId = "acc-1",
                     streamKey = streamKey,
                     deliveryMode = DeliveryMode.SCHEDULED_DIGEST,
@@ -146,6 +148,8 @@ class BurstDigestActionsTest {
                 )
 
             assertTrue(outcome is BurstDigestActionOutcome.Success)
+            assertTrue((outcome as BurstDigestActionOutcome.Success).digestAutoEnabled)
+            assertTrue(settings.settings.value.notificationDigestEnabled)
             assertEquals(1, confirmCount)
             assertFalse(backCalled)
             assertEquals(1, repo.streamRules.value.size)
@@ -175,7 +179,6 @@ class BurstDigestActionsTest {
             val routingSettings =
                 settings.settings.value.copy(
                     notificationsEnabled = true,
-                    notificationDigestEnabled = true,
                     notificationCategories = Category.entries.toSet(),
                 )
             val digestDecision =
@@ -192,6 +195,7 @@ class BurstDigestActionsTest {
             // Updating to SILENT_IN_INBOX also suppresses immediate alerts.
             BurstDigestActions.saveCadence(
                 mailRepository = repo,
+                settingsRepository = settings,
                 accountId = "acc-1",
                 streamKey = streamKey,
                 deliveryMode = DeliveryMode.SILENT_IN_INBOX,
@@ -212,6 +216,7 @@ class BurstDigestActionsTest {
             // Updating to INSTANT always invokes onBundleDissolved (single-pane and two-pane).
             BurstDigestActions.saveCadence(
                 mailRepository = repo,
+                settingsRepository = settings,
                 accountId = "acc-1",
                 streamKey = streamKey,
                 deliveryMode = DeliveryMode.INSTANT,
@@ -375,11 +380,12 @@ class BurstDigestActionsTest {
                         deliveryMode: DeliveryMode,
                     ): StreamRule = throw MailCoreException.Storage("storage: sqlite busy")
                 }
+            val settings = InMemorySettingsRepository()
             val repo =
                 MailRepository(
                     failingGateway,
                     InMemorySecretStore(),
-                    InMemorySettingsRepository(),
+                    settings,
                     UndoManager(backgroundScope),
                     backgroundScope,
                     testDispatcher,
@@ -391,15 +397,17 @@ class BurstDigestActionsTest {
             val outcome =
                 BurstDigestActions.saveCadence(
                     mailRepository = repo,
+                    settingsRepository = settings,
                     accountId = "acc-1",
                     streamKey = "sender:ci@example.org",
-                    deliveryMode = DeliveryMode.INSTANT,
+                    deliveryMode = DeliveryMode.SCHEDULED_DIGEST,
                     onConfirmHaptic = { confirmCount++ },
                     onBundleDissolved = { backCalled = true },
                 )
 
             assertEquals(0, confirmCount)
             assertFalse(backCalled)
+            assertFalse(settings.settings.value.notificationDigestEnabled)
             val failure = outcome as BurstDigestActionOutcome.Failure
             assertEquals(R.string.error_storage, failure.error.messageRes)
         }

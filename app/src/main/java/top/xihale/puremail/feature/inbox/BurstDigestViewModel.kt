@@ -26,6 +26,7 @@ import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SettingsRepository
 import top.xihale.puremail.data.UndoEntry
 import top.xihale.puremail.data.UserSettings
+import top.xihale.puremail.push.NotificationPolicy
 import top.xihale.puremail.util.UserFacingError
 import top.xihale.puremail.util.UserFacingErrorMapper
 import top.xihale.puremail.util.runSuspendCatching
@@ -78,6 +79,7 @@ sealed interface BurstDigestEvent {
 
     data class ShowSnackbarRes(
         @StringRes val messageRes: Int,
+        val formatArg: String? = null,
     ) : BurstDigestEvent
 
     data class ShowError(
@@ -264,6 +266,7 @@ class BurstDigestViewModel(
             val outcome =
                 BurstDigestActions.saveCadence(
                     mailRepository = mailRepository,
+                    settingsRepository = settingsRepository,
                     accountId = accountId,
                     streamKey = streamKey,
                     deliveryMode = deliveryMode,
@@ -272,7 +275,21 @@ class BurstDigestViewModel(
                 )
             when (outcome) {
                 is BurstDigestActionOutcome.Success -> {
-                    if (deliveryMode != DeliveryMode.INSTANT) {
+                    if (deliveryMode == DeliveryMode.SCHEDULED_DIGEST) {
+                        val currentSettings = settingsRepository.settings.value
+                        val formattedTime =
+                            NotificationPolicy.formatTime(
+                                currentSettings.notificationDigestHour,
+                                currentSettings.notificationDigestMinute,
+                            )
+                        val messageRes =
+                            if (outcome.digestAutoEnabled) {
+                                R.string.cadence_digest_auto_enabled
+                            } else {
+                                R.string.cadence_digest_saved_at_time
+                            }
+                        _events.tryEmit(BurstDigestEvent.ShowSnackbarRes(messageRes, formatArg = formattedTime))
+                    } else if (deliveryMode != DeliveryMode.INSTANT) {
                         _events.tryEmit(BurstDigestEvent.ShowSnackbarRes(R.string.burst_cadence_updated))
                     }
                 }

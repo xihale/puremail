@@ -1614,4 +1614,73 @@ class NotificationPolicyTest {
             assertEquals("sender_blocked", (globalBlockDecision as NotificationDecision.SuppressSilent).reason)
         }
     }
+
+    @Test
+    fun scheduledDigestEnqueuesAfterAutoEnableAndFallsBackWhenManuallyDisabled() {
+        val utc = TimeZone.getTimeZone("UTC")
+        val nowMs = Instant.parse("2026-04-01T14:00:00Z").toEpochMilli()
+        val msg = sampleMessage(id = "m-digest", fromEmail = "ci@example.org", listId = "<ci.example.org>")
+        val digestRule =
+            StreamRule(
+                id = "r-digest",
+                accountId = "acc-1",
+                scopeKind = StreamScopeKind.STREAM,
+                scopeValue = "list:ci.example.org",
+                deliveryMode = DeliveryMode.SCHEDULED_DIGEST,
+                updatedAt = 1.0,
+            )
+
+        // Default UserSettings has notificationDigestEnabled = false -> downgrades automated stream to burst
+        val defaultSettings =
+            UserSettings(
+                notificationsEnabled = true,
+                notificationCategories = Category.entries.toSet(),
+            )
+        assertFalse(defaultSettings.notificationDigestEnabled)
+        val downgradedDecision =
+            NotificationPolicy.decideNotification(
+                message = msg,
+                settings = defaultSettings,
+                streamState = null,
+                streamRules = listOf(digestRule),
+                nowMs = nowMs,
+                currentHour = 14,
+                timeZone = utc,
+            )
+        assertTrue(
+            "Expected burst fallback when digest is off, got $downgradedDecision",
+            downgradedDecision is NotificationDecision.CoalesceSummary,
+        )
+
+        // Once auto-enabled, the same rule routes subsequent messages into EnqueueDigest
+        val enabledSettings = defaultSettings.copy(notificationDigestEnabled = true)
+        val digestDecision =
+            NotificationPolicy.decideNotification(
+                message = msg,
+                settings = enabledSettings,
+                streamState = null,
+                streamRules = listOf(digestRule),
+                nowMs = nowMs,
+                currentHour = 14,
+                timeZone = utc,
+            )
+        assertTrue("Expected EnqueueDigest when digest is enabled, got $digestDecision", digestDecision is NotificationDecision.EnqueueDigest)
+
+        // Turning off digest in Settings later falls back while keeping the saved StreamRule intact
+        val pausedSettings = enabledSettings.copy(notificationDigestEnabled = false)
+        val pausedDecision =
+            NotificationPolicy.decideNotification(
+                message = msg,
+                settings = pausedSettings,
+                streamState = null,
+                streamRules = listOf(digestRule),
+                nowMs = nowMs,
+                currentHour = 14,
+                timeZone = utc,
+            )
+        assertTrue(
+            "Expected fallback after pausing digest, got $pausedDecision",
+            pausedDecision is NotificationDecision.CoalesceSummary,
+        )
+    }
 }

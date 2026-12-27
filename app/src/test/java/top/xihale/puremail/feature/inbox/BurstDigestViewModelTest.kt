@@ -278,12 +278,35 @@ class BurstDigestViewModelTest {
             val collector = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.events.collect { events.add(it) } }
             advanceUntilIdle()
 
+            assertFalse(settings.settings.value.notificationDigestEnabled)
             vm.saveCadence(DeliveryMode.SCHEDULED_DIGEST)
             advanceUntilIdle()
 
             assertEquals(DeliveryMode.SCHEDULED_DIGEST, vm.uiState.value.currentCadence)
-            assertTrue("Expected ShowSnackbarRes in $events", events.contains(BurstDigestEvent.ShowSnackbarRes(R.string.burst_cadence_updated)))
+            assertTrue(settings.settings.value.notificationDigestEnabled)
+            assertTrue(
+                "Expected ShowSnackbarRes with auto-enabled digest time in $events",
+                events.contains(BurstDigestEvent.ShowSnackbarRes(R.string.cadence_digest_auto_enabled, formatArg = "08:00")),
+            )
             assertFalse(events.contains(BurstDigestEvent.BundleDissolved))
+
+            events.clear()
+            vm.saveCadence(DeliveryMode.SILENT_IN_INBOX)
+            advanceUntilIdle()
+
+            assertEquals(DeliveryMode.SILENT_IN_INBOX, vm.uiState.value.currentCadence)
+            assertTrue(
+                "Expected ShowSnackbarRes in $events",
+                events.contains(BurstDigestEvent.ShowSnackbarRes(R.string.burst_cadence_updated)),
+            )
+
+            events.clear()
+            vm.saveCadence(DeliveryMode.SCHEDULED_DIGEST)
+            advanceUntilIdle()
+            assertTrue(
+                "Expected ShowSnackbarRes with saved digest time in $events",
+                events.contains(BurstDigestEvent.ShowSnackbarRes(R.string.cadence_digest_saved_at_time, formatArg = "08:00")),
+            )
 
             events.clear()
             vm.saveCadence(DeliveryMode.INSTANT)

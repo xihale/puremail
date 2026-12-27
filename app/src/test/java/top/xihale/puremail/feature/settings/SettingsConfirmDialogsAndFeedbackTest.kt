@@ -19,6 +19,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -305,5 +306,60 @@ class SettingsConfirmDialogsAndFeedbackTest {
         composeRule.onNodeWithText(unblockLabel).performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText(undoMessage).assertIsDisplayed()
+    }
+
+    @Test
+    fun notificationsSettings_hidesDigestTimeWhenOffAndAutoEnablesFromDeliveryModePicker() {
+        val gateway = FakeMailCoreGateway(seedSampleData = true)
+        val settings = InMemorySettingsRepository()
+        val repo =
+            MailRepository(
+                gateway = gateway,
+                secretStore = InMemorySecretStore(),
+                settingsRepository = settings,
+                undoManager = UndoManager(appScope),
+                scope = appScope,
+                ioDispatcher = Dispatchers.Unconfined,
+            )
+        runBlocking {
+            repo.boot()
+            repo.setStreamRule(
+                accountId = "acc-1",
+                scopeKind = StreamScopeKind.SENDER,
+                scopeValue = "news@example.com",
+                deliveryMode = DeliveryMode.BURST_COALESCED,
+            )
+        }
+        val vm = SettingsViewModel(repo, settings)
+
+        composeRule.setContent {
+            MaterialTheme {
+                NotificationsSettingsScreen(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    onNavigateBack = {},
+                    viewModel = vm,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val digestTimeTitle = context.getString(R.string.settings_notifications_digest_time_title)
+        val digestModeLabel = context.getString(R.string.cadence_mode_digest_title)
+        val expectedFeedback = context.getString(R.string.cadence_digest_auto_enabled, "08:00")
+
+        // Digest delivery time row is hidden while master digest switch is off by default.
+        assertFalse(settings.settings.value.notificationDigestEnabled)
+        composeRule.onNodeWithText(digestTimeTitle).assertDoesNotExist()
+
+        // Selecting SCHEDULED_DIGEST from DeliveryModePickerDialog auto-enables digest, shows time feedback, and reveals the row.
+        composeRule.onNodeWithText("news@example.com", substring = true).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(digestModeLabel).performClick()
+        composeRule.waitForIdle()
+
+        assertTrue(settings.settings.value.notificationDigestEnabled)
+        composeRule.onNodeWithText(expectedFeedback).assertIsDisplayed()
+        composeRule.onNodeWithText(digestTimeTitle).performScrollTo().assertIsDisplayed()
     }
 }

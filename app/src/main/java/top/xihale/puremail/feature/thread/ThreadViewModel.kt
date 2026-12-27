@@ -80,6 +80,7 @@ sealed interface ThreadEvent {
     data class ShowMessageRes(
         @StringRes val resId: Int,
         val categoryArg: Category? = null,
+        val formatArg: String? = null,
     ) : ThreadEvent
 
     data class ShareSourceFile(
@@ -824,8 +825,34 @@ class ThreadViewModel(
                     scopeValue = scopeValue,
                     deliveryMode = deliveryMode,
                 )
-            }.onSuccess {
-                _events.tryEmit(ThreadEvent.ShowMessageRes(R.string.thread_cadence_saved))
+                if (deliveryMode == DeliveryMode.SCHEDULED_DIGEST) {
+                    val currentSettings = settingsRepository.settings.value
+                    val autoEnabled = !currentSettings.notificationDigestEnabled
+                    if (autoEnabled) {
+                        settingsRepository.setNotificationDigestEnabled(true)
+                    }
+                    val formattedTime =
+                        NotificationPolicy.formatTime(
+                            currentSettings.notificationDigestHour,
+                            currentSettings.notificationDigestMinute,
+                        )
+                    autoEnabled to formattedTime
+                } else {
+                    null
+                }
+            }.onSuccess { digestInfo ->
+                if (digestInfo != null) {
+                    val (autoEnabled, formattedTime) = digestInfo
+                    val messageRes =
+                        if (autoEnabled) {
+                            R.string.cadence_digest_auto_enabled
+                        } else {
+                            R.string.cadence_digest_saved_at_time
+                        }
+                    _events.tryEmit(ThreadEvent.ShowMessageRes(messageRes, formatArg = formattedTime))
+                } else {
+                    _events.tryEmit(ThreadEvent.ShowMessageRes(R.string.thread_cadence_saved))
+                }
             }.onFailure { err ->
                 emitError(err, R.string.thread_error_update_cadence)
             }

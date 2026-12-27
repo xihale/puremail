@@ -1000,6 +1000,50 @@ class ThreadViewModelTest {
         }
 
     @Test
+    fun saveDeliveryCadenceScheduledDigestAutoEnablesDigestAndEmitsFormattedTimeFeedback() =
+        runTest {
+            val (settings, repo) = createRepo(backgroundScope)
+            settings.setNotificationDigestTime(9, 30)
+            settings.setNotificationsEnabled(false)
+            repo.boot()
+
+            val vm = ThreadViewModel(repo, settings, threadId = "201", mailboxId = "1")
+            advanceUntilIdle()
+
+            assertFalse(settings.settings.value.notificationDigestEnabled)
+            assertFalse(settings.settings.value.notificationsEnabled)
+
+            vm.events.test {
+                vm.saveDeliveryCadence(StreamScopeKind.SENDER, DeliveryMode.SCHEDULED_DIGEST)
+                advanceUntilIdle()
+
+                assertTrue(settings.settings.value.notificationDigestEnabled)
+                assertFalse(settings.settings.value.notificationsEnabled)
+                assertEquals(
+                    ThreadEvent.ShowMessageRes(R.string.cadence_digest_auto_enabled, formatArg = "09:30"),
+                    awaitItem(),
+                )
+
+                // Subsequent save when digest is already enabled still reports the active digest time.
+                vm.saveDeliveryCadence(StreamScopeKind.DOMAIN, DeliveryMode.SCHEDULED_DIGEST)
+                advanceUntilIdle()
+                assertEquals(
+                    ThreadEvent.ShowMessageRes(R.string.cadence_digest_saved_at_time, formatArg = "09:30"),
+                    awaitItem(),
+                )
+
+                // Non-digest modes keep standard saved feedback.
+                vm.saveDeliveryCadence(StreamScopeKind.SENDER, DeliveryMode.SILENT_IN_INBOX)
+                advanceUntilIdle()
+                assertEquals(
+                    ThreadEvent.ShowMessageRes(R.string.thread_cadence_saved),
+                    awaitItem(),
+                )
+                cancelAndIgnoreRemainingEvents()
+            }
+        }
+
+    @Test
     fun createMailboxAndMoveThreadEmitsActionCompletedMove() =
         runTest {
             val (settings, repo) = createRepo(backgroundScope)

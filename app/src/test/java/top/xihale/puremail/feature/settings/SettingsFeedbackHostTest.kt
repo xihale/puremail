@@ -59,6 +59,22 @@ class SettingsFeedbackHostTest {
     }
 
     @Test
+    fun `resolveSettingsFeedbackMessage formats statusMessageRes with statusMessageArg when present`() {
+        val state =
+            SettingsUiState(
+                statusMessageRes = R.string.cadence_digest_auto_enabled,
+                statusMessageArg = "08:00",
+            )
+        val resolved =
+            resolveSettingsFeedbackMessage(
+                state = state,
+                resolveString = { "Scheduled digest enabled — daily at %1\$s" },
+                resolveFormattedString = { _, arg -> "Scheduled digest enabled — daily at $arg" },
+            )
+        assertEquals("Scheduled digest enabled — daily at 08:00", resolved)
+    }
+
+    @Test
     fun `alias email validation rejects malformed addresses and accepts trimmed valid emails`() {
         assertFalse(isValidEmailAddress("a@b"))
         assertFalse(isValidEmailAddress("a@b."))

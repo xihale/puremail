@@ -307,19 +307,27 @@ fun ThreadScreen(
 
                 is ThreadEvent.ShowMessageRes -> {
                     val text =
-                        if (event.categoryArg != null) {
-                            val categoryLabel =
-                                resources.getString(
-                                    when (event.categoryArg) {
-                                        Category.PRIMARY -> R.string.thread_category_primary
-                                        Category.TRANSACTIONS -> R.string.thread_category_transactions
-                                        Category.UPDATES -> R.string.thread_category_updates
-                                        Category.PROMOTIONS -> R.string.thread_category_promotions
-                                    },
-                                )
-                            resources.getString(event.resId, categoryLabel)
-                        } else {
-                            resources.getString(event.resId)
+                        when {
+                            event.categoryArg != null -> {
+                                val categoryLabel =
+                                    resources.getString(
+                                        when (event.categoryArg) {
+                                            Category.PRIMARY -> R.string.thread_category_primary
+                                            Category.TRANSACTIONS -> R.string.thread_category_transactions
+                                            Category.UPDATES -> R.string.thread_category_updates
+                                            Category.PROMOTIONS -> R.string.thread_category_promotions
+                                        },
+                                    )
+                                resources.getString(event.resId, categoryLabel)
+                            }
+
+                            event.formatArg != null -> {
+                                resources.getString(event.resId, event.formatArg)
+                            }
+
+                            else -> {
+                                resources.getString(event.resId)
+                            }
                         }
                     snackbarHostState.showSnackbar(text)
                 }

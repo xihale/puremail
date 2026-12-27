@@ -33,6 +33,7 @@ import top.xihale.puremail.data.SwipeAction
 import top.xihale.puremail.data.ThemePreference
 import top.xihale.puremail.data.TimeFormatPreference
 import top.xihale.puremail.data.UndoManager
+import top.xihale.puremail.data.UserSettings
 import top.xihale.puremail.feature.settings.SettingsViewModel
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -243,6 +244,52 @@ class SettingsViewModelTest {
             assertEquals(23, clamped.notificationDigestHour)
             assertEquals(59, clamped.notificationDigestMinute)
             assertEquals(120, clamped.notificationBurstWindowMinutes)
+        }
+
+    @Test
+    fun `updateStreamRuleMode to SCHEDULED_DIGEST auto-enables digest and preserves rule when manually disabled`() =
+        runTest(testDispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settings = InMemorySettingsRepository(UserSettings(notificationsEnabled = false, notificationDigestEnabled = false))
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+            repo.boot()
+            advanceUntilIdle()
+
+            val rule =
+                repo.setStreamRule(
+                    accountId = "acc-1",
+                    scopeKind = StreamScopeKind.SENDER,
+                    scopeValue = "news@example.com",
+                    deliveryMode = DeliveryMode.BURST_COALESCED,
+                )
+
+            val vm = SettingsViewModel(repo, settings)
+            val collectJob = backgroundScope.launch { vm.uiState.collect {} }
+            advanceUntilIdle()
+
+            assertFalse(settings.settings.value.notificationDigestEnabled)
+            assertFalse(settings.settings.value.notificationsEnabled)
+
+            vm.updateStreamRuleMode(rule, DeliveryMode.SCHEDULED_DIGEST)
+            advanceUntilIdle()
+
+            assertTrue(settings.settings.value.notificationDigestEnabled)
+            assertFalse(settings.settings.value.notificationsEnabled)
+            assertEquals(R.string.cadence_digest_auto_enabled, vm.uiState.value.statusMessageRes)
+            assertEquals("08:00", vm.uiState.value.statusMessageArg)
+
+            // Manually turning off digest preserves existing StreamRule records.
+            vm.setNotificationDigestEnabled(false)
+            advanceUntilIdle()
+            assertFalse(settings.settings.value.notificationDigestEnabled)
+            assertEquals(
+                DeliveryMode.SCHEDULED_DIGEST,
+                repo.streamRules.value
+                    .single()
+                    .deliveryMode,
+            )
+
+            collectJob.cancel()
         }
 
     @Test

@@ -455,6 +455,131 @@ class PushReceiversAndSyncTest {
     }
 
     @Test
+    fun notificationActionWorker_streamToDigestAutoEnablesDigestSchedulesAlarmAndRoutesToDigest() =
+        runBlocking {
+            val scope = CoroutineScope(SupervisorJob())
+            val gateway = FakeMailCoreGateway(seedSampleData = false)
+            val settingsRepo = InMemorySettingsRepository()
+            val repo =
+                MailRepository(
+                    gateway = gateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settingsRepo,
+                    undoManager = UndoManager(scope),
+                    scope = scope,
+                )
+            assertFalse(settingsRepo.settings.value.notificationDigestEnabled)
+
+            val scheduledWith = mutableListOf<UserSettings>()
+            val cancelledIds = mutableListOf<Int>()
+
+            NotificationActionWorker.executeStreamAction(
+                action = NotificationActionReceiver.ACTION_STREAM_TO_DIGEST,
+                accountId = "acc-1",
+                streamKey = "list:ci.example.com",
+                notificationId = 205_001,
+                mailRepository = repo,
+                settingsRepository = settingsRepo,
+                scheduleNextDigest = { scheduledWith.add(it) },
+                cancelNotification = { cancelledIds.add(it) },
+            )
+
+            assertTrue(settingsRepo.settings.value.notificationDigestEnabled)
+            assertEquals(1, scheduledWith.size)
+            assertTrue(scheduledWith.single().notificationDigestEnabled)
+            assertEquals(listOf(205_001), cancelledIds)
+
+            val savedRule = repo.streamRules.value.single()
+            assertEquals("acc-1", savedRule.accountId)
+            assertEquals(StreamScopeKind.STREAM, savedRule.scopeKind)
+            assertEquals("list:ci.example.com", savedRule.scopeValue)
+            assertEquals(DeliveryMode.SCHEDULED_DIGEST, savedRule.deliveryMode)
+
+            val incoming =
+                NewMessage(
+                    mailboxId = "mb-1",
+                    category = Category.UPDATES,
+                    email =
+                        EmailSummary(
+                            id = "email-digest-1",
+                            threadId = "th-1",
+                            accountId = "acc-1",
+                            from = emptyList(),
+                            to = emptyList(),
+                            cc = emptyList(),
+                            replyTo = emptyList(),
+                            subject = "CI Run #42",
+                            preview = "Passed",
+                            receivedAt = 1_700_000_000.0,
+                            streamKey = "list:ci.example.com",
+                        ),
+                    listId = "<ci.example.com>",
+                    streamKey = "list:ci.example.com",
+                )
+            val decision =
+                NotificationPolicy.decideNotification(
+                    message = incoming,
+                    settings = settingsRepo.settings.value.copy(notificationCategories = Category.entries.toSet()),
+                    streamState = null,
+                    nowMs = 1_700_000_000_000L,
+                    currentHour = 10,
+                    streamRules = repo.streamRules.value,
+                )
+            assertTrue("Expected EnqueueDigest after auto-enable, got $decision", decision is NotificationDecision.EnqueueDigest)
+        }
+
+    @Test
+    fun notificationActionWorker_streamToDigestRespectsGlobalNotificationsOffAndSilentLeavesDigestOff() =
+        runBlocking {
+            val scope = CoroutineScope(SupervisorJob())
+            val gateway = FakeMailCoreGateway(seedSampleData = false)
+            val settingsRepo = InMemorySettingsRepository(UserSettings(notificationsEnabled = false, notificationDigestEnabled = false))
+            val repo =
+                MailRepository(
+                    gateway = gateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settingsRepo,
+                    undoManager = UndoManager(scope),
+                    scope = scope,
+                )
+
+            val scheduledWith = mutableListOf<UserSettings>()
+            val cancelledIds = mutableListOf<Int>()
+
+            // SILENT_IN_INBOX does not enable digest or schedule alarms.
+            NotificationActionWorker.executeStreamAction(
+                action = NotificationActionReceiver.ACTION_STREAM_TO_SILENT,
+                accountId = "acc-1",
+                streamKey = "list:noisy.example.com",
+                notificationId = 205_002,
+                mailRepository = repo,
+                settingsRepository = settingsRepo,
+                scheduleNextDigest = { scheduledWith.add(it) },
+                cancelNotification = { cancelledIds.add(it) },
+            )
+            assertFalse(settingsRepo.settings.value.notificationDigestEnabled)
+            assertFalse(settingsRepo.settings.value.notificationsEnabled)
+            assertTrue(scheduledWith.isEmpty())
+            assertEquals(listOf(205_002), cancelledIds)
+
+            // SCHEDULED_DIGEST flips notificationDigestEnabled without enabling global notificationsEnabled or scheduling alarm.
+            NotificationActionWorker.executeStreamAction(
+                action = NotificationActionReceiver.ACTION_STREAM_TO_DIGEST,
+                accountId = "acc-1",
+                streamKey = "list:ci.example.com",
+                notificationId = 205_003,
+                mailRepository = repo,
+                settingsRepository = settingsRepo,
+                scheduleNextDigest = { scheduledWith.add(it) },
+                cancelNotification = { cancelledIds.add(it) },
+            )
+            assertTrue(settingsRepo.settings.value.notificationDigestEnabled)
+            assertFalse(settingsRepo.settings.value.notificationsEnabled)
+            assertTrue(scheduledWith.isEmpty())
+            assertEquals(listOf(205_002, 205_003), cancelledIds)
+        }
+
+    @Test
     fun notificationActionReceiver_preservesExtrasForActionDelete() {
         val deleteWork =
             NotificationActionReceiver.resolveWorkerInputData(

@@ -34,6 +34,7 @@ import top.xihale.puremail.data.SwipeAction
 import top.xihale.puremail.data.ThemePreference
 import top.xihale.puremail.data.TimeFormatPreference
 import top.xihale.puremail.data.UserSettings
+import top.xihale.puremail.push.NotificationPolicy
 import top.xihale.puremail.util.UserFacingErrorMapper
 import top.xihale.puremail.util.isValidEmailAddress
 import top.xihale.puremail.util.runSuspendCatching
@@ -48,6 +49,7 @@ data class SettingsUiState(
     val streamRules: List<StreamRule> = emptyList(),
     val isBusy: Boolean = false,
     @StringRes val statusMessageRes: Int? = null,
+    val statusMessageArg: String? = null,
     val error: String? = null,
     @StringRes val errorRes: Int? = null,
     val pendingReauthRequest: SignInRequest? = null,
@@ -82,6 +84,7 @@ class SettingsViewModel(
                 streamRules = streamRules,
                 isBusy = tr.isBusy,
                 statusMessageRes = tr.statusMessageRes,
+                statusMessageArg = tr.statusMessageArg,
                 error = tr.error,
                 errorRes = tr.errorRes,
                 pendingReauthRequest = tr.pendingReauthRequest,
@@ -121,13 +124,44 @@ class SettingsViewModel(
                     scopeValue = rule.scopeValue,
                     deliveryMode = mode,
                 )
-            }.onSuccess {
+                if (mode == DeliveryMode.SCHEDULED_DIGEST) {
+                    val currentSettings = settingsRepository.settings.value
+                    val autoEnabled = !currentSettings.notificationDigestEnabled
+                    if (autoEnabled) {
+                        settingsRepository.setNotificationDigestEnabled(true)
+                    }
+                    val formattedTime =
+                        NotificationPolicy.formatTime(
+                            currentSettings.notificationDigestHour,
+                            currentSettings.notificationDigestMinute,
+                        )
+                    autoEnabled to formattedTime
+                } else {
+                    null
+                }
+            }.onSuccess { digestInfo ->
                 transientState.update {
-                    it.copy(
-                        statusMessageRes = R.string.settings_notifications_cadence_updated,
-                        error = null,
-                        errorRes = null,
-                    )
+                    if (digestInfo != null) {
+                        val (autoEnabled, formattedTime) = digestInfo
+                        it.copy(
+                            statusMessageRes =
+                                if (autoEnabled) {
+                                    R.string.cadence_digest_auto_enabled
+                                } else {
+                                    R.string.cadence_digest_saved_at_time
+                                },
+                            statusMessageArg = formattedTime,
+                            error = null,
+                            errorRes = null,
+                        )
+                    } else {
+                        it.copy(
+                            statusMessageRes = R.string.settings_notifications_cadence_updated,
+                            statusMessageArg = null,
+                            error = null,
+                            errorRes = null,
+                        )
+                    }
                 }
             }.onFailure { err ->
                 Log.w(TAG, "Failed to update stream rule mode: ${err.message}", err)
@@ -150,6 +184,7 @@ class SettingsViewModel(
                 transientState.update {
                     it.copy(
                         statusMessageRes = R.string.settings_notifications_cadence_deleted,
+                        statusMessageArg = null,
                         error = null,
                         errorRes = null,
                     )
@@ -225,6 +260,7 @@ class SettingsViewModel(
             transientState.update {
                 it.copy(
                     statusMessageRes = R.string.settings_status_trusted_image_senders_cleared,
+                    statusMessageArg = null,
                     error = null,
                     errorRes = null,
                 )
@@ -419,14 +455,18 @@ class SettingsViewModel(
         if (trimmed.isEmpty() || transientState.value.isBusy) return
         viewModelScope.launch {
             transientState.update {
-                it.copy(isBusy = true, error = null, errorRes = null, statusMessageRes = null)
+                it.copy(isBusy = true, error = null, errorRes = null, statusMessageRes = null, statusMessageArg = null)
             }
             runSuspendCatching {
                 mailRepository.renameAccount(accountId, trimmed)
                 settingsRepository.setAccountName(accountId, trimmed)
             }.onSuccess {
                 transientState.update {
-                    it.copy(isBusy = false, statusMessageRes = R.string.settings_status_account_name_updated)
+                    it.copy(
+                        isBusy = false,
+                        statusMessageRes = R.string.settings_status_account_name_updated,
+                        statusMessageArg = null,
+                    )
                 }
             }.onFailure { err ->
                 Log.w(TAG, "Failed to rename account: ${err.message}", err)
@@ -467,7 +507,9 @@ class SettingsViewModel(
     ) {
         if (transientState.value.isBusy) return
         viewModelScope.launch {
-            transientState.update { it.copy(isBusy = true, error = null, errorRes = null, statusMessageRes = null) }
+            transientState.update {
+                it.copy(isBusy = true, error = null, errorRes = null, statusMessageRes = null, statusMessageArg = null)
+            }
             runSuspendCatching {
                 mailRepository.removeAccount(accountId)
                 if (settingsRepository.settings.value.defaultAccountId == accountId) {
@@ -475,7 +517,11 @@ class SettingsViewModel(
                 }
             }.onSuccess {
                 transientState.update {
-                    it.copy(isBusy = false, statusMessageRes = R.string.settings_status_account_removed)
+                    it.copy(
+                        isBusy = false,
+                        statusMessageRes = R.string.settings_status_account_removed,
+                        statusMessageArg = null,
+                    )
                 }
                 onRemoved()
             }.onFailure { err ->
@@ -524,7 +570,7 @@ class SettingsViewModel(
         if (transientState.value.isBusy) return
         viewModelScope.launch {
             transientState.update {
-                it.copy(isBusy = true, error = null, errorRes = null, statusMessageRes = null)
+                it.copy(isBusy = true, error = null, errorRes = null, statusMessageRes = null, statusMessageArg = null)
             }
             runSuspendCatching {
                 mailRepository.reauthorize(accountId, callbackUrl)
@@ -557,7 +603,7 @@ class SettingsViewModel(
         viewModelScope.launch {
             settingsRepository.setSignature(accountId, signature)
             transientState.update {
-                it.copy(statusMessageRes = R.string.settings_status_signature_saved)
+                it.copy(statusMessageRes = R.string.settings_status_signature_saved, statusMessageArg = null)
             }
         }
     }
@@ -587,6 +633,7 @@ class SettingsViewModel(
             transientState.update {
                 it.copy(
                     statusMessageRes = R.string.settings_status_alias_added,
+                    statusMessageArg = null,
                     error = null,
                     errorRes = null,
                 )
@@ -606,6 +653,7 @@ class SettingsViewModel(
             transientState.update {
                 it.copy(
                     statusMessageRes = R.string.settings_status_alias_removed,
+                    statusMessageArg = null,
                     error = null,
                     errorRes = null,
                 )
@@ -622,7 +670,7 @@ class SettingsViewModel(
         if (transientState.value.isBusy) return
         viewModelScope.launch {
             transientState.update {
-                it.copy(isBusy = true, error = null, errorRes = null, statusMessageRes = null)
+                it.copy(isBusy = true, error = null, errorRes = null, statusMessageRes = null, statusMessageArg = null)
             }
             runSuspendCatching {
                 mailRepository.updateServers(
@@ -633,7 +681,7 @@ class SettingsViewModel(
                 )
             }.onSuccess {
                 transientState.update {
-                    it.copy(isBusy = false, statusMessageRes = R.string.settings_status_servers_saved)
+                    it.copy(isBusy = false, statusMessageRes = R.string.settings_status_servers_saved, statusMessageArg = null)
                 }
             }.onFailure { err ->
                 Log.w(TAG, "Failed to update server settings: ${err.message}", err)
@@ -650,7 +698,7 @@ class SettingsViewModel(
     }
 
     fun clearStatusAndError() {
-        transientState.update { it.copy(statusMessageRes = null, error = null, errorRes = null) }
+        transientState.update { it.copy(statusMessageRes = null, statusMessageArg = null, error = null, errorRes = null) }
     }
 
     private data class BaseState(
@@ -663,6 +711,7 @@ class SettingsViewModel(
     private data class TransientState(
         val isBusy: Boolean = false,
         @StringRes val statusMessageRes: Int? = null,
+        val statusMessageArg: String? = null,
         val error: String? = null,
         @StringRes val errorRes: Int? = null,
         val pendingReauthRequest: SignInRequest? = null,

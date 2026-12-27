@@ -1161,6 +1161,8 @@
     <string name="cadence_action_save">保存</string>
     <string name="cadence_action_reset">恢复默认</string>
     <string name="thread_cadence_saved">已保存</string>
+    <string name="cadence_digest_auto_enabled">已开启定时摘要 — 每天 %1$s 送达</string>
+    <string name="cadence_digest_saved_at_time">已加入定时摘要 — 每天 %1$s 送达</string>
     <string name="thread_cadence_reset">已恢复默认</string>
     <string name="thread_error_update_cadence">更新送达频率失败</string>
     <string name="settings_notifications_section_cadence_rules">送达频率规则</string>

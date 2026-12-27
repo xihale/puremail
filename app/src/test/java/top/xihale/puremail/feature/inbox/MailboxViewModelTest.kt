@@ -43,6 +43,7 @@ import top.xihale.puremail.data.InMemorySettingsRepository
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SwipeAction
 import top.xihale.puremail.data.UndoManager
+import top.xihale.puremail.data.UserSettings
 import java.util.concurrent.atomic.AtomicInteger
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -1758,5 +1759,35 @@ class MailboxViewModelTest {
             vm.applyFilter(FilterCriteria(unread = true))
             advanceUntilIdle()
             assertEquals(50, vm.uiState.value.threads.size)
+        }
+
+    @Test
+    fun setStreamCadenceScheduledDigestAutoEnablesDigestWithoutEnablingGlobalNotifications() =
+        runTest {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settings = InMemorySettingsRepository(UserSettings(notificationsEnabled = false, notificationDigestEnabled = false))
+            val repo =
+                MailRepository(
+                    gateway = gateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settings,
+                    undoManager = UndoManager(scope = backgroundScope),
+                    scope = backgroundScope,
+                )
+            repo.boot(prefetchUi = false)
+
+            val vm = MailboxViewModel(repo, settings)
+            advanceUntilIdle()
+
+            // Non-digest mode leaves digest disabled
+            vm.setStreamCadence("list:builds", DeliveryMode.SILENT_IN_INBOX, accountId = "acc-1")
+            advanceUntilIdle()
+            assertFalse(settings.settings.value.notificationDigestEnabled)
+
+            // SCHEDULED_DIGEST auto-enables digest while keeping notificationsEnabled off
+            vm.setStreamCadence("list:builds", DeliveryMode.SCHEDULED_DIGEST, accountId = "acc-1")
+            advanceUntilIdle()
+            assertTrue(settings.settings.value.notificationDigestEnabled)
+            assertFalse(settings.settings.value.notificationsEnabled)
         }
 }
