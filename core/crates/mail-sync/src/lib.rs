@@ -1036,6 +1036,16 @@ impl Engine {
             .list_threads(scope, filter, category, cursor, limit)
     }
 
+    pub fn thread_summaries_by_ids(
+        &self,
+        thread_ids: &[i64],
+        account_id: Option<&str>,
+        preferred_mailbox_id: Option<i64>,
+    ) -> Result<Vec<mail_model::ThreadSummary>> {
+        self.store
+            .thread_summaries_by_ids(thread_ids, account_id, preferred_mailbox_id)
+    }
+
     pub fn unread_categories(
         &self,
         scope: ThreadScope,

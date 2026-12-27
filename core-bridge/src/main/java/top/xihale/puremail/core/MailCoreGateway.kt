@@ -98,6 +98,12 @@ interface MailCoreGateway {
         limit: Int = 50,
     ): ThreadPage
 
+    suspend fun threadSummariesByIds(
+        threadIds: List<String>,
+        accountId: String? = null,
+        preferredMailboxId: String? = null,
+    ): List<ThreadSummary>
+
     suspend fun unreadCategories(
         scope: ThreadScope,
         filter: ThreadFilter = ThreadFilter(),

@@ -218,6 +218,21 @@ class NativeMailCoreGateway private constructor(
                 ).toDomain()
         }
 
+    override suspend fun threadSummariesByIds(
+        threadIds: List<String>,
+        accountId: String?,
+        preferredMailboxId: String?,
+    ): List<ThreadSummary> =
+        withIo {
+            if (threadIds.isEmpty()) return@withIo emptyList()
+            core
+                .threadSummariesByIds(
+                    threadIds = threadIds,
+                    accountId = accountId,
+                    preferredMailboxId = preferredMailboxId,
+                ).map { it.toDomain() }
+        }
+
     override suspend fun unreadCategories(
         scope: ThreadScope,
         filter: ThreadFilter,
