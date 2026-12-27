@@ -352,79 +352,155 @@ class PredictiveBackMotionTest {
 
     @Test
     fun underEntryScrimAlphaCoversPredictivePushPopReduceMotionAndIdle() {
-        // Predictive back
+        var backReads = 0
+        var commitReads = 0
+        var transitionReads = 0
+
+        // Predictive back reads only backProgress and commitProgress
         assertEquals(
             0.192f,
             computeUnderEntryScrimAlpha(
                 predictiveActive = true,
-                hasActiveTransition = false,
+                hasActiveTransition = true,
                 isPushTransition = false,
-                backProgress = 0.2f,
-                commitProgress = 0f,
-                transitionProgress = 0f,
+                backProgress = {
+                    backReads++
+                    0.2f
+                },
+                commitProgress = {
+                    commitReads++
+                    0f
+                },
+                transitionProgress = {
+                    transitionReads++
+                    0.5f
+                },
                 reduceMotion = false,
             ),
             0.0001f,
         )
+        assertEquals(1, backReads)
+        assertEquals(1, commitReads)
+        assertEquals(0, transitionReads)
 
         // Push transition: slideFraction = 1 - 0.75 = 0.25 -> 0.16 * 0.75 = 0.12
+        backReads = 0
+        commitReads = 0
+        transitionReads = 0
         assertEquals(
             0.12f,
             computeUnderEntryScrimAlpha(
                 predictiveActive = false,
                 hasActiveTransition = true,
                 isPushTransition = true,
-                backProgress = 0f,
-                commitProgress = 0f,
-                transitionProgress = 0.75f,
+                backProgress = {
+                    backReads++
+                    0f
+                },
+                commitProgress = {
+                    commitReads++
+                    0f
+                },
+                transitionProgress = {
+                    transitionReads++
+                    0.75f
+                },
                 reduceMotion = false,
             ),
             0.0001f,
         )
+        assertEquals(0, backReads)
+        assertEquals(0, commitReads)
+        assertEquals(1, transitionReads)
 
         // Pop transition: slideFraction = 0.25 -> 0.16 * 0.75 = 0.12
+        backReads = 0
+        commitReads = 0
+        transitionReads = 0
         assertEquals(
             0.12f,
             computeUnderEntryScrimAlpha(
                 predictiveActive = false,
                 hasActiveTransition = true,
                 isPushTransition = false,
-                backProgress = 0f,
-                commitProgress = 0f,
-                transitionProgress = 0.25f,
+                backProgress = {
+                    backReads++
+                    0f
+                },
+                commitProgress = {
+                    commitReads++
+                    0f
+                },
+                transitionProgress = {
+                    transitionReads++
+                    0.25f
+                },
                 reduceMotion = false,
             ),
             0.0001f,
         )
+        assertEquals(0, backReads)
+        assertEquals(0, commitReads)
+        assertEquals(1, transitionReads)
 
-        // Reduce motion suppresses transition scrim
+        // Reduce motion suppresses transition scrim and still skips inactive providers
+        backReads = 0
+        commitReads = 0
+        transitionReads = 0
         assertEquals(
             0f,
             computeUnderEntryScrimAlpha(
                 predictiveActive = false,
                 hasActiveTransition = true,
                 isPushTransition = true,
-                backProgress = 0f,
-                commitProgress = 0f,
-                transitionProgress = 0.5f,
+                backProgress = {
+                    backReads++
+                    0f
+                },
+                commitProgress = {
+                    commitReads++
+                    0f
+                },
+                transitionProgress = {
+                    transitionReads++
+                    0.5f
+                },
                 reduceMotion = true,
             ),
             0.0001f,
         )
+        assertEquals(0, backReads)
+        assertEquals(0, commitReads)
+        assertEquals(1, transitionReads)
 
-        // Idle returns 0
+        // Idle returns 0 without reading any progress provider
+        backReads = 0
+        commitReads = 0
+        transitionReads = 0
         assertEquals(
             0f,
             computeUnderEntryScrimAlpha(
                 predictiveActive = false,
                 hasActiveTransition = false,
                 isPushTransition = false,
-                backProgress = 0.5f,
-                commitProgress = 0f,
-                transitionProgress = 0.5f,
+                backProgress = {
+                    backReads++
+                    0.5f
+                },
+                commitProgress = {
+                    commitReads++
+                    0f
+                },
+                transitionProgress = {
+                    transitionReads++
+                    0.5f
+                },
                 reduceMotion = false,
             ),
             0.0001f,
         )
+        assertEquals(0, backReads)
+        assertEquals(0, commitReads)
+        assertEquals(0, transitionReads)
     }
 }

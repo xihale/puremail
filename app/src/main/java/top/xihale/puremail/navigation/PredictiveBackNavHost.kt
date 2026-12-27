@@ -817,27 +817,15 @@ private fun TransitionEntryLayer(
                         .fillMaxSize()
                         .graphicsLayer {
                             alpha =
-                                when {
-                                    predictiveActive -> {
-                                        computePredictiveBackUnderScrimAlpha(
-                                            backProgress = backProgress(),
-                                            commitProgress = commitProgress(),
-                                            reduceMotion = reduceMotion,
-                                        )
-                                    }
-
-                                    hasActiveTransition -> {
-                                        computeStackTransitionUnderScrimAlpha(
-                                            progress = transitionProgress(),
-                                            isPush = isPushTransition,
-                                            reduceMotion = reduceMotion,
-                                        )
-                                    }
-
-                                    else -> {
-                                        0f
-                                    }
-                                }
+                                computeUnderEntryScrimAlpha(
+                                    predictiveActive = predictiveActive,
+                                    hasActiveTransition = hasActiveTransition,
+                                    isPushTransition = isPushTransition,
+                                    backProgress = backProgress,
+                                    commitProgress = commitProgress,
+                                    transitionProgress = transitionProgress,
+                                    reduceMotion = reduceMotion,
+                                )
                         }.background(Color.Black),
             )
         }
@@ -1026,23 +1014,23 @@ internal fun computeUnderEntryScrimAlpha(
     predictiveActive: Boolean,
     hasActiveTransition: Boolean,
     isPushTransition: Boolean,
-    backProgress: Float,
-    commitProgress: Float,
-    transitionProgress: Float,
+    backProgress: () -> Float,
+    commitProgress: () -> Float,
+    transitionProgress: () -> Float,
     reduceMotion: Boolean,
 ): Float =
     when {
         predictiveActive -> {
             computePredictiveBackUnderScrimAlpha(
-                backProgress = backProgress,
-                commitProgress = commitProgress,
+                backProgress = backProgress(),
+                commitProgress = commitProgress(),
                 reduceMotion = reduceMotion,
             )
         }
 
         hasActiveTransition -> {
             computeStackTransitionUnderScrimAlpha(
-                progress = transitionProgress,
+                progress = transitionProgress(),
                 isPush = isPushTransition,
                 reduceMotion = reduceMotion,
             )
