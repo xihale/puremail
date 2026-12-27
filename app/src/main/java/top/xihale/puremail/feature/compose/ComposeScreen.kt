@@ -46,7 +46,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
@@ -127,6 +126,7 @@ import top.xihale.puremail.ui.components.ConfirmDialog
 import top.xihale.puremail.ui.components.ExpressiveLoadingIndicator
 import top.xihale.puremail.ui.components.FullScreenExpressiveLoading
 import top.xihale.puremail.ui.components.StationeryCompactTonalIconButton
+import top.xihale.puremail.ui.components.StationeryDialog
 import top.xihale.puremail.ui.components.StationeryIconBadgeShape
 import top.xihale.puremail.ui.components.StationeryIconButton
 import top.xihale.puremail.ui.components.StationeryInputShape
@@ -137,7 +137,6 @@ import top.xihale.puremail.ui.components.StationeryTileShape
 import top.xihale.puremail.ui.components.horizontalCutoutPadding
 import top.xihale.puremail.ui.components.rememberSyncedTextFieldState
 import top.xihale.puremail.ui.components.stationeryTextFieldColors
-import top.xihale.puremail.ui.components.thingsDialogContainerColor
 import top.xihale.puremail.ui.components.thingsPaperBorder
 import top.xihale.puremail.ui.components.thingsPaperShadowElevation
 import top.xihale.puremail.ui.icons.AttachFile
@@ -397,16 +396,9 @@ fun ComposeScreen(
     }
 
     if (showLinkDialog) {
-        AlertDialog(
+        StationeryDialog(
             onDismissRequest = { showLinkDialog = false },
-            shape = MaterialTheme.shapes.extraLarge,
-            containerColor = thingsDialogContainerColor(),
-            title = {
-                Text(
-                    text = stringResource(R.string.compose_link_dialog_title),
-                    style = MaterialTheme.typography.headlineSmall,
-                )
-            },
+            title = stringResource(R.string.compose_link_dialog_title),
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     OutlinedTextField(
@@ -434,24 +426,19 @@ fun ComposeScreen(
                     )
                 }
             },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        viewModel.insertLink(linkDraftLabel, linkDraftUrl)
-                        showLinkDialog = false
-                    },
-                    enabled =
-                        linkDraftUrl.trim().length > "https://".length ||
-                            (linkDraftUrl.isNotBlank() && !linkDraftUrl.trim().equals("https://", ignoreCase = true)),
-                    shape = CircleShape,
-                ) {
-                    Text(stringResource(R.string.compose_link_insert))
-                }
+            onConfirm = {
+                viewModel.insertLink(linkDraftLabel, linkDraftUrl)
+                showLinkDialog = false
             },
-            dismissButton = {
-                TextButton(onClick = { showLinkDialog = false }, shape = CircleShape) {
-                    Text(stringResource(R.string.compose_close))
-                }
+            confirmEnabled =
+                linkDraftUrl.trim().length > "https://".length ||
+                    (linkDraftUrl.isNotBlank() && !linkDraftUrl.trim().equals("https://", ignoreCase = true)),
+            confirmContent = {
+                Text(stringResource(R.string.compose_link_insert))
+            },
+            onDismiss = { showLinkDialog = false },
+            dismissContent = {
+                Text(stringResource(R.string.compose_close))
             },
         )
     }
@@ -485,16 +472,9 @@ fun ComposeScreen(
                 } else {
                     stringResource(R.string.compose_invalid_recipients_close_message)
                 }
-            AlertDialog(
+            StationeryDialog(
                 onDismissRequest = { closeBlockReason = null },
-                shape = MaterialTheme.shapes.extraLarge,
-                containerColor = thingsDialogContainerColor(),
-                title = {
-                    Text(
-                        text = stringResource(R.string.compose_invalid_recipient_close_title),
-                        style = MaterialTheme.typography.headlineSmall,
-                    )
-                },
+                title = stringResource(R.string.compose_invalid_recipient_close_title),
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Text(
@@ -549,13 +529,9 @@ fun ComposeScreen(
                         }
                     }
                 },
-                confirmButton = {
-                    Button(
-                        onClick = { closeBlockReason = null },
-                        shape = CircleShape,
-                    ) {
-                        Text(stringResource(R.string.compose_fix_address))
-                    }
+                onConfirm = { closeBlockReason = null },
+                confirmContent = {
+                    Text(stringResource(R.string.compose_fix_address))
                 },
             )
         }

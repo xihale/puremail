@@ -30,7 +30,6 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Star
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -85,10 +84,11 @@ import top.xihale.puremail.ui.components.SectionCard
 import top.xihale.puremail.ui.components.SectionHeader
 import top.xihale.puremail.ui.components.SectionItem
 import top.xihale.puremail.ui.components.SettingsSubpageTopBar
+import top.xihale.puremail.ui.components.StationeryDialog
+import top.xihale.puremail.ui.components.StationeryDialogDismissButton
 import top.xihale.puremail.ui.components.StationeryMinTouchTarget
 import top.xihale.puremail.ui.components.StationeryTextField
 import top.xihale.puremail.ui.components.displayLabel
-import top.xihale.puremail.ui.components.thingsDialogContainerColor
 import top.xihale.puremail.ui.icons.Badge
 import top.xihale.puremail.ui.icons.DeleteOutline
 import top.xihale.puremail.ui.icons.Dns
@@ -646,7 +646,7 @@ fun AccountDetailSettingsScreen(
 }
 
 @Composable
-private fun AccountNotificationChannelsDialog(
+internal fun AccountNotificationChannelsDialog(
     account: Account,
     isSilenced: Boolean,
     enabledCategories: Set<Category>,
@@ -655,10 +655,8 @@ private fun AccountNotificationChannelsDialog(
     onDismiss: () -> Unit,
 ) {
     val accountLabel = account.displayName.ifBlank { account.email }
-    AlertDialog(
+    StationeryDialog(
         onDismissRequest = onDismiss,
-        shape = MaterialTheme.shapes.extraLarge,
-        containerColor = thingsDialogContainerColor(),
         title = {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
@@ -764,7 +762,7 @@ private fun AccountNotificationChannelsDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss, shape = CircleShape) {
+            StationeryDialogDismissButton(onClick = onDismiss) {
                 Text(stringResource(R.string.settings_close))
             }
         },

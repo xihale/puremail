@@ -4,12 +4,9 @@ import android.content.Context
 import android.content.Intent
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -30,7 +27,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
 import top.xihale.puremail.R
-import top.xihale.puremail.ui.components.thingsDialogContainerColor
+import top.xihale.puremail.ui.components.StationeryDialog
+import top.xihale.puremail.ui.components.StationeryDialogDismissButton
 
 /**
  * Native Compose renderer for simple rich-text HTML emails (zero WebView overhead).
@@ -138,10 +136,8 @@ internal fun SuspiciousLinkDialog(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    AlertDialog(
+    StationeryDialog(
         onDismissRequest = onDismiss,
-        shape = MaterialTheme.shapes.extraLarge,
-        containerColor = thingsDialogContainerColor(),
         title = {
             Text(
                 text = stringResource(R.string.thread_suspicious_link_title),
@@ -170,12 +166,12 @@ internal fun SuspiciousLinkDialog(
             )
         },
         confirmButton = {
-            TextButton(onClick = onConfirm, shape = CircleShape) {
+            StationeryDialogDismissButton(onClick = onConfirm) {
                 Text(stringResource(R.string.thread_suspicious_link_open))
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss, shape = CircleShape) {
+            StationeryDialogDismissButton(onClick = onDismiss) {
                 Text(stringResource(R.string.thread_suspicious_link_cancel))
             }
         },
