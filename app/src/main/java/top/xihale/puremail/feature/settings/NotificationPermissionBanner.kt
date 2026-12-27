@@ -1,10 +1,7 @@
 package top.xihale.puremail.feature.settings
 
 import android.Manifest
-import android.content.Intent
-import android.content.pm.PackageManager
 import android.os.Build
-import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -33,11 +30,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationManagerCompat
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import top.xihale.puremail.R
+import top.xihale.puremail.push.isNotificationPermissionGranted
+import top.xihale.puremail.push.openAppNotificationSettings
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.icons.NotificationsOff
 
@@ -50,20 +48,7 @@ fun NotificationPermissionBanner(modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
-    fun checkGranted(): Boolean {
-        val runtimeGranted =
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                ContextCompat.checkSelfPermission(
-                    context,
-                    Manifest.permission.POST_NOTIFICATIONS,
-                ) == PackageManager.PERMISSION_GRANTED
-            } else {
-                true
-            }
-        return runtimeGranted && NotificationManagerCompat.from(context).areNotificationsEnabled()
-    }
-
-    var isGranted by remember { mutableStateOf(checkGranted()) }
+    var isGranted by remember { mutableStateOf(isNotificationPermissionGranted(context)) }
     var alreadyRequested by remember { mutableStateOf(false) }
 
     val permissionLauncher =
@@ -78,7 +63,7 @@ fun NotificationPermissionBanner(modifier: Modifier = Modifier) {
         val observer =
             LifecycleEventObserver { _, event ->
                 if (event == Lifecycle.Event.ON_RESUME) {
-                    isGranted = checkGranted()
+                    isGranted = isNotificationPermissionGranted(context)
                 }
             }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -125,11 +110,7 @@ fun NotificationPermissionBanner(modifier: Modifier = Modifier) {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !alreadyRequested) {
                         permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                     } else {
-                        val intent =
-                            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
-                                putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-                            }
-                        runCatching { context.startActivity(intent) }
+                        openAppNotificationSettings(context)
                     }
                 },
             ) {
