@@ -1,6 +1,5 @@
 package top.xihale.puremail.push
 
-import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationChannelGroup
@@ -8,14 +7,11 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.os.Build
 import android.util.Log
 import androidx.annotation.StringRes
 import androidx.core.app.NotificationCompat
-import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.RemoteInput
-import androidx.core.content.ContextCompat
 import top.xihale.puremail.MainActivity
 import top.xihale.puremail.R
 import top.xihale.puremail.core.Account
@@ -289,16 +285,7 @@ class NotificationHelper(
             Category.PROMOTIONS -> appContext.getString(R.string.channel_new_mail_promotions_description)
         }
 
-    fun hasNotificationPermission(): Boolean {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            if (ContextCompat.checkSelfPermission(appContext, Manifest.permission.POST_NOTIFICATIONS)
-                != PackageManager.PERMISSION_GRANTED
-            ) {
-                return false
-            }
-        }
-        return NotificationManagerCompat.from(appContext).areNotificationsEnabled()
-    }
+    fun hasNotificationPermission(): Boolean = isNotificationPermissionGranted(appContext)
 
     private fun postMessageNotification(
         message: NewMessage,
