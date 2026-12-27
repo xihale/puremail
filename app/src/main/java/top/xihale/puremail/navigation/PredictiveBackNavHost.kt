@@ -26,6 +26,7 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -416,11 +417,18 @@ internal fun PredictiveBackNavContainer(
         isPredictiveCommitting = false
     }
 
-    val cornerMaxPx = with(density) { 28.dp.toPx() }
-    val shadowMaxPx = with(density) { 18.dp.toPx() }
-    val edgeGapPx = with(density) { 8.dp.toPx() }
-    val maxYShiftPx = with(density) { 24.dp.toPx() }
-    val parallaxMaxPx = with(density) { 18.dp.toPx() }
+    val motionMetrics =
+        remember(density) {
+            with(density) {
+                TransitionMotionMetrics(
+                    cornerMaxPx = 28.dp.toPx(),
+                    shadowMaxPx = 18.dp.toPx(),
+                    edgeGapPx = 8.dp.toPx(),
+                    maxYShiftPx = 24.dp.toPx(),
+                    parallaxMaxPx = 18.dp.toPx(),
+                )
+            }
+        }
 
     val predictiveActive = (isPredictiveDragging || isPredictiveCommitting) && previousEntry != null
     val direction = if (swipeEdge == BackEventCompat.EDGE_RIGHT) -1f else 1f
@@ -531,135 +539,43 @@ internal fun PredictiveBackNavContainer(
                             reduceMotion = reduceMotion,
                             predictiveActive = isTwoPaneDetailPredictive,
                             isPredictiveCommitting = isPredictiveCommitting,
-                            backProgress = backProgress.value,
-                            commitProgress = commitProgress.value,
+                            backProgress = { backProgress.value },
+                            commitProgress = { commitProgress.value },
                             direction = direction,
                             startTouchY = startTouchY,
                             currentTouchY = currentTouchY,
                             detailTransition = if (isTwoPaneDetailTransition) activeTransition else null,
-                            detailTransitionProgress = transitionProgress.value,
-                            cornerMaxPx = cornerMaxPx,
-                            shadowMaxPx = shadowMaxPx,
-                            edgeGapPx = edgeGapPx,
-                            maxYShiftPx = maxYShiftPx,
-                            parallaxMaxPx = parallaxMaxPx,
+                            detailTransitionProgress = { transitionProgress.value },
+                            motionMetrics = motionMetrics,
                             emptyDetailContent = emptyDetailContent,
                             content = content,
                         )
                     }
                 }
             key(entry.id) {
-                Box(
-                    modifier =
-                        Modifier
-                            .fillMaxSize()
-                            .zIndex(if (isUnder) 0f else 1f)
-                            .graphicsLayer {
-                                if (outerPredictiveActive) {
-                                    val p = backProgress.value
-                                    val c = commitProgress.value
-                                    if (isUnder) {
-                                        translationX =
-                                            computePredictiveBackUnderTranslationX(
-                                                backProgress = p,
-                                                commitProgress = c,
-                                                direction = direction,
-                                                parallaxMaxPx = parallaxMaxPx,
-                                                reduceMotion = reduceMotion,
-                                            )
-                                        scaleX = 1f
-                                        scaleY = 1f
-                                        translationY = 0f
-                                        alpha = 1f
-                                        shadowElevation = 0f
-                                        clip = false
-                                    } else {
-                                        val dragScale = 1f - 0.10f * p
-                                        val commitScale = 1f - 0.06f * c
-                                        val maxHorizontalShift = ((containerWidthPx / 20f) - edgeGapPx).coerceAtLeast(0f)
-                                        val dragX = direction * maxHorizontalShift * p
-                                        val commitX = direction * (containerWidthPx * 0.18f) * c
-                                        val rawY = (currentTouchY - startTouchY) / 20f
-                                        val cornerPx = if (reduceMotion) 0f else cornerMaxPx * p
-
-                                        scaleX = if (reduceMotion) 1f else dragScale * commitScale
-                                        scaleY = if (reduceMotion) 1f else dragScale * commitScale
-                                        translationX = if (reduceMotion) 0f else dragX + commitX
-                                        translationY = if (reduceMotion) 0f else rawY.coerceIn(-maxYShiftPx, maxYShiftPx) * p
-                                        alpha = if (isPredictiveCommitting) (1f - c).coerceIn(0f, 1f) else 1f
-                                        shadowElevation = if (reduceMotion) 0f else shadowMaxPx * p
-                                        shape = RoundedCornerShape(cornerPx)
-                                        clip = cornerPx > 0.5f
-                                    }
-                                } else if (outerActiveTransition != null) {
-                                    val t = transitionProgress.value
-                                    val slideFraction = if (isOuterPushTransition) 1f - t else t
-                                    scaleX = 1f
-                                    scaleY = 1f
-                                    translationY = 0f
-                                    shadowElevation = 0f
-                                    clip = false
-                                    if (isUnder) {
-                                        alpha = 1f
-                                        translationX = if (reduceMotion) 0f else -parallaxMaxPx * 1.4f * (1f - slideFraction)
-                                    } else {
-                                        if (reduceMotion) {
-                                            translationX = 0f
-                                            alpha = if (isOuterPushTransition) t else 1f - t
-                                        } else {
-                                            translationX = containerWidthPx * slideFraction
-                                            alpha = 1f
-                                        }
-                                    }
-                                } else {
-                                    scaleX = 1f
-                                    scaleY = 1f
-                                    translationX = 0f
-                                    translationY = 0f
-                                    alpha = 1f
-                                    shadowElevation = 0f
-                                    clip = false
-                                }
-                            }.background(surfaceColor),
-                ) {
-                    EntrySlot(
-                        entry = entry,
-                        controller = controller,
-                        saveableStateHolder = saveableStateHolder,
-                        isInTwoPaneDetail = false,
-                        twoPaneDetailPane = detailPaneComposable,
-                        content = content,
-                    )
-                    if (isUnder) {
-                        Box(
-                            modifier =
-                                Modifier
-                                    .fillMaxSize()
-                                    .graphicsLayer {
-                                        alpha =
-                                            when {
-                                                outerPredictiveActive -> {
-                                                    computePredictiveBackUnderScrimAlpha(
-                                                        backProgress = backProgress.value,
-                                                        commitProgress = commitProgress.value,
-                                                        reduceMotion = reduceMotion,
-                                                    )
-                                                }
-
-                                                outerActiveTransition != null && !reduceMotion -> {
-                                                    val t = transitionProgress.value
-                                                    val slideFraction = if (isOuterPushTransition) 1f - t else t
-                                                    0.16f * (1f - slideFraction).coerceIn(0f, 1f)
-                                                }
-
-                                                else -> {
-                                                    0f
-                                                }
-                                            }
-                                    }.background(Color.Black),
-                        )
-                    }
-                }
+                TransitionEntryLayer(
+                    entry = entry,
+                    controller = controller,
+                    saveableStateHolder = saveableStateHolder,
+                    surfaceColor = surfaceColor,
+                    containerWidthPx = containerWidthPx,
+                    isUnder = isUnder,
+                    reduceMotion = reduceMotion,
+                    predictiveActive = outerPredictiveActive,
+                    isPredictiveCommitting = isPredictiveCommitting,
+                    backProgress = { backProgress.value },
+                    commitProgress = { commitProgress.value },
+                    direction = direction,
+                    startTouchY = startTouchY,
+                    currentTouchY = currentTouchY,
+                    hasActiveTransition = outerActiveTransition != null,
+                    isPushTransition = isOuterPushTransition,
+                    transitionProgress = { transitionProgress.value },
+                    motionMetrics = motionMetrics,
+                    isInTwoPaneDetail = false,
+                    twoPaneDetailPane = detailPaneComposable,
+                    content = content,
+                )
             }
         }
     }
@@ -674,18 +590,14 @@ private fun TwoPaneDetailSlot(
     reduceMotion: Boolean,
     predictiveActive: Boolean,
     isPredictiveCommitting: Boolean,
-    backProgress: Float,
-    commitProgress: Float,
+    backProgress: () -> Float,
+    commitProgress: () -> Float,
     direction: Float,
     startTouchY: Float,
     currentTouchY: Float,
     detailTransition: StackTransition?,
-    detailTransitionProgress: Float,
-    cornerMaxPx: Float,
-    shadowMaxPx: Float,
-    edgeGapPx: Float,
-    maxYShiftPx: Float,
-    parallaxMaxPx: Float,
+    detailTransitionProgress: () -> Float,
+    motionMetrics: TransitionMotionMetrics,
     emptyDetailContent: @Composable () -> Unit,
     content: @Composable (route: Route, isInTwoPaneDetail: Boolean, twoPaneDetailPane: (@Composable () -> Unit)?) -> Unit,
 ) {
@@ -763,115 +675,153 @@ private fun TwoPaneDetailSlot(
         visibleDetailEntries.forEach { detailEntry ->
             val isUnder = underDetailEntry != null && detailEntry.id == underDetailEntry.id
             key(detailEntry.id) {
-                Box(
-                    modifier =
-                        Modifier
-                            .fillMaxSize()
-                            .zIndex(if (isUnder) 0f else 1f)
-                            .graphicsLayer {
-                                if (predictiveActive) {
-                                    if (isUnder) {
-                                        translationX =
-                                            computePredictiveBackUnderTranslationX(
-                                                backProgress = backProgress,
-                                                commitProgress = commitProgress,
-                                                direction = direction,
-                                                parallaxMaxPx = parallaxMaxPx,
-                                                reduceMotion = reduceMotion,
-                                            )
-                                        scaleX = 1f
-                                        scaleY = 1f
-                                        translationY = 0f
-                                        alpha = 1f
-                                        shadowElevation = 0f
-                                        clip = false
-                                    } else {
-                                        val dragScale = 1f - 0.10f * backProgress
-                                        val commitScale = 1f - 0.06f * commitProgress
-                                        val maxHorizontalShift = ((detailWidthPx / 20f) - edgeGapPx).coerceAtLeast(0f)
-                                        val dragX = direction * maxHorizontalShift * backProgress
-                                        val commitX = direction * (detailWidthPx * 0.18f) * commitProgress
-                                        val rawY = (currentTouchY - startTouchY) / 20f
-                                        val cornerPx = if (reduceMotion) 0f else cornerMaxPx * backProgress
-
-                                        scaleX = if (reduceMotion) 1f else dragScale * commitScale
-                                        scaleY = if (reduceMotion) 1f else dragScale * commitScale
-                                        translationX = if (reduceMotion) 0f else dragX + commitX
-                                        translationY = if (reduceMotion) 0f else rawY.coerceIn(-maxYShiftPx, maxYShiftPx) * backProgress
-                                        alpha = if (isPredictiveCommitting) (1f - commitProgress).coerceIn(0f, 1f) else 1f
-                                        shadowElevation = if (reduceMotion) 0f else shadowMaxPx * backProgress
-                                        shape = RoundedCornerShape(cornerPx)
-                                        clip = cornerPx > 0.5f
-                                    }
-                                } else if (detailTransition != null) {
-                                    val t = detailTransitionProgress
-                                    val slideFraction = if (isDetailPush) 1f - t else t
-                                    scaleX = 1f
-                                    scaleY = 1f
-                                    translationY = 0f
-                                    shadowElevation = 0f
-                                    clip = false
-                                    if (isUnder) {
-                                        alpha = 1f
-                                        translationX = if (reduceMotion) 0f else -parallaxMaxPx * 1.4f * (1f - slideFraction)
-                                    } else {
-                                        if (reduceMotion) {
-                                            translationX = 0f
-                                            alpha = if (isDetailPush) t else 1f - t
-                                        } else {
-                                            translationX = detailWidthPx * slideFraction
-                                            alpha = 1f
-                                        }
-                                    }
-                                } else {
-                                    scaleX = 1f
-                                    scaleY = 1f
-                                    translationX = 0f
-                                    translationY = 0f
-                                    alpha = 1f
-                                    shadowElevation = 0f
-                                    clip = false
-                                }
-                            }.background(surfaceColor),
-                ) {
-                    EntrySlot(
-                        entry = detailEntry,
-                        controller = controller,
-                        saveableStateHolder = saveableStateHolder,
-                        isInTwoPaneDetail = true,
-                        twoPaneDetailPane = null,
-                        content = content,
-                    )
-                    if (isUnder) {
-                        Box(
-                            modifier =
-                                Modifier
-                                    .fillMaxSize()
-                                    .graphicsLayer {
-                                        alpha =
-                                            when {
-                                                predictiveActive -> {
-                                                    computePredictiveBackUnderScrimAlpha(
-                                                        backProgress = backProgress,
-                                                        commitProgress = commitProgress,
-                                                        reduceMotion = reduceMotion,
-                                                    )
-                                                }
-
-                                                detailTransition != null && !reduceMotion -> {
-                                                    val slideFraction = if (isDetailPush) 1f - detailTransitionProgress else detailTransitionProgress
-                                                    0.16f * (1f - slideFraction).coerceIn(0f, 1f)
-                                                }
-
-                                                else -> {
-                                                    0f
-                                                }
-                                            }
-                                    }.background(Color.Black),
-                        )
-                    }
-                }
+                TransitionEntryLayer(
+                    entry = detailEntry,
+                    controller = controller,
+                    saveableStateHolder = saveableStateHolder,
+                    surfaceColor = surfaceColor,
+                    containerWidthPx = detailWidthPx,
+                    isUnder = isUnder,
+                    reduceMotion = reduceMotion,
+                    predictiveActive = predictiveActive,
+                    isPredictiveCommitting = isPredictiveCommitting,
+                    backProgress = backProgress,
+                    commitProgress = commitProgress,
+                    direction = direction,
+                    startTouchY = startTouchY,
+                    currentTouchY = currentTouchY,
+                    hasActiveTransition = detailTransition != null,
+                    isPushTransition = isDetailPush,
+                    transitionProgress = detailTransitionProgress,
+                    motionMetrics = motionMetrics,
+                    isInTwoPaneDetail = true,
+                    twoPaneDetailPane = null,
+                    content = content,
+                )
             }
+        }
+    }
+}
+
+@Composable
+private fun TransitionEntryLayer(
+    entry: BackStackEntry,
+    controller: PureMailBackStackController,
+    saveableStateHolder: androidx.compose.runtime.saveable.SaveableStateHolder,
+    surfaceColor: Color,
+    containerWidthPx: Float,
+    isUnder: Boolean,
+    reduceMotion: Boolean,
+    predictiveActive: Boolean,
+    isPredictiveCommitting: Boolean,
+    backProgress: () -> Float,
+    commitProgress: () -> Float,
+    direction: Float,
+    startTouchY: Float,
+    currentTouchY: Float,
+    hasActiveTransition: Boolean,
+    isPushTransition: Boolean,
+    transitionProgress: () -> Float,
+    motionMetrics: TransitionMotionMetrics,
+    isInTwoPaneDetail: Boolean,
+    twoPaneDetailPane: (@Composable () -> Unit)?,
+    content: @Composable (route: Route, isInTwoPaneDetail: Boolean, twoPaneDetailPane: (@Composable () -> Unit)?) -> Unit,
+) {
+    Box(
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .zIndex(if (isUnder) 0f else 1f)
+                .graphicsLayer {
+                    val transform =
+                        when {
+                            predictiveActive -> {
+                                computeTransitionLayerTransform(
+                                    isUnder = isUnder,
+                                    predictiveActive = true,
+                                    isPredictiveCommitting = isPredictiveCommitting,
+                                    hasActiveTransition = false,
+                                    isPushTransition = false,
+                                    backProgress = backProgress(),
+                                    commitProgress = commitProgress(),
+                                    transitionProgress = 0f,
+                                    direction = direction,
+                                    containerWidthPx = containerWidthPx,
+                                    startTouchY = startTouchY,
+                                    currentTouchY = currentTouchY,
+                                    metrics = motionMetrics,
+                                    reduceMotion = reduceMotion,
+                                )
+                            }
+
+                            hasActiveTransition -> {
+                                computeStackTransitionTransform(
+                                    progress = transitionProgress(),
+                                    isPush = isPushTransition,
+                                    isUnder = isUnder,
+                                    containerWidthPx = containerWidthPx,
+                                    parallaxMaxPx = motionMetrics.parallaxMaxPx,
+                                    reduceMotion = reduceMotion,
+                                )
+                            }
+
+                            else -> {
+                                TransitionLayerTransform.Identity
+                            }
+                        }
+                    scaleX = transform.scaleX
+                    scaleY = transform.scaleY
+                    translationX = transform.translationX
+                    translationY = transform.translationY
+                    alpha = transform.alpha
+                    shadowElevation = transform.shadowElevation
+                    shape =
+                        if (transform.cornerRadiusPx > 0f) {
+                            RoundedCornerShape(transform.cornerRadiusPx)
+                        } else {
+                            RectangleShape
+                        }
+                    clip = transform.clip
+                }.background(surfaceColor),
+    ) {
+        EntrySlot(
+            entry = entry,
+            controller = controller,
+            saveableStateHolder = saveableStateHolder,
+            isInTwoPaneDetail = isInTwoPaneDetail,
+            twoPaneDetailPane = twoPaneDetailPane,
+            content = content,
+        )
+        if (isUnder) {
+            Box(
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            alpha =
+                                when {
+                                    predictiveActive -> {
+                                        computePredictiveBackUnderScrimAlpha(
+                                            backProgress = backProgress(),
+                                            commitProgress = commitProgress(),
+                                            reduceMotion = reduceMotion,
+                                        )
+                                    }
+
+                                    hasActiveTransition -> {
+                                        computeStackTransitionUnderScrimAlpha(
+                                            progress = transitionProgress(),
+                                            isPush = isPushTransition,
+                                            reduceMotion = reduceMotion,
+                                        )
+                                    }
+
+                                    else -> {
+                                        0f
+                                    }
+                                }
+                        }.background(Color.Black),
+            )
         }
     }
 }
@@ -902,6 +852,188 @@ private fun EntrySlot(
         }
     }
 }
+
+@Immutable
+internal data class TransitionMotionMetrics(
+    val cornerMaxPx: Float,
+    val shadowMaxPx: Float,
+    val edgeGapPx: Float,
+    val maxYShiftPx: Float,
+    val parallaxMaxPx: Float,
+)
+
+@Immutable
+internal data class TransitionLayerTransform(
+    val scaleX: Float = 1f,
+    val scaleY: Float = 1f,
+    val translationX: Float = 0f,
+    val translationY: Float = 0f,
+    val alpha: Float = 1f,
+    val shadowElevation: Float = 0f,
+    val cornerRadiusPx: Float = 0f,
+    val clip: Boolean = false,
+) {
+    companion object {
+        val Identity = TransitionLayerTransform()
+    }
+}
+
+internal fun computePredictiveBackOverTransform(
+    backProgress: Float,
+    commitProgress: Float,
+    isPredictiveCommitting: Boolean,
+    direction: Float,
+    containerWidthPx: Float,
+    startTouchY: Float,
+    currentTouchY: Float,
+    metrics: TransitionMotionMetrics,
+    reduceMotion: Boolean,
+): TransitionLayerTransform {
+    val dragScale = 1f - 0.10f * backProgress
+    val commitScale = 1f - 0.06f * commitProgress
+    val maxHorizontalShift = ((containerWidthPx / 20f) - metrics.edgeGapPx).coerceAtLeast(0f)
+    val dragX = direction * maxHorizontalShift * backProgress
+    val commitX = direction * (containerWidthPx * 0.18f) * commitProgress
+    val rawY = (currentTouchY - startTouchY) / 20f
+    val cornerPx = if (reduceMotion) 0f else metrics.cornerMaxPx * backProgress
+    val scale = if (reduceMotion) 1f else dragScale * commitScale
+
+    return TransitionLayerTransform(
+        scaleX = scale,
+        scaleY = scale,
+        translationX = if (reduceMotion) 0f else dragX + commitX,
+        translationY = if (reduceMotion) 0f else rawY.coerceIn(-metrics.maxYShiftPx, metrics.maxYShiftPx) * backProgress,
+        alpha = if (isPredictiveCommitting) (1f - commitProgress).coerceIn(0f, 1f) else 1f,
+        shadowElevation = if (reduceMotion) 0f else metrics.shadowMaxPx * backProgress,
+        cornerRadiusPx = cornerPx,
+        clip = cornerPx > 0.5f,
+    )
+}
+
+internal fun computeStackTransitionTransform(
+    progress: Float,
+    isPush: Boolean,
+    isUnder: Boolean,
+    containerWidthPx: Float,
+    parallaxMaxPx: Float,
+    reduceMotion: Boolean,
+): TransitionLayerTransform {
+    val slideFraction = if (isPush) 1f - progress else progress
+    return if (isUnder) {
+        TransitionLayerTransform(
+            translationX = if (reduceMotion) 0f else -parallaxMaxPx * 1.4f * (1f - slideFraction),
+        )
+    } else if (reduceMotion) {
+        TransitionLayerTransform(
+            alpha = if (isPush) progress else 1f - progress,
+        )
+    } else {
+        TransitionLayerTransform(
+            translationX = containerWidthPx * slideFraction,
+        )
+    }
+}
+
+internal fun computeTransitionLayerTransform(
+    isUnder: Boolean,
+    predictiveActive: Boolean,
+    isPredictiveCommitting: Boolean,
+    hasActiveTransition: Boolean,
+    isPushTransition: Boolean,
+    backProgress: Float,
+    commitProgress: Float,
+    transitionProgress: Float,
+    direction: Float,
+    containerWidthPx: Float,
+    startTouchY: Float,
+    currentTouchY: Float,
+    metrics: TransitionMotionMetrics,
+    reduceMotion: Boolean,
+): TransitionLayerTransform =
+    when {
+        predictiveActive -> {
+            if (isUnder) {
+                TransitionLayerTransform(
+                    translationX =
+                        computePredictiveBackUnderTranslationX(
+                            backProgress = backProgress,
+                            commitProgress = commitProgress,
+                            direction = direction,
+                            parallaxMaxPx = metrics.parallaxMaxPx,
+                            reduceMotion = reduceMotion,
+                        ),
+                )
+            } else {
+                computePredictiveBackOverTransform(
+                    backProgress = backProgress,
+                    commitProgress = commitProgress,
+                    isPredictiveCommitting = isPredictiveCommitting,
+                    direction = direction,
+                    containerWidthPx = containerWidthPx,
+                    startTouchY = startTouchY,
+                    currentTouchY = currentTouchY,
+                    metrics = metrics,
+                    reduceMotion = reduceMotion,
+                )
+            }
+        }
+
+        hasActiveTransition -> {
+            computeStackTransitionTransform(
+                progress = transitionProgress,
+                isPush = isPushTransition,
+                isUnder = isUnder,
+                containerWidthPx = containerWidthPx,
+                parallaxMaxPx = metrics.parallaxMaxPx,
+                reduceMotion = reduceMotion,
+            )
+        }
+
+        else -> {
+            TransitionLayerTransform.Identity
+        }
+    }
+
+internal fun computeStackTransitionUnderScrimAlpha(
+    progress: Float,
+    isPush: Boolean,
+    reduceMotion: Boolean,
+): Float {
+    if (reduceMotion) return 0f
+    val slideFraction = if (isPush) 1f - progress else progress
+    return 0.16f * (1f - slideFraction).coerceIn(0f, 1f)
+}
+
+internal fun computeUnderEntryScrimAlpha(
+    predictiveActive: Boolean,
+    hasActiveTransition: Boolean,
+    isPushTransition: Boolean,
+    backProgress: Float,
+    commitProgress: Float,
+    transitionProgress: Float,
+    reduceMotion: Boolean,
+): Float =
+    when {
+        predictiveActive -> {
+            computePredictiveBackUnderScrimAlpha(
+                backProgress = backProgress,
+                commitProgress = commitProgress,
+                reduceMotion = reduceMotion,
+            )
+        }
+
+        hasActiveTransition -> {
+            computeStackTransitionUnderScrimAlpha(
+                progress = transitionProgress,
+                isPush = isPushTransition,
+                reduceMotion = reduceMotion,
+            )
+        }
+
+        else -> {
+            0f
+        }
+    }
 
 internal fun computePredictiveBackUnderTranslationX(
     backProgress: Float,
