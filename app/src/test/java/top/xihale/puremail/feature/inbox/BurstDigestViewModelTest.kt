@@ -1,5 +1,8 @@
 package top.xihale.puremail.feature.inbox
 
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
@@ -14,6 +17,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -428,5 +432,60 @@ class BurstDigestViewModelTest {
             advanceUntilIdle()
 
             assertEquals(0, vm.uiState.value.unreadCount)
+        }
+
+    private class UnrelatedViewModel : ViewModel()
+
+    @Test
+    fun `factory creates BurstDigestViewModel and rejects unrelated ViewModel types`() =
+        runTest(testDispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = false)
+            val inboxId = seedBurstInbox(gateway, count = 3)
+            val settings = InMemorySettingsRepository()
+            val undo = UndoManager(backgroundScope)
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, undo, backgroundScope, testDispatcher)
+            repo.boot()
+            advanceUntilIdle()
+
+            val bundle =
+                repo
+                    .listInboxItems(scope = ThreadScope.Mailbox(inboxId), category = Category.UPDATES)
+                    .items
+                    .filterIsInstance<InboxListItem.BurstBundle>()
+                    .single()
+
+            val factory =
+                BurstDigestViewModel.factory(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    accountId = bundle.accountId,
+                    mailboxId = bundle.mailboxId,
+                    streamKey = bundle.streamKey,
+                    bundleId = bundle.bundleId,
+                    category = Category.UPDATES,
+                    initialStreamLabel = bundle.streamLabel,
+                    initialWindowStart = bundle.windowStart,
+                    initialWindowEnd = bundle.windowEnd,
+                )
+            val store = ViewModelStore()
+            try {
+                val provider = ViewModelProvider(store, factory)
+                val vm = provider[BurstDigestViewModel::class.java]
+                advanceUntilIdle()
+
+                assertEquals(bundle.accountId, vm.accountId)
+                assertEquals(bundle.mailboxId, vm.mailboxId)
+                assertEquals(bundle.streamKey, vm.streamKey)
+                assertEquals(bundle.bundleId, vm.bundleId)
+                assertEquals(Category.UPDATES, vm.category)
+                assertFalse(vm.uiState.value.isLoading)
+                assertEquals(3, vm.uiState.value.memberThreads.size)
+
+                assertThrows(IllegalArgumentException::class.java) {
+                    provider[UnrelatedViewModel::class.java]
+                }
+            } finally {
+                store.clear()
+            }
         }
 }

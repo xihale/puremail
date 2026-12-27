@@ -1,7 +1,11 @@
 package top.xihale.puremail.feature.compose
 
 import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -3524,13 +3528,12 @@ class ComposeViewModelTest {
                 val reconstructed = repo.editOutboxMessage(entry.id, tempDir.absolutePath)
                 assertTrue(gateway.isOutboxEditPaused(entry.id))
 
-                val store = androidx.lifecycle.ViewModelStore()
+                val store = ViewModelStore()
                 val vm =
-                    androidx.lifecycle.ViewModelProvider(
+                    ViewModelProvider(
                         store,
-                        object : androidx.lifecycle.ViewModelProvider.Factory {
-                            @Suppress("UNCHECKED_CAST")
-                            override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T =
+                        viewModelFactory {
+                            initializer {
                                 ComposeViewModel(
                                     mailRepository = repo,
                                     settingsRepository = settings,
@@ -3546,7 +3549,8 @@ class ComposeViewModelTest {
                                         ),
                                     savedStateHandle = SavedStateHandle(),
                                     operationScope = backgroundScope,
-                                ) as T
+                                )
+                            }
                         },
                     )[ComposeViewModel::class.java]
                 advanceUntilIdle()
@@ -3904,12 +3908,11 @@ class ComposeViewModelTest {
 
                 // onCleared dispatches outbox staged file deletion onto ioDispatcher via operationScope.
                 val outboxAtt = OutgoingAttachment(outboxFile.absolutePath, "outbox-edit.txt", "text/plain")
-                val store = androidx.lifecycle.ViewModelStore()
-                androidx.lifecycle.ViewModelProvider(
+                val store = ViewModelStore()
+                ViewModelProvider(
                     store,
-                    object : androidx.lifecycle.ViewModelProvider.Factory {
-                        @Suppress("UNCHECKED_CAST")
-                        override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T =
+                    viewModelFactory {
+                        initializer {
                             ComposeViewModel(
                                 mailRepository = repo,
                                 settingsRepository = settings,
@@ -3923,7 +3926,8 @@ class ComposeViewModelTest {
                                 operationScope = backgroundScope,
                                 attachmentCacheDir = stagingRoot,
                                 ioDispatcher = trackingIoDispatcher,
-                            ) as T
+                            )
+                        }
                     },
                 )[ComposeViewModel::class.java]
                 advanceUntilIdle()

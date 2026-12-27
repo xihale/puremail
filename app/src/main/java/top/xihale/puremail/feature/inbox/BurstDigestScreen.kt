@@ -261,7 +261,7 @@ fun BurstDigestScreen(
                     category = category,
                 ),
             factory =
-                BurstDigestViewModel.Factory(
+                BurstDigestViewModel.factory(
                     mailRepository = mailRepository,
                     settingsRepository = settingsRepository,
                     accountId = accountId,
