@@ -1,5 +1,5 @@
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, LazyLock};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 use std::time::Duration;
 
 use async_imap::extensions::idle::IdleResponse;
@@ -37,11 +37,38 @@ const HEADER_FETCH_BATCH_SIZE: usize = 500;
 
 type Session = async_imap::Session<TlsStream<TcpStream>>;
 
-static HOSTS_WITHOUT_PARTIAL_FETCH: LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> =
-    LazyLock::new(Default::default);
+struct HostFallbackSet(LazyLock<Mutex<HashSet<String>>>);
 
-static HOSTS_WITHOUT_BODYSTRUCTURE: LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> =
-    LazyLock::new(Default::default);
+impl HostFallbackSet {
+    const fn new() -> Self {
+        Self(LazyLock::new(Default::default))
+    }
+
+    fn lock(&self) -> MutexGuard<'_, HashSet<String>> {
+        self.0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn contains(&self, host: &str) -> bool {
+        self.lock().contains(host)
+    }
+
+    fn insert(&self, host: &str) {
+        self.lock().insert(host.to_owned());
+    }
+}
+
+fn is_parse_error(error: &Error) -> bool {
+    matches!(
+        error,
+        Error::Network(message) | Error::Server(message) if message.contains("during parsing")
+    )
+}
+
+static HOSTS_WITHOUT_PARTIAL_FETCH: HostFallbackSet = HostFallbackSet::new();
+
+static HOSTS_WITHOUT_BODYSTRUCTURE: HostFallbackSet = HostFallbackSet::new();
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Capabilities {
@@ -955,12 +982,7 @@ impl ImapConnection {
     }
 
     pub async fn fetch_summaries(&mut self, uids: &[u32]) -> Result<Vec<FetchedSummary>> {
-        let hosts_without_bodystructure = || {
-            HOSTS_WITHOUT_BODYSTRUCTURE
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-        };
-        let include_bodystructure = !hosts_without_bodystructure().contains(&self.host);
+        let include_bodystructure = !HOSTS_WITHOUT_BODYSTRUCTURE.contains(&self.host);
         if self.capabilities.preview {
             return match timed_on(
                 &mut self.poisoned,
@@ -969,26 +991,14 @@ impl ImapConnection {
             )
             .await
             {
-                Err(error)
-                    if include_bodystructure
-                        && matches!(
-                            &error,
-                            Error::Network(message) | Error::Server(message)
-                                if message.contains("during parsing")
-                        ) =>
-                {
-                    hosts_without_bodystructure().insert(self.host.clone());
+                Err(error) if include_bodystructure && is_parse_error(&error) => {
+                    HOSTS_WITHOUT_BODYSTRUCTURE.insert(&self.host);
                     Err(error)
                 }
                 result => result,
             };
         }
-        let hosts_without_partial_fetch = || {
-            HOSTS_WITHOUT_PARTIAL_FETCH
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-        };
-        let partial_fetch = !hosts_without_partial_fetch().contains(&self.host);
+        let partial_fetch = !HOSTS_WITHOUT_PARTIAL_FETCH.contains(&self.host);
         let bodystructure = if include_bodystructure {
             " BODYSTRUCTURE"
         } else {
@@ -1012,26 +1022,12 @@ impl ImapConnection {
         })
         .await
         {
-            Err(error)
-                if partial_fetch
-                    && matches!(
-                        &error,
-                        Error::Network(message) | Error::Server(message)
-                            if message.contains("during parsing")
-                    ) =>
-            {
-                hosts_without_partial_fetch().insert(self.host.clone());
+            Err(error) if partial_fetch && is_parse_error(&error) => {
+                HOSTS_WITHOUT_PARTIAL_FETCH.insert(&self.host);
                 return Err(error);
             }
-            Err(error)
-                if include_bodystructure
-                    && matches!(
-                        &error,
-                        Error::Network(message) | Error::Server(message)
-                            if message.contains("during parsing")
-                    ) =>
-            {
-                hosts_without_bodystructure().insert(self.host.clone());
+            Err(error) if include_bodystructure && is_parse_error(&error) => {
+                HOSTS_WITHOUT_BODYSTRUCTURE.insert(&self.host);
                 return Err(error);
             }
             result => result?,
@@ -1059,12 +1055,7 @@ impl ImapConnection {
     }
 
     pub async fn fetch_has_attachments(&mut self, uids: &[u32]) -> Result<Vec<(u32, bool)>> {
-        let hosts_without_bodystructure = || {
-            HOSTS_WITHOUT_BODYSTRUCTURE
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-        };
-        if uids.is_empty() || hosts_without_bodystructure().contains(&self.host) {
+        if uids.is_empty() || HOSTS_WITHOUT_BODYSTRUCTURE.contains(&self.host) {
             return Ok(Vec::new());
         }
         let set = uid_set(uids);
@@ -1077,14 +1068,8 @@ impl ImapConnection {
         })
         .await
         {
-            Err(error)
-                if matches!(
-                    &error,
-                    Error::Network(message) | Error::Server(message)
-                        if message.contains("during parsing")
-                ) =>
-            {
-                hosts_without_bodystructure().insert(self.host.clone());
+            Err(error) if is_parse_error(&error) => {
+                HOSTS_WITHOUT_BODYSTRUCTURE.insert(&self.host);
                 return Err(error);
             }
             result => result?,
@@ -1144,12 +1129,7 @@ impl ImapConnection {
     }
 
     pub async fn fetch_raw_with_timeout(&mut self, uid: u32, timeout: Duration) -> Result<Vec<u8>> {
-        let hosts_without_partial_fetch = || {
-            HOSTS_WITHOUT_PARTIAL_FETCH
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-        };
-        let partial_fetch = !hosts_without_partial_fetch().contains(&self.host);
+        let partial_fetch = !HOSTS_WITHOUT_PARTIAL_FETCH.contains(&self.host);
         match fetch_raw_with_mode(
             &mut self.session,
             &mut self.poisoned,
@@ -1160,15 +1140,8 @@ impl ImapConnection {
         )
         .await
         {
-            Err(error)
-                if partial_fetch
-                    && matches!(
-                        &error,
-                        Error::Network(message) | Error::Server(message)
-                            if message.contains("during parsing")
-                    ) =>
-            {
-                hosts_without_partial_fetch().insert(self.host.clone());
+            Err(error) if partial_fetch && is_parse_error(&error) => {
+                HOSTS_WITHOUT_PARTIAL_FETCH.insert(&self.host);
                 Err(error)
             }
             result => result,
@@ -1176,12 +1149,7 @@ impl ImapConnection {
     }
 
     pub async fn fetch_body_structure(&mut self, uid: u32) -> Result<Option<Vec<BodyPart>>> {
-        let hosts_without_bodystructure = || {
-            HOSTS_WITHOUT_BODYSTRUCTURE
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-        };
-        if hosts_without_bodystructure().contains(&self.host) {
+        if HOSTS_WITHOUT_BODYSTRUCTURE.contains(&self.host) {
             return Ok(None);
         }
         match fetch_body_structure_on_session(
@@ -1192,14 +1160,8 @@ impl ImapConnection {
         )
         .await
         {
-            Err(error)
-                if matches!(
-                    &error,
-                    Error::Network(message) | Error::Server(message)
-                        if message.contains("during parsing")
-                ) =>
-            {
-                hosts_without_bodystructure().insert(self.host.clone());
+            Err(error) if is_parse_error(&error) => {
+                HOSTS_WITHOUT_BODYSTRUCTURE.insert(&self.host);
                 Err(error)
             }
             result => result,
@@ -1217,12 +1179,7 @@ impl ImapConnection {
         section: &str,
         timeout: Duration,
     ) -> Result<Vec<u8>> {
-        let hosts_without_partial_fetch = || {
-            HOSTS_WITHOUT_PARTIAL_FETCH
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-        };
-        let partial_fetch = !hosts_without_partial_fetch().contains(&self.host);
+        let partial_fetch = !HOSTS_WITHOUT_PARTIAL_FETCH.contains(&self.host);
         match fetch_section_with_mode(
             &mut self.session,
             &mut self.poisoned,
@@ -1234,15 +1191,8 @@ impl ImapConnection {
         )
         .await
         {
-            Err(error)
-                if partial_fetch
-                    && matches!(
-                        &error,
-                        Error::Network(message) | Error::Server(message)
-                            if message.contains("during parsing")
-                    ) =>
-            {
-                hosts_without_partial_fetch().insert(self.host.clone());
+            Err(error) if partial_fetch && is_parse_error(&error) => {
+                HOSTS_WITHOUT_PARTIAL_FETCH.insert(&self.host);
                 Err(error)
             }
             result => result,
@@ -3374,5 +3324,57 @@ mod regression_tests {
             Flag::Answered,
         ]));
         assert!(!permanent_flags_support_pinned(&[]));
+    }
+
+    #[test]
+    fn host_fallback_set_tracks_raw_host_entries() {
+        let set = HostFallbackSet::new();
+        assert!(!set.contains("imap.example.com"));
+
+        set.insert("imap.example.com");
+        assert!(set.contains("imap.example.com"));
+        assert!(!set.contains("IMAP.EXAMPLE.COM"));
+        assert!(!set.contains("imap.other.com"));
+    }
+
+    #[test]
+    fn host_fallback_set_recovers_from_poisoned_mutex() {
+        let set = HostFallbackSet::new();
+        set.insert("before.example.com");
+
+        let panic_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = set.0.lock().unwrap();
+            panic!("intentional mutex poison");
+        }));
+        assert!(panic_result.is_err());
+        assert!(set.0.is_poisoned());
+
+        assert!(set.contains("before.example.com"));
+        set.insert("after.example.com");
+        assert!(set.contains("after.example.com"));
+        assert!(!set.contains("missing.example.com"));
+    }
+
+    #[test]
+    fn is_parse_error_matches_only_network_and_server_parse_messages() {
+        assert!(is_parse_error(&Error::Network(
+            "unreadable server response (during parsing BODYSTRUCTURE)".into()
+        )));
+        assert!(is_parse_error(&Error::Server(
+            "failed during parsing fetch response".into()
+        )));
+
+        assert!(!is_parse_error(&Error::Network("timed out".into())));
+        assert!(!is_parse_error(&Error::Server("NO invalid command".into())));
+        assert!(!is_parse_error(&Error::Storage(
+            "during parsing local cache".into()
+        )));
+        assert!(!is_parse_error(&Error::InvalidInput(
+            "during parsing query".into()
+        )));
+        assert!(!is_parse_error(&Error::Auth));
+        assert!(!is_parse_error(&Error::NotFound));
+        assert!(!is_parse_error(&Error::Cancelled));
+        assert!(!is_parse_error(&Error::AccountExists));
     }
 }
