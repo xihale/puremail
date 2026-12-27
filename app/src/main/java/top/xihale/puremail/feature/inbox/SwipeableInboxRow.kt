@@ -14,6 +14,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import kotlinx.coroutines.launch
 import top.xihale.puremail.data.SwipeAction
 import top.xihale.puremail.ui.haptics.PureMailHaptics
@@ -21,7 +24,8 @@ import top.xihale.puremail.ui.haptics.PureMailHaptics
 /**
  * Shared `SwipeToDismissBox` wrapper for inbox rows (`ThreadRow`, `BurstBundleRow`,
  * and `SnoozedThreadCard`) that owns the 40% positional threshold state, threshold-crossing
- * haptic feedback, selection-mode snap-to-settled guard, and dismiss-reset handling.
+ * haptic feedback, selection-mode snap-to-settled guard, dismiss-reset handling, and
+ * TalkBack [CustomAccessibilityAction] bindings for configured swipe actions.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -29,11 +33,12 @@ internal fun SwipeableInboxRow(
     isSelectionMode: Boolean,
     swipeLeftAction: SwipeAction,
     swipeRightAction: SwipeAction,
+    isUnread: Boolean,
     haptics: PureMailHaptics,
     onSwipeAction: (SwipeAction) -> Unit,
     backgroundContent: @Composable RowScope.(SwipeToDismissBoxState) -> Unit,
     modifier: Modifier = Modifier,
-    content: @Composable RowScope.() -> Unit,
+    content: @Composable RowScope.(customActionsModifier: Modifier) -> Unit,
 ) {
     val coroutineScope = rememberCoroutineScope()
     val currentOnSwipeAction by rememberUpdatedState(onSwipeAction)
@@ -69,8 +74,43 @@ internal fun SwipeableInboxRow(
         }
     }
 
+    val triggerSwipeAction: (SwipeAction) -> Unit = { action ->
+        if (action != SwipeAction.NONE) {
+            if (action == SwipeAction.DELETE || action == SwipeAction.REPORT_SPAM) {
+                currentHaptics.reject()
+            } else {
+                currentHaptics.confirm()
+            }
+            currentOnSwipeAction(action)
+        }
+    }
+
     val enableStartToEnd = !isSelectionMode && swipeRightAction != SwipeAction.NONE
     val enableEndToStart = !isSelectionMode && swipeLeftAction != SwipeAction.NONE
+
+    val accessibilityActions =
+        if (isSelectionMode) {
+            emptyList()
+        } else {
+            listOf(swipeRightAction, swipeLeftAction)
+                .filter { it != SwipeAction.NONE }
+                .distinct()
+                .mapNotNull { action ->
+                    val label = swipeActionContentDescription(action, isUnread) ?: return@mapNotNull null
+                    CustomAccessibilityAction(label = label) {
+                        triggerSwipeAction(action)
+                        true
+                    }
+                }
+        }
+    val customActionsModifier =
+        if (accessibilityActions.isNotEmpty()) {
+            Modifier.semantics {
+                customActions = accessibilityActions
+            }
+        } else {
+            Modifier
+        }
 
     SwipeToDismissBox(
         state = dismissState,
@@ -83,14 +123,7 @@ internal fun SwipeableInboxRow(
                     SwipeToDismissBoxValue.StartToEnd -> currentSwipeRightAction
                     SwipeToDismissBoxValue.Settled -> SwipeAction.NONE
                 }
-            if (action != SwipeAction.NONE) {
-                if (action == SwipeAction.DELETE || action == SwipeAction.REPORT_SPAM) {
-                    currentHaptics.reject()
-                } else {
-                    currentHaptics.confirm()
-                }
-                currentOnSwipeAction(action)
-            }
+            triggerSwipeAction(action)
             if (value != SwipeToDismissBoxValue.Settled) {
                 // Reset back to Settled so the row can be restored via Undo
                 // without retaining a stale dismissed state.
@@ -101,6 +134,6 @@ internal fun SwipeableInboxRow(
         },
         backgroundContent = { backgroundContent(dismissState) },
         modifier = modifier,
-        content = content,
+        content = { content(customActionsModifier) },
     )
 }

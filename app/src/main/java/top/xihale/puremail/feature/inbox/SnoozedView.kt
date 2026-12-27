@@ -40,6 +40,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -166,6 +167,7 @@ internal fun SnoozedSectionHeader(
         modifier =
             modifier
                 .fillMaxWidth()
+                .semantics { heading() }
                 .padding(
                     start = OpenMailboxSpacing.lg + 4.dp,
                     end = OpenMailboxSpacing.lg,
@@ -246,6 +248,7 @@ internal fun SnoozedThreadCard(
         isSelectionMode = isSelectionMode,
         swipeLeftAction = swipeLeftAction,
         swipeRightAction = swipeRightAction,
+        isUnread = thread.unreadCount > 0,
         haptics = haptics,
         onSwipeAction = onSwipeAction,
         backgroundContent = { dismissState ->
@@ -268,7 +271,7 @@ internal fun SnoozedThreadCard(
             }
         },
         modifier = modifier.padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.xs),
-    ) {
+    ) { customActionsModifier ->
         StationeryPaperCard(
             containerColor = containerColor,
             shape = RoundedCornerShape(12.dp),
@@ -276,6 +279,7 @@ internal fun SnoozedThreadCard(
                 Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
+                    .then(customActionsModifier)
                     .combinedClickable(
                         onClick = onClick,
                         onLongClick = {

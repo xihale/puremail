@@ -55,6 +55,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -662,7 +664,7 @@ internal fun SyncStatusPill(
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun AccountSectionHeader(
+internal fun AccountSectionHeader(
     account: Account,
     avatarUrl: String?,
     isCollapsed: Boolean,
@@ -678,6 +680,7 @@ private fun AccountSectionHeader(
         modifier =
             Modifier
                 .fillMaxWidth()
+                .semantics { heading() }
                 .clickable(onClick = onToggle)
                 .padding(
                     horizontal = OpenMailboxSpacing.lg,

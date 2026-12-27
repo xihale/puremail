@@ -79,6 +79,7 @@ fun BurstBundleRow(
         isSelectionMode = isSelectionMode,
         swipeLeftAction = swipeLeftAction,
         swipeRightAction = swipeRightAction,
+        isUnread = bundle.unreadCount > 0,
         haptics = haptics,
         onSwipeAction = onSwipeAction,
         backgroundContent = { dismissState ->
@@ -101,7 +102,7 @@ fun BurstBundleRow(
             }
         },
         modifier = modifier,
-    ) {
+    ) { customActionsModifier ->
         BurstBundleCardContent(
             bundle = bundle,
             isSelected = isSelected,
@@ -114,6 +115,7 @@ fun BurstBundleRow(
                 haptics.longPress()
                 onLongClick()
             },
+            modifier = customActionsModifier,
         )
     }
 }
@@ -129,6 +131,7 @@ private fun BurstBundleCardContent(
     timeFormat: TimeFormatPreference,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val reduceMotion = LocalReduceMotion.current
     val hasUnread = bundle.unreadCount > 0
@@ -194,7 +197,8 @@ private fun BurstBundleCardContent(
                     .defaultMinSize(minHeight = 68.dp)
                     .semantics(mergeDescendants = true) {
                         contentDescription = accessibilityDesc
-                    }.combinedClickable(
+                    }.then(modifier)
+                    .combinedClickable(
                         onClick = onClick,
                         onLongClick = if (isSelectionMode) null else onLongClick,
                     ).padding(
