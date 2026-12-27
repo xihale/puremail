@@ -1,5 +1,6 @@
 package top.xihale.puremail.util
 
+import android.annotation.SuppressLint
 import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
@@ -72,6 +73,7 @@ class ClipboardUtilsTest {
     }
 
     @Test
+    @SuppressLint("InlinedApi")
     @Config(sdk = [33, 35])
     fun copySensitiveTextOnApi33PlusSetsExtraIsSensitive() {
         val context = RuntimeEnvironment.getApplication()
