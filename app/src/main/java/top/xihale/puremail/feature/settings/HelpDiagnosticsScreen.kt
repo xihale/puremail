@@ -2,7 +2,6 @@ package top.xihale.puremail.feature.settings
 
 import android.app.Activity
 import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.res.Resources
@@ -106,6 +105,7 @@ import top.xihale.puremail.ui.icons.ErrorOutline
 import top.xihale.puremail.ui.icons.OpenInNew
 import top.xihale.puremail.ui.icons.Sync
 import top.xihale.puremail.ui.icons.WarningAmber
+import top.xihale.puremail.util.ClipboardUtils
 import top.xihale.puremail.util.UserFacingErrorMapper
 import java.io.File
 
@@ -386,12 +386,10 @@ fun HelpDiagnosticsScreen(
                                             accountCount = state.accounts.size,
                                             debugLoggingEnabled = state.settings.debugLoggingEnabled,
                                         )
-                                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                    clipboard?.setPrimaryClip(
-                                        ClipData.newPlainText(
-                                            resources.getString(R.string.help_diag_copy_env_title),
-                                            summary,
-                                        ),
+                                    ClipboardUtils.copyPlainText(
+                                        context = context,
+                                        label = resources.getString(R.string.help_diag_copy_env_title),
+                                        text = summary,
                                     )
                                     coroutineScope.launch {
                                         snackbarHostState.showSnackbar(
