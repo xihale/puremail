@@ -9,7 +9,7 @@ import (
 	"fmt"
 	"math"
 	"net"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -313,7 +313,7 @@ func TestJitterHelpersRespectBounds(t *testing.T) {
 	seenBackoff := make(map[time.Duration]struct{})
 	seenRefresh := make(map[time.Duration]struct{})
 	seenPoll := make(map[time.Duration]struct{})
-	for i := 0; i < 32; i++ {
+	for range 32 {
 		b := jitterBackoff(2*time.Second, 60*time.Second, nil)
 		if b < 1*time.Second || b > 2*time.Second {
 			t.Fatalf("default jitterBackoff out of range: %v", b)
@@ -413,11 +413,8 @@ func TestIDLEWatcherWatchReconnectBackoffJitterResetCapAndCancel(t *testing.T) {
 	var wg sync.WaitGroup
 	startBarrier := make(chan struct{})
 
-	for i := 0; i < nWatchers; i++ {
-		i := i
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for i := range nWatchers {
+		wg.Go(func() {
 			wCtx, wCancel := context.WithCancel(context.Background())
 			defer wCancel()
 			var firstAt time.Time
@@ -448,12 +445,12 @@ func TestIDLEWatcherWatchReconnectBackoffJitterResetCapAndCancel(t *testing.T) {
 				},
 			}
 			_ = watcher.Watch(wCtx, AccountSpec{AccountID: fmt.Sprintf("acc-%d", i), Host: "imap.example.com", TLSMode: "tls"}, nil)
-		}()
+		})
 	}
 	close(startBarrier)
 	wg.Wait()
 
-	sort.Slice(reconnectDelays, func(i, j int) bool { return reconnectDelays[i] < reconnectDelays[j] })
+	slices.Sort(reconnectDelays)
 	spread := reconnectDelays[len(reconnectDelays)-1] - reconnectDelays[0]
 	if spread < 35*time.Millisecond {
 		t.Fatalf("expected concurrent reconnect delays to spread across jitter window, got delays=%v (spread=%v)", reconnectDelays, spread)
@@ -612,11 +609,8 @@ func TestRunIdleLoopAppliesDownwardJitterAndPreservesCommandSequence(t *testing.
 	doneElapsed := make([]time.Duration, nWatchers)
 	var wg sync.WaitGroup
 
-	for i := 0; i < nWatchers; i++ {
-		i := i
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for i := range nWatchers {
+		wg.Go(func() {
 			client, abort, getEvents, closeSrv := startPipeIMAPServer(t)
 			defer closeSrv()
 
@@ -660,11 +654,11 @@ func TestRunIdleLoopAppliesDownwardJitterAndPreservesCommandSequence(t *testing.
 				}
 			}
 			doneElapsed[i] = evts[1].at.Sub(start)
-		}()
+		})
 	}
 	wg.Wait()
 
-	sort.Slice(doneElapsed, func(i, j int) bool { return doneElapsed[i] < doneElapsed[j] })
+	slices.Sort(doneElapsed)
 	spread := doneElapsed[len(doneElapsed)-1] - doneElapsed[0]
 	if spread < 30*time.Millisecond {
 		t.Fatalf("expected IDLE refresh timestamps to spread across downward jitter window, got=%v (spread=%v)", doneElapsed, spread)
@@ -686,11 +680,8 @@ func TestRunPollLoopAppliesPerCycleJitterAndPreservesCommandSequence(t *testing.
 	firstPollElapsed := make([]time.Duration, nWatchers)
 	var wg sync.WaitGroup
 
-	for i := 0; i < nWatchers; i++ {
-		i := i
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for i := range nWatchers {
+		wg.Go(func() {
 			client, abort, getEvents, closeSrv := startPipeIMAPServer(t)
 			defer closeSrv()
 
@@ -735,11 +726,11 @@ func TestRunPollLoopAppliesPerCycleJitterAndPreservesCommandSequence(t *testing.
 				}
 			}
 			firstPollElapsed[i] = evts[0].at.Sub(start)
-		}()
+		})
 	}
 	wg.Wait()
 
-	sort.Slice(firstPollElapsed, func(i, j int) bool { return firstPollElapsed[i] < firstPollElapsed[j] })
+	slices.Sort(firstPollElapsed)
 	spread := firstPollElapsed[len(firstPollElapsed)-1] - firstPollElapsed[0]
 	if spread < 35*time.Millisecond {
 		t.Fatalf("expected poll timestamps to spread across jitter window, got=%v (spread=%v)", firstPollElapsed, spread)
@@ -747,8 +738,7 @@ func TestRunPollLoopAppliesPerCycleJitterAndPreservesCommandSequence(t *testing.
 }
 
 func TestManagerSyncUserStaggeredRespectsCancellationAndEquality(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 
 	tw := &trackingWatcher{}
 	mgr := NewManager(tw)
@@ -1177,9 +1167,7 @@ func newDelayedConn(conn net.Conn, oneWay time.Duration) *delayedConn {
 		ch:     make(chan delayedChunk, 64),
 		closed: make(chan struct{}),
 	}
-	dc.wg.Add(1)
-	go func() {
-		defer dc.wg.Done()
+	dc.wg.Go(func() {
 		for {
 			select {
 			case <-dc.closed:
@@ -1200,7 +1188,7 @@ func newDelayedConn(conn net.Conn, oneWay time.Duration) *delayedConn {
 				}
 			}
 		}
-	}()
+	})
 	return dc
 }
 
