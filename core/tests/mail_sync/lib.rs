@@ -4006,3 +4006,108 @@ fn outbox_edit_pause_release_commit_and_startup_recovery() {
     std::fs::remove_dir_all(&dst_dir).ok();
     std::fs::remove_dir_all(&dir).ok();
 }
+
+#[test]
+fn outbox_mutation_methods_reject_missing_in_flight_and_edit_paused() {
+    let fixture = Fixture::new(WITH_DRAFTS);
+    let now = mail_model::now_millis();
+    let future_ts = now + 3_600_000;
+    let later_ts = future_ts + 3_600_000;
+    let dst_dir =
+        std::env::temp_dir().join(format!("puremail-outbox-guards-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dst_dir).unwrap();
+
+    // 1. Missing outbox operation returns Error::NotFound for all five mutation methods.
+    let missing_id = 999_999;
+    assert!(matches!(
+        fixture
+            .engine
+            .reschedule_outbox_message(missing_id, later_ts),
+        Err(Error::NotFound)
+    ));
+    assert!(matches!(
+        fixture.engine.cancel_scheduled_send(missing_id, &dst_dir),
+        Err(Error::NotFound)
+    ));
+    assert!(matches!(
+        fixture.engine.retry_outbox_message(missing_id),
+        Err(Error::NotFound)
+    ));
+    assert!(matches!(
+        fixture.engine.cancel_outbox_message(missing_id),
+        Err(Error::NotFound)
+    ));
+    assert!(matches!(
+        fixture.engine.edit_outbox_message(missing_id, &dst_dir),
+        Err(Error::NotFound)
+    ));
+
+    // 2. In-flight operation is rejected by all five mutation methods.
+    let mut in_flight_draft = draft_with(vec![]);
+    in_flight_draft.subject = "In flight guard".into();
+    let in_flight_id = fixture
+        .engine
+        .schedule_send(in_flight_draft, future_ts)
+        .unwrap();
+    fixture.engine.store.begin_operation(in_flight_id).unwrap();
+
+    assert!(matches!(
+        fixture
+            .engine
+            .reschedule_outbox_message(in_flight_id, later_ts),
+        Err(Error::InvalidInput(ref msg)) if msg == "send is currently in progress"
+    ));
+    assert!(matches!(
+        fixture.engine.cancel_scheduled_send(in_flight_id, &dst_dir),
+        Err(Error::InvalidInput(ref msg)) if msg == "send is currently in progress"
+    ));
+    assert!(matches!(
+        fixture.engine.retry_outbox_message(in_flight_id),
+        Err(Error::InvalidInput(ref msg)) if msg == "send is currently in progress"
+    ));
+    assert!(matches!(
+        fixture.engine.cancel_outbox_message(in_flight_id),
+        Err(Error::InvalidInput(ref msg)) if msg == "send is currently in progress"
+    ));
+    assert!(matches!(
+        fixture.engine.edit_outbox_message(in_flight_id, &dst_dir),
+        Err(Error::InvalidInput(ref msg)) if msg == "send is currently in progress"
+    ));
+
+    // 3. Edit-paused operation is rejected by all five mutation methods.
+    let mut paused_draft = draft_with(vec![]);
+    paused_draft.subject = "Edit paused guard".into();
+    let paused_id = fixture
+        .engine
+        .schedule_send(paused_draft, future_ts)
+        .unwrap();
+    let _ = fixture
+        .engine
+        .edit_outbox_message(paused_id, &dst_dir)
+        .unwrap();
+
+    assert!(matches!(
+        fixture
+            .engine
+            .reschedule_outbox_message(paused_id, later_ts),
+        Err(Error::InvalidInput(ref msg)) if msg == "message is currently being edited"
+    ));
+    assert!(matches!(
+        fixture.engine.cancel_scheduled_send(paused_id, &dst_dir),
+        Err(Error::InvalidInput(ref msg)) if msg == "message is currently being edited"
+    ));
+    assert!(matches!(
+        fixture.engine.retry_outbox_message(paused_id),
+        Err(Error::InvalidInput(ref msg)) if msg == "message is currently being edited"
+    ));
+    assert!(matches!(
+        fixture.engine.cancel_outbox_message(paused_id),
+        Err(Error::InvalidInput(ref msg)) if msg == "message is currently being edited"
+    ));
+    assert!(matches!(
+        fixture.engine.edit_outbox_message(paused_id, &dst_dir),
+        Err(Error::InvalidInput(ref msg)) if msg == "message is currently being edited"
+    ));
+
+    std::fs::remove_dir_all(&dst_dir).ok();
+}
