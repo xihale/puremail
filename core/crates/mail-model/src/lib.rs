@@ -300,6 +300,30 @@ pub struct ThreadAttachmentPreview {
     pub size: u64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReminderKind {
+    Snooze,
+    FollowUp,
+}
+
+impl ReminderKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ReminderKind::Snooze => "snooze",
+            ReminderKind::FollowUp => "follow_up",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<ReminderKind> {
+        match value {
+            "snooze" => Some(ReminderKind::Snooze),
+            "follow_up" => Some(ReminderKind::FollowUp),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct ThreadSummary {
     pub thread_id: i64,
@@ -315,6 +339,7 @@ pub struct ThreadSummary {
     pub category: Category,
     pub remind_at: Option<i64>,
     pub reminded: bool,
+    pub reminder_kind: Option<ReminderKind>,
     pub bypass_signals: BypassSignals,
 }
 
@@ -534,6 +559,7 @@ pub struct Draft {
     pub attachments: Vec<OutgoingAttachment>,
     pub from: Option<Address>,
     pub calendar: Option<String>,
+    pub follow_up_at: Option<i64>,
 }
 
 #[derive(Debug, Clone)]

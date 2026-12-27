@@ -1452,9 +1452,14 @@ impl Worker {
                 let store = self.store.clone();
                 let store_for_load = self.store.clone();
                 let account_id = self.account.id.clone();
-                let inline_raw = match operation {
-                    Operation::Send { raw, .. } => raw.clone(),
-                    _ => String::new(),
+                let (inline_raw, follow_up_registration) = match operation {
+                    Operation::Send {
+                        raw,
+                        message_id,
+                        follow_up_at,
+                        ..
+                    } => (raw.clone(), message_id.clone().zip(*follow_up_at)),
+                    _ => (String::new(), None),
                 };
                 let (sent_mailbox, raw_bytes) = run_bg_blocking(&self.bg_blocking, move || {
                     let sent = store_for_load.mailbox_by_role(&account_id, MailboxRole::Sent)?;
@@ -1467,6 +1472,8 @@ impl Worker {
                 let smtp_secret = self.smtp_secret.clone();
                 let tokens = self.tokens.clone();
                 let events = self.events.clone();
+                let store_for_follow_up = self.store.clone();
+                let bg_for_follow_up = self.bg_blocking.clone();
                 let appended = execute_send_with(
                     &store,
                     op_id,
@@ -1492,8 +1499,8 @@ impl Worker {
                             raw_bytes,
                         )
                         .await;
-                        match sent {
-                            Ok(()) => Ok(account.is_gmail()),
+                        let filed_by_server = match sent {
+                            Ok(()) => account.is_gmail(),
                             Err(error) if sends_through_graph(account.authentication, &error) => {
                                 let token =
                                     credentials::graph_token(&account, &secret, &tokens, &events)
@@ -1503,10 +1510,23 @@ impl Worker {
                                     &mail_mime::with_bcc_header(raw_bytes, recipients),
                                 )
                                 .await?;
-                                Ok(true)
+                                true
                             }
-                            Err(error) => Err(error),
+                            Err(error) => return Err(error),
+                        };
+                        if let Some((message_id, remind_at)) = follow_up_registration.clone() {
+                            let account_id = account.id.clone();
+                            let store = store_for_follow_up.clone();
+                            let _ = run_bg_blocking(&bg_for_follow_up, move || {
+                                store.register_pending_follow_up(
+                                    &account_id,
+                                    &message_id,
+                                    remind_at,
+                                )
+                            })
+                            .await?;
                         }
+                        Ok(filed_by_server)
                     },
                     async |raw_bytes| {
                         let Some(sent) = &sent_mailbox else {

@@ -927,6 +927,7 @@ fun PureMailRouteContent(
                                 prefillFromEmail = draft.from?.email,
                                 prefillFromName = draft.from?.name,
                                 sharedAttachments = draft.attachments,
+                                prefillFollowUpAtMillis = draft.followUpAt,
                             )
                         RouteLaunchState.pendingComposePrefill = params
                         onNavigate(

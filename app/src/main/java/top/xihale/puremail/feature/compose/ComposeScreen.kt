@@ -124,6 +124,9 @@ import top.xihale.puremail.data.SettingsRepository
 import top.xihale.puremail.feature.inbox.attachmentIconFor
 import top.xihale.puremail.feature.inbox.formatAttachmentChipDisplay
 import top.xihale.puremail.feature.inbox.formatFileSize
+import top.xihale.puremail.feature.inbox.resolveUse24HourClock
+import top.xihale.puremail.feature.remind.RemindSheet
+import top.xihale.puremail.feature.remind.RemindSheetMode
 import top.xihale.puremail.theme.LocalIs24HourClock
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.AccountAvatar
@@ -147,6 +150,7 @@ import top.xihale.puremail.ui.components.rememberSyncedTextFieldState
 import top.xihale.puremail.ui.components.stationeryTextFieldColors
 import top.xihale.puremail.ui.components.thingsPaperBorder
 import top.xihale.puremail.ui.components.thingsPaperShadowElevation
+import top.xihale.puremail.ui.icons.Alarm
 import top.xihale.puremail.ui.icons.AttachFile
 import top.xihale.puremail.ui.icons.Contacts
 import top.xihale.puremail.ui.icons.DeleteOutline
@@ -157,13 +161,18 @@ import top.xihale.puremail.ui.icons.FormatBold
 import top.xihale.puremail.ui.icons.FormatItalic
 import top.xihale.puremail.ui.icons.FormatListBulleted
 import top.xihale.puremail.ui.icons.Link
+import top.xihale.puremail.ui.icons.NotificationsActive
 import top.xihale.puremail.ui.icons.PersonAdd
 import top.xihale.puremail.ui.icons.Schedule
 import top.xihale.puremail.ui.icons.Undo
 import top.xihale.puremail.ui.motion.PureMailMotion
+import top.xihale.puremail.util.LocalizedDateFormatters
 import top.xihale.puremail.util.isContactsPermissionPermanentlyDenied
 import top.xihale.puremail.util.openAppDetailsSettings
 import java.io.File
+import java.time.Instant
+import java.time.ZoneId
+import java.util.Locale
 
 @Composable
 private fun composeViewModelExtras(): CreationExtras {
@@ -254,6 +263,7 @@ fun ComposeScreen(
 
     var showDiscardDialog by remember { mutableStateOf(false) }
     var showScheduleSheet by remember { mutableStateOf(false) }
+    var showFollowUpSheet by remember { mutableStateOf(false) }
     var inspectedRecipient by remember { mutableStateOf<InspectedRecipient?>(null) }
     var inspectedAttachment by remember { mutableStateOf<InspectedAttachment?>(null) }
     var closeBlockReason by remember { mutableStateOf<ComposeCloseBlockReason?>(null) }
@@ -414,6 +424,7 @@ fun ComposeScreen(
         enabled =
             !showDiscardDialog &&
                 !showScheduleSheet &&
+                !showFollowUpSheet &&
                 !showLinkDialog &&
                 inspectedRecipient == null &&
                 inspectedAttachment == null &&
@@ -487,6 +498,25 @@ fun ComposeScreen(
                 viewModel.scheduleSend(scheduledAtMillis)
             },
             onDismiss = { showScheduleSheet = false },
+        )
+    }
+
+    if (showFollowUpSheet) {
+        RemindSheet(
+            mode = RemindSheetMode.FOLLOW_UP,
+            hasExistingReminder = state.followUpAtMillis != null,
+            selectedRemindAtMillis = state.followUpAtMillis,
+            timeFormat = settings.timeFormat,
+            is24HourSystem = LocalIs24HourClock.current,
+            onSelectRemindAt = { remindAtMillis ->
+                showFollowUpSheet = false
+                viewModel.setFollowUpReminder(remindAtMillis.toLong())
+            },
+            onClearReminder = {
+                showFollowUpSheet = false
+                viewModel.clearFollowUpReminder()
+            },
+            onDismiss = { showFollowUpSheet = false },
         )
     }
 
@@ -813,12 +843,14 @@ fun ComposeScreen(
                         discardEnabled = !state.isSending && !state.isLoading && state.hasContentOrDraft,
                         sendControlsEnabled = !state.isSubmitting && !state.isLoading && !state.isStagingAttachments,
                         isSending = state.isSending,
+                        hasFollowUpReminder = state.followUpAtMillis != null,
                         onDiscard = { showDiscardDialog = true },
                         onScheduleSend = {
                             if (viewModel.prepareScheduleSend()) {
                                 showScheduleSheet = true
                             }
                         },
+                        onFollowUpReminder = { showFollowUpSheet = true },
                         onSend = viewModel::send,
                     )
                 },
@@ -1167,6 +1199,27 @@ fun ComposeScreen(
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                         lineLimits = TextFieldLineLimits.SingleLine,
                         modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+
+                val followUpAtMillis = state.followUpAtMillis
+                if (followUpAtMillis != null) {
+                    val is24HourSystem = LocalIs24HourClock.current
+                    val formattedFollowUpTime =
+                        remember(followUpAtMillis, settings.timeFormat, is24HourSystem) {
+                            val use24h = resolveUse24HourClock(settings.timeFormat, is24HourSystem)
+                            val zoned = Instant.ofEpochMilli(followUpAtMillis).atZone(ZoneId.systemDefault())
+                            LocalizedDateFormatters.formatWeekdayTime(
+                                temporal = zoned,
+                                use24h = use24h,
+                                locale = Locale.getDefault(),
+                            )
+                        }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    ComposeFollowUpChip(
+                        formattedTime = formattedFollowUpTime,
+                        onClick = { showFollowUpSheet = true },
+                        onRemove = viewModel::clearFollowUpReminder,
                     )
                 }
 
@@ -1561,6 +1614,8 @@ internal fun ComposeTopBarActions(
     onScheduleSend: () -> Unit,
     onSend: () -> Unit,
     modifier: Modifier = Modifier,
+    hasFollowUpReminder: Boolean = false,
+    onFollowUpReminder: () -> Unit = {},
 ) {
     Row(
         modifier = modifier,
@@ -1579,6 +1634,25 @@ internal fun ComposeTopBarActions(
             imageVector = Icons.Outlined.Schedule,
             contentDescription = stringResource(R.string.compose_schedule_send_options),
             enabled = sendControlsEnabled,
+        )
+        Spacer(modifier = Modifier.width(OpenMailboxSpacing.xs))
+        StationeryCompactTonalIconButton(
+            onClick = onFollowUpReminder,
+            imageVector = Icons.Rounded.NotificationsActive,
+            contentDescription = stringResource(R.string.compose_follow_up_reminder),
+            enabled = sendControlsEnabled,
+            containerColor =
+                if (hasFollowUpReminder) {
+                    MaterialTheme.colorScheme.secondaryContainer
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerHigh
+                },
+            contentColor =
+                if (hasFollowUpReminder) {
+                    MaterialTheme.colorScheme.onSecondaryContainer
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
         )
         Spacer(modifier = Modifier.width(OpenMailboxSpacing.sm))
         StationeryPillButton(
@@ -1599,6 +1673,68 @@ internal fun ComposeTopBarActions(
                         MaterialTheme.typography.labelLarge.copy(
                             fontWeight = FontWeight.SemiBold,
                         ),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ComposeFollowUpChip(
+    formattedTime: String,
+    onClick: () -> Unit,
+    onRemove: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        modifier = modifier,
+    ) {
+        Row(
+            modifier =
+                Modifier.padding(
+                    start = 12.dp,
+                    end = 4.dp,
+                    top = 4.dp,
+                    bottom = 4.dp,
+                ),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Alarm,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                modifier = Modifier.size(16.dp),
+            )
+            Text(
+                text = stringResource(R.string.compose_follow_up_chip, formattedTime),
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            Box(
+                modifier =
+                    Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .clickable(
+                            role = Role.Button,
+                            onClickLabel = stringResource(R.string.compose_follow_up_remove),
+                            onClick = onRemove,
+                        ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = stringResource(R.string.compose_follow_up_remove),
+                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.size(16.dp),
                 )
             }
         }

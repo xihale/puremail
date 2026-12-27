@@ -306,8 +306,22 @@ impl Store {
                             &message.headers.from,
                             message.internal_date.unwrap_or_default(),
                         )?;
+                        crate::reminders::bind_pending_follow_up_in_tx(
+                            transaction,
+                            account_id,
+                            &account_email,
+                            inserted.0,
+                            inserted.1,
+                            message.headers.message_id.as_deref(),
+                        )?;
                         if wakes_snoozed {
-                            wake_snoozed_thread_on_reply(transaction, inserted.1, inserted.0)?;
+                            wake_snoozed_thread_on_reply(
+                                transaction,
+                                &account_email,
+                                inserted.1,
+                                inserted.0,
+                                &message.headers.from,
+                            )?;
                         }
                         inserted
                     }
@@ -1152,21 +1166,45 @@ fn sync_email_flag_projection(transaction: &Transaction, email_id: i64) -> Resul
 
 fn wake_snoozed_thread_on_reply(
     transaction: &Transaction,
+    account_email: &str,
     thread_id: i64,
     new_email_id: i64,
+    from_addresses: &[Address],
 ) -> Result<()> {
     let new_received_at: i64 = transaction
         .prepare_cached("SELECT received_at FROM email WHERE id = ?1")
         .storage()?
         .query_row([new_email_id], |row| row.get(0))
         .storage()?;
-    let has_older_pending: bool = transaction
+    let is_self_sender = from_addresses
+        .iter()
+        .any(|addr| addr.email.trim().eq_ignore_ascii_case(account_email.trim()));
+
+    if !is_self_sender {
+        transaction
+            .prepare_cached(
+                "DELETE FROM reminder
+                 WHERE cancel_on_reply = 1
+                   AND email_id IN (
+                     SELECT id FROM email
+                     WHERE thread_id = ?1
+                       AND id != ?2
+                       AND (received_at < ?3 OR (received_at = ?3 AND id < ?2))
+                   )",
+            )
+            .storage()?
+            .execute(params![thread_id, new_email_id, new_received_at])
+            .storage()?;
+    }
+
+    let has_older_pending_snooze: bool = transaction
         .prepare_cached(
             "SELECT EXISTS(
                SELECT 1 FROM reminder r
                JOIN email e ON e.id = r.email_id
                WHERE e.thread_id = ?1
                  AND r.surfaced_at IS NULL
+                 AND r.cancel_on_reply = 0
                  AND r.email_id != ?2
                  AND (e.received_at < ?3 OR (e.received_at = ?3 AND e.id < ?2))
              )",
@@ -1176,13 +1214,14 @@ fn wake_snoozed_thread_on_reply(
             row.get(0)
         })
         .storage()?;
-    if !has_older_pending {
+    if !has_older_pending_snooze {
         return Ok(());
     }
     transaction
         .prepare_cached(
             "DELETE FROM reminder
              WHERE surfaced_at IS NULL
+               AND cancel_on_reply = 0
                AND email_id IN (SELECT id FROM email WHERE thread_id = ?1)",
         )
         .storage()?
@@ -1190,11 +1229,13 @@ fn wake_snoozed_thread_on_reply(
         .storage()?;
     transaction
         .prepare_cached(
-            "INSERT INTO reminder (email_id, remind_at, surfaced_at)
-             VALUES (?1, ?2, ?2)
+            "INSERT INTO reminder (email_id, remind_at, surfaced_at, kind, cancel_on_reply)
+             VALUES (?1, ?2, ?2, 'snooze', 0)
              ON CONFLICT (email_id) DO UPDATE SET
                remind_at = excluded.remind_at,
-               surfaced_at = excluded.surfaced_at",
+               surfaced_at = excluded.surfaced_at,
+               kind = excluded.kind,
+               cancel_on_reply = excluded.cancel_on_reply",
         )
         .storage()?
         .execute(params![new_email_id, new_received_at])

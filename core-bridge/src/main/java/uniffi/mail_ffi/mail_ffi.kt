@@ -5136,6 +5136,8 @@ data class Draft (
     var `from`: Address?
     , 
     var `calendar`: kotlin.String?
+    , 
+    var `followUpAt`: kotlin.Long?
     
 ){
     
@@ -5164,6 +5166,7 @@ public object FfiConverterTypeDraft: FfiConverterRustBuffer<Draft> {
             FfiConverterSequenceTypeOutgoingAttachment.read(buf),
             FfiConverterOptionalTypeAddress.read(buf),
             FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalLong.read(buf),
         )
     }
 
@@ -5179,7 +5182,8 @@ public object FfiConverterTypeDraft: FfiConverterRustBuffer<Draft> {
             FfiConverterOptionalString.allocationSize(value.`draftEmailId`) +
             FfiConverterSequenceTypeOutgoingAttachment.allocationSize(value.`attachments`) +
             FfiConverterOptionalTypeAddress.allocationSize(value.`from`) +
-            FfiConverterOptionalString.allocationSize(value.`calendar`)
+            FfiConverterOptionalString.allocationSize(value.`calendar`) +
+            FfiConverterOptionalLong.allocationSize(value.`followUpAt`)
     )
 
     override fun write(value: Draft, buf: ByteBuffer) {
@@ -5195,6 +5199,7 @@ public object FfiConverterTypeDraft: FfiConverterRustBuffer<Draft> {
             FfiConverterSequenceTypeOutgoingAttachment.write(value.`attachments`, buf)
             FfiConverterOptionalTypeAddress.write(value.`from`, buf)
             FfiConverterOptionalString.write(value.`calendar`, buf)
+            FfiConverterOptionalLong.write(value.`followUpAt`, buf)
     }
 }
 
@@ -6582,6 +6587,8 @@ data class ThreadReminder (
     var `remindAt`: kotlin.Double?
     , 
     var `reminded`: kotlin.Boolean
+    , 
+    var `reminderKind`: ReminderKind?
     
 ){
     
@@ -6600,17 +6607,20 @@ public object FfiConverterTypeThreadReminder: FfiConverterRustBuffer<ThreadRemin
         return ThreadReminder(
             FfiConverterOptionalDouble.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterOptionalTypeReminderKind.read(buf),
         )
     }
 
     override fun allocationSize(value: ThreadReminder) = (
             FfiConverterOptionalDouble.allocationSize(value.`remindAt`) +
-            FfiConverterBoolean.allocationSize(value.`reminded`)
+            FfiConverterBoolean.allocationSize(value.`reminded`) +
+            FfiConverterOptionalTypeReminderKind.allocationSize(value.`reminderKind`)
     )
 
     override fun write(value: ThreadReminder, buf: ByteBuffer) {
             FfiConverterOptionalDouble.write(value.`remindAt`, buf)
             FfiConverterBoolean.write(value.`reminded`, buf)
+            FfiConverterOptionalTypeReminderKind.write(value.`reminderKind`, buf)
     }
 }
 
@@ -6645,6 +6655,8 @@ data class ThreadSummary (
     , 
     var `reminded`: kotlin.Boolean
     , 
+    var `reminderKind`: ReminderKind?
+    , 
     var `bypassSignals`: BypassSignals
     
 ){
@@ -6676,6 +6688,7 @@ public object FfiConverterTypeThreadSummary: FfiConverterRustBuffer<ThreadSummar
             FfiConverterTypeCategory.read(buf),
             FfiConverterOptionalDouble.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterOptionalTypeReminderKind.read(buf),
             FfiConverterTypeBypassSignals.read(buf),
         )
     }
@@ -6695,6 +6708,7 @@ public object FfiConverterTypeThreadSummary: FfiConverterRustBuffer<ThreadSummar
             FfiConverterTypeCategory.allocationSize(value.`category`) +
             FfiConverterOptionalDouble.allocationSize(value.`remindAt`) +
             FfiConverterBoolean.allocationSize(value.`reminded`) +
+            FfiConverterOptionalTypeReminderKind.allocationSize(value.`reminderKind`) +
             FfiConverterTypeBypassSignals.allocationSize(value.`bypassSignals`)
     )
 
@@ -6713,6 +6727,7 @@ public object FfiConverterTypeThreadSummary: FfiConverterRustBuffer<ThreadSummar
             FfiConverterTypeCategory.write(value.`category`, buf)
             FfiConverterOptionalDouble.write(value.`remindAt`, buf)
             FfiConverterBoolean.write(value.`reminded`, buf)
+            FfiConverterOptionalTypeReminderKind.write(value.`reminderKind`, buf)
             FfiConverterTypeBypassSignals.write(value.`bypassSignals`, buf)
     }
 }
@@ -7683,6 +7698,40 @@ public object FfiConverterTypeOutboxStatus: FfiConverterRustBuffer<OutboxStatus>
 
 
 
+enum class ReminderKind {
+    
+    SNOOZE,
+    FOLLOW_UP;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeReminderKind: FfiConverterRustBuffer<ReminderKind> {
+    override fun read(buf: ByteBuffer) = try {
+        ReminderKind.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: ReminderKind) = 4UL
+
+    override fun write(value: ReminderKind, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+
 enum class Security {
     
     TLS,
@@ -8376,6 +8425,38 @@ public object FfiConverterOptionalTypeMailboxRole: FfiConverterRustBuffer<Mailbo
         } else {
             buf.put(1)
             FfiConverterTypeMailboxRole.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeReminderKind: FfiConverterRustBuffer<ReminderKind?> {
+    override fun read(buf: ByteBuffer): ReminderKind? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeReminderKind.read(buf)
+    }
+
+    override fun allocationSize(value: ReminderKind?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeReminderKind.allocationSize(value)
+        }
+    }
+
+    override fun write(value: ReminderKind?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeReminderKind.write(value, buf)
         }
     }
 }

@@ -1496,4 +1496,12 @@
     <string name="blocked_senders_no_matches">没有与“%1$s”匹配的已屏蔽发件人。</string>
     <string name="blocked_senders_action_unblock">取消屏蔽</string>
     <string name="blocked_senders_all_accounts">所有账号</string>
+    <string name="compose_follow_up_reminder">跟进提醒</string>
+    <string name="compose_follow_up_chip">未回复时跟进 · %1$s</string>
+    <string name="compose_follow_up_remove">移除跟进提醒</string>
+    <string name="compose_follow_up_after_schedule_error">跟进提醒时间必须晚于定时发送时间。</string>
+    <string name="follow_up_sheet_title">未回复时提醒我</string>
+    <string name="follow_up_in_2_days">2 天后</string>
+    <string name="follow_up_clear">移除跟进提醒</string>
+    <string name="inbox_badge_follow_up">待跟进</string>
 </resources>

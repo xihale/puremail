@@ -1892,6 +1892,10 @@ class FakeMailCoreGateway(
         if (scheduledAt <= System.currentTimeMillis()) {
             throw MailCoreException.InvalidInput("scheduled time must be in the future")
         }
+        val followUpAt = draft.followUpAt
+        if (followUpAt != null && followUpAt <= scheduledAt) {
+            throw MailCoreException.InvalidInput("follow-up reminder must be after scheduled send time")
+        }
         draft.draftEmailId?.let { oldId ->
             emailMailbox.remove(oldId)
             emails.remove(oldId)
@@ -1922,6 +1926,10 @@ class FakeMailCoreGateway(
         }
         if (entry.message.status == OutboxStatus.FAILED) {
             throw MailCoreException.InvalidInput("failed sends cannot be rescheduled")
+        }
+        val followUpAt = entry.draft.followUpAt
+        if (followUpAt != null && followUpAt <= scheduledAt) {
+            throw MailCoreException.InvalidInput("follow-up reminder must be after scheduled send time")
         }
         outboxEntries[idx] =
             entry.copy(

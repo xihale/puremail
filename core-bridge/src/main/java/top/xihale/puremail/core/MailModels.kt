@@ -180,6 +180,11 @@ data class ThreadAttachmentPreview(
     val size: Double = 0.0,
 )
 
+enum class ReminderKind {
+    SNOOZE,
+    FOLLOW_UP,
+}
+
 data class ThreadSummary(
     val key: String,
     val threadId: String,
@@ -195,12 +200,14 @@ data class ThreadSummary(
     val category: Category,
     val remindAt: Double? = null,
     val reminded: Boolean = false,
+    val reminderKind: ReminderKind? = null,
     val bypassSignals: BypassSignals = BypassSignals(),
 )
 
 data class ThreadReminder(
     val remindAt: Double? = null,
     val reminded: Boolean = false,
+    val reminderKind: ReminderKind? = null,
 )
 
 data class SendingSignals(
@@ -411,6 +418,7 @@ data class Draft(
     val attachments: List<OutgoingAttachment> = emptyList(),
     val from: Address? = null,
     val calendar: String? = null,
+    val followUpAt: Long? = null,
 )
 
 data class SavedMessage(

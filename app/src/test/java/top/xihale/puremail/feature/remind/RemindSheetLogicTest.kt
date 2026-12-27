@@ -188,6 +188,32 @@ class RemindSheetLogicTest {
         assertNotNull(resolveFutureDateTimeMillis(tomorrow, hour = 9, minute = 0, zone = zone, nowMillis = nowMillis))
     }
 
+    @Test
+    fun `buildFollowUpPresets returns Tomorrow, In 2 days, and Next week strictly distinct on every day of week`() {
+        for (dayOffset in 0L..6L) {
+            for (hour in listOf(8, 12, 20, 23)) {
+                val now = ZonedDateTime.of(2026, 6, 15, hour, 30, 0, 0, zone).plusDays(dayOffset)
+                val presets =
+                    buildFollowUpPresets(
+                        timeFormat = TimeFormatPreference.SYSTEM,
+                        is24HourSystem = false,
+                        now = now,
+                        locale = Locale.US,
+                    )
+                assertEquals(3, presets.size)
+                assertEquals(R.string.remind_tomorrow, presets[0].titleRes)
+                assertEquals(R.string.follow_up_in_2_days, presets[1].titleRes)
+                assertEquals(R.string.remind_next_week, presets[2].titleRes)
+                assertTrue(
+                    "Presets must be strictly ascending at $now",
+                    presets[0].targetEpochMillis < presets[1].targetEpochMillis &&
+                        presets[1].targetEpochMillis < presets[2].targetEpochMillis,
+                )
+                assertStrictlyDistinctFutureTimestamps(presets, now)
+            }
+        }
+    }
+
     private fun assertStrictlyDistinctFutureTimestamps(
         presets: List<RemindPreset>,
         now: ZonedDateTime,

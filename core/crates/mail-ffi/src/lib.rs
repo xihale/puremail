@@ -280,6 +280,21 @@ pub struct ThreadAttachmentPreview {
     pub size: f64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum ReminderKind {
+    Snooze,
+    FollowUp,
+}
+
+impl From<mail_model::ReminderKind> for ReminderKind {
+    fn from(kind: mail_model::ReminderKind) -> ReminderKind {
+        match kind {
+            mail_model::ReminderKind::Snooze => ReminderKind::Snooze,
+            mail_model::ReminderKind::FollowUp => ReminderKind::FollowUp,
+        }
+    }
+}
+
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct ThreadSummary {
     pub key: String,
@@ -296,6 +311,7 @@ pub struct ThreadSummary {
     pub category: Category,
     pub remind_at: Option<f64>,
     pub reminded: bool,
+    pub reminder_kind: Option<ReminderKind>,
     pub bypass_signals: BypassSignals,
 }
 
@@ -303,6 +319,7 @@ pub struct ThreadSummary {
 pub struct ThreadReminder {
     pub remind_at: Option<f64>,
     pub reminded: bool,
+    pub reminder_kind: Option<ReminderKind>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
@@ -601,6 +618,7 @@ pub struct Draft {
     pub attachments: Vec<OutgoingAttachment>,
     pub from: Option<Address>,
     pub calendar: Option<String>,
+    pub follow_up_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -658,6 +676,7 @@ impl From<mail_model::Draft> for Draft {
             attachments: draft.attachments.into_iter().map(Into::into).collect(),
             from: draft.from.map(Into::into),
             calendar: draft.calendar,
+            follow_up_at: draft.follow_up_at,
         }
     }
 }
@@ -1207,6 +1226,7 @@ fn model_draft(draft: Draft) -> CoreResult<mail_model::Draft> {
             .collect(),
         from: draft.from.map(Into::into),
         calendar: draft.calendar,
+        follow_up_at: draft.follow_up_at,
     })
 }
 
@@ -1268,6 +1288,7 @@ impl From<mail_model::ThreadSummary> for ThreadSummary {
             category: thread.category.into(),
             remind_at: thread.remind_at.map(|at| at as f64),
             reminded: thread.reminded,
+            reminder_kind: thread.reminder_kind.map(Into::into),
             bypass_signals: thread.bypass_signals.into(),
         }
     }
@@ -2319,12 +2340,13 @@ impl MailCore {
         thread_id: String,
     ) -> CoreResult<ThreadReminder> {
         let (mailbox_id, thread_id) = (parse_id(&mailbox_id)?, parse_id(&thread_id)?);
-        let (remind_at, reminded) = self
-            .blocking(move |engine| engine.thread_reminder(mailbox_id, thread_id))
+        let (remind_at, reminded, reminder_kind) = self
+            .blocking(move |engine| engine.thread_reminder_with_kind(mailbox_id, thread_id))
             .await?;
         Ok(ThreadReminder {
             remind_at: remind_at.map(|at| at as f64),
             reminded,
+            reminder_kind: reminder_kind.map(Into::into),
         })
     }
 
