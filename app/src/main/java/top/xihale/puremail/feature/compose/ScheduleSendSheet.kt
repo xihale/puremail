@@ -35,6 +35,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -47,6 +48,8 @@ import top.xihale.puremail.ui.components.rememberStationerySheetState
 import top.xihale.puremail.ui.components.thingsDialogContainerColor
 import top.xihale.puremail.ui.icons.CalendarMonth
 import top.xihale.puremail.ui.icons.Schedule
+import top.xihale.puremail.util.LocalizedDateFormatters
+import top.xihale.puremail.util.resolveUse24HourClock
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
@@ -69,16 +72,11 @@ data class ScheduleSendPreset(
 internal fun resolveUse24Hour(
     timeFormat: TimeFormatPreference,
     is24HourSystem: Boolean,
-): Boolean =
-    when (timeFormat) {
-        TimeFormatPreference.H24 -> true
-        TimeFormatPreference.H12 -> false
-        TimeFormatPreference.SYSTEM -> is24HourSystem
-    }
+): Boolean = resolveUse24HourClock(timeFormat = timeFormat, is24HourSystem = is24HourSystem)
 
 /**
  * Formats a scheduled delivery epoch timestamp in the user's local timezone and 12h/24h format,
- * e.g. `Dec 25, 8:00 AM` or `Dec 25, 08:00`.
+ * e.g. `Dec 25, 8:00 AM` or `Dec 25, 08:00` (or `12月25日 08:00` in Chinese).
  */
 fun formatScheduledSendTimestamp(
     epochMillis: Long,
@@ -88,9 +86,8 @@ fun formatScheduledSendTimestamp(
     locale: Locale = Locale.getDefault(),
 ): String {
     val use24Hour = resolveUse24Hour(timeFormat, is24HourSystem)
-    val pattern = if (use24Hour) "MMM d, HH:mm" else "MMM d, h:mm a"
-    val formatter = DateTimeFormatter.ofPattern(pattern, locale)
-    return Instant.ofEpochMilli(epochMillis).atZone(zone).format(formatter)
+    val zoned = Instant.ofEpochMilli(epochMillis).atZone(zone)
+    return LocalizedDateFormatters.formatMonthDayTime(zoned, use24h = use24Hour, locale = locale)
 }
 
 /**
@@ -241,13 +238,15 @@ fun ScheduleSendSheet(
     val use24Hour = remember(timeFormat, is24HourSystem) { resolveUse24Hour(timeFormat, is24HourSystem) }
     val sheetState = rememberStationerySheetState()
     val nowZoned = remember { ZonedDateTime.now() }
-    val timezoneAbbr = remember(nowZoned) { formatLocalTimezoneAbbreviation(nowZoned) }
+    val locale = LocalLocale.current.platformLocale
+    val timezoneAbbr = remember(nowZoned, locale) { formatLocalTimezoneAbbreviation(nowZoned, locale = locale) }
     val presets =
-        remember(nowZoned, timeFormat, is24HourSystem) {
+        remember(nowZoned, timeFormat, is24HourSystem, locale) {
             buildScheduleSendPresets(
                 now = nowZoned,
                 timeFormat = timeFormat,
                 is24HourSystem = is24HourSystem,
+                locale = locale,
             )
         }
 

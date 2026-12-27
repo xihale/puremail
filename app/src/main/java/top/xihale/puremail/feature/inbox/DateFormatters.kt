@@ -2,44 +2,11 @@ package top.xihale.puremail.feature.inbox
 
 import top.xihale.puremail.core.Address
 import top.xihale.puremail.data.TimeFormatPreference
+import top.xihale.puremail.util.LocalizedDateFormatters
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 import java.util.Locale
-
-private class LocaleDateFormatters(
-    locale: Locale,
-) {
-    val time24h: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm", locale)
-    val time12h: DateTimeFormatter = DateTimeFormatter.ofPattern("h:mm a", locale)
-    val monthDay: DateTimeFormatter = DateTimeFormatter.ofPattern("MMM d", locale)
-    val monthDayYear: DateTimeFormatter = DateTimeFormatter.ofPattern("MMM d, yyyy", locale)
-    val full24h: DateTimeFormatter = DateTimeFormatter.ofPattern("EEE, MMM d, yyyy · HH:mm", locale)
-    val full12h: DateTimeFormatter = DateTimeFormatter.ofPattern("EEE, MMM d, yyyy · h:mm a", locale)
-    val weekday24h: DateTimeFormatter = DateTimeFormatter.ofPattern("EEE, HH:mm", locale)
-    val weekday12h: DateTimeFormatter = DateTimeFormatter.ofPattern("EEE, h:mm a", locale)
-    val monthDay24h: DateTimeFormatter = DateTimeFormatter.ofPattern("MMM d, HH:mm", locale)
-    val monthDay12h: DateTimeFormatter = DateTimeFormatter.ofPattern("MMM d, h:mm a", locale)
-}
-
-@Volatile
-private var cachedLocale: Locale? = null
-
-@Volatile
-private var cachedFormatters: LocaleDateFormatters? = null
-
-private fun formattersForDefaultLocale(): LocaleDateFormatters {
-    val locale = Locale.getDefault()
-    val existing = cachedFormatters
-    if (existing != null && cachedLocale == locale) {
-        return existing
-    }
-    return LocaleDateFormatters(locale).also {
-        cachedLocale = locale
-        cachedFormatters = it
-    }
-}
 
 private class CachedDayBounds(
     val zone: ZoneId,
@@ -85,11 +52,8 @@ internal fun resolveUse24HourClock(
     timeFormat: TimeFormatPreference,
     is24HourSystem: Boolean,
 ): Boolean =
-    when (timeFormat) {
-        TimeFormatPreference.H24 -> true
-        TimeFormatPreference.H12 -> false
-        TimeFormatPreference.SYSTEM -> is24HourSystem
-    }
+    top.xihale.puremail.util
+        .resolveUse24HourClock(timeFormat = timeFormat, is24HourSystem = is24HourSystem)
 
 internal fun formatThreadTimestamp(
     epochMillis: Double,
@@ -97,21 +61,21 @@ internal fun formatThreadTimestamp(
     is24HourSystem: Boolean,
     nowMillis: Long = System.currentTimeMillis(),
     yesterdayLabel: String = "Yesterday",
+    locale: Locale = Locale.getDefault(),
 ): String {
     val zone = ZoneId.systemDefault()
     val instant = Instant.ofEpochMilli(epochMillis.toLong())
     val zoned = instant.atZone(zone)
     val bounds = resolveTodayBounds(nowMillis, zone)
     val date = zoned.toLocalDate()
-    val formatters = formattersForDefaultLocale()
 
     val use24h = resolveUse24HourClock(timeFormat = timeFormat, is24HourSystem = is24HourSystem)
 
     return when {
-        date == bounds.today -> zoned.format(if (use24h) formatters.time24h else formatters.time12h)
+        date == bounds.today -> LocalizedDateFormatters.formatTime(zoned, use24h = use24h, locale = locale)
         date == bounds.yesterday -> yesterdayLabel
-        date.year == bounds.today.year -> zoned.format(formatters.monthDay)
-        else -> zoned.format(formatters.monthDayYear)
+        date.year == bounds.today.year -> LocalizedDateFormatters.formatMonthDay(zoned, locale = locale)
+        else -> LocalizedDateFormatters.formatMonthDayYear(zoned, locale = locale)
     }
 }
 
@@ -119,12 +83,12 @@ internal fun formatFullDateTime(
     epochMillis: Double,
     timeFormat: TimeFormatPreference = TimeFormatPreference.SYSTEM,
     is24HourSystem: Boolean,
+    locale: Locale = Locale.getDefault(),
 ): String {
     val zone = ZoneId.systemDefault()
     val zoned = Instant.ofEpochMilli(epochMillis.toLong()).atZone(zone)
-    val formatters = formattersForDefaultLocale()
     val use24h = resolveUse24HourClock(timeFormat = timeFormat, is24HourSystem = is24HourSystem)
-    return zoned.format(if (use24h) formatters.full24h else formatters.full12h)
+    return LocalizedDateFormatters.formatFullDateTime(zoned, use24h = use24h, locale = locale)
 }
 
 internal fun formatTimeWindow(
@@ -134,23 +98,22 @@ internal fun formatTimeWindow(
     is24HourSystem: Boolean,
     nowMillis: Long = System.currentTimeMillis(),
     yesterdayLabel: String = "Yesterday",
+    locale: Locale = Locale.getDefault(),
 ): String {
     val zone = ZoneId.systemDefault()
     val startZoned = Instant.ofEpochMilli(windowStartMillis.toLong()).atZone(zone)
     val endZoned = Instant.ofEpochMilli(windowEndMillis.toLong()).atZone(zone)
     val bounds = resolveTodayBounds(nowMillis, zone)
-    val formatters = formattersForDefaultLocale()
     val use24h = resolveUse24HourClock(timeFormat = timeFormat, is24HourSystem = is24HourSystem)
-    val timeFormatter = if (use24h) formatters.time24h else formatters.time12h
-    val startTime = startZoned.format(timeFormatter)
-    val endTime = endZoned.format(timeFormatter)
+    val startTime = LocalizedDateFormatters.formatTime(startZoned, use24h = use24h, locale = locale)
+    val endTime = LocalizedDateFormatters.formatTime(endZoned, use24h = use24h, locale = locale)
     val rangeText = if (startTime == endTime) endTime else "$startTime - $endTime"
     val endDate = endZoned.toLocalDate()
     return when {
         endDate == bounds.today -> rangeText
         endDate == bounds.yesterday -> "$yesterdayLabel · $rangeText"
-        endDate.year == bounds.today.year -> "${endZoned.format(formatters.monthDay)} · $rangeText"
-        else -> "${endZoned.format(formatters.monthDayYear)} · $rangeText"
+        endDate.year == bounds.today.year -> "${LocalizedDateFormatters.formatMonthDay(endZoned, locale = locale)} · $rangeText"
+        else -> "${LocalizedDateFormatters.formatMonthDayYear(endZoned, locale = locale)} · $rangeText"
     }
 }
 
@@ -195,21 +158,22 @@ internal fun formatSnoozeWakeTime(
     nowMillis: Long = System.currentTimeMillis(),
     todayLabel: String = "Today",
     tomorrowLabel: String = "Tomorrow",
+    locale: Locale = Locale.getDefault(),
 ): String {
     val zone = ZoneId.systemDefault()
     val zoned = Instant.ofEpochMilli(epochMillis.toLong()).atZone(zone)
     val bounds = resolveTodayBounds(nowMillis, zone)
     val date = zoned.toLocalDate()
-    val formatters = formattersForDefaultLocale()
     val use24h = resolveUse24HourClock(timeFormat = timeFormat, is24HourSystem = is24HourSystem)
-    val timeText = zoned.format(if (use24h) formatters.time24h else formatters.time12h)
+    val timeText = LocalizedDateFormatters.formatTime(zoned, use24h = use24h, locale = locale)
+    val relativeSeparator = if (locale.language == Locale.CHINESE.language) " " else ", "
     val tomorrow = bounds.today.plusDays(1)
     val weekEnd = bounds.today.plusDays(6)
     return when {
-        !date.isAfter(bounds.today) -> "$todayLabel, $timeText"
-        date == tomorrow -> "$tomorrowLabel, $timeText"
-        !date.isAfter(weekEnd) -> zoned.format(if (use24h) formatters.weekday24h else formatters.weekday12h)
-        else -> zoned.format(if (use24h) formatters.monthDay24h else formatters.monthDay12h)
+        !date.isAfter(bounds.today) -> "$todayLabel$relativeSeparator$timeText"
+        date == tomorrow -> "$tomorrowLabel$relativeSeparator$timeText"
+        !date.isAfter(weekEnd) -> LocalizedDateFormatters.formatWeekdayTime(zoned, use24h = use24h, locale = locale)
+        else -> LocalizedDateFormatters.formatMonthDayTime(zoned, use24h = use24h, locale = locale)
     }
 }
 

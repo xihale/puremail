@@ -569,6 +569,7 @@ fun MessageFileScreen(
                                     CalendarInviteCard(
                                         icsContent = calendarIcs,
                                         showRsvpActions = false,
+                                        timeFormat = settings.timeFormat,
                                         onAddToCalendar = { event ->
                                             try {
                                                 context.startActivity(createCalendarInsertIntent(event))

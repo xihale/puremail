@@ -27,10 +27,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import top.xihale.puremail.R
+import top.xihale.puremail.data.TimeFormatPreference
+import top.xihale.puremail.theme.LocalIs24HourClock
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.StationeryInputShape
 import top.xihale.puremail.ui.components.thingsPaperBorder
@@ -54,12 +57,21 @@ fun CalendarInviteCard(
     onAnswer: (String) -> Unit = {},
     sendingAnswer: String? = null,
     showRsvpActions: Boolean = true,
+    timeFormat: TimeFormatPreference = TimeFormatPreference.SYSTEM,
     onAddToCalendar: (ParsedCalendarEvent) -> Unit = {},
 ) {
     val defaultSummary = stringResource(R.string.thread_calendar_invitation)
+    val is24HourSystem = LocalIs24HourClock.current
+    val locale = LocalLocale.current.platformLocale
     val event =
-        remember(icsContent, defaultSummary) {
-            parseCalendarEvent(icsContent, defaultSummary = defaultSummary)
+        remember(icsContent, defaultSummary, timeFormat, is24HourSystem, locale) {
+            parseCalendarEvent(
+                ics = icsContent,
+                defaultSummary = defaultSummary,
+                displayLocale = locale,
+                timeFormat = timeFormat,
+                is24HourSystem = is24HourSystem,
+            )
         }
     val isSending = sendingAnswer != null
     val rsvpEnabled = event.canReply && !isSending

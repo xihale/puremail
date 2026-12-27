@@ -33,6 +33,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import top.xihale.puremail.R
@@ -51,13 +52,13 @@ import top.xihale.puremail.ui.icons.CalendarMonth
 import top.xihale.puremail.ui.icons.Schedule
 import top.xihale.puremail.ui.icons.WbSunny
 import top.xihale.puremail.ui.icons.Weekend
+import top.xihale.puremail.util.LocalizedDateFormatters
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
 import java.time.ZonedDateTime
-import java.time.format.DateTimeFormatter
 import java.time.temporal.TemporalAdjusters
 import java.util.Locale
 
@@ -85,11 +86,13 @@ fun RemindSheet(
 ) {
     val sheetState = rememberStationerySheetState()
     val use24h = resolveUse24HourClock(timeFormat = timeFormat, is24HourSystem = is24HourSystem)
+    val locale = LocalLocale.current.platformLocale
     val presets =
-        remember(timeFormat, is24HourSystem) {
+        remember(timeFormat, is24HourSystem, locale) {
             buildRemindPresets(
                 timeFormat = timeFormat,
                 is24HourSystem = is24HourSystem,
+                locale = locale,
             )
         }
 
@@ -347,42 +350,13 @@ internal fun isRemindDateTimeInFuture(
     return candidate.isAfter(now)
 }
 
-private class RemindFormatters(
-    locale: Locale,
-) {
-    val time24h: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm", locale)
-    val time12h: DateTimeFormatter = DateTimeFormatter.ofPattern("h:mm a", locale)
-    val dayTime24h: DateTimeFormatter = DateTimeFormatter.ofPattern("EEE, HH:mm", locale)
-    val dayTime12h: DateTimeFormatter = DateTimeFormatter.ofPattern("EEE, h:mm a", locale)
-}
-
-@Volatile
-private var cachedRemindLocale: Locale? = null
-
-@Volatile
-private var cachedRemindFormatters: RemindFormatters? = null
-
-private fun remindFormattersForLocale(locale: Locale): RemindFormatters {
-    val existing = cachedRemindFormatters
-    if (existing != null && cachedRemindLocale == locale) {
-        return existing
-    }
-    return RemindFormatters(locale).also {
-        cachedRemindLocale = locale
-        cachedRemindFormatters = it
-    }
-}
-
 internal fun buildRemindPresets(
     timeFormat: TimeFormatPreference = TimeFormatPreference.SYSTEM,
     is24HourSystem: Boolean = true,
     now: ZonedDateTime = ZonedDateTime.now(ZoneId.systemDefault()),
     locale: Locale = Locale.getDefault(),
 ): List<RemindPreset> {
-    val formatters = remindFormattersForLocale(locale)
     val use24h = resolveUse24HourClock(timeFormat = timeFormat, is24HourSystem = is24HourSystem)
-    val timeFormatter = if (use24h) formatters.time24h else formatters.time12h
-    val dayTimeFormatter = if (use24h) formatters.dayTime24h else formatters.dayTime12h
 
     val sameDayPreset =
         when {
@@ -395,7 +369,7 @@ internal fun buildRemindPresets(
                         .withNano(0)
                 RemindPreset(
                     titleRes = R.string.remind_later_today,
-                    subtitle = laterToday.format(timeFormatter),
+                    subtitle = LocalizedDateFormatters.formatTime(laterToday, use24h = use24h, locale = locale),
                     icon = Icons.Outlined.Schedule,
                     targetEpochMillis = laterToday.toInstant().toEpochMilli().toDouble(),
                 )
@@ -410,7 +384,7 @@ internal fun buildRemindPresets(
                         .withNano(0)
                 RemindPreset(
                     titleRes = R.string.remind_this_evening,
-                    subtitle = thisEvening.format(timeFormatter),
+                    subtitle = LocalizedDateFormatters.formatTime(thisEvening, use24h = use24h, locale = locale),
                     icon = Icons.Outlined.Schedule,
                     targetEpochMillis = thisEvening.toInstant().toEpochMilli().toDouble(),
                 )
@@ -447,7 +421,7 @@ internal fun buildRemindPresets(
         add(
             RemindPreset(
                 titleRes = R.string.remind_tomorrow,
-                subtitle = tomorrow.format(dayTimeFormatter),
+                subtitle = LocalizedDateFormatters.formatWeekdayTime(tomorrow, use24h = use24h, locale = locale),
                 icon = Icons.Outlined.WbSunny,
                 targetEpochMillis = tomorrow.toInstant().toEpochMilli().toDouble(),
             ),
@@ -455,7 +429,7 @@ internal fun buildRemindPresets(
         add(
             RemindPreset(
                 titleRes = R.string.remind_this_weekend,
-                subtitle = nextWeekend.format(dayTimeFormatter),
+                subtitle = LocalizedDateFormatters.formatWeekdayTime(nextWeekend, use24h = use24h, locale = locale),
                 icon = Icons.Outlined.Weekend,
                 targetEpochMillis = nextWeekend.toInstant().toEpochMilli().toDouble(),
             ),
@@ -463,7 +437,7 @@ internal fun buildRemindPresets(
         add(
             RemindPreset(
                 titleRes = R.string.remind_next_week,
-                subtitle = nextWeek.format(dayTimeFormatter),
+                subtitle = LocalizedDateFormatters.formatWeekdayTime(nextWeek, use24h = use24h, locale = locale),
                 icon = Icons.Outlined.CalendarMonth,
                 targetEpochMillis = nextWeek.toInstant().toEpochMilli().toDouble(),
             ),

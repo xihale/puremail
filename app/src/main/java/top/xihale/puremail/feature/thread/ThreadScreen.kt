@@ -2072,6 +2072,7 @@ private fun MessageCard(
                                             icsContent = loadedBody.calendar!!,
                                             selectedAnswer = inviteAnswer,
                                             sendingAnswer = sendingInviteAnswer,
+                                            timeFormat = timeFormat,
                                             onAnswer = onAnswerInvite,
                                             onAddToCalendar = onAddToCalendar,
                                         )

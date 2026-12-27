@@ -3,6 +3,9 @@ package top.xihale.puremail.feature.thread
 import android.content.Intent
 import android.provider.CalendarContract
 import androidx.compose.runtime.Immutable
+import top.xihale.puremail.data.TimeFormatPreference
+import top.xihale.puremail.util.LocalizedDateFormatters
+import top.xihale.puremail.util.resolveUse24HourClock
 import java.time.DateTimeException
 import java.time.Instant
 import java.time.LocalDate
@@ -86,6 +89,8 @@ internal fun parseCalendarEvent(
     defaultSummary: String = "Calendar Invitation",
     displayZone: ZoneId = ZoneId.systemDefault(),
     displayLocale: Locale = Locale.getDefault(),
+    timeFormat: TimeFormatPreference = TimeFormatPreference.SYSTEM,
+    is24HourSystem: Boolean = true,
 ): ParsedCalendarEvent {
     val unfoldedLines = unfoldIcsLines(ics)
     val hasVEvent = unfoldedLines.any { it.trim().equals("BEGIN:VEVENT", ignoreCase = true) }
@@ -222,6 +227,8 @@ internal fun parseCalendarEvent(
             end = endParsed,
             displayZone = displayZone,
             locale = displayLocale,
+            timeFormat = timeFormat,
+            is24HourSystem = is24HourSystem,
         )
 
     return ParsedCalendarEvent(
@@ -648,32 +655,27 @@ private fun formatDateRangeLabel(
     end: ParsedIcsDateTime?,
     displayZone: ZoneId,
     locale: Locale,
+    timeFormat: TimeFormatPreference = TimeFormatPreference.SYSTEM,
+    is24HourSystem: Boolean = true,
 ): String? {
     if (start == null) return null
 
     if (start.isAllDay) {
         val startDate = start.localDate ?: return start.fallbackText
-        val dateFmt = DateTimeFormatter.ofPattern("EEE, MMM d", locale)
-        val startStr = startDate.format(dateFmt)
-        val endDate = end?.localDate
-        if (endDate != null && endDate.isAfter(startDate.plusDays(1))) {
-            // DTEND for all-day events is exclusive per RFC 5545
-            val inclusiveEnd = endDate.minusDays(1)
-            return "$startStr – ${inclusiveEnd.format(dateFmt)}"
-        }
-        return startStr
+        return LocalizedDateFormatters.formatCalendarAllDayRange(
+            startDate = startDate,
+            endDateExclusive = end?.localDate,
+            locale = locale,
+        )
     }
 
     val startZdt = start.zonedDateTime?.withZoneSameInstant(displayZone) ?: return start.fallbackText
-    val dateTimeFmt = DateTimeFormatter.ofPattern("EEE, MMM d · HH:mm", locale)
-    val timeOnlyFmt = DateTimeFormatter.ofPattern("HH:mm", locale)
-
-    val startStr = startZdt.format(dateTimeFmt)
-    val endZdt = end?.zonedDateTime?.withZoneSameInstant(displayZone) ?: return startStr
-
-    return if (endZdt.toLocalDate() == startZdt.toLocalDate()) {
-        "$startStr – ${endZdt.format(timeOnlyFmt)}"
-    } else {
-        "$startStr – ${endZdt.format(dateTimeFmt)}"
-    }
+    val endZdt = end?.zonedDateTime?.withZoneSameInstant(displayZone)
+    val use24h = resolveUse24HourClock(timeFormat = timeFormat, is24HourSystem = is24HourSystem)
+    return LocalizedDateFormatters.formatCalendarTimedRange(
+        startZdt = startZdt,
+        endZdt = endZdt,
+        use24h = use24h,
+        locale = locale,
+    )
 }
