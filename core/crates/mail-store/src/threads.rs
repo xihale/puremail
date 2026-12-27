@@ -9,7 +9,7 @@ use rusqlite::{OptionalExtension, ToSql, Transaction, params, params_from_iter};
 use serde::Deserialize;
 
 use crate::categories::THREAD_CATEGORY;
-use crate::{SCOPED_EMAIL_COLUMNS, StorageResult, Store, email_from_row};
+use crate::{SCOPED_EMAIL_COLUMNS, StorageResult, Store, email_from_row, placeholders};
 
 const NO_MAILBOX: i64 = -1;
 const MAX_THREAD_ATTACHMENT_PREVIEWS: usize = 10;
@@ -67,18 +67,18 @@ fn build_burst_summary_rollup(threads: &[ThreadSummary]) -> String {
     }
     parts.join(" · ")
 }
-fn refresh_thread_upsert_sql() -> String {
+fn refresh_thread_upsert_sql(id_list: &str) -> String {
     format!(
         "WITH thread_messages AS (
            SELECT em.mailbox_id, e.thread_id, e.account_id, COALESCE(m.role = 'inbox', 0) AS unified,
              e.id, e.received_at, em.is_seen, em.is_flagged, e.has_attachment, e.category,
              e.bypass_signals, em.is_answered, r.remind_at, r.surfaced_at,
-             ROW_NUMBER() OVER (PARTITION BY em.mailbox_id ORDER BY e.received_at DESC, e.id DESC) AS rn
+             ROW_NUMBER() OVER (PARTITION BY em.mailbox_id, e.thread_id ORDER BY e.received_at DESC, e.id DESC) AS rn
            FROM email e
            JOIN email_mailbox em ON em.email_id = e.id
            JOIN mailbox m ON m.id = em.mailbox_id
            LEFT JOIN reminder r ON r.email_id = e.id
-           WHERE e.thread_id = ?1
+           WHERE e.thread_id IN ({id_list})
          )
          INSERT INTO mailbox_thread (mailbox_id, thread_id, account_id, unified, latest_email_id,
            last_received_at, message_count, unread_count, is_flagged, has_attachment, category,
@@ -96,7 +96,7 @@ fn refresh_thread_upsert_sql() -> String {
            | (CASE WHEN SUM((e.bypass_signals & 8) != 0) > 0 THEN 8 ELSE 0 END)
            | (CASE WHEN SUM(e.is_flagged) > 0 OR SUM(e.is_answered) > 0 THEN 16 ELSE 0 END)
          FROM thread_messages e
-         GROUP BY e.mailbox_id
+         GROUP BY e.mailbox_id, e.thread_id
          ON CONFLICT (mailbox_id, thread_id) DO UPDATE SET
            unified = excluded.unified,
            latest_email_id = excluded.latest_email_id,
@@ -113,21 +113,41 @@ fn refresh_thread_upsert_sql() -> String {
 }
 
 pub(crate) fn refresh_threads(transaction: &Transaction, thread_ids: &HashSet<i64>) -> Result<()> {
-    let mut remove_stale = transaction
-        .prepare_cached(
-            "DELETE FROM mailbox_thread WHERE thread_id = ?1 AND mailbox_id NOT IN (
-               SELECT em.mailbox_id FROM email_mailbox em JOIN email e ON e.id = em.email_id WHERE e.thread_id = ?1)",
-        )
-        .storage()?;
-    let upsert_sql = refresh_thread_upsert_sql();
-    let mut upsert = transaction.prepare_cached(&upsert_sql).storage()?;
-    let mut remove_empty = transaction
-        .prepare_cached("DELETE FROM thread WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM email WHERE thread_id = ?1)")
-        .storage()?;
-    for thread_id in thread_ids {
-        remove_stale.execute([thread_id]).storage()?;
-        upsert.execute([thread_id]).storage()?;
-        remove_empty.execute([thread_id]).storage()?;
+    if thread_ids.is_empty() {
+        return Ok(());
+    }
+    let ids: Vec<i64> = thread_ids.iter().copied().collect();
+    for chunk in ids.chunks(THREAD_LOOKUP_CHUNK_SIZE) {
+        let id_list = placeholders(chunk.len());
+        transaction
+            .prepare(&format!(
+                "DELETE FROM mailbox_thread
+                 WHERE thread_id IN ({id_list})
+                   AND NOT EXISTS (
+                     SELECT 1 FROM email_mailbox em
+                     JOIN email e ON e.id = em.email_id
+                     WHERE e.thread_id = mailbox_thread.thread_id
+                       AND em.mailbox_id = mailbox_thread.mailbox_id
+                   )"
+            ))
+            .storage()?
+            .execute(params_from_iter(chunk))
+            .storage()?;
+        let upsert_sql = refresh_thread_upsert_sql(&id_list);
+        transaction
+            .prepare(&upsert_sql)
+            .storage()?
+            .execute(params_from_iter(chunk))
+            .storage()?;
+        transaction
+            .prepare(&format!(
+                "DELETE FROM thread
+                 WHERE id IN ({id_list})
+                   AND NOT EXISTS (SELECT 1 FROM email WHERE thread_id = thread.id)"
+            ))
+            .storage()?
+            .execute(params_from_iter(chunk))
+            .storage()?;
     }
     Ok(())
 }
