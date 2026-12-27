@@ -68,6 +68,11 @@
     <string name="notif_inline_reply_failed_title">回复发送失败</string>
     <string name="notif_inline_reply_failed_draft_saved">发给 %1$s 的回复已保存至草稿箱。</string>
     <string name="notif_inline_reply_failed_body">发给 %1$s 的回复未能发送，点击打开 PureMail。</string>
+    <string name="notif_action_failed_title">%1$s失败</string>
+    <string name="notif_action_failed_body">未能对「%2$s」执行%1$s，请点击重试或打开 PureMail。</string>
+    <string name="notif_action_failed_open_app_body">未能对「%2$s」执行%1$s，请在 PureMail 中打开该邮件重试。</string>
+    <string name="notif_action_failed_generic_action">操作</string>
+    <string name="notif_action_failed_stream_fallback">此邮件流</string>
 
     <!-- Self-Hosted Push Relay -->
     <string name="settings_push_relay_title">自建推送中转</string>

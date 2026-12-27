@@ -585,7 +585,10 @@ class NotificationHelper(
                 Intent(appContext, NotificationActionReceiver::class.java).apply {
                     action = NotificationActionReceiver.ACTION_MARK_READ
                     putExtra(EXTRA_EMAIL_ID, email.id)
+                    putExtra(EXTRA_THREAD_ID, email.threadId)
                     putExtra(EXTRA_MAILBOX_ID, message.mailboxId)
+                    putExtra(EXTRA_ACCOUNT_ID, email.accountId)
+                    putExtra(EXTRA_SUBJECT, email.subject)
                     putExtra(EXTRA_NOTIFICATION_ID, notificationId)
                 }
             val markReadPending =
@@ -601,7 +604,10 @@ class NotificationHelper(
                 Intent(appContext, NotificationActionReceiver::class.java).apply {
                     action = triageAction.broadcastAction
                     putExtra(EXTRA_EMAIL_ID, email.id)
+                    putExtra(EXTRA_THREAD_ID, email.threadId)
                     putExtra(EXTRA_MAILBOX_ID, message.mailboxId)
+                    putExtra(EXTRA_ACCOUNT_ID, email.accountId)
+                    putExtra(EXTRA_SUBJECT, email.subject)
                     putExtra(EXTRA_NOTIFICATION_ID, notificationId)
                 }
             val triagePending =
@@ -854,6 +860,7 @@ class NotificationHelper(
                     action = NotificationActionReceiver.ACTION_STREAM_TO_DIGEST
                     putExtra(EXTRA_ACCOUNT_ID, email.accountId)
                     putExtra(EXTRA_STREAM_KEY, decision.streamKey)
+                    putExtra(EXTRA_STREAM_LABEL, sender)
                     putExtra(EXTRA_NOTIFICATION_ID, summaryId)
                 }
             val moveToDigestPending =
@@ -869,6 +876,7 @@ class NotificationHelper(
                     action = NotificationActionReceiver.ACTION_STREAM_TO_SILENT
                     putExtra(EXTRA_ACCOUNT_ID, email.accountId)
                     putExtra(EXTRA_STREAM_KEY, decision.streamKey)
+                    putExtra(EXTRA_STREAM_LABEL, sender)
                     putExtra(EXTRA_NOTIFICATION_ID, summaryId)
                 }
             val silenceStreamPending =
@@ -1084,6 +1092,81 @@ class NotificationHelper(
                 .build()
 
         notificationManager.notify(notificationId, notification)
+    }
+
+    fun notifyActionFailed(
+        action: String,
+        targetId: String,
+        targetLabel: String?,
+        retryIntent: Intent? = null,
+    ) {
+        if (!hasNotificationPermission()) return
+        ensureChannels()
+
+        val notificationId = actionFailureNotificationId(action, targetId)
+        val openAppIntent =
+            Intent(appContext, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }
+        val openPending =
+            PendingIntent.getActivity(
+                appContext,
+                NotificationPolicy.pendingIntentRequestCode(notificationId, NotificationPolicy.ACTION_SLOT_OPEN),
+                openAppIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+
+        val actionLabel = appContext.getString(actionFailureLabelResId(action))
+        val isStreamAction =
+            action == NotificationActionReceiver.ACTION_STREAM_TO_DIGEST ||
+                action == NotificationActionReceiver.ACTION_STREAM_TO_SILENT
+        val resolvedTargetLabel =
+            targetLabel?.trim()?.takeIf { it.isNotEmpty() }
+                ?: appContext.getString(
+                    if (isStreamAction) {
+                        R.string.notif_action_failed_stream_fallback
+                    } else {
+                        R.string.no_subject
+                    },
+                )
+        val title = appContext.getString(R.string.notif_action_failed_title, actionLabel)
+        val bodyText =
+            if (retryIntent != null) {
+                appContext.getString(R.string.notif_action_failed_body, actionLabel, resolvedTargetLabel)
+            } else {
+                appContext.getString(R.string.notif_action_failed_open_app_body, actionLabel, resolvedTargetLabel)
+            }
+
+        val failureConfig = buildInlineReplyFailureNotificationConfig()
+        val builder =
+            NotificationCompat
+                .Builder(appContext, failureConfig.channelId)
+                .setSmallIcon(R.drawable.ic_stat_puremail)
+                .setContentTitle(title)
+                .setContentText(bodyText)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(bodyText))
+                .setCategory(failureConfig.category)
+                .setPriority(failureConfig.priority)
+                .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                .setAutoCancel(true)
+                .setContentIntent(openPending)
+
+        if (retryIntent != null) {
+            val retryBroadcast =
+                Intent(retryIntent).apply {
+                    putExtra(EXTRA_FAILURE_NOTIFICATION_ID, notificationId)
+                }
+            val retryPending =
+                PendingIntent.getBroadcast(
+                    appContext,
+                    NotificationPolicy.pendingIntentRequestCode(notificationId, NotificationPolicy.ACTION_SLOT_MARK_READ),
+                    retryBroadcast,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                )
+            builder.addAction(0, appContext.getString(R.string.error_action_retry), retryPending)
+        }
+
+        notificationManager.notify(notificationId, builder.build())
     }
 
     fun cancelNotification(notificationId: Int) {
@@ -1433,6 +1516,7 @@ class NotificationHelper(
         const val EXTRA_SENDER_NAME = "extra_sender_name"
         const val EXTRA_SUBJECT = "extra_subject"
         const val EXTRA_NOTIFICATION_ID = "extra_notification_id"
+        const val EXTRA_FAILURE_NOTIFICATION_ID = "extra_failure_notification_id"
         const val EXTRA_VERIFICATION_CODE = "extra_verification_code"
         const val EXTRA_STREAM_KEY = "extra_stream_key"
         const val EXTRA_STREAM_LABEL = "extra_stream_label"
@@ -1520,6 +1604,58 @@ class NotificationHelper(
                 priority = NotificationCompat.PRIORITY_HIGH,
                 category = NotificationCompat.CATEGORY_ERROR,
             )
+
+        internal fun actionFailureNotificationId(
+            action: String,
+            targetId: String,
+        ): Int = notificationIdForEmail("action_failed:$action:$targetId")
+
+        @StringRes
+        internal fun actionFailureLabelResId(action: String): Int =
+            when (action) {
+                NotificationActionReceiver.ACTION_MARK_READ -> R.string.action_mark_read
+                NotificationActionReceiver.ACTION_ARCHIVE -> R.string.action_archive
+                NotificationActionReceiver.ACTION_DELETE -> R.string.action_delete
+                NotificationActionReceiver.ACTION_STREAM_TO_DIGEST -> R.string.notif_action_move_to_digest
+                NotificationActionReceiver.ACTION_STREAM_TO_SILENT -> R.string.notif_action_silence_stream
+                else -> R.string.notif_action_failed_generic_action
+            }
+
+        internal fun buildEmailActionRetryIntent(
+            context: Context,
+            action: String,
+            emailId: String,
+            mailboxId: String?,
+            threadId: String?,
+            accountId: String?,
+            subject: String?,
+            notificationId: Int,
+        ): Intent =
+            Intent(context, NotificationActionReceiver::class.java).apply {
+                this.action = action
+                putExtra(EXTRA_EMAIL_ID, emailId)
+                if (!mailboxId.isNullOrBlank()) putExtra(EXTRA_MAILBOX_ID, mailboxId)
+                if (!threadId.isNullOrBlank()) putExtra(EXTRA_THREAD_ID, threadId)
+                if (!accountId.isNullOrBlank()) putExtra(EXTRA_ACCOUNT_ID, accountId)
+                if (!subject.isNullOrBlank()) putExtra(EXTRA_SUBJECT, subject)
+                putExtra(EXTRA_NOTIFICATION_ID, notificationId)
+            }
+
+        internal fun buildStreamActionRetryIntent(
+            context: Context,
+            action: String,
+            accountId: String,
+            streamKey: String,
+            streamLabel: String?,
+            notificationId: Int,
+        ): Intent =
+            Intent(context, NotificationActionReceiver::class.java).apply {
+                this.action = action
+                putExtra(EXTRA_ACCOUNT_ID, accountId)
+                putExtra(EXTRA_STREAM_KEY, streamKey)
+                if (!streamLabel.isNullOrBlank()) putExtra(EXTRA_STREAM_LABEL, streamLabel)
+                putExtra(EXTRA_NOTIFICATION_ID, notificationId)
+            }
 
         internal data class MessageAlertConfig(
             val groupAlertBehavior: Int,

@@ -47,6 +47,14 @@ class NotificationActionReceiver : BroadcastReceiver() {
             return
         }
 
+        if (intent.hasExtra(NotificationHelper.EXTRA_FAILURE_NOTIFICATION_ID)) {
+            val failureNotificationId = intent.getIntExtra(NotificationHelper.EXTRA_FAILURE_NOTIFICATION_ID, -1)
+            if (failureNotificationId >= 0) {
+                val app = context.applicationContext as? PureMailApp
+                app?.container?.notificationHelper?.cancelNotification(failureNotificationId)
+            }
+        }
+
         val replyText =
             if (action == ACTION_INLINE_REPLY) {
                 RemoteInput
@@ -66,6 +74,7 @@ class NotificationActionReceiver : BroadcastReceiver() {
                 mailboxId = intent.getStringExtra(NotificationHelper.EXTRA_MAILBOX_ID),
                 accountId = intent.getStringExtra(NotificationHelper.EXTRA_ACCOUNT_ID),
                 streamKey = intent.getStringExtra(NotificationHelper.EXTRA_STREAM_KEY),
+                streamLabel = intent.getStringExtra(NotificationHelper.EXTRA_STREAM_LABEL),
                 notificationId =
                     if (intent.hasExtra(NotificationHelper.EXTRA_NOTIFICATION_ID)) {
                         intent.getIntExtra(NotificationHelper.EXTRA_NOTIFICATION_ID, -1).takeIf { it >= 0 }
@@ -159,6 +168,7 @@ class NotificationActionReceiver : BroadcastReceiver() {
         internal const val KEY_NOTIFICATION_ID = "notification_id"
         internal const val KEY_ACCOUNT_ID = "account_id"
         internal const val KEY_STREAM_KEY = "stream_key"
+        internal const val KEY_STREAM_LABEL = "stream_label"
         internal const val KEY_THREAD_ID = "thread_id"
         internal const val KEY_SENDER_EMAIL = "sender_email"
         internal const val KEY_SENDER_NAME = "sender_name"
@@ -171,6 +181,7 @@ class NotificationActionReceiver : BroadcastReceiver() {
             mailboxId: String? = null,
             accountId: String? = null,
             streamKey: String? = null,
+            streamLabel: String? = null,
             notificationId: Int? = null,
             threadId: String? = null,
             senderEmail: String? = null,
@@ -185,6 +196,7 @@ class NotificationActionReceiver : BroadcastReceiver() {
                     action = action,
                     accountId = resolvedAccountId,
                     streamKey = resolvedStreamKey,
+                    streamLabel = streamLabel,
                     notificationId =
                         notificationId
                             ?: NotificationPolicy.streamSummaryNotificationId(resolvedAccountId, resolvedStreamKey),
@@ -212,11 +224,13 @@ class NotificationActionReceiver : BroadcastReceiver() {
             accountId: String,
             streamKey: String,
             notificationId: Int,
+            streamLabel: String? = null,
         ): Data =
             workDataOf(
                 KEY_ACTION to action,
                 KEY_ACCOUNT_ID to accountId,
                 KEY_STREAM_KEY to streamKey,
+                KEY_STREAM_LABEL to streamLabel,
                 KEY_NOTIFICATION_ID to notificationId,
             )
 
@@ -272,48 +286,157 @@ class NotificationActionWorker(
                     ?.trim()
                     ?.takeIf { it.isNotEmpty() }
                     ?: return Result.failure()
+            val streamLabel =
+                inputData
+                    .getString(NotificationActionReceiver.KEY_STREAM_LABEL)
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() }
+                    ?: streamKey
             val notificationId =
                 inputData.getInt(
                     NotificationActionReceiver.KEY_NOTIFICATION_ID,
                     NotificationPolicy.streamSummaryNotificationId(accountId, streamKey),
                 )
-            return runCatching {
-                if (!container.mailRepository.isBooted.value) {
-                    container.mailRepository.boot(prefetchUi = false)
-                }
-                val targetMode =
-                    if (action == NotificationActionReceiver.ACTION_STREAM_TO_DIGEST) {
-                        DeliveryMode.SCHEDULED_DIGEST
-                    } else {
-                        DeliveryMode.SILENT_IN_INBOX
+            return executeStreamActionAttempt(
+                action = action,
+                accountId = accountId,
+                streamKey = streamKey,
+                streamLabel = streamLabel,
+                runAttemptCount = runAttemptCount,
+                performAction = {
+                    if (!container.mailRepository.isBooted.value) {
+                        container.mailRepository.boot(prefetchUi = false)
                     }
-                container.mailRepository.setStreamRule(
-                    accountId = accountId,
-                    scopeKind = StreamScopeKind.STREAM,
-                    scopeValue = streamKey,
-                    deliveryMode = targetMode,
-                )
-                if (targetMode == DeliveryMode.SCHEDULED_DIGEST) {
-                    val settings = container.settingsRepository.settings.value
-                    if (settings.notificationsEnabled && settings.notificationDigestEnabled) {
-                        DigestAlarmReceiver.scheduleNext(applicationContext, settings)
+                    val targetMode =
+                        if (action == NotificationActionReceiver.ACTION_STREAM_TO_DIGEST) {
+                            DeliveryMode.SCHEDULED_DIGEST
+                        } else {
+                            DeliveryMode.SILENT_IN_INBOX
+                        }
+                    container.mailRepository.setStreamRule(
+                        accountId = accountId,
+                        scopeKind = StreamScopeKind.STREAM,
+                        scopeValue = streamKey,
+                        deliveryMode = targetMode,
+                    )
+                    if (targetMode == DeliveryMode.SCHEDULED_DIGEST) {
+                        val settings = container.settingsRepository.settings.value
+                        if (settings.notificationsEnabled && settings.notificationDigestEnabled) {
+                            DigestAlarmReceiver.scheduleNext(applicationContext, settings)
+                        }
                     }
-                }
-                container.notificationHelper.cancelNotification(notificationId)
-                Result.success()
-            }.getOrElse { err ->
-                Log.w("NotificationAction", "NotificationActionWorker failed for stream action=$action (attempt=$runAttemptCount)", err)
-                if (runAttemptCount < 3) Result.retry() else Result.failure()
-            }
+                },
+                cancelNotification = {
+                    container.notificationHelper.cancelNotification(notificationId)
+                },
+                notifyFailure = { label ->
+                    val retryIntent =
+                        NotificationHelper.buildStreamActionRetryIntent(
+                            context = applicationContext,
+                            action = action,
+                            accountId = accountId,
+                            streamKey = streamKey,
+                            streamLabel = label,
+                            notificationId = notificationId,
+                        )
+                    container.notificationHelper.notifyActionFailed(
+                        action = action,
+                        targetId = "$accountId:$streamKey",
+                        targetLabel = label,
+                        retryIntent = retryIntent,
+                    )
+                },
+            )
         }
 
         val emailId = inputData.getString(NotificationActionReceiver.KEY_EMAIL_ID) ?: return Result.failure()
         val mailboxId = inputData.getString(NotificationActionReceiver.KEY_MAILBOX_ID)
+        val threadId = inputData.getString(NotificationActionReceiver.KEY_THREAD_ID)
+        val accountId = inputData.getString(NotificationActionReceiver.KEY_ACCOUNT_ID)
+        val subject = inputData.getString(NotificationActionReceiver.KEY_SUBJECT)
         val notificationId =
             inputData.getInt(
                 NotificationActionReceiver.KEY_NOTIFICATION_ID,
                 NotificationHelper.notificationIdForEmail(emailId),
             )
+
+        if (action == NotificationActionReceiver.ACTION_MARK_READ ||
+            action == NotificationActionReceiver.ACTION_ARCHIVE ||
+            action == NotificationActionReceiver.ACTION_DELETE
+        ) {
+            var resolvedSubject = subject?.trim()?.takeIf { it.isNotEmpty() }
+            var resolvedMailboxId = mailboxId?.trim()?.takeIf { it.isNotEmpty() }
+            return executeEmailActionAttempt(
+                action = action,
+                emailId = emailId,
+                mailboxId = resolvedMailboxId,
+                subject = resolvedSubject,
+                runAttemptCount = runAttemptCount,
+                ensureBooted = {
+                    if (!container.mailRepository.isBooted.value) {
+                        container.mailRepository.boot()
+                    }
+                },
+                resolveMissingMailboxId = {
+                    val recovered =
+                        resolveMissingMailboxId(
+                            mailRepository = container.mailRepository,
+                            emailId = emailId,
+                            threadId = threadId,
+                            accountId = accountId,
+                        )
+                    if (resolvedSubject.isNullOrBlank()) {
+                        resolvedSubject = recovered.subject
+                    }
+                    resolvedMailboxId = recovered.mailboxId
+                    recovered.mailboxId
+                },
+                markRead = { id ->
+                    container.mailRepository.setKeywords(
+                        emailIds = listOf(id),
+                        add = listOf(Keyword.SEEN),
+                    )
+                },
+                moveEmail = { id, fromMailboxId, destination ->
+                    container.mailRepository.moveEmails(
+                        emailIds = listOf(id),
+                        fromMailboxId = fromMailboxId,
+                        destination = destination,
+                        holdMs = 0,
+                    )
+                },
+                cancelNotification = {
+                    container.notificationHelper.cancelNotification(notificationId)
+                },
+                notifyFailure = { label, allowRetry ->
+                    val retryIntent =
+                        if (allowRetry) {
+                            NotificationHelper.buildEmailActionRetryIntent(
+                                context = applicationContext,
+                                action = action,
+                                emailId = emailId,
+                                mailboxId = resolvedMailboxId,
+                                threadId = threadId,
+                                accountId = accountId,
+                                subject = label ?: resolvedSubject,
+                                notificationId = notificationId,
+                            )
+                        } else {
+                            null
+                        }
+                    container.notificationHelper.notifyActionFailed(
+                        action = action,
+                        targetId = emailId,
+                        targetLabel = label ?: resolvedSubject,
+                        retryIntent = retryIntent,
+                    )
+                },
+            )
+        }
+
+        if (action != NotificationActionReceiver.ACTION_INLINE_REPLY) {
+            return Result.failure()
+        }
 
         var pendingReplyDraft: Draft? = null
         var replyRecipientLabel: String? = null
@@ -323,85 +446,52 @@ class NotificationActionWorker(
             if (!container.mailRepository.isBooted.value) {
                 container.mailRepository.boot()
             }
-            when (action) {
-                NotificationActionReceiver.ACTION_MARK_READ -> {
+            val replyText =
+                inputData
+                    .getString(NotificationActionReceiver.KEY_REPLY_TEXT)
+                    ?.trim()
+                    .orEmpty()
+            if (replyText.isNotEmpty()) {
+                var resolvedAccountId = accountId
+                var senderEmail = inputData.getString(NotificationActionReceiver.KEY_SENDER_EMAIL)
+                var senderName = inputData.getString(NotificationActionReceiver.KEY_SENDER_NAME)
+                var resolvedSubject = subject.orEmpty()
+
+                if (resolvedAccountId.isNullOrBlank() || senderEmail.isNullOrBlank()) {
+                    if (!threadId.isNullOrBlank()) {
+                        val emails =
+                            runCatching {
+                                container.mailRepository.threadEmails(threadId, mailboxId)
+                            }.getOrDefault(emptyList())
+                        val ref = emails.firstOrNull { it.id == emailId } ?: emails.lastOrNull()
+                        if (ref != null) {
+                            resolvedAccountId = resolvedAccountId ?: ref.accountId
+                            val addr = ref.replyTo.firstOrNull() ?: ref.from.firstOrNull()
+                            senderEmail = senderEmail ?: addr?.email
+                            senderName = senderName ?: addr?.name
+                            if (resolvedSubject.isBlank()) resolvedSubject = ref.subject.orEmpty()
+                        }
+                    }
+                }
+
+                if (!resolvedAccountId.isNullOrBlank() && !senderEmail.isNullOrBlank()) {
+                    val draft =
+                        buildInlineReplyDraft(
+                            accountId = resolvedAccountId,
+                            senderName = senderName,
+                            senderEmail = senderEmail,
+                            subject = resolvedSubject,
+                            replyText = replyText,
+                            inReplyToEmailId = emailId,
+                        )
+                    pendingReplyDraft = draft
+                    replyRecipientLabel = senderName?.takeIf { it.isNotBlank() } ?: senderEmail
+                    container.mailRepository.send(draft)
+                    replySent = true
                     container.mailRepository.setKeywords(
                         emailIds = listOf(emailId),
-                        add = listOf(Keyword.SEEN),
+                        add = listOf(Keyword.SEEN, Keyword.ANSWERED),
                     )
-                }
-
-                NotificationActionReceiver.ACTION_ARCHIVE -> {
-                    if (mailboxId != null) {
-                        container.mailRepository.moveEmails(
-                            emailIds = listOf(emailId),
-                            fromMailboxId = mailboxId,
-                            destination = Destination.Archive,
-                        )
-                    }
-                }
-
-                NotificationActionReceiver.ACTION_DELETE -> {
-                    if (mailboxId != null) {
-                        container.mailRepository.gateway.moveEmails(
-                            emailIds = listOf(emailId),
-                            fromMailboxId = mailboxId,
-                            destination = Destination.Trash,
-                            holdMs = 0,
-                        )
-                    }
-                }
-
-                NotificationActionReceiver.ACTION_INLINE_REPLY -> {
-                    val replyText =
-                        inputData
-                            .getString(NotificationActionReceiver.KEY_REPLY_TEXT)
-                            ?.trim()
-                            .orEmpty()
-                    if (replyText.isNotEmpty()) {
-                        var accountId = inputData.getString(NotificationActionReceiver.KEY_ACCOUNT_ID)
-                        var senderEmail = inputData.getString(NotificationActionReceiver.KEY_SENDER_EMAIL)
-                        var senderName = inputData.getString(NotificationActionReceiver.KEY_SENDER_NAME)
-                        var subject = inputData.getString(NotificationActionReceiver.KEY_SUBJECT).orEmpty()
-
-                        if (accountId.isNullOrBlank() || senderEmail.isNullOrBlank()) {
-                            val threadId = inputData.getString(NotificationActionReceiver.KEY_THREAD_ID)
-                            if (!threadId.isNullOrBlank()) {
-                                val emails =
-                                    runCatching {
-                                        container.mailRepository.threadEmails(threadId, mailboxId)
-                                    }.getOrDefault(emptyList())
-                                val ref = emails.firstOrNull { it.id == emailId } ?: emails.lastOrNull()
-                                if (ref != null) {
-                                    accountId = accountId ?: ref.accountId
-                                    val addr = ref.replyTo.firstOrNull() ?: ref.from.firstOrNull()
-                                    senderEmail = senderEmail ?: addr?.email
-                                    senderName = senderName ?: addr?.name
-                                    if (subject.isBlank()) subject = ref.subject.orEmpty()
-                                }
-                            }
-                        }
-
-                        if (!accountId.isNullOrBlank() && !senderEmail.isNullOrBlank()) {
-                            val draft =
-                                buildInlineReplyDraft(
-                                    accountId = accountId,
-                                    senderName = senderName,
-                                    senderEmail = senderEmail,
-                                    subject = subject,
-                                    replyText = replyText,
-                                    inReplyToEmailId = emailId,
-                                )
-                            pendingReplyDraft = draft
-                            replyRecipientLabel = senderName?.takeIf { it.isNotBlank() } ?: senderEmail
-                            container.mailRepository.send(draft)
-                            replySent = true
-                            container.mailRepository.setKeywords(
-                                emailIds = listOf(emailId),
-                                add = listOf(Keyword.SEEN, Keyword.ANSWERED),
-                            )
-                        }
-                    }
                 }
             }
             container.notificationHelper.cancelNotification(notificationId)
@@ -411,7 +501,7 @@ class NotificationActionWorker(
             if (runAttemptCount < MAX_RETRIES) {
                 Result.retry()
             } else {
-                if (action == NotificationActionReceiver.ACTION_INLINE_REPLY && !replySent) {
+                if (!replySent) {
                     val fallbackDraft = pendingReplyDraft ?: buildDraftFromInputData(emailId, inputData)
                     val recipient =
                         replyRecipientLabel
@@ -440,6 +530,141 @@ class NotificationActionWorker(
     companion object {
         private const val TAG = "NotificationActionWkr"
         internal const val MAX_RETRIES = 3
+
+        internal data class ResolvedMailboxMetadata(
+            val mailboxId: String?,
+            val subject: String? = null,
+        )
+
+        internal suspend fun resolveMissingMailboxId(
+            mailRepository: top.xihale.puremail.data.MailRepository,
+            emailId: String,
+            threadId: String?,
+            accountId: String?,
+        ): ResolvedMailboxMetadata {
+            val normalizedThreadId =
+                threadId?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: return ResolvedMailboxMetadata(mailboxId = null)
+            val emails =
+                runCatching {
+                    mailRepository.threadEmails(normalizedThreadId, null)
+                }.getOrDefault(emptyList())
+            val ref = emails.firstOrNull { it.id == emailId } ?: emails.lastOrNull()
+            val resolvedAccountId =
+                accountId?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: ref?.accountId?.trim()?.takeIf { it.isNotEmpty() }
+            val resolvedSubject = ref?.subject?.trim()?.takeIf { it.isNotEmpty() }
+            val summary =
+                runCatching {
+                    mailRepository.gateway.threadSummariesByIds(
+                        threadIds = listOf(normalizedThreadId),
+                        accountId = resolvedAccountId,
+                        preferredMailboxId = null,
+                    )
+                }.getOrDefault(emptyList())
+                    .let { summaries ->
+                        summaries.firstOrNull { it.threadId == normalizedThreadId } ?: summaries.firstOrNull()
+                    }
+            return ResolvedMailboxMetadata(
+                mailboxId = summary?.mailboxId?.trim()?.takeIf { it.isNotEmpty() },
+                subject =
+                    resolvedSubject ?: summary
+                        ?.latest
+                        ?.subject
+                        ?.trim()
+                        ?.takeIf { it.isNotEmpty() },
+            )
+        }
+
+        internal suspend fun executeStreamActionAttempt(
+            action: String,
+            accountId: String,
+            streamKey: String,
+            streamLabel: String?,
+            runAttemptCount: Int,
+            performAction: suspend () -> Unit,
+            cancelNotification: () -> Unit,
+            notifyFailure: (label: String) -> Unit,
+        ): Result {
+            val resolvedLabel = streamLabel?.trim()?.takeIf { it.isNotEmpty() } ?: streamKey
+            return runCatching {
+                performAction()
+                cancelNotification()
+                Result.success()
+            }.getOrElse { err ->
+                runCatching {
+                    Log.w(
+                        TAG,
+                        "NotificationActionWorker failed for stream action=$action accountId=$accountId " +
+                            "(attempt=$runAttemptCount)",
+                        err,
+                    )
+                }
+                if (runAttemptCount < MAX_RETRIES) {
+                    Result.retry()
+                } else {
+                    notifyFailure(resolvedLabel)
+                    Result.failure()
+                }
+            }
+        }
+
+        internal suspend fun executeEmailActionAttempt(
+            action: String,
+            emailId: String,
+            mailboxId: String?,
+            subject: String?,
+            runAttemptCount: Int,
+            ensureBooted: suspend () -> Unit = {},
+            resolveMissingMailboxId: suspend () -> String? = { null },
+            markRead: suspend (emailId: String) -> Unit,
+            moveEmail: suspend (emailId: String, fromMailboxId: String, destination: Destination) -> Unit,
+            cancelNotification: () -> Unit,
+            notifyFailure: (subject: String?, allowRetry: Boolean) -> Unit,
+        ): Result =
+            runCatching {
+                ensureBooted()
+                when (action) {
+                    NotificationActionReceiver.ACTION_MARK_READ -> {
+                        markRead(emailId)
+                    }
+
+                    NotificationActionReceiver.ACTION_ARCHIVE,
+                    NotificationActionReceiver.ACTION_DELETE,
+                    -> {
+                        val resolvedMailboxId =
+                            mailboxId?.trim()?.takeIf { it.isNotEmpty() }
+                                ?: resolveMissingMailboxId()?.trim()?.takeIf { it.isNotEmpty() }
+                        if (resolvedMailboxId == null) {
+                            notifyFailure(subject, false)
+                            return Result.failure()
+                        }
+                        val destination =
+                            if (action == NotificationActionReceiver.ACTION_DELETE) {
+                                Destination.Trash
+                            } else {
+                                Destination.Archive
+                            }
+                        moveEmail(emailId, resolvedMailboxId, destination)
+                    }
+
+                    else -> {
+                        return Result.failure()
+                    }
+                }
+                cancelNotification()
+                Result.success()
+            }.getOrElse { err ->
+                runCatching {
+                    Log.w(TAG, "NotificationActionWorker failed for action=$action (attempt=$runAttemptCount)", err)
+                }
+                if (runAttemptCount < MAX_RETRIES) {
+                    Result.retry()
+                } else {
+                    notifyFailure(subject, true)
+                    Result.failure()
+                }
+            }
 
         internal fun buildInlineReplyDraft(
             accountId: String,
