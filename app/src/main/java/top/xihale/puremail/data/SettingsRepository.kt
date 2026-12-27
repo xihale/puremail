@@ -69,6 +69,12 @@ enum class NotificationTriageAction {
     DELETE,
 }
 
+enum class MailDeliveryMode {
+    INSTANT,
+    PERIODIC,
+    MANUAL,
+}
+
 /**
  * Legacy per-stream cadence enum retained solely for backward-compatible DataStore
  * deserialization and one-time migration into SQLite [top.xihale.puremail.core.StreamRule].
@@ -206,6 +212,14 @@ data class UserSettings(
     // Diagnostics
     val debugLoggingEnabled: Boolean = false,
 ) {
+    val selectedMailDeliveryMode: MailDeliveryMode
+        get() =
+            when {
+                pushEnabled -> MailDeliveryMode.INSTANT
+                backgroundSyncEnabled -> MailDeliveryMode.PERIODIC
+                else -> MailDeliveryMode.MANUAL
+            }
+
     fun activeUnbundledStreamKeys(nowMs: Long = System.currentTimeMillis()): List<String> =
         unbundledStreams.values
             .asSequence()
@@ -326,6 +340,15 @@ interface SettingsRepository {
         }
 
     suspend fun setPushEnabled(enabled: Boolean) = update { it.copy(pushEnabled = enabled) }
+
+    suspend fun setMailDeliveryMode(mode: MailDeliveryMode) =
+        update {
+            when (mode) {
+                MailDeliveryMode.INSTANT -> it.copy(pushEnabled = true, backgroundSyncEnabled = false)
+                MailDeliveryMode.PERIODIC -> it.copy(pushEnabled = false, backgroundSyncEnabled = true)
+                MailDeliveryMode.MANUAL -> it.copy(pushEnabled = false, backgroundSyncEnabled = false)
+            }
+        }
 
     suspend fun setSetupGuideCompleted(completed: Boolean) = update { it.copy(setupGuideCompleted = completed) }
 

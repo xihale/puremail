@@ -415,13 +415,9 @@ class StationeryTouchTargetsAndTokensTest {
                                 PerAccountNotificationCard(
                                     account = sampleAccount,
                                     isSilenced = false,
-                                    isExpanded = true,
                                     notificationsEnabled = true,
-                                    enabledCategories = setOf(Category.PRIMARY),
-                                    silentCategories = emptySet(),
-                                    onToggleExpand = {},
                                     onToggleMuted = {},
-                                    onOpenCategoryChannel = {},
+                                    onOpenAccountChannels = {},
                                 )
                             }
                         }
@@ -438,7 +434,10 @@ class StationeryTouchTargetsAndTokensTest {
                 .assertHeightIsAtLeast(48.dp)
                 .assertWidthIsAtLeast(48.dp)
         }
-        composeRule.onNodeWithText(resString(R.string.category_primary)).assertHeightIsAtLeast(48.dp)
+        composeRule
+            .onNodeWithContentDescription(resString(R.string.settings_notifications_account_channels_cd))
+            .assertHeightIsAtLeast(48.dp)
+            .assertWidthIsAtLeast(48.dp)
     }
 
     @Test

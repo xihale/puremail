@@ -27,6 +27,7 @@ import top.xihale.puremail.core.SyncStatus
 import top.xihale.puremail.data.AccountIdentity
 import top.xihale.puremail.data.AutoAdvanceBehavior
 import top.xihale.puremail.data.BodyPrefetchPolicy
+import top.xihale.puremail.data.MailDeliveryMode
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.NotificationTriageAction
 import top.xihale.puremail.data.SettingsRepository
@@ -321,6 +322,12 @@ class SettingsViewModel(
     fun setPushEnabled(enabled: Boolean) {
         viewModelScope.launch {
             mailRepository.setInstantPushEnabled(enabled)
+        }
+    }
+
+    fun setMailDeliveryMode(mode: MailDeliveryMode) {
+        viewModelScope.launch {
+            mailRepository.setMailDeliveryMode(mode)
         }
     }
 

@@ -6,7 +6,6 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -24,6 +23,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -32,7 +32,6 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -50,7 +49,6 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -60,10 +58,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -78,6 +79,7 @@ import top.xihale.puremail.core.DeliveryMode
 import top.xihale.puremail.core.StreamRule
 import top.xihale.puremail.core.StreamScopeKind
 import top.xihale.puremail.data.AutoAdvanceBehavior
+import top.xihale.puremail.data.MailDeliveryMode
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.NotificationTriageAction
 import top.xihale.puremail.data.SettingsRepository
@@ -115,6 +117,7 @@ import top.xihale.puremail.ui.components.SyncIntervalSlider
 import top.xihale.puremail.ui.components.displayLabel
 import top.xihale.puremail.ui.components.formatStreamScopeValue
 import top.xihale.puremail.ui.components.rememberOnResumeState
+import top.xihale.puremail.ui.components.syncIntervalDisplayLabel
 import top.xihale.puremail.ui.components.thingsPaperBorder
 import top.xihale.puremail.ui.components.thingsPaperShadowElevation
 import top.xihale.puremail.ui.components.thingsSheetItemContainerColor
@@ -142,7 +145,6 @@ import top.xihale.puremail.ui.icons.Quickreply
 import top.xihale.puremail.ui.icons.Schedule
 import top.xihale.puremail.ui.icons.SwipeLeft
 import top.xihale.puremail.ui.icons.SwipeRight
-import top.xihale.puremail.ui.icons.Sync
 import top.xihale.puremail.ui.icons.Tune
 import top.xihale.puremail.util.AppLanguage
 import top.xihale.puremail.util.PureMailLocaleManager
@@ -840,8 +842,7 @@ private fun undoSendDelayLabel(seconds: Int): String =
     }
 
 /**
- * Notifications settings: master switch, background IMAP IDLE push,
- * category filters, and per-account silence toggles.
+ * Notifications settings: Delivery, Categories & accounts, Schedule & timing, and Alerts & rules.
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -868,19 +869,17 @@ fun NotificationsSettingsScreen(
     var pickingChannelAccountForCategory by remember { mutableStateOf<Category?>(null) }
     var editingStreamRule by remember { mutableStateOf<StreamRule?>(null) }
     var pendingDeleteStreamRule by remember { mutableStateOf<StreamRule?>(null) }
-    var expandedAccountId by rememberSaveable { mutableStateOf<String?>(null) }
+    var advancedDeliveryExpanded by rememberSaveable { mutableStateOf(false) }
 
-    LaunchedEffect(state.accounts) {
-        val currentExpanded = expandedAccountId
-        if (currentExpanded == null || (currentExpanded.isNotEmpty() && state.accounts.none { it.id == currentExpanded })) {
-            expandedAccountId = state.accounts.firstOrNull()?.id
-        }
-    }
     val batteryIgnored by rememberOnResumeState(context) {
         isIgnoringBatteryOptimizations(context)
     }
     val relayActive = settings.pushRelayEnabled && settings.unifiedPushEndpoint.isNotBlank()
-    val showIntervalSlider = settings.notificationsEnabled && settings.backgroundSyncEnabled && !settings.pushEnabled && !relayActive
+    val selectedDeliveryMode = settings.selectedMailDeliveryMode
+    val showIntervalSlider =
+        settings.notificationsEnabled &&
+            !relayActive &&
+            selectedDeliveryMode == MailDeliveryMode.PERIODIC
     var sliderMinutes by remember(settings.backgroundSyncIntervalMinutes) {
         mutableIntStateOf(settings.backgroundSyncIntervalMinutes)
     }
@@ -1030,14 +1029,11 @@ fun NotificationsSettingsScreen(
         ) {
             NotificationPermissionBanner()
 
+            // Section 1: Delivery
             SectionHeader(stringResource(R.string.settings_notifications_section_delivery))
-            SectionCard(
-                itemCount = if (showIntervalSlider) 6 else 5,
-                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-            ) { index ->
-                val adjustedIndex = if (!showIntervalSlider && index >= 2) index + 1 else index
-                when (adjustedIndex) {
-                    0 -> {
+            val deliveryItems =
+                buildList<@Composable () -> Unit> {
+                    add {
                         SectionSwitchItem(
                             title = stringResource(R.string.settings_notifications_enable_title),
                             subtitle = stringResource(R.string.settings_notifications_enable_subtitle),
@@ -1046,298 +1042,87 @@ fun NotificationsSettingsScreen(
                             onCheckedChange = viewModel::setNotificationsEnabled,
                         )
                     }
-
-                    1 -> {
-                        SectionSwitchItem(
-                            title = stringResource(R.string.settings_notifications_bg_sync_title),
-                            subtitle =
-                                if (relayActive) {
-                                    stringResource(R.string.settings_notifications_bg_sync_subtitle_relay)
-                                } else if (!batteryIgnored && settings.backgroundSyncEnabled && settings.notificationsEnabled) {
-                                    stringResource(R.string.settings_notifications_bg_sync_subtitle_battery)
-                                } else {
-                                    stringResource(R.string.settings_notifications_bg_sync_subtitle)
-                                },
-                            icon = Icons.Rounded.Schedule,
-                            checked = settings.backgroundSyncEnabled,
-                            onCheckedChange = { checked ->
-                                viewModel.setBackgroundSyncEnabled(checked)
-                                if (checked && !batteryIgnored) {
+                    add {
+                        MailDeliveryModeSelector(
+                            selectedMode = selectedDeliveryMode,
+                            enabled = settings.notificationsEnabled,
+                            relayActive = relayActive,
+                            relayUrl = settings.pushRelayUrl,
+                            batteryIgnored = batteryIgnored,
+                            intervalMinutes = sliderMinutes,
+                            onSelectMode = { mode ->
+                                viewModel.setMailDeliveryMode(mode)
+                                if (mode != MailDeliveryMode.MANUAL && !batteryIgnored) {
                                     requestIgnoreBatteryOptimizations(context)
                                 }
                             },
-                            enabled = settings.notificationsEnabled && !settings.pushEnabled && !relayActive,
+                            onOpenPushRelay = onOpenPushRelay,
                         )
                     }
-
-                    2 -> {
-                        SyncIntervalSlider(
-                            selectedMinutes = sliderMinutes,
-                            onMinutesChange = { sliderMinutes = it },
-                            onMinutesChangeFinished = {
-                                viewModel.setBackgroundSyncIntervalMinutes(sliderMinutes)
-                            },
-                            modifier =
-                                Modifier.padding(
-                                    horizontal = OpenMailboxSpacing.lg,
-                                    vertical = OpenMailboxSpacing.md,
-                                ),
-                        )
-                    }
-
-                    3 -> {
-                        SectionSwitchItem(
-                            title = stringResource(R.string.settings_notifications_push_title),
-                            subtitle = stringResource(R.string.settings_notifications_push_subtitle),
-                            icon = Icons.Rounded.Sync,
-                            checked = settings.pushEnabled,
-                            onCheckedChange = { checked ->
-                                viewModel.setPushEnabled(checked)
-                                if (checked && !batteryIgnored) {
-                                    requestIgnoreBatteryOptimizations(context)
-                                }
-                            },
-                            enabled = settings.notificationsEnabled && !relayActive,
-                        )
-                    }
-
-                    4 -> {
-                        SectionItem(
-                            title = stringResource(R.string.settings_notifications_relay_title),
-                            subtitle =
-                                if (settings.pushRelayEnabled && settings.pushRelayUrl.isNotBlank()) {
-                                    stringResource(R.string.settings_notifications_relay_subtitle_on, settings.pushRelayUrl)
-                                } else {
-                                    stringResource(R.string.settings_notifications_relay_subtitle_off)
+                    if (showIntervalSlider) {
+                        add {
+                            SyncIntervalSlider(
+                                selectedMinutes = sliderMinutes,
+                                onMinutesChange = { sliderMinutes = it },
+                                onMinutesChangeFinished = {
+                                    viewModel.setBackgroundSyncIntervalMinutes(sliderMinutes)
                                 },
-                            icon = Icons.Rounded.CloudSync,
-                            onClick = onOpenPushRelay,
+                                modifier =
+                                    Modifier.padding(
+                                        horizontal = OpenMailboxSpacing.lg,
+                                        vertical = OpenMailboxSpacing.md,
+                                    ),
+                            )
+                        }
+                    }
+                    add {
+                        SectionItem(
+                            title = stringResource(R.string.settings_notifications_advanced_delivery_title),
+                            subtitle = stringResource(R.string.settings_notifications_advanced_delivery_subtitle),
+                            onClick = { advancedDeliveryExpanded = !advancedDeliveryExpanded },
+                            trailing = {
+                                Icon(
+                                    imageVector = if (advancedDeliveryExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            },
                         )
                     }
-
-                    else -> {
-                        SectionItem(
-                            title = stringResource(R.string.settings_notifications_setup_guide_title),
-                            subtitle = stringResource(R.string.settings_notifications_setup_guide_subtitle),
-                            icon = Icons.Rounded.Tune,
-                            onClick = onOpenSetupGuide,
-                        )
+                    if (advancedDeliveryExpanded) {
+                        add {
+                            SectionItem(
+                                title = stringResource(R.string.settings_notifications_relay_title),
+                                subtitle =
+                                    if (settings.pushRelayEnabled && settings.pushRelayUrl.isNotBlank()) {
+                                        stringResource(R.string.settings_notifications_relay_subtitle_on, settings.pushRelayUrl)
+                                    } else {
+                                        stringResource(R.string.settings_notifications_relay_subtitle_off)
+                                    },
+                                icon = Icons.Rounded.CloudSync,
+                                onClick = onOpenPushRelay,
+                            )
+                        }
+                        add {
+                            SectionItem(
+                                title = stringResource(R.string.settings_notifications_setup_guide_title),
+                                subtitle = stringResource(R.string.settings_notifications_setup_guide_subtitle),
+                                icon = Icons.Rounded.Tune,
+                                onClick = onOpenSetupGuide,
+                            )
+                        }
                     }
                 }
-            }
-
-            val liveUpdatesSupported = isPromotedNotificationsSupported()
-            val canPromoteLiveUpdates by rememberOnResumeState(context, settings.liveUpdatesEnabled) {
-                canPostPromotedNotifications(context)
-            }
-            val showTriageAction = settings.notificationShowQuickActions
-            val behaviorItemCount = 3 + (if (showTriageAction) 1 else 0) + (if (liveUpdatesSupported) 1 else 0)
-            SectionHeader(stringResource(R.string.settings_notifications_section_behavior))
             SectionCard(
-                itemCount = behaviorItemCount,
+                itemCount = deliveryItems.size,
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             ) { index ->
-                when {
-                    index == 0 -> {
-                        SectionSwitchItem(
-                            title = stringResource(R.string.settings_notifications_hide_content_title),
-                            subtitle = stringResource(R.string.settings_notifications_hide_content_subtitle),
-                            icon = Icons.Rounded.Lock,
-                            checked = settings.notificationPrivacyHideContent,
-                            onCheckedChange = viewModel::setNotificationPrivacyHideContent,
-                            enabled = settings.notificationsEnabled,
-                        )
-                    }
-
-                    index == 1 -> {
-                        SectionSwitchItem(
-                            title = stringResource(R.string.settings_notifications_group_title),
-                            subtitle = stringResource(R.string.settings_notifications_group_subtitle),
-                            icon = Icons.Rounded.Forum,
-                            checked = settings.notificationGroupByAccount,
-                            onCheckedChange = viewModel::setNotificationGroupByAccount,
-                            enabled = settings.notificationsEnabled,
-                        )
-                    }
-
-                    index == 2 -> {
-                        val quickActionsSubtitle =
-                            when (settings.notificationPrimaryAction) {
-                                NotificationTriageAction.DELETE -> {
-                                    stringResource(R.string.settings_notifications_quick_actions_subtitle_delete)
-                                }
-
-                                NotificationTriageAction.ARCHIVE -> {
-                                    stringResource(R.string.settings_notifications_quick_actions_subtitle)
-                                }
-                            }
-                        SectionSwitchItem(
-                            title = stringResource(R.string.settings_notifications_quick_actions_title),
-                            subtitle = quickActionsSubtitle,
-                            icon = Icons.Rounded.Quickreply,
-                            checked = settings.notificationShowQuickActions,
-                            onCheckedChange = viewModel::setNotificationShowQuickActions,
-                            enabled = settings.notificationsEnabled,
-                        )
-                    }
-
-                    index == 3 && showTriageAction -> {
-                        SectionItem(
-                            title = stringResource(R.string.settings_notifications_triage_action_title),
-                            subtitle = settings.notificationPrimaryAction.displayLabel(),
-                            icon =
-                                when (settings.notificationPrimaryAction) {
-                                    NotificationTriageAction.DELETE -> Icons.Rounded.DeleteOutline
-                                    NotificationTriageAction.ARCHIVE -> Icons.Outlined.Archive
-                                },
-                            enabled = settings.notificationsEnabled,
-                            onClick = { pickingTriageAction = true },
-                        )
-                    }
-
-                    else -> {
-                        SectionSwitchItem(
-                            title = stringResource(R.string.settings_notifications_live_updates_title),
-                            subtitle =
-                                when {
-                                    settings.notificationPrivacyHideContent -> {
-                                        stringResource(R.string.settings_notifications_live_updates_subtitle_privacy)
-                                    }
-
-                                    settings.liveUpdatesEnabled && !canPromoteLiveUpdates -> {
-                                        stringResource(R.string.settings_notifications_live_updates_subtitle_permission)
-                                    }
-
-                                    else -> {
-                                        stringResource(R.string.settings_notifications_live_updates_subtitle)
-                                    }
-                                },
-                            icon = Icons.Rounded.NotificationsActive,
-                            checked = settings.liveUpdatesEnabled,
-                            onCheckedChange = { checked ->
-                                viewModel.setLiveUpdatesEnabled(checked)
-                                if (checked && !canPromoteLiveUpdates) {
-                                    openAppNotificationPromotionSettings(context)
-                                }
-                            },
-                            enabled = settings.notificationsEnabled,
-                        )
-                    }
-                }
+                deliveryItems[index]()
             }
 
-            SectionHeader(stringResource(R.string.settings_notifications_section_digest))
-            SectionCard(
-                itemCount = if (settings.notificationDigestEnabled) 3 else 2,
-                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-            ) { index ->
-                val formattedDigestTime =
-                    NotificationPolicy.formatTime(
-                        settings.notificationDigestHour,
-                        settings.notificationDigestMinute,
-                    )
-                when {
-                    index == 0 -> {
-                        SectionSwitchItem(
-                            title = stringResource(R.string.settings_notifications_digest_title),
-                            subtitle =
-                                if (settings.notificationDigestEnabled) {
-                                    stringResource(R.string.settings_notifications_digest_subtitle_on, formattedDigestTime)
-                                } else {
-                                    stringResource(R.string.settings_notifications_digest_subtitle_off)
-                                },
-                            icon = Icons.Rounded.Schedule,
-                            checked = settings.notificationDigestEnabled,
-                            onCheckedChange = viewModel::setNotificationDigestEnabled,
-                            enabled = settings.notificationsEnabled,
-                        )
-                    }
-
-                    index == 1 && settings.notificationDigestEnabled -> {
-                        SectionItem(
-                            title = stringResource(R.string.settings_notifications_digest_time_title),
-                            subtitle = formattedDigestTime,
-                            icon = Icons.Rounded.Schedule,
-                            enabled = settings.notificationsEnabled && settings.notificationDigestEnabled,
-                            onClick = { pickingDigestTime = true },
-                        )
-                    }
-
-                    else -> {
-                        SectionItem(
-                            title = stringResource(R.string.settings_notifications_burst_window_title),
-                            subtitle =
-                                pluralStringResource(
-                                    R.plurals.settings_notifications_burst_window_minutes,
-                                    settings.notificationBurstWindowMinutes,
-                                    settings.notificationBurstWindowMinutes,
-                                ),
-                            icon = Icons.Rounded.Tune,
-                            enabled = settings.notificationsEnabled,
-                            onClick = { pickingBurstWindow = true },
-                        )
-                    }
-                }
-            }
-
-            SectionHeader(stringResource(R.string.settings_notifications_section_quiet))
-            SectionCard(
-                itemCount = if (settings.notificationQuietHoursEnabled) 3 else 1,
-                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-            ) { index ->
-                when (index) {
-                    0 -> {
-                        SectionSwitchItem(
-                            title = stringResource(R.string.settings_notifications_quiet_title),
-                            subtitle =
-                                if (settings.notificationQuietHoursEnabled) {
-                                    "${NotificationPolicy.formatHour(
-                                        settings.quietHoursStartHour,
-                                    )} – ${NotificationPolicy.formatHour(settings.quietHoursEndHour)}"
-                                } else {
-                                    stringResource(R.string.settings_notifications_quiet_subtitle_off)
-                                },
-                            icon = Icons.Rounded.Bedtime,
-                            checked = settings.notificationQuietHoursEnabled,
-                            onCheckedChange = viewModel::setNotificationQuietHoursEnabled,
-                            enabled = settings.notificationsEnabled,
-                        )
-                    }
-
-                    1 -> {
-                        SectionItem(
-                            title = stringResource(R.string.settings_notifications_quiet_start),
-                            subtitle = NotificationPolicy.formatHour(settings.quietHoursStartHour),
-                            icon = Icons.Rounded.Schedule,
-                            enabled = settings.notificationsEnabled,
-                            onClick = { pickingQuietStart = true },
-                        )
-                    }
-
-                    else -> {
-                        SectionItem(
-                            title = stringResource(R.string.settings_notifications_quiet_end),
-                            subtitle = NotificationPolicy.formatHour(settings.quietHoursEndHour),
-                            icon = Icons.Rounded.Schedule,
-                            enabled = settings.notificationsEnabled,
-                            onClick = { pickingQuietEnd = true },
-                        )
-                    }
-                }
-            }
-
-            SectionHeader(stringResource(R.string.settings_notifications_section_categories))
-            Text(
-                text = stringResource(R.string.settings_notifications_categories_caption),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier =
-                    Modifier.padding(
-                        start = 24.dp,
-                        end = 24.dp,
-                        bottom = OpenMailboxSpacing.sm,
-                    ),
-            )
+            // Section 2: Categories & accounts
+            SectionHeader(stringResource(R.string.settings_notifications_section_categories_accounts))
             SectionCard(
                 itemCount = Category.entries.size,
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -1376,10 +1161,40 @@ fun NotificationsSettingsScreen(
                                         openAppNotificationSettings(context)
                                     }
                                 }
-                            }.padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.md),
+                            }.padding(
+                                start = OpenMailboxSpacing.sm,
+                                end = OpenMailboxSpacing.lg,
+                                top = OpenMailboxSpacing.sm,
+                                bottom = OpenMailboxSpacing.sm,
+                            ),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+                    horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.xs),
                 ) {
+                    IconButton(
+                        onClick = { viewModel.toggleNotificationCategorySound(category) },
+                        enabled = settings.notificationsEnabled && enabled,
+                    ) {
+                        Icon(
+                            imageVector =
+                                if (!enabled || isSilent) {
+                                    Icons.Rounded.NotificationsOff
+                                } else {
+                                    Icons.Rounded.NotificationsActive
+                                },
+                            contentDescription =
+                                if (isSilent) {
+                                    stringResource(R.string.settings_notifications_category_silent)
+                                } else {
+                                    stringResource(R.string.settings_notifications_category_sound)
+                                },
+                            tint =
+                                if (settings.notificationsEnabled && enabled && !isSilent) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                        )
+                    }
                     Column(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -1400,26 +1215,6 @@ fun NotificationsSettingsScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    IconButton(
-                        onClick = { viewModel.toggleNotificationCategorySound(category) },
-                        enabled = settings.notificationsEnabled && enabled,
-                    ) {
-                        Icon(
-                            imageVector = if (isSilent) Icons.Rounded.NotificationsOff else Icons.Rounded.NotificationsActive,
-                            contentDescription =
-                                if (isSilent) {
-                                    stringResource(R.string.settings_notifications_category_silent)
-                                } else {
-                                    stringResource(R.string.settings_notifications_category_sound)
-                                },
-                            tint =
-                                if (settings.notificationsEnabled && enabled && !isSilent) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                        )
-                    }
                     Switch(
                         checked = enabled,
                         onCheckedChange = { viewModel.toggleNotificationCategory(category) },
@@ -1429,39 +1224,224 @@ fun NotificationsSettingsScreen(
             }
 
             if (state.accounts.isNotEmpty()) {
-                SectionHeader(stringResource(R.string.settings_notifications_section_per_account))
-                Column(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = OpenMailboxSpacing.lg),
-                    verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
-                ) {
-                    state.accounts.forEach { account ->
-                        val isSilenced = account.id in settings.silencedAccountIds
-                        val isExpanded = expandedAccountId == account.id
-                        PerAccountNotificationCard(
-                            account = account,
-                            isSilenced = isSilenced,
-                            isExpanded = isExpanded,
-                            notificationsEnabled = settings.notificationsEnabled,
-                            enabledCategories = settings.notificationCategories,
-                            silentCategories = settings.silentNotificationCategories,
-                            onToggleExpand = {
-                                expandedAccountId = if (isExpanded) "" else account.id
-                            },
-                            onToggleMuted = { enabled ->
-                                viewModel.setAccountSilenced(account.id, silenced = !enabled)
-                            },
-                            onOpenCategoryChannel = { category ->
-                                openAccountNotificationChannel(context, account, category)
-                            },
-                        )
-                    }
+                Spacer(modifier = Modifier.height(OpenMailboxSpacing.md))
+                SectionCard(
+                    itemCount = state.accounts.size,
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                ) { index ->
+                    val account = state.accounts[index]
+                    val isSilenced = account.id in settings.silencedAccountIds
+                    PerAccountNotificationCard(
+                        account = account,
+                        isSilenced = isSilenced,
+                        notificationsEnabled = settings.notificationsEnabled,
+                        onToggleMuted = { enabled ->
+                            viewModel.setAccountSilenced(account.id, silenced = !enabled)
+                        },
+                        onOpenAccountChannels = {
+                            openAccountNotificationChannel(context, account, Category.PRIMARY)
+                        },
+                    )
                 }
             }
 
-            SectionHeader(stringResource(R.string.settings_notifications_section_cadence_rules))
+            // Section 3: Schedule & timing
+            SectionHeader(stringResource(R.string.settings_notifications_section_schedule))
+            val formattedDigestTime =
+                NotificationPolicy.formatTime(
+                    settings.notificationDigestHour,
+                    settings.notificationDigestMinute,
+                )
+            val scheduleItems =
+                buildList<@Composable () -> Unit> {
+                    add {
+                        SectionSwitchItem(
+                            title = stringResource(R.string.settings_notifications_quiet_title),
+                            subtitle =
+                                if (settings.notificationQuietHoursEnabled) {
+                                    "${NotificationPolicy.formatHour(
+                                        settings.quietHoursStartHour,
+                                    )} – ${NotificationPolicy.formatHour(settings.quietHoursEndHour)}"
+                                } else {
+                                    stringResource(R.string.settings_notifications_quiet_subtitle_off)
+                                },
+                            icon = Icons.Rounded.Bedtime,
+                            checked = settings.notificationQuietHoursEnabled,
+                            onCheckedChange = viewModel::setNotificationQuietHoursEnabled,
+                            enabled = settings.notificationsEnabled,
+                        )
+                    }
+                    if (settings.notificationQuietHoursEnabled) {
+                        add {
+                            SectionItem(
+                                title = stringResource(R.string.settings_notifications_quiet_start),
+                                subtitle = NotificationPolicy.formatHour(settings.quietHoursStartHour),
+                                icon = Icons.Rounded.Schedule,
+                                enabled = settings.notificationsEnabled,
+                                onClick = { pickingQuietStart = true },
+                            )
+                        }
+                        add {
+                            SectionItem(
+                                title = stringResource(R.string.settings_notifications_quiet_end),
+                                subtitle = NotificationPolicy.formatHour(settings.quietHoursEndHour),
+                                icon = Icons.Rounded.Schedule,
+                                enabled = settings.notificationsEnabled,
+                                onClick = { pickingQuietEnd = true },
+                            )
+                        }
+                    }
+                    add {
+                        SectionSwitchItem(
+                            title = stringResource(R.string.settings_notifications_digest_title),
+                            subtitle =
+                                if (settings.notificationDigestEnabled) {
+                                    stringResource(R.string.settings_notifications_digest_subtitle_on, formattedDigestTime)
+                                } else {
+                                    stringResource(R.string.settings_notifications_digest_subtitle_off)
+                                },
+                            icon = Icons.Rounded.Schedule,
+                            checked = settings.notificationDigestEnabled,
+                            onCheckedChange = viewModel::setNotificationDigestEnabled,
+                            enabled = settings.notificationsEnabled,
+                        )
+                    }
+                    if (settings.notificationDigestEnabled) {
+                        add {
+                            SectionItem(
+                                title = stringResource(R.string.settings_notifications_digest_time_title),
+                                subtitle = formattedDigestTime,
+                                icon = Icons.Rounded.Schedule,
+                                enabled = settings.notificationsEnabled,
+                                onClick = { pickingDigestTime = true },
+                            )
+                        }
+                    }
+                    add {
+                        SectionItem(
+                            title = stringResource(R.string.settings_notifications_burst_window_title),
+                            subtitle =
+                                pluralStringResource(
+                                    R.plurals.settings_notifications_burst_window_minutes,
+                                    settings.notificationBurstWindowMinutes,
+                                    settings.notificationBurstWindowMinutes,
+                                ),
+                            icon = Icons.Rounded.Tune,
+                            enabled = settings.notificationsEnabled,
+                            onClick = { pickingBurstWindow = true },
+                        )
+                    }
+                }
+            SectionCard(
+                itemCount = scheduleItems.size,
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            ) { index ->
+                scheduleItems[index]()
+            }
+
+            // Section 4: Alerts & rules
+            val liveUpdatesSupported = isPromotedNotificationsSupported()
+            val canPromoteLiveUpdates by rememberOnResumeState(context, settings.liveUpdatesEnabled) {
+                canPostPromotedNotifications(context)
+            }
+            val showTriageAction = settings.notificationShowQuickActions
+            val alertsItems =
+                buildList<@Composable () -> Unit> {
+                    add {
+                        SectionSwitchItem(
+                            title = stringResource(R.string.settings_notifications_hide_content_title),
+                            subtitle = stringResource(R.string.settings_notifications_hide_content_subtitle),
+                            icon = Icons.Rounded.Lock,
+                            checked = settings.notificationPrivacyHideContent,
+                            onCheckedChange = viewModel::setNotificationPrivacyHideContent,
+                            enabled = settings.notificationsEnabled,
+                        )
+                    }
+                    add {
+                        SectionSwitchItem(
+                            title = stringResource(R.string.settings_notifications_group_title),
+                            subtitle = stringResource(R.string.settings_notifications_group_subtitle),
+                            icon = Icons.Rounded.Forum,
+                            checked = settings.notificationGroupByAccount,
+                            onCheckedChange = viewModel::setNotificationGroupByAccount,
+                            enabled = settings.notificationsEnabled,
+                        )
+                    }
+                    add {
+                        val quickActionsSubtitle =
+                            when (settings.notificationPrimaryAction) {
+                                NotificationTriageAction.DELETE -> {
+                                    stringResource(R.string.settings_notifications_quick_actions_subtitle_delete)
+                                }
+
+                                NotificationTriageAction.ARCHIVE -> {
+                                    stringResource(R.string.settings_notifications_quick_actions_subtitle)
+                                }
+                            }
+                        SectionSwitchItem(
+                            title = stringResource(R.string.settings_notifications_quick_actions_title),
+                            subtitle = quickActionsSubtitle,
+                            icon = Icons.Rounded.Quickreply,
+                            checked = settings.notificationShowQuickActions,
+                            onCheckedChange = viewModel::setNotificationShowQuickActions,
+                            enabled = settings.notificationsEnabled,
+                        )
+                    }
+                    if (showTriageAction) {
+                        add {
+                            SectionItem(
+                                title = stringResource(R.string.settings_notifications_triage_action_title),
+                                subtitle = settings.notificationPrimaryAction.displayLabel(),
+                                icon =
+                                    when (settings.notificationPrimaryAction) {
+                                        NotificationTriageAction.DELETE -> Icons.Rounded.DeleteOutline
+                                        NotificationTriageAction.ARCHIVE -> Icons.Outlined.Archive
+                                    },
+                                enabled = settings.notificationsEnabled,
+                                onClick = { pickingTriageAction = true },
+                            )
+                        }
+                    }
+                    if (liveUpdatesSupported) {
+                        add {
+                            SectionSwitchItem(
+                                title = stringResource(R.string.settings_notifications_live_updates_title),
+                                subtitle =
+                                    when {
+                                        settings.notificationPrivacyHideContent -> {
+                                            stringResource(R.string.settings_notifications_live_updates_subtitle_privacy)
+                                        }
+
+                                        settings.liveUpdatesEnabled && !canPromoteLiveUpdates -> {
+                                            stringResource(R.string.settings_notifications_live_updates_subtitle_permission)
+                                        }
+
+                                        else -> {
+                                            stringResource(R.string.settings_notifications_live_updates_subtitle)
+                                        }
+                                    },
+                                icon = Icons.Rounded.NotificationsActive,
+                                checked = settings.liveUpdatesEnabled,
+                                onCheckedChange = { checked ->
+                                    viewModel.setLiveUpdatesEnabled(checked)
+                                    if (checked && !canPromoteLiveUpdates) {
+                                        openAppNotificationPromotionSettings(context)
+                                    }
+                                },
+                                enabled = settings.notificationsEnabled,
+                            )
+                        }
+                    }
+                }
+            SectionHeader(stringResource(R.string.settings_notifications_section_alerts_rules))
+            SectionCard(
+                itemCount = alertsItems.size,
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            ) { index ->
+                alertsItems[index]()
+            }
+
+            Spacer(modifier = Modifier.height(OpenMailboxSpacing.md))
             val cadenceRules = remember(state.streamRules) { state.streamRules.filter { it.deliveryMode != DeliveryMode.BLOCK } }
             if (cadenceRules.isEmpty()) {
                 SectionCard(
@@ -1538,23 +1518,204 @@ fun NotificationsSettingsScreen(
 }
 
 @Composable
+private fun MailDeliveryModeSelector(
+    selectedMode: MailDeliveryMode,
+    enabled: Boolean,
+    relayActive: Boolean,
+    relayUrl: String,
+    batteryIgnored: Boolean,
+    intervalMinutes: Int,
+    onSelectMode: (MailDeliveryMode) -> Unit,
+    onOpenPushRelay: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val activeMode = if (relayActive) MailDeliveryMode.INSTANT else selectedMode
+    val pillEnabled = enabled && !relayActive
+    val intervalLabel = syncIntervalDisplayLabel(intervalMinutes)
+    val caption =
+        when (activeMode) {
+            MailDeliveryMode.INSTANT -> {
+                if (!batteryIgnored && enabled && !relayActive) {
+                    stringResource(R.string.settings_notifications_delivery_caption_instant_battery)
+                } else {
+                    stringResource(R.string.settings_notifications_delivery_caption_instant)
+                }
+            }
+
+            MailDeliveryMode.PERIODIC -> {
+                if (!batteryIgnored && enabled) {
+                    stringResource(R.string.settings_notifications_delivery_caption_periodic_battery, intervalLabel)
+                } else {
+                    stringResource(R.string.settings_notifications_delivery_caption_periodic, intervalLabel)
+                }
+            }
+
+            MailDeliveryMode.MANUAL -> {
+                stringResource(R.string.settings_notifications_delivery_caption_manual)
+            }
+        }
+
+    Column(
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.md),
+        verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+    ) {
+        Text(
+            text = stringResource(R.string.settings_notifications_mail_delivery_title),
+            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+            color =
+                if (enabled) {
+                    MaterialTheme.colorScheme.onSurface
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+        )
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(4.dp)
+                        .selectableGroup(),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                MailDeliveryMode.entries.forEach { mode ->
+                    val isSelected = mode == activeMode
+                    val label =
+                        when (mode) {
+                            MailDeliveryMode.INSTANT -> stringResource(R.string.settings_notifications_delivery_mode_instant)
+                            MailDeliveryMode.PERIODIC -> stringResource(R.string.settings_notifications_delivery_mode_periodic)
+                            MailDeliveryMode.MANUAL -> stringResource(R.string.settings_notifications_delivery_mode_manual)
+                        }
+                    val containerColor =
+                        if (isSelected) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            Color.Transparent
+                        }
+                    val contentColor =
+                        when {
+                            !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                            isSelected -> MaterialTheme.colorScheme.onPrimaryContainer
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                    Box(
+                        modifier =
+                            Modifier
+                                .weight(1f)
+                                .heightIn(min = 40.dp)
+                                .clip(CircleShape)
+                                .background(containerColor)
+                                .selectable(
+                                    selected = isSelected,
+                                    enabled = pillEnabled,
+                                    role = Role.RadioButton,
+                                    onClick = { onSelectMode(mode) },
+                                ).padding(horizontal = OpenMailboxSpacing.sm, vertical = OpenMailboxSpacing.xs),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = label,
+                            style =
+                                MaterialTheme.typography.labelLarge.copy(
+                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                ),
+                            color = contentColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+        if (relayActive) {
+            Surface(
+                onClick = onOpenPushRelay,
+                shape = StationeryIconBadgeShape,
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .padding(horizontal = OpenMailboxSpacing.md, vertical = OpenMailboxSpacing.sm),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.CloudSync,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(1.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.settings_notifications_delivery_relay_status),
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (relayUrl.isNotBlank()) {
+                            Text(
+                                text = relayUrl,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    Text(
+                        text = stringResource(R.string.settings_notifications_delivery_relay_manage),
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+        } else {
+            Text(
+                text = caption,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
 internal fun PerAccountNotificationCard(
     account: Account,
     isSilenced: Boolean,
-    isExpanded: Boolean,
     notificationsEnabled: Boolean,
-    enabledCategories: Set<Category>,
-    silentCategories: Set<Category>,
-    onToggleExpand: () -> Unit,
     onToggleMuted: (enabled: Boolean) -> Unit,
-    onOpenCategoryChannel: (Category) -> Unit,
+    onOpenAccountChannels: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val accountTitle = account.displayName.ifBlank { account.email }
     val statusSuffix =
-        when {
-            isSilenced -> stringResource(R.string.settings_notifications_account_muted)
-            isExpanded -> stringResource(R.string.settings_notifications_account_channels_active)
-            else -> stringResource(R.string.settings_notifications_account_tap_to_customize)
+        if (isSilenced) {
+            stringResource(R.string.settings_notifications_account_muted)
+        } else {
+            stringResource(R.string.settings_notifications_account_active)
         }
     val headerSubtitle =
         if (account.email.isNotBlank() && account.email != accountTitle) {
@@ -1563,179 +1724,64 @@ internal fun PerAccountNotificationCard(
             statusSuffix
         }
 
-    Surface(
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = thingsPaperBorder(),
-        modifier = Modifier.fillMaxWidth(),
+    Row(
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .heightIn(min = 64.dp)
+                .clickable(enabled = notificationsEnabled, onClick = onOpenAccountChannels)
+                .padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.md),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 64.dp)
-                        .clickable(enabled = notificationsEnabled, onClick = onToggleExpand)
-                        .padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.md),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
-            ) {
-                Box(
-                    modifier =
-                        Modifier
-                            .size(12.dp)
-                            .clip(CircleShape)
-                            .background(accountColorFromArgb(account.color)),
-                )
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    Text(
-                        text = accountTitle,
-                        style = MaterialTheme.typography.titleMedium,
-                        color =
-                            if (notificationsEnabled) {
-                                MaterialTheme.colorScheme.onSurface
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = headerSubtitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Icon(
-                    imageVector = if (isExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                    contentDescription =
-                        if (isExpanded) {
-                            stringResource(R.string.settings_notifications_account_collapse_cd)
-                        } else {
-                            stringResource(R.string.settings_notifications_account_expand_cd)
-                        },
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp),
-                )
-                Switch(
-                    checked = !isSilenced,
-                    onCheckedChange = onToggleMuted,
-                    enabled = notificationsEnabled,
-                )
-            }
-
-            AnimatedVisibility(visible = isExpanded && notificationsEnabled) {
-                Column(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(
-                                start = OpenMailboxSpacing.md,
-                                end = OpenMailboxSpacing.md,
-                                top = OpenMailboxSpacing.xs,
-                                bottom = OpenMailboxSpacing.md,
-                            ),
-                    verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.xs),
-                ) {
-                    Category.entries.forEach { category ->
-                        val categoryEnabled = category in enabledCategories
-                        val categorySilent = category in silentCategories
-                        val icon =
-                            when {
-                                isSilenced || !categoryEnabled -> Icons.Rounded.NotificationsOff
-                                categorySilent -> Icons.Rounded.Tune
-                                category == Category.PRIMARY -> Icons.Rounded.NotificationsActive
-                                else -> Icons.Rounded.Notifications
-                            }
-                        val iconTint =
-                            if (!isSilenced && categoryEnabled && !categorySilent) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            }
-                        val rowSubtitle =
-                            when {
-                                isSilenced -> {
-                                    stringResource(R.string.settings_notifications_account_muted)
-                                }
-
-                                !categoryEnabled -> {
-                                    stringResource(R.string.settings_notifications_category_off)
-                                }
-
-                                categorySilent -> {
-                                    stringResource(R.string.settings_notifications_category_silent)
-                                }
-
-                                category == Category.PRIMARY -> {
-                                    stringResource(R.string.settings_notifications_channel_primary_subtitle)
-                                }
-
-                                category == Category.TRANSACTIONS -> {
-                                    stringResource(R.string.settings_notifications_channel_transactions_subtitle)
-                                }
-
-                                else -> {
-                                    stringResource(R.string.settings_notifications_channel_customize_subtitle)
-                                }
-                            }
-                        Surface(
-                            onClick = { onOpenCategoryChannel(category) },
-                            shape = StationeryIconBadgeShape,
-                            color = MaterialTheme.colorScheme.surfaceContainer,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Row(
-                                modifier =
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = 52.dp)
-                                        .padding(horizontal = OpenMailboxSpacing.md, vertical = OpenMailboxSpacing.sm),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
-                            ) {
-                                Icon(
-                                    imageVector = icon,
-                                    contentDescription = null,
-                                    tint = iconTint,
-                                    modifier = Modifier.size(20.dp),
-                                )
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                                ) {
-                                    Text(
-                                        text = category.displayLabel(),
-                                        style = MaterialTheme.typography.bodyLarge,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Text(
-                                        text = rowSubtitle,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(20.dp),
-                                )
-                            }
-                        }
-                    }
-                }
-            }
+        Box(
+            modifier =
+                Modifier
+                    .size(10.dp)
+                    .clip(CircleShape)
+                    .background(accountColorFromArgb(account.color)),
+        )
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = accountTitle,
+                style = MaterialTheme.typography.titleMedium,
+                color =
+                    if (notificationsEnabled) {
+                        MaterialTheme.colorScheme.onSurface
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = headerSubtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
+        IconButton(
+            onClick = onOpenAccountChannels,
+            enabled = notificationsEnabled,
+            modifier = Modifier.size(48.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Tune,
+                contentDescription = stringResource(R.string.settings_notifications_account_channels_cd),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp),
+            )
+        }
+        Switch(
+            checked = !isSilenced,
+            onCheckedChange = onToggleMuted,
+            enabled = notificationsEnabled,
+        )
     }
 }
 

@@ -1868,4 +1868,36 @@ class MailRepositoryTest {
             repo.migrateLegacyStreamCadences()
             assertEquals(4, repo.streamRules.value.size)
         }
+
+    @Test
+    fun `setMailDeliveryMode updates flags atomically and reconciles sync`() =
+        runTest {
+            val gateway = FakeMailCoreGateway(seedSampleData = false)
+            val settings = InMemorySettingsRepository()
+            var reconcileCount = 0
+            val repo =
+                MailRepository(
+                    gateway = gateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settings,
+                    undoManager = UndoManager(backgroundScope),
+                    scope = backgroundScope,
+                    onSyncReconcileRequested = { reconcileCount++ },
+                )
+
+            repo.setMailDeliveryMode(MailDeliveryMode.INSTANT)
+            assertTrue(settings.settings.value.pushEnabled)
+            assertFalse(settings.settings.value.backgroundSyncEnabled)
+            assertEquals(1, reconcileCount)
+
+            repo.setMailDeliveryMode(MailDeliveryMode.PERIODIC)
+            assertFalse(settings.settings.value.pushEnabled)
+            assertTrue(settings.settings.value.backgroundSyncEnabled)
+            assertEquals(2, reconcileCount)
+
+            repo.setMailDeliveryMode(MailDeliveryMode.MANUAL)
+            assertFalse(settings.settings.value.pushEnabled)
+            assertFalse(settings.settings.value.backgroundSyncEnabled)
+            assertEquals(3, reconcileCount)
+        }
 }
