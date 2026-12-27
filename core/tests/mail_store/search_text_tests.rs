@@ -173,7 +173,7 @@ fn search_query_plans_evaluate_hit_mailbox_once_and_use_partial_and_date_indexes
 
     let conn = store.read();
     let explain = |query: &str, mailbox_ids: &[i64]| -> Vec<String> {
-        let (sql, values) = emails::build_search_query(query, 50, mailbox_ids).unwrap();
+        let (sql, values) = emails::build_search_query(query, 50, mailbox_ids, false).unwrap();
         let mut stmt = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
         stmt.query_map(rusqlite::params_from_iter(values), |row| {
             row.get::<_, String>(3)
