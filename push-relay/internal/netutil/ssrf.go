@@ -275,11 +275,8 @@ func interleaveIPFamilies(ips []netip.Addr, preferIPv4 bool) []netip.Addr {
 	}
 
 	out := make([]netip.Addr, 0, len(primary)+len(secondary))
-	maxLen := len(primary)
-	if len(secondary) > maxLen {
-		maxLen = len(secondary)
-	}
-	for i := 0; i < maxLen; i++ {
+	maxLen := max(len(secondary), len(primary))
+	for i := range maxLen {
 		if i < len(primary) {
 			out = append(out, primary[i])
 		}

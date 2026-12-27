@@ -170,10 +170,7 @@ func jitterIdleRefresh(interval time.Duration, randFn func() float64) time.Durat
 	}
 	minInterval := interval - interval/4
 	span := interval - minInterval
-	delay := minInterval + time.Duration(unitRand(randFn)*float64(span))
-	if delay > interval {
-		delay = interval
-	}
+	delay := min(minInterval+time.Duration(unitRand(randFn)*float64(span)), interval)
 	if delay <= 0 {
 		delay = interval
 	}

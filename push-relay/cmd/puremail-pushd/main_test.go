@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -1342,9 +1343,7 @@ func (w *recordingWatcher) snapshot() map[string]time.Time {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	out := make(map[string]time.Time, len(w.starts))
-	for k, v := range w.starts {
-		out[k] = v
-	}
+	maps.Copy(out, w.starts)
 	return out
 }
 
@@ -1381,8 +1380,7 @@ func TestLoadAndResumeStaggersPersistedAccountsWithoutBlockingAndCancelsOnRootCt
 	}
 
 	// 1. Verify loadAndResume returns immediately and spreads Watch starts across bootStaggerWindow.
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 
 	rw := newRecordingWatcher()
 	tokens := parseAuthTokens("alice:tok-alice,bob:tok-bob", "")
@@ -1448,8 +1446,7 @@ func TestLoadAndResumeStaggersPersistedAccountsWithoutBlockingAndCancelsOnRootCt
 }
 
 func TestHandleSyncAccountsStartsImmediatelyWithoutBootStagger(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 
 	rw := newRecordingWatcher()
 	tokens := parseAuthTokens("alice:tok-alice", "")
