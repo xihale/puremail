@@ -1790,4 +1790,186 @@ class MailboxViewModelTest {
             assertTrue(settings.settings.value.notificationDigestEnabled)
             assertFalse(settings.settings.value.notificationsEnabled)
         }
+
+    @Test
+    fun pinSwipeMovesThreadToPinnedSectionOrderedMostRecentlyPinnedAndUndoReverts() =
+        runTest {
+            val (_, settings, repo) = createEnv(backgroundScope)
+            repo.boot()
+
+            val vm = MailboxViewModel(repo, settings)
+            advanceUntilIdle()
+
+            assertTrue(vm.uiState.value.threads.size >= 2)
+            val first = vm.uiState.value.threads[0]
+            val second = vm.uiState.value.threads[1]
+            val initialChronologicalCount = vm.uiState.value.threads.size
+
+            vm.performSwipeAction(
+                thread = first,
+                action = SwipeAction.PIN,
+                pinnedUndoMessage = "Pinned to top",
+                unpinnedUndoMessage = "Unpinned",
+            )
+            advanceUntilIdle()
+
+            assertEquals(
+                listOf(first.key),
+                vm.uiState.value.pinnedThreads
+                    .map { it.key },
+            )
+            assertEquals(initialChronologicalCount - 1, vm.uiState.value.threads.size)
+            assertFalse(
+                vm.uiState.value.threads
+                    .any { it.key == first.key },
+            )
+            assertEquals("Pinned to top", vm.activeUndo.value?.message)
+
+            vm.togglePin(second, pinnedUndoMessage = "Pinned to top", unpinnedUndoMessage = "Unpinned")
+            advanceUntilIdle()
+
+            // Most recently pinned appears first in the Pinned section
+            assertEquals(
+                listOf(second.key, first.key),
+                vm.uiState.value.pinnedThreads
+                    .map { it.key },
+            )
+            assertEquals(initialChronologicalCount - 2, vm.uiState.value.threads.size)
+            assertFalse(
+                vm.uiState.value.threads
+                    .any { it.key == second.key },
+            )
+
+            // Undo reverts pinning of the second thread
+            vm.undoLastAction()
+            advanceUntilIdle()
+
+            assertEquals(
+                listOf(first.key),
+                vm.uiState.value.pinnedThreads
+                    .map { it.key },
+            )
+            assertTrue(
+                vm.uiState.value.threads
+                    .any { it.key == second.key },
+            )
+        }
+
+    @Test
+    fun pinnedSectionCollapseTogglePersistsInSettings() =
+        runTest {
+            val (_, settings, repo) = createEnv(backgroundScope)
+            repo.boot()
+
+            val vm = MailboxViewModel(repo, settings)
+            advanceUntilIdle()
+
+            assertFalse(settings.settings.value.pinnedSectionCollapsed)
+
+            vm.togglePinnedSectionCollapsed()
+            advanceUntilIdle()
+            assertTrue(settings.settings.value.pinnedSectionCollapsed)
+
+            vm.togglePinnedSectionCollapsed()
+            advanceUntilIdle()
+            assertFalse(settings.settings.value.pinnedSectionCollapsed)
+        }
+
+    @Test
+    fun pinnedFilterShowsOnlyPinnedThreadsWithoutDuplicatingChronologicalList() =
+        runTest {
+            val (_, settings, repo) = createEnv(backgroundScope)
+            repo.boot()
+
+            val vm = MailboxViewModel(repo, settings)
+            advanceUntilIdle()
+
+            val target =
+                vm.uiState.value.threads
+                    .first()
+            vm.togglePin(target)
+            advanceUntilIdle()
+
+            vm.applyFilter(FilterCriteria(pinned = true))
+            advanceUntilIdle()
+
+            assertTrue(settings.settings.value.filterEnabled)
+            assertEquals(
+                listOf(target.key),
+                vm.uiState.value.pinnedThreads
+                    .map { it.key },
+            )
+            assertTrue(
+                vm.uiState.value.threads
+                    .isEmpty(),
+            )
+
+            vm.clearFilter()
+            advanceUntilIdle()
+
+            assertFalse(settings.settings.value.filterEnabled)
+            assertEquals(
+                listOf(target.key),
+                vm.uiState.value.pinnedThreads
+                    .map { it.key },
+            )
+            assertTrue(
+                vm.uiState.value.threads
+                    .isNotEmpty(),
+            )
+            assertFalse(
+                vm.uiState.value.threads
+                    .any { it.key == target.key },
+            )
+        }
+
+    @Test
+    fun batchTogglePinPinsAndUnpinsSelectedThreadsWithUndo() =
+        runTest {
+            val (_, settings, repo) = createEnv(backgroundScope)
+            repo.boot()
+
+            val vm = MailboxViewModel(repo, settings)
+            advanceUntilIdle()
+
+            val targets =
+                vm.uiState.value.threads
+                    .take(2)
+            assertEquals(2, targets.size)
+            targets.forEach { vm.toggleSelection(it.key) }
+
+            vm.batchTogglePin { shouldPin, count ->
+                if (shouldPin) "Pinned $count conversations" else "Unpinned $count conversations"
+            }
+            advanceUntilIdle()
+
+            assertEquals("Pinned 2 conversations", vm.activeUndo.value?.message)
+            assertEquals(
+                targets.map { it.key }.toSet(),
+                vm.uiState.value.pinnedThreads
+                    .map { it.key }
+                    .toSet(),
+            )
+            assertFalse(vm.uiState.value.isSelectionMode)
+
+            // Select pinned threads and batch unpin
+            vm.uiState.value.pinnedThreads
+                .forEach { vm.toggleSelection(it.key) }
+            vm.batchTogglePin { shouldPin, count ->
+                if (shouldPin) "Pinned $count conversations" else "Unpinned $count conversations"
+            }
+            advanceUntilIdle()
+
+            assertEquals("Unpinned 2 conversations", vm.activeUndo.value?.message)
+            assertTrue(
+                vm.uiState.value.pinnedThreads
+                    .isEmpty(),
+            )
+            assertTrue(
+                targets.all { t ->
+                    vm.uiState.value.threads
+                        .any { it.key == t.key }
+                },
+            )
+        }
 }

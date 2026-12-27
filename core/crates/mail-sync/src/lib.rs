@@ -1066,6 +1066,15 @@ impl Engine {
             .list_inbox_items(scope, filter, category, cursor, limit, config)
     }
 
+    pub fn list_pinned_threads(
+        &self,
+        scope: ThreadScope,
+        filter: &ThreadFilter,
+        category: Option<Category>,
+    ) -> Result<Vec<mail_model::ThreadSummary>> {
+        self.store.list_pinned_threads(scope, filter, category)
+    }
+
     pub fn get_burst_bundle(
         &self,
         account_id: &str,

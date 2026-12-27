@@ -49,6 +49,7 @@ import top.xihale.puremail.ui.components.thingsSheetItemContainerColor
 import top.xihale.puremail.ui.icons.AttachFile
 import top.xihale.puremail.ui.icons.MarkEmailUnread
 import top.xihale.puremail.ui.icons.PersonOutline
+import top.xihale.puremail.ui.icons.PushPin
 import top.xihale.puremail.ui.icons.StarOutline
 import java.util.concurrent.TimeUnit
 
@@ -181,6 +182,21 @@ internal fun FiltersSheetContent(
                         shape = CircleShape,
                         colors = chipColors,
                         border = if (criteria.flagged) null else unselectedChipBorder,
+                    )
+                    FilterChip(
+                        selected = criteria.pinned,
+                        onClick = { criteria = criteria.copy(pinned = !criteria.pinned) },
+                        label = { Text(stringResource(R.string.filter_pinned)) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = if (criteria.pinned) Icons.Outlined.Check else Icons.Outlined.PushPin,
+                                contentDescription = null,
+                                modifier = Modifier.size(FilterChipDefaults.IconSize),
+                            )
+                        },
+                        shape = CircleShape,
+                        colors = chipColors,
+                        border = if (criteria.pinned) null else unselectedChipBorder,
                     )
                     FilterChip(
                         selected = criteria.toMe,

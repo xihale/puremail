@@ -189,6 +189,8 @@ data class ThreadSummary(
     val messageCount: Int,
     val unreadCount: Int,
     val isFlagged: Boolean,
+    val isPinned: Boolean = false,
+    val pinnedAt: Double? = null,
     val hasAttachment: Boolean,
     val attachments: List<ThreadAttachmentPreview> = emptyList(),
     val lastReceivedAt: Double,
@@ -426,6 +428,7 @@ enum class Keyword {
     SEEN,
     FLAGGED,
     ANSWERED,
+    PINNED,
 }
 
 sealed class Destination {
@@ -501,6 +504,7 @@ sealed class ThreadScope {
 data class ThreadFilter(
     val unread: Boolean = false,
     val flagged: Boolean = false,
+    val pinned: Boolean = false,
     val toMe: Boolean = false,
     val ccMe: Boolean = false,
     val withAttachment: Boolean = false,

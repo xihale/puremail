@@ -232,6 +232,7 @@ pub enum Keyword {
     Seen,
     Flagged,
     Answered,
+    Pinned,
 }
 
 impl Keyword {
@@ -240,6 +241,7 @@ impl Keyword {
             Keyword::Seen => "\\Seen",
             Keyword::Flagged => "\\Flagged",
             Keyword::Answered => "\\Answered",
+            Keyword::Pinned => "$Pinned",
         }
     }
 
@@ -248,7 +250,12 @@ impl Keyword {
             Keyword::Seen => "is_seen",
             Keyword::Flagged => "is_flagged",
             Keyword::Answered => "is_answered",
+            Keyword::Pinned => "is_pinned",
         }
+    }
+
+    pub fn is_custom_keyword(self) -> bool {
+        matches!(self, Keyword::Pinned)
     }
 }
 
@@ -259,6 +266,7 @@ pub struct Flags {
     pub answered: bool,
     pub draft: bool,
     pub deleted: bool,
+    pub pinned: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -309,6 +317,8 @@ pub struct ThreadSummary {
     pub message_count: u32,
     pub unread_count: u32,
     pub is_flagged: bool,
+    pub is_pinned: bool,
+    pub pinned_at: Option<i64>,
     pub has_attachment: bool,
     pub attachments: Vec<ThreadAttachmentPreview>,
     pub last_received_at: i64,
@@ -335,6 +345,7 @@ pub enum ThreadScope {
 pub struct ThreadFilter {
     pub unread: bool,
     pub flagged: bool,
+    pub pinned: bool,
     pub to_me: bool,
     pub cc_me: bool,
     pub with_attachment: bool,

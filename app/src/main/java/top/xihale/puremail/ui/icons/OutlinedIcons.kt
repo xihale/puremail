@@ -1822,3 +1822,44 @@ val Icons.Outlined.ZoomOut: ImageVector
         return _outlined_ZoomOut!!
     }
 private var _outlined_ZoomOut: ImageVector? = null
+
+val Icons.Outlined.PushPin: ImageVector
+    get() {
+        if (_outlined_PushPin != null) return _outlined_PushPin!!
+        _outlined_PushPin =
+            materialIcon(name = "Outlined.PushPin") {
+                materialPath {
+                    moveTo(14.0f, 4.0f)
+                    verticalLineToRelative(5.0f)
+                    curveToRelative(0.0f, 1.12f, 0.37f, 2.16f, 1.0f, 3.0f)
+                    horizontalLineTo(9.0f)
+                    curveToRelative(0.65f, -0.86f, 1.0f, -1.9f, 1.0f, -3.0f)
+                    verticalLineTo(4.0f)
+                    horizontalLineTo(14.0f)
+                    moveTo(17.0f, 2.0f)
+                    horizontalLineTo(7.0f)
+                    curveTo(6.45f, 2.0f, 6.0f, 2.45f, 6.0f, 3.0f)
+                    curveToRelative(0.0f, 0.55f, 0.45f, 1.0f, 1.0f, 1.0f)
+                    lineToRelative(1.0f, 0.0f)
+                    verticalLineToRelative(5.0f)
+                    curveToRelative(0.0f, 1.66f, -1.34f, 3.0f, -3.0f, 3.0f)
+                    verticalLineToRelative(2.0f)
+                    horizontalLineToRelative(5.97f)
+                    verticalLineToRelative(7.0f)
+                    lineToRelative(1.0f, 1.0f)
+                    lineToRelative(1.0f, -1.0f)
+                    verticalLineToRelative(-7.0f)
+                    horizontalLineTo(19.0f)
+                    verticalLineToRelative(-2.0f)
+                    curveToRelative(-1.66f, 0.0f, -3.0f, -1.34f, -3.0f, -3.0f)
+                    verticalLineTo(4.0f)
+                    lineToRelative(1.0f, 0.0f)
+                    curveToRelative(0.55f, 0.0f, 1.0f, -0.45f, 1.0f, -1.0f)
+                    curveTo(18.0f, 2.45f, 17.55f, 2.0f, 17.0f, 2.0f)
+                    lineTo(17.0f, 2.0f)
+                    close()
+                }
+            }
+        return _outlined_PushPin!!
+    }
+private var _outlined_PushPin: ImageVector? = null

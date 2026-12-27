@@ -741,6 +741,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_list_outbox(
     ): Int
+    external fun uniffi_mail_ffi_checksum_method_mailcore_list_pinned_threads(
+    ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_list_stream_rules(
     ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_list_threads(
@@ -965,6 +967,8 @@ external fun uniffi_mail_ffi_fn_method_mailcore_list_inbox_items(`ptr`: Long,`sc
 external fun uniffi_mail_ffi_fn_method_mailcore_list_mailboxes(`ptr`: Long,`accountId`: RustBuffer.ByValue,
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_list_outbox(`ptr`: Long,`accountId`: RustBuffer.ByValue,
+): Long
+external fun uniffi_mail_ffi_fn_method_mailcore_list_pinned_threads(`ptr`: Long,`scope`: RustBuffer.ByValue,`filter`: RustBuffer.ByValue,`category`: RustBuffer.ByValue,
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_list_stream_rules(`ptr`: Long,`accountId`: RustBuffer.ByValue,
 ): Long
@@ -1317,6 +1321,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_list_outbox() != 48971) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_mail_ffi_checksum_method_mailcore_list_pinned_threads() != 34109) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_list_stream_rules() != 6264) {
@@ -2424,6 +2431,8 @@ public interface MailCoreInterface {
     
     suspend fun `listOutbox`(`accountId`: kotlin.String?): List<OutboxMessage>
     
+    suspend fun `listPinnedThreads`(`scope`: ThreadScope, `filter`: ThreadFilter, `category`: Category?): List<ThreadSummary>
+    
     suspend fun `listStreamRules`(`accountId`: kotlin.String?): List<StreamRule>
     
     suspend fun `listThreads`(`scope`: ThreadScope, `filter`: ThreadFilter, `category`: Category?, `cursor`: kotlin.String?, `limit`: kotlin.UInt): ThreadPage
@@ -3387,6 +3396,27 @@ open class MailCore: Disposable, AutoCloseable, MailCoreInterface
         { future -> UniffiLib.ffi_mail_ffi_rust_future_free_rust_buffer(future) },
         // lift function
         { FfiConverterSequenceTypeOutboxMessage.lift(it) },
+        // Error FFI converter
+        CoreException.ErrorHandler,
+    )
+    }
+
+    
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `listPinnedThreads`(`scope`: ThreadScope, `filter`: ThreadFilter, `category`: Category?) : List<ThreadSummary> {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_mail_ffi_fn_method_mailcore_list_pinned_threads(
+                uniffiHandle,
+                FfiConverterTypeThreadScope.lower(`scope`),FfiConverterTypeThreadFilter.lower(`filter`),FfiConverterOptionalTypeCategory.lower(`category`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_mail_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_mail_ffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_mail_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterSequenceTypeThreadSummary.lift(it) },
         // Error FFI converter
         CoreException.ErrorHandler,
     )
@@ -6396,6 +6426,8 @@ data class ThreadFilter (
     , 
     var `flagged`: kotlin.Boolean
     , 
+    var `pinned`: kotlin.Boolean
+    , 
     var `toMe`: kotlin.Boolean
     , 
     var `ccMe`: kotlin.Boolean
@@ -6428,6 +6460,7 @@ public object FfiConverterTypeThreadFilter: FfiConverterRustBuffer<ThreadFilter>
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
             FfiConverterOptionalDouble.read(buf),
             FfiConverterSequenceString.read(buf),
             FfiConverterSequenceString.read(buf),
@@ -6437,6 +6470,7 @@ public object FfiConverterTypeThreadFilter: FfiConverterRustBuffer<ThreadFilter>
     override fun allocationSize(value: ThreadFilter) = (
             FfiConverterBoolean.allocationSize(value.`unread`) +
             FfiConverterBoolean.allocationSize(value.`flagged`) +
+            FfiConverterBoolean.allocationSize(value.`pinned`) +
             FfiConverterBoolean.allocationSize(value.`toMe`) +
             FfiConverterBoolean.allocationSize(value.`ccMe`) +
             FfiConverterBoolean.allocationSize(value.`withAttachment`) +
@@ -6448,6 +6482,7 @@ public object FfiConverterTypeThreadFilter: FfiConverterRustBuffer<ThreadFilter>
     override fun write(value: ThreadFilter, buf: ByteBuffer) {
             FfiConverterBoolean.write(value.`unread`, buf)
             FfiConverterBoolean.write(value.`flagged`, buf)
+            FfiConverterBoolean.write(value.`pinned`, buf)
             FfiConverterBoolean.write(value.`toMe`, buf)
             FfiConverterBoolean.write(value.`ccMe`, buf)
             FfiConverterBoolean.write(value.`withAttachment`, buf)
@@ -6633,6 +6668,10 @@ data class ThreadSummary (
     , 
     var `isFlagged`: kotlin.Boolean
     , 
+    var `isPinned`: kotlin.Boolean
+    , 
+    var `pinnedAt`: kotlin.Double?
+    , 
     var `hasAttachment`: kotlin.Boolean
     , 
     var `attachments`: List<ThreadAttachmentPreview>
@@ -6671,6 +6710,8 @@ public object FfiConverterTypeThreadSummary: FfiConverterRustBuffer<ThreadSummar
             FfiConverterUInt.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterOptionalDouble.read(buf),
+            FfiConverterBoolean.read(buf),
             FfiConverterSequenceTypeThreadAttachmentPreview.read(buf),
             FfiConverterDouble.read(buf),
             FfiConverterTypeCategory.read(buf),
@@ -6689,6 +6730,8 @@ public object FfiConverterTypeThreadSummary: FfiConverterRustBuffer<ThreadSummar
             FfiConverterUInt.allocationSize(value.`messageCount`) +
             FfiConverterUInt.allocationSize(value.`unreadCount`) +
             FfiConverterBoolean.allocationSize(value.`isFlagged`) +
+            FfiConverterBoolean.allocationSize(value.`isPinned`) +
+            FfiConverterOptionalDouble.allocationSize(value.`pinnedAt`) +
             FfiConverterBoolean.allocationSize(value.`hasAttachment`) +
             FfiConverterSequenceTypeThreadAttachmentPreview.allocationSize(value.`attachments`) +
             FfiConverterDouble.allocationSize(value.`lastReceivedAt`) +
@@ -6707,6 +6750,8 @@ public object FfiConverterTypeThreadSummary: FfiConverterRustBuffer<ThreadSummar
             FfiConverterUInt.write(value.`messageCount`, buf)
             FfiConverterUInt.write(value.`unreadCount`, buf)
             FfiConverterBoolean.write(value.`isFlagged`, buf)
+            FfiConverterBoolean.write(value.`isPinned`, buf)
+            FfiConverterOptionalDouble.write(value.`pinnedAt`, buf)
             FfiConverterBoolean.write(value.`hasAttachment`, buf)
             FfiConverterSequenceTypeThreadAttachmentPreview.write(value.`attachments`, buf)
             FfiConverterDouble.write(value.`lastReceivedAt`, buf)
@@ -7576,7 +7621,8 @@ enum class Keyword {
     
     SEEN,
     FLAGGED,
-    ANSWERED;
+    ANSWERED,
+    PINNED;
 
     
 

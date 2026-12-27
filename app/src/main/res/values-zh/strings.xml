@@ -388,6 +388,12 @@
     <string name="inbox_undo_moved">已移动会话</string>
     <string name="inbox_undo_moved_to_inbox">已移至收件箱</string>
     <string name="inbox_undo_moved_to_junk">已移至垃圾邮件</string>
+    <string name="inbox_undo_pinned">已置顶</string>
+    <string name="inbox_undo_unpinned">已取消置顶</string>
+    <string name="inbox_section_pinned">已置顶</string>
+    <string name="inbox_section_inbox">收件箱</string>
+    <string name="inbox_cd_pinned_expanded">已展开</string>
+    <string name="inbox_cd_pinned_collapsed">已折叠</string>
     <string name="inbox_search_mail">搜索邮件</string>
     <string name="inbox_search_mailbox">搜索 %1$s</string>
     <string name="inbox_mailbox_fallback">邮箱</string>
@@ -408,6 +414,9 @@
     <string name="inbox_action_delete">删除</string>
     <string name="inbox_action_mark_read">标为已读</string>
     <string name="inbox_action_mark_unread">标为未读</string>
+    <string name="inbox_action_pin">置顶</string>
+    <string name="inbox_action_unpin">取消置顶</string>
+    <string name="inbox_action_toggle_pin">置顶 / 取消置顶</string>
     <string name="inbox_action_toggle_flag">切换星标</string>
     <string name="inbox_action_move">移动</string>
     <string name="inbox_cd_open_drawer">打开邮箱抽屉</string>
@@ -481,6 +490,7 @@
     <string name="filter_section_attributes">属性</string>
     <string name="filter_unread">未读</string>
     <string name="filter_flagged">星标</string>
+    <string name="filter_pinned">已置顶</string>
     <string name="filter_to_me">发给我</string>
     <string name="filter_cc_me">抄送给我</string>
     <string name="filter_attachments">有附件</string>
@@ -536,6 +546,9 @@
     <string name="thread_cd_mark_unread">标为未读</string>
     <string name="thread_cd_more_options">更多选项</string>
     <string name="thread_menu_move_to_folder">移至文件夹</string>
+    <string name="thread_menu_pin">置顶</string>
+    <string name="thread_menu_unpin">取消置顶</string>
+    <string name="thread_error_update_pin">无法更新置顶状态</string>
     <string name="thread_menu_change_category">更改分类</string>
     <string name="thread_menu_remind_me">稍后提醒</string>
     <string name="thread_menu_print_all">打印全部</string>
@@ -754,6 +767,7 @@
     <string name="settings_swipe_delete">删除</string>
     <string name="settings_swipe_mark_read">标记为已读 / 未读</string>
     <string name="settings_swipe_flag">星标 / 标记</string>
+    <string name="settings_swipe_pin">置顶 / 取消置顶</string>
     <string name="settings_swipe_remind">稍后提醒</string>
     <string name="settings_swipe_none">无操作</string>
     <string name="settings_reading_section_navigation">会话操作</string>
@@ -1366,6 +1380,12 @@
     </plurals>
     <plurals name="inbox_undo_unflagged_count">
         <item quantity="other">已取消 %1$d 封会话的标星</item>
+    </plurals>
+    <plurals name="inbox_undo_pinned_count">
+        <item quantity="other">已置顶 %1$d 封会话</item>
+    </plurals>
+    <plurals name="inbox_undo_unpinned_count">
+        <item quantity="other">已取消置顶 %1$d 封会话</item>
     </plurals>
     <plurals name="inbox_undo_moved_count">
         <item quantity="other">已移动 %1$d 封会话</item>

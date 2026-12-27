@@ -388,6 +388,12 @@
     <string name="inbox_undo_moved">Conversation moved</string>
     <string name="inbox_undo_moved_to_inbox">Moved to Inbox</string>
     <string name="inbox_undo_moved_to_junk">Moved to Spam</string>
+    <string name="inbox_undo_pinned">Pinned to top</string>
+    <string name="inbox_undo_unpinned">Unpinned</string>
+    <string name="inbox_section_pinned">Pinned</string>
+    <string name="inbox_section_inbox">Inbox</string>
+    <string name="inbox_cd_pinned_expanded">Expanded</string>
+    <string name="inbox_cd_pinned_collapsed">Collapsed</string>
     <string name="inbox_search_mail">Search mail</string>
     <string name="inbox_search_mailbox">Search %1$s</string>
     <string name="inbox_mailbox_fallback">mailbox</string>
@@ -408,6 +414,9 @@
     <string name="inbox_action_delete">Delete</string>
     <string name="inbox_action_mark_read">Mark read</string>
     <string name="inbox_action_mark_unread">Mark unread</string>
+    <string name="inbox_action_pin">Pin to top</string>
+    <string name="inbox_action_unpin">Unpin</string>
+    <string name="inbox_action_toggle_pin">Pin / Unpin</string>
     <string name="inbox_action_toggle_flag">Toggle flag</string>
     <string name="inbox_action_move">Move</string>
     <string name="inbox_cd_open_drawer">Open mailboxes drawer</string>
@@ -481,6 +490,7 @@
     <string name="filter_section_attributes">Attributes</string>
     <string name="filter_unread">Unread</string>
     <string name="filter_flagged">Flagged</string>
+    <string name="filter_pinned">Pinned</string>
     <string name="filter_to_me">To Me</string>
     <string name="filter_cc_me">CC Me</string>
     <string name="filter_attachments">Attachments</string>
@@ -536,6 +546,9 @@
     <string name="thread_cd_mark_unread">Mark unread</string>
     <string name="thread_cd_more_options">More options</string>
     <string name="thread_menu_move_to_folder">Move to folder</string>
+    <string name="thread_menu_pin">Pin to top</string>
+    <string name="thread_menu_unpin">Unpin</string>
+    <string name="thread_error_update_pin">Could not update pin state</string>
     <string name="thread_menu_change_category">Change category</string>
     <string name="thread_menu_remind_me">Remind me</string>
     <string name="thread_menu_print_all">Print all</string>
@@ -754,6 +767,7 @@
     <string name="settings_swipe_delete">Delete</string>
     <string name="settings_swipe_mark_read">Mark read / unread</string>
     <string name="settings_swipe_flag">Star / Flag</string>
+    <string name="settings_swipe_pin">Pin / Unpin</string>
     <string name="settings_swipe_remind">Remind me</string>
     <string name="settings_swipe_none">None</string>
     <string name="settings_reading_section_navigation">Conversation actions</string>
@@ -1386,6 +1400,14 @@
     <plurals name="inbox_undo_unflagged_count">
         <item quantity="one">Unflagged %1$d conversation</item>
         <item quantity="other">Unflagged %1$d conversations</item>
+    </plurals>
+    <plurals name="inbox_undo_pinned_count">
+        <item quantity="one">Pinned %1$d conversation</item>
+        <item quantity="other">Pinned %1$d conversations</item>
+    </plurals>
+    <plurals name="inbox_undo_unpinned_count">
+        <item quantity="one">Unpinned %1$d conversation</item>
+        <item quantity="other">Unpinned %1$d conversations</item>
     </plurals>
     <plurals name="inbox_undo_moved_count">
         <item quantity="one">%1$d moved</item>

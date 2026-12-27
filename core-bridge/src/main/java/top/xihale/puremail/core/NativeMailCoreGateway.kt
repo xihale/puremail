@@ -265,6 +265,20 @@ class NativeMailCoreGateway private constructor(
                 ).toDomain()
         }
 
+    override suspend fun listPinnedThreads(
+        scope: ThreadScope,
+        filter: ThreadFilter,
+        category: Category?,
+    ): List<ThreadSummary> =
+        withIo {
+            core
+                .listPinnedThreads(
+                    scope = scope.toFfi(),
+                    filter = filter.toFfi(),
+                    category = category?.toFfi(),
+                ).map { it.toDomain() }
+        }
+
     override suspend fun getBurstBundle(
         accountId: String,
         mailboxId: String,
@@ -833,6 +847,8 @@ private fun FfiThreadSummary.toDomain(): ThreadSummary =
         messageCount = messageCount.toInt(),
         unreadCount = unreadCount.toInt(),
         isFlagged = isFlagged,
+        isPinned = isPinned,
+        pinnedAt = pinnedAt,
         hasAttachment = hasAttachment,
         attachments =
             attachments.map { preview ->
@@ -1045,6 +1061,7 @@ private fun Keyword.toFfi(): FfiKeyword =
         Keyword.SEEN -> FfiKeyword.SEEN
         Keyword.FLAGGED -> FfiKeyword.FLAGGED
         Keyword.ANSWERED -> FfiKeyword.ANSWERED
+        Keyword.PINNED -> FfiKeyword.PINNED
     }
 
 private fun Destination.toFfi(): FfiDestination =
@@ -1154,6 +1171,7 @@ private fun ThreadFilter.toFfi(): FfiThreadFilter =
     FfiThreadFilter(
         unread = unread,
         flagged = flagged,
+        pinned = pinned,
         toMe = toMe,
         ccMe = ccMe,
         withAttachment = withAttachment,

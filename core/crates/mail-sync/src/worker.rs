@@ -1307,15 +1307,66 @@ impl Worker {
                 })
                 .await?;
                 for (mailbox_id, remote_name, uids) in grouped {
-                    let added: Vec<&str> = add.iter().map(|keyword| keyword.imap_flag()).collect();
-                    let removed: Vec<&str> =
-                        remove.iter().map(|keyword| keyword.imap_flag()).collect();
+                    let (added_custom, added_standard): (
+                        Vec<mail_model::Keyword>,
+                        Vec<mail_model::Keyword>,
+                    ) = add
+                        .iter()
+                        .copied()
+                        .partition(|keyword| keyword.is_custom_keyword());
+                    let (removed_custom, removed_standard): (
+                        Vec<mail_model::Keyword>,
+                        Vec<mail_model::Keyword>,
+                    ) = remove
+                        .iter()
+                        .copied()
+                        .partition(|keyword| keyword.is_custom_keyword());
+                    let added_standard_flags: Vec<&str> = added_standard
+                        .iter()
+                        .map(|keyword| keyword.imap_flag())
+                        .collect();
+                    let removed_standard_flags: Vec<&str> = removed_standard
+                        .iter()
+                        .map(|keyword| keyword.imap_flag())
+                        .collect();
+                    let added_custom_flags: Vec<&str> = added_custom
+                        .iter()
+                        .map(|keyword| keyword.imap_flag())
+                        .collect();
+                    let removed_custom_flags: Vec<&str> = removed_custom
+                        .iter()
+                        .map(|keyword| keyword.imap_flag())
+                        .collect();
                     self.with_imap(Some(&remote_name), async |connection| {
-                        if !added.is_empty() {
-                            connection.store_flags(&uids, true, &added).await?;
+                        if !added_standard_flags.is_empty() {
+                            connection
+                                .store_flags(&uids, true, &added_standard_flags)
+                                .await?;
                         }
-                        if !removed.is_empty() {
-                            connection.store_flags(&uids, false, &removed).await?;
+                        if !removed_standard_flags.is_empty() {
+                            connection
+                                .store_flags(&uids, false, &removed_standard_flags)
+                                .await?;
+                        }
+                        if connection.selected_supports_pinned_keyword() {
+                            if !added_custom_flags.is_empty() {
+                                match connection
+                                    .store_flags(&uids, true, &added_custom_flags)
+                                    .await
+                                {
+                                    Ok(()) | Err(Error::Server(_)) => {}
+                                    Err(err) => return Err(err),
+                                }
+                            }
+                            if !removed_custom_flags.is_empty() {
+                                match connection
+                                    .store_flags(&uids, false, &removed_custom_flags)
+                                    .await
+                                {
+                                    Ok(()) | Err(Error::Server(_)) => {}
+                                    Err(err) => return Err(err),
+                                }
+                            }
                         }
                         Ok(())
                     })
@@ -3326,7 +3377,11 @@ async fn finish_mailbox_sync_with<C: MailboxSyncClient>(
     let final_changed = run_bg_blocking_opt(semaphore, move || {
         let mut changed = changed;
         if !local_changes_pending {
-            changed |= store_for_finish.update_flags(mailbox_id, &updates)?;
+            changed |= store_for_finish.update_flags_with_pinned(
+                mailbox_id,
+                &updates,
+                selected.supports_pinned_keyword,
+            )?;
             changed |= store_for_finish.clear_unconfirmed_links(mailbox_id)?;
             let (target_unread, remote_unfetched) = reconciled_sync_counts(
                 is_inbox,

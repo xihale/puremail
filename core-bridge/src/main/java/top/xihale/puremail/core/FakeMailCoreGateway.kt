@@ -25,6 +25,9 @@ class FakeMailCoreGateway(
     private val streamRules = mutableListOf<StreamRule>()
     private val reminders = mutableMapOf<String, Double>()
     private val remindedEmailIds = mutableSetOf<String>()
+    private val pinnedEmailIds = mutableSetOf<String>()
+    private val threadPinnedAt = mutableMapOf<String, Double>()
+    private var lastPinnedAtMs: Double = 0.0
     private val pendingNewMail = mutableMapOf<String, MutableList<NewMessage>>()
     private val remoteOnlyEmails = mutableMapOf<String, Pair<EmailSummary, String>>()
     var remoteSearchFailedAccounts: List<String> = emptyList()
@@ -563,6 +566,7 @@ class FakeMailCoreGateway(
         scope: ThreadScope,
         filter: ThreadFilter,
         category: Category?,
+        excludePinnedInbox: Boolean = !filter.pinned,
     ): List<ThreadSummary> {
         val inboxMailboxIds = mailboxes.filter { it.role == MailboxRole.INBOX }.map { it.id }.toSet()
         val targetMailboxIds =
@@ -603,13 +607,31 @@ class FakeMailCoreGateway(
             }
         return scopedThreads.filter { thread ->
             if (category != null && thread.category != category) return@filter false
+            if (excludePinnedInbox && thread.mailboxId in inboxMailboxIds && thread.isPinned) return@filter false
             if (filter.unread && thread.unreadCount == 0 && thread.threadId !in filter.keepThreadIds) return@filter false
             if (filter.flagged && !thread.isFlagged && thread.threadId !in filter.keepThreadIds) return@filter false
+            if (filter.pinned && !thread.isPinned && thread.threadId !in filter.keepThreadIds) return@filter false
             if (filter.withAttachment && !thread.hasAttachment) return@filter false
             if (filter.accountIds.isNotEmpty() && thread.accountId !in filter.accountIds) return@filter false
             if (filter.since != null && thread.lastReceivedAt < filter.since) return@filter false
             true
         }
+    }
+
+    override suspend fun listPinnedThreads(
+        scope: ThreadScope,
+        filter: ThreadFilter,
+        category: Category?,
+    ): List<ThreadSummary> {
+        if (scope is ThreadScope.Snoozed) return emptyList()
+        val inboxMailboxIds = mailboxes.filter { it.role == MailboxRole.INBOX }.map { it.id }.toSet()
+        if (scope is ThreadScope.Mailbox && scope.mailboxId !in inboxMailboxIds) return emptyList()
+        return filteredThreads(scope, filter, category, excludePinnedInbox = false)
+            .filter { it.isPinned }
+            .sortedWith(
+                compareByDescending<ThreadSummary> { it.pinnedAt ?: 0.0 }
+                    .thenByDescending { it.threadId },
+            )
     }
 
     override suspend fun listThreads(
@@ -641,6 +663,8 @@ class FakeMailCoreGateway(
         val mbId = emailMailbox[latest.id]!!
         val remindAt = sorted.mapNotNull { reminders[it.id] }.minOrNull()
         val reminded = sorted.any { it.id in remindedEmailIds }
+        val isPinned = sorted.any { it.id in pinnedEmailIds }
+        val pinnedAt = if (isPinned) threadPinnedAt[key] else null
         return ThreadSummary(
             key = key,
             threadId = latest.threadId,
@@ -650,6 +674,8 @@ class FakeMailCoreGateway(
             messageCount = sorted.size,
             unreadCount = sorted.count { !it.isSeen },
             isFlagged = sorted.any { it.isFlagged },
+            isPinned = isPinned,
+            pinnedAt = pinnedAt,
             hasAttachment = sorted.any { it.hasAttachment },
             attachments =
                 sorted
@@ -810,6 +836,7 @@ class FakeMailCoreGateway(
 
             if (thread.category == Category.PRIMARY ||
                 thread.isFlagged ||
+                thread.isPinned ||
                 thread.remindAt != null ||
                 thread.reminded ||
                 hasAnswered ||
@@ -1411,12 +1438,33 @@ class FakeMailCoreGateway(
         _events.tryEmit(CoreEvent.MailboxesChanged(mailboxes.map { it.id }))
     }
 
+    private fun nextPinnedAt(): Double {
+        val now = System.currentTimeMillis().toDouble()
+        lastPinnedAtMs = if (now > lastPinnedAtMs) now else lastPinnedAtMs + 1.0
+        return lastPinnedAtMs
+    }
+
+    private fun refreshFakePinnedAt(
+        mailboxId: String,
+        threadId: String,
+    ) {
+        val key = "$mailboxId:$threadId"
+        val anyPinned =
+            emails.values.any { it.threadId == threadId && emailMailbox[it.id] == mailboxId && it.id in pinnedEmailIds }
+        if (anyPinned) {
+            threadPinnedAt.putIfAbsent(key, nextPinnedAt())
+        } else {
+            threadPinnedAt.remove(key)
+        }
+    }
+
     override suspend fun setKeywords(
         emailIds: List<String>,
         add: List<Keyword>,
         remove: List<Keyword>,
     ) {
         val touchedMailboxes = mutableSetOf<String>()
+        val touchedThreads = mutableSetOf<Pair<String, String>>()
         emailIds.forEach { id ->
             val existing = emails[id] ?: return@forEach
             var updated = existing
@@ -1426,9 +1474,15 @@ class FakeMailCoreGateway(
             if (Keyword.FLAGGED in remove) updated = updated.copy(isFlagged = false)
             if (Keyword.ANSWERED in add) updated = updated.copy(isAnswered = true)
             if (Keyword.ANSWERED in remove) updated = updated.copy(isAnswered = false)
+            if (Keyword.PINNED in add) pinnedEmailIds += id
+            if (Keyword.PINNED in remove) pinnedEmailIds -= id
             emails[id] = updated
-            emailMailbox[id]?.let { touchedMailboxes += it }
+            emailMailbox[id]?.let { mbId ->
+                touchedMailboxes += mbId
+                touchedThreads += mbId to existing.threadId
+            }
         }
+        touchedThreads.forEach { (mbId, tid) -> refreshFakePinnedAt(mbId, tid) }
         recomputeMailboxCounts()
         if (touchedMailboxes.isNotEmpty()) {
             _events.tryEmit(CoreEvent.MailboxesChanged(touchedMailboxes.toList()))
@@ -1615,8 +1669,16 @@ class FakeMailCoreGateway(
         if (seenIds.isEmpty()) return emptyList()
         val changedIds = mutableListOf<String>()
         val affectedMailboxes = mutableSetOf<String>()
+        val touchedThreads = mutableSetOf<Pair<String, String>>()
         seenIds.forEach { id ->
             val current = emails[id] ?: return@forEach
+            val wasPinned = id in pinnedEmailIds
+            val nextPinned =
+                when {
+                    Keyword.PINNED in add -> true
+                    Keyword.PINNED in remove -> false
+                    else -> wasPinned
+                }
             val updated =
                 current.copy(
                     isSeen =
@@ -1638,12 +1700,17 @@ class FakeMailCoreGateway(
                             else -> current.isAnswered
                         },
                 )
-            if (updated != current) {
+            if (updated != current || nextPinned != wasPinned) {
                 emails[id] = updated
+                if (nextPinned) pinnedEmailIds += id else pinnedEmailIds -= id
                 changedIds += id
-                emailMailbox[id]?.let { affectedMailboxes += it }
+                emailMailbox[id]?.let { mbId ->
+                    affectedMailboxes += mbId
+                    touchedThreads += mbId to current.threadId
+                }
             }
         }
+        touchedThreads.forEach { (mbId, tid) -> refreshFakePinnedAt(mbId, tid) }
         if (changedIds.isNotEmpty()) {
             recomputeMailboxCounts()
             _events.tryEmit(CoreEvent.MailboxesChanged(affectedMailboxes.toList()))

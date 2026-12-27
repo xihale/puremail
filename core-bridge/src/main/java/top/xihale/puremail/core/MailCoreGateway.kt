@@ -126,6 +126,12 @@ interface MailCoreGateway {
         )
     }
 
+    suspend fun listPinnedThreads(
+        scope: ThreadScope,
+        filter: ThreadFilter = ThreadFilter(),
+        category: Category? = null,
+    ): List<ThreadSummary> = emptyList()
+
     suspend fun getBurstBundle(
         accountId: String,
         mailboxId: String,
