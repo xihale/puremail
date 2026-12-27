@@ -30,6 +30,8 @@ import top.xihale.puremail.feature.thread.clearHtmlWebViewPool
 import top.xihale.puremail.system.PureMailShortcuts
 import top.xihale.puremail.system.PureMailSyncTileService
 import top.xihale.puremail.util.runSuspendCatching
+import top.xihale.puremail.widget.PureMailWidgetObserver
+import top.xihale.puremail.widget.PureMailWidgetUpdater
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -128,6 +130,9 @@ class PureMailApp :
                         }
                         container.secretStore.clearCache()
                         container.mailRepository.onBackground()
+                        container.applicationScope.launch(Dispatchers.IO) {
+                            PureMailWidgetUpdater.requestUpdate(this@PureMailApp)
+                        }
                     }
                 }
             },
@@ -167,6 +172,21 @@ class PureMailApp :
                 PureMailSyncTileService.requestListeningState(this@PureMailApp)
             }
         }
+
+        // Observe settings (immediately for App Lock privacy) and mailbox state (debounced after
+        // cold-start) to keep home screen widgets accurate across all sync modes.
+        PureMailWidgetObserver.start(
+            scope = container.applicationScope,
+            dispatcher = Dispatchers.IO,
+            settingsLoaded = container.settingsRepository.isLoaded,
+            settings = container.settingsRepository.settings,
+            isBooted = container.mailRepository.isBooted,
+            accounts = container.mailRepository.accounts,
+            mailboxes = container.mailRepository.mailboxes,
+            mailboxChanges = container.mailRepository.mailboxChanges,
+            newMailEvents = container.mailRepository.newMailEvents,
+            requestUpdate = { PureMailWidgetUpdater.requestUpdate(this@PureMailApp) },
+        )
     }
 
     /**

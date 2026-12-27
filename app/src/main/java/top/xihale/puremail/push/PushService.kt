@@ -22,6 +22,7 @@ import kotlinx.coroutines.launch
 import top.xihale.puremail.MainActivity
 import top.xihale.puremail.PureMailApp
 import top.xihale.puremail.R
+import top.xihale.puremail.widget.PureMailWidgetUpdater
 
 /**
  * Pure Android native foreground service that keeps IMAP IDLE / background watch alive
@@ -81,6 +82,7 @@ class PushService : Service() {
                 container.notificationRouter.processPendingNotifications()
                 container.mailRepository.newMailEvents.collect {
                     container.notificationRouter.processPendingNotifications()
+                    PureMailWidgetUpdater.requestUpdate(this@PushService)
                 }
             }
     }

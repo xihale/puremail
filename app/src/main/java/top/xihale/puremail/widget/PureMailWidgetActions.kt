@@ -2,6 +2,8 @@ package top.xihale.puremail.widget
 
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import androidx.core.net.toUri
 import androidx.glance.GlanceId
@@ -16,7 +18,8 @@ import top.xihale.puremail.util.runSuspendCatching
 
 /**
  * Triggers an immediate background sync via [SyncWorker] and marks the widget as syncing
- * until [SyncWorker] finishes and pushes a fresh snapshot.
+ * until [SyncWorker] finishes and pushes a fresh snapshot. When offline, skips enqueueing a
+ * deferred connected-only worker and refreshes the widget from local cache instead.
  * Must keep a public zero-argument constructor for Glance reflection instantiation.
  */
 class RefreshInboxWidgetAction : ActionCallback {
@@ -25,11 +28,43 @@ class RefreshInboxWidgetAction : ActionCallback {
         glanceId: GlanceId,
         parameters: ActionParameters,
     ) {
-        PureMailWidgetUpdater.setSyncingState(context, isSyncing = true)
-        runSuspendCatching {
-            SyncWorker.enqueueImmediate(context)
-        }.onFailure {
-            PureMailWidgetUpdater.setSyncingState(context, isSyncing = false)
+        executeRefreshAction(context = context)
+    }
+
+    companion object {
+        internal fun hasValidatedNetwork(context: Context): Boolean {
+            val connectivityManager =
+                context.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                    ?: return false
+            val activeNetwork = connectivityManager.activeNetwork ?: return false
+            val capabilities = connectivityManager.getNetworkCapabilities(activeNetwork) ?: return false
+            return capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        }
+
+        internal suspend fun executeRefreshAction(
+            context: Context,
+            isOnline: (Context) -> Boolean = ::hasValidatedNetwork,
+            setSyncingState: suspend (Context, Boolean) -> Unit = { ctx, syncing ->
+                PureMailWidgetUpdater.setSyncingState(ctx, isSyncing = syncing)
+            },
+            enqueueImmediateSync: (Context) -> Unit = { ctx ->
+                SyncWorker.enqueueImmediate(ctx)
+            },
+            requestWidgetUpdate: suspend (Context) -> Unit = { ctx ->
+                PureMailWidgetUpdater.requestUpdate(ctx)
+            },
+        ) {
+            if (!isOnline(context)) {
+                requestWidgetUpdate(context)
+                return
+            }
+            setSyncingState(context, true)
+            runSuspendCatching {
+                enqueueImmediateSync(context)
+            }.onFailure {
+                setSyncingState(context, false)
+            }
         }
     }
 }

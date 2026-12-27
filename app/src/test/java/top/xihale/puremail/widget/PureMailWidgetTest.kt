@@ -1,17 +1,32 @@
 package top.xihale.puremail.widget
 
+import android.content.Context
+import android.content.ContextWrapper
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import top.xihale.puremail.core.Account
 import top.xihale.puremail.core.Address
 import top.xihale.puremail.core.Category
 import top.xihale.puremail.core.EmailSummary
+import top.xihale.puremail.core.Mailbox
+import top.xihale.puremail.core.MailboxRole
+import top.xihale.puremail.core.NewMessage
 import top.xihale.puremail.core.ThreadSummary
+import top.xihale.puremail.data.TimeFormatPreference
+import top.xihale.puremail.data.UserSettings
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZonedDateTime
@@ -269,4 +284,251 @@ class PureMailWidgetTest {
         val instance = RefreshInboxWidgetAction::class.java.getDeclaredConstructor().newInstance()
         assertNotNull(instance)
     }
+
+    @Test
+    fun resolveLockedSnapshotRedactsWhenAppLockEnabledOrSettingsUnloaded() {
+        val unlockedSettings =
+            UserSettings(
+                appLockEnabled = false,
+                dynamicColor = true,
+                pureDark = true,
+            )
+
+        // Unloaded settings fail closed to a locked empty snapshot.
+        val unloadedSnapshot =
+            PureMailWidgetUpdater.resolveLockedSnapshotOrNull(
+                settingsLoaded = false,
+                settings = unlockedSettings,
+            )
+        assertNotNull(unloadedSnapshot)
+        assertTrue(unloadedSnapshot!!.isLocked)
+        assertEquals(0, unloadedSnapshot.unreadCount)
+        assertTrue(unloadedSnapshot.threads.isEmpty())
+        assertFalse(unloadedSnapshot.isSyncing)
+        assertEquals(0L, unloadedSnapshot.syncStartedAtEpochMillis)
+
+        // Loaded settings with App Lock enabled redact all previews and unread counts.
+        val lockedSnapshot =
+            PureMailWidgetUpdater.resolveLockedSnapshotOrNull(
+                settingsLoaded = true,
+                settings = unlockedSettings.copy(appLockEnabled = true),
+            )
+        assertNotNull(lockedSnapshot)
+        assertTrue(lockedSnapshot!!.isLocked)
+        assertEquals(0, lockedSnapshot.unreadCount)
+        assertTrue(lockedSnapshot.threads.isEmpty())
+        assertTrue(lockedSnapshot.useDynamicColor)
+        assertTrue(lockedSnapshot.pureDark)
+
+        // Loaded settings with App Lock disabled allow normal inbox loading.
+        assertNull(
+            PureMailWidgetUpdater.resolveLockedSnapshotOrNull(
+                settingsLoaded = true,
+                settings = unlockedSettings,
+            ),
+        )
+    }
+
+    @Test
+    fun staleSyncingStateExpiresAfterNinetySecondsAndHandlesEdgeCases() {
+        val startEpochMs = 1_797_600_000_000L
+        val base =
+            PureMailWidgetSnapshot(
+                isLocked = false,
+                hasAccounts = true,
+                unreadCount = 4,
+            )
+
+        val syncing =
+            PureMailWidgetUpdater.applySyncingState(
+                snapshot = base,
+                isSyncing = true,
+                nowEpochMillis = startEpochMs,
+            )
+        assertTrue(syncing.isSyncing)
+        assertEquals(startEpochMs, syncing.syncStartedAtEpochMillis)
+
+        // Active within the 90-second window.
+        assertTrue(syncing.isEffectivelySyncing(nowEpochMillis = startEpochMs))
+        assertTrue(syncing.isEffectivelySyncing(nowEpochMillis = startEpochMs + 30_000L))
+        assertTrue(syncing.isEffectivelySyncing(nowEpochMillis = startEpochMs + PureMailWidgetUpdater.SYNC_STATE_EXPIRY_MS))
+
+        // Expired once older than 90 seconds.
+        assertFalse(syncing.isEffectivelySyncing(nowEpochMillis = startEpochMs + PureMailWidgetUpdater.SYNC_STATE_EXPIRY_MS + 1L))
+
+        // Clock rollback does not keep the spinner stuck.
+        assertFalse(syncing.isEffectivelySyncing(nowEpochMillis = startEpochMs - 1_000L))
+
+        // Legacy snapshots with isSyncing = true and no start timestamp (0L) are treated as expired.
+        val legacyStuck = base.copy(isSyncing = true, syncStartedAtEpochMillis = 0L)
+        assertFalse(legacyStuck.isEffectivelySyncing(nowEpochMillis = startEpochMs))
+
+        // Clearing syncing resets both flag and timestamp.
+        val cleared = PureMailWidgetUpdater.applySyncingState(snapshot = syncing, isSyncing = false)
+        assertFalse(cleared.isSyncing)
+        assertEquals(0L, cleared.syncStartedAtEpochMillis)
+
+        // Locked snapshots never enter syncing state.
+        val lockedSyncAttempt =
+            PureMailWidgetUpdater.applySyncingState(
+                snapshot = base.copy(isLocked = true),
+                isSyncing = true,
+                nowEpochMillis = startEpochMs,
+            )
+        assertFalse(lockedSyncAttempt.isSyncing)
+        assertEquals(0L, lockedSyncAttempt.syncStartedAtEpochMillis)
+
+        // Round-trip serialization preserves syncStartedAtEpochMillis.
+        val decoded = PureMailWidgetUpdater.decodeSnapshot(PureMailWidgetUpdater.encodeSnapshot(syncing))
+        assertEquals(syncing, decoded)
+    }
+
+    @Test
+    fun offlineRefreshGuardSkipsSyncingAndRefreshesFromLocalState() =
+        runTest {
+            val dummyContext: Context = ContextWrapper(null)
+            val syncingStates = mutableListOf<Boolean>()
+            var enqueueCount = 0
+            var updateCount = 0
+
+            RefreshInboxWidgetAction.executeRefreshAction(
+                context = dummyContext,
+                isOnline = { false },
+                setSyncingState = { _, syncing -> syncingStates += syncing },
+                enqueueImmediateSync = { enqueueCount++ },
+                requestWidgetUpdate = { updateCount++ },
+            )
+
+            assertTrue(syncingStates.isEmpty())
+            assertEquals(0, enqueueCount)
+            assertEquals(1, updateCount)
+        }
+
+    @Test
+    fun onlineRefreshSetsSyncingAndEnqueuesImmediateSync() =
+        runTest {
+            val dummyContext: Context = ContextWrapper(null)
+            val syncingStates = mutableListOf<Boolean>()
+            var enqueueCount = 0
+            var updateCount = 0
+
+            RefreshInboxWidgetAction.executeRefreshAction(
+                context = dummyContext,
+                isOnline = { true },
+                setSyncingState = { _, syncing -> syncingStates += syncing },
+                enqueueImmediateSync = { enqueueCount++ },
+                requestWidgetUpdate = { updateCount++ },
+            )
+
+            assertEquals(listOf(true), syncingStates)
+            assertEquals(1, enqueueCount)
+            assertEquals(0, updateCount)
+        }
+
+    @Test
+    fun onlineRefreshClearsSyncingWhenEnqueueFails() =
+        runTest {
+            val dummyContext: Context = ContextWrapper(null)
+            val syncingStates = mutableListOf<Boolean>()
+
+            RefreshInboxWidgetAction.executeRefreshAction(
+                context = dummyContext,
+                isOnline = { true },
+                setSyncingState = { _, syncing -> syncingStates += syncing },
+                enqueueImmediateSync = { error("WorkManager unavailable") },
+                requestWidgetUpdate = {},
+            )
+
+            assertEquals(listOf(true, false), syncingStates)
+        }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun widgetObserverUpdatesImmediatelyOnAppLockAndDebouncesMailboxChanges() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val settingsLoaded = MutableStateFlow(true)
+            val settings = MutableStateFlow(UserSettings(appLockEnabled = false))
+            val isBooted = MutableStateFlow(false)
+            val accounts = MutableStateFlow<List<Account>>(emptyList())
+            val mailboxes = MutableStateFlow<List<Mailbox>>(emptyList())
+            val mailboxChanges = MutableSharedFlow<Set<String>>(extraBufferCapacity = 16)
+            val newMailEvents = MutableSharedFlow<List<NewMessage>>(extraBufferCapacity = 16)
+            var updateCount = 0
+
+            val jobs =
+                PureMailWidgetObserver.start(
+                    scope = backgroundScope,
+                    dispatcher = dispatcher,
+                    settingsLoaded = settingsLoaded,
+                    settings = settings,
+                    isBooted = isBooted,
+                    accounts = accounts,
+                    mailboxes = mailboxes,
+                    mailboxChanges = mailboxChanges,
+                    newMailEvents = newMailEvents,
+                    requestUpdate = { updateCount++ },
+                )
+
+            // Initial unlocked emission does not trigger a cold-start widget update.
+            runCurrent()
+            assertEquals(0, updateCount)
+
+            // Toggling App Lock ON updates immediately without waiting for isBooted or cold-start delay.
+            settings.value = settings.value.copy(appLockEnabled = true)
+            runCurrent()
+            assertEquals(1, updateCount)
+
+            // Toggling App Lock OFF also updates immediately.
+            settings.value = settings.value.copy(appLockEnabled = false)
+            runCurrent()
+            assertEquals(2, updateCount)
+
+            // Appearance & timeFormat changes update without waiting for isBooted; unrelated settings do not.
+            settings.value = settings.value.copy(hapticsEnabled = false)
+            runCurrent()
+            assertEquals(2, updateCount)
+
+            settings.value = settings.value.copy(timeFormat = TimeFormatPreference.H24)
+            runCurrent()
+            assertEquals(3, updateCount)
+
+            // Mailbox changes before the 1500ms cold-start delay do not fire prematurely.
+            isBooted.value = true
+            mailboxChanges.tryEmit(setOf("mb-inbox"))
+            advanceTimeBy(1_000L)
+            runCurrent()
+            assertEquals(3, updateCount)
+
+            // Past the 1500ms cold-start delay + 750ms debounce, initial booted state triggers once.
+            advanceTimeBy(500L + PureMailWidgetObserver.MAILBOX_DEBOUNCE_MS + 1L)
+            runCurrent()
+            assertEquals(4, updateCount)
+
+            // Rapid burst of mailbox unread update + mailboxChanges + newMailEvents coalesces into one update.
+            mailboxes.value =
+                listOf(
+                    Mailbox(
+                        id = "mb-inbox",
+                        accountId = "acc-1",
+                        name = "INBOX",
+                        depth = 0,
+                        role = MailboxRole.INBOX,
+                        unreadCount = 3,
+                    ),
+                )
+            advanceTimeBy(200L)
+            mailboxChanges.tryEmit(setOf("mb-inbox"))
+            advanceTimeBy(200L)
+            newMailEvents.tryEmit(emptyList())
+            advanceTimeBy(PureMailWidgetObserver.MAILBOX_DEBOUNCE_MS - 100L)
+            runCurrent()
+            assertEquals(4, updateCount)
+
+            advanceTimeBy(101L)
+            runCurrent()
+            assertEquals(5, updateCount)
+
+            jobs.forEach { it.cancel() }
+        }
 }
