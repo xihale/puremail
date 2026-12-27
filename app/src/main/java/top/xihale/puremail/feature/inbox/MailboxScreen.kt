@@ -1,12 +1,6 @@
 package top.xihale.puremail.feature.inbox
 
-import android.content.ClipData
-import android.content.ClipDescription
-import android.content.ClipboardManager
-import android.content.Context
 import android.content.res.Resources
-import android.os.Build
-import android.os.PersistableBundle
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -196,6 +190,7 @@ import top.xihale.puremail.ui.icons.Schedule
 import top.xihale.puremail.ui.icons.SelectAll
 import top.xihale.puremail.ui.icons.StarOutline
 import top.xihale.puremail.ui.motion.PureMailMotion
+import top.xihale.puremail.util.ClipboardUtils
 import kotlin.coroutines.cancellation.CancellationException
 
 sealed interface DetailPaneTarget {
@@ -416,15 +411,11 @@ fun MailboxScreen(
     val onCopyVerificationCode: (String) -> Unit =
         remember(context, resources) {
             { code ->
-                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                val clip = ClipData.newPlainText(resources.getString(R.string.inbox_verification_code), code)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    clip.description.extras =
-                        PersistableBundle().apply {
-                            putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
-                        }
-                }
-                clipboard?.setPrimaryClip(clip)
+                ClipboardUtils.copySensitiveText(
+                    context = context,
+                    label = resources.getString(R.string.inbox_verification_code),
+                    text = code,
+                )
             }
         }
     val haptics = rememberPureMailHaptics(enabled = settings.hapticsEnabled)

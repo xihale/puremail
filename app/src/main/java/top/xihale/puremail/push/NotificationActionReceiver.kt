@@ -1,13 +1,9 @@
 package top.xihale.puremail.push
 
 import android.content.BroadcastReceiver
-import android.content.ClipData
-import android.content.ClipDescription
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.os.Build
-import android.os.PersistableBundle
 import android.util.Log
 import android.widget.Toast
 import androidx.core.app.RemoteInput
@@ -32,6 +28,7 @@ import top.xihale.puremail.core.StreamScopeKind
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SettingsRepository
 import top.xihale.puremail.data.UserSettings
+import top.xihale.puremail.util.ClipboardUtils
 import java.util.concurrent.TimeUnit
 
 /**
@@ -123,15 +120,11 @@ class NotificationActionReceiver : BroadcastReceiver() {
         runCatching {
             val code = intent.getStringExtra(NotificationHelper.EXTRA_VERIFICATION_CODE)
             if (!code.isNullOrBlank()) {
-                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                val clip = ClipData.newPlainText(context.getString(R.string.notif_otp_label), code)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    clip.description.extras =
-                        PersistableBundle().apply {
-                            putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
-                        }
-                }
-                clipboard?.setPrimaryClip(clip)
+                ClipboardUtils.copySensitiveText(
+                    context = context,
+                    label = context.getString(R.string.notif_otp_label),
+                    text = code,
+                )
                 if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.S_V2) {
                     Toast
                         .makeText(

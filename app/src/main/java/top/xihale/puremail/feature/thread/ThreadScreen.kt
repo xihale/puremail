@@ -1,13 +1,7 @@
 package top.xihale.puremail.feature.thread
 
 import android.content.ActivityNotFoundException
-import android.content.ClipData
-import android.content.ClipDescription
-import android.content.ClipboardManager
-import android.content.Context
 import android.content.Intent
-import android.os.Build
-import android.os.PersistableBundle
 import android.text.format.DateFormat
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
@@ -197,6 +191,7 @@ import top.xihale.puremail.ui.icons.StarOutline
 import top.xihale.puremail.ui.icons.Tune
 import top.xihale.puremail.ui.icons.Unsubscribe
 import top.xihale.puremail.ui.motion.PureMailMotion
+import top.xihale.puremail.util.ClipboardUtils
 import top.xihale.puremail.util.ExtractedVerificationCode
 import top.xihale.puremail.util.VerificationCodeExtractor
 import top.xihale.puremail.util.runSuspendCatching
@@ -2225,19 +2220,11 @@ private fun VerificationCodeBannerCard(
 
     Surface(
         onClick = {
-            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-            val clip =
-                ClipData.newPlainText(
-                    resources.getString(R.string.thread_verification_code),
-                    extracted.code,
-                )
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                clip.description.extras =
-                    PersistableBundle().apply {
-                        putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
-                    }
-            }
-            clipboard?.setPrimaryClip(clip)
+            ClipboardUtils.copySensitiveText(
+                context = context,
+                label = resources.getString(R.string.thread_verification_code),
+                text = extracted.code,
+            )
             haptics.confirm()
             copied = true
         },

@@ -2,8 +2,6 @@ package top.xihale.puremail.feature.compose
 
 import android.Manifest
 import android.app.Activity
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -168,6 +166,7 @@ import top.xihale.puremail.ui.icons.PersonAdd
 import top.xihale.puremail.ui.icons.Schedule
 import top.xihale.puremail.ui.icons.Undo
 import top.xihale.puremail.ui.motion.PureMailMotion
+import top.xihale.puremail.util.ClipboardUtils
 import top.xihale.puremail.util.LocalizedDateFormatters
 import top.xihale.puremail.util.isContactsPermissionPermanentlyDenied
 import top.xihale.puremail.util.openAppDetailsSettings
@@ -441,8 +440,11 @@ fun ComposeScreen(
         RecipientDetailSheet(
             recipient = target,
             onCopyAddress = { email ->
-                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                clipboard?.setPrimaryClip(ClipData.newPlainText(email, email))
+                ClipboardUtils.copyPlainText(
+                    context = context,
+                    label = email,
+                    text = email,
+                )
                 scope.launch {
                     snackbarHostState.currentSnackbarData?.dismiss()
                     snackbarHostState.showSnackbar(
