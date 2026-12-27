@@ -349,12 +349,26 @@ fn migration_0031_body_cache_covering_index_uses_covering_plan() {
             .unwrap();
     }
 
-    // Opening applies migration 0031, recreating email_body_lru on (last_accessed_at, byte_size).
+    // Applying migration 0031 creates email_body_lru on (last_accessed_at, byte_size).
+    {
+        let connection = Connection::open(&path).unwrap();
+        migrate_with(&connection, &MIGRATIONS[..31]).unwrap();
+        let mut stmt = connection
+            .prepare("SELECT name FROM pragma_index_info('email_body_lru') ORDER BY seqno ASC")
+            .unwrap();
+        let columns: Vec<String> = stmt
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect();
+        assert_eq!(columns, vec!["last_accessed_at", "byte_size"]);
+    }
+    // Opening applies remaining migrations including 0046, creating email_body_meta_lru.
     let store = Store::open(&path).unwrap();
     {
         let conn = store.read();
         let mut stmt = conn
-            .prepare("SELECT name FROM pragma_index_info('email_body_lru') ORDER BY seqno ASC")
+            .prepare("SELECT name FROM pragma_index_info('email_body_meta_lru') ORDER BY seqno ASC")
             .unwrap();
         let columns: Vec<String> = stmt
             .query_map([], |row| row.get(0))
@@ -367,8 +381,8 @@ fn migration_0031_body_cache_covering_index_uses_covering_plan() {
     std::fs::remove_dir_all(&directory).ok();
 
     // On a fresh database populated after migration without running ANALYZE (no sqlite_stat1),
-    // verify all body_cache_stats and evict_bodies queries use COVERING INDEX email_body_lru
-    // and never table-scan email_body or email.
+    // verify all body_cache_stats and evict_bodies queries use COVERING INDEX email_body_meta_lru
+    // and never table-scan email_body_meta or email.
     let (store, fresh_dir) = crate::test_support::store();
     store
         .insert_account(&crate::test_support::account("alice"))
@@ -420,16 +434,16 @@ fn migration_0031_body_cache_covering_index_uses_covering_plan() {
     let queries = [
         (
             "body_cache_stats",
-            "SELECT COUNT(*), COALESCE(SUM(byte_size), 0) FROM email_body",
+            "SELECT COUNT(*), COALESCE(SUM(byte_size), 0) FROM email_body_meta",
         ),
         (
             "evict_total_bytes",
-            "SELECT COALESCE(SUM(byte_size), 0) FROM email_body",
+            "SELECT COALESCE(SUM(byte_size), 0) FROM email_body_meta",
         ),
         (
             "evict_age_preserve",
             "SELECT b.email_id
-             FROM email_body b
+             FROM email_body_meta b
              CROSS JOIN email e ON e.id = b.email_id
              WHERE b.last_accessed_at < 5000
                AND e.received_at < 5000
@@ -439,7 +453,7 @@ fn migration_0031_body_cache_covering_index_uses_covering_plan() {
         (
             "evict_age_all",
             "SELECT b.email_id
-             FROM email_body b
+             FROM email_body_meta b
              CROSS JOIN email e ON e.id = b.email_id
              WHERE b.last_accessed_at < 5000
                AND e.received_at < 5000",
@@ -447,7 +461,7 @@ fn migration_0031_body_cache_covering_index_uses_covering_plan() {
         (
             "evict_size_preserve",
             "SELECT b.email_id, b.byte_size
-             FROM email_body b
+             FROM email_body_meta b
              CROSS JOIN email e ON e.id = b.email_id
              WHERE e.is_flagged = 0 AND e.is_seen = 1
              ORDER BY b.last_accessed_at ASC, e.received_at ASC",
@@ -455,7 +469,7 @@ fn migration_0031_body_cache_covering_index_uses_covering_plan() {
         (
             "evict_size_all",
             "SELECT b.email_id, b.byte_size
-             FROM email_body b
+             FROM email_body_meta b
              CROSS JOIN email e ON e.id = b.email_id
              ORDER BY b.last_accessed_at ASC, e.received_at ASC",
         ),
@@ -466,15 +480,15 @@ fn migration_0031_body_cache_covering_index_uses_covering_plan() {
         let joined = plan.join("\n");
         assert!(
             plan.iter()
-                .any(|line| line.contains("COVERING INDEX email_body_lru")),
-            "{name} should use COVERING INDEX email_body_lru, got:\n{joined}"
+                .any(|line| line.contains("COVERING INDEX email_body_meta_lru")),
+            "{name} should use COVERING INDEX email_body_meta_lru, got:\n{joined}"
         );
         assert!(
             !plan.iter().any(|line| {
-                (line.contains("SCAN email_body") || line.contains("SCAN b"))
-                    && !line.contains("COVERING INDEX email_body_lru")
+                (line.contains("SCAN email_body_meta") || line.contains("SCAN b"))
+                    && !line.contains("COVERING INDEX email_body_meta_lru")
             }),
-            "{name} should not table-scan email_body, got:\n{joined}"
+            "{name} should not table-scan email_body_meta, got:\n{joined}"
         );
         assert!(
             !plan
@@ -1156,4 +1170,168 @@ fn migration_0045_adds_fk_cascade_indexes_and_eliminates_cascade_scans() {
 
     drop(store);
     std::fs::remove_dir_all(&fresh_dir).ok();
+}
+
+#[test]
+fn migration_0046_splits_email_body_meta_and_preserves_all_fields() {
+    let directory = std::env::temp_dir().join(format!("mail-store-mig46-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let path = directory.join("mail.db");
+    let _ = std::fs::remove_file(&path);
+    {
+        let connection = Connection::open(&path).unwrap();
+        connection
+            .execute_batch("PRAGMA foreign_keys = ON;")
+            .unwrap();
+        migrate_with(&connection, &MIGRATIONS[..45]).unwrap();
+        connection
+            .execute_batch(
+                r#"INSERT INTO account (id, email, display_name, username, imap_host, imap_port, imap_security, smtp_host, smtp_port, smtp_security, color, created_at)
+                     VALUES ('a', 'a@x.org', 'A', 'a', 'h', 993, 'tls', 'h', 465, 'tls', 0, 0);
+                   INSERT INTO mailbox (id, account_id, remote_name, name, role) VALUES (1, 'a', 'INBOX', 'INBOX', 'inbox');
+                   INSERT INTO thread (id, account_id, root) VALUES (1, 'a', 't1');
+                   INSERT INTO email (id, account_id, thread_id, message_id, subject, from_json, to_json, cc_json, reply_to_json, received_at, is_seen, is_flagged, has_attachment, body_state)
+                     VALUES (10, 'a', 1, 'm1@x', 'Hi', '[]', '[]', '[]', '[]', 1000, 1, 0, 1, 2),
+                            (11, 'a', 1, 'm2@x', 'Plain', '[]', '[]', '[]', '[]', 2000, 1, 0, 0, 2);
+                   INSERT INTO email_body (email_id, html, text, attachments_json, has_remote_content, unsubscribe_json, calendar, bcc_json, last_accessed_at, byte_size)
+                     VALUES (
+                       10,
+                       '<p>Hello</p>',
+                       'Hello',
+                       '[{"index":0,"filename":"invoice.pdf","mime_type":"application/pdf","size":2048}]',
+                       1,
+                       '{"https_url":"https://x.org/unsub","mailto":"mailto:unsub@x.org","one_click":true}',
+                       'BEGIN:VCALENDAR\nEND:VCALENDAR',
+                       '[{"name":"Secret","email":"bcc@x.org"}]',
+                       55555,
+                       1234
+                     ),
+                     (11, NULL, 'Plain only', '[]', 0, NULL, NULL, NULL, 66666, 10);"#,
+            )
+            .unwrap();
+    }
+
+    let store = Store::open(&path).unwrap();
+    {
+        let conn = store.read();
+        let table_columns = |table: &str| -> Vec<String> {
+            let mut stmt = conn
+                .prepare(&format!(
+                    "SELECT name FROM pragma_table_info('{table}') ORDER BY cid ASC"
+                ))
+                .unwrap();
+            stmt.query_map([], |row| row.get(0))
+                .unwrap()
+                .map(|r| r.unwrap())
+                .collect()
+        };
+        assert_eq!(
+            table_columns("email_body"),
+            vec!["email_id", "html", "text"]
+        );
+        assert_eq!(
+            table_columns("email_body_meta"),
+            vec![
+                "email_id",
+                "attachments_json",
+                "has_remote_content",
+                "unsubscribe_json",
+                "calendar",
+                "bcc_json",
+                "last_accessed_at",
+                "byte_size",
+            ]
+        );
+
+        let mut idx_stmt = conn
+            .prepare("SELECT name FROM pragma_index_info('email_body_meta_lru') ORDER BY seqno ASC")
+            .unwrap();
+        let idx_cols: Vec<String> = idx_stmt
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect();
+        assert_eq!(idx_cols, vec!["last_accessed_at", "byte_size"]);
+
+        let fk_violations: i64 = conn
+            .query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(fk_violations, 0);
+    }
+
+    let body10 = store.body(10).unwrap().expect("migrated body 10");
+    assert_eq!(body10.html.as_deref(), Some("<p>Hello</p>"));
+    assert_eq!(body10.text, "Hello");
+    assert!(body10.has_remote_content);
+    assert_eq!(body10.attachments.len(), 1);
+    assert_eq!(body10.attachments[0].filename, "invoice.pdf");
+    assert_eq!(body10.attachments[0].size, 2048);
+    assert_eq!(
+        body10.unsubscribe,
+        Some(mail_model::Unsubscribe {
+            https_url: Some("https://x.org/unsub".into()),
+            mailto: Some("mailto:unsub@x.org".into()),
+            one_click: true,
+        })
+    );
+    assert_eq!(
+        body10.calendar.as_deref(),
+        Some("BEGIN:VCALENDAR\\nEND:VCALENDAR")
+    );
+    assert_eq!(body10.bcc.len(), 1);
+    assert_eq!(body10.bcc[0].email, "bcc@x.org");
+
+    assert_eq!(
+        store.body_attachment(10, 0).unwrap().unwrap().filename,
+        "invoice.pdf"
+    );
+    assert_eq!(store.body_unsubscribe(10).unwrap(), body10.unsubscribe);
+    assert_eq!(store.body_last_accessed_at(10).unwrap(), Some(55555));
+    assert_eq!(store.body_last_accessed_at(11).unwrap(), Some(66666));
+
+    let stats = store.body_cache_stats().unwrap();
+    assert_eq!(stats.body_count, 2);
+    assert_eq!(stats.body_bytes, 1244);
+
+    let body11 = store.body(11).unwrap().expect("migrated body 11");
+    assert_eq!(body11.html, None);
+    assert_eq!(body11.text, "Plain only");
+    assert!(body11.bcc.is_empty());
+    assert!(body11.attachments.is_empty());
+
+    // Deleting an email cascades to both email_body and email_body_meta.
+    store
+        .write(|tx| {
+            tx.execute("DELETE FROM email WHERE id = 10", [])
+                .storage()?;
+            Ok(())
+        })
+        .unwrap();
+    assert!(store.body(10).unwrap().is_none());
+    assert!(store.body_attachment(10, 0).unwrap().is_none());
+    assert!(store.body_last_accessed_at(10).unwrap().is_none());
+    let (body_rows, meta_rows): (i64, i64) = {
+        let conn = store.read();
+        (
+            conn.query_row(
+                "SELECT COUNT(*) FROM email_body WHERE email_id = 10",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap(),
+            conn.query_row(
+                "SELECT COUNT(*) FROM email_body_meta WHERE email_id = 10",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap(),
+        )
+    };
+    assert_eq!(body_rows, 0);
+    assert_eq!(meta_rows, 0);
+
+    drop(store);
+    std::fs::remove_dir_all(&directory).ok();
 }

@@ -743,10 +743,6 @@ impl Store {
                     .into_iter()
                     .take(MAX_BURST_LOOKAHEAD_ROWS.saturating_sub(1) as usize),
             );
-            hydrate_thread_attachments(
-                &connection,
-                lookahead_candidates.iter_mut().map(|e| &mut e.thread),
-            )?;
 
             let base_len = entries.len();
             let lookahead_total = lookahead_candidates.len();
@@ -819,6 +815,12 @@ impl Store {
             }
 
             entries.extend(lookahead_candidates.into_iter().take(consumed_len));
+            if consumed_len > 0 {
+                hydrate_thread_attachments(
+                    &connection,
+                    entries[base_len..].iter_mut().map(|e| &mut e.thread),
+                )?;
+            }
             has_more = (consumed_len < lookahead_total) || lookahead_has_more;
         }
 
@@ -1241,7 +1243,7 @@ fn hydrate_thread_attachments<'a>(
             .prepare(&format!(
                 "SELECT e.thread_id, e.id, eb.attachments_json
                  FROM email e
-                 JOIN email_body eb ON eb.email_id = e.id
+                 JOIN email_body_meta eb ON eb.email_id = e.id
                  WHERE e.thread_id IN ({placeholders})
                    AND e.has_attachment = 1
                  ORDER BY e.received_at DESC, e.id DESC"

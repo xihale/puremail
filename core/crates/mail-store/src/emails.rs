@@ -813,7 +813,10 @@ impl Store {
         let connection = self.read();
         connection
             .query_row(
-                "SELECT html, text, attachments_json, has_remote_content, unsubscribe_json, calendar, bcc_json FROM email_body WHERE email_id = ?1",
+                "SELECT b.html, b.text, m.attachments_json, m.has_remote_content, m.unsubscribe_json, m.calendar, m.bcc_json
+                 FROM email_body b
+                 JOIN email_body_meta m ON m.email_id = b.email_id
+                 WHERE b.email_id = ?1",
                 [email_id],
                 |row| {
                     Ok(RenderedBody {
@@ -839,7 +842,7 @@ impl Store {
     pub fn body_attachment(&self, email_id: i64, index: u32) -> Result<Option<Attachment>> {
         let connection = self.read();
         let attachments_json: Option<String> = connection
-            .prepare_cached("SELECT attachments_json FROM email_body WHERE email_id = ?1")
+            .prepare_cached("SELECT attachments_json FROM email_body_meta WHERE email_id = ?1")
             .storage()?
             .query_row([email_id], |row| row.get(0))
             .optional()
@@ -853,7 +856,7 @@ impl Store {
     pub fn body_unsubscribe(&self, email_id: i64) -> Result<Option<Unsubscribe>> {
         let connection = self.read();
         let unsubscribe_json: Option<String> = connection
-            .prepare_cached("SELECT unsubscribe_json FROM email_body WHERE email_id = ?1")
+            .prepare_cached("SELECT unsubscribe_json FROM email_body_meta WHERE email_id = ?1")
             .storage()?
             .query_row([email_id], |row| row.get(0))
             .optional()
@@ -927,14 +930,20 @@ impl Store {
             let accessed_at = mail_model::now_millis();
             transaction
                 .prepare_cached(
-                    "INSERT OR REPLACE INTO email_body (email_id, html, text, attachments_json, has_remote_content, unsubscribe_json, calendar, bcc_json, last_accessed_at, byte_size)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                    "INSERT OR REPLACE INTO email_body (email_id, html, text)
+                     VALUES (?1, ?2, ?3)",
+                )
+                .storage()?
+                .execute(params![email_id, body.html, body.text])
+                .storage()?;
+            transaction
+                .prepare_cached(
+                    "INSERT OR REPLACE INTO email_body_meta (email_id, attachments_json, has_remote_content, unsubscribe_json, calendar, bcc_json, last_accessed_at, byte_size)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
                 )
                 .storage()?
                 .execute(params![
                     email_id,
-                    body.html,
-                    body.text,
                     attachments_json,
                     body.has_remote_content,
                     unsubscribe_json,
@@ -1944,7 +1953,7 @@ impl Store {
         self.write(|transaction| {
             let mut statement = transaction
                 .prepare_cached(
-                    "UPDATE email_body
+                    "UPDATE email_body_meta
                      SET last_accessed_at = ?2
                      WHERE email_id = ?1 AND last_accessed_at < ?3",
                 )
@@ -1962,7 +1971,7 @@ impl Store {
     pub fn body_last_accessed_at(&self, email_id: i64) -> Result<Option<i64>> {
         let connection = self.read();
         connection
-            .prepare_cached("SELECT last_accessed_at FROM email_body WHERE email_id = ?1")
+            .prepare_cached("SELECT last_accessed_at FROM email_body_meta WHERE email_id = ?1")
             .storage()?
             .query_row([email_id], |row| row.get(0))
             .optional()
@@ -1973,7 +1982,9 @@ impl Store {
     pub fn set_body_last_accessed_at(&self, email_id: i64, accessed_at: i64) -> Result<()> {
         self.write(|transaction| {
             transaction
-                .prepare_cached("UPDATE email_body SET last_accessed_at = ?2 WHERE email_id = ?1")
+                .prepare_cached(
+                    "UPDATE email_body_meta SET last_accessed_at = ?2 WHERE email_id = ?1",
+                )
                 .storage()?
                 .execute(params![email_id, accessed_at])
                 .storage()?;
@@ -1985,7 +1996,7 @@ impl Store {
         let connection = self.read();
         let (body_count, body_bytes): (i64, i64) = connection
             .query_row(
-                "SELECT COUNT(*), COALESCE(SUM(byte_size), 0) FROM email_body",
+                "SELECT COUNT(*), COALESCE(SUM(byte_size), 0) FROM email_body_meta",
                 [],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
@@ -2023,7 +2034,7 @@ impl Store {
                 let cutoff = now_ms.saturating_sub(age_ms);
                 let sql = if preserve_flagged_and_unread {
                     "SELECT b.email_id
-                     FROM email_body b
+                     FROM email_body_meta b
                      CROSS JOIN email e ON e.id = b.email_id
                      WHERE b.last_accessed_at < ?1
                        AND e.received_at < ?1
@@ -2031,7 +2042,7 @@ impl Store {
                        AND e.is_seen = 1"
                 } else {
                     "SELECT b.email_id
-                     FROM email_body b
+                     FROM email_body_meta b
                      CROSS JOIN email e ON e.id = b.email_id
                      WHERE b.last_accessed_at < ?1
                        AND e.received_at < ?1"
@@ -2051,7 +2062,7 @@ impl Store {
             if let Some(limit) = max_bytes {
                 let mut total_bytes: i64 = transaction
                     .query_row(
-                        "SELECT COALESCE(SUM(byte_size), 0) FROM email_body",
+                        "SELECT COALESCE(SUM(byte_size), 0) FROM email_body_meta",
                         [],
                         |row| row.get(0),
                     )
@@ -2059,13 +2070,13 @@ impl Store {
                 if total_bytes.max(0) as u64 > limit {
                     let sql = if preserve_flagged_and_unread {
                         "SELECT b.email_id, b.byte_size
-                         FROM email_body b
+                         FROM email_body_meta b
                          CROSS JOIN email e ON e.id = b.email_id
                          WHERE e.is_flagged = 0 AND e.is_seen = 1
                          ORDER BY b.last_accessed_at ASC, e.received_at ASC"
                     } else {
                         "SELECT b.email_id, b.byte_size
-                         FROM email_body b
+                         FROM email_body_meta b
                          CROSS JOIN email e ON e.id = b.email_id
                          ORDER BY b.last_accessed_at ASC, e.received_at ASC"
                     };
@@ -2098,6 +2109,9 @@ impl Store {
             let deleted = transaction
                 .execute("DELETE FROM email_body", [])
                 .storage()? as u64;
+            transaction
+                .execute("DELETE FROM email_body_meta", [])
+                .storage()?;
             transaction
                 .execute("UPDATE email SET body_state = 0 WHERE body_state != 0", [])
                 .storage()?;
@@ -2134,6 +2148,13 @@ fn delete_evicted_bodies(transaction: &Transaction, email_ids: &[i64]) -> Result
         transaction
             .prepare(&format!(
                 "DELETE FROM email_body WHERE email_id IN ({id_list})"
+            ))
+            .storage()?
+            .execute(params_from_iter(chunk.iter()))
+            .storage()?;
+        transaction
+            .prepare(&format!(
+                "DELETE FROM email_body_meta WHERE email_id IN ({id_list})"
             ))
             .storage()?
             .execute(params_from_iter(chunk.iter()))
