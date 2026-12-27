@@ -3,10 +3,14 @@ package top.xihale.puremail.feature.remind
 import androidx.compose.material3.ExperimentalMaterial3Api
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import top.xihale.puremail.R
 import top.xihale.puremail.data.TimeFormatPreference
+import top.xihale.puremail.ui.components.createFutureSelectableDates
+import top.xihale.puremail.ui.components.resolveFutureDateTimeMillis
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.ZonedDateTime
@@ -167,20 +171,21 @@ class RemindSheetLogicTest {
     }
 
     @Test
-    fun `isRemindDateTimeInFuture rejects past or current times today and allows future times today or tomorrow`() {
+    fun `resolveFutureDateTimeMillis rejects past or current times today and allows future times today or tomorrow`() {
         val now = ZonedDateTime.of(2026, 6, 18, 18, 30, 0, 0, zone)
+        val nowMillis = now.toInstant().toEpochMilli()
         val today = now.toLocalDate()
         val tomorrow = today.plusDays(1)
 
         // Past and equal times on today are rejected
-        assertFalse(isRemindDateTimeInFuture(today, hour = 9, minute = 0, now = now, zone = zone))
-        assertFalse(isRemindDateTimeInFuture(today, hour = 18, minute = 30, now = now, zone = zone))
+        assertNull(resolveFutureDateTimeMillis(today, hour = 9, minute = 0, zone = zone, nowMillis = nowMillis))
+        assertNull(resolveFutureDateTimeMillis(today, hour = 18, minute = 30, zone = zone, nowMillis = nowMillis))
 
         // Future time on today is allowed
-        assertTrue(isRemindDateTimeInFuture(today, hour = 18, minute = 31, now = now, zone = zone))
+        assertNotNull(resolveFutureDateTimeMillis(today, hour = 18, minute = 31, zone = zone, nowMillis = nowMillis))
 
         // Earlier wall-clock hour on tomorrow is allowed
-        assertTrue(isRemindDateTimeInFuture(tomorrow, hour = 9, minute = 0, now = now, zone = zone))
+        assertNotNull(resolveFutureDateTimeMillis(tomorrow, hour = 9, minute = 0, zone = zone, nowMillis = nowMillis))
     }
 
     private fun assertStrictlyDistinctFutureTimestamps(

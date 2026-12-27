@@ -1,7 +1,6 @@
 package top.xihale.puremail.feature.remind
 
 import androidx.annotation.StringRes
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -10,21 +9,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material3.Button
-import androidx.compose.material3.DatePicker
-import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SelectableDates
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TimePicker
-import androidx.compose.material3.rememberDatePickerState
-import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -39,7 +29,8 @@ import top.xihale.puremail.R
 import top.xihale.puremail.data.TimeFormatPreference
 import top.xihale.puremail.feature.inbox.resolveUse24HourClock
 import top.xihale.puremail.theme.OpenMailboxSpacing
-import top.xihale.puremail.ui.components.StationeryDialog
+import top.xihale.puremail.ui.components.FutureDateTimePickerDialogs
+import top.xihale.puremail.ui.components.FutureTimeValidationMode
 import top.xihale.puremail.ui.components.StationeryInputShape
 import top.xihale.puremail.ui.components.StationeryModalBottomSheet
 import top.xihale.puremail.ui.components.rememberStationerySheetState
@@ -52,9 +43,7 @@ import top.xihale.puremail.ui.icons.Schedule
 import top.xihale.puremail.ui.icons.WbSunny
 import top.xihale.puremail.ui.icons.Weekend
 import java.time.DayOfWeek
-import java.time.Instant
 import java.time.LocalDate
-import java.time.LocalTime
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
@@ -93,9 +82,7 @@ fun RemindSheet(
             )
         }
 
-    var showDatePicker by remember { mutableStateOf(false) }
-    var showTimePicker by remember { mutableStateOf(false) }
-    var pickedDate by remember { mutableStateOf(LocalDate.now().plusDays(1)) }
+    var showCustomPicker by remember { mutableStateOf(false) }
 
     StationeryModalBottomSheet(
         onDismiss = onDismiss,
@@ -132,7 +119,7 @@ fun RemindSheet(
                 icon = Icons.Outlined.CalendarMonth,
                 title = stringResource(R.string.remind_pick_date_time),
                 subtitle = stringResource(R.string.remind_custom),
-                onClick = { showDatePicker = true },
+                onClick = { showCustomPicker = true },
             )
 
             if (hasExistingReminder) {
@@ -168,112 +155,22 @@ fun RemindSheet(
         }
     }
 
-    if (showDatePicker) {
-        val today = remember { LocalDate.now() }
-        val selectableDates = remember(today) { createFutureSelectableDates(today) }
-        val datePickerState =
-            rememberDatePickerState(
-                initialSelectedDateMillis =
-                    pickedDate
-                        .atStartOfDay(ZoneId.of("UTC"))
-                        .toInstant()
-                        .toEpochMilli(),
-                selectableDates = selectableDates,
-            )
-        DatePickerDialog(
-            onDismissRequest = { showDatePicker = false },
-            confirmButton = {
-                Button(
-                    enabled = datePickerState.selectedDateMillis != null,
-                    onClick = {
-                        datePickerState.selectedDateMillis?.let { millis ->
-                            pickedDate =
-                                Instant
-                                    .ofEpochMilli(millis)
-                                    .atZone(ZoneId.of("UTC"))
-                                    .toLocalDate()
-                        }
-                        showDatePicker = false
-                        showTimePicker = true
-                    },
-                    shape = CircleShape,
-                ) {
-                    Text(stringResource(R.string.remind_next))
-                }
+    if (showCustomPicker) {
+        FutureDateTimePickerDialogs(
+            initialDate = LocalDate.now().plusDays(1),
+            initialHour = 9,
+            initialMinute = 0,
+            is24Hour = use24h,
+            confirmLabel = stringResource(R.string.remind_set),
+            pastTimeErrorText = stringResource(R.string.remind_past_time_error),
+            validationMode = FutureTimeValidationMode.REACTIVE,
+            clampInitialDateToToday = false,
+            requireSelectedDateToAdvance = true,
+            onConfirm = { targetMillis ->
+                showCustomPicker = false
+                sheetState.hide { onSelectRemindAt(targetMillis.toDouble()) }
             },
-            dismissButton = {
-                TextButton(onClick = { showDatePicker = false }, shape = CircleShape) {
-                    Text(stringResource(R.string.remind_cancel))
-                }
-            },
-        ) {
-            DatePicker(state = datePickerState)
-        }
-    }
-
-    if (showTimePicker) {
-        val timePickerState =
-            rememberTimePickerState(
-                initialHour = 9,
-                initialMinute = 0,
-                is24Hour = use24h,
-            )
-        val isTimeInFuture =
-            isRemindDateTimeInFuture(
-                pickedDate = pickedDate,
-                hour = timePickerState.hour,
-                minute = timePickerState.minute,
-            )
-        StationeryDialog(
-            onDismissRequest = { showTimePicker = false },
-            title = stringResource(R.string.remind_select_time),
-            text = {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
-                ) {
-                    TimePicker(state = timePickerState)
-                    if (!isTimeInFuture) {
-                        Text(
-                            text = stringResource(R.string.remind_past_time_error),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-                }
-            },
-            confirmEnabled = isTimeInFuture,
-            onConfirm = {
-                val now = ZonedDateTime.now(ZoneId.systemDefault())
-                if (
-                    isRemindDateTimeInFuture(
-                        pickedDate = pickedDate,
-                        hour = timePickerState.hour,
-                        minute = timePickerState.minute,
-                        now = now,
-                    )
-                ) {
-                    val target =
-                        ZonedDateTime
-                            .of(
-                                pickedDate,
-                                LocalTime.of(timePickerState.hour, timePickerState.minute),
-                                now.zone,
-                            ).toInstant()
-                            .toEpochMilli()
-                            .toDouble()
-                    showTimePicker = false
-                    sheetState.hide { onSelectRemindAt(target) }
-                }
-            },
-            confirmContent = {
-                Text(stringResource(R.string.remind_set))
-            },
-            onDismiss = { showTimePicker = false },
-            dismissContent = {
-                Text(stringResource(R.string.remind_cancel))
-            },
+            onDismiss = { showCustomPicker = false },
         )
     }
 }
@@ -320,31 +217,6 @@ private fun RemindOptionRow(
             )
         }
     }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-internal fun createFutureSelectableDates(today: LocalDate = LocalDate.now()): SelectableDates {
-    val todayStartUtcMillis =
-        today
-            .atStartOfDay(ZoneId.of("UTC"))
-            .toInstant()
-            .toEpochMilli()
-    return object : SelectableDates {
-        override fun isSelectableDate(utcTimeMillis: Long): Boolean = utcTimeMillis >= todayStartUtcMillis
-
-        override fun isSelectableYear(year: Int): Boolean = year >= today.year
-    }
-}
-
-internal fun isRemindDateTimeInFuture(
-    pickedDate: LocalDate,
-    hour: Int,
-    minute: Int,
-    now: ZonedDateTime = ZonedDateTime.now(ZoneId.systemDefault()),
-    zone: ZoneId = now.zone,
-): Boolean {
-    val candidate = ZonedDateTime.of(pickedDate, LocalTime.of(hour, minute), zone)
-    return candidate.isAfter(now)
 }
 
 private class RemindFormatters(

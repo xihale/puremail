@@ -21,6 +21,7 @@ import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.TimeFormatPreference
 import top.xihale.puremail.data.UndoManager
 import top.xihale.puremail.feature.inbox.MainDispatcherRule
+import top.xihale.puremail.ui.components.resolveFutureDateTimeMillis
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
@@ -82,12 +83,12 @@ class ScheduleSendTest {
     }
 
     @Test
-    fun validateFutureScheduleTimeRejectsPastAndAcceptsFuture() {
+    fun resolveFutureDateTimeMillisRejectsPastAndAcceptsFuture() {
         val zone = ZoneId.of("UTC")
         val now = ZonedDateTime.of(2026, 12, 24, 12, 0, 0, 0, zone).toInstant().toEpochMilli()
 
         assertNull(
-            validateFutureScheduleTime(
+            resolveFutureDateTimeMillis(
                 date = LocalDate.of(2026, 12, 24),
                 hour = 11,
                 minute = 59,
@@ -96,7 +97,7 @@ class ScheduleSendTest {
             ),
         )
         assertNull(
-            validateFutureScheduleTime(
+            resolveFutureDateTimeMillis(
                 date = LocalDate.of(2026, 12, 24),
                 hour = 12,
                 minute = 0,
@@ -105,7 +106,7 @@ class ScheduleSendTest {
             ),
         )
         val valid =
-            validateFutureScheduleTime(
+            resolveFutureDateTimeMillis(
                 date = LocalDate.of(2026, 12, 24),
                 hour = 12,
                 minute = 1,
