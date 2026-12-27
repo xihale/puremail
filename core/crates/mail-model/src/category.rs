@@ -948,15 +948,85 @@ fn mentions_a_code(text: &str, words: &[&str]) -> bool {
         })
 }
 
-pub fn is_burst_bypass_subject(subject: Option<&str>) -> bool {
-    let text = fold(subject.unwrap_or_default());
-    if text.is_empty() {
-        return false;
+struct ParsedSender<'a> {
+    local: Vec<&'a str>,
+    joined: String,
+    subdomain: Vec<&'a str>,
+}
+
+impl<'a> ParsedSender<'a> {
+    fn parse(folded_sender: &'a str) -> Self {
+        let (local_part, domain) = folded_sender
+            .rsplit_once('@')
+            .unwrap_or((folded_sender, ""));
+        let local = words(local_part);
+        let joined = local.concat();
+        let labels: Vec<&str> = domain.split('.').collect();
+        let subdomain = labels[..labels.len().saturating_sub(2)]
+            .iter()
+            .flat_map(|label| words(label))
+            .collect();
+        Self {
+            local,
+            joined,
+            subdomain,
+        }
     }
-    let subject_words = words(&text);
-    mentions(&subject_words, OTP_AND_VERIFICATION)
-        || mentions(&subject_words, SECURITY_ALERTS)
-        || mentions_a_code(&text, &subject_words)
+
+    fn named(&self, names: &[&str]) -> bool {
+        self.local.iter().any(|word| names.contains(word))
+    }
+
+    fn labelled(&self, names: &[&str]) -> bool {
+        self.subdomain.iter().any(|word| names.contains(word))
+    }
+
+    fn sends_transactions(&self) -> bool {
+        self.named(TRANSACTION_SENDERS) || self.labelled(TRANSACTION_SENDERS)
+    }
+
+    fn sells(&self) -> bool {
+        self.named(MARKETING_SENDERS)
+    }
+
+    fn is_mailer_daemon(&self) -> bool {
+        self.joined == "mailerdaemon"
+    }
+
+    fn is_automated(&self, signals: SendingSignals) -> bool {
+        signals.bulk
+            || signals.automated
+            || signals.marketing
+            || signals.one_click
+            || self.sends_transactions()
+            || self.sells()
+            || NO_REPLY.iter().any(|name| self.joined.contains(name))
+            || self.is_mailer_daemon()
+            || self.named(PROGRAM_SENDERS)
+            || self.labelled(SENDING_SUBDOMAINS)
+            || self.labelled(PROGRAM_SENDERS)
+    }
+
+    fn marketing_subdomain_weight(&self) -> i32 {
+        *MARKETING_SUBDOMAINS
+            .iter()
+            .filter(|(label, _)| self.subdomain.contains(label))
+            .map(|(_, weight)| weight)
+            .max()
+            .unwrap_or(&0)
+    }
+}
+
+fn detect_bypass_signals_in_tokens(text: &str, tokens: &[&str]) -> BypassSignals {
+    BypassSignals {
+        otp_code: mentions(tokens, OTP_AND_VERIFICATION) || mentions_a_code(text, tokens),
+        security_alert: mentions(tokens, SECURITY_ALERTS),
+        ..BypassSignals::default()
+    }
+}
+
+pub fn is_burst_bypass_subject(subject: Option<&str>) -> bool {
+    detect_bypass_signals(subject).any()
 }
 
 pub(crate) fn is_automated_sender(sender: Option<&str>, signals: SendingSignals) -> bool {
@@ -964,25 +1034,7 @@ pub(crate) fn is_automated_sender(sender: Option<&str>, signals: SendingSignals)
         return true;
     }
     let sender = fold(sender.unwrap_or_default());
-    let (local_part, domain) = sender.rsplit_once('@').unwrap_or((sender.as_str(), ""));
-    let local = words(local_part);
-    let joined = local.concat();
-    let labels: Vec<&str> = domain.split('.').collect();
-    let subdomain: Vec<&str> = labels[..labels.len().saturating_sub(2)]
-        .iter()
-        .flat_map(|label| words(label))
-        .collect();
-    let named = |names: &[&str]| local.iter().any(|word| names.contains(word));
-    let labelled = |names: &[&str]| subdomain.iter().any(|word| names.contains(word));
-
-    named(TRANSACTION_SENDERS)
-        || labelled(TRANSACTION_SENDERS)
-        || named(MARKETING_SENDERS)
-        || NO_REPLY.iter().any(|name| joined.contains(name))
-        || joined == "mailerdaemon"
-        || named(PROGRAM_SENDERS)
-        || labelled(SENDING_SUBDOMAINS)
-        || labelled(PROGRAM_SENDERS)
+    ParsedSender::parse(&sender).is_automated(signals)
 }
 
 pub fn detect_bypass_signals(subject: Option<&str>) -> BypassSignals {
@@ -990,26 +1042,13 @@ pub fn detect_bypass_signals(subject: Option<&str>) -> BypassSignals {
     if text.is_empty() {
         return BypassSignals::default();
     }
-    let subject = words(&text);
-    BypassSignals {
-        otp_code: mentions(&subject, OTP_AND_VERIFICATION) || mentions_a_code(&text, &subject),
-        security_alert: mentions(&subject, SECURITY_ALERTS),
-        ..BypassSignals::default()
-    }
+    let tokens = words(&text);
+    detect_bypass_signals_in_tokens(&text, &tokens)
 }
 
 pub fn classify(sender: Option<&str>, subject: Option<&str>, signals: SendingSignals) -> Category {
     let sender = fold(sender.unwrap_or_default());
-    let (local_part, domain) = sender.rsplit_once('@').unwrap_or((sender.as_str(), ""));
-    let local = words(local_part);
-    let joined = local.concat();
-    let labels: Vec<&str> = domain.split('.').collect();
-    let subdomain: Vec<&str> = labels[..labels.len().saturating_sub(2)]
-        .iter()
-        .flat_map(|label| words(label))
-        .collect();
-    let named = |names: &[&str]| local.iter().any(|word| names.contains(word));
-    let labelled = |names: &[&str]| subdomain.iter().any(|word| names.contains(word));
+    let parsed_sender = ParsedSender::parse(&sender);
 
     let text = fold(subject.unwrap_or_default());
     let subject = words(&text);
@@ -1020,47 +1059,29 @@ pub fn classify(sender: Option<&str>, subject: Option<&str>, signals: SendingSig
     {
         return Category::Promotions;
     }
-    let sends_transactions = named(TRANSACTION_SENDERS) || labelled(TRANSACTION_SENDERS);
-    let sells = named(MARKETING_SENDERS);
-    let program = signals.bulk
-        || signals.automated
-        || signals.marketing
-        || signals.one_click
-        || sends_transactions
-        || sells
-        || NO_REPLY.iter().any(|name| joined.contains(name))
-        || joined == "mailerdaemon"
-        || named(PROGRAM_SENDERS)
-        || labelled(SENDING_SUBDOMAINS)
-        || labelled(PROGRAM_SENDERS);
-    if !program {
+    if !parsed_sender.is_automated(signals) {
         return Category::Primary;
     }
-    if joined == "mailerdaemon" || named(&["postmaster"]) || mentions(&subject, BOUNCES) {
-        return Category::Primary;
-    }
-    let is_discussion_thread = quotes_content(&text);
-    if !is_discussion_thread
-        && (mentions(&subject, OTP_AND_VERIFICATION)
-            || mentions(&subject, SECURITY_ALERTS)
-            || mentions_a_code(&text, &subject))
+    if parsed_sender.is_mailer_daemon()
+        || parsed_sender.named(&["postmaster"])
+        || mentions(&subject, BOUNCES)
     {
         return Category::Primary;
     }
-    if sends_transactions {
+    let is_discussion_thread = quotes_content(&text);
+    if !is_discussion_thread && detect_bypass_signals_in_tokens(&text, &subject).any() {
+        return Category::Primary;
+    }
+    if parsed_sender.sends_transactions() {
         return Category::Transactions;
     }
     if is_discussion_thread {
         return Category::Updates;
     }
 
+    let sells = parsed_sender.sells();
     let mut promotion = 0;
-    let marketing_subdomain = *MARKETING_SUBDOMAINS
-        .iter()
-        .filter(|(label, _)| subdomain.contains(label))
-        .map(|(_, weight)| weight)
-        .max()
-        .unwrap_or(&0);
+    let marketing_subdomain = parsed_sender.marketing_subdomain_weight();
     let has_promo_signal = signals.marketing
         || sells
         || marketing_subdomain > 0
@@ -1085,7 +1106,7 @@ pub fn classify(sender: Option<&str>, subject: Option<&str>, signals: SendingSig
     if signals.one_click {
         promotion += 1;
     }
-    if signals.bulk && named(GREETING_SENDERS) {
+    if signals.bulk && parsed_sender.named(GREETING_SENDERS) {
         promotion += 1;
     }
 
@@ -1117,28 +1138,7 @@ pub fn classify(sender: Option<&str>, subject: Option<&str>, signals: SendingSig
 /// Returns true if the subject or preview indicates a time-sensitive security alert,
 /// verification code, or OTP that must never be collapsed into a burst bundle.
 pub fn is_burst_bypass_subject_or_preview(subject: Option<&str>, preview: Option<&str>) -> bool {
-    let check_text = |raw: &str| -> bool {
-        let folded = fold(raw);
-        let tokens = words(&folded);
-        if mentions(&tokens, OTP_AND_VERIFICATION)
-            || mentions(&tokens, SECURITY_ALERTS)
-            || mentions_a_code(&folded, &tokens)
-        {
-            return true;
-        }
-        false
-    };
-    if let Some(subj) = subject
-        && check_text(subj)
-    {
-        return true;
-    }
-    if let Some(prev) = preview
-        && check_text(prev)
-    {
-        return true;
-    }
-    false
+    is_burst_bypass_subject(subject) || is_burst_bypass_subject(preview)
 }
 
 #[cfg(test)]
