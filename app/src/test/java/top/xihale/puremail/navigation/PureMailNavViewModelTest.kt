@@ -484,29 +484,47 @@ class PureMailNavViewModelTest {
         assertNotNull(mailboxLayout)
         assertEquals(Route.Mailbox, mailboxLayout!!.masterEntry.route)
         assertNull(mailboxLayout.detailEntry)
+        assertNull(mailboxLayout.rootDetailEntry)
+        assertFalse(mailboxLayout.isDirectMailboxDetail)
         assertNull(resolveTwoPaneStackLayout(mailboxOnly, isTwoPane = false))
 
-        // [Mailbox, Thread] -> paired on wide screen, single-pane on compact screen
+        // [Mailbox, Thread] -> paired on wide screen as direct mailbox detail, single-pane on compact screen
         val withThread = listOf(BackStackEntry(route = Route.Mailbox), BackStackEntry(route = threadRoute))
         val threadLayout = resolveTwoPaneStackLayout(withThread, isTwoPane = true)
         assertNotNull(threadLayout)
         assertEquals(Route.Mailbox, threadLayout!!.masterEntry.route)
         assertEquals(threadRoute, threadLayout.detailEntry?.route)
+        assertEquals(threadRoute, threadLayout.rootDetailEntry?.route)
+        assertTrue(threadLayout.isDirectMailboxDetail)
         assertNull(resolveTwoPaneStackLayout(withThread, isTwoPane = false))
 
-        // [Mailbox, BurstDigest] -> paired on wide screen
+        // [Mailbox, BurstDigest] -> paired on wide screen as direct mailbox detail
         val withBurst = listOf(BackStackEntry(route = Route.Mailbox), BackStackEntry(route = burstRoute))
         val burstLayout = resolveTwoPaneStackLayout(withBurst, isTwoPane = true)
         assertNotNull(burstLayout)
         assertEquals(burstRoute, burstLayout!!.detailEntry?.route)
+        assertEquals(burstRoute, burstLayout.rootDetailEntry?.route)
+        assertTrue(burstLayout.isDirectMailboxDetail)
 
-        // Non-detail overlays above Mailbox (Settings, Compose, Search) fall back to single-pane
+        // [Mailbox, BurstDigest, Thread] -> paired on wide screen, but Thread is nested (not direct mailbox detail)
+        val withNestedThread = withBurst + BackStackEntry(route = threadRoute)
+        val nestedLayout = resolveTwoPaneStackLayout(withNestedThread, isTwoPane = true)
+        assertNotNull(nestedLayout)
+        assertEquals(Route.Mailbox, nestedLayout!!.masterEntry.route)
+        assertEquals(threadRoute, nestedLayout.detailEntry?.route)
+        assertEquals(burstRoute, nestedLayout.previousDetailEntry?.route)
+        assertEquals(burstRoute, nestedLayout.rootDetailEntry?.route)
+        assertFalse(nestedLayout.isDirectMailboxDetail)
+
+        // Non-detail overlays above Mailbox (Settings, Compose, Search, Search -> Thread) fall back to single-pane
         val withSettings = withThread + BackStackEntry(route = Route.Settings)
         val withCompose = withThread + BackStackEntry(route = Route.Compose(accountId = "acc-1"))
         val withSearch = listOf(BackStackEntry(route = Route.Mailbox), BackStackEntry(route = Route.Search(mailboxId = "mb-1")))
+        val withSearchThread = withSearch + BackStackEntry(route = threadRoute)
         assertNull(resolveTwoPaneStackLayout(withSettings, isTwoPane = true))
         assertNull(resolveTwoPaneStackLayout(withCompose, isTwoPane = true))
         assertNull(resolveTwoPaneStackLayout(withSearch, isTwoPane = true))
+        assertNull(resolveTwoPaneStackLayout(withSearchThread, isTwoPane = true))
     }
 
     @Test
@@ -584,21 +602,151 @@ class PureMailNavViewModelTest {
         assertEquals(listOf(Route.Mailbox, burst), wideController.entries.map { it.route })
         assertNull(wideController.lastTransition)
 
-        // Wide screen search -> thread replaces Search and pairs Thread with Mailbox
+        // Wide screen search -> thread pushes Thread above Search and preserves Search entry + ViewModelStoreOwner
         wideController.push(Route.Search(mailboxId = "mb-1"))
-        openSearchResultThread(wideController, threadB, isTwoPane = true)
-        assertEquals(listOf(Route.Mailbox, threadB), wideController.entries.map { it.route })
-        assertNotNull(resolveTwoPaneStackLayout(wideController.entries, isTwoPane = true))
+        val searchEntry = wideController.current
+        val searchOwner = wideController.ownerFor(searchEntry.id)
+        val searchVm = ViewModelProvider(searchOwner)[TrackedRouteViewModel::class.java]
+        openSearchResultThread(wideController, threadB)
+        assertEquals(
+            listOf(Route.Mailbox, burst, Route.Search(mailboxId = "mb-1"), threadB),
+            wideController.entries.map { it.route },
+        )
+        assertNull(resolveTwoPaneStackLayout(wideController.entries, isTwoPane = true))
+        assertFalse(searchVm.cleared)
+        wideController.pop()
+        assertSame(searchEntry, wideController.current)
+        assertSame(searchOwner, wideController.ownerFor(wideController.current.id))
+        assertFalse(searchVm.cleared)
 
         // Compact screen search -> thread keeps Search below Thread so Back returns to Search
         val compactController = PureMailBackStackController(initialRoutes = listOf(Route.Mailbox, Route.Search(mailboxId = "mb-1")))
-        openSearchResultThread(compactController, threadB, isTwoPane = false)
+        openSearchResultThread(compactController, threadB)
         assertEquals(
             listOf(Route.Mailbox, Route.Search(mailboxId = "mb-1"), threadB),
             compactController.entries.map { it.route },
         )
         compactController.pop()
         assertEquals(Route.Search(mailboxId = "mb-1"), compactController.current.route)
+    }
+
+    @Test
+    fun `resolveActiveMailboxDetailTarget and isDirectMailboxDetailEntry scope mailbox ownership to direct children`() {
+        val mailboxEntry = BackStackEntry(route = Route.Mailbox)
+        val threadRoute = Route.Thread(threadId = "thr-1", mailboxId = "mb-1")
+        val threadEntry = BackStackEntry(route = threadRoute)
+        val burstRoute =
+            Route.BurstDigest(
+                bundleId = "bundle-1",
+                streamKey = "promo:news",
+                streamLabel = "News",
+                accountId = "acc-1",
+                mailboxId = "mb-1",
+                windowStart = 100.0,
+                windowEnd = 200.0,
+                categoryName = Category.PROMOTIONS.name,
+            )
+        val burstEntry = BackStackEntry(route = burstRoute)
+
+        // Direct Thread child -> MailboxScreen receives DetailPaneTarget.Thread and entry is direct
+        val directThreadLayout = resolveTwoPaneStackLayout(listOf(mailboxEntry, threadEntry), isTwoPane = true)!!
+        assertEquals(
+            DetailPaneTarget.Thread(threadId = "thr-1", mailboxId = "mb-1"),
+            resolveActiveMailboxDetailTarget(directThreadLayout),
+        )
+        assertTrue(isDirectMailboxDetailEntry(threadEntry, directThreadLayout, detailTransition = null))
+
+        // Direct BurstDigest child -> MailboxScreen receives DetailPaneTarget.Burst and entry is direct
+        val directBurstLayout = resolveTwoPaneStackLayout(listOf(mailboxEntry, burstEntry), isTwoPane = true)!!
+        assertEquals(burstRoute.toDetailPaneTarget(), resolveActiveMailboxDetailTarget(directBurstLayout))
+        assertTrue(isDirectMailboxDetailEntry(burstEntry, directBurstLayout, detailTransition = null))
+
+        // Nested Thread above BurstDigest -> MailboxScreen keeps Burst target; Burst is direct, Thread is not
+        val nestedLayout = resolveTwoPaneStackLayout(listOf(mailboxEntry, burstEntry, threadEntry), isTwoPane = true)!!
+        assertEquals(burstRoute.toDetailPaneTarget(), resolveActiveMailboxDetailTarget(nestedLayout))
+        assertTrue(isDirectMailboxDetailEntry(burstEntry, nestedLayout, detailTransition = null))
+        assertFalse(isDirectMailboxDetailEntry(threadEntry, nestedLayout, detailTransition = null))
+
+        // Animated pop from nested Thread back to BurstDigest keeps Thread non-direct and Burst direct
+        val popToBurst = StackTransition.Pop(from = threadEntry, to = burstEntry)
+        assertFalse(isDirectMailboxDetailEntry(threadEntry, directBurstLayout, detailTransition = popToBurst))
+        assertTrue(isDirectMailboxDetailEntry(burstEntry, directBurstLayout, detailTransition = popToBurst))
+
+        // Animated pop from direct Thread back to Mailbox keeps Thread direct during exit transition
+        val mailboxOnlyLayout = resolveTwoPaneStackLayout(listOf(mailboxEntry), isTwoPane = true)!!
+        val popToMailbox = StackTransition.Pop(from = threadEntry, to = mailboxEntry)
+        assertTrue(isDirectMailboxDetailEntry(threadEntry, mailboxOnlyLayout, detailTransition = popToMailbox))
+    }
+
+    @Test
+    fun `reconcileDirectMailboxDetailThread and clearDirectMailboxDetail act on direct mailbox details and preserve Search and BurstDigest parents`() {
+        val threadA = Route.Thread(threadId = "thr-a", mailboxId = "mb-1")
+        val threadB = Route.Thread(threadId = "thr-b", mailboxId = "mb-1")
+        val burst =
+            Route.BurstDigest(
+                bundleId = "b-1",
+                streamKey = "updates:billing",
+                streamLabel = "Billing",
+                accountId = "acc-1",
+                mailboxId = "mb-1",
+                windowStart = 10.0,
+                windowEnd = 20.0,
+            )
+
+        // Direct [Mailbox, Thread] -> reconcile advances to next thread or clears to Mailbox
+        val directThreadController = PureMailBackStackController(initialRoutes = listOf(Route.Mailbox, threadA))
+        assertTrue(
+            reconcileDirectMailboxDetailThread(
+                controller = directThreadController,
+                nextItem = ThreadQueueItem(threadId = "thr-b", mailboxId = "mb-1"),
+            ),
+        )
+        assertEquals(listOf(Route.Mailbox, threadB), directThreadController.entries.map { it.route })
+        assertTrue(reconcileDirectMailboxDetailThread(controller = directThreadController, nextItem = null))
+        assertEquals(listOf(Route.Mailbox), directThreadController.entries.map { it.route })
+
+        // Direct [Mailbox, BurstDigest] -> clearDirectMailboxDetail clears BurstDigest, but thread reconciliation is a no-op
+        val directBurstController = PureMailBackStackController(initialRoutes = listOf(Route.Mailbox, burst))
+        assertFalse(
+            reconcileDirectMailboxDetailThread(
+                controller = directBurstController,
+                nextItem = ThreadQueueItem(threadId = "thr-b", mailboxId = "mb-1"),
+            ),
+        )
+        assertEquals(listOf(Route.Mailbox, burst), directBurstController.entries.map { it.route })
+        assertTrue(clearDirectMailboxDetail(directBurstController))
+        assertEquals(listOf(Route.Mailbox), directBurstController.entries.map { it.route })
+
+        // Nested [Mailbox, BurstDigest, Thread] -> neither reconcile nor clear drops BurstDigest or Thread
+        val nestedBurstController = PureMailBackStackController(initialRoutes = listOf(Route.Mailbox, burst, threadA))
+        val burstEntry = nestedBurstController.entries[1]
+        val burstVm = ViewModelProvider(nestedBurstController.ownerFor(burstEntry.id))[TrackedRouteViewModel::class.java]
+        assertFalse(
+            reconcileDirectMailboxDetailThread(
+                controller = nestedBurstController,
+                nextItem = ThreadQueueItem(threadId = "thr-b", mailboxId = "mb-1"),
+            ),
+        )
+        assertFalse(reconcileDirectMailboxDetailThread(controller = nestedBurstController, nextItem = null))
+        assertFalse(clearDirectMailboxDetail(nestedBurstController))
+        assertEquals(listOf(Route.Mailbox, burst, threadA), nestedBurstController.entries.map { it.route })
+        assertFalse(burstVm.cleared)
+
+        // Search -> Thread [Mailbox, Search, Thread] -> neither reconcile nor clear drops Search or Thread
+        val searchRoute = Route.Search(mailboxId = "mb-1")
+        val searchController = PureMailBackStackController(initialRoutes = listOf(Route.Mailbox, searchRoute, threadA))
+        val searchEntry = searchController.entries[1]
+        val searchVm = ViewModelProvider(searchController.ownerFor(searchEntry.id))[TrackedRouteViewModel::class.java]
+        assertFalse(
+            reconcileDirectMailboxDetailThread(
+                controller = searchController,
+                nextItem = ThreadQueueItem(threadId = "thr-b", mailboxId = "mb-1"),
+            ),
+        )
+        assertFalse(reconcileDirectMailboxDetailThread(controller = searchController, nextItem = null))
+        assertFalse(clearDirectMailboxDetail(searchController))
+        assertEquals(listOf(Route.Mailbox, searchRoute, threadA), searchController.entries.map { it.route })
+        assertFalse(searchVm.cleared)
     }
 
     @Test

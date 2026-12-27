@@ -337,11 +337,12 @@ fun PureMailNavHost(
     val isTwoPane = isTwoPaneLayout()
     val currentIsTwoPane by rememberUpdatedState(isTwoPane)
     val twoPaneTriageHandlerRef = remember { mutableStateOf<((ThreadQueueItem) -> Unit)?>(null) }
-    val activeDetailTarget =
-        resolveTwoPaneStackLayout(controller.entries, isTwoPane)
-            ?.detailEntry
-            ?.route
-            ?.toDetailPaneTarget()
+    val twoPaneLayout = resolveTwoPaneStackLayout(controller.entries, isTwoPane)
+    val activeDetailTarget = resolveActiveMailboxDetailTarget(twoPaneLayout)
+    val suspendDetailReconciliation =
+        twoPaneLayout != null &&
+            twoPaneLayout.detailEntry != null &&
+            !twoPaneLayout.isDirectMailboxDetail
 
     val navigateTo: (Route) -> Unit =
         remember(controller) {
@@ -367,27 +368,22 @@ fun PureMailNavHost(
                 openSearchResultThread(
                     controller = controller,
                     threadRoute = threadRoute,
-                    isTwoPane = currentIsTwoPane,
                 )
             }
         }
     val clearDetail: () -> Unit =
         remember(controller) {
             {
-                controller.clearDetailAboveMailbox(animate = false)
+                clearDirectMailboxDetail(controller)
             }
         }
     val reconcileDetailThread: (ThreadQueueItem?) -> Unit =
         remember(controller) {
             { nextItem ->
-                if (nextItem != null) {
-                    controller.openDetailAboveMailbox(
-                        detailRoute = Route.Thread(threadId = nextItem.threadId, mailboxId = nextItem.mailboxId),
-                        animate = false,
-                    )
-                } else {
-                    controller.clearDetailAboveMailbox(animate = false)
-                }
+                reconcileDirectMailboxDetailThread(
+                    controller = controller,
+                    nextItem = nextItem,
+                )
             }
         }
     val resetToRoot: () -> Unit =
@@ -554,6 +550,7 @@ fun PureMailNavHost(
                 isInTwoPaneDetail = isInTwoPaneDetail,
                 twoPaneDetailPane = twoPaneDetailPane,
                 activeDetailTarget = activeDetailTarget,
+                suspendDetailReconciliation = suspendDetailReconciliation,
                 onOpenDetailFromMailbox = openDetailFromMailbox,
                 onOpenThreadFromSearch = openThreadFromSearch,
                 onClearDetail = clearDetail,
@@ -680,6 +677,7 @@ fun PureMailRouteContent(
     isInTwoPaneDetail: Boolean = false,
     twoPaneDetailPane: (@Composable () -> Unit)? = null,
     activeDetailTarget: DetailPaneTarget? = null,
+    suspendDetailReconciliation: Boolean = false,
     onOpenDetailFromMailbox: (Route) -> Unit = onNavigate,
     onOpenThreadFromSearch: (Route.Thread) -> Unit = onNavigate,
     onClearDetail: () -> Unit = {},
@@ -895,6 +893,7 @@ fun PureMailRouteContent(
                         )
                     },
                     activeDetailTarget = activeDetailTarget,
+                    suspendDetailReconciliation = suspendDetailReconciliation,
                     twoPaneDetailPane = twoPaneDetailPane,
                     onClearDetail = onClearDetail,
                     onReconcileDetailThread = onReconcileDetailThread,
@@ -1396,6 +1395,39 @@ internal fun Route.toDetailPaneTarget(): DetailPaneTarget? =
         }
     }
 
+internal fun resolveActiveMailboxDetailTarget(layout: TwoPaneStackLayout?): DetailPaneTarget? {
+    val detailEntry = layout?.detailEntry ?: return null
+    return if (layout.isDirectMailboxDetail) {
+        detailEntry.route.toDetailPaneTarget()
+    } else {
+        (layout.rootDetailEntry?.route as? Route.BurstDigest)?.toDetailPaneTarget()
+    }
+}
+
+internal fun clearDirectMailboxDetail(controller: PureMailBackStackController): Boolean {
+    val layout = resolveTwoPaneStackLayout(controller.entries, isTwoPane = true)
+    if (layout == null || !layout.isDirectMailboxDetail) return false
+    return controller.clearDetailAboveMailbox(animate = false)
+}
+
+internal fun reconcileDirectMailboxDetailThread(
+    controller: PureMailBackStackController,
+    nextItem: ThreadQueueItem?,
+): Boolean {
+    val layout = resolveTwoPaneStackLayout(controller.entries, isTwoPane = true)
+    if (layout == null || !layout.isDirectMailboxDetail || layout.detailEntry?.route !is Route.Thread) {
+        return false
+    }
+    if (nextItem != null) {
+        controller.openDetailAboveMailbox(
+            detailRoute = Route.Thread(threadId = nextItem.threadId, mailboxId = nextItem.mailboxId),
+            animate = false,
+        )
+        return true
+    }
+    return controller.clearDetailAboveMailbox(animate = false)
+}
+
 internal fun openDetailRoute(
     controller: PureMailBackStackController,
     detailRoute: Route,
@@ -1410,16 +1442,8 @@ internal fun openDetailRoute(
 internal fun openSearchResultThread(
     controller: PureMailBackStackController,
     threadRoute: Route.Thread,
-    isTwoPane: Boolean,
 ) {
-    if (isTwoPane) {
-        controller.openDetailAboveMailbox(
-            detailRoute = threadRoute,
-            animate = false,
-        )
-    } else {
-        controller.push(threadRoute)
-    }
+    controller.push(threadRoute)
 }
 
 internal fun buildDigestBundleId(

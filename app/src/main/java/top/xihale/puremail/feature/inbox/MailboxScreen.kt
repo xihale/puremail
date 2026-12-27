@@ -292,8 +292,9 @@ internal fun reconcileTwoPaneDetailTarget(
     displayItems: List<InboxListItem>,
     lastKnownIndex: Int,
     autoAdvanceBehavior: AutoAdvanceBehavior,
+    suspendReconciliation: Boolean = false,
 ): TwoPaneReconciliationAction {
-    if (activeTarget == null || !wasPresentInList || isLoading) {
+    if (activeTarget == null || !wasPresentInList || isLoading || suspendReconciliation) {
         return TwoPaneReconciliationAction.Keep
     }
     return when (activeTarget) {
@@ -370,6 +371,7 @@ fun MailboxScreen(
     onForward: ((threadId: String, mailboxId: String, emailId: String) -> Unit)? = null,
     onOpenAttachment: ((emailId: String, attachment: Attachment) -> Unit)? = null,
     activeDetailTarget: DetailPaneTarget? = null,
+    suspendDetailReconciliation: Boolean = false,
     twoPaneDetailPane: (@Composable () -> Unit)? = null,
     onClearDetail: () -> Unit = {},
     onReconcileDetailThread: ((ThreadQueueItem?) -> Unit)? = null,
@@ -463,7 +465,14 @@ fun MailboxScreen(
         }
     }
 
-    LaunchedEffect(isTwoPane, activeDetailTarget, uiState.threads, uiState.displayItems, uiState.isLoading) {
+    LaunchedEffect(
+        isTwoPane,
+        activeDetailTarget,
+        suspendDetailReconciliation,
+        uiState.threads,
+        uiState.displayItems,
+        uiState.isLoading,
+    ) {
         if (!isTwoPane || activeDetailTarget == null) return@LaunchedEffect
         when (activeDetailTarget) {
             is DetailPaneTarget.Thread -> {
@@ -504,6 +513,7 @@ fun MailboxScreen(
                     displayItems = uiState.displayItems,
                     lastKnownIndex = lastSelectedThreadIndex,
                     autoAdvanceBehavior = settings.autoAdvance,
+                    suspendReconciliation = suspendDetailReconciliation,
                 )
         ) {
             TwoPaneReconciliationAction.Keep -> {
@@ -611,6 +621,7 @@ fun MailboxScreen(
             lastAutoAdvancedFromTarget = null
             viewModel.dismissUndo()
         },
+        enabled = !suspendDetailReconciliation,
     )
 
     val resolvedError =
