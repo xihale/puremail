@@ -410,7 +410,11 @@ fun ServersSettingsScreen(
         }
 
         val resolvedError = state.errorRes?.let { stringResource(it) } ?: state.error
-        val resolvedStatus = state.statusMessageRes?.let { stringResource(it) }
+        val resolvedStatus =
+            state.statusMessageRes?.let { resId ->
+                val arg = state.statusMessageArg
+                if (arg != null) stringResource(resId, arg) else stringResource(resId)
+            }
 
         Column(
             modifier =

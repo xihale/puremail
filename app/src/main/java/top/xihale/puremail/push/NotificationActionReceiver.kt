@@ -19,6 +19,8 @@ import androidx.work.WorkManager
 import androidx.work.WorkRequest
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import top.xihale.puremail.PureMailApp
 import top.xihale.puremail.R
 import top.xihale.puremail.core.Address
@@ -27,6 +29,9 @@ import top.xihale.puremail.core.Destination
 import top.xihale.puremail.core.Draft
 import top.xihale.puremail.core.Keyword
 import top.xihale.puremail.core.StreamScopeKind
+import top.xihale.puremail.data.MailRepository
+import top.xihale.puremail.data.SettingsRepository
+import top.xihale.puremail.data.UserSettings
 import java.util.concurrent.TimeUnit
 
 /**
@@ -278,28 +283,18 @@ class NotificationActionWorker(
                     NotificationPolicy.streamSummaryNotificationId(accountId, streamKey),
                 )
             return runCatching {
-                if (!container.mailRepository.isBooted.value) {
-                    container.mailRepository.boot(prefetchUi = false)
-                }
-                val targetMode =
-                    if (action == NotificationActionReceiver.ACTION_STREAM_TO_DIGEST) {
-                        DeliveryMode.SCHEDULED_DIGEST
-                    } else {
-                        DeliveryMode.SILENT_IN_INBOX
-                    }
-                container.mailRepository.setStreamRule(
+                executeStreamAction(
+                    action = action,
                     accountId = accountId,
-                    scopeKind = StreamScopeKind.STREAM,
-                    scopeValue = streamKey,
-                    deliveryMode = targetMode,
-                )
-                if (targetMode == DeliveryMode.SCHEDULED_DIGEST) {
-                    val settings = container.settingsRepository.settings.value
-                    if (settings.notificationsEnabled && settings.notificationDigestEnabled) {
+                    streamKey = streamKey,
+                    notificationId = notificationId,
+                    mailRepository = container.mailRepository,
+                    settingsRepository = container.settingsRepository,
+                    scheduleNextDigest = { settings ->
                         DigestAlarmReceiver.scheduleNext(applicationContext, settings)
-                    }
-                }
-                container.notificationHelper.cancelNotification(notificationId)
+                    },
+                    cancelNotification = container.notificationHelper::cancelNotification,
+                )
                 Result.success()
             }.getOrElse { err ->
                 Log.w("NotificationAction", "NotificationActionWorker failed for stream action=$action (attempt=$runAttemptCount)", err)
@@ -539,6 +534,48 @@ class NotificationActionWorker(
                     Result.failure()
                 }
             }
+        }
+
+        private const val SETTINGS_LOAD_TIMEOUT_MS = 5_000L
+
+        internal suspend fun executeStreamAction(
+            action: String,
+            accountId: String,
+            streamKey: String,
+            notificationId: Int,
+            mailRepository: MailRepository,
+            settingsRepository: SettingsRepository,
+            scheduleNextDigest: (UserSettings) -> Unit,
+            cancelNotification: (Int) -> Unit,
+        ) {
+            if (!mailRepository.isBooted.value) {
+                mailRepository.boot(prefetchUi = false)
+            }
+            val targetMode =
+                if (action == NotificationActionReceiver.ACTION_STREAM_TO_DIGEST) {
+                    DeliveryMode.SCHEDULED_DIGEST
+                } else {
+                    DeliveryMode.SILENT_IN_INBOX
+                }
+            mailRepository.setStreamRule(
+                accountId = accountId,
+                scopeKind = StreamScopeKind.STREAM,
+                scopeValue = streamKey,
+                deliveryMode = targetMode,
+            )
+            if (targetMode == DeliveryMode.SCHEDULED_DIGEST) {
+                withTimeoutOrNull(SETTINGS_LOAD_TIMEOUT_MS) {
+                    settingsRepository.isLoaded.first { it }
+                }
+                if (!settingsRepository.settings.value.notificationDigestEnabled) {
+                    settingsRepository.setNotificationDigestEnabled(true)
+                }
+                val settings = settingsRepository.settings.value
+                if (settings.notificationsEnabled && settings.notificationDigestEnabled) {
+                    scheduleNextDigest(settings)
+                }
+            }
+            cancelNotification(notificationId)
         }
     }
 }

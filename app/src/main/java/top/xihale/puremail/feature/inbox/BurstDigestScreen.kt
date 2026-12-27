@@ -357,8 +357,14 @@ fun BurstDigestScreen(
                 }
 
                 is BurstDigestEvent.ShowSnackbarRes -> {
+                    val message =
+                        if (event.formatArg != null) {
+                            resources.getString(event.messageRes, event.formatArg)
+                        } else {
+                            resources.getString(event.messageRes)
+                        }
                     snackbarHostState.showSnackbar(
-                        message = resources.getString(event.messageRes),
+                        message = message,
                         duration = SnackbarDuration.Short,
                     )
                 }
@@ -685,6 +691,7 @@ internal fun resolveBurstDigestCadence(
 internal sealed interface BurstDigestActionOutcome {
     data class Success(
         val confirmed: Boolean = true,
+        val digestAutoEnabled: Boolean = false,
     ) : BurstDigestActionOutcome
 
     data class Failure(
@@ -773,6 +780,7 @@ internal object BurstDigestActions {
 
     suspend fun saveCadence(
         mailRepository: MailRepository,
+        settingsRepository: SettingsRepository,
         accountId: String,
         streamKey: String,
         deliveryMode: DeliveryMode,
@@ -786,13 +794,21 @@ internal object BurstDigestActions {
                 scopeValue = streamKey,
                 deliveryMode = deliveryMode,
             )
+            if (deliveryMode == DeliveryMode.SCHEDULED_DIGEST &&
+                !settingsRepository.settings.value.notificationDigestEnabled
+            ) {
+                settingsRepository.setNotificationDigestEnabled(true)
+                true
+            } else {
+                false
+            }
         }.fold(
-            onSuccess = {
+            onSuccess = { digestAutoEnabled ->
                 onConfirmHaptic()
                 if (deliveryMode == DeliveryMode.INSTANT) {
                     onBundleDissolved()
                 }
-                BurstDigestActionOutcome.Success()
+                BurstDigestActionOutcome.Success(digestAutoEnabled = digestAutoEnabled)
             },
             onFailure = { err ->
                 BurstDigestActionOutcome.Failure(

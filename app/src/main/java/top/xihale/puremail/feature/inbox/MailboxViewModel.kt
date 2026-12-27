@@ -1570,6 +1570,11 @@ class MailboxViewModel(
                     scopeValue = streamKey,
                     deliveryMode = deliveryMode,
                 )
+                if (deliveryMode == DeliveryMode.SCHEDULED_DIGEST &&
+                    !settingsRepository.settings.value.notificationDigestEnabled
+                ) {
+                    settingsRepository.setNotificationDigestEnabled(true)
+                }
             }.onFailure { err ->
                 reportError(err, R.string.thread_error_update_cadence)
             }

@@ -1228,7 +1228,7 @@ fun NotificationsSettingsScreen(
 
             SectionHeader(stringResource(R.string.settings_notifications_section_digest))
             SectionCard(
-                itemCount = 3,
+                itemCount = if (settings.notificationDigestEnabled) 3 else 2,
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             ) { index ->
                 val formattedDigestTime =
@@ -1236,8 +1236,8 @@ fun NotificationsSettingsScreen(
                         settings.notificationDigestHour,
                         settings.notificationDigestMinute,
                     )
-                when (index) {
-                    0 -> {
+                when {
+                    index == 0 -> {
                         SectionSwitchItem(
                             title = stringResource(R.string.settings_notifications_digest_title),
                             subtitle =
@@ -1253,12 +1253,12 @@ fun NotificationsSettingsScreen(
                         )
                     }
 
-                    1 -> {
+                    index == 1 && settings.notificationDigestEnabled -> {
                         SectionItem(
                             title = stringResource(R.string.settings_notifications_digest_time_title),
                             subtitle = formattedDigestTime,
                             icon = Icons.Rounded.Schedule,
-                            enabled = settings.notificationsEnabled,
+                            enabled = settings.notificationsEnabled && settings.notificationDigestEnabled,
                             onClick = { pickingDigestTime = true },
                         )
                     }

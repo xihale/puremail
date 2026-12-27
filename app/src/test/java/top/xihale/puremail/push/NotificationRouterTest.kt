@@ -222,6 +222,7 @@ class NotificationRouterTest {
                         notificationsEnabled = true,
                         notificationCategories = setOf(Category.PRIMARY, Category.UPDATES),
                         notificationBurstWindowMinutes = 15,
+                        notificationDigestEnabled = true,
                     ),
                 )
             val repo =

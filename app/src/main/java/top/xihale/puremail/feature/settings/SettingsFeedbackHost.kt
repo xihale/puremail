@@ -15,12 +15,19 @@ import androidx.compose.ui.platform.LocalResources
 internal fun resolveSettingsFeedbackMessage(
     state: SettingsUiState,
     resolveString: (Int) -> String,
+    resolveFormattedString: (Int, String) -> String = { resId, arg -> resolveString(resId).format(arg) },
 ): String? {
     val resolvedError =
         state.errorRes?.let(resolveString)
             ?: state.error?.takeIf { it.isNotBlank() }
     if (resolvedError != null) return resolvedError
-    return state.statusMessageRes?.let(resolveString)
+    val statusRes = state.statusMessageRes ?: return null
+    val statusArg = state.statusMessageArg
+    return if (statusArg != null) {
+        resolveFormattedString(statusRes, statusArg)
+    } else {
+        resolveString(statusRes)
+    }
 }
 
 /**
@@ -37,9 +44,11 @@ fun SettingsFeedbackHost(
     val resources = LocalResources.current
     val currentOnClearFeedback by rememberUpdatedState(onClearFeedback)
     val feedbackMessage =
-        resolveSettingsFeedbackMessage(state) { resId ->
-            resources.getString(resId)
-        }
+        resolveSettingsFeedbackMessage(
+            state = state,
+            resolveString = { resId -> resources.getString(resId) },
+            resolveFormattedString = { resId, arg -> resources.getString(resId, arg) },
+        )
 
     var readyForFeedback by remember { mutableStateOf(feedbackMessage == null) }
 

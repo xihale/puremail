@@ -1145,6 +1145,8 @@
     <string name="cadence_action_save">Save</string>
     <string name="cadence_action_reset">Reset</string>
     <string name="thread_cadence_saved">Saved</string>
+    <string name="cadence_digest_auto_enabled">Scheduled digest enabled — daily at %1$s</string>
+    <string name="cadence_digest_saved_at_time">Moved to scheduled digest — daily at %1$s</string>
     <string name="thread_cadence_reset">Reset to default</string>
     <string name="thread_error_update_cadence">Failed to update delivery cadence</string>
     <string name="settings_notifications_section_cadence_rules">Delivery Cadence Rules</string>
