@@ -158,6 +158,13 @@
     <string name="compose_save_without_invalid">Save without it</string>
     <string name="compose_save_failed_close_title">Couldn\'t save draft</string>
     <string name="compose_save_failed_close_message">PureMail couldn\'t save your draft right now. You can keep editing or discard your changes.</string>
+    <string name="compose_staging_close_title">Attachments still copying</string>
+    <string name="compose_staging_close_message">Attachments are still being copied. Leaving now will cancel the remaining files.</string>
+    <string name="compose_staging_close_cancel_and_leave">Cancel &amp; leave</string>
+    <string name="compose_staging_close_keep_waiting">Keep waiting</string>
+    <string name="compose_attachments_mixed_summary" tools:ignore="PluralsCandidate">%1$d ready · %2$d attaching · %3$s / 25 MB</string>
+    <string name="compose_attachment_staging_starting">Attaching…</string>
+    <string name="compose_cancel_staging_attachment">Cancel attaching %1$s</string>
     <string name="compose_local_draft_recovery_title">Resume saved draft</string>
     <string name="compose_local_draft_resume">Resume</string>
     <string name="compose_local_draft_no_subject">(No subject)</string>
@@ -1320,6 +1327,14 @@
     <plurals name="compose_attachments_summary">
         <item quantity="one">%1$d attachment · %2$s / 25 MB</item>
         <item quantity="other">%1$d attachments · %2$s / 25 MB</item>
+    </plurals>
+    <plurals name="compose_attachments_staging_only_summary">
+        <item quantity="one">%1$d attaching · %2$s / 25 MB</item>
+        <item quantity="other">%1$d attaching · %2$s / 25 MB</item>
+    </plurals>
+    <plurals name="compose_status_attaching">
+        <item quantity="one">Attaching %1$d file…</item>
+        <item quantity="other">Attaching %1$d files…</item>
     </plurals>
     <plurals name="inbox_cd_more_attachments">
         <item quantity="one">View %1$d more attachment</item>

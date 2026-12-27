@@ -1,5 +1,8 @@
 package top.xihale.puremail.feature.compose
 
+import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
 import android.util.Log
 import androidx.annotation.StringRes
 import androidx.compose.runtime.Immutable
@@ -12,13 +15,17 @@ import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -55,8 +62,10 @@ import top.xihale.puremail.util.isValidEmailAddress
 import top.xihale.puremail.util.runSuspendCatching
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.InputStream
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicReference
 
 internal const val MAX_COMPOSE_ATTACHMENT_BYTES = 26_214_400L // Matches core mail_model::MAX_ATTACHMENTS_BYTES (25 MiB)
 internal const val MAX_RECIPIENT_SUGGESTIONS = 8
@@ -157,6 +166,98 @@ enum class DraftSaveStatus {
 enum class ComposeCloseBlockReason {
     INVALID_PENDING_RECIPIENT,
     PERSISTENCE_FAILED,
+    STAGING_ATTACHMENTS_IN_PROGRESS,
+}
+
+@Immutable
+data class StagingAttachment(
+    val id: String,
+    val filename: String,
+    val mimeType: String,
+    val bytesCopied: Long = 0L,
+    val totalBytes: Long? = null,
+) {
+    val progress: Float?
+        get() =
+            totalBytes
+                ?.takeIf { it > 0L }
+                ?.let { total -> (bytesCopied.toFloat() / total.toFloat()).coerceIn(0f, 1f) }
+}
+
+data class PickedAttachmentMetadata(
+    val filename: String,
+    val mimeType: String,
+    val declaredSizeBytes: Long?,
+)
+
+internal interface PickedAttachmentSource {
+    fun queryMetadata(): PickedAttachmentMetadata
+
+    fun openInputStream(): InputStream?
+}
+
+interface ComposeAttachmentUriReader {
+    fun queryMetadata(uri: Uri): PickedAttachmentMetadata
+
+    fun openInputStream(uri: Uri): InputStream?
+}
+
+object NoOpComposeAttachmentUriReader : ComposeAttachmentUriReader {
+    override fun queryMetadata(uri: Uri): PickedAttachmentMetadata =
+        PickedAttachmentMetadata(
+            filename = "attachment",
+            mimeType = "application/octet-stream",
+            declaredSizeBytes = null,
+        )
+
+    override fun openInputStream(uri: Uri): InputStream? = null
+}
+
+class AndroidComposeAttachmentUriReader(
+    context: Context,
+) : ComposeAttachmentUriReader {
+    private val appContext = context.applicationContext
+
+    override fun queryMetadata(uri: Uri): PickedAttachmentMetadata {
+        val resolver = appContext.contentResolver
+        val mimeType = resolver.getType(uri) ?: "application/octet-stream"
+        var rawFilename: String? = null
+        var declaredSize: Long? = null
+        runCatching {
+            val cursor =
+                resolver.query(
+                    uri,
+                    arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+                    null,
+                    null,
+                    null,
+                )
+            try {
+                if (cursor != null && cursor.moveToFirst()) {
+                    val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (nameIdx >= 0 && !cursor.isNull(nameIdx)) {
+                        rawFilename = cursor.getString(nameIdx)
+                    }
+                    val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                    if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) {
+                        val size = cursor.getLong(sizeIdx)
+                        if (size >= 0L) {
+                            declaredSize = size
+                        }
+                    }
+                }
+            } finally {
+                cursor?.close()
+            }
+        }
+        return PickedAttachmentMetadata(
+            filename = sanitizeAttachmentFilename(rawFilename),
+            mimeType = mimeType,
+            declaredSizeBytes = declaredSize,
+        )
+    }
+
+    override fun openInputStream(uri: Uri): InputStream? = appContext.contentResolver.openInputStream(uri)
 }
 
 sealed interface ComposeCloseResult {
@@ -242,6 +343,7 @@ data class ComposeUiState(
     val quotedText: String? = null,
     val attachments: List<OutgoingAttachment> = emptyList(),
     val attachmentSizes: Map<String, Long> = emptyMap(),
+    val stagingAttachments: List<StagingAttachment> = emptyList(),
     val missingAttachmentNames: List<String> = emptyList(),
     val isRetryingAttachments: Boolean = false,
     val inReplyToEmailId: String? = null,
@@ -265,6 +367,12 @@ data class ComposeUiState(
     val isDiscarded: Boolean get() = status is ComposeStatus.Discarded
     val totalAttachmentBytes: Long
         get() = attachments.sumOf { attachmentSizes[it.path] ?: 0L }
+    val isStagingAttachments: Boolean
+        get() = stagingAttachments.isNotEmpty()
+    val stagingAttachmentBytes: Long
+        get() = stagingAttachments.sumOf { it.bytesCopied.coerceAtLeast(0L) }
+    val totalDisplayedAttachmentBytes: Long
+        get() = totalAttachmentBytes + stagingAttachmentBytes
     val isAttachmentsOverLimit: Boolean
         get() = totalAttachmentBytes > MAX_COMPOSE_ATTACHMENT_BYTES
     val isAutosaveBlockedByMissingAttachments: Boolean
@@ -292,7 +400,8 @@ data class ComposeUiState(
                 bccInput.isNotBlank() ||
                 subject.isNotBlank() ||
                 body.isNotBlank() ||
-                attachments.isNotEmpty()
+                attachments.isNotEmpty() ||
+                stagingAttachments.isNotEmpty()
 
     /**
      * Returns true whenever there are edits that have not yet been autosaved (to server or local fallback),
@@ -321,6 +430,7 @@ class ComposeViewModel(
     private val deviceContactsRepository: DeviceContactsRepository = NoOpDeviceContactsRepository,
     private val is24HourSystem: Boolean = true,
     private val ioDispatcher: CoroutineDispatcher = mailRepository.ioDispatcher,
+    private val attachmentUriReader: ComposeAttachmentUriReader = NoOpComposeAttachmentUriReader,
 ) : ViewModel() {
     private val _uiState =
         MutableStateFlow(
@@ -353,7 +463,15 @@ class ComposeViewModel(
     private val sessionId: String = UUID.randomUUID().toString()
     private val sessionStagedPaths = ConcurrentHashMap.newKeySet<String>()
     private val outboxStagedAttachmentPaths = ConcurrentHashMap.newKeySet<String>()
+    private val stagingTasks = ConcurrentHashMap<String, ActiveStagingTask>()
     private var outboxCommitHandedOffToUndo = false
+
+    private class ActiveStagingTask(
+        val job: Job,
+        val destPath: AtomicReference<String?> = AtomicReference(null),
+    )
+
+    private class AttachmentTooLargeException : Exception()
 
     init {
         if (initialParams.outboxOpId != null) {
@@ -366,6 +484,12 @@ class ComposeViewModel(
 
     override fun onCleared() {
         suggestionJob?.cancel()
+        val stagingPathsToDelete = cancelAndCollectActiveStagingPaths()
+        if (stagingPathsToDelete.isNotEmpty()) {
+            operationScope.launch(ioDispatcher) {
+                deletePartialStagingFiles(stagingPathsToDelete)
+            }
+        }
         val state = _uiState.value
         val pendingOutboxOpId = state.outboxOpId
         if (pendingOutboxOpId != null && !outboxCommitHandedOffToUndo) {
@@ -1661,6 +1785,296 @@ class ComposeViewModel(
         bodyHistory.addLast(snapshot)
     }
 
+    fun stagePickedUris(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        val sources =
+            uris.map { uri ->
+                object : PickedAttachmentSource {
+                    override fun queryMetadata(): PickedAttachmentMetadata = attachmentUriReader.queryMetadata(uri)
+
+                    override fun openInputStream(): InputStream? = attachmentUriReader.openInputStream(uri)
+                }
+            }
+        stagePickedSources(sources)
+    }
+
+    internal fun stagePickedSources(sources: List<PickedAttachmentSource>) {
+        if (sources.isEmpty()) return
+        val status = _uiState.value.status
+        if (status is ComposeStatus.Sending ||
+            status is ComposeStatus.Sent ||
+            status is ComposeStatus.Queued ||
+            status is ComposeStatus.Discarded
+        ) {
+            return
+        }
+
+        for (source in sources) {
+            val stagingId = UUID.randomUUID().toString()
+            val destPathRef = AtomicReference<String?>(null)
+            _uiState.update { state ->
+                state.copy(
+                    stagingAttachments =
+                        state.stagingAttachments +
+                            StagingAttachment(
+                                id = stagingId,
+                                filename = "",
+                                mimeType = "application/octet-stream",
+                                bytesCopied = 0L,
+                                totalBytes = null,
+                            ),
+                )
+            }
+            val job =
+                viewModelScope.launch(start = CoroutineStart.LAZY) {
+                    runAttachmentStagingTask(
+                        stagingId = stagingId,
+                        source = source,
+                        destPathRef = destPathRef,
+                    )
+                }
+            stagingTasks[stagingId] = ActiveStagingTask(job = job, destPath = destPathRef)
+            job.start()
+        }
+    }
+
+    fun cancelStagingAttachment(stagingId: String) {
+        val task = stagingTasks.remove(stagingId)
+        task?.job?.cancel()
+        _uiState.update { state ->
+            state.copy(
+                stagingAttachments = state.stagingAttachments.filterNot { it.id == stagingId },
+            )
+        }
+        val partialPath = task?.destPath?.get()
+        if (partialPath != null) {
+            sessionStagedPaths.remove(partialPath)
+            operationScope.launch(ioDispatcher) {
+                deletePartialStagingFiles(listOf(partialPath))
+                syncActiveStagedPaths(_uiState.value.attachments)
+            }
+        }
+    }
+
+    fun cancelAllStagingAttachments() {
+        val pathsToDelete = cancelAndCollectActiveStagingPaths()
+        _uiState.update { state ->
+            if (state.stagingAttachments.isEmpty()) state else state.copy(stagingAttachments = emptyList())
+        }
+        if (pathsToDelete.isNotEmpty()) {
+            operationScope.launch(ioDispatcher) {
+                deletePartialStagingFiles(pathsToDelete)
+                syncActiveStagedPaths(_uiState.value.attachments)
+            }
+        }
+    }
+
+    private fun cancelAndCollectActiveStagingPaths(): List<String> {
+        val ids = stagingTasks.keys.toList()
+        val paths = mutableListOf<String>()
+        for (id in ids) {
+            val task = stagingTasks.remove(id) ?: continue
+            task.job.cancel()
+            task.destPath.get()?.let { path ->
+                paths += path
+                sessionStagedPaths.remove(path)
+            }
+        }
+        return paths
+    }
+
+    private fun deletePartialStagingFiles(paths: Collection<String>) {
+        if (paths.isEmpty()) return
+        if (attachmentCacheDir != null) {
+            ComposeAttachmentStaging.deleteManagedFiles(paths, attachmentCacheDir)
+        }
+        for (path in paths) {
+            runCatching {
+                val file = File(path)
+                if (file.isFile) {
+                    file.delete()
+                }
+            }
+        }
+    }
+
+    private suspend fun runAttachmentStagingTask(
+        stagingId: String,
+        source: PickedAttachmentSource,
+        destPathRef: AtomicReference<String?>,
+    ) {
+        var filename = "attachment"
+        var destFile: File? = null
+        try {
+            val metadata =
+                withContext(ioDispatcher) {
+                    source.queryMetadata()
+                }
+            currentCoroutineContext().ensureActive()
+            filename = sanitizeAttachmentFilename(metadata.filename)
+            val mimeType = metadata.mimeType.ifBlank { "application/octet-stream" }
+            val declaredSize = metadata.declaredSizeBytes?.takeIf { it >= 0L }
+
+            _uiState.update { state ->
+                state.copy(
+                    stagingAttachments =
+                        state.stagingAttachments.map { item ->
+                            if (item.id == stagingId) {
+                                item.copy(
+                                    filename = filename,
+                                    mimeType = mimeType,
+                                    totalBytes = declaredSize,
+                                )
+                            } else {
+                                item
+                            }
+                        },
+                )
+            }
+
+            if (declaredSize != null &&
+                (declaredSize > MAX_COMPOSE_ATTACHMENT_BYTES || _uiState.value.totalAttachmentBytes + declaredSize > MAX_COMPOSE_ATTACHMENT_BYTES)
+            ) {
+                finishStagingTask(stagingId)
+                addAttachments(
+                    newAttachments = emptyList(),
+                    oversizedFilenames = listOf(filename),
+                )
+                return
+            }
+
+            val stagingRoot =
+                attachmentCacheDir
+                    ?: File(System.getProperty("java.io.tmpdir"), ComposeAttachmentStaging.DIR_COMPOSE_STAGING)
+            val dest =
+                withContext(ioDispatcher) {
+                    val dir = ComposeAttachmentStaging.pickedDir(stagingRoot)
+                    File(dir, "${UUID.randomUUID()}_$filename")
+                }
+            destFile = dest
+            destPathRef.set(dest.absolutePath)
+            syncActiveStagedPaths(_uiState.value.attachments)
+
+            val copiedBytes =
+                withContext(ioDispatcher) {
+                    val stream = source.openInputStream() ?: return@withContext null
+                    var total = 0L
+                    var lastEmittedBytes = 0L
+                    var lastEmitMs = System.currentTimeMillis()
+                    stream.use { input ->
+                        dest.outputStream().use { output ->
+                            val buffer = ByteArray(16 * 1024)
+                            while (true) {
+                                ensureActive()
+                                val read = input.read(buffer)
+                                if (read <= 0) break
+                                total += read
+                                if (total > MAX_COMPOSE_ATTACHMENT_BYTES ||
+                                    _uiState.value.totalAttachmentBytes + total > MAX_COMPOSE_ATTACHMENT_BYTES
+                                ) {
+                                    throw AttachmentTooLargeException()
+                                }
+                                output.write(buffer, 0, read)
+                                val nowMs = System.currentTimeMillis()
+                                if (nowMs - lastEmitMs >= STAGING_PROGRESS_THROTTLE_MS ||
+                                    total - lastEmittedBytes >= STAGING_PROGRESS_BYTE_STEP
+                                ) {
+                                    lastEmitMs = nowMs
+                                    lastEmittedBytes = total
+                                    updateStagingProgress(stagingId, total)
+                                }
+                            }
+                        }
+                    }
+                    total
+                }
+
+            currentCoroutineContext().ensureActive()
+
+            if (copiedBytes == null) {
+                cleanupFailedStagingFile(stagingId, dest)
+                addAttachments(
+                    newAttachments = emptyList(),
+                    unreadableFilenames = listOf(filename),
+                )
+                return
+            }
+
+            finishStagingTask(stagingId)
+            addAttachments(
+                newAttachments =
+                    listOf(
+                        OutgoingAttachment(
+                            path = dest.absolutePath,
+                            filename = filename,
+                            mimeType = mimeType,
+                        ),
+                    ),
+                knownSizes = mapOf(dest.absolutePath to copiedBytes),
+            )
+        } catch (cancelled: CancellationException) {
+            cleanupFailedStagingFile(stagingId, destFile)
+            throw cancelled
+        } catch (_: AttachmentTooLargeException) {
+            cleanupFailedStagingFile(stagingId, destFile)
+            addAttachments(
+                newAttachments = emptyList(),
+                oversizedFilenames = listOf(filename),
+            )
+        } catch (_: Exception) {
+            cleanupFailedStagingFile(stagingId, destFile)
+            addAttachments(
+                newAttachments = emptyList(),
+                unreadableFilenames = listOf(filename),
+            )
+        }
+    }
+
+    private fun updateStagingProgress(
+        stagingId: String,
+        bytesCopied: Long,
+    ) {
+        _uiState.update { state ->
+            var changed = false
+            val updated =
+                state.stagingAttachments.map { item ->
+                    if (item.id == stagingId && item.bytesCopied != bytesCopied) {
+                        changed = true
+                        item.copy(bytesCopied = bytesCopied)
+                    } else {
+                        item
+                    }
+                }
+            if (changed) state.copy(stagingAttachments = updated) else state
+        }
+    }
+
+    private fun finishStagingTask(stagingId: String) {
+        stagingTasks.remove(stagingId)
+        _uiState.update { state ->
+            if (state.stagingAttachments.none { it.id == stagingId }) {
+                state
+            } else {
+                state.copy(
+                    stagingAttachments = state.stagingAttachments.filterNot { it.id == stagingId },
+                )
+            }
+        }
+    }
+
+    private suspend fun cleanupFailedStagingFile(
+        stagingId: String,
+        destFile: File?,
+    ) {
+        finishStagingTask(stagingId)
+        val path = destFile?.absolutePath ?: return
+        sessionStagedPaths.remove(path)
+        withContext(NonCancellable + ioDispatcher) {
+            deletePartialStagingFiles(listOf(path))
+            syncActiveStagedPaths(_uiState.value.attachments)
+        }
+    }
+
     fun addAttachments(
         newAttachments: List<OutgoingAttachment>,
         knownSizes: Map<String, Long> = emptyMap(),
@@ -1983,11 +2397,21 @@ class ComposeViewModel(
      */
     suspend fun prepareToClose(
         discardInvalidPendingRecipients: Boolean = false,
+        cancelStagingAttachments: Boolean = false,
     ): ComposeCloseResult {
         autosaveJob?.cancel()
         val initial = _uiState.value
         if (initial.status !is ComposeStatus.Editing) {
             return ComposeCloseResult.ReadyToClose
+        }
+        if (initial.isStagingAttachments) {
+            if (cancelStagingAttachments) {
+                cancelAllStagingAttachments()
+            } else {
+                return ComposeCloseResult.Blocked(
+                    reason = ComposeCloseBlockReason.STAGING_ATTACHMENTS_IN_PROGRESS,
+                )
+            }
         }
 
         commitPendingInputs(
@@ -2281,7 +2705,7 @@ class ComposeViewModel(
      * Returns the validated account ID if ready, or `null` after populating the inline error state.
      */
     private fun validateReadyToSend(): String? {
-        if (_uiState.value.isSubmitting || _uiState.value.isLoading) return null
+        if (_uiState.value.isSubmitting || _uiState.value.isLoading || _uiState.value.isStagingAttachments) return null
         if (!commitPendingInputs()) return null
         val state = _uiState.value
         val accountId = state.selectedAccountId
@@ -2337,6 +2761,7 @@ class ComposeViewModel(
     }
 
     fun send() {
+        if (_uiState.value.isStagingAttachments) return
         autosaveJob?.cancel()
         val accountId = validateReadyToSend() ?: return
 
@@ -2430,6 +2855,7 @@ class ComposeViewModel(
     }
 
     fun scheduleSend(scheduledAtMillis: Long) {
+        if (_uiState.value.isStagingAttachments) return
         autosaveJob?.cancel()
         val accountId = validateReadyToSend() ?: return
         if (scheduledAtMillis <= System.currentTimeMillis()) {
@@ -2558,6 +2984,7 @@ class ComposeViewModel(
     fun discardDraft() {
         autosaveJob?.cancel()
         if (_uiState.value.isSending) return
+        cancelAllStagingAttachments()
         val state = _uiState.value
         val accountId = state.selectedAccountId
         val draftId = state.draftEmailId
@@ -2756,8 +3183,10 @@ class ComposeViewModel(
             }
         }
 
+    private fun activeInFlightStagingPaths(): List<String> = stagingTasks.values.mapNotNull { it.destPath.get() }
+
     private suspend fun syncActiveStagedPaths(attachments: List<OutgoingAttachment>) {
-        val paths = attachments.map { it.path }
+        val paths = attachments.map { it.path } + activeInFlightStagingPaths()
         withContext(ioDispatcher) {
             paths.forEach { path ->
                 if (ComposeAttachmentStaging.isManagedPath(path, attachmentCacheDir)) {
@@ -3051,6 +3480,8 @@ class ComposeViewModel(
     companion object {
         private const val TAG = "ComposeViewModel"
         const val DEFAULT_AUTOSAVE_DEBOUNCE_MS = 1_800L
+        private const val STAGING_PROGRESS_THROTTLE_MS = 100L
+        private const val STAGING_PROGRESS_BYTE_STEP = 128L * 1024L
         private val ATTACHMENT_LIMIT_ERROR_RES_IDS =
             setOf(
                 R.string.error_attachments_too_large,
@@ -3096,6 +3527,7 @@ class ComposeViewModel(
             deviceContactsRepository: DeviceContactsRepository = NoOpDeviceContactsRepository,
             is24HourSystem: Boolean = true,
             ioDispatcher: CoroutineDispatcher = mailRepository.ioDispatcher,
+            attachmentUriReader: ComposeAttachmentUriReader = NoOpComposeAttachmentUriReader,
         ): ViewModelProvider.Factory =
             viewModelFactory {
                 initializer {
@@ -3108,6 +3540,7 @@ class ComposeViewModel(
                         deviceContactsRepository = deviceContactsRepository,
                         is24HourSystem = is24HourSystem,
                         ioDispatcher = ioDispatcher,
+                        attachmentUriReader = attachmentUriReader,
                     )
                 }
             }
@@ -3139,6 +3572,16 @@ private fun decodePersistedAttachments(raw: String?): List<OutgoingAttachment> {
             .decodeFromString<List<PersistedAttachment>>(raw)
             .map { OutgoingAttachment(path = it.path, filename = it.filename, mimeType = it.mimeType) }
     }.getOrDefault(emptyList())
+}
+
+internal fun sanitizeAttachmentFilename(raw: String?): String {
+    val cleaned =
+        raw
+            ?.substringAfterLast('/')
+            ?.substringAfterLast('\\')
+            ?.trim()
+            ?.filterNot { it.code < 0x20 }
+    return cleaned?.takeIf { it.isNotBlank() && it != "." && it != ".." } ?: "attachment"
 }
 
 private fun isAttachmentFilePresent(path: String): Boolean =

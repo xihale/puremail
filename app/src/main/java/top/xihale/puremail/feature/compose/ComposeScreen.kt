@@ -6,7 +6,6 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.ContactsContract
-import android.provider.OpenableColumns
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContract
@@ -48,6 +47,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -79,6 +79,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -102,9 +103,7 @@ import androidx.lifecycle.viewmodel.MutableCreationExtras
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.savedstate.compose.LocalSavedStateRegistryOwner
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import top.xihale.puremail.PureMailApp
 import top.xihale.puremail.R
 import top.xihale.puremail.core.Account
@@ -155,8 +154,6 @@ import top.xihale.puremail.ui.icons.Undo
 import top.xihale.puremail.ui.motion.PureMailMotion
 import top.xihale.puremail.util.isContactsPermissionPermanentlyDenied
 import top.xihale.puremail.util.openAppDetailsSettings
-import java.io.File
-import java.util.UUID
 
 @Composable
 private fun composeViewModelExtras(): CreationExtras {
@@ -231,6 +228,7 @@ fun ComposeScreen(
                     attachmentCacheDir = ComposeAttachmentStaging.rootDir(LocalContext.current),
                     deviceContactsRepository = deviceContactsRepository,
                     is24HourSystem = LocalIs24HourClock.current,
+                    attachmentUriReader = AndroidComposeAttachmentUriReader(LocalContext.current.applicationContext),
                 ),
             extras = composeViewModelExtras(),
         ),
@@ -314,21 +312,7 @@ fun ComposeScreen(
             contract = ActivityResultContracts.OpenMultipleDocuments(),
         ) { uris: List<Uri> ->
             if (uris.isEmpty()) return@rememberLauncherForActivityResult
-            scope.launch {
-                val results =
-                    withContext(Dispatchers.IO) {
-                        uris.map { uri -> copyUriToAttachmentCache(context, uri) }
-                    }
-                val added = results.filterIsInstance<AttachmentCopyResult.Added>()
-                val oversizedFilenames = results.filterIsInstance<AttachmentCopyResult.Oversized>().map { it.filename }
-                val unreadableFilenames = results.filterIsInstance<AttachmentCopyResult.Unreadable>().map { it.filename }
-                viewModel.addAttachments(
-                    newAttachments = added.map { it.attachment },
-                    knownSizes = added.associate { it.attachment.path to it.sizeBytes },
-                    oversizedFilenames = oversizedFilenames,
-                    unreadableFilenames = unreadableFilenames,
-                )
-            }
+            viewModel.stagePickedUris(uris)
         }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
@@ -371,15 +355,21 @@ fun ComposeScreen(
         }
     }
 
+    LaunchedEffect(state.isStagingAttachments, closeBlockReason) {
+        if (closeBlockReason == ComposeCloseBlockReason.STAGING_ATTACHMENTS_IN_PROGRESS && !state.isStagingAttachments) {
+            closeBlockReason = null
+        }
+    }
+
     // Preserve native predictive back gestures whenever there are no unsaved edits,
-    // pending recipient inputs, or active send/save operations.
+    // pending recipient inputs, or active send/save/attachment-staging operations.
     BackHandler(
         enabled =
             !showDiscardDialog &&
                 !showScheduleSheet &&
                 !showLinkDialog &&
                 closeBlockReason == null &&
-                (state.isSending || isClosing || state.isSavingDraft || state.shouldConfirmDiscard),
+                (state.isSending || isClosing || state.isSavingDraft || state.shouldConfirmDiscard || state.isStagingAttachments),
     ) {
         handleClose()
     }
@@ -554,6 +544,40 @@ fun ComposeScreen(
             )
         }
 
+        ComposeCloseBlockReason.STAGING_ATTACHMENTS_IN_PROGRESS -> {
+            ConfirmDialog(
+                title = stringResource(R.string.compose_staging_close_title),
+                message = stringResource(R.string.compose_staging_close_message),
+                confirmLabel = stringResource(R.string.compose_staging_close_cancel_and_leave),
+                dismissLabel = stringResource(R.string.compose_staging_close_keep_waiting),
+                icon = Icons.Rounded.ErrorOutline,
+                isDestructive = true,
+                onConfirm = {
+                    closeBlockReason = null
+                    if (!isClosing) {
+                        isClosing = true
+                        scope.launch {
+                            val result = viewModel.prepareToClose(cancelStagingAttachments = true)
+                            isClosing = false
+                            when (result) {
+                                ComposeCloseResult.ReadyToClose -> {
+                                    onNavigateBack()
+                                }
+
+                                is ComposeCloseResult.Blocked -> {
+                                    closeBlockReason = result.reason
+                                    invalidRecipientsForDialog = result.invalidRecipients
+                                }
+                            }
+                        }
+                    }
+                },
+                onDismiss = {
+                    closeBlockReason = null
+                },
+            )
+        }
+
         null -> {
             Unit
         }
@@ -622,7 +646,32 @@ fun ComposeScreen(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        if (state.draftSaveStatus != DraftSaveStatus.IDLE) {
+                        if (state.isStagingAttachments) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(12.dp),
+                                    strokeWidth = 1.75.dp,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    trackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.20f),
+                                    strokeCap = StrokeCap.Round,
+                                )
+                                Text(
+                                    text =
+                                        pluralStringResource(
+                                            id = R.plurals.compose_status_attaching,
+                                            count = state.stagingAttachments.size,
+                                            state.stagingAttachments.size,
+                                        ),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        } else if (state.draftSaveStatus != DraftSaveStatus.IDLE) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -656,7 +705,7 @@ fun ComposeScreen(
                 actions = {
                     ComposeTopBarActions(
                         discardEnabled = !state.isSending && !state.isLoading && state.hasContentOrDraft,
-                        sendControlsEnabled = !state.isSubmitting && !state.isLoading,
+                        sendControlsEnabled = !state.isSubmitting && !state.isLoading && !state.isStagingAttachments,
                         isSending = state.isSending,
                         onDiscard = { showDiscardDialog = true },
                         onScheduleSend = {
@@ -1172,11 +1221,40 @@ fun ComposeScreen(
                     )
                 }
 
-                // Inline attachment summary & type-specific attachment chips
-                if (state.attachments.isNotEmpty()) {
+                // Inline attachment summary & type-specific / live staging attachment chips
+                if (state.attachments.isNotEmpty() || state.stagingAttachments.isNotEmpty()) {
                     val formattedTotal =
-                        remember(state.totalAttachmentBytes) {
-                            formatFileSize(state.totalAttachmentBytes.toDouble())
+                        remember(state.totalDisplayedAttachmentBytes) {
+                            formatFileSize(state.totalDisplayedAttachmentBytes.toDouble())
+                        }
+                    val summaryText =
+                        when {
+                            state.attachments.isNotEmpty() && state.stagingAttachments.isNotEmpty() -> {
+                                stringResource(
+                                    R.string.compose_attachments_mixed_summary,
+                                    state.attachments.size,
+                                    state.stagingAttachments.size,
+                                    formattedTotal,
+                                )
+                            }
+
+                            state.stagingAttachments.isNotEmpty() -> {
+                                pluralStringResource(
+                                    id = R.plurals.compose_attachments_staging_only_summary,
+                                    count = state.stagingAttachments.size,
+                                    state.stagingAttachments.size,
+                                    formattedTotal,
+                                )
+                            }
+
+                            else -> {
+                                pluralStringResource(
+                                    id = R.plurals.compose_attachments_summary,
+                                    count = state.attachments.size,
+                                    state.attachments.size,
+                                    formattedTotal,
+                                )
+                            }
                         }
                     Column(
                         modifier =
@@ -1186,14 +1264,8 @@ fun ComposeScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
-                            text =
-                                pluralStringResource(
-                                    id = R.plurals.compose_attachments_summary,
-                                    count = state.attachments.size,
-                                    state.attachments.size,
-                                    formattedTotal,
-                                ),
-                            style = MaterialTheme.typography.labelMedium,
+                            text = summaryText,
+                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                             color =
                                 if (state.isAttachmentsOverLimit) {
                                     MaterialTheme.colorScheme.error
@@ -1211,6 +1283,12 @@ fun ComposeScreen(
                                     attachment = attachment,
                                     sizeBytes = state.attachmentSizes[attachment.path],
                                     onRemove = { viewModel.removeAttachment(attachment.path) },
+                                )
+                            }
+                            state.stagingAttachments.forEach { staging ->
+                                ComposeStagingAttachmentChip(
+                                    staging = staging,
+                                    onCancel = { viewModel.cancelStagingAttachment(staging.id) },
                                 )
                             }
                         }
@@ -1838,7 +1916,7 @@ private fun ComposeAttachmentChip(
             if (formattedSize != null) {
                 Text(
                     text = formattedSize,
-                    style = MaterialTheme.typography.labelSmall,
+                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                     color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.78f),
                     maxLines = 1,
                 )
@@ -1848,6 +1926,92 @@ private fun ComposeAttachmentChip(
                 contentDescription = stringResource(R.string.compose_remove_attachment),
                 modifier = Modifier.size(15.dp),
             )
+        }
+    }
+}
+
+@Composable
+internal fun ComposeStagingAttachmentChip(
+    staging: StagingAttachment,
+    onCancel: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val fallbackTitle = stringResource(R.string.inbox_attachment_badge)
+    val displayName = staging.filename.ifBlank { fallbackTitle }
+    val progressLabel =
+        when {
+            staging.totalBytes != null && staging.totalBytes > 0L -> {
+                "${formatFileSize(staging.bytesCopied.toDouble())} / ${formatFileSize(staging.totalBytes.toDouble())}"
+            }
+
+            staging.bytesCopied > 0L -> {
+                formatFileSize(staging.bytesCopied.toDouble())
+            }
+
+            else -> {
+                stringResource(R.string.compose_attachment_staging_starting)
+            }
+        }
+    val determinateProgress = staging.progress
+
+    Surface(
+        shape = StationeryIconBadgeShape,
+        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        modifier = modifier,
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (determinateProgress != null) {
+                CircularProgressIndicator(
+                    progress = { determinateProgress },
+                    modifier = Modifier.size(16.dp),
+                    strokeWidth = 2.dp,
+                    color = MaterialTheme.colorScheme.primary,
+                    trackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
+                    strokeCap = StrokeCap.Round,
+                )
+            } else {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(16.dp),
+                    strokeWidth = 2.dp,
+                    color = MaterialTheme.colorScheme.primary,
+                    trackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
+                    strokeCap = StrokeCap.Round,
+                )
+            }
+            Text(
+                text = displayName,
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = 156.dp),
+            )
+            Text(
+                text = progressLabel,
+                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = 1,
+            )
+            Box(
+                modifier =
+                    Modifier
+                        .sizeIn(minWidth = StationeryMinTouchTarget, minHeight = StationeryMinTouchTarget)
+                        .clip(CircleShape)
+                        .clickable(role = Role.Button, onClick = onCancel),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = stringResource(R.string.compose_cancel_staging_attachment, displayName),
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
         }
     }
 }
@@ -1983,110 +2147,5 @@ private fun FormatToggleButton(
                 content()
             }
         }
-    }
-}
-
-internal sealed interface AttachmentCopyResult {
-    data class Added(
-        val attachment: OutgoingAttachment,
-        val sizeBytes: Long,
-    ) : AttachmentCopyResult
-
-    data class Oversized(
-        val filename: String,
-    ) : AttachmentCopyResult
-
-    data class Unreadable(
-        val filename: String,
-    ) : AttachmentCopyResult
-}
-
-private class AttachmentTooLargeException : Exception()
-
-private fun sanitizeAttachmentFilename(raw: String?): String {
-    val cleaned =
-        raw
-            ?.substringAfterLast('/')
-            ?.substringAfterLast('\\')
-            ?.trim()
-            ?.filterNot { it.code < 0x20 }
-    return cleaned?.takeIf { it.isNotBlank() && it != "." && it != ".." } ?: "attachment"
-}
-
-private fun copyUriToAttachmentCache(
-    context: Context,
-    uri: Uri,
-): AttachmentCopyResult {
-    val resolver = context.contentResolver
-    val mimeType = resolver.getType(uri) ?: "application/octet-stream"
-    var rawFilename: String? = null
-    var declaredSize: Long? = null
-    runCatching {
-        resolver
-            .query(
-                uri,
-                arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
-                null,
-                null,
-                null,
-            )?.use { cursor ->
-                if (cursor.moveToFirst()) {
-                    val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                    if (nameIdx >= 0 && !cursor.isNull(nameIdx)) {
-                        rawFilename = cursor.getString(nameIdx)
-                    }
-                    val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
-                    if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) {
-                        val size = cursor.getLong(sizeIdx)
-                        if (size >= 0L) {
-                            declaredSize = size
-                        }
-                    }
-                }
-            }
-    }
-    val filename = sanitizeAttachmentFilename(rawFilename)
-    if (declaredSize != null && declaredSize!! > MAX_COMPOSE_ATTACHMENT_BYTES) {
-        return AttachmentCopyResult.Oversized(filename)
-    }
-
-    val dir = ComposeAttachmentStaging.pickedDir(context)
-    val dest = File(dir, "${UUID.randomUUID()}_$filename")
-    return try {
-        var total = 0L
-        val stream = resolver.openInputStream(uri)
-        if (stream == null) {
-            dest.delete()
-            return AttachmentCopyResult.Unreadable(filename)
-        }
-        stream.use { input ->
-            dest.outputStream().use { output ->
-                val buffer = ByteArray(16 * 1024)
-                while (true) {
-                    val read = input.read(buffer)
-                    if (read <= 0) break
-                    total += read
-                    if (total > MAX_COMPOSE_ATTACHMENT_BYTES) {
-                        throw AttachmentTooLargeException()
-                    }
-                    output.write(buffer, 0, read)
-                }
-            }
-        }
-        AttachmentCopyResult.Added(
-            attachment =
-                OutgoingAttachment(
-                    path = dest.absolutePath,
-                    filename = filename,
-                    mimeType = mimeType,
-                ),
-            sizeBytes = total,
-        )
-    } catch (_: AttachmentTooLargeException) {
-        dest.delete()
-        AttachmentCopyResult.Oversized(filename)
-    } catch (_: Exception) {
-        dest.delete()
-        AttachmentCopyResult.Unreadable(filename)
     }
 }
