@@ -428,6 +428,7 @@
     <string name="account_switcher_title">切换账户</string>
     <string name="inbox_cd_cancel_selection">取消选择</string>
     <string name="inbox_cd_select_all">全选</string>
+    <string name="inbox_cd_more_actions">更多操作</string>
     <string name="inbox_move_to_folder">移至文件夹</string>
     <string name="inbox_move_empty">暂无可用文件夹</string>
     <string name="inbox_move_multi_account_note">所选会话属于多个账户，仅可移至通用文件夹。</string>

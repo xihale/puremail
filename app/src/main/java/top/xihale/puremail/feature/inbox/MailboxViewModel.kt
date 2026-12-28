@@ -1861,6 +1861,150 @@ class MailboxViewModel(
         }
     }
 
+    private data class PinStateSnapshot(
+        val pinnedThreads: List<ThreadSummary>,
+        val displayItems: List<InboxListItem>,
+        val threads: List<ThreadSummary>,
+        val rawThreadCount: Int,
+    )
+
+    private fun applyOptimisticPinChange(
+        targets: List<ThreadSummary>,
+        shouldPin: Boolean,
+    ): PinStateSnapshot {
+        val snapshot =
+            _uiState.value.let { current ->
+                PinStateSnapshot(
+                    pinnedThreads = current.pinnedThreads,
+                    displayItems = current.displayItems,
+                    threads = current.threads,
+                    rawThreadCount = current.rawThreadCount,
+                )
+            }
+        if (targets.isEmpty()) return snapshot
+        val targetKeys = targets.mapTo(HashSet()) { it.key }
+        val nowMs = System.currentTimeMillis().toDouble()
+        val isInbox = isInboxScope(_uiState.value.scope)
+        val isPinnedFilterActive = currentThreadFilter().pinned
+
+        if (!isInbox) {
+            updateThreadsLocally(targetKeys) { t ->
+                t.copy(
+                    isPinned = shouldPin,
+                    pinnedAt = if (shouldPin) nowMs else null,
+                )
+            }
+            return snapshot
+        }
+
+        _uiState.update { current ->
+            if (shouldPin) {
+                val updatedItems = ArrayList<InboxListItem>(current.displayItems.size)
+                for (item in current.displayItems) {
+                    when (item) {
+                        is InboxListItem.SingleThread -> {
+                            if (item.thread.key !in targetKeys) {
+                                updatedItems.add(item)
+                            }
+                        }
+
+                        is InboxListItem.BurstBundle -> {
+                            val remaining = item.threads.filter { it.key !in targetKeys }
+                            when {
+                                remaining.isEmpty() -> {
+                                    // Drop empty bundle after pinning all members
+                                }
+
+                                remaining.size == item.threads.size -> {
+                                    updatedItems.add(item)
+                                }
+
+                                else -> {
+                                    updatedItems.add(
+                                        item.copy(
+                                            threads = remaining,
+                                            totalCount = remaining.size,
+                                            unreadCount = remaining.count { it.unreadCount > 0 },
+                                        ),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                val existingPinnedKeys = current.pinnedThreads.mapTo(HashSet()) { it.key }
+                val newlyPinned =
+                    targets
+                        .filter { it.key !in existingPinnedKeys }
+                        .map { it.copy(isPinned = true, pinnedAt = nowMs) }
+                val updatedExistingPinned =
+                    current.pinnedThreads.map { pinned ->
+                        if (pinned.key in targetKeys) {
+                            pinned.copy(isPinned = true, pinnedAt = pinned.pinnedAt ?: nowMs)
+                        } else {
+                            pinned
+                        }
+                    }
+                val updatedThreads = flattenDisplayItems(updatedItems)
+                current.copy(
+                    displayItems = updatedItems,
+                    pinnedThreads = newlyPinned + updatedExistingPinned,
+                    threads = updatedThreads,
+                    rawThreadCount = updatedThreads.size,
+                )
+            } else {
+                val updatedPinned = current.pinnedThreads.filter { it.key !in targetKeys }
+                val updatedItems =
+                    if (isPinnedFilterActive) {
+                        current.displayItems
+                    } else {
+                        val existingDisplayKeys =
+                            current.displayItems
+                                .asSequence()
+                                .flatMap { it.memberThreads.asSequence() }
+                                .mapTo(HashSet()) { it.key }
+                        val restoredItems =
+                            targets
+                                .filter { it.key !in existingDisplayKeys }
+                                .map {
+                                    InboxListItem.SingleThread(
+                                        it.copy(isPinned = false, pinnedAt = null),
+                                    )
+                                }
+                        (current.displayItems + restoredItems).sortedByDescending { item ->
+                            when (item) {
+                                is InboxListItem.SingleThread -> item.thread.lastReceivedAt
+                                is InboxListItem.BurstBundle -> item.windowEnd
+                            }
+                        }
+                    }
+                val updatedThreads = flattenDisplayItems(updatedItems)
+                current.copy(
+                    displayItems = updatedItems,
+                    pinnedThreads = updatedPinned,
+                    threads = updatedThreads,
+                    rawThreadCount = updatedThreads.size,
+                )
+            }
+        }
+        return snapshot
+    }
+
+    private fun restorePinStateSnapshot(
+        expectedGeneration: Long,
+        snapshot: PinStateSnapshot,
+    ) {
+        if (scopeGeneration != expectedGeneration) return
+        _uiState.update { current ->
+            current.copy(
+                pinnedThreads = snapshot.pinnedThreads,
+                displayItems = snapshot.displayItems,
+                threads = snapshot.threads,
+                rawThreadCount = snapshot.rawThreadCount,
+            )
+        }
+    }
+
     fun togglePin(
         thread: ThreadSummary,
         pinnedUndoMessage: String = "Pinned to top",
@@ -1868,6 +2012,8 @@ class MailboxViewModel(
     ) {
         val shouldPin = !thread.isPinned
         val undoMessage = if (shouldPin) pinnedUndoMessage else unpinnedUndoMessage
+        val expectedGeneration = scopeGeneration
+        val snapshot = applyOptimisticPinChange(listOf(thread), shouldPin)
         viewModelScope.launch {
             runSuspendCatching {
                 mailRepository.setThreadsKeywordsWithUndo(
@@ -1878,7 +2024,10 @@ class MailboxViewModel(
                 )
             }.onSuccess {
                 requestSoftReload()
-            }.onFailure { err -> reportError(err, R.string.thread_error_update_pin) }
+            }.onFailure { err ->
+                restorePinStateSnapshot(expectedGeneration, snapshot)
+                reportError(err, R.string.thread_error_update_pin)
+            }
         }
     }
 
@@ -2127,6 +2276,8 @@ class MailboxViewModel(
                 selected.size == 1 -> "Unpinned"
                 else -> "Unpinned ${selected.size}"
             }
+        val expectedGeneration = scopeGeneration
+        val snapshot = applyOptimisticPinChange(selected, shouldPin)
         clearSelection()
         viewModelScope.launch {
             runSuspendCatching {
@@ -2138,7 +2289,10 @@ class MailboxViewModel(
                 )
             }.onSuccess {
                 requestSoftReload()
-            }.onFailure { err -> reportError(err, R.string.thread_error_update_pin) }
+            }.onFailure { err ->
+                restorePinStateSnapshot(expectedGeneration, snapshot)
+                reportError(err, R.string.thread_error_update_pin)
+            }
         }
     }
 

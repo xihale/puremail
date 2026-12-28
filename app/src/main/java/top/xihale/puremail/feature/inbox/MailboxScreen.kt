@@ -45,12 +45,15 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Menu
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.DrawerState
 import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FloatingActionButton
@@ -65,6 +68,7 @@ import androidx.compose.material3.InputChipDefaults
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -165,6 +169,7 @@ import top.xihale.puremail.ui.components.StationeryIconButton
 import top.xihale.puremail.ui.components.StationeryInputShape
 import top.xihale.puremail.ui.components.StationeryMinTouchTarget
 import top.xihale.puremail.ui.components.StationeryModalBottomSheet
+import top.xihale.puremail.ui.components.StationeryPaperCard
 import top.xihale.puremail.ui.components.UndoSnackbarEffect
 import top.xihale.puremail.ui.components.displayLabel
 import top.xihale.puremail.ui.components.editorialHairlineColor
@@ -1216,9 +1221,10 @@ fun MailboxScreen(
                                     val unpinnedUndoMsg = stringResource(R.string.inbox_undo_unpinned)
                                     val unsnoozeUndoMsg = stringResource(R.string.snoozed_undo_unsnoozed)
                                     val rowPlacementSpec = PureMailMotion.defaultSpatialSpec<IntOffset>()
+                                    val isPinnedSectionCollapsible =
+                                        !(isFilterActive && effectiveFilterCriteria.pinned)
                                     val isPinnedExpanded =
-                                        !settings.pinnedSectionCollapsed ||
-                                            (isFilterActive && effectiveFilterCriteria.pinned)
+                                        !settings.pinnedSectionCollapsed || !isPinnedSectionCollapsible
 
                                     LazyColumn(
                                         state = listState,
@@ -1261,9 +1267,12 @@ fun MailboxScreen(
                                                 PinnedSectionHeader(
                                                     count = uiState.pinnedThreads.size,
                                                     expanded = isPinnedExpanded,
+                                                    collapsible = isPinnedSectionCollapsible,
                                                     onToggle = {
-                                                        haptics.segmentTick()
-                                                        viewModel.togglePinnedSectionCollapsed()
+                                                        if (isPinnedSectionCollapsible) {
+                                                            haptics.segmentTick()
+                                                            viewModel.togglePinnedSectionCollapsed()
+                                                        }
                                                     },
                                                 )
                                             }
@@ -1363,9 +1372,10 @@ fun MailboxScreen(
                                                                 fadeOutSpec = null,
                                                             )
                                                         }
-                                                    Surface(
+                                                    StationeryPaperCard(
                                                         shape = MaterialTheme.shapes.medium,
-                                                        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                                                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                                                        border = thingsPaperBorder(),
                                                         shadowElevation = thingsPaperShadowElevation(),
                                                         modifier =
                                                             pinnedItemModifier
@@ -1905,6 +1915,12 @@ fun MailboxScreen(
                                     val scope = uiState.scope as? ThreadScope.Mailbox ?: return@remember false
                                     mailboxes.firstOrNull { it.id == scope.mailboxId }?.role == MailboxRole.JUNK
                                 }
+                            var overflowExpanded by remember { mutableStateOf(false) }
+                            LaunchedEffect(uiState.isSelectionMode) {
+                                if (!uiState.isSelectionMode) {
+                                    overflowExpanded = false
+                                }
+                            }
                             HorizontalFloatingToolbar(
                                 expanded = true,
                                 colors =
@@ -1941,40 +1957,6 @@ fun MailboxScreen(
                                 ) {
                                     Icon(Icons.Outlined.DeleteOutline, contentDescription = stringResource(R.string.inbox_action_delete))
                                 }
-                                if (isViewingJunkMailbox) {
-                                    IconButton(
-                                        onClick = {
-                                            haptics.confirm()
-                                            viewModel.batchMarkNotSpam { count ->
-                                                if (count == 1) {
-                                                    resources.getString(R.string.inbox_undo_marked_not_spam)
-                                                } else {
-                                                    resources.getQuantityString(R.plurals.inbox_undo_marked_not_spam_count, count, count)
-                                                }
-                                            }
-                                        },
-                                    ) {
-                                        Icon(Icons.Outlined.Inbox, contentDescription = stringResource(R.string.spam_action_not_spam))
-                                    }
-                                } else {
-                                    IconButton(
-                                        onClick = {
-                                            haptics.reject()
-                                            viewModel.batchReportSpam { count ->
-                                                if (count == 1) {
-                                                    resources.getString(R.string.inbox_undo_reported_spam)
-                                                } else {
-                                                    resources.getQuantityString(R.plurals.inbox_undo_reported_spam_count, count, count)
-                                                }
-                                            }
-                                        },
-                                    ) {
-                                        Icon(
-                                            Icons.Outlined.ReportGmailerrorred,
-                                            contentDescription = stringResource(R.string.spam_action_report),
-                                        )
-                                    }
-                                }
                                 IconButton(
                                     onClick = {
                                         haptics.segmentTick()
@@ -2006,28 +1988,6 @@ fun MailboxScreen(
                                 IconButton(
                                     onClick = {
                                         haptics.segmentTick()
-                                        viewModel.batchToggleFlag { shouldFlag, count ->
-                                            if (shouldFlag) {
-                                                if (count == 1) {
-                                                    resources.getString(R.string.inbox_undo_flagged)
-                                                } else {
-                                                    resources.getQuantityString(R.plurals.inbox_undo_flagged_count, count, count)
-                                                }
-                                            } else {
-                                                if (count == 1) {
-                                                    resources.getString(R.string.inbox_undo_unflagged)
-                                                } else {
-                                                    resources.getQuantityString(R.plurals.inbox_undo_unflagged_count, count, count)
-                                                }
-                                            }
-                                        }
-                                    },
-                                ) {
-                                    Icon(Icons.Outlined.StarOutline, contentDescription = stringResource(R.string.inbox_action_toggle_flag))
-                                }
-                                IconButton(
-                                    onClick = {
-                                        haptics.segmentTick()
                                         viewModel.batchTogglePin { shouldPin, count ->
                                             if (shouldPin) {
                                                 if (count == 1) {
@@ -2053,23 +2013,139 @@ fun MailboxScreen(
                                             ),
                                     )
                                 }
-                                IconButton(
-                                    onClick = {
-                                        haptics.segmentTick()
-                                        viewModel.openMoveSheetForSelection()
-                                    },
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Outlined.DriveFileMove,
-                                        contentDescription =
-                                            stringResource(
-                                                if (hasMultipleSelectedAccounts) {
-                                                    R.string.inbox_move_to_folder
-                                                } else {
-                                                    R.string.inbox_action_move
+                                Box {
+                                    IconButton(
+                                        onClick = {
+                                            haptics.segmentTick()
+                                            overflowExpanded = true
+                                        },
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.MoreVert,
+                                            contentDescription = stringResource(R.string.inbox_cd_more_actions),
+                                        )
+                                    }
+                                    DropdownMenu(
+                                        expanded = overflowExpanded,
+                                        onDismissRequest = { overflowExpanded = false },
+                                    ) {
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.inbox_action_toggle_flag)) },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.StarOutline,
+                                                    contentDescription = null,
+                                                )
+                                            },
+                                            onClick = {
+                                                overflowExpanded = false
+                                                haptics.segmentTick()
+                                                viewModel.batchToggleFlag { shouldFlag, count ->
+                                                    if (shouldFlag) {
+                                                        if (count == 1) {
+                                                            resources.getString(R.string.inbox_undo_flagged)
+                                                        } else {
+                                                            resources.getQuantityString(
+                                                                R.plurals.inbox_undo_flagged_count,
+                                                                count,
+                                                                count,
+                                                            )
+                                                        }
+                                                    } else {
+                                                        if (count == 1) {
+                                                            resources.getString(R.string.inbox_undo_unflagged)
+                                                        } else {
+                                                            resources.getQuantityString(
+                                                                R.plurals.inbox_undo_unflagged_count,
+                                                                count,
+                                                                count,
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                        )
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    stringResource(
+                                                        if (hasMultipleSelectedAccounts) {
+                                                            R.string.inbox_move_to_folder
+                                                        } else {
+                                                            R.string.inbox_action_move
+                                                        },
+                                                    ),
+                                                )
+                                            },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = Icons.AutoMirrored.Outlined.DriveFileMove,
+                                                    contentDescription = null,
+                                                )
+                                            },
+                                            onClick = {
+                                                overflowExpanded = false
+                                                haptics.segmentTick()
+                                                viewModel.openMoveSheetForSelection()
+                                            },
+                                        )
+                                        if (isViewingJunkMailbox) {
+                                            DropdownMenuItem(
+                                                text = { Text(stringResource(R.string.spam_action_not_spam)) },
+                                                leadingIcon = {
+                                                    Icon(
+                                                        imageVector = Icons.Outlined.Inbox,
+                                                        contentDescription = null,
+                                                    )
                                                 },
-                                            ),
-                                    )
+                                                onClick = {
+                                                    overflowExpanded = false
+                                                    haptics.confirm()
+                                                    viewModel.batchMarkNotSpam { count ->
+                                                        if (count == 1) {
+                                                            resources.getString(R.string.inbox_undo_marked_not_spam)
+                                                        } else {
+                                                            resources.getQuantityString(
+                                                                R.plurals.inbox_undo_marked_not_spam_count,
+                                                                count,
+                                                                count,
+                                                            )
+                                                        }
+                                                    }
+                                                },
+                                            )
+                                        } else {
+                                            DropdownMenuItem(
+                                                text = { Text(stringResource(R.string.spam_action_report)) },
+                                                leadingIcon = {
+                                                    Icon(
+                                                        imageVector = Icons.Outlined.ReportGmailerrorred,
+                                                        contentDescription = null,
+                                                    )
+                                                },
+                                                colors =
+                                                    MenuDefaults.itemColors(
+                                                        textColor = MaterialTheme.colorScheme.error,
+                                                        leadingIconColor = MaterialTheme.colorScheme.error,
+                                                    ),
+                                                onClick = {
+                                                    overflowExpanded = false
+                                                    haptics.reject()
+                                                    viewModel.batchReportSpam { count ->
+                                                        if (count == 1) {
+                                                            resources.getString(R.string.inbox_undo_reported_spam)
+                                                        } else {
+                                                            resources.getQuantityString(
+                                                                R.plurals.inbox_undo_reported_spam_count,
+                                                                count,
+                                                                count,
+                                                            )
+                                                        }
+                                                    }
+                                                },
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -3346,6 +3422,7 @@ private fun SheetPaperItem(
 internal fun PinnedSectionHeader(
     count: Int,
     expanded: Boolean,
+    collapsible: Boolean = true,
     onToggle: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -3368,11 +3445,16 @@ internal fun PinnedSectionHeader(
             modifier
                 .fillMaxWidth()
                 .heightIn(min = StationeryMinTouchTarget)
-                .semantics {
-                    heading()
-                    stateDescription = stateDesc
-                }.clickable(role = Role.Button, onClick = onToggle)
-                .padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.xs),
+                .semantics { heading() }
+                .then(
+                    if (collapsible) {
+                        Modifier
+                            .semantics { stateDescription = stateDesc }
+                            .clickable(role = Role.Button, onClick = onToggle)
+                    } else {
+                        Modifier
+                    },
+                ).padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.xs),
     ) {
         Icon(
             imageVector = Icons.Rounded.PushPin,
@@ -3393,15 +3475,17 @@ internal fun PinnedSectionHeader(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(Modifier.weight(1f))
-        Icon(
-            imageVector = Icons.Rounded.ExpandMore,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier =
-                Modifier
-                    .size(20.dp)
-                    .graphicsLayer { rotationZ = chevronRotation },
-        )
+        if (collapsible) {
+            Icon(
+                imageVector = Icons.Rounded.ExpandMore,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier =
+                    Modifier
+                        .size(20.dp)
+                        .graphicsLayer { rotationZ = chevronRotation },
+            )
+        }
     }
 }
 

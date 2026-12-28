@@ -447,4 +447,37 @@ class InboxAndHeaderSemanticsTest {
             .assert(isHeading())
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, collapsedDesc))
     }
+
+    @Test
+    fun pinnedSectionHeader_disablesClickAndStateDescriptionWhenNotCollapsible() {
+        var collapsible by mutableStateOf(true)
+        var toggleCount = 0
+
+        composeRule.setContent {
+            MaterialTheme {
+                PinnedSectionHeader(
+                    count = 2,
+                    expanded = true,
+                    collapsible = collapsible,
+                    onToggle = { toggleCount += 1 },
+                )
+            }
+        }
+
+        val pinnedLabel = resString(R.string.inbox_section_pinned)
+        composeRule
+            .onNodeWithText(pinnedLabel)
+            .assert(hasClickAction())
+            .performClick()
+        assertEquals(1, toggleCount)
+
+        collapsible = false
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithText(pinnedLabel)
+            .assert(hasClickAction().not())
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.StateDescription))
+        assertEquals(1, toggleCount)
+    }
 }

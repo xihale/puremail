@@ -1948,4 +1948,223 @@ class MailboxViewModelTest {
                 },
             )
         }
+
+    @Test
+    fun togglePinOptimisticallyRepartitionsAndRollsBackOnFailure() =
+        runTest {
+            val delegate = FakeMailCoreGateway(seedSampleData = true)
+            var shouldFailPin = false
+            val gateway =
+                object : MailCoreGateway by delegate {
+                    override suspend fun setThreadsKeywords(
+                        threads: List<ThreadKey>,
+                        add: List<Keyword>,
+                        remove: List<Keyword>,
+                    ): List<String> {
+                        if (shouldFailPin) {
+                            throw IllegalStateException("Simulated pin failure")
+                        }
+                        return delegate.setThreadsKeywords(threads, add, remove)
+                    }
+                }
+            val settings = InMemorySettingsRepository()
+            val undoManager = UndoManager(scope = backgroundScope, defaultHoldMs = 5_000L)
+            val repo =
+                MailRepository(
+                    gateway = gateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settings,
+                    undoManager = undoManager,
+                    scope = backgroundScope,
+                )
+            repo.boot()
+
+            val vm = MailboxViewModel(repo, settings)
+            advanceUntilIdle()
+
+            val target =
+                vm.uiState.value.threads
+                    .first()
+            val initialDisplayKeys =
+                vm.uiState.value.displayItems
+                    .flatMap { it.memberThreads }
+                    .map { it.key }
+
+            // Optimistic pin updates immediately before coroutine completion
+            vm.togglePin(target)
+            assertEquals(
+                listOf(target.key),
+                vm.uiState.value.pinnedThreads
+                    .map { it.key },
+            )
+            assertTrue(
+                vm.uiState.value.pinnedThreads
+                    .first()
+                    .isPinned,
+            )
+            assertFalse(
+                vm.uiState.value.displayItems
+                    .flatMap { it.memberThreads }
+                    .any { it.key == target.key },
+            )
+            advanceUntilIdle()
+            assertEquals(
+                listOf(target.key),
+                vm.uiState.value.pinnedThreads
+                    .map { it.key },
+            )
+
+            // Optimistic unpin fails and rolls back to pinnedThreads
+            val pinnedTarget =
+                vm.uiState.value.pinnedThreads
+                    .first()
+            shouldFailPin = true
+            vm.togglePin(pinnedTarget)
+            // Immediately unpinned optimistically
+            assertTrue(
+                vm.uiState.value.pinnedThreads
+                    .isEmpty(),
+            )
+            assertTrue(
+                vm.uiState.value.displayItems
+                    .flatMap { it.memberThreads }
+                    .any { it.key == pinnedTarget.key },
+            )
+            // After failure, local state rolls back
+            advanceUntilIdle()
+            assertEquals(
+                listOf(pinnedTarget.key),
+                vm.uiState.value.pinnedThreads
+                    .map { it.key },
+            )
+            assertFalse(
+                vm.uiState.value.displayItems
+                    .flatMap { it.memberThreads }
+                    .any { it.key == pinnedTarget.key },
+            )
+            assertEquals(R.string.thread_error_update_pin, vm.uiState.value.errorMessageRes)
+
+            // Now allow unpin to succeed and verify optimistic pin failure rollback too
+            shouldFailPin = false
+            vm.togglePin(pinnedTarget)
+            advanceUntilIdle()
+            assertEquals(
+                initialDisplayKeys,
+                vm.uiState.value.displayItems
+                    .flatMap { it.memberThreads }
+                    .map { it.key },
+            )
+
+            shouldFailPin = true
+            vm.togglePin(target)
+            assertEquals(
+                listOf(target.key),
+                vm.uiState.value.pinnedThreads
+                    .map { it.key },
+            )
+            advanceUntilIdle()
+            assertTrue(
+                vm.uiState.value.pinnedThreads
+                    .isEmpty(),
+            )
+            assertEquals(
+                initialDisplayKeys,
+                vm.uiState.value.displayItems
+                    .flatMap { it.memberThreads }
+                    .map { it.key },
+            )
+        }
+
+    @Test
+    fun batchTogglePinOptimisticallyRepartitionsAndRollsBackOnFailure() =
+        runTest {
+            val delegate = FakeMailCoreGateway(seedSampleData = true)
+            var shouldFailPin = false
+            val gateway =
+                object : MailCoreGateway by delegate {
+                    override suspend fun setThreadsKeywords(
+                        threads: List<ThreadKey>,
+                        add: List<Keyword>,
+                        remove: List<Keyword>,
+                    ): List<String> {
+                        if (shouldFailPin) {
+                            throw IllegalStateException("Simulated batch pin failure")
+                        }
+                        return delegate.setThreadsKeywords(threads, add, remove)
+                    }
+                }
+            val settings = InMemorySettingsRepository()
+            val undoManager = UndoManager(scope = backgroundScope, defaultHoldMs = 5_000L)
+            val repo =
+                MailRepository(
+                    gateway = gateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settings,
+                    undoManager = undoManager,
+                    scope = backgroundScope,
+                )
+            repo.boot()
+
+            val vm = MailboxViewModel(repo, settings)
+            advanceUntilIdle()
+
+            val targets =
+                vm.uiState.value.threads
+                    .take(2)
+            assertEquals(2, targets.size)
+            val targetKeys = targets.map { it.key }.toSet()
+
+            // Optimistic batch pin succeeds
+            targets.forEach { vm.toggleSelection(it.key) }
+            vm.batchTogglePin()
+            assertEquals(
+                targetKeys,
+                vm.uiState.value.pinnedThreads
+                    .map { it.key }
+                    .toSet(),
+            )
+            assertTrue(
+                vm.uiState.value.displayItems
+                    .flatMap { it.memberThreads }
+                    .none { it.key in targetKeys },
+            )
+            assertFalse(vm.uiState.value.isSelectionMode)
+            advanceUntilIdle()
+            assertEquals(
+                targetKeys,
+                vm.uiState.value.pinnedThreads
+                    .map { it.key }
+                    .toSet(),
+            )
+
+            // Optimistic batch unpin fails and rolls back
+            shouldFailPin = true
+            vm.uiState.value.pinnedThreads
+                .forEach { vm.toggleSelection(it.key) }
+            vm.batchTogglePin()
+            assertTrue(
+                vm.uiState.value.pinnedThreads
+                    .isEmpty(),
+            )
+            assertTrue(
+                targetKeys.all { key ->
+                    vm.uiState.value.displayItems
+                        .flatMap { it.memberThreads }
+                        .any { it.key == key }
+                },
+            )
+            advanceUntilIdle()
+            assertEquals(
+                targetKeys,
+                vm.uiState.value.pinnedThreads
+                    .map { it.key }
+                    .toSet(),
+            )
+            assertTrue(
+                vm.uiState.value.displayItems
+                    .flatMap { it.memberThreads }
+                    .none { it.key in targetKeys },
+            )
+            assertEquals(R.string.thread_error_update_pin, vm.uiState.value.errorMessageRes)
+        }
 }
