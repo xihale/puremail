@@ -9,6 +9,7 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import top.xihale.puremail.core.Draft
@@ -219,5 +220,41 @@ class LocalDraftFallbackStoreTest {
                 repo.localFallbackDrafts.value,
             )
             assertEquals(listOf("Drain on refresh", "Drain on foreground"), baseGateway.savedDrafts.map { it.subject })
+        }
+
+    @Test
+    fun `followUpAtMillis persists across reload and toCoreDraft while legacy JSON defaults to null`() =
+        runTest(testDispatcher) {
+            val dir = createTempDirectory("puremail-draft-followup-test").toFile()
+            try {
+                val followUpAt = 1_900_000_000_000L
+                val store1 = FileLocalDraftFallbackStore(dir)
+                val withFollowUp =
+                    LocalFallbackDraft(
+                        id = "local-fu-1",
+                        accountId = "acc-1",
+                        subject = "Check in",
+                        body = "Following up",
+                        followUpAtMillis = followUpAt,
+                        updatedAtMs = 3_000L,
+                    )
+                store1.upsert(withFollowUp)
+
+                val reloaded = FileLocalDraftFallbackStore(dir).load().single()
+                assertEquals(followUpAt, reloaded.followUpAtMillis)
+                assertEquals(followUpAt, reloaded.toCoreDraft().followUpAt)
+
+                // Legacy JSON without followUpAtMillis field deserializes cleanly to null.
+                val legacyFile = File(dir, FileLocalDraftFallbackStore.DEFAULT_FILE_NAME)
+                legacyFile.writeText(
+                    """[{"id":"legacy-1","accountId":"acc-1","subject":"Old draft","body":"Hello","updatedAtMs":1000}]""",
+                )
+                val legacyLoaded = FileLocalDraftFallbackStore(dir).load().single()
+                assertEquals("legacy-1", legacyLoaded.id)
+                assertNull(legacyLoaded.followUpAtMillis)
+                assertNull(legacyLoaded.toCoreDraft().followUpAt)
+            } finally {
+                dir.deleteRecursively()
+            }
         }
 }

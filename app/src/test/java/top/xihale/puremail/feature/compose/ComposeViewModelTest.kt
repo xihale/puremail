@@ -4666,6 +4666,141 @@ class ComposeViewModelTest {
         }
 
     @Test
+    fun `setFollowUpReminder and clearFollowUpReminder mark unsaved changes and trigger autosave`() =
+        runTest(testDispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settings = InMemorySettingsRepository()
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+            repo.boot()
+            advanceUntilIdle()
+
+            val vm =
+                ComposeViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    savedStateHandle = SavedStateHandle(),
+                    operationScope = backgroundScope,
+                    ioDispatcher = testDispatcher,
+                    autosaveDebounceMs = 50L,
+                )
+            advanceUntilIdle()
+
+            vm.updateSubject("Draft with follow-up")
+            advanceTimeBy(100L)
+            advanceUntilIdle()
+            assertFalse(vm.uiState.value.hasUnsavedChanges)
+            assertEquals(1, gateway.savedDrafts.size)
+
+            // Updating only the follow-up reminder must mark hasUnsavedChanges and autosave.
+            val followUpAt = System.currentTimeMillis() + 86_400_000L
+            vm.setFollowUpReminder(followUpAt)
+            assertTrue(vm.uiState.value.hasUnsavedChanges)
+            advanceTimeBy(100L)
+            advanceUntilIdle()
+            assertFalse(vm.uiState.value.hasUnsavedChanges)
+            assertEquals(2, gateway.savedDrafts.size)
+            assertEquals(followUpAt, gateway.savedDrafts.last().followUpAt)
+
+            // Clearing the follow-up reminder must also mark hasUnsavedChanges and autosave.
+            vm.clearFollowUpReminder()
+            assertTrue(vm.uiState.value.hasUnsavedChanges)
+            advanceTimeBy(100L)
+            advanceUntilIdle()
+            assertFalse(vm.uiState.value.hasUnsavedChanges)
+            assertEquals(3, gateway.savedDrafts.size)
+            assertNull(gateway.savedDrafts.last().followUpAt)
+        }
+
+    @Test
+    fun `offline local fallback draft preserves followUpAtMillis across save and restore`() =
+        runTest(testDispatcher) {
+            val baseGateway = FakeMailCoreGateway(seedSampleData = true)
+            val offlineGateway =
+                object : MailCoreGateway by baseGateway {
+                    override suspend fun saveDraft(draft: Draft): Unit = throw MailCoreException.InvalidInput("offline")
+                }
+            val fallbackStore = InMemoryLocalDraftFallbackStore()
+            val settings = InMemorySettingsRepository()
+            val repo =
+                MailRepository(
+                    gateway = offlineGateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settings,
+                    undoManager = UndoManager(backgroundScope),
+                    scope = backgroundScope,
+                    ioDispatcher = testDispatcher,
+                    localDraftFallbackStore = fallbackStore,
+                )
+            repo.boot()
+            advanceUntilIdle()
+
+            val vm1 =
+                ComposeViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    savedStateHandle = SavedStateHandle(),
+                    operationScope = backgroundScope,
+                    ioDispatcher = testDispatcher,
+                    autosaveDebounceMs = 50L,
+                )
+            advanceUntilIdle()
+
+            val followUpAt = System.currentTimeMillis() + 172_800_000L
+            vm1.updateSubject("Offline follow-up draft")
+            vm1.setFollowUpReminder(followUpAt)
+            advanceTimeBy(100L)
+            advanceUntilIdle()
+
+            val savedFallback = fallbackStore.drafts.value.single()
+            assertEquals(followUpAt, savedFallback.followUpAtMillis)
+
+            val vm2 =
+                ComposeViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    initialParams = ComposeInitialParams(mode = ComposeMode.EDIT_DRAFT, localDraftId = savedFallback.id),
+                    savedStateHandle = SavedStateHandle(),
+                    operationScope = backgroundScope,
+                    ioDispatcher = testDispatcher,
+                )
+            advanceUntilIdle()
+            assertEquals(followUpAt, vm2.uiState.value.followUpAtMillis)
+        }
+
+    @Test
+    fun `send rejects elapsed followUpAtMillis with localized inline error`() =
+        runTest(testDispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settings = InMemorySettingsRepository()
+            settings.setUndoSendDelaySeconds(0)
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+            repo.boot()
+            advanceUntilIdle()
+
+            val vm =
+                ComposeViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    savedStateHandle = SavedStateHandle(),
+                    operationScope = backgroundScope,
+                    ioDispatcher = testDispatcher,
+                )
+            advanceUntilIdle()
+
+            vm.updateRecipientInput(RecipientField.TO, "maya@design.studio,")
+            vm.updateSubject("Stale follow-up")
+            vm.updateBody("Sending after reminder elapsed.")
+            vm.setFollowUpReminder(System.currentTimeMillis() - 60_000L)
+
+            vm.send()
+            advanceUntilIdle()
+
+            assertTrue(gateway.sentDrafts.isEmpty())
+            assertEquals(ComposeStatus.Editing, vm.uiState.value.status)
+            assertEquals(R.string.compose_follow_up_past_time_error, vm.uiState.value.errorResId)
+        }
+
+    @Test
     fun `stagePickedSources throttles progress to 100ms monotonic window without emitting uiState churn`() =
         runTest(testDispatcher) {
             val stagingRoot = createTempDirectory("compose-staging-throttle").toFile()

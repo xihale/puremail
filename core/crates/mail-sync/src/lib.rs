@@ -1639,7 +1639,18 @@ impl Engine {
     }
 
     pub fn set_reminder(&self, email_id: i64, remind_at: i64) -> Result<()> {
-        let changed = self.store.set_reminder(email_id, remind_at)?;
+        self.set_reminder_with_kind(email_id, remind_at, mail_model::ReminderKind::Snooze)
+    }
+
+    pub fn set_reminder_with_kind(
+        &self,
+        email_id: i64,
+        remind_at: i64,
+        kind: mail_model::ReminderKind,
+    ) -> Result<()> {
+        let changed = self
+            .store
+            .set_reminder_with_kind(email_id, remind_at, kind)?;
         self.events.mailboxes_changed(changed);
         Ok(())
     }

@@ -1005,3 +1005,55 @@ fn self_reply_and_sent_copy_do_not_cancel_pending_follow_up() {
     assert_eq!(snoozed[0].remind_at, Some(50_000));
     assert_eq!(snoozed[0].reminder_kind, Some(ReminderKind::FollowUp));
 }
+
+#[test]
+fn rescheduling_follow_up_with_kind_preserves_kind_and_cancel_on_reply() {
+    use mail_model::ReminderKind;
+
+    let (store, _dir, inbox, sent) = setup_inbox_and_sent();
+    store
+        .register_pending_follow_up("alice", "sent-4@example.com", 50_000)
+        .unwrap();
+    store
+        .insert_messages(
+            "alice",
+            sent,
+            &[sent_message(14, "sent-4@example.com", &[], 10_000)],
+        )
+        .unwrap();
+
+    let snoozed = snoozed_threads(&store);
+    assert_eq!(snoozed.len(), 1);
+    let email_id = snoozed[0].latest.id;
+    let thread_id = snoozed[0].thread_id;
+
+    // Reschedule via explicit kind-aware API -> preserves FollowUp and cancel_on_reply = true.
+    store
+        .set_reminder_with_kind(email_id, 90_000, ReminderKind::FollowUp)
+        .unwrap();
+
+    let rescheduled = snoozed_threads(&store);
+    assert_eq!(rescheduled.len(), 1);
+    assert_eq!(rescheduled[0].remind_at, Some(90_000));
+    assert_eq!(rescheduled[0].reminder_kind, Some(ReminderKind::FollowUp));
+    assert_eq!(
+        store.thread_reminder_with_kind(sent, thread_id).unwrap(),
+        (Some(90_000), false, Some(ReminderKind::FollowUp))
+    );
+
+    // A newer non-self reply still cancels the rescheduled follow-up.
+    let mut bob_reply = message(
+        21,
+        "bob-reply-4@example.com",
+        &["sent-4@example.com"],
+        20_000,
+    );
+    bob_reply.flags.seen = false;
+    store.insert_messages("alice", inbox, &[bob_reply]).unwrap();
+
+    assert!(store.pending_reminders().unwrap().is_empty());
+    assert_eq!(
+        store.thread_reminder_with_kind(sent, thread_id).unwrap(),
+        (None, false, None)
+    );
+}

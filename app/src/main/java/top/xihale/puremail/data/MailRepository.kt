@@ -60,6 +60,7 @@ import top.xihale.puremail.core.NewMessage
 import top.xihale.puremail.core.OutboxMessage
 import top.xihale.puremail.core.OutboxStatus
 import top.xihale.puremail.core.Relocation
+import top.xihale.puremail.core.ReminderKind
 import top.xihale.puremail.core.RemoteSearchResult
 import top.xihale.puremail.core.RenderedBody
 import top.xihale.puremail.core.SavedAttachmentResult
@@ -1865,8 +1866,9 @@ class MailRepository(
     suspend fun setReminder(
         emailId: String,
         remindAt: Double,
+        kind: ReminderKind = ReminderKind.SNOOZE,
     ) = withContext(ioDispatcher) {
-        gateway.setReminder(emailId, remindAt)
+        gateway.setReminder(emailId, remindAt, kind)
         refreshMailboxesAndSnoozedCount()
     }
 

@@ -825,6 +825,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_set_reminder(
     ): Int
+    external fun uniffi_mail_ffi_checksum_method_mailcore_set_reminder_with_kind(
+    ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_set_sender_category(
     ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_set_stream_rule(
@@ -1061,6 +1063,8 @@ external fun uniffi_mail_ffi_fn_method_mailcore_set_background_watch(`ptr`: Long
 external fun uniffi_mail_ffi_fn_method_mailcore_set_keywords(`ptr`: Long,`emailIds`: RustBuffer.ByValue,`add`: RustBuffer.ByValue,`remove`: RustBuffer.ByValue,
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_set_reminder(`ptr`: Long,`emailId`: RustBuffer.ByValue,`remindAt`: Double,
+): Long
+external fun uniffi_mail_ffi_fn_method_mailcore_set_reminder_with_kind(`ptr`: Long,`emailId`: RustBuffer.ByValue,`remindAt`: Double,`kind`: RustBuffer.ByValue,
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_set_sender_category(`ptr`: Long,`sender`: RustBuffer.ByValue,`category`: RustBuffer.ByValue,
 ): Long
@@ -1467,6 +1471,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_set_reminder() != 33770) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_mail_ffi_checksum_method_mailcore_set_reminder_with_kind() != 28459) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_set_sender_category() != 27915) {
@@ -2549,6 +2556,8 @@ public interface MailCoreInterface {
     suspend fun `setKeywords`(`emailIds`: List<kotlin.String>, `add`: List<Keyword>, `remove`: List<Keyword>)
     
     suspend fun `setReminder`(`emailId`: kotlin.String, `remindAt`: kotlin.Double)
+    
+    suspend fun `setReminderWithKind`(`emailId`: kotlin.String, `remindAt`: kotlin.Double, `kind`: ReminderKind)
     
     suspend fun `setSenderCategory`(`sender`: kotlin.String, `category`: Category)
     
@@ -4302,6 +4311,28 @@ open class MailCore: Disposable, AutoCloseable, MailCoreInterface
             UniffiLib.uniffi_mail_ffi_fn_method_mailcore_set_reminder(
                 uniffiHandle,
                 FfiConverterString.lower(`emailId`),FfiConverterDouble.lower(`remindAt`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_mail_ffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_mail_ffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_mail_ffi_rust_future_free_void(future) },
+        // lift function
+        { Unit },
+        
+        // Error FFI converter
+        CoreException.ErrorHandler,
+    )
+    }
+
+    
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `setReminderWithKind`(`emailId`: kotlin.String, `remindAt`: kotlin.Double, `kind`: ReminderKind) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_mail_ffi_fn_method_mailcore_set_reminder_with_kind(
+                uniffiHandle,
+                FfiConverterString.lower(`emailId`),FfiConverterDouble.lower(`remindAt`),FfiConverterTypeReminderKind.lower(`kind`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_mail_ffi_rust_future_poll_void(future, callback, continuation) },

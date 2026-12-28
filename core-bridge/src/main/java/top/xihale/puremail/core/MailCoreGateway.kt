@@ -291,6 +291,7 @@ interface MailCoreGateway {
     suspend fun setReminder(
         emailId: String,
         remindAt: Double,
+        kind: ReminderKind = ReminderKind.SNOOZE,
     )
 
     suspend fun clearThreadReminders(threadId: String): List<String>

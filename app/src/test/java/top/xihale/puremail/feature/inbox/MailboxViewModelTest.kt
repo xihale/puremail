@@ -29,6 +29,7 @@ import top.xihale.puremail.core.MailCoreException
 import top.xihale.puremail.core.MailCoreGateway
 import top.xihale.puremail.core.MailboxRole
 import top.xihale.puremail.core.Relocation
+import top.xihale.puremail.core.ReminderKind
 import top.xihale.puremail.core.StreamScopeKind
 import top.xihale.puremail.core.SyncErrorKind
 import top.xihale.puremail.core.SyncStatus
@@ -1089,6 +1090,65 @@ class MailboxViewModelTest {
                 vm.uiState.value.threads
                     .any { it.threadId == first.threadId },
             )
+        }
+
+    @Test
+    fun reschedulingAndUndoingFollowUpPreservesFollowUpKind() =
+        runTest {
+            val (gateway, settings, repo) = createEnv(backgroundScope)
+            repo.boot()
+
+            val vm = MailboxViewModel(repo, settings)
+            advanceUntilIdle()
+
+            val target =
+                vm.uiState.value.threads
+                    .first()
+            val initialRemindAt = (System.currentTimeMillis() + 3_600_000L).toDouble()
+            gateway.setReminder(
+                emailId = target.latest.id,
+                remindAt = initialRemindAt,
+                kind = ReminderKind.FOLLOW_UP,
+            )
+
+            vm.selectScope(ThreadScope.Snoozed)
+            advanceUntilIdle()
+
+            val followUpThread =
+                vm.uiState.value.threads
+                    .single { it.threadId == target.threadId }
+            assertEquals(ReminderKind.FOLLOW_UP, followUpThread.reminderKind)
+
+            // Reschedule from MailboxViewModel and verify FOLLOW_UP kind is preserved.
+            val rescheduledAt = (System.currentTimeMillis() + 7_200_000L).toDouble()
+            vm.openRemindSheet(followUpThread)
+            vm.setReminder(rescheduledAt, undoMessage = "Rescheduled")
+            advanceUntilIdle()
+
+            val afterReschedule = gateway.threadReminder(target.mailboxId, target.threadId)
+            assertEquals(rescheduledAt, afterReschedule.remindAt)
+            assertEquals(ReminderKind.FOLLOW_UP, afterReschedule.reminderKind)
+
+            // Undo reschedule -> restores initialRemindAt with FOLLOW_UP kind.
+            vm.undoLastAction()
+            advanceUntilIdle()
+            val afterUndoReschedule = gateway.threadReminder(target.mailboxId, target.threadId)
+            assertEquals(initialRemindAt, afterUndoReschedule.remindAt)
+            assertEquals(ReminderKind.FOLLOW_UP, afterUndoReschedule.reminderKind)
+
+            // Clear and undo -> restores FOLLOW_UP kind.
+            val reloaded =
+                vm.uiState.value.threads
+                    .single { it.threadId == target.threadId }
+            vm.unsnoozeThread(reloaded, undoMessage = "Cleared")
+            advanceUntilIdle()
+            assertNull(gateway.threadReminder(target.mailboxId, target.threadId).remindAt)
+
+            vm.undoLastAction()
+            advanceUntilIdle()
+            val afterUndoClear = gateway.threadReminder(target.mailboxId, target.threadId)
+            assertEquals(initialRemindAt, afterUndoClear.remindAt)
+            assertEquals(ReminderKind.FOLLOW_UP, afterUndoClear.reminderKind)
         }
 
     @Test

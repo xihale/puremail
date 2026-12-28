@@ -122,6 +122,7 @@ import top.xihale.puremail.core.Category
 import top.xihale.puremail.core.DeliveryMode
 import top.xihale.puremail.core.EmailSummary
 import top.xihale.puremail.core.MailboxRole
+import top.xihale.puremail.core.ReminderKind
 import top.xihale.puremail.core.RenderedBody
 import top.xihale.puremail.core.StreamRule
 import top.xihale.puremail.core.StreamScopeKind
@@ -138,6 +139,7 @@ import top.xihale.puremail.feature.inbox.formatThreadTimestamp
 import top.xihale.puremail.feature.inbox.primarySenderEmail
 import top.xihale.puremail.feature.inbox.primarySenderLabel
 import top.xihale.puremail.feature.remind.RemindSheet
+import top.xihale.puremail.feature.remind.RemindSheetMode
 import top.xihale.puremail.theme.LocalIs24HourClock
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.AccountAvatar
@@ -513,12 +515,17 @@ fun ThreadScreen(
                                     viewModel.openDeliveryCadenceSheet()
                                 },
                             )
-                            val isSnoozed = uiState.reminder.remindAt != null
+                            val hasReminder = uiState.reminder.remindAt != null
+                            val isFollowUp = uiState.reminder.reminderKind == ReminderKind.FOLLOW_UP
                             DropdownMenuItem(
                                 text = {
                                     Text(
                                         stringResource(
-                                            if (isSnoozed) R.string.snoozed_reschedule else R.string.thread_menu_remind_me,
+                                            when {
+                                                hasReminder && isFollowUp -> R.string.follow_up_reschedule
+                                                hasReminder -> R.string.snoozed_reschedule
+                                                else -> R.string.thread_menu_remind_me
+                                            },
                                         ),
                                     )
                                 },
@@ -528,9 +535,15 @@ fun ThreadScreen(
                                     viewModel.openRemindSheet()
                                 },
                             )
-                            if (isSnoozed) {
+                            if (hasReminder) {
                                 DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.snoozed_unsnooze)) },
+                                    text = {
+                                        Text(
+                                            stringResource(
+                                                if (isFollowUp) R.string.follow_up_clear else R.string.snoozed_unsnooze,
+                                            ),
+                                        )
+                                    },
                                     leadingIcon = { Icon(Icons.Outlined.AlarmOff, contentDescription = null) },
                                     onClick = {
                                         overflowExpanded = false
@@ -629,6 +642,7 @@ fun ThreadScreen(
                                     subject = displaySubject,
                                     isFlagged = uiState.isFlagged,
                                     remindAt = uiState.reminder.remindAt,
+                                    reminderKind = uiState.reminder.reminderKind,
                                     timeFormat = settings.timeFormat,
                                     onToggleFlag = viewModel::toggleFlag,
                                     onOpenRemind = viewModel::openRemindSheet,
@@ -859,6 +873,13 @@ fun ThreadScreen(
                 hasExistingReminder = uiState.reminder.remindAt != null || uiState.reminder.reminded,
                 timeFormat = settings.timeFormat,
                 is24HourSystem = LocalIs24HourClock.current,
+                mode =
+                    if (uiState.reminder.reminderKind == ReminderKind.FOLLOW_UP) {
+                        RemindSheetMode.FOLLOW_UP
+                    } else {
+                        RemindSheetMode.SNOOZE
+                    },
+                selectedRemindAtMillis = uiState.reminder.remindAt?.toLong(),
                 onSelectRemindAt = viewModel::setReminder,
                 onClearReminder = viewModel::clearReminder,
                 onDismiss = viewModel::dismissSheet,
@@ -994,6 +1015,7 @@ internal fun ThreadSubjectHeader(
     onToggleFlag: () -> Unit,
     onOpenRemind: () -> Unit,
     onClearRemind: () -> Unit,
+    reminderKind: ReminderKind? = null,
 ) {
     Column(
         modifier =
@@ -1050,6 +1072,7 @@ internal fun ThreadSubjectHeader(
         }
 
         if (remindAt != null) {
+            val isFollowUp = reminderKind == ReminderKind.FOLLOW_UP
             val todayLabel = stringResource(R.string.snoozed_today)
             val tomorrowLabel = stringResource(R.string.snoozed_tomorrow)
             val is24HourSystem = LocalIs24HourClock.current
@@ -1062,6 +1085,12 @@ internal fun ThreadSubjectHeader(
                         todayLabel = todayLabel,
                         tomorrowLabel = tomorrowLabel,
                     )
+                }
+            val reminderChipText =
+                if (isFollowUp) {
+                    stringResource(R.string.compose_follow_up_chip, formattedRemindAt)
+                } else {
+                    formattedRemindAt
                 }
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
@@ -1081,7 +1110,7 @@ internal fun ThreadSubjectHeader(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = formattedRemindAt,
+                        text = reminderChipText,
                         style =
                             MaterialTheme.typography.labelMedium.copy(
                                 fontSize = 12.sp,
@@ -1098,7 +1127,10 @@ internal fun ThreadSubjectHeader(
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                 ) {
                     Text(
-                        text = stringResource(R.string.snoozed_unsnooze),
+                        text =
+                            stringResource(
+                                if (isFollowUp) R.string.follow_up_clear else R.string.snoozed_unsnooze,
+                            ),
                         style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp),
                         color = MaterialTheme.colorScheme.onSurface,
                     )

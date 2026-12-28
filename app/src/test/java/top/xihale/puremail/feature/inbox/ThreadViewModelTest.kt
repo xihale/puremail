@@ -28,6 +28,7 @@ import top.xihale.puremail.core.FakeMailCoreGateway
 import top.xihale.puremail.core.Keyword
 import top.xihale.puremail.core.MailCoreException
 import top.xihale.puremail.core.MailCoreGateway
+import top.xihale.puremail.core.ReminderKind
 import top.xihale.puremail.core.RenderedBody
 import top.xihale.puremail.core.StreamScopeKind
 import top.xihale.puremail.core.ThreadFilter
@@ -127,6 +128,40 @@ class ThreadViewModelTest {
             calVm.clearReminder()
             advanceUntilIdle()
             assertEquals(null, calVm.uiState.value.reminder.remindAt)
+        }
+
+    @Test
+    fun reschedulingFollowUpReminderPreservesFollowUpKind() =
+        runTest {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settings = InMemorySettingsRepository()
+            val repo =
+                MailRepository(
+                    gateway = gateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settings,
+                    undoManager = UndoManager(scope = backgroundScope, defaultHoldMs = 5_000L),
+                    scope = backgroundScope,
+                )
+            repo.boot()
+
+            val initialRemindAt = 1_800_000_000_000.0
+            gateway.setReminder(emailId = "105", remindAt = initialRemindAt, kind = ReminderKind.FOLLOW_UP)
+
+            val vm = ThreadViewModel(repo, settings, threadId = "204", mailboxId = "11")
+            advanceUntilIdle()
+            assertEquals(initialRemindAt, vm.uiState.value.reminder.remindAt)
+            assertEquals(ReminderKind.FOLLOW_UP, vm.uiState.value.reminder.reminderKind)
+
+            val rescheduledAt = 1_800_086_400_000.0
+            vm.setReminder(rescheduledAt)
+            advanceUntilIdle()
+
+            assertEquals(rescheduledAt, vm.uiState.value.reminder.remindAt)
+            assertEquals(ReminderKind.FOLLOW_UP, vm.uiState.value.reminder.reminderKind)
+            val stored = gateway.threadReminder(mailboxId = "11", threadId = "204")
+            assertEquals(rescheduledAt, stored.remindAt)
+            assertEquals(ReminderKind.FOLLOW_UP, stored.reminderKind)
         }
 
     @Test

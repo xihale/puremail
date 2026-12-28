@@ -398,6 +398,15 @@ impl From<mail_model::ReminderKind> for ReminderKind {
     }
 }
 
+impl From<ReminderKind> for mail_model::ReminderKind {
+    fn from(kind: ReminderKind) -> mail_model::ReminderKind {
+        match kind {
+            ReminderKind::Snooze => mail_model::ReminderKind::Snooze,
+            ReminderKind::FollowUp => mail_model::ReminderKind::FollowUp,
+        }
+    }
+}
+
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct ThreadSummary {
     pub key: String,
@@ -2466,8 +2475,19 @@ impl MailCore {
     }
 
     pub async fn set_reminder(&self, email_id: String, remind_at: f64) -> CoreResult<()> {
+        self.set_reminder_with_kind(email_id, remind_at, ReminderKind::Snooze)
+            .await
+    }
+
+    pub async fn set_reminder_with_kind(
+        &self,
+        email_id: String,
+        remind_at: f64,
+        kind: ReminderKind,
+    ) -> CoreResult<()> {
         let email_id = parse_id(&email_id)?;
-        self.blocking(move |engine| engine.set_reminder(email_id, remind_at as i64))
+        let kind: mail_model::ReminderKind = kind.into();
+        self.blocking(move |engine| engine.set_reminder_with_kind(email_id, remind_at as i64, kind))
             .await
     }
 

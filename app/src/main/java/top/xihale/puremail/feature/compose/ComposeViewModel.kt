@@ -3234,6 +3234,17 @@ class ComposeViewModel(
         if (_uiState.value.isStagingAttachments) return
         autosaveJob?.cancel()
         val accountId = validateReadyToSend() ?: return
+        val followUpAtMillis = _uiState.value.followUpAtMillis
+        if (followUpAtMillis != null && followUpAtMillis <= System.currentTimeMillis()) {
+            _uiState.update {
+                it.copy(
+                    error = "Choose a future follow-up time or remove the reminder.",
+                    errorResId = R.string.compose_follow_up_past_time_error,
+                    errorArg = null,
+                )
+            }
+            return
+        }
 
         val undoDelaySeconds = settingsRepository.settings.value.undoSendDelaySeconds
         _uiState.update {
@@ -3330,12 +3341,14 @@ class ComposeViewModel(
         _uiState.update { state ->
             state.copy(
                 followUpAtMillis = remindAtMillis,
+                hasUnsavedChanges = true,
+                draftSaveStatus = clearedDraftSaveStatus(state.draftSaveStatus),
                 error = null,
                 errorResId = null,
                 errorArg = null,
             )
         }
-        persistState(_uiState.value)
+        onDraftContentMutated()
     }
 
     fun clearFollowUpReminder() {
@@ -3343,12 +3356,14 @@ class ComposeViewModel(
         _uiState.update { state ->
             state.copy(
                 followUpAtMillis = null,
+                hasUnsavedChanges = true,
+                draftSaveStatus = clearedDraftSaveStatus(state.draftSaveStatus),
                 error = null,
                 errorResId = null,
                 errorArg = null,
             )
         }
-        persistState(_uiState.value)
+        onDraftContentMutated()
     }
 
     fun scheduleSend(scheduledAtMillis: Long) {
@@ -3607,7 +3622,8 @@ class ComposeViewModel(
             state.bccInput.isNotBlank() ||
             state.subject.isNotBlank() ||
             state.body.isNotBlank() ||
-            state.attachments.isNotEmpty()
+            state.attachments.isNotEmpty() ||
+            state.followUpAtMillis != null
 
     private fun computeFingerprint(state: ComposeUiState): String =
         buildString {
@@ -3623,7 +3639,8 @@ class ComposeViewModel(
             append(state.body).append('|')
             append(state.quotedText.orEmpty()).append('|')
             append(state.inReplyToEmailId.orEmpty()).append('|')
-            append(state.attachments.joinToString(",") { "${it.path}:${it.filename}" })
+            append(state.attachments.joinToString(",") { "${it.path}:${it.filename}" }).append('|')
+            append(state.followUpAtMillis?.toString().orEmpty())
         }
 
     private fun persistState(state: ComposeUiState) {
@@ -3803,6 +3820,7 @@ class ComposeViewModel(
             draftEmailId = state.draftEmailId,
             attachments = state.attachments.map(SerializableAttachment::from),
             mode = state.mode.name,
+            followUpAtMillis = state.followUpAtMillis,
             updatedAtMs = System.currentTimeMillis(),
         )
 
@@ -3866,6 +3884,7 @@ class ComposeViewModel(
             inReplyToEmailId = fallback.inReplyToEmailId,
             draftEmailId = fallback.draftEmailId,
             localDraftId = fallback.id,
+            followUpAtMillis = fallback.followUpAtMillis,
             draftSaveStatus = DraftSaveStatus.SAVED_LOCALLY,
             hasUnsavedChanges = false,
             error = missingError?.message,

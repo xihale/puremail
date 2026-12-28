@@ -45,6 +45,7 @@ import top.xihale.puremail.core.InboxListPage
 import top.xihale.puremail.core.Keyword
 import top.xihale.puremail.core.Mailbox
 import top.xihale.puremail.core.MailboxRole
+import top.xihale.puremail.core.ReminderKind
 import top.xihale.puremail.core.SyncStatus
 import top.xihale.puremail.core.ThreadFilter
 import top.xihale.puremail.core.ThreadPage
@@ -2462,16 +2463,21 @@ class MailboxViewModel(
     ) {
         val target = (_uiState.value.activeSheet as? MailboxSheet.Remind)?.thread ?: return
         val previousRemindAt = target.remindAt
+        val reminderKind = target.reminderKind ?: ReminderKind.SNOOZE
         _uiState.update { it.copy(activeSheet = null) }
         viewModelScope.launch {
             runSuspendCatching {
-                mailRepository.setReminder(target.latest.id, remindAtEpochMillis)
+                mailRepository.setReminder(target.latest.id, remindAtEpochMillis, kind = reminderKind)
                 if (undoMessage != null) {
                     mailRepository.undoManager.enqueue(
                         message = undoMessage,
                         onUndo = {
                             if (previousRemindAt != null) {
-                                mailRepository.setReminder(target.latest.id, previousRemindAt)
+                                mailRepository.setReminder(
+                                    target.latest.id,
+                                    previousRemindAt,
+                                    kind = reminderKind,
+                                )
                             } else {
                                 mailRepository.clearThreadReminders(target.threadId)
                             }
@@ -2498,6 +2504,7 @@ class MailboxViewModel(
         undoMessage: String? = null,
     ) {
         val previousRemindAt = thread.remindAt
+        val previousKind = thread.reminderKind ?: ReminderKind.SNOOZE
         viewModelScope.launch {
             runSuspendCatching {
                 mailRepository.clearThreadReminders(thread.threadId)
@@ -2505,7 +2512,11 @@ class MailboxViewModel(
                     mailRepository.undoManager.enqueue(
                         message = undoMessage,
                         onUndo = {
-                            mailRepository.setReminder(thread.latest.id, previousRemindAt)
+                            mailRepository.setReminder(
+                                thread.latest.id,
+                                previousRemindAt,
+                                kind = previousKind,
+                            )
                         },
                     )
                 }

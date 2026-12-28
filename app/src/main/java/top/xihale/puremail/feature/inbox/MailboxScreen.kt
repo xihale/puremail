@@ -131,6 +131,7 @@ import top.xihale.puremail.core.Destination
 import top.xihale.puremail.core.InboxListItem
 import top.xihale.puremail.core.Mailbox
 import top.xihale.puremail.core.MailboxRole
+import top.xihale.puremail.core.ReminderKind
 import top.xihale.puremail.core.ThreadAttachmentPreview
 import top.xihale.puremail.core.ThreadScope
 import top.xihale.puremail.core.ThreadSummary
@@ -148,6 +149,7 @@ import top.xihale.puremail.feature.mailboxes.mailboxDisplayName
 import top.xihale.puremail.feature.mailboxes.mailboxIconFor
 import top.xihale.puremail.feature.mailboxes.mailboxRoleDisplayName
 import top.xihale.puremail.feature.remind.RemindSheet
+import top.xihale.puremail.feature.remind.RemindSheetMode
 import top.xihale.puremail.feature.thread.ThreadNavQueue
 import top.xihale.puremail.feature.thread.ThreadQueueItem
 import top.xihale.puremail.feature.thread.resolveTwoPaneAutoAdvance
@@ -2208,6 +2210,13 @@ fun MailboxScreen(
                 hasExistingReminder = target.remindAt != null || target.reminded,
                 timeFormat = settings.timeFormat,
                 is24HourSystem = is24HourSystem,
+                mode =
+                    if (target.reminderKind == ReminderKind.FOLLOW_UP) {
+                        RemindSheetMode.FOLLOW_UP
+                    } else {
+                        RemindSheetMode.SNOOZE
+                    },
+                selectedRemindAtMillis = target.remindAt?.toLong(),
                 onSelectRemindAt = { remindAt ->
                     val formatted =
                         formatSnoozeWakeTime(
