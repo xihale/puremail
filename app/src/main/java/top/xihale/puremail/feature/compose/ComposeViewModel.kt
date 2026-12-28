@@ -404,7 +404,6 @@ data class ComposeUiState(
     val activeTextBlockId: String = INITIAL_TEXT_BLOCK_ID,
     val signature: String = "",
     val signaturePlacement: SignaturePlacement = SignaturePlacement.ABOVE_QUOTE,
-    val signatureEditedManually: Boolean = false,
     val includeSentFromFooter: Boolean = false,
     val quotedText: String? = null,
     val attachments: List<OutgoingAttachment> = emptyList(),
@@ -440,9 +439,7 @@ data class ComposeUiState(
     val isSending: Boolean get() = status is ComposeStatus.Sending
     val isSavingDraft: Boolean get() = status is ComposeStatus.SavingDraft || draftSaveStatus == DraftSaveStatus.SAVING
     val isSubmitting: Boolean get() = status is ComposeStatus.Sending || status is ComposeStatus.SavingDraft
-    val sentSuccess: Boolean get() = status is ComposeStatus.Sent || status is ComposeStatus.Queued
     val draftSaved: Boolean get() = status is ComposeStatus.DraftSaved || draftSaveStatus == DraftSaveStatus.SAVED
-    val isDiscarded: Boolean get() = status is ComposeStatus.Discarded
     val totalAttachmentBytes: Long
         get() = attachments.sumOf { attachmentSizes[it.path] ?: 0L }
     val regularAttachments: List<OutgoingAttachment>
@@ -460,10 +457,6 @@ data class ComposeUiState(
         get() = activeTextBlock.value
     val isStagingAttachments: Boolean
         get() = stagingAttachments.isNotEmpty()
-    val stagingAttachmentBytes: Long
-        get() = stagingAttachments.sumOf { it.bytesCopied.coerceAtLeast(0L) }
-    val totalDisplayedAttachmentBytes: Long
-        get() = totalAttachmentBytes + stagingAttachmentBytes
     val isAttachmentsOverLimit: Boolean
         get() = totalAttachmentBytes > MAX_COMPOSE_ATTACHMENT_BYTES
     val isAutosaveBlockedByMissingAttachments: Boolean
@@ -776,8 +769,6 @@ class ComposeViewModel(
                         ?.let { runCatching { SignaturePlacement.valueOf(it) }.getOrNull() }
                         ?: restoredIdentity?.signaturePlacement
                         ?: SignaturePlacement.ABOVE_QUOTE
-                val restoredSignatureEditedManually =
-                    savedStateHandle.get<Boolean>(KEY_SIGNATURE_EDITED_MANUALLY) ?: false
                 val signature =
                     savedStateHandle.get<String>(KEY_SIGNATURE)
                         ?: if (isEditDraft || outboxOpId != null) {
@@ -836,7 +827,6 @@ class ComposeViewModel(
                         activeTextBlockId = restoredTextBlock.id,
                         signature = signature,
                         signaturePlacement = restoredPlacement,
-                        signatureEditedManually = restoredSignatureEditedManually,
                         includeSentFromFooter = includeFooter,
                         quotedText = quotedText,
                         attachments = recovery.attachments,
@@ -1532,10 +1522,10 @@ class ComposeViewModel(
         val newPlacement = identityProfile?.signaturePlacement ?: SignaturePlacement.ABOVE_QUOTE
         _uiState.update { current ->
             val updatedSignature =
-                when {
-                    current.signatureEditedManually -> current.signature
-                    current.mode == ComposeMode.EDIT_DRAFT -> ""
-                    else -> resolveSignatureForMode(identityProfile, current.mode)
+                if (current.mode == ComposeMode.EDIT_DRAFT) {
+                    ""
+                } else {
+                    resolveSignatureForMode(identityProfile, current.mode)
                 }
             current.copy(
                 selectedAccountId = account.id,
@@ -1563,12 +1553,7 @@ class ComposeViewModel(
         val newReplyTo = resolveReplyToAddress(identityProfile)
         val newPlacement = identityProfile?.signaturePlacement ?: currentState.signaturePlacement
         _uiState.update { current ->
-            val updatedSignature =
-                if (current.signatureEditedManually) {
-                    current.signature
-                } else {
-                    resolveSignatureForMode(identityProfile, current.mode)
-                }
+            val updatedSignature = resolveSignatureForMode(identityProfile, current.mode)
             current.copy(
                 selectedFrom = address,
                 replyTo = newReplyTo,
@@ -1580,22 +1565,6 @@ class ComposeViewModel(
                 errorResId = null,
                 errorArg = null,
             )
-        }
-        onDraftContentMutated()
-    }
-
-    fun updateSignature(signature: String) {
-        _uiState.update { current ->
-            if (current.signature == signature && current.signatureEditedManually) {
-                current
-            } else {
-                current.copy(
-                    signature = signature,
-                    signatureEditedManually = true,
-                    hasUnsavedChanges = true,
-                    draftSaveStatus = clearedDraftSaveStatus(current.draftSaveStatus),
-                )
-            }
         }
         onDraftContentMutated()
     }
@@ -2337,23 +2306,6 @@ class ComposeViewModel(
                 }
             }
         }
-    }
-
-    fun insertInlinePhotoAttachment(
-        attachment: OutgoingAttachment,
-        sizeBytes: Long,
-        displaySize: InlineImageDisplaySize = InlineImageDisplaySize.MEDIUM,
-    ) {
-        val normalized =
-            if (attachment.isInline && !attachment.contentId.isNullOrBlank()) {
-                attachment
-            } else {
-                attachment.copy(
-                    contentId = attachment.contentId?.takeIf { it.isNotBlank() } ?: ComposeInlineImageProcessor.generateContentId(),
-                    isInline = true,
-                )
-            }
-        insertInlinePhotoAttachments(listOf(normalized to sizeBytes), displaySize)
     }
 
     private fun insertInlinePhotoAttachments(
@@ -4661,7 +4613,6 @@ class ComposeViewModel(
         savedStateHandle[KEY_QUOTED_TEXT] = state.quotedText
         savedStateHandle[KEY_SIGNATURE] = state.signature
         savedStateHandle[KEY_SIGNATURE_PLACEMENT] = state.signaturePlacement.name
-        savedStateHandle[KEY_SIGNATURE_EDITED_MANUALLY] = state.signatureEditedManually
         savedStateHandle[KEY_INCLUDE_SENT_FROM_FOOTER] = state.includeSentFromFooter
         savedStateHandle[KEY_HAS_UNSAVED_CHANGES] = state.hasUnsavedChanges
         savedStateHandle[KEY_ATTACHMENTS] = encodePersistedAttachments(state.attachments)
@@ -4690,7 +4641,6 @@ class ComposeViewModel(
         savedStateHandle.remove<String>(KEY_QUOTED_TEXT)
         savedStateHandle.remove<String>(KEY_SIGNATURE)
         savedStateHandle.remove<String>(KEY_SIGNATURE_PLACEMENT)
-        savedStateHandle.remove<Boolean>(KEY_SIGNATURE_EDITED_MANUALLY)
         savedStateHandle.remove<Boolean>(KEY_INCLUDE_SENT_FROM_FOOTER)
         savedStateHandle.remove<Boolean>(KEY_HAS_UNSAVED_CHANGES)
         savedStateHandle.remove<String>(KEY_ATTACHMENTS)
@@ -5126,7 +5076,6 @@ class ComposeViewModel(
         private const val KEY_QUOTED_TEXT = "compose_quoted_text"
         private const val KEY_SIGNATURE = "compose_signature"
         private const val KEY_SIGNATURE_PLACEMENT = "compose_signature_placement"
-        private const val KEY_SIGNATURE_EDITED_MANUALLY = "compose_signature_edited_manually"
         private const val KEY_INCLUDE_SENT_FROM_FOOTER = "compose_include_sent_from_footer"
         private const val KEY_HAS_UNSAVED_CHANGES = "compose_has_unsaved_changes"
         internal const val KEY_ATTACHMENTS = "compose_attachments"

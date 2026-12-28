@@ -1,5 +1,6 @@
 package top.xihale.puremail.feature.compose
 
+import android.net.Uri
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.lifecycle.SavedStateHandle
@@ -16,6 +17,9 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import top.xihale.puremail.core.EmailSummary
 import top.xihale.puremail.core.FakeMailCoreGateway
 import top.xihale.puremail.core.MailboxRole
@@ -27,10 +31,13 @@ import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.UndoManager
 import top.xihale.puremail.data.UserSettings
 import java.io.File
+import java.io.InputStream
 import java.util.Base64
 import kotlin.io.path.createTempDirectory
 
 @OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
 class ComposeBlockEditorTest {
     private val testDispatcher = StandardTestDispatcher()
 
@@ -53,6 +60,21 @@ class ComposeBlockEditorTest {
         return file
     }
 
+    private fun fakePhotoUriReader(
+        photoFile: File,
+        mimeType: String = "image/png",
+    ): ComposeAttachmentUriReader =
+        object : ComposeAttachmentUriReader {
+            override fun queryMetadata(uri: Uri): PickedAttachmentMetadata =
+                PickedAttachmentMetadata(
+                    filename = photoFile.name,
+                    mimeType = mimeType,
+                    declaredSizeBytes = photoFile.length(),
+                )
+
+            override fun openInputStream(uri: Uri): InputStream = photoFile.inputStream()
+        }
+
     @Test
     fun `inserting inline photo splits text block, tracks inline attachment separately, and sends cid html`() =
         runTest(testDispatcher) {
@@ -72,6 +94,7 @@ class ComposeBlockEditorTest {
                     savedStateHandle = SavedStateHandle(),
                     attachmentCacheDir = cacheDir,
                     ioDispatcher = testDispatcher,
+                    attachmentUriReader = fakePhotoUriReader(photoFile),
                 )
             advanceUntilIdle()
 
@@ -81,22 +104,15 @@ class ComposeBlockEditorTest {
             val initialBlockId = vm.uiState.value.activeTextBlockId
             vm.updateTextBlockValue(initialBlockId, TextFieldValue("BeforeAfter", TextRange(6)))
 
-            val inlineAttachment =
-                OutgoingAttachment(
-                    path = photoFile.absolutePath,
-                    filename = "receipt.png",
-                    mimeType = "image/png",
-                    contentId = "inline-receipt@puremail.local",
-                    isInline = true,
-                )
-            vm.insertInlinePhotoAttachment(inlineAttachment, sizeBytes = photoFile.length())
+            vm.insertInlinePhotoUris(listOf(Uri.fromFile(photoFile)))
             advanceUntilIdle()
 
             val state = vm.uiState.value
             assertEquals(3, state.blocks.size)
             assertEquals("Before", (state.blocks[0] as ComposeBlock.Text).value.text)
             val imageBlock = state.blocks[1] as ComposeBlock.InlineImage
-            assertEquals("inline-receipt@puremail.local", imageBlock.contentId)
+            assertTrue(imageBlock.contentId.isNotBlank())
+            assertEquals("receipt.png", imageBlock.filename)
             assertEquals("After", (state.blocks[2] as ComposeBlock.Text).value.text)
             assertTrue(state.regularAttachments.isEmpty())
             assertEquals(1, state.inlineAttachments.size)
@@ -113,12 +129,12 @@ class ComposeBlockEditorTest {
             advanceUntilIdle()
 
             val sent = gateway.sentDrafts.last()
-            assertTrue(sent.bodyHtml.orEmpty().contains("""src="cid:inline-receipt@puremail.local""""))
+            assertTrue(sent.bodyHtml.orEmpty().contains("""src="cid:${imageBlock.contentId}""""))
             assertTrue(sent.bodyHtml.orEmpty().contains("width:100%"))
             assertTrue(sent.bodyText.contains("[Image: receipt.png]"))
             assertEquals(1, sent.attachments.size)
             assertTrue(sent.attachments.first().isInline)
-            assertEquals("inline-receipt@puremail.local", sent.attachments.first().contentId)
+            assertEquals(imageBlock.contentId, sent.attachments.first().contentId)
 
             cacheDir.deleteRecursively()
         }
@@ -143,6 +159,7 @@ class ComposeBlockEditorTest {
                     savedStateHandle = SavedStateHandle(),
                     attachmentCacheDir = cacheDir,
                     ioDispatcher = testDispatcher,
+                    attachmentUriReader = fakePhotoUriReader(photoFile),
                 )
             advanceUntilIdle()
 
@@ -157,23 +174,14 @@ class ComposeBlockEditorTest {
                     ),
                 ),
             )
-            vm.insertInlinePhotoAttachment(
-                OutgoingAttachment(
-                    path = photoFile.absolutePath,
-                    filename = "banner.png",
-                    mimeType = "image/png",
-                    contentId = "inline-banner@puremail.local",
-                    isInline = true,
-                ),
-                sizeBytes = photoFile.length(),
-            )
+            vm.insertInlinePhotoUris(listOf(Uri.fromFile(photoFile)))
             advanceUntilIdle()
 
-            val imageBlockId = (vm.uiState.value.blocks[1] as ComposeBlock.InlineImage).id
+            val imageBlock = vm.uiState.value.blocks[1] as ComposeBlock.InlineImage
             assertEquals(1, vm.uiState.value.regularAttachments.size)
             assertEquals(1, vm.uiState.value.inlineAttachments.size)
 
-            vm.removeInlineImage(imageBlockId)
+            vm.removeInlineImage(imageBlock.id)
             advanceUntilIdle()
 
             val afterRemove = vm.uiState.value
@@ -188,7 +196,7 @@ class ComposeBlockEditorTest {
             val afterUndo = vm.uiState.value
             assertEquals(3, afterUndo.blocks.size)
             assertEquals(1, afterUndo.inlineAttachments.size)
-            assertEquals("inline-banner@puremail.local", afterUndo.inlineAttachments.first().contentId)
+            assertEquals(imageBlock.contentId, afterUndo.inlineAttachments.first().contentId)
 
             cacheDir.deleteRecursively()
         }
