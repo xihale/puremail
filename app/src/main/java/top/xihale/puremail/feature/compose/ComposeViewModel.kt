@@ -364,6 +364,12 @@ sealed interface PendingPlaceholderDispatch {
 }
 
 @Immutable
+enum class PendingForgottenAttachmentAction {
+    SEND,
+    SCHEDULE_SEND,
+}
+
+@Immutable
 data class ComposeUiState(
     val mode: ComposeMode = ComposeMode.NEW,
     val accounts: List<Account> = emptyList(),
@@ -413,6 +419,7 @@ data class ComposeUiState(
     val showTemplatePicker: Boolean = false,
     val pendingPlaceholderTemplate: EmailTemplate? = null,
     val pendingPlaceholderDispatch: PendingPlaceholderDispatch? = null,
+    val pendingForgottenAttachmentAction: PendingForgottenAttachmentAction? = null,
     val pendingScheduleSheetOpen: Boolean = false,
     val pendingSubjectReplaceConfirmation: PendingTemplateInsertion? = null,
     val showSaveTemplateDialog: Boolean = false,
@@ -556,6 +563,7 @@ class ComposeViewModel(
     private var outboxCommitHandedOffToUndo = false
     private var nextUndoId: Long = 0L
     private var bypassPlaceholderGuardOnceForScheduleFingerprint: String? = null
+    private var bypassPlaceholderGuardOnceForSendFingerprint: String? = null
 
     private class ActiveStagingTask(
         val job: Job,
@@ -2295,6 +2303,7 @@ class ComposeViewModel(
         _uiState.update { state ->
             state.copy(
                 stagingAttachments = state.stagingAttachments + queuedEntries.map { it.second },
+                pendingForgottenAttachmentAction = null,
             )
         }
 
@@ -3236,13 +3245,21 @@ class ComposeViewModel(
         body: String,
     ): String = "$subject\u0000$body"
 
+    private fun shouldPromptForgottenAttachment(state: ComposeUiState): Boolean =
+        state.attachments.isEmpty() &&
+            state.stagingAttachments.isEmpty() &&
+            hasForgottenAttachmentCue(state.subject, state.body)
+
     /**
      * Pre-validates the current draft before opening [ScheduleSendSheet].
      * Clears stale inline errors and returns `true` only when the draft is ready to schedule.
      * If unresolved template placeholders remain in [ComposeUiState.subject] or [ComposeUiState.body],
      * stores a pending schedule dispatch prompt and returns `false`.
+     * If a forgotten-attachment cue matches with no attached or staging files (and
+     * [ignoreForgottenAttachment] is `false`), stores [PendingForgottenAttachmentAction.SCHEDULE_SEND]
+     * and returns `false`.
      */
-    fun prepareScheduleSend(): Boolean {
+    fun prepareScheduleSend(ignoreForgottenAttachment: Boolean = false): Boolean {
         validateReadyToSend() ?: return false
         if (_uiState.value.error != null || _uiState.value.errorResId != null) {
             _uiState.update {
@@ -3254,20 +3271,60 @@ class ComposeViewModel(
             }
         }
         val state = _uiState.value
-        val unresolved = TemplatePlaceholders.extract(state.subject, state.body)
-        if (unresolved.isNotEmpty()) {
+        val bypassPlaceholderMatches =
+            bypassPlaceholderGuardOnceForScheduleFingerprint != null &&
+                bypassPlaceholderGuardOnceForScheduleFingerprint ==
+                placeholderFingerprint(state.subject, state.body)
+        if (!bypassPlaceholderMatches) {
+            val unresolved = TemplatePlaceholders.extract(state.subject, state.body)
+            if (unresolved.isNotEmpty()) {
+                _uiState.update {
+                    it.copy(
+                        pendingPlaceholderDispatch =
+                            PendingPlaceholderDispatch.Schedule(
+                                placeholders = unresolved,
+                                scheduledAtMillis = null,
+                            ),
+                    )
+                }
+                return false
+            }
+        }
+        if (!ignoreForgottenAttachment && shouldPromptForgottenAttachment(state)) {
             _uiState.update {
                 it.copy(
-                    pendingPlaceholderDispatch =
-                        PendingPlaceholderDispatch.Schedule(
-                            placeholders = unresolved,
-                            scheduledAtMillis = null,
-                        ),
+                    pendingForgottenAttachmentAction = PendingForgottenAttachmentAction.SCHEDULE_SEND,
                 )
             }
             return false
         }
         return true
+    }
+
+    fun confirmForgottenAttachmentPrompt() {
+        val pending = _uiState.value.pendingForgottenAttachmentAction ?: return
+        _uiState.update { it.copy(pendingForgottenAttachmentAction = null) }
+        when (pending) {
+            PendingForgottenAttachmentAction.SEND -> {
+                send(ignoreForgottenAttachment = true)
+            }
+
+            PendingForgottenAttachmentAction.SCHEDULE_SEND -> {
+                if (prepareScheduleSend(ignoreForgottenAttachment = true)) {
+                    _uiState.update { it.copy(pendingScheduleSheetOpen = true) }
+                }
+            }
+        }
+    }
+
+    fun dismissForgottenAttachmentPrompt() {
+        val pending = _uiState.value.pendingForgottenAttachmentAction
+        if (pending == PendingForgottenAttachmentAction.SEND) {
+            bypassPlaceholderGuardOnceForSendFingerprint = null
+        } else if (pending == PendingForgottenAttachmentAction.SCHEDULE_SEND) {
+            bypassPlaceholderGuardOnceForScheduleFingerprint = null
+        }
+        _uiState.update { it.copy(pendingForgottenAttachmentAction = null) }
     }
 
     fun dismissUnresolvedPlaceholdersPrompt() {
@@ -3354,7 +3411,10 @@ class ComposeViewModel(
         }
         when (pending) {
             is PendingPlaceholderDispatch.Send -> {
-                sendInternal(ignoreUnresolvedPlaceholders = true)
+                sendInternal(
+                    ignoreUnresolvedPlaceholders = true,
+                    ignoreForgottenAttachment = false,
+                )
             }
 
             is PendingPlaceholderDispatch.Schedule -> {
@@ -3368,7 +3428,15 @@ class ComposeViewModel(
                     if (subjectChanged || bodyChanged) {
                         onDraftContentMutated()
                     }
-                    _uiState.update { it.copy(pendingScheduleSheetOpen = true) }
+                    if (shouldPromptForgottenAttachment(_uiState.value)) {
+                        _uiState.update {
+                            it.copy(
+                                pendingForgottenAttachmentAction = PendingForgottenAttachmentAction.SCHEDULE_SEND,
+                            )
+                        }
+                    } else {
+                        _uiState.update { it.copy(pendingScheduleSheetOpen = true) }
+                    }
                 }
             }
         }
@@ -3383,7 +3451,10 @@ class ComposeViewModel(
         _uiState.update { it.copy(pendingPlaceholderDispatch = null) }
         when (pending) {
             is PendingPlaceholderDispatch.Send -> {
-                sendInternal(ignoreUnresolvedPlaceholders = true)
+                sendInternal(
+                    ignoreUnresolvedPlaceholders = true,
+                    ignoreForgottenAttachment = false,
+                )
             }
 
             is PendingPlaceholderDispatch.Schedule -> {
@@ -3397,17 +3468,31 @@ class ComposeViewModel(
                     val state = _uiState.value
                     bypassPlaceholderGuardOnceForScheduleFingerprint =
                         placeholderFingerprint(state.subject, state.body)
-                    _uiState.update { it.copy(pendingScheduleSheetOpen = true) }
+                    if (shouldPromptForgottenAttachment(state)) {
+                        _uiState.update {
+                            it.copy(
+                                pendingForgottenAttachmentAction = PendingForgottenAttachmentAction.SCHEDULE_SEND,
+                            )
+                        }
+                    } else {
+                        _uiState.update { it.copy(pendingScheduleSheetOpen = true) }
+                    }
                 }
             }
         }
     }
 
-    fun send() {
-        sendInternal(ignoreUnresolvedPlaceholders = false)
+    fun send(ignoreForgottenAttachment: Boolean = false) {
+        sendInternal(
+            ignoreUnresolvedPlaceholders = false,
+            ignoreForgottenAttachment = ignoreForgottenAttachment,
+        )
     }
 
-    private fun sendInternal(ignoreUnresolvedPlaceholders: Boolean) {
+    private fun sendInternal(
+        ignoreUnresolvedPlaceholders: Boolean,
+        ignoreForgottenAttachment: Boolean,
+    ) {
         if (_uiState.value.isStagingAttachments) return
         autosaveJob?.cancel()
         val accountId = validateReadyToSend() ?: return
@@ -3422,8 +3507,13 @@ class ComposeViewModel(
             }
             return
         }
-        if (!ignoreUnresolvedPlaceholders) {
-            val state = _uiState.value
+        val state = _uiState.value
+        val currentFingerprint = placeholderFingerprint(state.subject, state.body)
+        val bypassSendPlaceholder =
+            bypassPlaceholderGuardOnceForSendFingerprint != null &&
+                bypassPlaceholderGuardOnceForSendFingerprint == currentFingerprint
+        bypassPlaceholderGuardOnceForSendFingerprint = null
+        if (!ignoreUnresolvedPlaceholders && !bypassSendPlaceholder) {
             val unresolved = TemplatePlaceholders.extract(state.subject, state.body)
             if (unresolved.isNotEmpty()) {
                 _uiState.update {
@@ -3437,12 +3527,27 @@ class ComposeViewModel(
                 return
             }
         }
+        if (!ignoreForgottenAttachment && shouldPromptForgottenAttachment(state)) {
+            if (ignoreUnresolvedPlaceholders || bypassSendPlaceholder) {
+                bypassPlaceholderGuardOnceForSendFingerprint = currentFingerprint
+            }
+            _uiState.update {
+                it.copy(
+                    pendingForgottenAttachmentAction = PendingForgottenAttachmentAction.SEND,
+                    error = null,
+                    errorResId = null,
+                    errorArg = null,
+                )
+            }
+            return
+        }
 
         val undoDelaySeconds = settingsRepository.settings.value.undoSendDelaySeconds
         _uiState.update {
             it.copy(
                 status = ComposeStatus.Sending,
                 pendingUndo = null,
+                pendingForgottenAttachmentAction = null,
                 missingAttachmentNames = emptyList(),
                 error = null,
                 errorResId = null,

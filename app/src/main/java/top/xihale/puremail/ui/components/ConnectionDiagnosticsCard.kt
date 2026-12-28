@@ -62,7 +62,7 @@ fun ConnectionDiagnosticsCard(
 }
 
 @Composable
-private fun DiagnosticStageRow(row: DiagnosticStageRowUi) {
+internal fun DiagnosticStageRow(row: DiagnosticStageRowUi) {
     val containerColor =
         when (row.tone) {
             DiagnosticRowTone.VERIFIED -> MaterialTheme.colorScheme.tertiaryContainer

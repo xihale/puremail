@@ -5166,4 +5166,196 @@ class ComposeViewModelTest {
                 unknownVm.uiState.value.quotedText,
             )
         }
+
+    @Test
+    fun `send pauses on forgotten attachment cue and supports dismiss and confirm override`() =
+        runTest(testDispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settings = InMemorySettingsRepository(UserSettings(undoSendDelaySeconds = 0))
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+            repo.boot()
+            advanceUntilIdle()
+
+            val vm = ComposeViewModel(repo, settings, ComposeInitialParams(), SavedStateHandle())
+            advanceUntilIdle()
+
+            vm.updateRecipientInput(RecipientField.TO, "maya@studio.co")
+            vm.commitRecipientInput(RecipientField.TO)
+            vm.updateSubject("Q4 Product Review")
+            vm.updateBody("Hi Maya, please find the attached Q4 report.")
+
+            vm.send()
+            advanceUntilIdle()
+            assertEquals(PendingForgottenAttachmentAction.SEND, vm.uiState.value.pendingForgottenAttachmentAction)
+            assertEquals(ComposeStatus.Editing, vm.uiState.value.status)
+
+            vm.dismissForgottenAttachmentPrompt()
+            assertNull(vm.uiState.value.pendingForgottenAttachmentAction)
+            assertEquals(ComposeStatus.Editing, vm.uiState.value.status)
+
+            vm.send()
+            assertEquals(PendingForgottenAttachmentAction.SEND, vm.uiState.value.pendingForgottenAttachmentAction)
+
+            vm.confirmForgottenAttachmentPrompt()
+            advanceUntilIdle()
+            assertNull(vm.uiState.value.pendingForgottenAttachmentAction)
+            assertEquals(ComposeStatus.Queued, vm.uiState.value.status)
+        }
+
+    @Test
+    fun `prepareScheduleSend pauses on forgotten attachment cue and confirm opens schedule sheet`() =
+        runTest(testDispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settings = InMemorySettingsRepository(UserSettings(undoSendDelaySeconds = 0))
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+            repo.boot()
+            advanceUntilIdle()
+
+            val vm = ComposeViewModel(repo, settings, ComposeInitialParams(), SavedStateHandle())
+            advanceUntilIdle()
+
+            vm.updateRecipientInput(RecipientField.TO, "maya@studio.co")
+            vm.commitRecipientInput(RecipientField.TO)
+            vm.updateSubject("周报")
+            vm.updateBody("请查收附件中的最新周报。")
+
+            assertFalse(vm.prepareScheduleSend())
+            assertEquals(PendingForgottenAttachmentAction.SCHEDULE_SEND, vm.uiState.value.pendingForgottenAttachmentAction)
+            assertFalse(vm.uiState.value.pendingScheduleSheetOpen)
+
+            vm.confirmForgottenAttachmentPrompt()
+            assertNull(vm.uiState.value.pendingForgottenAttachmentAction)
+            assertTrue(vm.uiState.value.pendingScheduleSheetOpen)
+
+            vm.consumePendingScheduleSheetOpen()
+            assertFalse(vm.uiState.value.pendingScheduleSheetOpen)
+            assertTrue(vm.prepareScheduleSend(ignoreForgottenAttachment = true))
+        }
+
+    @Test
+    fun `forgotten attachment guard ignores quotedText and signature`() =
+        runTest(testDispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settings = InMemorySettingsRepository(UserSettings(undoSendDelaySeconds = 0))
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+            repo.boot()
+            advanceUntilIdle()
+
+            val vm =
+                ComposeViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    initialParams =
+                        ComposeInitialParams(
+                            mode = ComposeMode.NEW,
+                            prefillQuotedText = "On Monday, Alice wrote:\n> Please see attached report and 请查收附件.",
+                            prefillSignature = "Best,\nAlex (see attached vCard)",
+                        ),
+                    savedStateHandle = SavedStateHandle(),
+                )
+            advanceUntilIdle()
+
+            vm.updateRecipientInput(RecipientField.TO, "maya@studio.co")
+            vm.commitRecipientInput(RecipientField.TO)
+            vm.updateSubject("Re: Q4 Review")
+            vm.updateBody("Sounds good, thanks!")
+
+            assertTrue(vm.prepareScheduleSend())
+            assertNull(vm.uiState.value.pendingForgottenAttachmentAction)
+
+            vm.send()
+            advanceUntilIdle()
+            assertNull(vm.uiState.value.pendingForgottenAttachmentAction)
+            assertEquals(ComposeStatus.Queued, vm.uiState.value.status)
+        }
+
+    @Test
+    fun `forgotten attachment guard is bypassed when attachments exist or staging starts`() =
+        runTest(testDispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settings = InMemorySettingsRepository(UserSettings(undoSendDelaySeconds = 0))
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+            repo.boot()
+            advanceUntilIdle()
+
+            val stagingRoot =
+                java.nio.file.Files
+                    .createTempDirectory("forgotten-attach-test-")
+                    .toFile()
+            val gate = CountDownLatch(1)
+            try {
+                val vm =
+                    ComposeViewModel(
+                        mailRepository = repo,
+                        settingsRepository = settings,
+                        initialParams = ComposeInitialParams(),
+                        savedStateHandle = SavedStateHandle(),
+                        operationScope = backgroundScope,
+                        attachmentCacheDir = stagingRoot,
+                        ioDispatcher = Dispatchers.IO,
+                    )
+                advanceUntilIdle()
+
+                vm.updateRecipientInput(RecipientField.TO, "maya@studio.co")
+                vm.commitRecipientInput(RecipientField.TO)
+                vm.updateSubject("Report")
+                vm.updateBody("Please see attached report.")
+
+                vm.send()
+                assertEquals(PendingForgottenAttachmentAction.SEND, vm.uiState.value.pendingForgottenAttachmentAction)
+
+                vm.stagePickedSources(
+                    listOf(
+                        object : PickedAttachmentSource {
+                            override fun queryMetadata() =
+                                PickedAttachmentMetadata(
+                                    filename = "report.pdf",
+                                    mimeType = "application/pdf",
+                                    declaredSizeBytes = 4L,
+                                )
+
+                            override fun openInputStream(): java.io.InputStream {
+                                gate.await(5, TimeUnit.SECONDS)
+                                return java.io.ByteArrayInputStream(byteArrayOf(1, 2, 3, 4))
+                            }
+                        },
+                    ),
+                )
+
+                assertNull(vm.uiState.value.pendingForgottenAttachmentAction)
+                assertTrue(vm.uiState.value.isStagingAttachments)
+
+                // While staging, existing staging guard blocks send/schedule without triggering forgotten-attachment prompt.
+                assertFalse(vm.prepareScheduleSend())
+                assertNull(vm.uiState.value.pendingForgottenAttachmentAction)
+                vm.send()
+                assertNull(vm.uiState.value.pendingForgottenAttachmentAction)
+                assertEquals(ComposeStatus.Editing, vm.uiState.value.status)
+
+                gate.countDown()
+                val deadline = System.currentTimeMillis() + 5_000L
+                while (System.currentTimeMillis() < deadline && vm.uiState.value.isStagingAttachments) {
+                    runCurrent()
+                    Thread.sleep(10)
+                }
+                advanceUntilIdle()
+
+                assertEquals(1, vm.uiState.value.attachments.size)
+                assertTrue(vm.prepareScheduleSend())
+                assertNull(vm.uiState.value.pendingForgottenAttachmentAction)
+
+                vm.send()
+                val sendDeadline = System.currentTimeMillis() + 5_000L
+                while (System.currentTimeMillis() < sendDeadline && vm.uiState.value.status !is ComposeStatus.Queued) {
+                    runCurrent()
+                    Thread.sleep(10)
+                }
+                advanceUntilIdle()
+                assertNull(vm.uiState.value.pendingForgottenAttachmentAction)
+                assertEquals(ComposeStatus.Queued, vm.uiState.value.status)
+            } finally {
+                gate.countDown()
+                stagingRoot.deleteRecursively()
+            }
+        }
 }

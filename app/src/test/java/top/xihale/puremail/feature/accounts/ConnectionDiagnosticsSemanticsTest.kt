@@ -17,6 +17,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import top.xihale.puremail.R
 import top.xihale.puremail.core.ConnectionStageStatus
+import top.xihale.puremail.ui.components.DiagnosticStageRow
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w411dp-h891dp-xxhdpi")

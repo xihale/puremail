@@ -175,6 +175,11 @@
     <string name="compose_staging_close_message">部分附件仍在复制中。现在离开将取消尚未完成的附件。</string>
     <string name="compose_staging_close_cancel_and_leave">取消并离开</string>
     <string name="compose_staging_close_keep_waiting">继续等待</string>
+    <string name="compose_forgotten_attachment_send_title">不添加附件直接发送？</string>
+    <string name="compose_forgotten_attachment_schedule_title">不添加附件直接定时发送？</string>
+    <string name="compose_forgotten_attachment_message">你的邮件提到了附件，但尚未添加任何文件。</string>
+    <string name="compose_forgotten_attachment_send_anyway">仍然发送</string>
+    <string name="compose_forgotten_attachment_schedule_anyway">仍然定时发送</string>
     <string name="compose_attachments_mixed_summary">%1$d 个已就绪 · %2$d 个添加中 · %3$s / 25 MB</string>
     <string name="compose_attachment_staging_starting">添加中…</string>
     <string name="compose_cancel_staging_attachment">取消添加 %1$s</string>
