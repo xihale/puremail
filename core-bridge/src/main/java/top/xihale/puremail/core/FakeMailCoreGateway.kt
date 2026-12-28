@@ -127,13 +127,13 @@ class FakeMailCoreGateway(
 
         mailboxes +=
             listOf(
-                Mailbox("1", personal.id, "Inbox", 0, null, MailboxRole.INBOX, true, 4, 2),
+                Mailbox("1", personal.id, "Inbox", 0, null, MailboxRole.INBOX, true, 4, 2, syncInBackground = true, notifyNewMail = true),
                 Mailbox("2", personal.id, "Sent", 0, null, MailboxRole.SENT, true, 1, 0),
                 Mailbox("3", personal.id, "Drafts", 0, null, MailboxRole.DRAFTS, true, 0, 0),
                 Mailbox("4", personal.id, "Archive", 0, null, MailboxRole.ARCHIVE, true, 0, 0),
                 Mailbox("5", personal.id, "Junk", 0, null, MailboxRole.JUNK, true, 0, 0),
                 Mailbox("6", personal.id, "Trash", 0, null, MailboxRole.TRASH, true, 0, 0),
-                Mailbox("11", work.id, "Inbox", 0, null, MailboxRole.INBOX, true, 2, 1),
+                Mailbox("11", work.id, "Inbox", 0, null, MailboxRole.INBOX, true, 2, 1, syncInBackground = true, notifyNewMail = true),
                 Mailbox("12", work.id, "Sent", 0, null, MailboxRole.SENT, true, 0, 0),
                 Mailbox("13", work.id, "Archive", 0, null, MailboxRole.ARCHIVE, true, 0, 0),
                 Mailbox("14", work.id, "Trash", 0, null, MailboxRole.TRASH, true, 0, 0),
@@ -495,6 +495,40 @@ class FakeMailCoreGateway(
         if (idx < 0) throw MailCoreException.NotFound()
         accounts[idx] = accounts[idx].copy(color = color)
         _events.tryEmit(CoreEvent.AccountsChanged)
+    }
+
+    override suspend fun setAccountSyncWindow(
+        accountId: String,
+        syncWindowDays: Int,
+    ) {
+        val idx = accounts.indexOfFirst { it.id == accountId }
+        if (idx < 0) throw MailCoreException.NotFound()
+        accounts[idx] = accounts[idx].copy(syncWindowDays = syncWindowDays.coerceAtLeast(0))
+        _events.tryEmit(CoreEvent.AccountsChanged)
+    }
+
+    override suspend fun setMailboxSyncPreferences(
+        mailboxId: String,
+        syncInBackground: Boolean,
+        notifyNewMail: Boolean,
+    ): Mailbox {
+        val idx = mailboxes.indexOfFirst { it.id == mailboxId }
+        if (idx < 0) throw MailCoreException.NotFound()
+        val existing = mailboxes[idx]
+        val (effectiveSync, effectiveNotify) =
+            when {
+                existing.role == MailboxRole.INBOX -> true to true
+                !syncInBackground -> false to false
+                else -> true to notifyNewMail
+            }
+        val updated =
+            existing.copy(
+                syncInBackground = effectiveSync,
+                notifyNewMail = effectiveNotify,
+            )
+        mailboxes[idx] = updated
+        _events.tryEmit(CoreEvent.MailboxesChanged(listOf(mailboxId)))
+        return updated
     }
 
     override suspend fun removeAccount(accountId: String) {

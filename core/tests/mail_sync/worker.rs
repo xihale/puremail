@@ -257,6 +257,8 @@ struct FakeImap {
     older_uid_checked_at: HashMap<i64, i64>,
     searched_mailboxes: Vec<String>,
     search_since_calls: usize,
+    search_all_calls: usize,
+    last_search_since: Option<i64>,
     search_unseen_calls: usize,
     status_calls: usize,
     select_calls: usize,
@@ -275,6 +277,8 @@ impl FakeImap {
             older_uid_checked_at: HashMap::new(),
             searched_mailboxes: Vec::new(),
             search_since_calls: 0,
+            search_all_calls: 0,
+            last_search_since: None,
             search_unseen_calls: 0,
             status_calls: 0,
             select_calls: 0,
@@ -340,6 +344,7 @@ impl MailboxSyncClient for FakeImap {
 
     async fn search_since(&mut self, remote_name: &str, since_millis: i64) -> Result<Vec<u32>> {
         self.search_since_calls += 1;
+        self.last_search_since = Some(since_millis);
         let mb = &self.mailboxes[remote_name];
         Ok(mb
             .messages
@@ -347,6 +352,12 @@ impl MailboxSyncClient for FakeImap {
             .filter(|m| m.received_at >= since_millis)
             .map(|m| m.uid)
             .collect())
+    }
+
+    async fn search_all(&mut self, remote_name: &str) -> Result<Vec<u32>> {
+        self.search_all_calls += 1;
+        let mb = &self.mailboxes[remote_name];
+        Ok(mb.messages.values().map(|m| m.uid).collect())
     }
 
     async fn search_unseen(&mut self, remote_name: &str) -> Result<Vec<u32>> {
@@ -2639,6 +2650,8 @@ fn defer_selected_target_moves_selected_mailbox_off_first_when_multiple_targeted
         unread_count: 0,
         remote_unfetched_unread: 0,
         total_count: 0,
+        sync_in_background: false,
+        notify_new_mail: false,
     };
     let mut targets = vec![make(1, "INBOX"), make(2, "Sent"), make(3, "Drafts")];
     defer_selected_target(&mut targets, "INBOX");
@@ -3903,6 +3916,8 @@ fn select_remote_search_mailboxes_filters_non_selectable_and_synced_empty_but_ke
         total_count: 100,
         unread_count: 2,
         remote_unfetched_unread: 0,
+        sync_in_background: false,
+        notify_new_mail: false,
     };
     let mut with_all = mailboxes.clone();
     with_all.push(all_mail.clone());
@@ -5230,4 +5245,118 @@ async fn repeated_move_and_delete_reuse_selected_uidvalidity_without_extra_selec
         ]
     );
     assert_eq!(conn.deleted, vec![vec![7]]);
+}
+
+#[tokio::test]
+async fn sync_respects_account_sync_window_days_and_all_mail_uses_search_all() {
+    let store = crate::test_support::store();
+    let events = Events::default();
+    store
+        .insert_account(&crate::test_support::account("alice"))
+        .unwrap();
+    store
+        .replace_mailboxes(
+            "alice",
+            &[
+                RemoteMailbox {
+                    remote_name: "INBOX".into(),
+                    name: "Inbox".into(),
+                    depth: 0,
+                    role: Some(MailboxRole::Inbox),
+                    selectable: true,
+                },
+                RemoteMailbox {
+                    remote_name: "Clients".into(),
+                    name: "Clients".into(),
+                    depth: 0,
+                    role: None,
+                    selectable: true,
+                },
+            ],
+        )
+        .unwrap();
+
+    let clients = store
+        .list_mailboxes(Some("alice"))
+        .unwrap()
+        .into_iter()
+        .find(|m| m.name == "Clients")
+        .unwrap();
+
+    let now = now_millis();
+    let mut mb = FakeMailbox {
+        uid_validity: 42,
+        uid_next: 4,
+        highest_modseq: Some(10),
+        ..FakeMailbox::default()
+    };
+    // UID 1: 60 days old, UID 2: 15 days old, UID 3: 2 days old.
+    for (uid, message_id, days_ago) in [
+        (1u32, "<msg-1@example.com>", 60i64),
+        (2u32, "<msg-2@example.com>", 15i64),
+        (3u32, "<msg-3@example.com>", 2i64),
+    ] {
+        mb.messages.insert(
+            uid,
+            FakeMsg {
+                uid,
+                message_id,
+                received_at: now - days_ago * ONE_DAY_MS,
+                flags: mail_model::Flags::default(),
+            },
+        );
+    }
+
+    // Seed UID 3 locally so initial-sync page lookback doesn't expand the 7-day window.
+    store
+        .insert_messages(
+            "alice",
+            clients.id,
+            &[FetchedMessage {
+                uid: 3,
+                flags: mail_model::Flags::default(),
+                internal_date: Some(now - 2 * ONE_DAY_MS),
+                size: 100,
+                headers: mail_mime::parse_summary(
+                    b"Message-ID: <msg-3@example.com>\r\nFrom: sender@example.com\r\nSubject: Msg 3\r\n\r\n",
+                    &[],
+                ),
+            }],
+        )
+        .unwrap();
+
+    // 7-day window should use search_since ~7 days ago and not fetch 15-day or 60-day old messages.
+    store.set_account_sync_window_days("alice", 7).unwrap();
+    let mut imap = FakeImap::new();
+    imap.mailboxes.insert("Clients".into(), mb);
+
+    sync_mailbox_with(&mut imap, &store, &events, "alice", &clients, true, None)
+        .await
+        .unwrap();
+    assert_eq!(imap.search_since_calls, 1);
+    assert_eq!(imap.search_all_calls, 0);
+    let since = imap.last_search_since.expect("search_since timestamp");
+    assert!(
+        (now - 7 * ONE_DAY_MS - since).abs() < 60_000,
+        "expected ~7-day window, got delta {}ms",
+        now - since
+    );
+    assert_eq!(store.local_uids(clients.id).unwrap(), vec![3]);
+
+    // Switching to All mail (0) should call search_all and fetch all historical UIDs.
+    assert!(store.set_account_sync_window_days("alice", 0).unwrap());
+    sync_mailbox_with(&mut imap, &store, &events, "alice", &clients, true, None)
+        .await
+        .unwrap();
+    assert_eq!(imap.search_all_calls, 1);
+    let mut uids = store.local_uids(clients.id).unwrap();
+    uids.sort_unstable();
+    assert_eq!(uids, vec![1, 2, 3]);
+    assert!(
+        store
+            .mailbox_sync_state(clients.id)
+            .unwrap()
+            .sync_since
+            .is_none()
+    );
 }

@@ -35,7 +35,7 @@ const NEW_MAIL: &str = "FROM email e
      JOIN email_mailbox em ON em.email_id = e.id
      JOIN mailbox m ON m.id = em.mailbox_id
      JOIN account a ON a.id = m.account_id
-     WHERE m.account_id = ?1 AND m.role = 'inbox' AND em.is_seen = 0
+     WHERE m.account_id = ?1 AND (m.role = 'inbox' OR m.notify_new_mail = 1) AND em.is_seen = 0
        AND e.received_at >= (a.notified_until - 10000) AND e.id > a.notified_email_id
        AND NOT EXISTS (
          SELECT 1 FROM stream_rule sr
@@ -782,7 +782,7 @@ impl Store {
                 "SELECT DISTINCT e.id FROM email e
                  JOIN email_mailbox em ON em.email_id = e.id
                  JOIN mailbox m ON m.id = em.mailbox_id
-                 WHERE m.role = 'inbox' AND em.is_seen = 0 AND e.id IN ({})
+                 WHERE (m.role = 'inbox' OR m.notify_new_mail = 1) AND em.is_seen = 0 AND e.id IN ({})
                  ORDER BY e.id",
                 placeholders(email_ids.len())
             ))

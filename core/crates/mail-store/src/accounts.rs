@@ -8,7 +8,7 @@ use crate::{StorageResult, Store};
 const ACCOUNT_COLOR_COUNT: u32 = 12;
 
 const ACCOUNT_COLUMNS: &str = "id, email, display_name, username, imap_host, imap_port, imap_security, \
-     smtp_host, smtp_port, smtp_security, color, created_at, authentication, oauth_server, smtp_username";
+     smtp_host, smtp_port, smtp_security, color, created_at, authentication, oauth_server, smtp_username, sync_window_days";
 
 pub(crate) fn advance_notified(connection: &Connection, account_id: &str) -> Result<()> {
     let Some((current_until, current_email_id)) = connection
@@ -29,7 +29,9 @@ pub(crate) fn advance_notified(connection: &Connection, account_id: &str) -> Res
 
     let inbox_ids: Vec<i64> = {
         let mut statement = connection
-            .prepare_cached("SELECT id FROM mailbox WHERE account_id = ?1 AND role = 'inbox'")
+            .prepare_cached(
+                "SELECT id FROM mailbox WHERE account_id = ?1 AND (role = 'inbox' OR notify_new_mail = 1)",
+            )
             .storage()?;
         statement
             .query_map([account_id], |row| row.get(0))
@@ -115,6 +117,7 @@ fn account_from_row(row: &Row) -> rusqlite::Result<Account> {
         oauth_server: row
             .get::<_, Option<String>>(13)?
             .and_then(|json| serde_json::from_str(&json).ok()),
+        sync_window_days: row.get(15)?,
     })
 }
 
@@ -153,7 +156,7 @@ impl Store {
         self.write(|transaction| {
             transaction
                 .execute(
-                    &format!("INSERT INTO account ({ACCOUNT_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)"),
+                    &format!("INSERT INTO account ({ACCOUNT_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)"),
                     params![
                         account.id,
                         account.email,
@@ -173,6 +176,7 @@ impl Store {
                             .as_ref()
                             .and_then(|server| serde_json::to_string(server).ok()),
                         account.smtp_username,
+                        account.sync_window_days,
                     ],
                 )
                 .storage()?;
@@ -244,6 +248,71 @@ impl Store {
                 )
                 .storage()?;
             Ok(())
+        })
+    }
+
+    pub fn account_sync_window_days(&self, account_id: &str) -> Result<u32> {
+        self.read()
+            .query_row(
+                "SELECT sync_window_days FROM account WHERE id = ?1",
+                [account_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .storage()?
+            .ok_or(Error::NotFound)
+    }
+
+    /// Updates the account's sync window (in days; `0` means all mail).
+    /// Returns `true` if the window was widened (requiring a sync to fetch older messages).
+    pub fn set_account_sync_window_days(
+        &self,
+        account_id: &str,
+        sync_window_days: u32,
+    ) -> Result<bool> {
+        self.write(|transaction| {
+            let previous: u32 = transaction
+                .query_row(
+                    "SELECT sync_window_days FROM account WHERE id = ?1",
+                    [account_id],
+                    |row| row.get(0),
+                )
+                .optional()
+                .storage()?
+                .ok_or(Error::NotFound)?;
+
+            if previous == sync_window_days {
+                return Ok(false);
+            }
+
+            transaction
+                .execute(
+                    "UPDATE account SET sync_window_days = ?2 WHERE id = ?1",
+                    params![account_id, sync_window_days],
+                )
+                .storage()?;
+
+            let widened =
+                (sync_window_days == 0 && previous != 0) || (previous != 0 && sync_window_days > previous);
+
+            if widened {
+                transaction
+                    .execute(
+                        "UPDATE mailbox SET sync_since = NULL, synced_at = NULL WHERE account_id = ?1",
+                        [account_id],
+                    )
+                    .storage()?;
+            } else {
+                // Shortening applies to future syncs without deleting already-cached local emails.
+                transaction
+                    .execute(
+                        "UPDATE mailbox SET sync_since = NULL WHERE account_id = ?1",
+                        [account_id],
+                    )
+                    .storage()?;
+            }
+
+            Ok(widened)
         })
     }
 

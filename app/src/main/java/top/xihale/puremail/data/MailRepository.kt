@@ -931,6 +931,25 @@ class MailRepository(
         }
     }
 
+    suspend fun setAccountSyncWindow(
+        accountId: String,
+        syncWindowDays: Int,
+    ) = withContext(ioDispatcher) {
+        gateway.setAccountSyncWindow(accountId, syncWindowDays)
+        refreshAccountsAndMailboxes()
+    }
+
+    suspend fun setMailboxSyncPreferences(
+        mailboxId: String,
+        syncInBackground: Boolean,
+        notifyNewMail: Boolean,
+    ): Mailbox =
+        withContext(ioDispatcher) {
+            val updated = gateway.setMailboxSyncPreferences(mailboxId, syncInBackground, notifyNewMail)
+            refreshAccountsAndMailboxes()
+            updated
+        }
+
     suspend fun removeAccount(accountId: String) =
         withContext(ioDispatcher) {
             gateway.removeAccount(accountId)

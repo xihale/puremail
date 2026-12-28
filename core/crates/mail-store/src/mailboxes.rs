@@ -3,6 +3,7 @@ use std::collections::{HashMap, HashSet};
 use mail_model::{Error, Mailbox, MailboxRole, RemoteMailbox, Result};
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 
+use crate::accounts::advance_notified;
 use crate::{StorageResult, Store, WriteTx};
 
 const MAILBOX_BASE_COLUMNS: &str = "m.id, m.account_id, m.remote_name, m.name, m.depth, m.role, m.selectable, m.total_count, \
@@ -11,7 +12,7 @@ const MAILBOX_BASE_COLUMNS: &str = "m.id, m.account_id, m.remote_name, m.name, m
          SELECT SUM(mt.unread_count) FROM mailbox_thread mt \
          WHERE mt.mailbox_id = m.id AND mt.remind_at IS NOT NULL \
        ), 0), 0) \
-     ELSE m.unread_count END, m.remote_unfetched_unread";
+     ELSE m.unread_count END, m.remote_unfetched_unread, m.sync_in_background, m.notify_new_mail";
 
 const MAILBOX_COLUMNS: &str = "m.id, m.account_id, m.remote_name, m.name, m.depth, m.role, m.selectable, m.total_count, \
      CASE WHEN m.role = 'inbox' THEN \
@@ -19,7 +20,7 @@ const MAILBOX_COLUMNS: &str = "m.id, m.account_id, m.remote_name, m.name, m.dept
          SELECT SUM(mt.unread_count) FROM mailbox_thread mt \
          WHERE mt.mailbox_id = m.id AND mt.remind_at IS NOT NULL \
        ), 0), 0) \
-     ELSE m.unread_count END, m.remote_unfetched_unread, \
+     ELSE m.unread_count END, m.remote_unfetched_unread, m.sync_in_background, m.notify_new_mail, \
      (SELECT p.id FROM mailbox p WHERE p.account_id = m.account_id AND p.depth + 1 = m.depth \
         AND length(m.remote_name) > length(p.remote_name) + 1 \
         AND substr(m.remote_name, 1, length(p.remote_name)) = p.remote_name \
@@ -54,6 +55,8 @@ fn mailbox_from_row_without_parent(row: &Row) -> rusqlite::Result<Mailbox> {
         total_count: row.get(7)?,
         unread_count: row.get(8)?,
         remote_unfetched_unread: row.get(9)?,
+        sync_in_background: row.get(10)?,
+        notify_new_mail: row.get(11)?,
     })
 }
 
@@ -96,7 +99,7 @@ fn mailbox_from_row(row: &Row) -> rusqlite::Result<Mailbox> {
         remote_name: row.get(2)?,
         name: row.get(3)?,
         depth: row.get(4)?,
-        parent_id: row.get(10)?,
+        parent_id: row.get(12)?,
         role: row
             .get::<_, Option<String>>(5)?
             .as_deref()
@@ -105,6 +108,8 @@ fn mailbox_from_row(row: &Row) -> rusqlite::Result<Mailbox> {
         total_count: row.get(7)?,
         unread_count: row.get(8)?,
         remote_unfetched_unread: row.get(9)?,
+        sync_in_background: row.get(10)?,
+        notify_new_mail: row.get(11)?,
     })
 }
 
@@ -140,15 +145,18 @@ impl Store {
                 .storage()?;
             let mut upsert = transaction
                 .prepare_cached(
-                    "INSERT INTO mailbox (account_id, remote_name, name, depth, role, selectable)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                    "INSERT INTO mailbox (account_id, remote_name, name, depth, role, selectable, sync_in_background, notify_new_mail)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
                      ON CONFLICT (account_id, remote_name) DO UPDATE SET
                        name = excluded.name, depth = excluded.depth,
-                       role = excluded.role, selectable = excluded.selectable
+                       role = excluded.role, selectable = excluded.selectable,
+                       sync_in_background = CASE WHEN excluded.role = 'inbox' THEN 1 ELSE mailbox.sync_in_background END,
+                       notify_new_mail = CASE WHEN excluded.role = 'inbox' THEN 1 ELSE mailbox.notify_new_mail END
                      WHERE mailbox.name IS NOT excluded.name
                         OR mailbox.depth IS NOT excluded.depth
                         OR mailbox.role IS NOT excluded.role
-                        OR mailbox.selectable IS NOT excluded.selectable",
+                        OR mailbox.selectable IS NOT excluded.selectable
+                        OR (excluded.role = 'inbox' AND (mailbox.sync_in_background = 0 OR mailbox.notify_new_mail = 0))",
                 )
                 .storage()?;
             let mut remember = transaction
@@ -156,6 +164,7 @@ impl Store {
                 .storage()?;
             let mut changed = 0usize;
             for mailbox in remote_mailboxes {
+                let is_inbox = mailbox.role == Some(MailboxRole::Inbox);
                 changed += upsert
                     .execute(params![
                         account_id,
@@ -164,6 +173,8 @@ impl Store {
                         mailbox.depth,
                         mailbox.role.map(MailboxRole::as_str),
                         mailbox.selectable,
+                        is_inbox,
+                        is_inbox,
                     ])
                     .storage()?;
                 remember.execute([&mailbox.remote_name]).storage()?;
@@ -243,6 +254,69 @@ impl Store {
     pub fn mailbox(&self, mailbox_id: i64) -> Result<Mailbox> {
         let connection = self.read();
         mailbox_conn(&connection, mailbox_id)
+    }
+
+    pub fn background_sync_mailbox_ids(&self, account_id: &str) -> Result<Vec<i64>> {
+        let connection = self.read();
+        let mut statement = connection
+            .prepare_cached(&format!(
+                "SELECT m.id FROM mailbox m
+                 WHERE m.account_id = ?1
+                   AND m.selectable = 1
+                   AND (m.role = 'inbox' OR m.sync_in_background = 1)
+                 ORDER BY {ROLE_ORDER}, m.remote_name"
+            ))
+            .storage()?;
+        statement
+            .query_map([account_id], |row| row.get(0))
+            .storage()?
+            .collect::<rusqlite::Result<_>>()
+            .storage()
+    }
+
+    /// Updates per-mailbox background sync and new-mail alert preferences.
+    /// Returns `(updated_mailbox, sync_newly_enabled)`.
+    ///
+    /// Invariants:
+    /// - Inbox always keeps background sync and alerts enabled.
+    /// - Disabling background sync automatically disables alerts.
+    /// - Enabling alerts on a folder advances the account notification watermark first
+    ///   so existing historical unread mail does not trigger a flood of alerts.
+    pub fn set_mailbox_sync_preferences(
+        &self,
+        mailbox_id: i64,
+        sync_in_background: bool,
+        notify_new_mail: bool,
+    ) -> Result<(Mailbox, bool)> {
+        self.write(|transaction| {
+            let existing = mailbox_conn(transaction, mailbox_id)?;
+            let (effective_sync, effective_notify) = if existing.role == Some(MailboxRole::Inbox) {
+                (true, true)
+            } else if !sync_in_background {
+                (false, false)
+            } else {
+                (true, notify_new_mail)
+            };
+
+            let sync_newly_enabled = effective_sync && !existing.sync_in_background;
+            let notify_newly_enabled = effective_notify && !existing.notify_new_mail;
+
+            transaction
+                .execute(
+                    "UPDATE mailbox
+                     SET sync_in_background = ?2, notify_new_mail = ?3
+                     WHERE id = ?1",
+                    params![mailbox_id, effective_sync, effective_notify],
+                )
+                .storage()?;
+
+            if notify_newly_enabled {
+                advance_notified(transaction, &existing.account_id)?;
+            }
+
+            let updated = mailbox_conn(transaction, mailbox_id)?;
+            Ok((updated, sync_newly_enabled))
+        })
     }
 
     pub fn mailbox_remote_names(&self, mailbox_ids: &[i64]) -> Result<HashMap<i64, String>> {

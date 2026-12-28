@@ -204,6 +204,22 @@ class NativeMailCoreGateway private constructor(
         color: Long,
     ) = withIo { core.setAccountColor(accountId, color.toUInt()) }
 
+    override suspend fun setAccountSyncWindow(
+        accountId: String,
+        syncWindowDays: Int,
+    ) = withIo { core.setAccountSyncWindow(accountId, syncWindowDays.coerceAtLeast(0).toUInt()) }
+
+    override suspend fun setMailboxSyncPreferences(
+        mailboxId: String,
+        syncInBackground: Boolean,
+        notifyNewMail: Boolean,
+    ): Mailbox =
+        withIo {
+            core
+                .setMailboxSyncPreferences(mailboxId, syncInBackground, notifyNewMail)
+                .toDomain()
+        }
+
     override suspend fun removeAccount(accountId: String) = withIo { core.removeAccount(accountId) }
 
     override suspend fun listMailboxes(accountId: String?): List<Mailbox> = withIo { core.listMailboxes(accountId).map { it.toDomain() } }
@@ -830,6 +846,7 @@ private fun FfiAccount.toDomain(): Account =
         smtp = smtp.toDomain(),
         color = color.toLong(),
         authentication = authentication.toDomain(),
+        syncWindowDays = syncWindowDays.toInt(),
     )
 
 private fun FfiMailboxRole.toDomain(): MailboxRole =
@@ -856,6 +873,8 @@ private fun FfiMailbox.toDomain(): Mailbox =
         totalCount = totalCount.toInt(),
         unreadCount = unreadCount.toInt(),
         remoteUnfetchedUnread = remoteUnfetchedUnread.toInt(),
+        syncInBackground = syncInBackground,
+        notifyNewMail = notifyNewMail,
     )
 
 private fun FfiAddress.toDomain(): Address = Address(name = name, email = email)

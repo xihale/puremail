@@ -37,5 +37,6 @@ pub fn account(id: &str) -> Account {
         created_at: 0,
         authentication: mail_model::Authentication::Password,
         oauth_server: None,
+        sync_window_days: mail_model::DEFAULT_SYNC_WINDOW_DAYS,
     }
 }

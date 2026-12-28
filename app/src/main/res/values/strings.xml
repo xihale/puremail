@@ -1738,4 +1738,31 @@
         <item quantity="one">Applied to %1$d Inbox message</item>
         <item quantity="other">Applied to %1$d Inbox messages</item>
     </plurals>
+    <string name="account_sync_folders_title">Sync &amp; folders</string>
+    <string name="account_sync_history_section">Sync history</string>
+    <string name="account_sync_period_title">Sync period</string>
+    <string name="account_sync_period_1_day">1 day</string>
+    <string name="account_sync_period_7_days">7 days</string>
+    <string name="account_sync_period_14_days">14 days</string>
+    <string name="account_sync_period_30_days">30 days</string>
+    <string name="account_sync_period_90_days">90 days</string>
+    <string name="account_sync_period_180_days">180 days</string>
+    <string name="account_sync_period_1_year">1 year</string>
+    <string name="account_sync_period_all">All mail</string>
+    <string name="account_sync_period_summary_all">All mail</string>
+    <string name="account_sync_period_summary_1_day">Last 1 day</string>
+    <string name="account_sync_period_summary_1_year">Last 1 year</string>
+    <string name="account_sync_period_summary_days" tools:ignore="PluralsCandidate">Last %1$d days</string>
+    <string name="account_sync_folders_section">Folders</string>
+    <string name="account_sync_folders_description">Choose which folders stay updated in the background and trigger new-mail alerts.</string>
+    <string name="account_sync_folders_empty">No custom folders</string>
+    <string name="account_sync_folder_inbox_status">Always synced · Alerts on</string>
+    <string name="account_sync_folder_inbox_locked">Inbox is always synced</string>
+    <string name="account_sync_folder_status_sync_alerts">Background sync · Alerts on</string>
+    <string name="account_sync_folder_status_sync_muted">Background sync · Alerts off</string>
+    <string name="account_sync_folder_status_on_open">Synced when opened</string>
+    <string name="account_sync_folder_toggle_sync_cd">Toggle background sync for %1$s</string>
+    <string name="account_sync_folder_toggle_alerts_cd">Toggle new-mail alerts for %1$s</string>
+    <string name="account_sync_folder_alerts_disabled_cd">Enable background sync to turn on alerts for %1$s</string>
+    <string name="account_sync_error_update_failed">Failed to update sync settings</string>
 </resources>

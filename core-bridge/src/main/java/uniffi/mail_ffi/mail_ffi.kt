@@ -835,11 +835,15 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_set_account_color(
     ): Int
+    external fun uniffi_mail_ffi_checksum_method_mailcore_set_account_sync_window(
+    ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_set_background_watch(
     ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_set_inbox_rule_enabled(
     ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_set_keywords(
+    ): Int
+    external fun uniffi_mail_ffi_checksum_method_mailcore_set_mailbox_sync_preferences(
     ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_set_reminder(
     ): Int
@@ -1098,11 +1102,15 @@ external fun uniffi_mail_ffi_fn_method_mailcore_send(`ptr`: Long,`draft`: RustBu
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_set_account_color(`ptr`: Long,`accountId`: RustBuffer.ByValue,`color`: Int,
 ): Long
+external fun uniffi_mail_ffi_fn_method_mailcore_set_account_sync_window(`ptr`: Long,`accountId`: RustBuffer.ByValue,`syncWindowDays`: Int,
+): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_set_background_watch(`ptr`: Long,`enabled`: Byte,uniffi_out_err: UniffiRustCallStatus, 
 ): Unit
 external fun uniffi_mail_ffi_fn_method_mailcore_set_inbox_rule_enabled(`ptr`: Long,`id`: RustBuffer.ByValue,`enabled`: Byte,
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_set_keywords(`ptr`: Long,`emailIds`: RustBuffer.ByValue,`add`: RustBuffer.ByValue,`remove`: RustBuffer.ByValue,
+): Long
+external fun uniffi_mail_ffi_fn_method_mailcore_set_mailbox_sync_preferences(`ptr`: Long,`mailboxId`: RustBuffer.ByValue,`syncInBackground`: Byte,`notifyNewMail`: Byte,
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_set_reminder(`ptr`: Long,`emailId`: RustBuffer.ByValue,`remindAt`: Double,
 ): Long
@@ -1536,6 +1544,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_set_account_color() != 42939) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_mail_ffi_checksum_method_mailcore_set_account_sync_window() != 24393) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_set_background_watch() != 25317) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1543,6 +1554,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_set_keywords() != 6845) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_mail_ffi_checksum_method_mailcore_set_mailbox_sync_preferences() != 23698) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_set_reminder() != 33770) {
@@ -2651,11 +2665,15 @@ public interface MailCoreInterface {
     
     suspend fun `setAccountColor`(`accountId`: kotlin.String, `color`: kotlin.UInt)
     
+    suspend fun `setAccountSyncWindow`(`accountId`: kotlin.String, `syncWindowDays`: kotlin.UInt)
+    
     fun `setBackgroundWatch`(`enabled`: kotlin.Boolean)
     
     suspend fun `setInboxRuleEnabled`(`id`: kotlin.String, `enabled`: kotlin.Boolean): InboxRule
     
     suspend fun `setKeywords`(`emailIds`: List<kotlin.String>, `add`: List<Keyword>, `remove`: List<Keyword>)
+    
+    suspend fun `setMailboxSyncPreferences`(`mailboxId`: kotlin.String, `syncInBackground`: kotlin.Boolean, `notifyNewMail`: kotlin.Boolean): Mailbox
     
     suspend fun `setReminder`(`emailId`: kotlin.String, `remindAt`: kotlin.Double)
     
@@ -4545,6 +4563,28 @@ open class MailCore: Disposable, AutoCloseable, MailCoreInterface
     )
     }
 
+    
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `setAccountSyncWindow`(`accountId`: kotlin.String, `syncWindowDays`: kotlin.UInt) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_mail_ffi_fn_method_mailcore_set_account_sync_window(
+                uniffiHandle,
+                FfiConverterString.lower(`accountId`),FfiConverterUInt.lower(`syncWindowDays`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_mail_ffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_mail_ffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_mail_ffi_rust_future_free_void(future) },
+        // lift function
+        { Unit },
+        
+        // Error FFI converter
+        CoreException.ErrorHandler,
+    )
+    }
+
     override fun `setBackgroundWatch`(`enabled`: kotlin.Boolean)
         = 
     callWithHandle {
@@ -4595,6 +4635,27 @@ open class MailCore: Disposable, AutoCloseable, MailCoreInterface
         // lift function
         { Unit },
         
+        // Error FFI converter
+        CoreException.ErrorHandler,
+    )
+    }
+
+    
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `setMailboxSyncPreferences`(`mailboxId`: kotlin.String, `syncInBackground`: kotlin.Boolean, `notifyNewMail`: kotlin.Boolean) : Mailbox {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_mail_ffi_fn_method_mailcore_set_mailbox_sync_preferences(
+                uniffiHandle,
+                FfiConverterString.lower(`mailboxId`),FfiConverterBoolean.lower(`syncInBackground`),FfiConverterBoolean.lower(`notifyNewMail`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_mail_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_mail_ffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_mail_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterTypeMailbox.lift(it) },
         // Error FFI converter
         CoreException.ErrorHandler,
     )
@@ -5225,6 +5286,8 @@ data class Account (
     var `color`: kotlin.UInt
     , 
     var `authentication`: Authentication
+    , 
+    var `syncWindowDays`: kotlin.UInt
     
 ){
     
@@ -5250,6 +5313,7 @@ public object FfiConverterTypeAccount: FfiConverterRustBuffer<Account> {
             FfiConverterTypeServerEndpoint.read(buf),
             FfiConverterUInt.read(buf),
             FfiConverterTypeAuthentication.read(buf),
+            FfiConverterUInt.read(buf),
         )
     }
 
@@ -5262,7 +5326,8 @@ public object FfiConverterTypeAccount: FfiConverterRustBuffer<Account> {
             FfiConverterTypeServerEndpoint.allocationSize(value.`imap`) +
             FfiConverterTypeServerEndpoint.allocationSize(value.`smtp`) +
             FfiConverterUInt.allocationSize(value.`color`) +
-            FfiConverterTypeAuthentication.allocationSize(value.`authentication`)
+            FfiConverterTypeAuthentication.allocationSize(value.`authentication`) +
+            FfiConverterUInt.allocationSize(value.`syncWindowDays`)
     )
 
     override fun write(value: Account, buf: ByteBuffer) {
@@ -5275,6 +5340,7 @@ public object FfiConverterTypeAccount: FfiConverterRustBuffer<Account> {
             FfiConverterTypeServerEndpoint.write(value.`smtp`, buf)
             FfiConverterUInt.write(value.`color`, buf)
             FfiConverterTypeAuthentication.write(value.`authentication`, buf)
+            FfiConverterUInt.write(value.`syncWindowDays`, buf)
     }
 }
 
@@ -6533,6 +6599,10 @@ data class Mailbox (
     var `unreadCount`: kotlin.UInt
     , 
     var `remoteUnfetchedUnread`: kotlin.UInt
+    , 
+    var `syncInBackground`: kotlin.Boolean
+    , 
+    var `notifyNewMail`: kotlin.Boolean
     
 ){
     
@@ -6559,6 +6629,8 @@ public object FfiConverterTypeMailbox: FfiConverterRustBuffer<Mailbox> {
             FfiConverterUInt.read(buf),
             FfiConverterUInt.read(buf),
             FfiConverterUInt.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
         )
     }
 
@@ -6572,7 +6644,9 @@ public object FfiConverterTypeMailbox: FfiConverterRustBuffer<Mailbox> {
             FfiConverterBoolean.allocationSize(value.`selectable`) +
             FfiConverterUInt.allocationSize(value.`totalCount`) +
             FfiConverterUInt.allocationSize(value.`unreadCount`) +
-            FfiConverterUInt.allocationSize(value.`remoteUnfetchedUnread`)
+            FfiConverterUInt.allocationSize(value.`remoteUnfetchedUnread`) +
+            FfiConverterBoolean.allocationSize(value.`syncInBackground`) +
+            FfiConverterBoolean.allocationSize(value.`notifyNewMail`)
     )
 
     override fun write(value: Mailbox, buf: ByteBuffer) {
@@ -6586,6 +6660,8 @@ public object FfiConverterTypeMailbox: FfiConverterRustBuffer<Mailbox> {
             FfiConverterUInt.write(value.`totalCount`, buf)
             FfiConverterUInt.write(value.`unreadCount`, buf)
             FfiConverterUInt.write(value.`remoteUnfetchedUnread`, buf)
+            FfiConverterBoolean.write(value.`syncInBackground`, buf)
+            FfiConverterBoolean.write(value.`notifyNewMail`, buf)
     }
 }
 

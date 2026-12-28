@@ -1269,6 +1269,7 @@ async fn updates_the_servers_of_an_account_only_once_they_sign_in() {
         created_at: 0,
         authentication: mail_model::Authentication::Password,
         oauth_server: None,
+        sync_window_days: mail_model::DEFAULT_SYNC_WINDOW_DAYS,
     };
     mail_store::Store::open(&directory.join("mail.db"))
         .unwrap()
