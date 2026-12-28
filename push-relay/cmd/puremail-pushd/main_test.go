@@ -1987,3 +1987,140 @@ func BenchmarkKeyRateLimiterAllowAtCapacity(b *testing.B) {
 		}
 	})
 }
+
+func TestRecordDeliveryOutcomeAndDispatchWakeupRLockFastPath(t *testing.T) {
+	ctx := t.Context()
+
+	var saveCalls atomic.Int32
+	tokens := parseAuthTokens("alice:tok-alice", "")
+	s := newRelayServer(ctx, tokens, nil, imap.NewManager(fakeWatcher{}), &countingProvider{})
+	s.wakeupDebounce = 0
+	s.saveState = func(_ store.PersistentState) error {
+		saveCalls.Add(1)
+		return nil
+	}
+
+	now := time.Now().UTC().Truncate(time.Second)
+	freshAt := now.Add(-time.Hour)
+	epFresh := "https://ntfy.example/fresh"
+	epZero := "https://ntfy.example/zero"
+	epStale := "https://ntfy.example/stale"
+	epRecovering := "https://ntfy.example/recovering"
+
+	s.mu.Lock()
+	s.users["alice"] = store.UserState{
+		Devices: map[string]store.DeviceRecord{
+			epFresh: {
+				Endpoint:      epFresh,
+				Mode:          "unified_push",
+				RegisteredAt:  now.Add(-48 * time.Hour),
+				LastSuccessAt: freshAt,
+			},
+		},
+	}
+	s.mu.Unlock()
+
+	// Hold s.mu.RLock() while invoking recordDeliveryOutcome and dispatchWakeup for a
+	// healthy, fresh device. Neither may block on s.mu.Lock().
+	s.mu.RLock()
+	outcomeDone := make(chan struct{})
+	go func() {
+		defer close(outcomeDone)
+		if pruned, reason := s.recordDeliveryOutcome("alice", epFresh, now, nil); pruned || reason != "" {
+			t.Errorf("unexpected prune for fresh device: pruned=%v reason=%q", pruned, reason)
+		}
+		if pruned, reason := s.recordDeliveryOutcome("missing-user", epFresh, now, nil); pruned || reason != "" {
+			t.Errorf("unexpected prune for missing user: pruned=%v reason=%q", pruned, reason)
+		}
+		if pruned, reason := s.recordDeliveryOutcome("alice", "https://ntfy.example/missing", now, nil); pruned || reason != "" {
+			t.Errorf("unexpected prune for missing device: pruned=%v reason=%q", pruned, reason)
+		}
+	}()
+	select {
+	case <-outcomeDone:
+	case <-time.After(time.Second):
+		s.mu.RUnlock()
+		t.Fatal("recordDeliveryOutcome blocked on s.mu.Lock() while s.mu.RLock() was held")
+	}
+
+	wakeupDone := make(chan error, 1)
+	go func() {
+		wakeupDone <- s.dispatchWakeup(ctx, "alice", relay.WakeupPayload{AccountID: "acc-1", Mailbox: "INBOX"})
+	}()
+	select {
+	case err := <-wakeupDone:
+		if err != nil {
+			s.mu.RUnlock()
+			t.Fatalf("dispatchWakeup: %v", err)
+		}
+	case <-time.After(time.Second):
+		s.mu.RUnlock()
+		t.Fatal("dispatchWakeup blocked on s.mu.Lock() while s.mu.RLock() was held")
+	}
+	s.mu.RUnlock()
+
+	s.shutdownPersister()
+	if got := saveCalls.Load(); got != 0 {
+		t.Fatalf("expected 0 persist calls for healthy fresh device, got %d", got)
+	}
+	s.mu.RLock()
+	if got := s.users["alice"].Devices[epFresh].LastSuccessAt; !got.Equal(freshAt) {
+		s.mu.RUnlock()
+		t.Fatalf("expected fresh device LastSuccessAt unchanged (%v), got %v", freshAt, got)
+	}
+	s.mu.RUnlock()
+
+	// Verify slow-path updates still mutate state and schedule async persistence for:
+	// 1. zero LastSuccessAt
+	// 2. stale LastSuccessAt (>= deviceSuccessRefreshInterval)
+	// 3. recovering device with ConsecutiveFailures > 0
+	s.mu.Lock()
+	s.users["alice"].Devices[epZero] = store.DeviceRecord{
+		Endpoint:     epZero,
+		Mode:         "unified_push",
+		RegisteredAt: now.Add(-time.Hour),
+	}
+	s.users["alice"].Devices[epStale] = store.DeviceRecord{
+		Endpoint:      epStale,
+		Mode:          "unified_push",
+		RegisteredAt:  now.Add(-48 * time.Hour),
+		LastSuccessAt: now.Add(-deviceSuccessRefreshInterval),
+	}
+	s.users["alice"].Devices[epRecovering] = store.DeviceRecord{
+		Endpoint:            epRecovering,
+		Mode:                "unified_push",
+		RegisteredAt:        now.Add(-48 * time.Hour),
+		LastSuccessAt:       freshAt,
+		LastFailureAt:       now.Add(-5 * time.Minute),
+		ConsecutiveFailures: 3,
+	}
+	s.mu.Unlock()
+
+	for _, tc := range []struct {
+		name     string
+		endpoint string
+	}{
+		{name: "zero LastSuccessAt", endpoint: epZero},
+		{name: "stale LastSuccessAt", endpoint: epStale},
+		{name: "recovering after failures", endpoint: epRecovering},
+	} {
+		beforeSaves := saveCalls.Load()
+		if pruned, reason := s.recordDeliveryOutcome("alice", tc.endpoint, now, nil); pruned || reason != "" {
+			t.Fatalf("%s: unexpected prune: pruned=%v reason=%q", tc.name, pruned, reason)
+		}
+		s.shutdownPersister()
+
+		if got := saveCalls.Load(); got <= beforeSaves {
+			t.Fatalf("%s: expected async persistence to be scheduled (saves before=%d after=%d)", tc.name, beforeSaves, got)
+		}
+		s.mu.RLock()
+		rec := s.users["alice"].Devices[tc.endpoint]
+		s.mu.RUnlock()
+		if !rec.LastSuccessAt.Equal(now) {
+			t.Fatalf("%s: expected LastSuccessAt=%v, got %v", tc.name, now, rec.LastSuccessAt)
+		}
+		if rec.ConsecutiveFailures != 0 || !rec.LastFailureAt.IsZero() {
+			t.Fatalf("%s: expected failure state reset, got failures=%d lastFailureAt=%v", tc.name, rec.ConsecutiveFailures, rec.LastFailureAt)
+		}
+	}
+}
