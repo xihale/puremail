@@ -3,8 +3,6 @@ package top.xihale.puremail.feature.compose
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -21,12 +19,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -46,7 +41,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import top.xihale.puremail.R
 import top.xihale.puremail.core.EmailTemplate
@@ -57,8 +51,13 @@ import top.xihale.puremail.ui.components.StationeryInputShape
 import top.xihale.puremail.ui.components.StationeryModalBottomSheet
 import top.xihale.puremail.ui.components.StationeryPillButton
 import top.xihale.puremail.ui.components.StationerySheetTitle
-import top.xihale.puremail.ui.components.StationeryTextField
+import top.xihale.puremail.ui.components.TemplateBodyPreview
+import top.xihale.puremail.ui.components.TemplateFormDialog
+import top.xihale.puremail.ui.components.TemplatePlaceholderChipsRow
+import top.xihale.puremail.ui.components.TemplatePreviewHeader
+import top.xihale.puremail.ui.components.TemplateSearchBar
 import top.xihale.puremail.ui.components.editorialHairlineColor
+import top.xihale.puremail.ui.components.filterEmailTemplates
 import top.xihale.puremail.ui.components.stationeryTextFieldColors
 import top.xihale.puremail.ui.icons.BookmarkAdd
 import top.xihale.puremail.ui.icons.Description
@@ -71,7 +70,7 @@ import top.xihale.puremail.ui.icons.Description
  * - Scrollable list of saved templates with subject preview, 2-line body preview, and pale-blue
  *   `{{placeholder}}` chips
  */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun TemplatesPickerSheet(
     templates: List<EmailTemplate>,
@@ -83,21 +82,9 @@ internal fun TemplatesPickerSheet(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val normalizedQuery = searchQuery.trim().lowercase()
     val filteredTemplates =
-        remember(templates, normalizedQuery) {
-            if (normalizedQuery.isEmpty()) {
-                templates
-            } else {
-                templates.filter { template ->
-                    template.title.lowercase().contains(normalizedQuery) ||
-                        template.subject
-                            .orEmpty()
-                            .lowercase()
-                            .contains(normalizedQuery) ||
-                        template.body.lowercase().contains(normalizedQuery)
-                }
-            }
+        remember(templates, searchQuery) {
+            filterEmailTemplates(templates, searchQuery)
         }
 
     StationeryModalBottomSheet(
@@ -137,32 +124,9 @@ internal fun TemplatesPickerSheet(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            StationeryTextField(
-                value = searchQuery,
-                onValueChange = onSearchQueryChange,
-                placeholder = { Text(stringResource(R.string.templates_search_placeholder)) },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Rounded.Search,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                },
-                trailingIcon =
-                    if (searchQuery.isNotEmpty()) {
-                        {
-                            IconButton(onClick = { onSearchQueryChange("") }) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = stringResource(R.string.templates_search_clear),
-                                )
-                            }
-                        }
-                    } else {
-                        null
-                    },
-                singleLine = true,
-                shape = CircleShape,
+            TemplateSearchBar(
+                query = searchQuery,
+                onQueryChange = onSearchQueryChange,
                 modifier = Modifier.fillMaxWidth(),
             )
 
@@ -250,7 +214,6 @@ internal fun TemplatesPickerSheet(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TemplatePickerRow(
     template: EmailTemplate,
@@ -268,69 +231,22 @@ private fun TemplatePickerRow(
                 .clickable(role = Role.Button, onClick = onClick)
                 .padding(vertical = 14.dp, horizontal = 4.dp),
     ) {
-        Text(
-            text = template.title,
-            style =
-                MaterialTheme.typography.titleMedium.copy(
-                    fontWeight = FontWeight.SemiBold,
-                ),
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+        TemplatePreviewHeader(
+            title = template.title,
+            subject = template.subject,
+            subjectTopSpacing = 2.dp,
         )
-        if (!template.subject.isNullOrBlank()) {
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = stringResource(R.string.templates_subject_preview, template.subject.orEmpty()),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
         if (template.body.isNotBlank()) {
             Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = template.body.trim(),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            TemplateBodyPreview(
+                body = template.body,
                 maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
             )
         }
         if (placeholders.isNotEmpty()) {
             Spacer(modifier = Modifier.height(8.dp))
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                for (token in placeholders) {
-                    TemplatePlaceholderChip(token = token)
-                }
-            }
+            TemplatePlaceholderChipsRow(placeholders = placeholders)
         }
-    }
-}
-
-@Composable
-internal fun TemplatePlaceholderChip(
-    token: String,
-    modifier: Modifier = Modifier,
-) {
-    Surface(
-        shape = CircleShape,
-        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
-        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-        modifier = modifier,
-    ) {
-        Text(
-            text = "{{$token}}",
-            style =
-                MaterialTheme.typography.labelSmall.copy(
-                    fontWeight = FontWeight.Medium,
-                ),
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
-        )
     }
 }
 
@@ -566,85 +482,37 @@ internal fun SaveTemplateDialog(
     onSave: (title: String, subject: String?, body: String, scopeToCurrentAccount: Boolean) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var title by rememberSaveable { mutableStateOf(initialSubject.trim().take(60)) }
-    var subject by rememberSaveable { mutableStateOf(initialSubject) }
-    var body by rememberSaveable { mutableStateOf(initialBody) }
     var scopeToAccount by rememberSaveable { mutableStateOf(false) }
 
-    StationeryDialog(
-        onDismissRequest = onDismiss,
-        title = stringResource(R.string.templates_save_dialog_title),
-        text = {
-            Column(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                OutlinedTextField(
-                    value = title,
-                    onValueChange = { title = it },
-                    label = { Text(stringResource(R.string.templates_field_title)) },
-                    placeholder = { Text(stringResource(R.string.templates_field_title_placeholder)) },
-                    singleLine = true,
-                    shape = StationeryInputShape,
-                    colors = stationeryTextFieldColors(),
+    TemplateFormDialog(
+        dialogTitle = stringResource(R.string.templates_save_dialog_title),
+        initialTitle = initialSubject.trim().take(60),
+        initialSubject = initialSubject,
+        initialBody = initialBody,
+        onConfirm = { title, subject, body ->
+            onSave(title, subject, body, scopeToAccount)
+        },
+        onDismiss = onDismiss,
+        extraContent = { _, _ ->
+            if (hasActiveAccount) {
+                Row(
                     modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = subject,
-                    onValueChange = { subject = it },
-                    label = { Text(stringResource(R.string.templates_field_subject)) },
-                    placeholder = { Text(stringResource(R.string.templates_field_subject_placeholder)) },
-                    singleLine = true,
-                    shape = StationeryInputShape,
-                    colors = stationeryTextFieldColors(),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = body,
-                    onValueChange = { body = it },
-                    label = { Text(stringResource(R.string.templates_field_body)) },
-                    placeholder = { Text(stringResource(R.string.templates_field_body_placeholder)) },
-                    minLines = 4,
-                    maxLines = 8,
-                    shape = StationeryInputShape,
-                    colors = stationeryTextFieldColors(),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                if (hasActiveAccount) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = stringResource(R.string.templates_scope_current_account),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Switch(
-                            checked = scopeToAccount,
-                            onCheckedChange = { scopeToAccount = it },
-                        )
-                    }
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = stringResource(R.string.templates_scope_current_account),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Switch(
+                        checked = scopeToAccount,
+                        onCheckedChange = { scopeToAccount = it },
+                    )
                 }
             }
         },
-        onConfirm = {
-            onSave(
-                title.trim(),
-                subject.trim().takeIf { it.isNotEmpty() },
-                body,
-                scopeToAccount,
-            )
-        },
-        confirmEnabled = title.isNotBlank(),
-        confirmContent = { Text(stringResource(R.string.templates_save_action)) },
-        onDismiss = onDismiss,
-        dismissContent = { Text(stringResource(R.string.compose_close)) },
     )
 }
 
