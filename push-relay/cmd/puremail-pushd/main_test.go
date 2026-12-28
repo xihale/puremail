@@ -443,8 +443,7 @@ func BenchmarkHealthzAuth(b *testing.B) {
 	h := s.routes()
 
 	b.ReportAllocs()
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
 		req.Header.Set("Authorization", "Bearer tok-dave")
 		rec := httptest.NewRecorder()
@@ -543,20 +542,17 @@ func TestPersistDropsStaleOutOfOrderSnapshot(t *testing.T) {
 	h := s.routes()
 	var wg sync.WaitGroup
 	for i := range 8 {
-		wg.Add(2)
-		go func(n int) {
-			defer wg.Done()
-			body := fmt.Sprintf(`{"accounts":[{"id":"acc-%d","email":"a@ex.com","imap_host":"imap.ex.com","imap_port":993,"imap_tls":"tls","username":"a","password":"pw"}]}`, n)
+		wg.Go(func() {
+			body := fmt.Sprintf(`{"accounts":[{"id":"acc-%d","email":"a@ex.com","imap_host":"imap.ex.com","imap_port":993,"imap_tls":"tls","username":"a","password":"pw"}]}`, i)
 			req := httptest.NewRequest(http.MethodPost, "/v1/accounts/sync", bytes.NewBufferString(body))
 			req.Header.Set("Authorization", "Bearer tok-alice")
 			rec := httptest.NewRecorder()
 			h.ServeHTTP(rec, req)
 			if rec.Code != http.StatusOK {
-				t.Errorf("sync #%d status %d", n, rec.Code)
+				t.Errorf("sync #%d status %d", i, rec.Code)
 			}
-		}(i)
-		go func() {
-			defer wg.Done()
+		})
+		wg.Go(func() {
 			req := httptest.NewRequest(http.MethodDelete, "/v1/accounts", nil)
 			req.Header.Set("Authorization", "Bearer tok-alice")
 			rec := httptest.NewRecorder()
@@ -564,7 +560,7 @@ func TestPersistDropsStaleOutOfOrderSnapshot(t *testing.T) {
 			if rec.Code != http.StatusOK {
 				t.Errorf("delete status %d", rec.Code)
 			}
-		}()
+		})
 	}
 	wg.Wait()
 
@@ -984,19 +980,17 @@ func TestConcurrentHTTPMutationsCoalesceSaves(t *testing.T) {
 	var wg sync.WaitGroup
 	errs := make(chan error, workers)
 	for i := range workers {
-		wg.Add(1)
-		go func(id int) {
-			defer wg.Done()
+		wg.Go(func() {
 			<-startBarrier
-			body := fmt.Sprintf(`{"endpoint":"https://ntfy.example/concurrent-%d"}`, id)
+			body := fmt.Sprintf(`{"endpoint":"https://ntfy.example/concurrent-%d"}`, i)
 			req := httptest.NewRequest(http.MethodPost, "/v1/devices/register", bytes.NewBufferString(body))
 			req.Header.Set("Authorization", "Bearer tok-alice")
 			rec := httptest.NewRecorder()
 			h.ServeHTTP(rec, req)
 			if rec.Code != http.StatusOK {
-				errs <- fmt.Errorf("worker %d: status %d (%s)", id, rec.Code, rec.Body.String())
+				errs <- fmt.Errorf("worker %d: status %d (%s)", i, rec.Code, rec.Body.String())
 			}
-		}(i)
+		})
 	}
 	close(startBarrier)
 	wg.Wait()
@@ -1062,16 +1056,14 @@ func TestSyncAccountsSkipsUnchangedAndPropagatesCoalescedFailure(t *testing.T) {
 		{"tok-alice", `{"accounts":[{"id":"acc-2","email":"a2@ex.com","imap_host":"imap.ex.com","imap_port":993,"imap_tls":"tls","username":"a2@ex.com","password":"pw"}]}`},
 		{"tok-bob", `{"accounts":[{"id":"acc-b1","email":"b@ex.com","imap_host":"imap.ex.com","imap_port":993,"imap_tls":"tls","username":"b@ex.com","password":"pw"}]}`},
 	} {
-		wg.Add(1)
-		go func(idx int, tok, body string) {
-			defer wg.Done()
+		wg.Go(func() {
 			<-startBarrier
-			req := httptest.NewRequest(http.MethodPost, "/v1/accounts/sync", bytes.NewBufferString(body))
-			req.Header.Set("Authorization", "Bearer "+tok)
+			req := httptest.NewRequest(http.MethodPost, "/v1/accounts/sync", bytes.NewBufferString(tc.body))
+			req.Header.Set("Authorization", "Bearer "+tc.tok)
 			rec := httptest.NewRecorder()
 			h.ServeHTTP(rec, req)
-			codes[idx] = rec.Code
-		}(i, tc.tok, tc.body)
+			codes[i] = rec.Code
+		})
 	}
 	close(startBarrier)
 	wg.Wait()
@@ -1306,13 +1298,11 @@ func BenchmarkHealthyWakeupDuringActiveStoreSave(b *testing.B) {
 
 	payload := relay.WakeupPayload{AccountID: "acc-1", Mailbox: "INBOX"}
 	b.ReportAllocs()
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		if err := s.dispatchWakeup(ctx, "alice", payload); err != nil {
 			b.Fatalf("dispatchWakeup: %v", err)
 		}
 	}
-	b.StopTimer()
 
 	close(stop)
 	wg.Wait()
@@ -1567,13 +1557,11 @@ func BenchmarkDispatchWakeupConcurrentHealthzAndOutcome(b *testing.B) {
 
 			payload := relay.WakeupPayload{AccountID: "acc-target", Mailbox: "INBOX"}
 			b.ReportAllocs()
-			b.ResetTimer()
-			for i := 0; i < b.N; i++ {
+			for b.Loop() {
 				if err := s.dispatchWakeup(ctx, "alice", payload); err != nil {
 					b.Fatalf("dispatchWakeup: %v", err)
 				}
 			}
-			b.StopTimer()
 
 			close(stop)
 			bgWG.Wait()

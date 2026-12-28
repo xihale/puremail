@@ -382,10 +382,8 @@ func (d SafeDialer) DialContext(ctx context.Context, network, addr string) (net.
 		ip := candidates[nextIdx]
 		nextIdx++
 		inFlight++
-		wg.Add(1)
-		go func(targetIP netip.Addr) {
-			defer wg.Done()
-			conn, err := dialCandidate(dialCtx, dialer, d.dialFn, targetIP, port)
+		wg.Go(func() {
+			conn, err := dialCandidate(dialCtx, dialer, d.dialFn, ip, port)
 			if err == nil {
 				select {
 				case results <- dialResult{conn: conn}:
@@ -399,7 +397,7 @@ func (d SafeDialer) DialContext(ctx context.Context, network, addr string) (net.
 			case results <- dialResult{err: err}:
 			case <-done:
 			}
-		}(ip)
+		})
 	}
 
 	var timer *time.Timer

@@ -705,8 +705,7 @@ func BenchmarkSafeDialerBlackholedPrimaryFailover(b *testing.B) {
 		},
 	}
 
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		conn, err := d.DialContext(context.Background(), "tcp", "bench.example:443")
 		if err != nil {
 			b.Fatalf("DialContext failed: %v", err)
