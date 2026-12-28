@@ -84,14 +84,15 @@ object LiveUpdatePolicy {
     ): Boolean {
         if (sdkInt < 36) return false
         if (!settings.notificationsEnabled || !settings.liveUpdatesEnabled) return false
-        return !settings.notificationPrivacyHideContent
+        return !settings.notificationPrivacyHideContent && !settings.appLockEnabled
     }
 
     /**
      * Determines whether an OTP email notification should be promoted to a native Live Update.
      *
-     * Privacy guard: when [UserSettings.notificationPrivacyHideContent] is enabled, raw OTP
-     * codes are never promoted to the status bar chip / lockscreen island.
+     * Privacy guard: when [UserSettings.notificationPrivacyHideContent] or
+     * [UserSettings.appLockEnabled] is enabled, raw OTP codes are never promoted to the status bar
+     * chip / lockscreen island.
      */
     fun shouldPromoteOtp(
         settings: UserSettings,

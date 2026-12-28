@@ -68,9 +68,12 @@
     <string name="notif_inline_reply_failed_title">回复发送失败</string>
     <string name="notif_inline_reply_failed_draft_saved">发给 %1$s 的回复已保存至草稿箱。</string>
     <string name="notif_inline_reply_failed_body">发给 %1$s 的回复未能发送，点击打开 PureMail。</string>
+    <string name="notif_inline_reply_failed_redacted_draft_saved">回复已保存至草稿箱，请打开 PureMail 查看。</string>
+    <string name="notif_inline_reply_failed_redacted_body">回复未能发送，请打开 PureMail 重试。</string>
     <string name="notif_action_failed_title">%1$s失败</string>
     <string name="notif_action_failed_body">未能对「%2$s」执行%1$s，请点击重试或打开 PureMail。</string>
     <string name="notif_action_failed_open_app_body">未能对「%2$s」执行%1$s，请在 PureMail 中打开该邮件重试。</string>
+    <string name="notif_action_failed_redacted_body">未能完成%1$s，请打开 PureMail 重试。</string>
     <string name="notif_action_failed_generic_action">操作</string>
     <string name="notif_action_failed_stream_fallback">此邮件流</string>
 
@@ -828,6 +831,7 @@
     <string name="settings_notifications_live_updates_subtitle">在状态栏胶囊显示验证码</string>
     <string name="settings_notifications_live_updates_subtitle_permission">开启系统“实时通知/推广通知”权限后生效</string>
     <string name="settings_notifications_live_updates_subtitle_privacy">已开启锁屏隐藏内容，验证码暂不上岛</string>
+    <string name="settings_notifications_live_updates_subtitle_app_lock">已开启应用锁，验证码暂不上岛</string>
     <string name="settings_notifications_section_schedule">日程与时机</string>
     <string name="settings_notifications_digest_title">每日摘要</string>
     <string name="settings_notifications_digest_subtitle_on">每天 %1$s 送达</string>
@@ -1279,6 +1283,7 @@
     <string name="channel_send_failures_name">发送失败提醒</string>
     <string name="channel_send_failures_description">当外发邮件未能送达时发出通知</string>
     <string name="notification_send_failed_title">邮件发送失败</string>
+    <string name="notification_send_failed_redacted_body">请打开 PureMail 查看发件箱。</string>
     <string name="drawer_outbox">发件箱</string>
     <string name="inbox_send_failed_banner_single">1 封邮件发送失败</string>
     <string name="inbox_send_failed_view_outbox">查看发件箱</string>

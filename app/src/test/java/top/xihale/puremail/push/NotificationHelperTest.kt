@@ -458,4 +458,40 @@ class NotificationHelperTest {
         )
         assertTrue(requestCode != digestId)
     }
+
+    @Test
+    fun buildCoalescedStreamConfig_omitsQuickActionsWhenAppLockEnabled() {
+        val msg = sampleMessage(category = Category.UPDATES)
+        val summaryId = NotificationPolicy.STREAM_DIGEST_ID_RANGE.first + 55
+        val decision =
+            NotificationDecision.CoalesceSummary(
+                streamKey = "list:ci.example.com",
+                summaryNotificationId = summaryId,
+                burstCount = 3,
+                windowStartedAtMs = 1_000L,
+                isInitialAlert = false,
+                silent = true,
+            )
+
+        val locked =
+            NotificationHelper.buildCoalescedStreamConfig(
+                message = msg,
+                settings = UserSettings(notificationShowQuickActions = true, appLockEnabled = true),
+                decision = decision,
+            )
+        assertFalse(locked.includeQuickActions)
+        assertNull(locked.moveToDigestRequestCode)
+        assertNull(locked.silenceStreamRequestCode)
+    }
+
+    @Test
+    fun isMailContentNotification_excludesSystemServiceIdsAndIncludesMailBands() {
+        assertFalse(NotificationHelper.isMailContentNotification(PushService.FOREGROUND_NOTIFICATION_ID, null))
+        assertFalse(NotificationHelper.isMailContentNotification(PushService.STOPPED_NOTIFICATION_ID, null))
+        assertTrue(NotificationHelper.isMailContentNotification(NotificationHelper.notificationIdForEmail("e-1"), null))
+        assertTrue(NotificationHelper.isMailContentNotification(NotificationPolicy.digestNotificationId("acc-1"), null))
+        assertTrue(NotificationHelper.isMailContentNotification(NotificationHelper.OTP_LIVE_UPDATE_NOTIFICATION_ID, null))
+        assertTrue(NotificationHelper.isMailContentNotification(NotificationHelper.SEND_FAILURE_NOTIFICATION_ID, null))
+        assertTrue(NotificationHelper.isMailContentNotification(999_999, NotificationHelper.GROUP_NEW_MAIL))
+    }
 }

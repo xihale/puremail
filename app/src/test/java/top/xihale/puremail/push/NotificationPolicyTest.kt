@@ -1683,4 +1683,63 @@ class NotificationPolicyTest {
             pausedDecision is NotificationDecision.CoalesceSummary,
         )
     }
+
+    @Test
+    fun decideNotification_disablesLiveUpdatePromotionWhenAppLockIsEnabled() {
+        val otpMsg =
+            NewMessage(
+                mailboxId = "mb-1",
+                category = Category.PRIMARY,
+                email =
+                    EmailSummary(
+                        id = "email-otp-lock",
+                        threadId = "th-otp-lock",
+                        accountId = "acc-1",
+                        from = listOf(Address(name = "GitHub", email = "noreply@github.com")),
+                        to = emptyList(),
+                        cc = emptyList(),
+                        replyTo = emptyList(),
+                        subject = "Your verification code is 482910",
+                        preview = "Use code 482910 within 5 minutes.",
+                        receivedAt = 1_700_000_000_000.0,
+                    ),
+                signals = SendingSignals(automated = true),
+            )
+        val unlockedSettings =
+            UserSettings(
+                notificationsEnabled = true,
+                liveUpdatesEnabled = true,
+                notificationPrivacyHideContent = false,
+                appLockEnabled = false,
+            )
+        val lockedSettings = unlockedSettings.copy(appLockEnabled = true)
+
+        val unlockedDecision =
+            NotificationPolicy.decideNotification(
+                message = otpMsg,
+                settings = unlockedSettings,
+                streamState = null,
+                nowMs = 1_700_000_000_000L,
+                currentHour = 12,
+                sdkInt = 36,
+            )
+        assertTrue(
+            "Expected PromotedLiveUpdate when App Lock is off, got $unlockedDecision",
+            unlockedDecision is NotificationDecision.PromotedLiveUpdate,
+        )
+
+        val lockedDecision =
+            NotificationPolicy.decideNotification(
+                message = otpMsg,
+                settings = lockedSettings,
+                streamState = null,
+                nowMs = 1_700_000_000_000L,
+                currentHour = 12,
+                sdkInt = 36,
+            )
+        assertFalse(
+            "Expected Live Update promotion to be disabled when App Lock is on, got $lockedDecision",
+            lockedDecision is NotificationDecision.PromotedLiveUpdate,
+        )
+    }
 }

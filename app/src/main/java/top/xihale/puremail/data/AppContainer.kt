@@ -192,11 +192,14 @@ class DefaultAppContainer(
             onEmailsHandled = { ids -> notificationHelper.cancelEmailNotifications(ids) },
             onStreamNotificationsHandled = { summaryIds -> notificationHelper.cancelStreamNotifications(summaryIds) },
             onSendFailureAlert = { alert ->
+                val redactContent =
+                    !settingsRepository.isLoaded.value || settingsRepository.settings.value.appLockEnabled
                 notificationHelper.notifySendFailure(
                     subject = alert.subject,
                     recipient = alert.recipient,
                     errorMessage = alert.errorMessage,
                     failedCount = alert.failedCount,
+                    redactContent = redactContent,
                 )
             },
             onSendFailuresCleared = { notificationHelper.cancelSendFailureNotification() },

@@ -38,7 +38,13 @@ class DigestWorker(
             withTimeoutOrNull(SETTINGS_LOAD_TIMEOUT_MS) {
                 container.settingsRepository.isLoaded.first { it }
             }
-            val settings = container.settingsRepository.settings.value
+            val settings =
+                if (container.settingsRepository.isLoaded.value) {
+                    container.settingsRepository.settings.value
+                } else {
+                    container.settingsRepository.settings.value
+                        .copy(appLockEnabled = true)
+                }
             if (!shouldKeepDigestScheduled(settings)) {
                 DigestAlarmReceiver.cancel(applicationContext)
                 cancel(applicationContext)

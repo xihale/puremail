@@ -1421,6 +1421,10 @@ fun NotificationsSettingsScreen(
                                 title = stringResource(R.string.settings_notifications_live_updates_title),
                                 subtitle =
                                     when {
+                                        settings.appLockEnabled -> {
+                                            stringResource(R.string.settings_notifications_live_updates_subtitle_app_lock)
+                                        }
+
                                         settings.notificationPrivacyHideContent -> {
                                             stringResource(R.string.settings_notifications_live_updates_subtitle_privacy)
                                         }
