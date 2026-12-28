@@ -464,6 +464,8 @@ async fn sends_an_attachment_that_arrives_intact() {
         path: file.to_string_lossy().into_owned(),
         filename: "relevé.pdf".into(),
         mime_type: "application/pdf".into(),
+        content_id: None,
+        is_inline: false,
     }];
     engine.send(message).unwrap();
 

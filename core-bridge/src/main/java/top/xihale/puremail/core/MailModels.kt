@@ -445,6 +445,8 @@ data class OutgoingAttachment(
     val path: String,
     val filename: String,
     val mimeType: String,
+    val contentId: String? = null,
+    val isInline: Boolean = false,
 )
 
 data class Draft(

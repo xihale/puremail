@@ -6738,6 +6738,10 @@ data class OutgoingAttachment (
     var `filename`: kotlin.String
     , 
     var `mimeType`: kotlin.String
+    , 
+    var `contentId`: kotlin.String?
+    , 
+    var `isInline`: kotlin.Boolean
     
 ){
     
@@ -6757,19 +6761,25 @@ public object FfiConverterTypeOutgoingAttachment: FfiConverterRustBuffer<Outgoin
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterBoolean.read(buf),
         )
     }
 
     override fun allocationSize(value: OutgoingAttachment) = (
             FfiConverterString.allocationSize(value.`path`) +
             FfiConverterString.allocationSize(value.`filename`) +
-            FfiConverterString.allocationSize(value.`mimeType`)
+            FfiConverterString.allocationSize(value.`mimeType`) +
+            FfiConverterOptionalString.allocationSize(value.`contentId`) +
+            FfiConverterBoolean.allocationSize(value.`isInline`)
     )
 
     override fun write(value: OutgoingAttachment, buf: ByteBuffer) {
             FfiConverterString.write(value.`path`, buf)
             FfiConverterString.write(value.`filename`, buf)
             FfiConverterString.write(value.`mimeType`, buf)
+            FfiConverterOptionalString.write(value.`contentId`, buf)
+            FfiConverterBoolean.write(value.`isInline`, buf)
     }
 }
 
