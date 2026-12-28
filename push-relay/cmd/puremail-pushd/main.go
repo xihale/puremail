@@ -53,6 +53,7 @@ type syncAccountsRequest struct {
 const (
 	maxDevicesPerUser            = 20
 	deviceInactiveTTL            = 30 * 24 * time.Hour
+	deviceSuccessRefreshInterval = 24 * time.Hour
 	maxDeviceConsecutiveFailures = 20
 	deviceFailurePruneAge        = 7 * 24 * time.Hour
 	maxAccountsPerUser           = 20
@@ -987,7 +988,29 @@ func (s *relayServer) pruneStaleDevicesLocked(userID string, now time.Time) int 
 	return pruned
 }
 
+func needsSuccessOutcomeWrite(dev store.DeviceRecord, now time.Time) bool {
+	return dev.ConsecutiveFailures > 0 ||
+		!dev.LastFailureAt.IsZero() ||
+		dev.LastSuccessAt.IsZero() ||
+		now.Sub(dev.LastSuccessAt) >= deviceSuccessRefreshInterval
+}
+
 func (s *relayServer) recordDeliveryOutcome(userID, endpoint string, now time.Time, sendErr error) (bool, string) {
+	if sendErr == nil {
+		s.mu.RLock()
+		u, ok := s.users[userID]
+		if !ok {
+			s.mu.RUnlock()
+			return false, ""
+		}
+		dev, exists := u.Devices[endpoint]
+		if !exists || !needsSuccessOutcomeWrite(dev, now) {
+			s.mu.RUnlock()
+			return false, ""
+		}
+		s.mu.RUnlock()
+	}
+
 	needPersist := false
 	var (
 		seq    uint64
@@ -1007,14 +1030,16 @@ func (s *relayServer) recordDeliveryOutcome(userID, endpoint string, now time.Ti
 		return false, ""
 	}
 	if sendErr == nil {
-		hadFailures := dev.ConsecutiveFailures > 0
-		staleSuccess := dev.LastSuccessAt.IsZero() || now.Sub(dev.LastSuccessAt) >= 24*time.Hour
+		if !needsSuccessOutcomeWrite(dev, now) {
+			s.mu.Unlock()
+			return false, ""
+		}
 		dev.LastSuccessAt = now
 		dev.LastFailureAt = time.Time{}
 		dev.ConsecutiveFailures = 0
 		u.Devices[endpoint] = dev
 		s.users[userID] = u
-		needPersist = (hadFailures || staleSuccess) && s.persistEnabled()
+		needPersist = s.persistEnabled()
 	} else {
 		if statusErr, ok := errors.AsType[*relay.HTTPStatusError](sendErr); ok && (statusErr.StatusCode == http.StatusNotFound || statusErr.StatusCode == http.StatusGone) {
 			delete(u.Devices, endpoint)
