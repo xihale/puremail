@@ -1,5 +1,5 @@
 use std::borrow::Cow;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use base64::Engine;
 use lettre::address::Envelope;
@@ -393,10 +393,85 @@ fn unsubscribe(message: &Message) -> Option<Unsubscribe> {
     })
 }
 
-fn contains_cid_prefix(html: &str) -> bool {
-    html.as_bytes()
-        .windows(4)
-        .any(|window| window.eq_ignore_ascii_case(b"cid:"))
+enum InlineImageState {
+    Pending,
+    Ready(String),
+    Skipped,
+}
+
+struct InlineImageCandidate<'a> {
+    part: MessagePart<'a>,
+    state: InlineImageState,
+}
+
+fn find_cid_prefix(bytes: &[u8], start: usize) -> Option<usize> {
+    let mut i = start;
+    while i + 4 <= bytes.len() {
+        if (bytes[i] | 0x20) == b'c'
+            && (bytes[i + 1] | 0x20) == b'i'
+            && (bytes[i + 2] | 0x20) == b'd'
+            && bytes[i + 3] == b':'
+        {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+fn is_cid_delimiter(byte: u8) -> bool {
+    matches!(
+        byte,
+        b'"' | b'\'' | b')' | b'>' | b'<' | b' ' | b'\t' | b'\n' | b'\r' | b'\x0c'
+    )
+}
+
+fn encode_inline_image(part: &MessagePart<'_>) -> Option<String> {
+    let content_type = part.content_type()?;
+    let decoded = part.decoded();
+    let (mime_type, bytes): (Cow<'static, str>, Cow<'_, [u8]>) = match readable_png(&decoded) {
+        Some(png) if png.len() <= INLINE_IMAGE_LIMIT => {
+            (Cow::Borrowed("image/png"), Cow::Owned(png))
+        }
+        Some(_) => return None,
+        None => {
+            let subtype = content_type.subtype()?;
+            let candidate = format!("image/{}", subtype.to_ascii_lowercase());
+            if !sanitize::is_safe_raster_mime(&candidate) {
+                return None;
+            }
+            (Cow::Owned(candidate), decoded)
+        }
+    };
+    let raw_bytes = bytes.as_ref();
+    let encoded_len = base64::encoded_len(raw_bytes.len(), true)?;
+    let mut data_uri =
+        String::with_capacity("data:".len() + mime_type.len() + ";base64,".len() + encoded_len);
+    data_uri.push_str("data:");
+    data_uri.push_str(&mime_type);
+    data_uri.push_str(";base64,");
+    base64::engine::general_purpose::STANDARD.encode_string(raw_bytes, &mut data_uri);
+    Some(data_uri)
+}
+
+fn resolve_inline_image<'a>(
+    candidate: &'a mut InlineImageCandidate<'_>,
+    inline_content_ids: &mut HashSet<String>,
+) -> Option<&'a str> {
+    if matches!(candidate.state, InlineImageState::Pending) {
+        candidate.state = encode_inline_image(&candidate.part)
+            .map(InlineImageState::Ready)
+            .unwrap_or(InlineImageState::Skipped);
+        if matches!(candidate.state, InlineImageState::Ready(_))
+            && let Some(content_id) = candidate.part.content_id()
+        {
+            inline_content_ids.insert(content_id.to_owned());
+        }
+    }
+    match &candidate.state {
+        InlineImageState::Ready(data_uri) => Some(data_uri.as_str()),
+        InlineImageState::Pending | InlineImageState::Skipped => None,
+    }
 }
 
 fn embed_inline_images(
@@ -404,29 +479,14 @@ fn embed_inline_images(
     html: String,
     inline_content_ids: &mut HashSet<String>,
 ) -> String {
-    if !contains_cid_prefix(&html) {
-        return html;
-    }
-    let html_lower = html.to_ascii_lowercase();
-    let mut data_uris: Vec<String> = Vec::new();
-    let mut needles: Vec<(String, usize)> = Vec::new();
+    let mut candidates: Vec<InlineImageCandidate<'_>> = Vec::new();
+    let mut cid_map: HashMap<String, usize> = HashMap::new();
 
     for part in message.attachments() {
-        let Some(content_id) = part.content_id() else {
+        let Some(content_id) = part.content_id().filter(|id| !id.is_empty()) else {
             continue;
         };
-        let cid_plain = format!("cid:{}", content_id.to_ascii_lowercase());
-        let cid_encoded = content_id.contains('@').then(|| {
-            format!(
-                "cid:{}",
-                content_id.replace('@', "%40").to_ascii_lowercase()
-            )
-        });
-        let has_plain = html_lower.contains(&cid_plain);
-        let has_encoded = cid_encoded
-            .as_deref()
-            .is_some_and(|encoded| html_lower.contains(encoded));
-        if (!has_plain && !has_encoded) || part.decoded_len() > INLINE_IMAGE_LIMIT {
+        if part.decoded_len() > INLINE_IMAGE_LIMIT {
             continue;
         }
         let Some(content_type) = part.content_type() else {
@@ -435,60 +495,92 @@ fn embed_inline_images(
         if !content_type.ctype().eq_ignore_ascii_case("image") {
             continue;
         }
-        let decoded = part.decoded();
-        let (mime_type, bytes) = match readable_png(&decoded) {
-            Some(png) if png.len() <= INLINE_IMAGE_LIMIT => ("image/png".to_owned(), png),
-            Some(_) => continue,
-            None => {
-                let Some(subtype) = content_type.subtype() else {
-                    continue;
-                };
-                let candidate = format!("image/{}", subtype.to_ascii_lowercase());
-                if !sanitize::is_safe_raster_mime(&candidate) {
-                    continue;
-                }
-                (candidate, decoded.into_owned())
-            }
-        };
-        let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
-        let data_uri = format!("data:{mime_type};base64,{encoded}");
-        let uri_index = data_uris.len();
-        data_uris.push(data_uri);
-        if has_plain {
-            needles.push((cid_plain, uri_index));
+        let candidate_index = candidates.len();
+        let cid_lower = content_id.to_ascii_lowercase();
+        let cid_encoded = cid_lower
+            .contains('@')
+            .then(|| cid_lower.replace('@', "%40"));
+        cid_map.entry(cid_lower).or_insert(candidate_index);
+        if let Some(encoded) = cid_encoded {
+            cid_map.entry(encoded).or_insert(candidate_index);
         }
-        if has_encoded && let Some(encoded_needle) = cid_encoded {
-            needles.push((encoded_needle, uri_index));
-        }
-        inline_content_ids.insert(content_id.to_owned());
+        candidates.push(InlineImageCandidate {
+            part,
+            state: InlineImageState::Pending,
+        });
     }
 
-    if needles.is_empty() {
+    if cid_map.is_empty() {
         return html;
     }
-    needles.sort_by_key(|a| std::cmp::Reverse(a.0.len()));
 
-    let extra_capacity: usize = data_uris.iter().map(String::len).sum();
-    let mut out = String::with_capacity(html.len() + extra_capacity);
+    let mut cid_lengths: Vec<usize> = cid_map.keys().map(String::len).collect();
+    cid_lengths.sort_unstable_by(|a, b| b.cmp(a));
+    cid_lengths.dedup();
+    let max_cid_len = cid_lengths[0];
+
+    let bytes = html.as_bytes();
+    let mut scratch = String::with_capacity(max_cid_len);
+    let mut out: Option<String> = None;
     let mut last = 0;
     let mut cursor = 0;
-    while let Some(rel) = html_lower[cursor..].find("cid:") {
-        let pos = cursor + rel;
-        let tail = &html_lower[pos..];
-        if let Some((needle, uri_index)) = needles
-            .iter()
-            .find(|(needle, _)| tail.starts_with(needle.as_str()))
+
+    while let Some(pos) = find_cid_prefix(bytes, cursor) {
+        let cid_start = pos + 4;
+        let limit = (cid_start + max_cid_len).min(bytes.len());
+        let mut token_end = cid_start;
+        while token_end < limit && !is_cid_delimiter(bytes[token_end]) {
+            token_end += 1;
+        }
+        while !html.is_char_boundary(token_end) {
+            token_end -= 1;
+        }
+        if token_end == cid_start {
+            cursor = cid_start;
+            continue;
+        }
+
+        scratch.clear();
+        scratch.push_str(&html[cid_start..token_end]);
+        scratch.make_ascii_lowercase();
+
+        let mut matched = cid_map
+            .get(scratch.as_str())
+            .copied()
+            .map(|idx| (idx, scratch.len()));
+        if matched.is_none() {
+            for &len in &cid_lengths {
+                if len >= scratch.len() || !scratch.is_char_boundary(len) {
+                    continue;
+                }
+                if let Some(&idx) = cid_map.get(&scratch[..len]) {
+                    matched = Some((idx, len));
+                    break;
+                }
+            }
+        }
+
+        if let Some((candidate_index, matched_len)) = matched
+            && let Some(data_uri) =
+                resolve_inline_image(&mut candidates[candidate_index], inline_content_ids)
         {
+            let out = out.get_or_insert_with(|| String::with_capacity(html.len() + data_uri.len()));
             out.push_str(&html[last..pos]);
-            out.push_str(&data_uris[*uri_index]);
-            last = pos + needle.len();
+            out.push_str(data_uri);
+            last = cid_start + matched_len;
             cursor = last;
         } else {
-            cursor = pos + 4;
+            cursor = cid_start;
         }
     }
-    out.push_str(&html[last..]);
-    out
+
+    match out {
+        Some(mut out) => {
+            out.push_str(&html[last..]);
+            out
+        }
+        None => html,
+    }
 }
 
 fn ends_with_ignore_ascii_case(haystack: &[u8], suffix: &[u8]) -> bool {
@@ -1001,6 +1093,140 @@ mod regression_tests {
     }
 
     #[test]
+    fn embed_inline_images_skips_non_image_and_oversized_attachments() {
+        let oversized = vec![b'A'; INLINE_IMAGE_LIMIT + 1];
+        let mut raw = Vec::new();
+        raw.extend_from_slice(
+            b"From: a@example.com\r\n\
+              MIME-Version: 1.0\r\n\
+              Content-Type: multipart/related; boundary=\"b1\"\r\n\
+              \r\n\
+              --b1\r\n\
+              Content-Type: text/html; charset=utf-8\r\n\
+              \r\n\
+              <p><img src=\"cid:doc1\"><img src=\"cid:huge\"><img src=\"cid:ok\"></p>\r\n\
+              --b1\r\n\
+              Content-Type: application/pdf\r\n\
+              Content-Disposition: attachment; filename=\"doc.pdf\"\r\n\
+              Content-ID: <doc1>\r\n\
+              \r\n\
+              %PDF-1.4\r\n\
+              --b1\r\n\
+              Content-Type: image/png\r\n\
+              Content-Disposition: attachment; filename=\"huge.png\"\r\n\
+              Content-ID: <huge>\r\n\
+              \r\n",
+        );
+        raw.extend_from_slice(&oversized);
+        raw.extend_from_slice(
+            b"\r\n\
+              --b1\r\n\
+              Content-Type: image/png\r\n\
+              Content-Transfer-Encoding: base64\r\n\
+              Content-ID: <ok>\r\n\
+              \r\n\
+              AAAA\r\n\
+              --b1--\r\n",
+        );
+
+        let body = render(&raw).unwrap();
+        let html = body.html.unwrap();
+        assert!(html.contains("cid:doc1"));
+        assert!(html.contains("cid:huge"));
+        assert!(html.contains("data:image/png;base64,AAAA"));
+        assert!(!html.contains("cid:ok"));
+        let filenames: Vec<&str> = body
+            .attachments
+            .iter()
+            .map(|a| a.filename.as_str())
+            .collect();
+        assert_eq!(filenames, vec!["doc.pdf", "huge.png"]);
+    }
+
+    #[test]
+    fn embed_inline_images_ignores_unreferenced_and_unsafe_inline_images() {
+        let raw = concat!(
+            "From: a@example.com\r\n",
+            "MIME-Version: 1.0\r\n",
+            "Content-Type: multipart/related; boundary=\"b1\"\r\n",
+            "\r\n",
+            "--b1\r\n",
+            "Content-Type: text/html; charset=utf-8\r\n",
+            "\r\n",
+            "<p><img src=\"cid:vector\"><img src=\"cid:missing\"></p>\r\n",
+            "--b1\r\n",
+            "Content-Type: image/svg+xml\r\n",
+            "Content-Disposition: attachment; filename=\"vector.svg\"\r\n",
+            "Content-ID: <vector>\r\n",
+            "\r\n",
+            "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>\r\n",
+            "--b1\r\n",
+            "Content-Type: image/png\r\n",
+            "Content-Disposition: attachment; filename=\"unused.png\"\r\n",
+            "Content-Transfer-Encoding: base64\r\n",
+            "Content-ID: <unused>\r\n",
+            "\r\n",
+            "AAAA\r\n",
+            "--b1--\r\n"
+        );
+        let message = charsets::parse(raw.as_bytes()).unwrap();
+        let mut inline_cids = HashSet::new();
+        let original = "<p><img src=\"cid:vector\"><img src=\"cid:missing\"></p>".to_owned();
+        let result = embed_inline_images(&message, original.clone(), &mut inline_cids);
+        assert_eq!(result, original);
+        assert!(inline_cids.is_empty());
+
+        let body = render(raw.as_bytes()).unwrap();
+        let filenames: Vec<&str> = body
+            .attachments
+            .iter()
+            .map(|a| a.filename.as_str())
+            .collect();
+        assert_eq!(filenames, vec!["vector.svg", "unused.png"]);
+    }
+
+    #[test]
+    fn embed_inline_images_matches_mixed_case_percent_encoded_and_utf8_boundaries() {
+        let raw = concat!(
+            "From: a@example.com\r\n",
+            "MIME-Version: 1.0\r\n",
+            "Content-Type: multipart/related; boundary=\"b1\"\r\n",
+            "\r\n",
+            "--b1\r\n",
+            "Content-Type: text/html; charset=utf-8\r\n",
+            "\r\n",
+            "<p><img src=\"CID:Logo@Example.COM\"><img src=\"cId:LOGO%40example.com\">\
+             <img src=\"cid:img1é\"><img src=\"cid:img10\"></p>\r\n",
+            "--b1\r\n",
+            "Content-Type: image/png\r\n",
+            "Content-Transfer-Encoding: base64\r\n",
+            "Content-ID: <logo@example.com>\r\n",
+            "\r\n",
+            "AAAA\r\n",
+            "--b1\r\n",
+            "Content-Type: image/png\r\n",
+            "Content-Transfer-Encoding: base64\r\n",
+            "Content-ID: <img1>\r\n",
+            "\r\n",
+            "BBBB\r\n",
+            "--b1\r\n",
+            "Content-Type: image/png\r\n",
+            "Content-Transfer-Encoding: base64\r\n",
+            "Content-ID: <img10>\r\n",
+            "\r\n",
+            "CCCC\r\n",
+            "--b1--\r\n"
+        );
+        let body = render(raw.as_bytes()).unwrap();
+        let html = body.html.unwrap();
+        assert_eq!(html.matches("data:image/png;base64,AAAA").count(), 2);
+        assert!(html.contains("data:image/png;base64,BBBBé"));
+        assert!(html.contains("data:image/png;base64,CCCC"));
+        assert!(!html.to_ascii_lowercase().contains("cid:"));
+        assert!(body.attachments.is_empty());
+    }
+
+    #[test]
     fn parse_summary_extracts_list_id_mailing_list_bulk_signal_and_calendar() {
         let with_list_id = concat!(
             "From: bot@example.org\r\n",
@@ -1070,5 +1296,104 @@ mod regression_tests {
         assert_eq!(extracted[1], attachment(raw.as_bytes(), 0));
         assert_eq!(extracted[2], None);
         assert_eq!(extracted[3], attachment(raw.as_bytes(), 1));
+    }
+
+    #[test]
+    #[ignore = "manual performance benchmark"]
+    fn benchmark_embed_inline_images() {
+        let mut raw = String::from(
+            "From: a@example.com\r\n\
+             MIME-Version: 1.0\r\n\
+             Content-Type: multipart/related; boundary=\"bench\"\r\n\
+             \r\n\
+             --bench\r\n\
+             Content-Type: text/html; charset=utf-8\r\n\
+             \r\n",
+        );
+
+        let mut html = String::with_capacity(128 * 1024);
+        html.push_str("<html><body>");
+        for section in 0..80 {
+            let cid_index = section % 20;
+            html.push_str(&format!(
+                "<section><h2>Section #{section}</h2>\
+                 <p>Newsletter paragraph with details about item #{section} and links to resources. \
+                 Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt \
+                 ut labore et dolore magna aliqua.</p>\
+                 <img src=\"CID:inline-{cid_index}@example.com\" alt=\"img-{cid_index}\">\
+                 <img src=\"cid:inline-{cid_index}%40example.com\" alt=\"img-enc-{cid_index}\">\
+                 <p>Reference text mentioning cid:missing-{section}@example.com for coverage.</p>\
+                 </section>"
+            ));
+        }
+        html.push_str("</body></html>");
+        raw.push_str(&html);
+        raw.push_str("\r\n");
+
+        let image_payload = base64::engine::general_purpose::STANDARD.encode(vec![0x89u8; 4096]);
+        for i in 0..20 {
+            raw.push_str(&format!(
+                "--bench\r\n\
+                 Content-Type: image/png\r\n\
+                 Content-Transfer-Encoding: base64\r\n\
+                 Content-ID: <inline-{i}@example.com>\r\n\
+                 \r\n\
+                 {image_payload}\r\n"
+            ));
+        }
+        for i in 0..20 {
+            raw.push_str(&format!(
+                "--bench\r\n\
+                 Content-Type: image/png\r\n\
+                 Content-Transfer-Encoding: base64\r\n\
+                 Content-ID: <unused-{i}@example.com>\r\n\
+                 \r\n\
+                 {image_payload}\r\n"
+            ));
+        }
+        for i in 0..20 {
+            raw.push_str(&format!(
+                "--bench\r\n\
+                 Content-Type: application/pdf\r\n\
+                 Content-Transfer-Encoding: base64\r\n\
+                 Content-ID: <doc-{i}@example.com>\r\n\
+                 \r\n\
+                 JVBERi0xLjQK\r\n"
+            ));
+        }
+        raw.push_str("--bench--\r\n");
+
+        let message = charsets::parse(raw.as_bytes()).expect("parse benchmark message");
+        let sanitized = sanitize::sanitize_html(&html);
+
+        // Warm up and verify correctness
+        let mut warm_cids = HashSet::new();
+        let first = embed_inline_images(&message, sanitized.clone(), &mut warm_cids);
+        assert_eq!(warm_cids.len(), 20);
+        assert!(first.contains("data:image/png;base64,"));
+        assert!(first.contains("cid:missing-0@example.com"));
+
+        let iterations = 100;
+        let start = std::time::Instant::now();
+        let mut total_len = 0usize;
+        for _ in 0..iterations {
+            let mut cids = HashSet::new();
+            let out = embed_inline_images(
+                std::hint::black_box(&message),
+                std::hint::black_box(sanitized.clone()),
+                &mut cids,
+            );
+            total_len += std::hint::black_box(out).len();
+        }
+        let elapsed = start.elapsed();
+        let per_iter_us = elapsed.as_secs_f64() * 1_000_000.0 / iterations as f64;
+        eprintln!(
+            "embed_inline_images benchmark: input={} bytes, output={} bytes, {} iters in {:?} ({:.1} us/iter)",
+            sanitized.len(),
+            total_len / iterations,
+            iterations,
+            elapsed,
+            per_iter_us
+        );
     }
 }
