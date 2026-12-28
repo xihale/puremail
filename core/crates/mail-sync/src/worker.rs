@@ -58,6 +58,7 @@ pub enum Command {
         email_id: i64,
         indices: Vec<u32>,
         directory: PathBuf,
+        skip_cache_check: bool,
         reply: oneshot::Sender<Result<Vec<Result<String>>>>,
     },
     SaveSource {
@@ -330,11 +331,12 @@ impl Worker {
                 email_id,
                 indices,
                 directory,
+                skip_cache_check,
                 reply,
             } => {
                 self.run_urgent(reply, None, async move |worker: &mut Self, _| {
                     worker
-                        .save_attachments(email_id, &indices, directory.clone())
+                        .save_attachments(email_id, &indices, directory.clone(), skip_cache_check)
                         .await
                 })
                 .await;
@@ -1017,9 +1019,18 @@ impl Worker {
         email_id: i64,
         indices: &[u32],
         directory: PathBuf,
+        skip_cache_check: bool,
     ) -> Result<Vec<Result<String>>> {
         let store = self.store.clone();
-        save_attachments_with(self, &store, email_id, indices, &directory).await
+        save_attachments_with_cache_mode(
+            self,
+            &store,
+            email_id,
+            indices,
+            &directory,
+            !skip_cache_check,
+        )
+        .await
     }
 
     async fn save_source(&mut self, email_id: i64, directory: PathBuf) -> Result<String> {
@@ -1916,6 +1927,9 @@ fn reconciled_sync_counts(
     }
 }
 
+const ATTACHMENT_BATCH_MAX_OCTETS: u64 = 8 * 1024 * 1024;
+const ATTACHMENT_BATCH_MAX_SECTIONS: usize = 16;
+
 trait AttachmentFetchClient {
     async fn fetch_body_structure(
         &mut self,
@@ -1928,6 +1942,12 @@ trait AttachmentFetchClient {
         uid: u32,
         section: &str,
     ) -> Result<Vec<u8>>;
+    async fn fetch_sections(
+        &mut self,
+        remote_name: &str,
+        uid: u32,
+        sections: &[&str],
+    ) -> Result<HashMap<String, Result<Vec<u8>>>>;
     async fn fetch_raw(&mut self, remote_name: &str, uid: u32) -> Result<Vec<u8>>;
 }
 
@@ -1971,6 +1991,18 @@ impl AttachmentFetchClient for Worker {
     ) -> Result<Vec<u8>> {
         self.with_imap(Some(remote_name), async |connection| {
             connection.fetch_section(uid, section).await
+        })
+        .await
+    }
+
+    async fn fetch_sections(
+        &mut self,
+        remote_name: &str,
+        uid: u32,
+        sections: &[&str],
+    ) -> Result<HashMap<String, Result<Vec<u8>>>> {
+        self.with_imap(Some(remote_name), async |connection| {
+            connection.fetch_sections(uid, sections).await
         })
         .await
     }
@@ -2135,12 +2167,66 @@ async fn save_attachment_with<C: AttachmentFetchClient>(
     .await
 }
 
+struct FetchedSectionToDecode {
+    index: u32,
+    filename: String,
+    raw_section: Vec<u8>,
+    encoding: String,
+    cached_size: Option<u64>,
+}
+
+struct ResolvedAttachment<'a> {
+    index: u32,
+    part: &'a BodyPart,
+    filename: String,
+    cached_size: Option<u64>,
+}
+
+fn chunk_resolved_attachments<'a>(
+    resolved: Vec<ResolvedAttachment<'a>>,
+    max_octets: u64,
+    max_sections: usize,
+) -> Vec<Vec<ResolvedAttachment<'a>>> {
+    let max_sections = max_sections.max(1);
+    let mut batches = Vec::new();
+    let mut current_batch = Vec::new();
+    let mut current_octets = 0u64;
+    for item in resolved {
+        let octets = u64::from(item.part.octets);
+        if !current_batch.is_empty()
+            && (current_batch.len() >= max_sections
+                || current_octets.saturating_add(octets) > max_octets)
+        {
+            batches.push(std::mem::take(&mut current_batch));
+            current_octets = 0;
+        }
+        current_octets = current_octets.saturating_add(octets);
+        current_batch.push(item);
+    }
+    if !current_batch.is_empty() {
+        batches.push(current_batch);
+    }
+    batches
+}
+
+#[cfg(test)]
 async fn save_attachments_with<C: AttachmentFetchClient>(
     client: &mut C,
     store: &Arc<Store>,
     email_id: i64,
     indices: &[u32],
     directory: &std::path::Path,
+) -> Result<Vec<Result<String>>> {
+    save_attachments_with_cache_mode(client, store, email_id, indices, directory, true).await
+}
+
+async fn save_attachments_with_cache_mode<C: AttachmentFetchClient>(
+    client: &mut C,
+    store: &Arc<Store>,
+    email_id: i64,
+    indices: &[u32],
+    directory: &std::path::Path,
+    check_cache: bool,
 ) -> Result<Vec<Result<String>>> {
     if indices.is_empty() {
         return Ok(Vec::new());
@@ -2153,22 +2239,26 @@ async fn save_attachments_with<C: AttachmentFetchClient>(
         }
     }
 
-    let lookup_dir = directory.to_path_buf();
-    let unique_for_cache = unique_indices.clone();
-    let (mut results_by_index, uncached) = run_blocking(move || {
-        let mut results_by_index: HashMap<u32, Result<String>> = HashMap::new();
-        let mut uncached = Vec::new();
-        for index in unique_for_cache {
-            let subdir = format!("{email_id}-{index}");
-            if let Some(cached) = crate::find_cached_contained_file(&lookup_dir, &subdir) {
-                results_by_index.insert(index, Ok(cached));
-            } else {
-                uncached.push(index);
+    let (mut results_by_index, uncached) = if check_cache {
+        let lookup_dir = directory.to_path_buf();
+        let unique_for_cache = unique_indices.clone();
+        run_blocking(move || {
+            let mut results_by_index: HashMap<u32, Result<String>> = HashMap::new();
+            let mut uncached = Vec::new();
+            for index in unique_for_cache {
+                let subdir = format!("{email_id}-{index}");
+                if let Some(cached) = crate::find_cached_contained_file(&lookup_dir, &subdir) {
+                    results_by_index.insert(index, Ok(cached));
+                } else {
+                    uncached.push(index);
+                }
             }
-        }
-        Ok((results_by_index, uncached))
-    })
-    .await?;
+            Ok((results_by_index, uncached))
+        })
+        .await?
+    } else {
+        (HashMap::new(), unique_indices)
+    };
 
     if uncached.is_empty() {
         return Ok(indices
@@ -2217,50 +2307,147 @@ async fn save_attachments_with<C: AttachmentFetchClient>(
 
     let mut needs_raw = Vec::new();
     if let Some(parts) = body_structure {
+        let mut resolved = Vec::with_capacity(uncached.len());
         for &index in &uncached {
             let cached = cached_attachments.get(&index);
-            let Some((part, filename)) = resolve_attachment_part(&parts, index, cached) else {
+            if let Some((part, filename)) = resolve_attachment_part(&parts, index, cached) {
+                resolved.push(ResolvedAttachment {
+                    index,
+                    part,
+                    filename,
+                    cached_size: cached.map(|att| att.size),
+                });
+            } else {
                 needs_raw.push(index);
-                continue;
-            };
-            match client.fetch_section(&remote_name, uid, &part.section).await {
-                Ok(raw_section) => {
-                    let encoding = part.transfer_encoding.clone();
-                    let cached_size = cached.map(|att| att.size);
-                    let section_dir = directory.to_path_buf();
-                    let section_subdir = format!("{email_id}-{index}");
-                    let saved = run_blocking(move || {
-                        let Ok(decoded) =
-                            mail_mime::decode_transfer_encoding(&raw_section, &encoding)
-                        else {
-                            return Ok(None);
-                        };
-                        if cached_size.is_some_and(|size| decoded.len() as u64 != size) {
-                            return Ok(None);
+            }
+        }
+
+        let batches = chunk_resolved_attachments(
+            resolved,
+            ATTACHMENT_BATCH_MAX_OCTETS,
+            ATTACHMENT_BATCH_MAX_SECTIONS,
+        );
+        for batch in batches {
+            let section_refs: Vec<&str> = batch
+                .iter()
+                .map(|item| item.part.section.as_str())
+                .collect();
+            let mut to_decode: Vec<FetchedSectionToDecode> = Vec::with_capacity(batch.len());
+            let mut retry_single: Vec<ResolvedAttachment<'_>> = Vec::new();
+            let batch_len = batch.len();
+
+            match client
+                .fetch_sections(&remote_name, uid, &section_refs)
+                .await
+            {
+                Ok(mut fetched) => {
+                    for item in batch {
+                        match fetched.remove(&item.part.section) {
+                            Some(Ok(raw_section)) => {
+                                to_decode.push(FetchedSectionToDecode {
+                                    index: item.index,
+                                    filename: item.filename,
+                                    raw_section,
+                                    encoding: item.part.transfer_encoding.clone(),
+                                    cached_size: item.cached_size,
+                                });
+                            }
+                            Some(Err(error @ (Error::Auth | Error::Network(_)))) => {
+                                return Err(error);
+                            }
+                            Some(Err(Error::Server(message)))
+                                if message.contains("maximum size") =>
+                            {
+                                results_by_index.insert(item.index, Err(Error::Server(message)));
+                            }
+                            Some(Err(_)) | None => {
+                                if batch_len > 1 {
+                                    retry_single.push(item);
+                                } else {
+                                    needs_raw.push(item.index);
+                                }
+                            }
                         }
-                        match crate::write_contained_file(
+                    }
+                }
+                Err(Error::Network(ref message)) if message.contains("during parsing") => {
+                    retry_single.extend(batch);
+                }
+                Err(error @ (Error::Auth | Error::Network(_))) => return Err(error),
+                Err(_) => {
+                    if batch_len > 1 {
+                        retry_single.extend(batch);
+                    } else {
+                        for item in batch {
+                            needs_raw.push(item.index);
+                        }
+                    }
+                }
+            }
+
+            for item in retry_single {
+                match client
+                    .fetch_section(&remote_name, uid, &item.part.section)
+                    .await
+                {
+                    Ok(raw_section) => {
+                        to_decode.push(FetchedSectionToDecode {
+                            index: item.index,
+                            filename: item.filename,
+                            raw_section,
+                            encoding: item.part.transfer_encoding.clone(),
+                            cached_size: item.cached_size,
+                        });
+                    }
+                    Err(Error::Network(ref message)) if message.contains("during parsing") => {
+                        needs_raw.push(item.index);
+                    }
+                    Err(error @ (Error::Auth | Error::Network(_))) => return Err(error),
+                    Err(Error::Server(message)) if message.contains("maximum size") => {
+                        results_by_index.insert(item.index, Err(Error::Server(message)));
+                    }
+                    Err(_) => {
+                        needs_raw.push(item.index);
+                    }
+                }
+            }
+
+            if !to_decode.is_empty() {
+                let section_dir = directory.to_path_buf();
+                let decoded_results = run_blocking(move || {
+                    let mut out = Vec::with_capacity(to_decode.len());
+                    for item in to_decode {
+                        let Ok(decoded) =
+                            mail_mime::decode_transfer_encoding(&item.raw_section, &item.encoding)
+                        else {
+                            out.push((item.index, None));
+                            continue;
+                        };
+                        if item
+                            .cached_size
+                            .is_some_and(|size| decoded.len() as u64 != size)
+                        {
+                            out.push((item.index, None));
+                            continue;
+                        }
+                        let section_subdir = format!("{email_id}-{}", item.index);
+                        let outcome = crate::write_contained_file(
                             &section_dir,
                             &section_subdir,
-                            &filename,
+                            &item.filename,
                             &decoded,
-                        ) {
-                            Ok(path) => Ok(Some(Ok(path))),
-                            Err(error) => Ok(Some(Err(error))),
-                        }
-                    })
-                    .await?;
-                    if let Some(outcome) = saved {
-                        results_by_index.insert(index, outcome);
+                        );
+                        out.push((item.index, Some(outcome)));
+                    }
+                    Ok(out)
+                })
+                .await?;
+                for (index, outcome) in decoded_results {
+                    if let Some(res) = outcome {
+                        results_by_index.insert(index, res);
                     } else {
                         needs_raw.push(index);
                     }
-                }
-                Err(error @ (Error::Auth | Error::Network(_))) => return Err(error),
-                Err(Error::Server(message)) if message.contains("maximum size") => {
-                    results_by_index.insert(index, Err(Error::Server(message)));
-                }
-                Err(_) => {
-                    needs_raw.push(index);
                 }
             }
         }

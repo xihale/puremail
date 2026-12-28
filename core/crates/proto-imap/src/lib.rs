@@ -1199,6 +1199,41 @@ impl ImapConnection {
         }
     }
 
+    pub async fn fetch_sections(
+        &mut self,
+        uid: u32,
+        sections: &[&str],
+    ) -> Result<HashMap<String, Result<Vec<u8>>>> {
+        self.fetch_sections_with_timeout(uid, sections, NETWORK_TIMEOUT)
+            .await
+    }
+
+    pub async fn fetch_sections_with_timeout(
+        &mut self,
+        uid: u32,
+        sections: &[&str],
+        timeout: Duration,
+    ) -> Result<HashMap<String, Result<Vec<u8>>>> {
+        let partial_fetch = !HOSTS_WITHOUT_PARTIAL_FETCH.contains(&self.host);
+        match fetch_sections_with_mode(
+            &mut self.session,
+            &mut self.poisoned,
+            uid,
+            sections,
+            MAX_RAW_MESSAGE_BYTES,
+            timeout,
+            partial_fetch,
+        )
+        .await
+        {
+            Err(error) if partial_fetch && is_parse_error(&error) => {
+                HOSTS_WITHOUT_PARTIAL_FETCH.insert(&self.host);
+                Err(error)
+            }
+            result => result,
+        }
+    }
+
     pub async fn store_flags(&mut self, uids: &[u32], add: bool, flags: &[&str]) -> Result<()> {
         for flag in flags {
             validate_flag_token(flag)?;
@@ -1814,6 +1849,86 @@ where
     Ok(body)
 }
 
+async fn fetch_sections_on_session<T>(
+    session: &mut async_imap::Session<T>,
+    poisoned: &mut bool,
+    uid: u32,
+    sections: &[&str],
+    max_bytes: usize,
+    timeout: Duration,
+) -> Result<HashMap<String, Result<Vec<u8>>>>
+where
+    T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + std::fmt::Debug + Send,
+{
+    fetch_sections_with_mode(session, poisoned, uid, sections, max_bytes, timeout, true).await
+}
+
+async fn fetch_sections_with_mode<T>(
+    session: &mut async_imap::Session<T>,
+    poisoned: &mut bool,
+    uid: u32,
+    sections: &[&str],
+    max_bytes: usize,
+    timeout: Duration,
+    use_partial: bool,
+) -> Result<HashMap<String, Result<Vec<u8>>>>
+where
+    T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + std::fmt::Debug + Send,
+{
+    if sections.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let mut seen = HashSet::with_capacity(sections.len());
+    let mut unique_sections = Vec::with_capacity(sections.len());
+    for &section in sections {
+        let section_parts = validate_section(section)?;
+        if seen.insert(section) {
+            unique_sections.push((section.to_owned(), SectionPath::Part(section_parts, None)));
+        }
+    }
+    let limit = max_bytes.saturating_add(1);
+    let mut items = Vec::with_capacity(unique_sections.len() + 1);
+    items.push("UID".to_owned());
+    for (section, _) in &unique_sections {
+        if use_partial {
+            items.push(format!("BODY.PEEK[{section}]<0.{limit}>"));
+        } else {
+            items.push(format!("BODY.PEEK[{section}]"));
+        }
+    }
+    let query = format!("({})", items.join(" "));
+    let fetches: Vec<Fetch> = timed_on(poisoned, timeout, async {
+        session
+            .uid_fetch(uid.to_string(), &query)
+            .await?
+            .try_collect()
+            .await
+    })
+    .await?;
+    let mut results = HashMap::with_capacity(unique_sections.len());
+    for fetch in fetches
+        .iter()
+        .filter(|fetch| fetch.uid.is_none_or(|found| found == uid))
+    {
+        for (section, section_path) in &unique_sections {
+            if results.contains_key(section) {
+                continue;
+            }
+            if let Some(body) = fetch.section(section_path) {
+                let outcome = if body.len() > max_bytes {
+                    Err(Error::Server(format!(
+                        "section exceeds maximum size of {max_bytes} bytes"
+                    )))
+                } else {
+                    Ok(body.to_vec())
+                };
+                results.insert(section.clone(), outcome);
+            }
+        }
+    }
+    Ok(results)
+}
+
 #[doc(hidden)]
 pub struct StreamImapSession<T>
 where
@@ -1860,6 +1975,22 @@ where
             &mut self.poisoned,
             uid,
             section,
+            MAX_RAW_MESSAGE_BYTES,
+            NETWORK_TIMEOUT,
+        )
+        .await
+    }
+
+    pub async fn fetch_sections(
+        &mut self,
+        uid: u32,
+        sections: &[&str],
+    ) -> Result<HashMap<String, Result<Vec<u8>>>> {
+        fetch_sections_on_session(
+            &mut self.session,
+            &mut self.poisoned,
+            uid,
+            sections,
             MAX_RAW_MESSAGE_BYTES,
             NETWORK_TIMEOUT,
         )
