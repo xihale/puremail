@@ -107,6 +107,12 @@ fun SyncIntervalSlider(
             SyncBatteryWarning.MODERATE -> thingsTodayYellowColor()
             SyncBatteryWarning.NONE -> scheme.primary
         }
+    val accentTextColor =
+        when (warning) {
+            SyncBatteryWarning.HIGH -> scheme.error
+            SyncBatteryWarning.MODERATE -> thingsTodayYellowTextColor()
+            SyncBatteryWarning.NONE -> scheme.primary
+        }
     val activeTickColor =
         when (warning) {
             SyncBatteryWarning.HIGH -> scheme.onError.copy(alpha = 0.65f)
@@ -132,7 +138,7 @@ fun SyncIntervalSlider(
                         fontWeight = FontWeight.SemiBold,
                         fontFeatureSettings = "tnum",
                     ),
-                color = if (enabled) accentColor else scheme.onSurfaceVariant.copy(alpha = 0.4f),
+                color = if (enabled) accentTextColor else scheme.onSurfaceVariant.copy(alpha = 0.4f),
             )
         }
 
@@ -180,7 +186,7 @@ fun SyncIntervalSlider(
                     color =
                         when {
                             !enabled -> scheme.onSurfaceVariant.copy(alpha = 0.35f)
-                            isCurrent -> accentColor
+                            isCurrent -> accentTextColor
                             else -> scheme.onSurfaceVariant
                         },
                 )
@@ -195,7 +201,7 @@ fun SyncIntervalSlider(
             val containerColor =
                 when (warning) {
                     SyncBatteryWarning.HIGH -> scheme.errorContainer
-                    SyncBatteryWarning.MODERATE -> thingsTodayYellowColor().copy(alpha = 0.14f)
+                    SyncBatteryWarning.MODERATE -> thingsTodayYellowContainerColor()
                     SyncBatteryWarning.NONE -> scheme.surfaceContainer
                 }
             val contentColor =
@@ -207,7 +213,7 @@ fun SyncIntervalSlider(
             val iconTint =
                 when (warning) {
                     SyncBatteryWarning.HIGH -> scheme.error
-                    SyncBatteryWarning.MODERATE -> thingsTodayYellowColor()
+                    SyncBatteryWarning.MODERATE -> thingsOnTodayYellowContainerColor()
                     SyncBatteryWarning.NONE -> scheme.onSurfaceVariant
                 }
             Surface(

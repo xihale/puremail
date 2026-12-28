@@ -16,14 +16,22 @@ import kotlin.math.pow
  * Things 3 × PureMail signature micro-accents (`DESIGN.md` §2):
  * - Inbox Blue (`#1B66D8` Light / `#4C96FF` Dark)
  * - Verified Teal (`#0F766E` Light / `#3CC2B5` Dark)
- * - Today Yellow (`#E6A800` Light / `#FFC933` Dark)
+ * - Today Yellow graphic accent (`#B57D00` Light / `#FFC933` Dark),
+ *   text/warning icon (`#875B00` Light / `#FFC933` Dark), and
+ *   warning container (`#FEF4D6` / `#7A5000` Light, `#3D3118` / `#FFC933` Dark)
  */
 val BrandCerulean = Color(0xFF1B66D8)
 val PrimaryFixedLight = Color(0xFFE8F1FF)
 val OnPrimaryFixedLight = Color(0xFF0B3D91)
 
-val ThingsTodayYellowLight = Color(0xFFE6A800)
+val ThingsTodayYellowLight = Color(0xFFB57D00)
 val ThingsTodayYellowDark = Color(0xFFFFC933)
+val ThingsTodayYellowTextLight = Color(0xFF875B00)
+val ThingsTodayYellowTextDark = Color(0xFFFFC933)
+val ThingsTodayYellowContainerLight = Color(0xFFFEF4D6)
+val ThingsOnTodayYellowContainerLight = Color(0xFF7A5000)
+val ThingsTodayYellowContainerDark = Color(0xFF3D3118)
+val ThingsOnTodayYellowContainerDark = Color(0xFFFFC933)
 
 /**
  * Light ColorScheme — Things 3 tactile paper-on-tray palette (`#F5F6F8` tray, `#FFFFFF` paper,
@@ -52,7 +60,7 @@ val OpenMailboxLightColorScheme =
         surface = Color(0xFFF5F6F8),
         onSurface = Color(0xFF1C2129),
         surfaceVariant = Color(0xFFECEFF3),
-        onSurfaceVariant = Color(0xFF667085),
+        onSurfaceVariant = Color(0xFF586275),
         surfaceContainerLowest = Color(0xFFFFFFFF),
         surfaceContainerLow = Color(0xFFFFFFFF),
         surfaceContainer = Color(0xFFECEFF3),
@@ -93,7 +101,7 @@ val OpenMailboxDarkColorScheme =
         surface = Color(0xFF1B1F25),
         onSurface = Color(0xFFF2F4F8),
         surfaceVariant = Color(0xFF2C323D),
-        onSurfaceVariant = Color(0xFF9AA3B2),
+        onSurfaceVariant = Color(0xFFA3ACBB),
         surfaceContainerLowest = Color(0xFF242932),
         surfaceContainerLow = Color(0xFF242932),
         surfaceContainer = Color(0xFF2C323D),

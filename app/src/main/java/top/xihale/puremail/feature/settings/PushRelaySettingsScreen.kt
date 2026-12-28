@@ -90,7 +90,9 @@ import top.xihale.puremail.ui.components.StationeryTextField
 import top.xihale.puremail.ui.components.rememberOnResumeState
 import top.xihale.puremail.ui.components.stationeryTextFieldColors
 import top.xihale.puremail.ui.components.thingsDialogContainerColor
-import top.xihale.puremail.ui.components.thingsTodayYellowColor
+import top.xihale.puremail.ui.components.thingsOnTodayYellowContainerColor
+import top.xihale.puremail.ui.components.thingsTodayYellowContainerColor
+import top.xihale.puremail.ui.components.thingsTodayYellowTextColor
 import top.xihale.puremail.ui.icons.CloudSync
 import top.xihale.puremail.ui.icons.DeleteOutline
 import top.xihale.puremail.ui.icons.ErrorOutline
@@ -698,7 +700,7 @@ fun PushRelaySettingsScreen(
                 Icon(
                     imageVector = Icons.Rounded.WarningAmber,
                     contentDescription = null,
-                    tint = thingsTodayYellowColor(),
+                    tint = thingsTodayYellowTextColor(),
                 )
             },
             title = {
@@ -740,7 +742,6 @@ fun PushRelaySettingsScreen(
     }
 
     actionResult?.let { result ->
-        val warningAmber = thingsTodayYellowColor()
         StationeryDialog(
             onDismissRequest = { if (!isBusy) actionResult = null },
             shape = MaterialTheme.shapes.extraLarge,
@@ -766,7 +767,7 @@ fun PushRelaySettingsScreen(
                                 Modifier
                                     .size(48.dp)
                                     .background(
-                                        color = warningAmber.copy(alpha = 0.16f),
+                                        color = thingsTodayYellowContainerColor(),
                                         shape = CircleShape,
                                     ),
                             contentAlignment = Alignment.Center,
@@ -774,7 +775,7 @@ fun PushRelaySettingsScreen(
                             Icon(
                                 imageVector = Icons.Rounded.WarningAmber,
                                 contentDescription = null,
-                                tint = warningAmber,
+                                tint = thingsOnTodayYellowContainerColor(),
                                 modifier = Modifier.size(28.dp),
                             )
                         }
