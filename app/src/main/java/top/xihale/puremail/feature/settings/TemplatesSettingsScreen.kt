@@ -82,6 +82,7 @@ import top.xihale.puremail.ui.icons.DeleteOutline
 import top.xihale.puremail.ui.icons.Description
 import top.xihale.puremail.ui.icons.ExpandMore
 import top.xihale.puremail.ui.icons.Visibility
+import top.xihale.puremail.util.UserFacingErrorMapper
 import top.xihale.puremail.util.runSuspendCatching
 
 /**
@@ -216,6 +217,13 @@ fun TemplatesSettingsScreen(
                         mailRepository.deleteTemplate(target.id)
                     }.onSuccess {
                         showToast(resources.getString(R.string.templates_deleted_toast))
+                    }.onFailure { err ->
+                        val mapped =
+                            UserFacingErrorMapper.map(
+                                error = err,
+                                fallbackRes = R.string.templates_delete_failed,
+                            )
+                        showToast(mapped.resolve(resources))
                     }
                 }
             },

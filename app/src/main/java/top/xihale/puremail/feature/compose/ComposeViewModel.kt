@@ -1,6 +1,7 @@
 package top.xihale.puremail.feature.compose
 
 import android.content.Context
+import android.content.res.Resources
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.Log
@@ -457,6 +458,29 @@ data class ComposeUiState(
                 bccInput.isNotBlank()
 }
 
+data class ComposeQuoteStrings(
+    val unknownSender: String = "Unknown sender",
+    val formatAttributionWithDate: (date: String, sender: String) -> String = { date, sender ->
+        "On $date, $sender wrote:"
+    },
+    val formatAttributionEarlier: (sender: String) -> String = { sender ->
+        "On earlier message, $sender wrote:"
+    },
+) {
+    companion object {
+        fun fromResources(resources: Resources): ComposeQuoteStrings =
+            ComposeQuoteStrings(
+                unknownSender = resources.getString(R.string.compose_quote_unknown_sender),
+                formatAttributionWithDate = { date, sender ->
+                    resources.getString(R.string.compose_quote_attribution_with_date, date, sender)
+                },
+                formatAttributionEarlier = { sender ->
+                    resources.getString(R.string.compose_quote_attribution_earlier, sender)
+                },
+            )
+    }
+}
+
 class ComposeViewModel(
     private val mailRepository: MailRepository,
     private val settingsRepository: SettingsRepository,
@@ -473,6 +497,7 @@ class ComposeViewModel(
     private val ioDispatcher: CoroutineDispatcher = mailRepository.ioDispatcher,
     private val attachmentUriReader: ComposeAttachmentUriReader = NoOpComposeAttachmentUriReader,
     private val monotonicClockMs: () -> Long = { System.nanoTime() / 1_000_000L },
+    private val quoteStrings: ComposeQuoteStrings = ComposeQuoteStrings(),
 ) : ViewModel() {
     private val _uiState =
         MutableStateFlow(
@@ -965,6 +990,7 @@ class ComposeViewModel(
                                         originalText = extractPlainBodyText(refBody),
                                         timeFormat = settings.timeFormat,
                                         is24HourSystem = is24HourSystem,
+                                        quoteStrings = quoteStrings,
                                     )
                             }
 
@@ -986,6 +1012,7 @@ class ComposeViewModel(
                                         originalText = extractPlainBodyText(refBody),
                                         timeFormat = settings.timeFormat,
                                         is24HourSystem = is24HourSystem,
+                                        quoteStrings = quoteStrings,
                                     )
                             }
 
@@ -4026,6 +4053,7 @@ class ComposeViewModel(
             is24HourSystem: Boolean = true,
             ioDispatcher: CoroutineDispatcher = mailRepository.ioDispatcher,
             attachmentUriReader: ComposeAttachmentUriReader = NoOpComposeAttachmentUriReader,
+            quoteStrings: ComposeQuoteStrings = ComposeQuoteStrings(),
         ): ViewModelProvider.Factory =
             viewModelFactory {
                 initializer {
@@ -4039,6 +4067,7 @@ class ComposeViewModel(
                         is24HourSystem = is24HourSystem,
                         ioDispatcher = ioDispatcher,
                         attachmentUriReader = attachmentUriReader,
+                        quoteStrings = quoteStrings,
                     )
                 }
             }
@@ -4233,11 +4262,12 @@ private fun buildQuotedBlock(
     originalText: String,
     timeFormat: TimeFormatPreference = TimeFormatPreference.SYSTEM,
     is24HourSystem: Boolean,
+    quoteStrings: ComposeQuoteStrings = ComposeQuoteStrings(),
 ): String {
     val sender =
         email.from.firstOrNull()?.let { addr ->
             addr.name?.takeIf { it.isNotBlank() }?.let { "$it <${addr.email}>" } ?: addr.email
-        } ?: "Unknown sender"
+        } ?: quoteStrings.unknownSender
     val attribution =
         if (email.receivedAt > 0.0 && email.receivedAt.isFinite()) {
             val date =
@@ -4246,9 +4276,9 @@ private fun buildQuotedBlock(
                     timeFormat = timeFormat,
                     is24HourSystem = is24HourSystem,
                 )
-            "On $date, $sender wrote:"
+            quoteStrings.formatAttributionWithDate(date, sender)
         } else {
-            "On earlier message, $sender wrote:"
+            quoteStrings.formatAttributionEarlier(sender)
         }
     val quotedLines = originalText.lines().joinToString("\n") { "> $it" }
     return "$attribution\n$quotedLines"

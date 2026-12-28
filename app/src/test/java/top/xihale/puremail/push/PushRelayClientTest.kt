@@ -17,10 +17,14 @@ import top.xihale.puremail.data.AndroidKeystoreSecretStore
 import top.xihale.puremail.data.InMemorySecretStore
 import top.xihale.puremail.data.UserSettings
 import java.io.ByteArrayInputStream
+import java.io.IOException
+import java.net.ConnectException
+import java.net.SocketTimeoutException
 import java.util.Base64
 import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.spec.SecretKeySpec
+import javax.net.ssl.SSLHandshakeException
 
 class PushRelayClientTest {
     @Test
@@ -272,5 +276,27 @@ class PushRelayClientTest {
         assertNull(store.getUnifiedPushInstanceToken())
         val rotated = store.getOrCreateUnifiedPushInstanceToken()
         assertNotEquals(UnifiedPushConnector.DEFAULT_INSTANCE_TOKEN, rotated)
+    }
+
+    @Test
+    fun `classifyFailure distinguishes timeout, TLS, network, and unexpected exceptions`() {
+        val timeout = PushRelayClient.classifyFailure(SocketTimeoutException("connect timed out"))
+        assertEquals(PushRelayResult.FailureReason.TIMEOUT, timeout.reason)
+        assertEquals("connect timed out", timeout.detail)
+
+        val wrappedTimeout = PushRelayClient.classifyFailure(IOException("wrapper", SocketTimeoutException("read timed out")))
+        assertEquals(PushRelayResult.FailureReason.TIMEOUT, wrappedTimeout.reason)
+
+        val tls = PushRelayClient.classifyFailure(SSLHandshakeException("CertPathValidatorException"))
+        assertEquals(PushRelayResult.FailureReason.TLS_ERROR, tls.reason)
+        assertEquals("CertPathValidatorException", tls.detail)
+
+        val network = PushRelayClient.classifyFailure(ConnectException("ECONNREFUSED"))
+        assertEquals(PushRelayResult.FailureReason.NETWORK_ERROR, network.reason)
+        assertEquals("ECONNREFUSED", network.detail)
+
+        val unexpected = PushRelayClient.classifyFailure(IllegalStateException("unexpected state"))
+        assertEquals(PushRelayResult.FailureReason.UNEXPECTED_ERROR, unexpected.reason)
+        assertEquals("unexpected state", unexpected.detail)
     }
 }

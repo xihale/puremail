@@ -116,7 +116,11 @@
     <string name="settings_push_relay_status_invalid_url">地址需为 https://</string>
     <string name="settings_push_relay_status_unauthorized">认证失败（HTTP %1$d）</string>
     <string name="settings_push_relay_status_http_error">服务器返回 HTTP %1$d</string>
-    <string name="settings_push_relay_status_network_error">连接失败：%1$s</string>
+    <string name="settings_push_relay_status_network_error">无法连接到推送中转服务器，请检查服务器地址和网络连接。</string>
+    <string name="settings_push_relay_status_timeout">连接超时，请检查推送中转服务器是否可访问。</string>
+    <string name="settings_push_relay_status_tls_error">安全连接（TLS）失败，请检查服务器证书。</string>
+    <string name="settings_push_relay_status_unexpected_error">连接推送中转服务器时发生意外错误。</string>
+    <string name="settings_push_relay_status_cleanup_failed">无法清理旧推送中转服务器上的数据。</string>
     <string name="settings_push_relay_risk_title">安全与部署提示</string>
     <string name="settings_push_relay_risk_body">不提供官方推送，请仅连接可控的 HTTPS 自建服务（puremail-pushd）。勾选的 IMAP 凭据将上传至该服务器，建议使用应用专用密码。</string>
     <string name="settings_push_relay_consent_title">确认启用推送中转？</string>
@@ -542,7 +546,7 @@
     <string name="thread_load_remote_images">加载</string>
     <string name="thread_always_show_remote_images_from_sender">始终显示此发件人的图片</string>
     <string name="thread_share_source_title">分享邮件源码</string>
-    <string name="thread_saved_source_to">源码已保存至 %1$s</string>
+    <string name="thread_error_share_source">无法打开已导出邮件的分享面板</string>
     <string name="thread_cd_archive">归档</string>
     <string name="thread_cd_delete">删除</string>
     <string name="thread_cd_mark_unread">标为未读</string>
@@ -614,6 +618,7 @@
     <string name="thread_reminder_cleared">已清除提醒</string>
     <string name="thread_error_clear_reminder">清除提醒失败</string>
     <string name="thread_error_export_source">导出邮件源码失败</string>
+    <string name="thread_exporting_source">正在导出邮件源码…</string>
     <string name="thread_preparing_print">正在准备打印文档…</string>
     <string name="thread_error_print">准备打印文档失败</string>
 
@@ -1163,7 +1168,7 @@
     <string name="storage_confirm_clear_temp_title">清理 WebView 与临时文件？</string>
     <string name="storage_confirm_clear_temp_body">清除 WebView、源码预览与分享临时文件。</string>
     <string name="storage_confirm_compact_title">整理并压缩数据库？</string>
-    <string name="storage_confirm_compact_body">回收 SQLite 空闲空间，不删除数据。</string>
+    <string name="storage_confirm_compact_body">回收未使用的本地存储空间，不会删除任何邮件或数据。</string>
     <string name="storage_toast_cleared_all">已清理全部缓存</string>
     <string name="storage_toast_cleared_bodies">已清理邮件正文缓存</string>
     <string name="storage_toast_cleared_attachments">已清理附件预览缓存</string>
@@ -1579,7 +1584,11 @@
     <string name="templates_delete_dialog_title">删除模板？</string>
     <string name="templates_delete_dialog_message">确定删除“%1$s”？此操作无法撤销。</string>
     <string name="templates_deleted_toast">模板已删除</string>
+    <string name="templates_delete_failed">删除模板失败</string>
     <string name="templates_updated_toast">模板已更新</string>
+    <string name="compose_quote_unknown_sender">未知发件人</string>
+    <string name="compose_quote_attribution_with_date">在 %1$s，%2$s 写道：</string>
+    <string name="compose_quote_attribution_earlier">在较早的邮件中，%1$s 写道：</string>
     <plurals name="templates_usage_count">
         <item quantity="other">已使用 %1$d 次</item>
     </plurals>

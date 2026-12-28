@@ -7,6 +7,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import top.xihale.puremail.R
 import top.xihale.puremail.core.Account
 import top.xihale.puremail.core.DigestEnqueueItem
 import top.xihale.puremail.core.NewMessage
@@ -41,6 +42,7 @@ class NotificationRouter internal constructor(
     ) -> Unit,
     private val scheduleDigest: (UserSettings) -> Unit,
     private val nowMsProvider: () -> Long = { System.currentTimeMillis() },
+    private val noSubjectProvider: () -> String = { "(No subject)" },
 ) {
     constructor(
         context: Context,
@@ -72,6 +74,7 @@ class NotificationRouter internal constructor(
         scheduleDigest = { settings ->
             DigestAlarmReceiver.scheduleNext(context.applicationContext, settings)
         },
+        noSubjectProvider = { context.applicationContext.getString(R.string.no_subject) },
     )
 
     private data class PendingCoalescedPost(
@@ -189,7 +192,7 @@ class NotificationRouter internal constructor(
                                 }
                             val stateKey = msgAccountId to stateStreamKey
                             val baseState = existingState ?: streamStatesByKey[stateKey]
-                            val subject = message.email.subject?.takeIf { it.isNotBlank() } ?: "(No subject)"
+                            val subject = message.email.subject?.takeIf { it.isNotBlank() } ?: noSubjectProvider()
                             val recentLines =
                                 updateRecentSubjects(
                                     existing = baseState?.recentSubjects.orEmpty(),

@@ -395,4 +395,48 @@ class NotificationRouterTest {
             assertTrue(posted[0].silent)
             assertEquals(3, posted[0].burstCount)
         }
+
+    @Test
+    fun coalescedBlankSubjectUsesInjectedLocalizedNoSubjectFallback() =
+        runTest {
+            val gateway = FakeMailCoreGateway(seedSampleData = false)
+            val settingsRepo =
+                InMemorySettingsRepository(
+                    UserSettings(
+                        notificationsEnabled = true,
+                        notificationCategories = setOf(Category.PRIMARY, Category.UPDATES),
+                        notificationBurstWindowMinutes = 15,
+                    ),
+                )
+            val repo =
+                MailRepository(
+                    gateway = gateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settingsRepo,
+                    undoManager = UndoManager(backgroundScope),
+                    scope = backgroundScope,
+                )
+
+            val nowMs = 1_700_000_000_000L
+            val postedLines = mutableListOf<List<String>>()
+            val router =
+                NotificationRouter(
+                    mailRepository = repo,
+                    settingsRepository = settingsRepo,
+                    hasNotificationPermission = { true },
+                    postRoutedMessage = { _, _, _, _ -> false },
+                    postCoalescedStream = { _, _, _, _, recentLines, _ -> postedLines += recentLines },
+                    scheduleDigest = {},
+                    nowMsProvider = { nowMs },
+                    noSubjectProvider = { "（无主题）" },
+                )
+
+            val blankMsg = automatedMessage(id = "blank-1", subject = "   ", receivedAt = nowMs.toDouble())
+            gateway.seedPendingNewMail("acc-1", listOf(blankMsg))
+            gateway.takeNewMail("acc-1")
+            router.processPendingNotifications("acc-1")
+
+            assertEquals(1, postedLines.size)
+            assertEquals(listOf("（无主题）"), postedLines[0])
+        }
 }

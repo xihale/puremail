@@ -257,6 +257,7 @@ fun ComposeScreen(
                     deviceContactsRepository = deviceContactsRepository,
                     is24HourSystem = LocalIs24HourClock.current,
                     attachmentUriReader = AndroidComposeAttachmentUriReader(LocalContext.current.applicationContext),
+                    quoteStrings = ComposeQuoteStrings.fromResources(LocalResources.current),
                 ),
             extras = composeViewModelExtras(),
         ),

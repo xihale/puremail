@@ -1,5 +1,6 @@
 package top.xihale.puremail.push
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
@@ -15,8 +16,10 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
 import java.net.URI
 import java.net.URL
+import javax.net.ssl.SSLException
 
 /**
  * Health summary returned by `GET /healthz` on a multi-user `puremail-pushd` server.
@@ -73,6 +76,9 @@ sealed class PushRelayResult {
         UNAUTHORIZED,
         HTTP_ERROR,
         NETWORK_ERROR,
+        TIMEOUT,
+        TLS_ERROR,
+        UNEXPECTED_ERROR,
     }
 }
 
@@ -334,16 +340,10 @@ class PushRelayClient(
                     )
                 }
             }
-        } catch (e: IOException) {
-            PushRelayResult.Failure(
-                reason = PushRelayResult.FailureReason.NETWORK_ERROR,
-                detail = e.message ?: "Connection failed",
-            )
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
-            PushRelayResult.Failure(
-                reason = PushRelayResult.FailureReason.NETWORK_ERROR,
-                detail = e.message ?: "Unexpected error",
-            )
+            classifyFailure(e)
         } finally {
             connection?.disconnect()
         }
@@ -359,6 +359,35 @@ class PushRelayClient(
                 ignoreUnknownKeys = true
                 isLenient = true
             }
+
+        /**
+         * Classifies a client exception into a typed [PushRelayResult.Failure], keeping raw
+         * exception text strictly in [PushRelayResult.Failure.detail] for diagnostic use only.
+         */
+        internal fun classifyFailure(error: Throwable): PushRelayResult.Failure {
+            val reason =
+                when {
+                    error is SocketTimeoutException || error.cause is SocketTimeoutException -> {
+                        PushRelayResult.FailureReason.TIMEOUT
+                    }
+
+                    error is SSLException || error.cause is SSLException -> {
+                        PushRelayResult.FailureReason.TLS_ERROR
+                    }
+
+                    error is IOException -> {
+                        PushRelayResult.FailureReason.NETWORK_ERROR
+                    }
+
+                    else -> {
+                        PushRelayResult.FailureReason.UNEXPECTED_ERROR
+                    }
+                }
+            return PushRelayResult.Failure(
+                reason = reason,
+                detail = error.message.orEmpty(),
+            )
+        }
 
         /**
          * Reads at most [maxBytes] from [stream] and decodes as UTF-8 to prevent OOM DoS from

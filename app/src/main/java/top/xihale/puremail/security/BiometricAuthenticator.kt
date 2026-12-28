@@ -1,9 +1,11 @@
 package top.xihale.puremail.security
 
+import android.util.Log
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import top.xihale.puremail.R
+import top.xihale.puremail.util.UserFacingErrorMapper
 
 /**
  * Thin wrapper around AndroidX [BiometricPrompt] supporting Fingerprint, Face,
@@ -54,9 +56,15 @@ object BiometricAuthenticator {
         runCatching {
             prompt.authenticate(promptInfo)
         }.onFailure { err ->
-            onError(err.message ?: activity.getString(R.string.security_biometric_start_failed))
+            Log.w(
+                TAG,
+                "Failed to launch biometric prompt: ${UserFacingErrorMapper.sanitizeDiagnostic(err.message) ?: err::class.simpleName}",
+            )
+            onError(activity.getString(R.string.security_biometric_start_failed))
         }
     }
+
+    private const val TAG = "BiometricAuthenticator"
 
     internal fun isBenignCancellationError(errorCode: Int): Boolean =
         errorCode == BiometricPrompt.ERROR_USER_CANCELED ||
