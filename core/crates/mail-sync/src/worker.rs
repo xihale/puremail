@@ -32,7 +32,6 @@ const MAILBOX_LIST_MAX_AGE: Duration = Duration::from_secs(15 * 60);
 const FLAG_RESYNC_INTERVAL_MS: i64 = 5 * 60 * 1000;
 const OLDER_UID_RECONCILE_INTERVAL_MS: i64 = 6 * 60 * 60 * 1000;
 const ONE_DAY_MS: i64 = 24 * 60 * 60 * 1000;
-const SYNC_WINDOW_MS: i64 = 30 * ONE_DAY_MS;
 const MAX_ACTIVE_MAILBOXES: usize = 5;
 const MAX_CACHED_BODYSTRUCTURES: usize = 32;
 
@@ -214,6 +213,7 @@ impl Worker {
             }
             Command::LoadOlder { mailbox_id } => {
                 let store = self.store.clone();
+                let account_id = self.account.id.clone();
                 let prepared = run_bg_blocking(&self.bg_blocking, move || {
                     let previous = store.mailbox_sync_state(mailbox_id)?;
                     let already_exhausted = previous.synced_at.is_some()
@@ -224,11 +224,17 @@ impl Worker {
                     if already_exhausted {
                         return Ok(None);
                     }
+                    let sync_window_days = store
+                        .account_sync_window_days(&account_id)
+                        .unwrap_or(mail_model::DEFAULT_SYNC_WINDOW_DAYS);
                     let mut next = previous.clone();
-                    let start = next
-                        .sync_since
-                        .unwrap_or_else(|| now_millis() - SYNC_WINDOW_MS);
-                    next.sync_since = Some(start - SYNC_WINDOW_MS);
+                    if sync_window_days == 0 {
+                        next.sync_since = None;
+                    } else {
+                        let window_ms = i64::from(sync_window_days) * ONE_DAY_MS;
+                        let start = next.sync_since.unwrap_or_else(|| now_millis() - window_ms);
+                        next.sync_since = Some(start - window_ms);
+                    }
                     next.synced_at = None;
                     store.save_mailbox_sync_state(mailbox_id, &next)?;
                     Ok(Some(previous))
@@ -262,14 +268,13 @@ impl Worker {
             Command::SyncInboxes { reply } => {
                 let store = self.store.clone();
                 let account_id = self.account.id.clone();
-                let inboxes = run_bg_blocking(&self.bg_blocking, move || {
-                    store.mailbox_by_role(&account_id, MailboxRole::Inbox)
+                let targets = run_bg_blocking(&self.bg_blocking, move || {
+                    store.background_sync_mailbox_ids(&account_id)
                 })
                 .await
                 .ok()
-                .flatten()
-                .map(|inbox| vec![inbox.id]);
-                self.sync(inboxes, false).await;
+                .filter(|ids| !ids.is_empty());
+                self.sync(targets, false).await;
                 let _ = reply.send(());
             }
             urgent => self.handle_urgent(urgent).await,
@@ -803,6 +808,7 @@ impl Worker {
                 mailbox
                     .role
                     .is_some_and(MailboxRole::is_synced_in_background)
+                    || mailbox.sync_in_background
                     || self.active_mailboxes.contains(&mailbox.id)
             })
             .collect())
@@ -2746,6 +2752,9 @@ trait MailboxSyncClient {
     async fn select(&mut self, remote_name: &str) -> Result<(MailboxStatus, bool)>;
     async fn internal_date(&mut self, remote_name: &str, sequence: u32) -> Result<Option<i64>>;
     async fn search_since(&mut self, remote_name: &str, since_millis: i64) -> Result<Vec<u32>>;
+    async fn search_all(&mut self, remote_name: &str) -> Result<Vec<u32>> {
+        self.search_since(remote_name, 0).await
+    }
     async fn search_unseen(&mut self, remote_name: &str) -> Result<Vec<u32>>;
     async fn search_messages(
         &mut self,
@@ -2818,6 +2827,13 @@ impl MailboxSyncClient for Worker {
     async fn search_since(&mut self, remote_name: &str, since_millis: i64) -> Result<Vec<u32>> {
         self.with_imap(Some(remote_name), async |connection| {
             connection.search_since(since_millis).await
+        })
+        .await
+    }
+
+    async fn search_all(&mut self, remote_name: &str) -> Result<Vec<u32>> {
+        self.with_imap(Some(remote_name), async |connection| {
+            connection.search_all().await
         })
         .await
     }
@@ -2901,7 +2917,7 @@ struct PendingMailboxSync {
     server_unseen: Option<u32>,
     condstore: bool,
     same_validity: bool,
-    window_start: i64,
+    window_start: Option<i64>,
     state: MailboxSyncState,
     local_uids: HashSet<u32>,
     removed_any: bool,
@@ -3243,13 +3259,20 @@ async fn sync_mailbox_step_with<C: MailboxSyncClient>(
     let mailbox_id = mailbox.id;
     let mailbox_role = mailbox.role;
     let store_for_state = store.clone();
+    let account_id_for_state = account_id.to_owned();
     let (state, previous_total, mut window_start, skip_status) =
         run_bg_blocking_opt(semaphore.clone(), move || {
             let state = store_for_state.mailbox_sync_state(mailbox_id)?;
             let previous_total = store_for_state.mailbox(mailbox_id)?.total_count;
-            let window_start = state
-                .sync_since
-                .unwrap_or_else(|| now_millis() - SYNC_WINDOW_MS);
+            let sync_window_days = store_for_state
+                .account_sync_window_days(&account_id_for_state)
+                .unwrap_or(mail_model::DEFAULT_SYNC_WINDOW_DAYS);
+            let window_start = if sync_window_days == 0 {
+                None
+            } else {
+                let window_ms = i64::from(sync_window_days) * ONE_DAY_MS;
+                Some(state.sync_since.unwrap_or_else(|| now_millis() - window_ms))
+            };
             let skip = should_skip_status(&state, force, known_condstore, now);
             Ok((state, previous_total, window_start, skip))
         })
@@ -3339,20 +3362,24 @@ async fn sync_mailbox_step_with<C: MailboxSyncClient>(
             Ok((local_uids, ignored_uids))
         })
         .await?;
-    if local_uids.is_empty() && selected.messages > 0 {
+    if let Some(start) = window_start
+        && local_uids.is_empty()
+        && selected.messages > 0
+    {
         let first_of_page = selected
             .messages
             .saturating_sub(FETCH_BATCH_SIZE as u32 - 1)
             .max(1);
         if let Some(date) = client.internal_date(remote_name, first_of_page).await? {
-            window_start = window_start.min(date - ONE_DAY_MS);
+            window_start = Some(start.min(date - ONE_DAY_MS));
         }
     }
-    let server_uids: HashSet<u32> = client
-        .search_since(remote_name, window_start)
-        .await?
-        .into_iter()
-        .collect();
+    let server_uids: HashSet<u32> = match window_start {
+        Some(start) => client.search_since(remote_name, start).await?,
+        None => client.search_all(remote_name).await?,
+    }
+    .into_iter()
+    .collect();
     let min_since_uid = server_uids.iter().copied().min();
     let mut removed: Vec<u32> = match min_since_uid {
         Some(min_uid) => local_uids
@@ -3687,7 +3714,7 @@ async fn finish_mailbox_sync_with<C: MailboxSyncClient>(
                         .highest_modseq
                         .or(status.and_then(|s| s.highest_modseq))
                 },
-                sync_since: Some(window_start),
+                sync_since: window_start,
                 synced_at: (!local_changes_pending).then(now_millis),
             },
         )?;

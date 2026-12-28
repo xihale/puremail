@@ -1696,4 +1696,31 @@
     <plurals name="inbox_rules_run_matched_count">
         <item quantity="other">已应用于 %1$d 封收件箱邮件</item>
     </plurals>
+    <string name="account_sync_folders_title">同步与文件夹</string>
+    <string name="account_sync_history_section">同步历史</string>
+    <string name="account_sync_period_title">同步时间范围</string>
+    <string name="account_sync_period_1_day">1 天</string>
+    <string name="account_sync_period_7_days">7 天</string>
+    <string name="account_sync_period_14_days">14 天</string>
+    <string name="account_sync_period_30_days">30 天</string>
+    <string name="account_sync_period_90_days">90 天</string>
+    <string name="account_sync_period_180_days">180 天</string>
+    <string name="account_sync_period_1_year">1 年</string>
+    <string name="account_sync_period_all">全部邮件</string>
+    <string name="account_sync_period_summary_all">全部邮件</string>
+    <string name="account_sync_period_summary_1_day">最近 1 天</string>
+    <string name="account_sync_period_summary_1_year">最近 1 年</string>
+    <string name="account_sync_period_summary_days">最近 %1$d 天</string>
+    <string name="account_sync_folders_section">文件夹</string>
+    <string name="account_sync_folders_description">选择需要在后台保持同步并触发新邮件提醒的文件夹。</string>
+    <string name="account_sync_folders_empty">暂无自定义文件夹</string>
+    <string name="account_sync_folder_inbox_status">始终同步 · 已开启提醒</string>
+    <string name="account_sync_folder_inbox_locked">收件箱始终保持同步</string>
+    <string name="account_sync_folder_status_sync_alerts">后台同步 · 已开启提醒</string>
+    <string name="account_sync_folder_status_sync_muted">后台同步 · 已关闭提醒</string>
+    <string name="account_sync_folder_status_on_open">打开时同步</string>
+    <string name="account_sync_folder_toggle_sync_cd">切换 %1$s 的后台同步</string>
+    <string name="account_sync_folder_toggle_alerts_cd">切换 %1$s 的新邮件提醒</string>
+    <string name="account_sync_folder_alerts_disabled_cd">请先开启后台同步再启用 %1$s 的提醒</string>
+    <string name="account_sync_error_update_failed">更新同步设置失败</string>
 </resources>

@@ -409,6 +409,17 @@ internal class LazyMailCoreGateway(
         color: Long,
     ) = awaitGateway().setAccountColor(accountId, color)
 
+    override suspend fun setAccountSyncWindow(
+        accountId: String,
+        syncWindowDays: Int,
+    ) = awaitGateway().setAccountSyncWindow(accountId, syncWindowDays)
+
+    override suspend fun setMailboxSyncPreferences(
+        mailboxId: String,
+        syncInBackground: Boolean,
+        notifyNewMail: Boolean,
+    ): Mailbox = awaitGateway().setMailboxSyncPreferences(mailboxId, syncInBackground, notifyNewMail)
+
     override suspend fun removeAccount(accountId: String) = awaitGateway().removeAccount(accountId)
 
     override suspend fun listMailboxes(accountId: String?): List<Mailbox> = awaitGateway().listMailboxes(accountId)

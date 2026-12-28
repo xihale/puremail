@@ -58,6 +58,7 @@ import top.xihale.puremail.feature.search.SearchScreen
 import top.xihale.puremail.feature.settings.AboutSettingsScreen
 import top.xihale.puremail.feature.settings.AccessibilitySettingsScreen
 import top.xihale.puremail.feature.settings.AccountDetailSettingsScreen
+import top.xihale.puremail.feature.settings.AccountSyncSettingsScreen
 import top.xihale.puremail.feature.settings.AccountsSettingsScreen
 import top.xihale.puremail.feature.settings.AppearanceSettingsScreen
 import top.xihale.puremail.feature.settings.BackupImportDialogs
@@ -207,6 +208,11 @@ sealed interface Route {
 
     @Serializable
     data class SettingsServers(
+        val accountId: String,
+    ) : Route
+
+    @Serializable
+    data class SettingsAccountSync(
         val accountId: String,
     ) : Route
 
@@ -1234,6 +1240,7 @@ fun PureMailRouteContent(
                     onNavigateBack = onNavigateBack,
                     onOpenIdentity = { id -> onNavigate(Route.SettingsIdentity(id)) },
                     onOpenServers = { id -> onNavigate(Route.SettingsServers(id)) },
+                    onOpenSyncFolders = { id -> onNavigate(Route.SettingsAccountSync(id)) },
                     reauthCallbackUrl = matchingReauthUrl,
                     onReauthStarted = { id ->
                         RouteLaunchState.pendingOAuthProviderName = null
@@ -1259,6 +1266,17 @@ fun PureMailRouteContent(
             is Route.SettingsServers -> {
                 val settingsViewModel = rememberActivitySettingsViewModel(mailRepository, settingsRepository, settingsViewModelOwner)
                 ServersSettingsScreen(
+                    accountId = route.accountId,
+                    mailRepository = mailRepository,
+                    settingsRepository = settingsRepository,
+                    onNavigateBack = onNavigateBack,
+                    viewModel = settingsViewModel,
+                )
+            }
+
+            is Route.SettingsAccountSync -> {
+                val settingsViewModel = rememberActivitySettingsViewModel(mailRepository, settingsRepository, settingsViewModelOwner)
+                AccountSyncSettingsScreen(
                     accountId = route.accountId,
                     mailRepository = mailRepository,
                     settingsRepository = settingsRepository,

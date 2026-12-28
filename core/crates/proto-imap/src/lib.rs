@@ -958,6 +958,11 @@ impl ImapConnection {
         Ok(uids.into_iter().collect())
     }
 
+    pub async fn search_all(&mut self) -> Result<Vec<u32>> {
+        let uids = search_complete(&mut self.session, &mut self.poisoned, "ALL".to_owned()).await?;
+        Ok(uids.into_iter().collect())
+    }
+
     pub async fn search_unseen(&mut self) -> Result<Vec<u32>> {
         let uids = search_complete(
             &mut self.session,

@@ -81,6 +81,17 @@ interface MailCoreGateway {
         color: Long,
     )
 
+    suspend fun setAccountSyncWindow(
+        accountId: String,
+        syncWindowDays: Int,
+    )
+
+    suspend fun setMailboxSyncPreferences(
+        mailboxId: String,
+        syncInBackground: Boolean,
+        notifyNewMail: Boolean,
+    ): Mailbox
+
     suspend fun removeAccount(accountId: String)
 
     suspend fun listMailboxes(accountId: String? = null): List<Mailbox>

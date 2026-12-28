@@ -553,3 +553,158 @@ fn benchmark_replace_mailboxes_zero_delete_scales_independently_of_email_count()
         );
     }
 }
+
+#[test]
+fn sync_window_and_mailbox_preferences_defaults_and_invariants() {
+    let (store, _directory) = test_support::store();
+    store
+        .insert_account(&test_support::account("alice"))
+        .unwrap();
+    assert_eq!(store.account("alice").unwrap().sync_window_days, 30);
+
+    store
+        .replace_mailboxes(
+            "alice",
+            &[
+                remote("INBOX", Some(MailboxRole::Inbox)),
+                remote("Clients", None),
+                remote("Receipts", None),
+            ],
+        )
+        .unwrap();
+
+    let mailboxes = store.list_mailboxes(Some("alice")).unwrap();
+    let inbox = mailboxes
+        .iter()
+        .find(|m| m.role == Some(MailboxRole::Inbox))
+        .unwrap();
+    let clients = mailboxes.iter().find(|m| m.name == "Clients").unwrap();
+    assert!(inbox.sync_in_background);
+    assert!(inbox.notify_new_mail);
+    assert!(!clients.sync_in_background);
+    assert!(!clients.notify_new_mail);
+    assert_eq!(
+        store.background_sync_mailbox_ids("alice").unwrap(),
+        vec![inbox.id]
+    );
+
+    // Inbox cannot be disabled.
+    let (inbox_updated, newly_enabled) = store
+        .set_mailbox_sync_preferences(inbox.id, false, false)
+        .unwrap();
+    assert!(inbox_updated.sync_in_background);
+    assert!(inbox_updated.notify_new_mail);
+    assert!(!newly_enabled);
+
+    // Enabling sync_in_background + alerts on Clients works and adds it to background_sync_mailbox_ids.
+    let (clients_updated, newly_enabled) = store
+        .set_mailbox_sync_preferences(clients.id, true, true)
+        .unwrap();
+    assert!(clients_updated.sync_in_background);
+    assert!(clients_updated.notify_new_mail);
+    assert!(newly_enabled);
+    assert_eq!(
+        store.background_sync_mailbox_ids("alice").unwrap(),
+        vec![inbox.id, clients.id]
+    );
+
+    // Disabling sync_in_background automatically disables notify_new_mail even if true is passed.
+    let (clients_disabled, newly_enabled) = store
+        .set_mailbox_sync_preferences(clients.id, false, true)
+        .unwrap();
+    assert!(!clients_disabled.sync_in_background);
+    assert!(!clients_disabled.notify_new_mail);
+    assert!(!newly_enabled);
+
+    // Seed an email and sync state to test widening vs shortening sync_window_days.
+    store
+        .insert_messages("alice", inbox.id, &[fetched(1, "<m1@example.com>", "M1")])
+        .unwrap();
+    store
+        .save_mailbox_sync_state(
+            inbox.id,
+            &MailboxSyncState {
+                uidvalidity: Some(1),
+                uidnext: Some(2),
+                highest_modseq: Some(10),
+                sync_since: Some(1_000_000),
+                synced_at: Some(2_000_000),
+            },
+        )
+        .unwrap();
+
+    // Widening 30 -> 180 returns true and clears sync_since and synced_at.
+    assert!(store.set_account_sync_window_days("alice", 180).unwrap());
+    assert_eq!(store.account_sync_window_days("alice").unwrap(), 180);
+    let state = store.mailbox_sync_state(inbox.id).unwrap();
+    assert!(state.sync_since.is_none());
+    assert!(state.synced_at.is_none());
+
+    // Widening 180 -> 0 (All mail) returns true.
+    assert!(store.set_account_sync_window_days("alice", 0).unwrap());
+    assert_eq!(store.account_sync_window_days("alice").unwrap(), 0);
+
+    // Shortening 0 -> 7 returns false and preserves already-cached local emails.
+    assert!(!store.set_account_sync_window_days("alice", 7).unwrap());
+    assert_eq!(store.account_sync_window_days("alice").unwrap(), 7);
+    assert_eq!(store.local_uids(inbox.id).unwrap(), vec![1]);
+}
+
+#[test]
+fn custom_folder_notify_new_mail_advances_watermark_and_notifies_only_future_mail() {
+    let (store, _directory) = test_support::store();
+    store
+        .insert_account(&test_support::account("alice"))
+        .unwrap();
+    store
+        .replace_mailboxes(
+            "alice",
+            &[
+                remote("INBOX", Some(MailboxRole::Inbox)),
+                remote("Clients", None),
+            ],
+        )
+        .unwrap();
+
+    let clients = store
+        .list_mailboxes(Some("alice"))
+        .unwrap()
+        .into_iter()
+        .find(|m| m.name == "Clients")
+        .unwrap();
+
+    // Historical unread message arrives while alerts are off.
+    let mut old_msg = fetched(1, "<old-client@example.com>", "Historical unread");
+    old_msg.internal_date = Some(mail_model::now_millis() - 5_000);
+    store
+        .insert_messages("alice", clients.id, &[old_msg])
+        .unwrap();
+    assert!(store.take_new_mail("alice").unwrap().is_empty());
+
+    // Enabling alerts advances the watermark so the historical unread email does not alert.
+    store
+        .set_mailbox_sync_preferences(clients.id, true, true)
+        .unwrap();
+    assert!(store.take_new_mail("alice").unwrap().is_empty());
+
+    // A new unread message arriving afterward triggers a notification.
+    let mut fresh_msg = fetched(2, "<fresh-client@example.com>", "Fresh client mail");
+    fresh_msg.internal_date = Some(mail_model::now_millis());
+    store
+        .insert_messages("alice", clients.id, &[fresh_msg])
+        .unwrap();
+
+    let new_mail = store.take_new_mail("alice").unwrap();
+    assert_eq!(new_mail.len(), 1);
+    assert_eq!(
+        new_mail[0].email.subject.as_deref(),
+        Some("Fresh client mail")
+    );
+    assert_eq!(new_mail[0].mailbox_id, clients.id);
+    assert_eq!(
+        store
+            .unread_inbox_email_ids(&[new_mail[0].email.id])
+            .unwrap(),
+        vec![new_mail[0].email.id]
+    );
+}
