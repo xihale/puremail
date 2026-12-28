@@ -1,6 +1,5 @@
 package top.xihale.puremail.feature.inbox
 
-import androidx.compose.runtime.saveable.SaverScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
@@ -14,7 +13,6 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -745,34 +743,6 @@ class MailboxBurstBundleTest {
             jobA.cancel()
             jobB.cancel()
         }
-
-    @Test
-    fun `DetailPaneTargetSaver round-trips Burst, Thread, and null targets`() {
-        val scope = SaverScope { true }
-
-        val burst =
-            DetailPaneTarget.Burst(
-                accountId = "acc-1",
-                mailboxId = "mb-1",
-                streamKey = "list:builds.lists.example.org",
-                bundleId = "burst:acc-1:mb-1:list:builds.lists.example.org:1700000000000",
-                streamLabel = "Builds",
-                windowStart = 1_700_000_000_000.0,
-                windowEnd = 1_700_000_240_000.0,
-            )
-        val savedBurst = with(DetailPaneTargetSaver) { scope.save(burst) }
-        assertNotNull(savedBurst)
-        assertEquals(burst, DetailPaneTargetSaver.restore(savedBurst!!))
-
-        val thread = DetailPaneTarget.Thread(threadId = "t-42", mailboxId = "mb-1")
-        val savedThread = with(DetailPaneTargetSaver) { scope.save(thread) }
-        assertNotNull(savedThread)
-        assertEquals(thread, DetailPaneTargetSaver.restore(savedThread!!))
-
-        val savedNull = with(DetailPaneTargetSaver) { scope.save(null) }
-        assertNotNull(savedNull)
-        assertNull(DetailPaneTargetSaver.restore(savedNull!!))
-    }
 
     @Test
     fun `two-pane digest delegates undo snackbar ownership to MailboxScreen`() {

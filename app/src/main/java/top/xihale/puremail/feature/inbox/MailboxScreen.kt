@@ -96,7 +96,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -218,74 +217,6 @@ sealed interface DetailPaneTarget {
         val category: Category? = null,
     ) : DetailPaneTarget
 }
-
-internal val DetailPaneTargetSaver: Saver<DetailPaneTarget?, List<String>> =
-    Saver(
-        save = { target ->
-            when (target) {
-                null -> {
-                    emptyList()
-                }
-
-                is DetailPaneTarget.Thread -> {
-                    listOf(
-                        "thread",
-                        target.threadId,
-                        target.mailboxId,
-                    )
-                }
-
-                is DetailPaneTarget.Burst -> {
-                    listOf(
-                        "burst",
-                        target.accountId,
-                        target.mailboxId,
-                        target.streamKey,
-                        target.bundleId,
-                        target.streamLabel,
-                        target.windowStart.toString(),
-                        target.windowEnd.toString(),
-                        target.category?.name.orEmpty(),
-                    )
-                }
-            }
-        },
-        restore = { saved ->
-            when (saved.firstOrNull()) {
-                "thread" -> {
-                    if (saved.size >= 3) {
-                        DetailPaneTarget.Thread(
-                            threadId = saved[1],
-                            mailboxId = saved[2],
-                        )
-                    } else {
-                        null
-                    }
-                }
-
-                "burst" -> {
-                    if (saved.size >= 5) {
-                        DetailPaneTarget.Burst(
-                            accountId = saved[1],
-                            mailboxId = saved[2],
-                            streamKey = saved[3],
-                            bundleId = saved[4],
-                            streamLabel = saved.getOrElse(5) { "" },
-                            windowStart = saved.getOrNull(6)?.toDoubleOrNull() ?: 0.0,
-                            windowEnd = saved.getOrNull(7)?.toDoubleOrNull() ?: 0.0,
-                            category = Category.entries.firstOrNull { it.name == saved.getOrNull(8) },
-                        )
-                    } else {
-                        null
-                    }
-                }
-
-                else -> {
-                    null
-                }
-            }
-        },
-    )
 
 internal sealed interface TwoPaneReconciliationAction {
     data object Keep : TwoPaneReconciliationAction
