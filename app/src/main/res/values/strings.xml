@@ -968,8 +968,9 @@
     <string name="account_security_starttls">STARTTLS</string>
     <string name="account_outgoing_smtp">Outgoing (SMTP)</string>
     <string name="account_smtp_host_label">SMTP host</string>
+    <string name="account_credentials_section_title">Credentials</string>
+    <string name="account_connection_check_title">Connection check</string>
     <string name="account_username_label">Username</string>
-    <string name="account_smtp_username_optional">SMTP username (optional)</string>
     <string name="account_update_password_label">Update password (leave blank to keep current)</string>
     <string name="account_save_servers">Save server settings</string>
     <string name="account_provider_google">Google</string>

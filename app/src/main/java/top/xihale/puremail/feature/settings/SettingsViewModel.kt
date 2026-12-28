@@ -35,6 +35,8 @@ import top.xihale.puremail.data.SwipeAction
 import top.xihale.puremail.data.ThemePreference
 import top.xihale.puremail.data.TimeFormatPreference
 import top.xihale.puremail.data.UserSettings
+import top.xihale.puremail.feature.accounts.ConnectionDiagnosticsUi
+import top.xihale.puremail.feature.accounts.buildConnectionDiagnosticsUi
 import top.xihale.puremail.push.NotificationPolicy
 import top.xihale.puremail.util.UserFacingErrorMapper
 import top.xihale.puremail.util.isValidEmailAddress
@@ -49,6 +51,8 @@ data class SettingsUiState(
     val syncStates: Map<String, SyncStatus> = emptyMap(),
     val streamRules: List<StreamRule> = emptyList(),
     val isBusy: Boolean = false,
+    val isTestingConnection: Boolean = false,
+    val connectionDiagnostics: ConnectionDiagnosticsUi? = null,
     @StringRes val statusMessageRes: Int? = null,
     val statusMessageArg: String? = null,
     val error: String? = null,
@@ -84,6 +88,8 @@ class SettingsViewModel(
                 syncStates = base.syncStates,
                 streamRules = streamRules,
                 isBusy = tr.isBusy,
+                isTestingConnection = tr.isTestingConnection,
+                connectionDiagnostics = tr.connectionDiagnostics,
                 statusMessageRes = tr.statusMessageRes,
                 statusMessageArg = tr.statusMessageArg,
                 error = tr.error,
@@ -674,7 +680,19 @@ class SettingsViewModel(
         secret: String? = null,
         smtpSecret: String? = null,
     ) {
-        if (transientState.value.isBusy) return
+        if (transientState.value.isBusy || transientState.value.isTestingConnection) return
+        val portErrorRes = validateServerPorts(servers)
+        if (portErrorRes != null) {
+            transientState.update {
+                it.copy(
+                    error = null,
+                    errorRes = portErrorRes,
+                    statusMessageRes = null,
+                    statusMessageArg = null,
+                )
+            }
+            return
+        }
         viewModelScope.launch {
             transientState.update {
                 it.copy(isBusy = true, error = null, errorRes = null, statusMessageRes = null, statusMessageArg = null)
@@ -704,9 +722,84 @@ class SettingsViewModel(
         }
     }
 
+    fun testExistingAccountConnection(
+        accountId: String,
+        email: String,
+        servers: ServerConfig,
+        secret: String? = null,
+        smtpSecret: String? = null,
+        useSeparateSmtpCredentials: Boolean = servers.smtpUsername != null || !smtpSecret.isNullOrEmpty(),
+    ) {
+        if (transientState.value.isBusy || transientState.value.isTestingConnection) return
+        val portErrorRes = validateServerPorts(servers)
+        if (portErrorRes != null) {
+            transientState.update {
+                it.copy(
+                    error = null,
+                    errorRes = portErrorRes,
+                    statusMessageRes = null,
+                    statusMessageArg = null,
+                )
+            }
+            return
+        }
+        viewModelScope.launch {
+            transientState.update {
+                it.copy(
+                    isTestingConnection = true,
+                    connectionDiagnostics = null,
+                    error = null,
+                    errorRes = null,
+                    statusMessageRes = null,
+                    statusMessageArg = null,
+                )
+            }
+            runSuspendCatching {
+                mailRepository.testExistingAccountConnection(
+                    accountId = accountId,
+                    email = email,
+                    servers = servers,
+                    secret = secret?.takeIf { it.isNotEmpty() },
+                    smtpSecret = smtpSecret?.takeIf { it.isNotEmpty() },
+                    useSeparateSmtpCredentials = useSeparateSmtpCredentials,
+                )
+            }.onSuccess { result ->
+                val diagnostics = buildConnectionDiagnosticsUi(servers, result)
+                transientState.update {
+                    it.copy(
+                        isTestingConnection = false,
+                        connectionDiagnostics = diagnostics,
+                    )
+                }
+            }.onFailure { err ->
+                Log.w(TAG, "Failed to test server connection: ${err.message}", err)
+                val mapped = UserFacingErrorMapper.map(err, fallbackRes = R.string.account_error_connection_test_failed)
+                transientState.update {
+                    it.copy(
+                        isTestingConnection = false,
+                        error = null,
+                        errorRes = mapped.messageRes,
+                    )
+                }
+            }
+        }
+    }
+
+    fun clearConnectionDiagnostics() {
+        transientState.update { it.copy(connectionDiagnostics = null) }
+    }
+
     fun clearStatusAndError() {
         transientState.update { it.copy(statusMessageRes = null, statusMessageArg = null, error = null, errorRes = null) }
     }
+
+    @StringRes
+    private fun validateServerPorts(servers: ServerConfig): Int? =
+        when {
+            servers.imap.port !in MIN_SERVER_PORT..MAX_SERVER_PORT -> R.string.account_error_valid_imap_port
+            servers.smtp.port !in MIN_SERVER_PORT..MAX_SERVER_PORT -> R.string.account_error_valid_smtp_port
+            else -> null
+        }
 
     private data class BaseState(
         val settings: UserSettings,
@@ -717,6 +810,8 @@ class SettingsViewModel(
 
     private data class TransientState(
         val isBusy: Boolean = false,
+        val isTestingConnection: Boolean = false,
+        val connectionDiagnostics: ConnectionDiagnosticsUi? = null,
         @StringRes val statusMessageRes: Int? = null,
         val statusMessageArg: String? = null,
         val error: String? = null,

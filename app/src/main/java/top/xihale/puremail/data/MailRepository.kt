@@ -822,6 +822,25 @@ class MailRepository(
         smtpSecret: String? = null,
     ): ConnectionTestResult = withContext(ioDispatcher) { gateway.testConnection(email, servers, secret, smtpSecret) }
 
+    suspend fun testExistingAccountConnection(
+        accountId: String,
+        email: String,
+        servers: ServerConfig,
+        secret: String? = null,
+        smtpSecret: String? = null,
+        useSeparateSmtpCredentials: Boolean = servers.smtpUsername != null || !smtpSecret.isNullOrEmpty(),
+    ): ConnectionTestResult =
+        withContext(ioDispatcher) {
+            val resolvedSecret = secret?.takeIf { it.isNotEmpty() } ?: secretStore.getAccountSecret(accountId)
+            val resolvedSmtpSecret =
+                if (useSeparateSmtpCredentials) {
+                    smtpSecret?.takeIf { it.isNotEmpty() } ?: secretStore.getSmtpSecret(accountId)
+                } else {
+                    null
+                }
+            gateway.testConnection(email, servers, resolvedSecret, resolvedSmtpSecret)
+        }
+
     suspend fun beginServerSignIn(
         email: String,
         servers: ServerConfig,
