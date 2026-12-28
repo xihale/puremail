@@ -82,8 +82,14 @@ import kotlinx.coroutines.launch
 import top.xihale.puremail.R
 import top.xihale.puremail.feature.accounts.EmailProvider
 import top.xihale.puremail.theme.LocalReduceMotion
+import top.xihale.puremail.theme.ThingsOnTodayYellowContainerDark
+import top.xihale.puremail.theme.ThingsOnTodayYellowContainerLight
+import top.xihale.puremail.theme.ThingsTodayYellowContainerDark
+import top.xihale.puremail.theme.ThingsTodayYellowContainerLight
 import top.xihale.puremail.theme.ThingsTodayYellowDark
 import top.xihale.puremail.theme.ThingsTodayYellowLight
+import top.xihale.puremail.theme.ThingsTodayYellowTextDark
+import top.xihale.puremail.theme.ThingsTodayYellowTextLight
 import top.xihale.puremail.ui.motion.PureMailMotion
 
 /**
@@ -147,6 +153,30 @@ fun thingsTodayYellowColor(): Color =
         ThingsTodayYellowLight
     } else {
         ThingsTodayYellowDark
+    }
+
+@Composable
+fun thingsTodayYellowTextColor(): Color =
+    if (isLightSurface()) {
+        ThingsTodayYellowTextLight
+    } else {
+        ThingsTodayYellowTextDark
+    }
+
+@Composable
+fun thingsTodayYellowContainerColor(): Color =
+    if (isLightSurface()) {
+        ThingsTodayYellowContainerLight
+    } else {
+        ThingsTodayYellowContainerDark
+    }
+
+@Composable
+fun thingsOnTodayYellowContainerColor(): Color =
+    if (isLightSurface()) {
+        ThingsOnTodayYellowContainerLight
+    } else {
+        ThingsOnTodayYellowContainerDark
     }
 
 /**

@@ -120,4 +120,93 @@ class ThemeContrastTest {
             }
         }
     }
+
+    @Test
+    fun todayYellowSemanticRolesMeetWcagAaContrast() {
+        val lightPaper = OpenMailboxLightColorScheme.surfaceContainerLowest
+        val lightTray = OpenMailboxLightColorScheme.surface
+        assertTrue(
+            "Light graphic accent vs paper contrast must be >= 3.0:1",
+            contrastRatio(ThingsTodayYellowLight, lightPaper) >= 3.0,
+        )
+        assertTrue(
+            "Light graphic accent vs tray contrast must be >= 3.0:1",
+            contrastRatio(ThingsTodayYellowLight, lightTray) >= 3.0,
+        )
+        assertTrue(
+            "Light text/warning icon vs paper contrast must be >= 4.5:1",
+            contrastRatio(ThingsTodayYellowTextLight, lightPaper) >= 4.5,
+        )
+        assertTrue(
+            "Light text/warning icon vs tray contrast must be >= 4.5:1",
+            contrastRatio(ThingsTodayYellowTextLight, lightTray) >= 4.5,
+        )
+        assertTrue(
+            "Light on-container vs container contrast must be >= 4.5:1",
+            contrastRatio(ThingsOnTodayYellowContainerLight, ThingsTodayYellowContainerLight) >= 4.5,
+        )
+        assertTrue(
+            "Light onSurface vs warning container contrast must be >= 4.5:1",
+            contrastRatio(OpenMailboxLightColorScheme.onSurface, ThingsTodayYellowContainerLight) >= 4.5,
+        )
+
+        val darkSchemes =
+            listOf(
+                "Dark" to OpenMailboxDarkColorScheme,
+                "PureDark" to OpenMailboxPureDarkColorScheme,
+            )
+        darkSchemes.forEach { (name, scheme) ->
+            assertTrue(
+                "$name graphic accent vs paper contrast must be >= 3.0:1",
+                contrastRatio(ThingsTodayYellowDark, scheme.surfaceContainerLowest) >= 3.0,
+            )
+            assertTrue(
+                "$name graphic accent vs tray contrast must be >= 3.0:1",
+                contrastRatio(ThingsTodayYellowDark, scheme.surface) >= 3.0,
+            )
+            assertTrue(
+                "$name text/warning icon vs paper contrast must be >= 4.5:1",
+                contrastRatio(ThingsTodayYellowTextDark, scheme.surfaceContainerLowest) >= 4.5,
+            )
+            assertTrue(
+                "$name text/warning icon vs tray contrast must be >= 4.5:1",
+                contrastRatio(ThingsTodayYellowTextDark, scheme.surface) >= 4.5,
+            )
+            assertTrue(
+                "$name on-container vs container contrast must be >= 4.5:1",
+                contrastRatio(ThingsOnTodayYellowContainerDark, ThingsTodayYellowContainerDark) >= 4.5,
+            )
+            assertTrue(
+                "$name onSurface vs warning container contrast must be >= 4.5:1",
+                contrastRatio(scheme.onSurface, ThingsTodayYellowContainerDark) >= 4.5,
+            )
+        }
+    }
+
+    @Test
+    fun onSurfaceVariantMeetsWcagAaAcrossSurfaceContainers() {
+        val schemes =
+            listOf(
+                "Light" to OpenMailboxLightColorScheme,
+                "Dark" to OpenMailboxDarkColorScheme,
+                "PureDark" to OpenMailboxPureDarkColorScheme,
+            )
+        schemes.forEach { (name, scheme) ->
+            val surfaces =
+                listOf(
+                    "surface" to scheme.surface,
+                    "surfaceContainerLowest" to scheme.surfaceContainerLowest,
+                    "surfaceContainerLow" to scheme.surfaceContainerLow,
+                    "surfaceContainer" to scheme.surfaceContainer,
+                    "surfaceContainerHigh" to scheme.surfaceContainerHigh,
+                )
+            surfaces.forEach { (surfaceName, bg) ->
+                val ratio = contrastRatio(scheme.onSurfaceVariant, bg)
+                assertTrue(
+                    "$name onSurfaceVariant vs $surfaceName contrast $ratio must be >= 4.5:1",
+                    ratio >= 4.5,
+                )
+            }
+        }
+    }
 }
