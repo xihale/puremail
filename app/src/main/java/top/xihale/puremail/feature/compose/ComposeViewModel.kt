@@ -32,7 +32,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -470,6 +472,7 @@ class ComposeViewModel(
     private val is24HourSystem: Boolean = true,
     private val ioDispatcher: CoroutineDispatcher = mailRepository.ioDispatcher,
     private val attachmentUriReader: ComposeAttachmentUriReader = NoOpComposeAttachmentUriReader,
+    private val monotonicClockMs: () -> Long = { System.nanoTime() / 1_000_000L },
 ) : ViewModel() {
     private val _uiState =
         MutableStateFlow(
@@ -488,6 +491,8 @@ class ComposeViewModel(
             ),
         )
     val uiState: StateFlow<ComposeUiState> = _uiState.asStateFlow()
+    private val _stagingProgressBytes = MutableStateFlow<Map<String, Long>>(emptyMap())
+    val stagingProgressBytes: StateFlow<Map<String, Long>> = _stagingProgressBytes.asStateFlow()
     val accountAvatars: StateFlow<Map<String, String>> = mailRepository.accountAvatars
     val localFallbackDrafts: StateFlow<List<LocalFallbackDraft>> = mailRepository.localFallbackDrafts
 
@@ -504,6 +509,7 @@ class ComposeViewModel(
     private val sessionStagedPaths = ConcurrentHashMap.newKeySet<String>()
     private val outboxStagedAttachmentPaths = ConcurrentHashMap.newKeySet<String>()
     private val stagingTasks = ConcurrentHashMap<String, ActiveStagingTask>()
+    private val stagingSemaphore = Semaphore(MAX_CONCURRENT_STAGING_TASKS)
     private var outboxCommitHandedOffToUndo = false
     private var nextUndoId: Long = 0L
 
@@ -2217,38 +2223,49 @@ class ComposeViewModel(
             return
         }
 
-        for (source in sources) {
-            val stagingId = UUID.randomUUID().toString()
-            val destPathRef = AtomicReference<String?>(null)
-            _uiState.update { state ->
-                state.copy(
-                    stagingAttachments =
-                        state.stagingAttachments +
-                            StagingAttachment(
-                                id = stagingId,
-                                filename = "",
-                                mimeType = "application/octet-stream",
-                                bytesCopied = 0L,
-                                totalBytes = null,
-                            ),
-                )
-            }
-            val job =
-                viewModelScope.launch(start = CoroutineStart.LAZY) {
-                    runAttachmentStagingTask(
-                        stagingId = stagingId,
-                        source = source,
-                        destPathRef = destPathRef,
+        val queuedEntries =
+            sources.map { source ->
+                val stagingId = UUID.randomUUID().toString()
+                val destPathRef = AtomicReference<String?>(null)
+                val placeholder =
+                    StagingAttachment(
+                        id = stagingId,
+                        filename = "",
+                        mimeType = "application/octet-stream",
+                        bytesCopied = 0L,
+                        totalBytes = null,
                     )
-                }
-            stagingTasks[stagingId] = ActiveStagingTask(job = job, destPath = destPathRef)
-            job.start()
+                val job =
+                    viewModelScope.launch(start = CoroutineStart.LAZY) {
+                        runAttachmentStagingTask(
+                            stagingId = stagingId,
+                            source = source,
+                            destPathRef = destPathRef,
+                        )
+                    }
+                Triple(stagingId, placeholder, ActiveStagingTask(job = job, destPath = destPathRef))
+            }
+
+        _uiState.update { state ->
+            state.copy(
+                stagingAttachments = state.stagingAttachments + queuedEntries.map { it.second },
+            )
+        }
+
+        for ((stagingId, _, task) in queuedEntries) {
+            stagingTasks[stagingId] = task
+        }
+        for ((_, _, task) in queuedEntries) {
+            task.job.start()
         }
     }
 
     fun cancelStagingAttachment(stagingId: String) {
         val task = stagingTasks.remove(stagingId)
         task?.job?.cancel()
+        _stagingProgressBytes.update { current ->
+            if (stagingId in current) current - stagingId else current
+        }
         _uiState.update { state ->
             state.copy(
                 stagingAttachments = state.stagingAttachments.filterNot { it.id == stagingId },
@@ -2266,6 +2283,9 @@ class ComposeViewModel(
 
     fun cancelAllStagingAttachments() {
         val pathsToDelete = cancelAndCollectActiveStagingPaths()
+        _stagingProgressBytes.update { current ->
+            if (current.isEmpty()) current else emptyMap()
+        }
         _uiState.update { state ->
             if (state.stagingAttachments.isEmpty()) state else state.copy(stagingAttachments = emptyList())
         }
@@ -2314,112 +2334,113 @@ class ComposeViewModel(
         var filename = "attachment"
         var destFile: File? = null
         try {
-            val metadata =
-                withContext(ioDispatcher) {
-                    source.queryMetadata()
-                }
-            currentCoroutineContext().ensureActive()
-            filename = sanitizeAttachmentFilename(metadata.filename)
-            val mimeType = metadata.mimeType.ifBlank { "application/octet-stream" }
-            val declaredSize = metadata.declaredSizeBytes?.takeIf { it >= 0L }
+            stagingSemaphore.withPermit {
+                currentCoroutineContext().ensureActive()
+                val metadata =
+                    withContext(ioDispatcher) {
+                        source.queryMetadata()
+                    }
+                currentCoroutineContext().ensureActive()
+                filename = sanitizeAttachmentFilename(metadata.filename)
+                val mimeType = metadata.mimeType.ifBlank { "application/octet-stream" }
+                val declaredSize = metadata.declaredSizeBytes?.takeIf { it >= 0L }
 
-            _uiState.update { state ->
-                state.copy(
-                    stagingAttachments =
-                        state.stagingAttachments.map { item ->
-                            if (item.id == stagingId) {
-                                item.copy(
-                                    filename = filename,
-                                    mimeType = mimeType,
-                                    totalBytes = declaredSize,
-                                )
-                            } else {
-                                item
-                            }
-                        },
-                )
-            }
-
-            if (declaredSize != null &&
-                (declaredSize > MAX_COMPOSE_ATTACHMENT_BYTES || _uiState.value.totalAttachmentBytes + declaredSize > MAX_COMPOSE_ATTACHMENT_BYTES)
-            ) {
-                finishStagingTask(stagingId)
-                addAttachments(
-                    newAttachments = emptyList(),
-                    oversizedFilenames = listOf(filename),
-                )
-                return
-            }
-
-            val stagingRoot =
-                attachmentCacheDir
-                    ?: File(System.getProperty("java.io.tmpdir"), ComposeAttachmentStaging.DIR_COMPOSE_STAGING)
-            val dest =
-                withContext(ioDispatcher) {
-                    val dir = ComposeAttachmentStaging.pickedDir(stagingRoot)
-                    File(dir, "${UUID.randomUUID()}_$filename")
-                }
-            destFile = dest
-            destPathRef.set(dest.absolutePath)
-            syncActiveStagedPaths(_uiState.value.attachments)
-
-            val copiedBytes =
-                withContext(ioDispatcher) {
-                    val stream = source.openInputStream() ?: return@withContext null
-                    var total = 0L
-                    var lastEmittedBytes = 0L
-                    var lastEmitMs = System.currentTimeMillis()
-                    stream.use { input ->
-                        dest.outputStream().use { output ->
-                            val buffer = ByteArray(16 * 1024)
-                            while (true) {
-                                ensureActive()
-                                val read = input.read(buffer)
-                                if (read <= 0) break
-                                total += read
-                                if (total > MAX_COMPOSE_ATTACHMENT_BYTES ||
-                                    _uiState.value.totalAttachmentBytes + total > MAX_COMPOSE_ATTACHMENT_BYTES
-                                ) {
-                                    throw AttachmentTooLargeException()
+                _uiState.update { state ->
+                    state.copy(
+                        stagingAttachments =
+                            state.stagingAttachments.map { item ->
+                                if (item.id == stagingId) {
+                                    item.copy(
+                                        filename = filename,
+                                        mimeType = mimeType,
+                                        totalBytes = declaredSize,
+                                    )
+                                } else {
+                                    item
                                 }
-                                output.write(buffer, 0, read)
-                                val nowMs = System.currentTimeMillis()
-                                if (nowMs - lastEmitMs >= STAGING_PROGRESS_THROTTLE_MS ||
-                                    total - lastEmittedBytes >= STAGING_PROGRESS_BYTE_STEP
-                                ) {
-                                    lastEmitMs = nowMs
-                                    lastEmittedBytes = total
-                                    updateStagingProgress(stagingId, total)
+                            },
+                    )
+                }
+
+                if (declaredSize != null &&
+                    (declaredSize > MAX_COMPOSE_ATTACHMENT_BYTES || _uiState.value.totalAttachmentBytes + declaredSize > MAX_COMPOSE_ATTACHMENT_BYTES)
+                ) {
+                    finishStagingTask(stagingId)
+                    addAttachments(
+                        newAttachments = emptyList(),
+                        oversizedFilenames = listOf(filename),
+                    )
+                    return
+                }
+
+                val stagingRoot =
+                    attachmentCacheDir
+                        ?: File(System.getProperty("java.io.tmpdir"), ComposeAttachmentStaging.DIR_COMPOSE_STAGING)
+                val dest =
+                    withContext(ioDispatcher) {
+                        val dir = ComposeAttachmentStaging.pickedDir(stagingRoot)
+                        File(dir, "${UUID.randomUUID()}_$filename")
+                    }
+                destFile = dest
+                destPathRef.set(dest.absolutePath)
+                syncActiveStagedPaths(_uiState.value.attachments)
+
+                val copiedBytes =
+                    withContext(ioDispatcher) {
+                        val stream = source.openInputStream() ?: return@withContext null
+                        var total = 0L
+                        var lastEmittedBytes = 0L
+                        var lastEmitMs = monotonicClockMs()
+                        stream.use { input ->
+                            dest.outputStream().use { output ->
+                                val buffer = ByteArray(16 * 1024)
+                                while (true) {
+                                    ensureActive()
+                                    val read = input.read(buffer)
+                                    if (read <= 0) break
+                                    total += read
+                                    if (total > MAX_COMPOSE_ATTACHMENT_BYTES ||
+                                        _uiState.value.totalAttachmentBytes + total > MAX_COMPOSE_ATTACHMENT_BYTES
+                                    ) {
+                                        throw AttachmentTooLargeException()
+                                    }
+                                    output.write(buffer, 0, read)
+                                    val nowMs = monotonicClockMs()
+                                    if (nowMs - lastEmitMs >= STAGING_PROGRESS_THROTTLE_MS && total > lastEmittedBytes) {
+                                        lastEmitMs = nowMs
+                                        lastEmittedBytes = total
+                                        updateStagingProgress(stagingId, total)
+                                    }
                                 }
                             }
                         }
+                        total
                     }
-                    total
+
+                currentCoroutineContext().ensureActive()
+
+                if (copiedBytes == null) {
+                    cleanupFailedStagingFile(stagingId, dest)
+                    addAttachments(
+                        newAttachments = emptyList(),
+                        unreadableFilenames = listOf(filename),
+                    )
+                    return
                 }
 
-            currentCoroutineContext().ensureActive()
-
-            if (copiedBytes == null) {
-                cleanupFailedStagingFile(stagingId, dest)
+                finishStagingTask(stagingId)
                 addAttachments(
-                    newAttachments = emptyList(),
-                    unreadableFilenames = listOf(filename),
-                )
-                return
-            }
-
-            finishStagingTask(stagingId)
-            addAttachments(
-                newAttachments =
-                    listOf(
-                        OutgoingAttachment(
-                            path = dest.absolutePath,
-                            filename = filename,
-                            mimeType = mimeType,
+                    newAttachments =
+                        listOf(
+                            OutgoingAttachment(
+                                path = dest.absolutePath,
+                                filename = filename,
+                                mimeType = mimeType,
+                            ),
                         ),
-                    ),
-                knownSizes = mapOf(dest.absolutePath to copiedBytes),
-            )
+                    knownSizes = mapOf(dest.absolutePath to copiedBytes),
+                )
+            }
         } catch (cancelled: CancellationException) {
             cleanupFailedStagingFile(stagingId, destFile)
             throw cancelled
@@ -2442,23 +2463,21 @@ class ComposeViewModel(
         stagingId: String,
         bytesCopied: Long,
     ) {
-        _uiState.update { state ->
-            var changed = false
-            val updated =
-                state.stagingAttachments.map { item ->
-                    if (item.id == stagingId && item.bytesCopied != bytesCopied) {
-                        changed = true
-                        item.copy(bytesCopied = bytesCopied)
-                    } else {
-                        item
-                    }
-                }
-            if (changed) state.copy(stagingAttachments = updated) else state
+        if (!stagingTasks.containsKey(stagingId)) return
+        _stagingProgressBytes.update { current ->
+            if (current[stagingId] == bytesCopied) {
+                current
+            } else {
+                current + (stagingId to bytesCopied)
+            }
         }
     }
 
     private fun finishStagingTask(stagingId: String) {
         stagingTasks.remove(stagingId)
+        _stagingProgressBytes.update { current ->
+            if (stagingId in current) current - stagingId else current
+        }
         _uiState.update { state ->
             if (state.stagingAttachments.none { it.id == stagingId }) {
                 state
@@ -3958,8 +3977,8 @@ class ComposeViewModel(
     companion object {
         private const val TAG = "ComposeViewModel"
         const val DEFAULT_AUTOSAVE_DEBOUNCE_MS = 1_800L
-        private const val STAGING_PROGRESS_THROTTLE_MS = 100L
-        private const val STAGING_PROGRESS_BYTE_STEP = 128L * 1024L
+        internal const val STAGING_PROGRESS_THROTTLE_MS = 100L
+        internal const val MAX_CONCURRENT_STAGING_TASKS = 2
         private val ATTACHMENT_LIMIT_ERROR_RES_IDS =
             setOf(
                 R.string.error_attachments_too_large,

@@ -109,6 +109,7 @@ import androidx.lifecycle.viewmodel.MutableCreationExtras
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.savedstate.compose.LocalSavedStateRegistryOwner
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import top.xihale.puremail.PureMailApp
 import top.xihale.puremail.R
@@ -1318,84 +1319,27 @@ fun ComposeScreen(
 
                 // Inline attachment summary & type-specific / live staging attachment chips
                 if (state.attachments.isNotEmpty() || state.stagingAttachments.isNotEmpty()) {
-                    val formattedTotal =
-                        remember(state.totalDisplayedAttachmentBytes) {
-                            formatFileSize(state.totalDisplayedAttachmentBytes.toDouble())
-                        }
-                    val summaryText =
-                        when {
-                            state.attachments.isNotEmpty() && state.stagingAttachments.isNotEmpty() -> {
-                                stringResource(
-                                    R.string.compose_attachments_mixed_summary,
-                                    state.attachments.size,
-                                    state.stagingAttachments.size,
-                                    formattedTotal,
+                    ComposeAttachmentSection(
+                        attachments = state.attachments,
+                        attachmentSizes = state.attachmentSizes,
+                        totalAttachmentBytes = state.totalAttachmentBytes,
+                        isAttachmentsOverLimit = state.isAttachmentsOverLimit,
+                        stagingAttachments = state.stagingAttachments,
+                        stagingProgressBytesFlow = viewModel.stagingProgressBytes,
+                        onInspectAttachment = { attachment, sizeBytes ->
+                            inspectedAttachment =
+                                InspectedAttachment(
+                                    attachment = attachment,
+                                    sizeBytes = sizeBytes,
                                 )
-                            }
-
-                            state.stagingAttachments.isNotEmpty() -> {
-                                pluralStringResource(
-                                    id = R.plurals.compose_attachments_staging_only_summary,
-                                    count = state.stagingAttachments.size,
-                                    state.stagingAttachments.size,
-                                    formattedTotal,
-                                )
-                            }
-
-                            else -> {
-                                pluralStringResource(
-                                    id = R.plurals.compose_attachments_summary,
-                                    count = state.attachments.size,
-                                    state.attachments.size,
-                                    formattedTotal,
-                                )
-                            }
-                        }
-                    Column(
+                        },
+                        onRemoveAttachment = viewModel::removeAttachment,
+                        onCancelStagingAttachment = viewModel::cancelStagingAttachment,
                         modifier =
                             Modifier
                                 .fillMaxWidth()
                                 .padding(top = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text(
-                            text = summaryText,
-                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                            color =
-                                if (state.isAttachmentsOverLimit) {
-                                    MaterialTheme.colorScheme.error
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                        )
-                        FlowRow(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            state.attachments.forEach { attachment ->
-                                val sizeBytes = state.attachmentSizes[attachment.path]
-                                ComposeAttachmentChip(
-                                    attachment = attachment,
-                                    sizeBytes = sizeBytes,
-                                    onInspect = {
-                                        inspectedAttachment =
-                                            InspectedAttachment(
-                                                attachment = attachment,
-                                                sizeBytes = sizeBytes,
-                                            )
-                                    },
-                                    onRemove = { viewModel.removeAttachment(attachment.path) },
-                                )
-                            }
-                            state.stagingAttachments.forEach { staging ->
-                                ComposeStagingAttachmentChip(
-                                    staging = staging,
-                                    onCancel = { viewModel.cancelStagingAttachment(staging.id) },
-                                )
-                            }
-                        }
-                    }
+                    )
                 }
 
                 // Muted inline signature block
@@ -2386,6 +2330,104 @@ private fun openStagedAttachmentExternally(
         context.startActivity(Intent.createChooser(intent, chooserTitle))
         true
     }.getOrDefault(false)
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun ComposeAttachmentSection(
+    attachments: List<OutgoingAttachment>,
+    attachmentSizes: Map<String, Long>,
+    totalAttachmentBytes: Long,
+    isAttachmentsOverLimit: Boolean,
+    stagingAttachments: List<StagingAttachment>,
+    stagingProgressBytesFlow: StateFlow<Map<String, Long>>,
+    onInspectAttachment: (OutgoingAttachment, Long?) -> Unit,
+    onRemoveAttachment: (String) -> Unit,
+    onCancelStagingAttachment: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val stagingProgressBytes by stagingProgressBytesFlow.collectAsStateWithLifecycle()
+    val stagingBytes =
+        stagingAttachments.sumOf { staging ->
+            (stagingProgressBytes[staging.id] ?: staging.bytesCopied).coerceAtLeast(0L)
+        }
+    val totalDisplayedAttachmentBytes = totalAttachmentBytes + stagingBytes
+    val formattedTotal =
+        remember(totalDisplayedAttachmentBytes) {
+            formatFileSize(totalDisplayedAttachmentBytes.toDouble())
+        }
+    val summaryText =
+        when {
+            attachments.isNotEmpty() && stagingAttachments.isNotEmpty() -> {
+                stringResource(
+                    R.string.compose_attachments_mixed_summary,
+                    attachments.size,
+                    stagingAttachments.size,
+                    formattedTotal,
+                )
+            }
+
+            stagingAttachments.isNotEmpty() -> {
+                pluralStringResource(
+                    id = R.plurals.compose_attachments_staging_only_summary,
+                    count = stagingAttachments.size,
+                    stagingAttachments.size,
+                    formattedTotal,
+                )
+            }
+
+            else -> {
+                pluralStringResource(
+                    id = R.plurals.compose_attachments_summary,
+                    count = attachments.size,
+                    attachments.size,
+                    formattedTotal,
+                )
+            }
+        }
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            text = summaryText,
+            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+            color =
+                if (isAttachmentsOverLimit) {
+                    MaterialTheme.colorScheme.error
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+        )
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            attachments.forEach { attachment ->
+                val sizeBytes = attachmentSizes[attachment.path]
+                ComposeAttachmentChip(
+                    attachment = attachment,
+                    sizeBytes = sizeBytes,
+                    onInspect = { onInspectAttachment(attachment, sizeBytes) },
+                    onRemove = { onRemoveAttachment(attachment.path) },
+                )
+            }
+            stagingAttachments.forEach { staging ->
+                val liveBytesCopied = stagingProgressBytes[staging.id] ?: staging.bytesCopied
+                val displayStaging =
+                    if (liveBytesCopied != staging.bytesCopied) {
+                        staging.copy(bytesCopied = liveBytesCopied)
+                    } else {
+                        staging
+                    }
+                ComposeStagingAttachmentChip(
+                    staging = displayStaging,
+                    onCancel = { onCancelStagingAttachment(staging.id) },
+                )
+            }
+        }
+    }
+}
 
 @Composable
 internal fun ComposeStagingAttachmentChip(
