@@ -604,6 +604,8 @@ pub struct OutgoingAttachment {
     pub path: String,
     pub filename: String,
     pub mime_type: String,
+    pub content_id: Option<String>,
+    pub is_inline: bool,
 }
 
 #[derive(Debug, Clone)]

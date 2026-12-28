@@ -1294,6 +1294,8 @@ private fun OutgoingAttachment.toFfi(): FfiOutgoingAttachment =
         path = path,
         filename = filename,
         mimeType = mimeType,
+        contentId = contentId,
+        isInline = isInline,
     )
 
 private fun Draft.toFfi(): FfiDraft =
@@ -1496,6 +1498,8 @@ private fun FfiOutgoingAttachment.toDomain(): OutgoingAttachment =
         path = path,
         filename = filename,
         mimeType = mimeType,
+        contentId = contentId,
+        isInline = isInline,
     )
 
 private fun FfiDraft.toDomain(): Draft =

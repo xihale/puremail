@@ -3099,6 +3099,8 @@ fn read_attachments(attachments: &[OutgoingAttachment]) -> Result<Vec<Attachment
                 filename: attachment.filename.clone(),
                 mime_type: attachment.mime_type.clone(),
                 bytes: std::fs::read(&attachment.path).map_err(|_| unreadable(attachment))?,
+                content_id: attachment.content_id.clone(),
+                is_inline: attachment.is_inline,
             })
         })
         .collect()
@@ -3326,6 +3328,8 @@ fn reconstruct_draft_from_outbox(
             path,
             filename: attachment.filename,
             mime_type: attachment.mime_type,
+            content_id: None,
+            is_inline: false,
         });
     }
 

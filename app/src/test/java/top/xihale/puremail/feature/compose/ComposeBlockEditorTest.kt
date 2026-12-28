@@ -1,0 +1,341 @@
+package top.xihale.puremail.feature.compose
+
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.lifecycle.SavedStateHandle
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import top.xihale.puremail.core.EmailSummary
+import top.xihale.puremail.core.FakeMailCoreGateway
+import top.xihale.puremail.core.MailboxRole
+import top.xihale.puremail.core.OutgoingAttachment
+import top.xihale.puremail.core.RenderedBody
+import top.xihale.puremail.data.InMemorySecretStore
+import top.xihale.puremail.data.InMemorySettingsRepository
+import top.xihale.puremail.data.MailRepository
+import top.xihale.puremail.data.UndoManager
+import top.xihale.puremail.data.UserSettings
+import java.io.File
+import java.util.Base64
+import kotlin.io.path.createTempDirectory
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class ComposeBlockEditorTest {
+    private val testDispatcher = StandardTestDispatcher()
+
+    @Before
+    fun setUp() {
+        Dispatchers.setMain(testDispatcher)
+    }
+
+    @After
+    fun tearDown() {
+        Dispatchers.resetMain()
+    }
+
+    private fun createTempPng(
+        dir: File,
+        name: String = "photo.png",
+    ): File {
+        val file = File(dir, name)
+        file.writeBytes(TINY_PNG_BYTES)
+        return file
+    }
+
+    @Test
+    fun `inserting inline photo splits text block, tracks inline attachment separately, and sends cid html`() =
+        runTest(testDispatcher) {
+            val cacheDir = createTempDirectory("compose-inline-send").toFile()
+            val photoFile = createTempPng(cacheDir, "receipt.png")
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settings = InMemorySettingsRepository(UserSettings(undoSendDelaySeconds = 0))
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+            repo.boot()
+            advanceUntilIdle()
+
+            val vm =
+                ComposeViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    initialParams = ComposeInitialParams(mode = ComposeMode.NEW),
+                    savedStateHandle = SavedStateHandle(),
+                    attachmentCacheDir = cacheDir,
+                    ioDispatcher = testDispatcher,
+                )
+            advanceUntilIdle()
+
+            vm.updateRecipientInput(RecipientField.TO, "alice@example.com")
+            vm.commitRecipientInput(RecipientField.TO)
+            vm.updateSubject("Receipt")
+            val initialBlockId = vm.uiState.value.activeTextBlockId
+            vm.updateTextBlockValue(initialBlockId, TextFieldValue("BeforeAfter", TextRange(6)))
+
+            val inlineAttachment =
+                OutgoingAttachment(
+                    path = photoFile.absolutePath,
+                    filename = "receipt.png",
+                    mimeType = "image/png",
+                    contentId = "inline-receipt@puremail.local",
+                    isInline = true,
+                )
+            vm.insertInlinePhotoAttachment(inlineAttachment, sizeBytes = photoFile.length())
+            advanceUntilIdle()
+
+            val state = vm.uiState.value
+            assertEquals(3, state.blocks.size)
+            assertEquals("Before", (state.blocks[0] as ComposeBlock.Text).value.text)
+            val imageBlock = state.blocks[1] as ComposeBlock.InlineImage
+            assertEquals("inline-receipt@puremail.local", imageBlock.contentId)
+            assertEquals("After", (state.blocks[2] as ComposeBlock.Text).value.text)
+            assertTrue(state.regularAttachments.isEmpty())
+            assertEquals(1, state.inlineAttachments.size)
+
+            // Resize inline image to FULL and verify HTML width
+            vm.resizeInlineImage(imageBlock.id, InlineImageDisplaySize.FULL)
+            advanceUntilIdle()
+            assertEquals(
+                InlineImageDisplaySize.FULL,
+                (vm.uiState.value.blocks[1] as ComposeBlock.InlineImage).displaySize,
+            )
+
+            vm.send()
+            advanceUntilIdle()
+
+            val sent = gateway.sentDrafts.last()
+            assertTrue(sent.bodyHtml.orEmpty().contains("""src="cid:inline-receipt@puremail.local""""))
+            assertTrue(sent.bodyHtml.orEmpty().contains("width:100%"))
+            assertTrue(sent.bodyText.contains("[Image: receipt.png]"))
+            assertEquals(1, sent.attachments.size)
+            assertTrue(sent.attachments.first().isInline)
+            assertEquals("inline-receipt@puremail.local", sent.attachments.first().contentId)
+
+            cacheDir.deleteRecursively()
+        }
+
+    @Test
+    fun `removing inline photo merges text blocks, prunes orphaned inline attachment, and undo restores it`() =
+        runTest(testDispatcher) {
+            val cacheDir = createTempDirectory("compose-inline-remove").toFile()
+            val photoFile = createTempPng(cacheDir, "banner.png")
+            val regularFile = File(cacheDir, "notes.txt").apply { writeText("hello") }
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settings = InMemorySettingsRepository(UserSettings())
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+            repo.boot()
+            advanceUntilIdle()
+
+            val vm =
+                ComposeViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    initialParams = ComposeInitialParams(mode = ComposeMode.NEW),
+                    savedStateHandle = SavedStateHandle(),
+                    attachmentCacheDir = cacheDir,
+                    ioDispatcher = testDispatcher,
+                )
+            advanceUntilIdle()
+
+            val blockId = vm.uiState.value.activeTextBlockId
+            vm.updateTextBlockValue(blockId, TextFieldValue("Top\nBottom", TextRange(3)))
+            vm.addAttachments(
+                listOf(
+                    OutgoingAttachment(
+                        path = regularFile.absolutePath,
+                        filename = "notes.txt",
+                        mimeType = "text/plain",
+                    ),
+                ),
+            )
+            vm.insertInlinePhotoAttachment(
+                OutgoingAttachment(
+                    path = photoFile.absolutePath,
+                    filename = "banner.png",
+                    mimeType = "image/png",
+                    contentId = "inline-banner@puremail.local",
+                    isInline = true,
+                ),
+                sizeBytes = photoFile.length(),
+            )
+            advanceUntilIdle()
+
+            val imageBlockId = (vm.uiState.value.blocks[1] as ComposeBlock.InlineImage).id
+            assertEquals(1, vm.uiState.value.regularAttachments.size)
+            assertEquals(1, vm.uiState.value.inlineAttachments.size)
+
+            vm.removeInlineImage(imageBlockId)
+            advanceUntilIdle()
+
+            val afterRemove = vm.uiState.value
+            assertEquals(1, afterRemove.blocks.size)
+            assertTrue(afterRemove.inlineAttachments.isEmpty())
+            assertEquals(1, afterRemove.regularAttachments.size)
+            assertTrue(afterRemove.canUndoBody)
+
+            // Undo restores both the image block and its inline attachment
+            vm.undoBody()
+            advanceUntilIdle()
+            val afterUndo = vm.uiState.value
+            assertEquals(3, afterUndo.blocks.size)
+            assertEquals(1, afterUndo.inlineAttachments.size)
+            assertEquals("inline-banner@puremail.local", afterUndo.inlineAttachments.first().contentId)
+
+            cacheDir.deleteRecursively()
+        }
+
+    @Test
+    fun `reopening draft with inline data uri image restores image block and staged inline attachment`() =
+        runTest(testDispatcher) {
+            val cacheDir = createTempDirectory("compose-inline-reopen").toFile()
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settings = InMemorySettingsRepository(UserSettings())
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+            repo.boot()
+            advanceUntilIdle()
+
+            val draftsMailbox =
+                gateway
+                    .listMailboxes("acc-1")
+                    .first { it.role == MailboxRole.DRAFTS }
+            val draftId = "draft-inline-1"
+            val base64Png = Base64.getEncoder().encodeToString(TINY_PNG_BYTES)
+            val draftHtml =
+                """<div style="font-family:sans-serif"><p>Check <u>this</u>:</p>""" +
+                    """<p style="margin:12px 0"><img src="data:image/png;base64,$base64Png" alt="snapshot.png" style="width:50%;height:auto;" /></p>""" +
+                    """<ol><li>First item</li></ol></div>"""
+            gateway.seedEmail(
+                email =
+                    EmailSummary(
+                        id = draftId,
+                        accountId = "acc-1",
+                        threadId = "thread-draft-inline-1",
+                        subject = "Inline draft",
+                        from = emptyList(),
+                        to = emptyList(),
+                        preview = "Check this",
+                        receivedAt = 1_700_000_000_000.0,
+                        hasAttachment = false,
+                    ),
+                mailboxId = draftsMailbox.id,
+                body =
+                    RenderedBody(
+                        html = draftHtml,
+                        text = "Check this:\n[Image: snapshot.png]\n1. First item",
+                        attachments = emptyList(),
+                    ),
+            )
+
+            val vm =
+                ComposeViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    initialParams =
+                        ComposeInitialParams(
+                            mode = ComposeMode.EDIT_DRAFT,
+                            draftEmailId = draftId,
+                            accountId = "acc-1",
+                        ),
+                    savedStateHandle = SavedStateHandle(),
+                    attachmentCacheDir = cacheDir,
+                    ioDispatcher = testDispatcher,
+                )
+            advanceUntilIdle()
+
+            val state = vm.uiState.value
+            val imageBlocks = state.blocks.filterIsInstance<ComposeBlock.InlineImage>()
+            assertEquals(1, imageBlocks.size)
+            assertEquals("snapshot.png", imageBlocks.first().filename)
+            assertEquals(InlineImageDisplaySize.SMALL, imageBlocks.first().displaySize)
+            assertTrue(File(imageBlocks.first().path).exists())
+            assertEquals(1, state.inlineAttachments.size)
+            assertTrue(state.regularAttachments.isEmpty())
+            assertTrue(state.body.contains("++this++"))
+            assertTrue(state.body.contains("1. First item"))
+
+            cacheDir.deleteRecursively()
+        }
+
+    companion object {
+        // Minimal valid 1x1 transparent PNG
+        private val TINY_PNG_BYTES: ByteArray =
+            byteArrayOf(
+                0x89.toByte(),
+                0x50,
+                0x4E,
+                0x47,
+                0x0D,
+                0x0A,
+                0x1A,
+                0x0A,
+                0x00,
+                0x00,
+                0x00,
+                0x0D,
+                0x49,
+                0x48,
+                0x44,
+                0x52,
+                0x00,
+                0x00,
+                0x00,
+                0x01,
+                0x00,
+                0x00,
+                0x00,
+                0x01,
+                0x08,
+                0x06,
+                0x00,
+                0x00,
+                0x00,
+                0x1F,
+                0x15,
+                0xC4.toByte(),
+                0x89.toByte(),
+                0x00,
+                0x00,
+                0x00,
+                0x0A,
+                0x49,
+                0x44,
+                0x41,
+                0x54,
+                0x78,
+                0x9C.toByte(),
+                0x63,
+                0x00,
+                0x01,
+                0x00,
+                0x00,
+                0x05,
+                0x00,
+                0x01,
+                0x0D,
+                0x0A,
+                0x2D,
+                0xB4.toByte(),
+                0x00,
+                0x00,
+                0x00,
+                0x00,
+                0x49,
+                0x45,
+                0x4E,
+                0x44,
+                0xAE.toByte(),
+                0x42,
+                0x60,
+                0x82.toByte(),
+            )
+    }
+}

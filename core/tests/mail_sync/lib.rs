@@ -594,6 +594,8 @@ fn send_rejects_attachments_over_25_megabytes() {
         path: file_of_size(size),
         filename: "scan.pdf".into(),
         mime_type: "application/pdf".into(),
+        content_id: None,
+        is_inline: false,
     };
     let result = fixture.engine.send(draft_with(vec![
         attachment(MAX_ATTACHMENTS_BYTES - 10),
@@ -617,6 +619,8 @@ fn send_reports_a_missing_attachment_file() {
         path: "/nonexistent/contrat.pdf".into(),
         filename: "contrat.pdf".into(),
         mime_type: "application/pdf".into(),
+        content_id: None,
+        is_inline: false,
     }]));
     assert!(matches!(result, Err(Error::InvalidInput(message)) if message.contains("contrat.pdf")));
 }
@@ -630,6 +634,8 @@ fn send_queues_a_message_carrying_its_attachments() {
             path: file_of_size(2_048),
             filename: "plan.pdf".into(),
             mime_type: "application/pdf".into(),
+            content_id: None,
+            is_inline: false,
         }]))
         .unwrap();
     let queued = fixture
@@ -2930,6 +2936,8 @@ fn outbox_edit_reconstructs_draft_with_attachments_and_removes_stale_row() {
                 path: src_file.to_string_lossy().into_owned(),
                 filename: "notes.txt".into(),
                 mime_type: "text/plain".into(),
+                content_id: None,
+                is_inline: false,
             }],
             from: None,
             calendar: None,
@@ -3255,6 +3263,8 @@ fn pre_migration_inline_raw_rows_list_retry_edit_and_send_without_data_loss() {
             filename: "report.bin".into(),
             mime_type: "application/octet-stream".into(),
             bytes: vec![0xAB; 4096],
+            content_id: None,
+            is_inline: false,
         }],
         calendar: None,
         draft: false,
@@ -3341,6 +3351,8 @@ fn metadata_ops_and_send_transitions_never_embed_or_rewrite_large_blobs() {
         path: big_file.clone(),
         filename: "big.bin".into(),
         mime_type: "application/octet-stream".into(),
+        content_id: None,
+        is_inline: false,
     }]);
     draft1.subject = "Draft v1".into();
     draft1.draft_email_id = Some(99);
@@ -3402,6 +3414,8 @@ fn metadata_ops_and_send_transitions_never_embed_or_rewrite_large_blobs() {
             path: big_file,
             filename: "big.bin".into(),
             mime_type: "application/octet-stream".into(),
+            content_id: None,
+            is_inline: false,
         }]))
         .unwrap();
     let outbox_rows = fixture.engine.store.list_outbox_operations(None).unwrap();
@@ -3456,6 +3470,8 @@ fn benchmark_pending_op_blob_outbox_list_send_transitions_and_edit() {
             path: file_of_size(1024 * 1024),
             filename: format!("part-{i}.bin"),
             mime_type: "application/octet-stream".into(),
+            content_id: None,
+            is_inline: false,
         })
         .collect();
     fixture.engine.send(draft_with(attachments)).unwrap();

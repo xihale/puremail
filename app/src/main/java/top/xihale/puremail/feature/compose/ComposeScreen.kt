@@ -8,11 +8,13 @@ import android.net.Uri
 import android.provider.ContactsContract
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -28,6 +30,7 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -74,6 +77,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -88,13 +92,16 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -115,6 +122,7 @@ import androidx.lifecycle.viewmodel.MutableCreationExtras
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.savedstate.compose.LocalSavedStateRegistryOwner
+import coil3.compose.AsyncImage
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import top.xihale.puremail.PureMailApp
@@ -165,12 +173,17 @@ import top.xihale.puremail.ui.icons.ErrorOutline
 import top.xihale.puremail.ui.icons.ExpandLess
 import top.xihale.puremail.ui.icons.ExpandMore
 import top.xihale.puremail.ui.icons.FormatBold
+import top.xihale.puremail.ui.icons.FormatColorText
 import top.xihale.puremail.ui.icons.FormatItalic
 import top.xihale.puremail.ui.icons.FormatListBulleted
+import top.xihale.puremail.ui.icons.FormatListNumbered
+import top.xihale.puremail.ui.icons.FormatUnderlined
+import top.xihale.puremail.ui.icons.Image
 import top.xihale.puremail.ui.icons.Link
 import top.xihale.puremail.ui.icons.NotificationsActive
 import top.xihale.puremail.ui.icons.PersonAdd
 import top.xihale.puremail.ui.icons.Schedule
+import top.xihale.puremail.ui.icons.StrikethroughS
 import top.xihale.puremail.ui.icons.Undo
 import top.xihale.puremail.ui.motion.PureMailMotion
 import top.xihale.puremail.util.ClipboardUtils
@@ -347,6 +360,14 @@ fun ComposeScreen(
         ) { uris: List<Uri> ->
             if (uris.isEmpty()) return@rememberLauncherForActivityResult
             viewModel.stagePickedUris(uris)
+        }
+
+    val photoPickerLauncher =
+        rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.PickMultipleVisualMedia(),
+        ) { uris: List<Uri> ->
+            if (uris.isEmpty()) return@rememberLauncherForActivityResult
+            viewModel.insertInlinePhotoUris(uris)
         }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
@@ -841,16 +862,18 @@ fun ComposeScreen(
         }
 
     val activeFormats =
-        remember(state.bodyValue) {
-            ComposeRichText.activeFormats(state.bodyValue)
+        remember(state.activeTextValue) {
+            ComposeRichText.activeFormats(state.activeTextValue)
         }
     val linkColor = MaterialTheme.colorScheme.primary
     val markerColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+    val isDarkTheme = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     val markdownTransformation =
-        remember(linkColor, markerColor) {
+        remember(linkColor, markerColor, isDarkTheme) {
             ComposeMarkdownOutputTransformation(
                 linkColor = linkColor,
                 markerColor = markerColor,
+                isDarkTheme = isDarkTheme,
             )
         }
 
@@ -975,13 +998,25 @@ fun ComposeScreen(
                 canUndo = state.canUndoBody,
                 enabled = !state.isSending,
                 templatesActive = state.showTemplatePicker,
+                isDarkTheme = isDarkTheme,
                 onAttach = { documentPickerLauncher.launch(arrayOf("*/*")) },
+                onInsertPhoto = {
+                    runCatching {
+                        photoPickerLauncher.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                        )
+                    }
+                },
                 onTemplates = viewModel::openTemplatePicker,
                 onBold = { viewModel.applyFormat(ComposeFormatAction.BOLD) },
                 onItalic = { viewModel.applyFormat(ComposeFormatAction.ITALIC) },
+                onUnderline = { viewModel.applyFormat(ComposeFormatAction.UNDERLINE) },
+                onStrikethrough = { viewModel.applyFormat(ComposeFormatAction.STRIKETHROUGH) },
                 onBulletList = { viewModel.applyFormat(ComposeFormatAction.BULLET_LIST) },
+                onNumberedList = { viewModel.applyFormat(ComposeFormatAction.NUMBERED_LIST) },
+                onSelectTextColor = viewModel::applyTextColor,
                 onLink = {
-                    val bv = state.bodyValue
+                    val bv = state.activeTextValue
                     val sel =
                         bv.text.substring(
                             bv.selection.min.coerceIn(0, bv.text.length),
@@ -1340,40 +1375,72 @@ fun ComposeScreen(
 
                 Spacer(modifier = Modifier.height(12.dp))
 
-                val bodyFieldState = rememberSyncedTextFieldState(state.bodyValue, viewModel::updateBodyValue)
-                Box(modifier = Modifier.fillMaxWidth()) {
-                    if (state.bodyValue.text.isEmpty()) {
-                        Text(
-                            text = stringResource(R.string.compose_body_placeholder),
-                            style =
-                                MaterialTheme.typography.bodyLarge.copy(
-                                    fontSize = 16.sp,
-                                    lineHeight = 25.sp,
-                                ),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.50f),
-                        )
+                state.blocks.forEachIndexed { index, block ->
+                    key(block.id) {
+                        when (block) {
+                            is ComposeBlock.Text -> {
+                                val blockFieldState =
+                                    rememberSyncedTextFieldState(block.value) { updatedValue ->
+                                        viewModel.updateTextBlockValue(block.id, updatedValue)
+                                    }
+                                val minHeight =
+                                    when {
+                                        state.blocks.size == 1 -> 300.dp
+                                        index == state.blocks.lastIndex -> 140.dp
+                                        else -> 48.dp
+                                    }
+                                Box(modifier = Modifier.fillMaxWidth()) {
+                                    if (state.blocks.size == 1 && block.value.text.isEmpty()) {
+                                        Text(
+                                            text = stringResource(R.string.compose_body_placeholder),
+                                            style =
+                                                MaterialTheme.typography.bodyLarge.copy(
+                                                    fontSize = 16.sp,
+                                                    lineHeight = 25.sp,
+                                                ),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.50f),
+                                        )
+                                    }
+                                    BasicTextField(
+                                        state = blockFieldState,
+                                        outputTransformation = markdownTransformation,
+                                        textStyle =
+                                            MaterialTheme.typography.bodyLarge.copy(
+                                                fontSize = 16.sp,
+                                                lineHeight = 25.sp,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                            ),
+                                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                        modifier =
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .defaultMinSize(minHeight = minHeight)
+                                                .onFocusChanged { focusState ->
+                                                    if (focusState.isFocused) {
+                                                        viewModel.setActiveTextBlock(block.id)
+                                                    }
+                                                },
+                                    )
+                                }
+                            }
+
+                            is ComposeBlock.InlineImage -> {
+                                InlineImageBlockCard(
+                                    block = block,
+                                    onCycleSize = { viewModel.cycleInlineImageSize(block.id) },
+                                    onSelectSize = { size -> viewModel.resizeInlineImage(block.id, size) },
+                                    onRemove = { viewModel.removeInlineImage(block.id) },
+                                    modifier = Modifier.padding(vertical = 8.dp),
+                                )
+                            }
+                        }
                     }
-                    BasicTextField(
-                        state = bodyFieldState,
-                        outputTransformation = markdownTransformation,
-                        textStyle =
-                            MaterialTheme.typography.bodyLarge.copy(
-                                fontSize = 16.sp,
-                                lineHeight = 25.sp,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            ),
-                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .defaultMinSize(minHeight = 300.dp),
-                    )
                 }
 
-                // Inline attachment summary & type-specific / live staging attachment chips
-                if (state.attachments.isNotEmpty() || state.stagingAttachments.isNotEmpty()) {
+                // Inline attachment summary & type-specific / live staging attachment chips (regular file attachments)
+                if (state.regularAttachments.isNotEmpty() || state.stagingAttachments.isNotEmpty()) {
                     ComposeAttachmentSection(
-                        attachments = state.attachments,
+                        attachments = state.regularAttachments,
                         attachmentSizes = state.attachmentSizes,
                         totalAttachmentBytes = state.totalAttachmentBytes,
                         isAttachmentsOverLimit = state.isAttachmentsOverLimit,
@@ -2626,130 +2693,430 @@ internal fun ComposeStagingAttachmentChip(
     }
 }
 
+@Composable
+internal fun InlineImageBlockCard(
+    block: ComposeBlock.InlineImage,
+    onCycleSize: () -> Unit,
+    onSelectSize: (InlineImageDisplaySize) -> Unit,
+    onRemove: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var showSizeMenu by remember { mutableStateOf(false) }
+    val sizeLabel =
+        when (block.displaySize) {
+            InlineImageDisplaySize.SMALL -> stringResource(R.string.compose_inline_image_size_small)
+            InlineImageDisplaySize.MEDIUM -> stringResource(R.string.compose_inline_image_size_medium)
+            InlineImageDisplaySize.FULL -> stringResource(R.string.compose_inline_image_size_full)
+        }
+    val removeLabel = stringResource(R.string.compose_remove_inline_photo)
+    val resizeLabel = stringResource(R.string.compose_resize_inline_photo)
+
+    Column(modifier = modifier.fillMaxWidth()) {
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border =
+                BorderStroke(
+                    width = 1.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                ),
+            modifier = Modifier.fillMaxWidth(block.displaySize.widthFraction),
+        ) {
+            Box(modifier = Modifier.fillMaxWidth()) {
+                AsyncImage(
+                    model = File(block.path),
+                    contentDescription = block.filename.ifBlank { stringResource(R.string.compose_insert_photo) },
+                    contentScale = ContentScale.Crop,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 120.dp, max = 300.dp)
+                            .clickable(
+                                role = Role.Button,
+                                onClickLabel = resizeLabel,
+                                onClick = onCycleSize,
+                            ),
+                )
+
+                // Top-right circular remove (X) button with 48dp touch target
+                Box(
+                    modifier =
+                        Modifier
+                            .align(Alignment.TopEnd)
+                            .sizeIn(minWidth = StationeryMinTouchTarget, minHeight = StationeryMinTouchTarget)
+                            .clip(CircleShape)
+                            .clickable(
+                                role = Role.Button,
+                                onClickLabel = removeLabel,
+                                onClick = onRemove,
+                            ).semantics { contentDescription = removeLabel },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = Color.Black.copy(alpha = 0.62f),
+                        contentColor = Color.White,
+                        modifier = Modifier.size(30.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+                }
+
+                // Bottom-left resize pill with 48dp touch target and explicit preset menu
+                Box(
+                    modifier =
+                        Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(start = 6.dp, bottom = 2.dp),
+                ) {
+                    Box(
+                        modifier =
+                            Modifier
+                                .defaultMinSize(minWidth = StationeryMinTouchTarget, minHeight = StationeryMinTouchTarget)
+                                .clip(CircleShape)
+                                .clickable(
+                                    role = Role.Button,
+                                    onClickLabel = resizeLabel,
+                                    onClick = { showSizeMenu = true },
+                                ),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = Color.Black.copy(alpha = 0.62f),
+                            contentColor = Color.White,
+                        ) {
+                            Text(
+                                text = sizeLabel,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            )
+                        }
+                    }
+                    DropdownMenu(
+                        expanded = showSizeMenu,
+                        onDismissRequest = { showSizeMenu = false },
+                    ) {
+                        InlineImageDisplaySize.entries.forEach { preset ->
+                            val presetLabel =
+                                when (preset) {
+                                    InlineImageDisplaySize.SMALL -> stringResource(R.string.compose_inline_image_size_small)
+                                    InlineImageDisplaySize.MEDIUM -> stringResource(R.string.compose_inline_image_size_medium)
+                                    InlineImageDisplaySize.FULL -> stringResource(R.string.compose_inline_image_size_full)
+                                }
+                            DropdownMenuItem(
+                                text = { Text(presetLabel) },
+                                trailingIcon =
+                                    if (preset == block.displaySize) {
+                                        {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Check,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                            )
+                                        }
+                                    } else {
+                                        null
+                                    },
+                                onClick = {
+                                    showSizeMenu = false
+                                    onSelectSize(preset)
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /**
  * Flush edge-to-edge IME-aware accessory strip (zero rounded capsule):
- * thumb-reachable Attach on the left, compact formatting & undo on the right.
+ * thumb-reachable Attach / Insert Photo / Templates on the left,
+ * expandable text-color swatch shelf above, and scrollable rich formatting + undo on the right.
  */
 @Composable
-private fun ComposeAccessoryBar(
+internal fun ComposeAccessoryBar(
     activeFormats: ActiveFormatState,
     canUndo: Boolean,
     enabled: Boolean,
     templatesActive: Boolean,
+    isDarkTheme: Boolean,
     onAttach: () -> Unit,
+    onInsertPhoto: () -> Unit,
     onTemplates: () -> Unit,
     onBold: () -> Unit,
     onItalic: () -> Unit,
+    onUnderline: () -> Unit,
+    onStrikethrough: () -> Unit,
     onBulletList: () -> Unit,
+    onNumberedList: () -> Unit,
+    onSelectTextColor: (ComposeTextColor) -> Unit,
     onLink: () -> Unit,
     onUndo: () -> Unit,
 ) {
+    var showColorShelf by remember { mutableStateOf(false) }
+
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Row(
+        Column(
             modifier =
                 Modifier
                     .fillMaxWidth()
                     .navigationBarsPadding()
-                    .imePadding()
-                    .padding(horizontal = 12.dp, vertical = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+                    .imePadding(),
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            AnimatedVisibility(
+                visible = showColorShelf,
+                enter = PureMailMotion.expandEnter(),
+                exit = PureMailMotion.shrinkExit(),
             ) {
-                Row(
-                    modifier =
-                        Modifier
-                            .clip(MaterialTheme.shapes.extraSmall)
-                            .clickable(enabled = enabled, onClick = onAttach)
-                            .padding(horizontal = 8.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.AttachFile,
-                        contentDescription = stringResource(R.string.compose_attach_file),
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(19.dp),
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    ComposeTextColorShelf(
+                        selectedColor = activeFormats.textColor,
+                        isDarkTheme = isDarkTheme,
+                        onSelectColor = { color ->
+                            onSelectTextColor(color)
+                            showColorShelf = false
+                        },
                     )
-                    Text(
-                        text = stringResource(R.string.inbox_attachment_badge),
-                        style =
-                            MaterialTheme.typography.labelLarge.copy(
-                                fontWeight = FontWeight.Medium,
-                            ),
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                }
-                FormatToggleButton(
-                    active = templatesActive,
-                    onClick = { if (enabled) onTemplates() },
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Description,
-                        contentDescription = stringResource(R.string.compose_templates),
-                        tint =
-                            if (templatesActive) {
-                                MaterialTheme.colorScheme.onPrimaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.primary
-                            },
-                        modifier = Modifier.size(20.dp),
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
                     )
                 }
             }
 
             Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                FormatToggleButton(
-                    active = activeFormats.isBold,
-                    onClick = onBold,
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(
-                        Icons.Rounded.FormatBold,
-                        contentDescription = stringResource(R.string.compose_format_bold),
-                        modifier = Modifier.size(20.dp),
+                    StationeryIconButton(
+                        onClick = onAttach,
+                        enabled = enabled,
+                        imageVector = Icons.Rounded.AttachFile,
+                        contentDescription = stringResource(R.string.compose_attach_file),
+                        tint = MaterialTheme.colorScheme.primary,
+                        iconSize = 20.dp,
                     )
-                }
-                FormatToggleButton(
-                    active = activeFormats.isItalic,
-                    onClick = onItalic,
-                ) {
-                    Icon(
-                        Icons.Rounded.FormatItalic,
-                        contentDescription = stringResource(R.string.compose_format_italic),
-                        modifier = Modifier.size(20.dp),
+                    StationeryIconButton(
+                        onClick = onInsertPhoto,
+                        enabled = enabled,
+                        imageVector = Icons.Rounded.Image,
+                        contentDescription = stringResource(R.string.compose_insert_photo),
+                        tint = MaterialTheme.colorScheme.primary,
+                        iconSize = 20.dp,
                     )
+                    FormatToggleButton(
+                        active = templatesActive,
+                        onClick = { if (enabled) onTemplates() },
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Description,
+                            contentDescription = stringResource(R.string.compose_templates),
+                            tint =
+                                if (templatesActive) {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.primary
+                                },
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
                 }
-                FormatToggleButton(
-                    active = activeFormats.isBulletList,
-                    onClick = onBulletList,
-                ) {
-                    Icon(
-                        Icons.AutoMirrored.Rounded.FormatListBulleted,
-                        contentDescription = stringResource(R.string.compose_format_bullet_list),
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-                StationeryIconButton(
-                    onClick = onLink,
-                    imageVector = Icons.Rounded.Link,
-                    contentDescription = stringResource(R.string.compose_format_insert_link),
-                    iconSize = 20.dp,
+
+                Box(
+                    modifier =
+                        Modifier
+                            .padding(horizontal = 4.dp)
+                            .width(1.dp)
+                            .height(22.dp)
+                            .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
                 )
-                StationeryIconButton(
-                    onClick = onUndo,
-                    enabled = canUndo,
-                    imageVector = Icons.AutoMirrored.Rounded.Undo,
-                    contentDescription = stringResource(R.string.compose_format_undo),
-                    iconSize = 20.dp,
+
+                Row(
+                    modifier =
+                        Modifier
+                            .weight(1f)
+                            .horizontalScroll(rememberScrollState()),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    FormatToggleButton(
+                        active = activeFormats.isBold,
+                        onClick = onBold,
+                    ) {
+                        Icon(
+                            Icons.Rounded.FormatBold,
+                            contentDescription = stringResource(R.string.compose_format_bold),
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    FormatToggleButton(
+                        active = activeFormats.isItalic,
+                        onClick = onItalic,
+                    ) {
+                        Icon(
+                            Icons.Rounded.FormatItalic,
+                            contentDescription = stringResource(R.string.compose_format_italic),
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    FormatToggleButton(
+                        active = activeFormats.isUnderline,
+                        onClick = onUnderline,
+                    ) {
+                        Icon(
+                            Icons.Rounded.FormatUnderlined,
+                            contentDescription = stringResource(R.string.compose_format_underline),
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    FormatToggleButton(
+                        active = activeFormats.isStrikethrough,
+                        onClick = onStrikethrough,
+                    ) {
+                        Icon(
+                            Icons.Rounded.StrikethroughS,
+                            contentDescription = stringResource(R.string.compose_format_strikethrough),
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    FormatToggleButton(
+                        active = activeFormats.isBulletList,
+                        onClick = onBulletList,
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Rounded.FormatListBulleted,
+                            contentDescription = stringResource(R.string.compose_format_bullet_list),
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    FormatToggleButton(
+                        active = activeFormats.isNumberedList,
+                        onClick = onNumberedList,
+                    ) {
+                        Icon(
+                            Icons.Rounded.FormatListNumbered,
+                            contentDescription = stringResource(R.string.compose_format_numbered_list),
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    FormatToggleButton(
+                        active = showColorShelf || activeFormats.textColor != ComposeTextColor.DEFAULT,
+                        onClick = { showColorShelf = !showColorShelf },
+                    ) {
+                        val iconTint =
+                            if (activeFormats.textColor != ComposeTextColor.DEFAULT) {
+                                activeFormats.textColor.swatchColor(isDarkTheme)
+                            } else if (showColorShelf) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            }
+                        Icon(
+                            Icons.Rounded.FormatColorText,
+                            contentDescription = stringResource(R.string.compose_format_text_color),
+                            tint = iconTint,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    StationeryIconButton(
+                        onClick = onLink,
+                        imageVector = Icons.Rounded.Link,
+                        contentDescription = stringResource(R.string.compose_format_insert_link),
+                        iconSize = 20.dp,
+                    )
+                    StationeryIconButton(
+                        onClick = onUndo,
+                        enabled = canUndo,
+                        imageVector = Icons.AutoMirrored.Rounded.Undo,
+                        contentDescription = stringResource(R.string.compose_format_undo),
+                        iconSize = 20.dp,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ComposeTextColorShelf(
+    selectedColor: ComposeTextColor,
+    isDarkTheme: Boolean,
+    onSelectColor: (ComposeTextColor) -> Unit,
+) {
+    Row(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 12.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        ComposeTextColor.entries.forEach { preset ->
+            val label =
+                when (preset) {
+                    ComposeTextColor.DEFAULT -> stringResource(R.string.compose_text_color_default)
+                    ComposeTextColor.BLUE -> stringResource(R.string.compose_text_color_blue)
+                    ComposeTextColor.TEAL -> stringResource(R.string.compose_text_color_teal)
+                    ComposeTextColor.AMBER -> stringResource(R.string.compose_text_color_amber)
+                    ComposeTextColor.CORAL -> stringResource(R.string.compose_text_color_coral)
+                }
+            val isSelected = preset == selectedColor
+            val swatchFill = preset.swatchColor(isDarkTheme)
+            Box(
+                modifier =
+                    Modifier
+                        .sizeIn(minWidth = StationeryMinTouchTarget, minHeight = StationeryMinTouchTarget)
+                        .clip(CircleShape)
+                        .clickable(
+                            role = Role.Button,
+                            onClickLabel = label,
+                            onClick = { onSelectColor(preset) },
+                        ).semantics {
+                            contentDescription = label
+                            selected = isSelected
+                        },
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    modifier =
+                        Modifier
+                            .size(30.dp)
+                            .clip(CircleShape)
+                            .then(
+                                if (isSelected) {
+                                    Modifier.border(
+                                        width = 2.dp,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        shape = CircleShape,
+                                    )
+                                } else {
+                                    Modifier
+                                },
+                            ).padding(3.dp)
+                            .clip(CircleShape)
+                            .background(swatchFill)
+                            .border(
+                                width = 1.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
+                                shape = CircleShape,
+                            ),
                 )
             }
         }

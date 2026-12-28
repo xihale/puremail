@@ -14,7 +14,9 @@ import kotlinx.serialization.json.Json
 import top.xihale.puremail.core.Address
 import top.xihale.puremail.core.Draft
 import top.xihale.puremail.core.OutgoingAttachment
+import top.xihale.puremail.feature.compose.ComposeBlock
 import top.xihale.puremail.feature.compose.ComposeRichText
+import top.xihale.puremail.feature.compose.InlineImageDisplaySize
 import java.io.File
 import java.io.IOException
 
@@ -35,8 +37,17 @@ data class SerializableAttachment(
     val path: String,
     val filename: String,
     val mimeType: String,
+    val contentId: String? = null,
+    val isInline: Boolean = false,
 ) {
-    fun toOutgoingAttachment(): OutgoingAttachment = OutgoingAttachment(path = path, filename = filename, mimeType = mimeType)
+    fun toOutgoingAttachment(): OutgoingAttachment =
+        OutgoingAttachment(
+            path = path,
+            filename = filename,
+            mimeType = mimeType,
+            contentId = contentId,
+            isInline = isInline,
+        )
 
     companion object {
         fun from(attachment: OutgoingAttachment): SerializableAttachment =
@@ -44,7 +55,79 @@ data class SerializableAttachment(
                 path = attachment.path,
                 filename = attachment.filename,
                 mimeType = attachment.mimeType,
+                contentId = attachment.contentId,
+                isInline = attachment.isInline,
             )
+    }
+}
+
+@Serializable
+data class SerializableComposeBlock(
+    val type: String,
+    val text: String = "",
+    val contentId: String? = null,
+    val path: String? = null,
+    val filename: String? = null,
+    val mimeType: String? = null,
+    val sizeBytes: Long = 0L,
+    val displaySize: String = InlineImageDisplaySize.MEDIUM.name,
+) {
+    fun toComposeBlock(): ComposeBlock? =
+        when (type) {
+            TYPE_TEXT -> {
+                ComposeBlock.Text(
+                    value =
+                        androidx.compose.ui.text.input
+                            .TextFieldValue(text),
+                )
+            }
+
+            TYPE_INLINE_IMAGE -> {
+                val cid = contentId?.takeIf { it.isNotBlank() } ?: return null
+                val filePath = path?.takeIf { it.isNotBlank() } ?: return null
+                val size =
+                    runCatching { InlineImageDisplaySize.valueOf(displaySize) }
+                        .getOrDefault(InlineImageDisplaySize.MEDIUM)
+                ComposeBlock.InlineImage(
+                    contentId = cid,
+                    path = filePath,
+                    filename = filename.orEmpty(),
+                    mimeType = mimeType ?: "image/jpeg",
+                    sizeBytes = sizeBytes,
+                    displaySize = size,
+                )
+            }
+
+            else -> {
+                null
+            }
+        }
+
+    companion object {
+        const val TYPE_TEXT = "text"
+        const val TYPE_INLINE_IMAGE = "inline_image"
+
+        fun from(block: ComposeBlock): SerializableComposeBlock =
+            when (block) {
+                is ComposeBlock.Text -> {
+                    SerializableComposeBlock(
+                        type = TYPE_TEXT,
+                        text = block.value.text,
+                    )
+                }
+
+                is ComposeBlock.InlineImage -> {
+                    SerializableComposeBlock(
+                        type = TYPE_INLINE_IMAGE,
+                        contentId = block.contentId,
+                        path = block.path,
+                        filename = block.filename,
+                        mimeType = block.mimeType,
+                        sizeBytes = block.sizeBytes,
+                        displaySize = block.displaySize.name,
+                    )
+                }
+            }
     }
 }
 
@@ -67,6 +150,7 @@ data class LocalFallbackDraft(
     val bccInput: String = "",
     val subject: String = "",
     val body: String = "",
+    val blocks: List<SerializableComposeBlock> = emptyList(),
     val signature: String = "",
     val includeSentFromFooter: Boolean = false,
     val quotedText: String? = null,
@@ -86,6 +170,7 @@ data class LocalFallbackDraft(
             bcc = bcc.map { it.toAddress() },
             subject = subject,
             body = body,
+            blocks = blocks.mapNotNull { it.toComposeBlock() },
             signature = signature,
             includeSentFromFooter = includeSentFromFooter,
             quotedText = quotedText,
@@ -94,6 +179,20 @@ data class LocalFallbackDraft(
             attachments = attachments.map { it.toOutgoingAttachment() },
             followUpAt = followUpAtMillis,
         )
+}
+
+internal fun pruneOrphanedInlineAttachments(
+    attachments: List<OutgoingAttachment>,
+    blocks: List<ComposeBlock>,
+): List<OutgoingAttachment> {
+    if (attachments.none { it.isInline }) return attachments
+    val activeContentIds =
+        blocks
+            .filterIsInstance<ComposeBlock.InlineImage>()
+            .mapTo(HashSet()) { it.contentId }
+    return attachments.filter { attachment ->
+        !attachment.isInline || (attachment.contentId != null && attachment.contentId in activeContentIds)
+    }
 }
 
 internal fun buildDraftPayload(
@@ -111,10 +210,32 @@ internal fun buildDraftPayload(
     draftEmailId: String?,
     attachments: List<OutgoingAttachment>,
     followUpAt: Long? = null,
+    blocks: List<ComposeBlock> = emptyList(),
 ): Draft {
-    val isRich = ComposeRichText.hasRichFormatting(body)
+    val hasBlockInlineImages = blocks.any { it is ComposeBlock.InlineImage }
+    val effectiveBlocks =
+        if (blocks.isNotEmpty()) {
+            blocks
+        } else {
+            listOf(
+                ComposeBlock.Text(
+                    value =
+                        androidx.compose.ui.text.input
+                            .TextFieldValue(body),
+                ),
+            )
+        }
+    val prunedAttachments =
+        if (blocks.isNotEmpty()) {
+            pruneOrphanedInlineAttachments(attachments, blocks)
+        } else {
+            attachments.filterNot { it.isInline }
+        }
+    val isRich = hasBlockInlineImages || ComposeRichText.hasRichFormatting(effectiveBlocks)
     val plainCore =
-        if (isRich) {
+        if (hasBlockInlineImages) {
+            ComposeRichText.toPlainText(effectiveBlocks)
+        } else if (isRich) {
             ComposeRichText.toPlainText(body.trimEnd())
         } else {
             body.trimEnd()
@@ -139,7 +260,7 @@ internal fun buildDraftPayload(
     val htmlBody =
         if (isRich) {
             ComposeRichText.toHtml(
-                bodyMarkdown = body,
+                blocks = effectiveBlocks,
                 signature = signature,
                 includeSentFromFooter = includeSentFromFooter,
                 quotedText = quotedText,
@@ -158,7 +279,7 @@ internal fun buildDraftPayload(
         bodyHtml = htmlBody,
         inReplyToEmailId = inReplyToEmailId,
         draftEmailId = draftEmailId,
-        attachments = attachments,
+        attachments = prunedAttachments,
         from = from,
         followUpAt = followUpAt,
     )

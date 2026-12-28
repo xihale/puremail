@@ -336,4 +336,140 @@ class ComposeRichTextTest {
         assertFalse(plainOnly.includeSentFromFooter)
         assertEquals(null, plainOnly.quotedText)
     }
+
+    @Test
+    fun underlineAndStrikethrough_wrapToggleAndExportHtmlAndPlainText() {
+        val initial = TextFieldValue("Hello world", TextRange(6, 11))
+        val underlined = ComposeRichText.applyFormat(initial, ComposeFormatAction.UNDERLINE)
+        assertEquals("Hello ++world++", underlined.text)
+        assertTrue(ComposeRichText.activeFormats(underlined).isUnderline)
+        val unUnderlined = ComposeRichText.applyFormat(underlined, ComposeFormatAction.UNDERLINE)
+        assertEquals("Hello world", unUnderlined.text)
+        assertFalse(ComposeRichText.activeFormats(unUnderlined).isUnderline)
+
+        val struck = ComposeRichText.applyFormat(initial, ComposeFormatAction.STRIKETHROUGH)
+        assertEquals("Hello ~~world~~", struck.text)
+        assertTrue(ComposeRichText.activeFormats(struck).isStrikethrough)
+        val unStruck = ComposeRichText.applyFormat(struck, ComposeFormatAction.STRIKETHROUGH)
+        assertEquals("Hello world", unStruck.text)
+        assertFalse(ComposeRichText.activeFormats(unStruck).isStrikethrough)
+
+        val md = "Keep ++important++ and ~~removed~~ items."
+        assertTrue(ComposeRichText.hasRichFormatting(md))
+        val html = ComposeRichText.toHtml(md)
+        assertTrue(html.contains("<u>important</u>"))
+        assertTrue(html.contains("<s>removed</s>"))
+        val plain = ComposeRichText.toPlainText(md)
+        assertEquals("Keep important and removed items.", plain)
+        assertEquals(md, ComposeRichText.fromHtml(html))
+    }
+
+    @Test
+    fun numberedList_togglesAutoContinuesExitsAndSwitchesWithBullets() {
+        val single = TextFieldValue("First\nSecond", TextRange(0, 12))
+        val numbered = ComposeRichText.applyFormat(single, ComposeFormatAction.NUMBERED_LIST)
+        assertEquals("1. First\n2. Second", numbered.text)
+        assertTrue(ComposeRichText.activeFormats(TextFieldValue(numbered.text, TextRange(5))).isNumberedList)
+        assertFalse(ComposeRichText.activeFormats(TextFieldValue(numbered.text, TextRange(5))).isBulletList)
+
+        // Switching to bullet list replaces numbered prefix
+        val asBullet = ComposeRichText.applyFormat(numbered, ComposeFormatAction.BULLET_LIST)
+        assertEquals("- First\n- Second", asBullet.text)
+
+        // Enter on numbered item auto-continues with next number
+        val prev = TextFieldValue("1. Buy milk", TextRange(11))
+        val afterEnter = TextFieldValue("1. Buy milk\n", TextRange(12))
+        val continued = ComposeRichText.handleBodyEdit(prev, afterEnter)
+        assertEquals("1. Buy milk\n2. ", continued.text)
+        assertEquals(TextRange(continued.text.length), continued.selection)
+
+        // Enter on empty numbered item exits the list
+        val prevEmpty = TextFieldValue("1. Buy milk\n2. ", TextRange(15))
+        val enterEmpty = TextFieldValue("1. Buy milk\n2. \n", TextRange(16))
+        val exited = ComposeRichText.handleBodyEdit(prevEmpty, enterEmpty)
+        assertEquals("1. Buy milk\n", exited.text)
+
+        val html = ComposeRichText.toHtml("1. Buy milk\n2. Ship app")
+        assertTrue(html.contains("<ol"))
+        assertTrue(html.contains("<li>Buy milk</li>"))
+        assertTrue(html.contains("<li>Ship app</li>"))
+        assertEquals("1. Buy milk\n2. Ship app", ComposeRichText.fromHtml(html))
+    }
+
+    @Test
+    fun textColor_appliesReplacesClearsAndRoundTripsThroughHtml() {
+        val initial = TextFieldValue("Ship on Friday", TextRange(8, 14))
+        val blue = ComposeRichText.applyTextColor(initial, ComposeTextColor.BLUE)
+        assertEquals("Ship on {color:#1B66D8}Friday{/color}", blue.text)
+        assertEquals(ComposeTextColor.BLUE, ComposeRichText.activeFormats(blue).textColor)
+
+        val coral = ComposeRichText.applyTextColor(blue, ComposeTextColor.CORAL)
+        assertEquals("Ship on {color:#CC3333}Friday{/color}", coral.text)
+        assertEquals(ComposeTextColor.CORAL, ComposeRichText.activeFormats(coral).textColor)
+
+        val cleared = ComposeRichText.applyTextColor(coral, ComposeTextColor.DEFAULT)
+        assertEquals("Ship on Friday", cleared.text)
+        assertEquals(ComposeTextColor.DEFAULT, ComposeRichText.activeFormats(cleared).textColor)
+
+        val html = ComposeRichText.toHtml(blue.text)
+        assertTrue(html.contains("""<span style="color:#1B66D8;">Friday</span>"""))
+        assertEquals("Ship on Friday", ComposeRichText.toPlainText(blue.text))
+        assertEquals(blue.text, ComposeRichText.fromHtml(html))
+    }
+
+    @Test
+    fun outputTransformation_stylesUnderlineStrikethroughColorAndNumberedLists() {
+        val transformation =
+            ComposeMarkdownOutputTransformation(
+                linkColor = Color.Blue,
+                markerColor = Color.Gray,
+                isDarkTheme = false,
+            )
+        val raw = "++under++ ~~strike~~ {color:#1B66D8}blue{/color}\n1. item"
+        val result = transformation.computeOutput(raw)
+        assertEquals("under strike blue\n1. item", result.text)
+        assertTrue(result.spans.any { it.start == 0 && it.end == 5 })
+        assertTrue(result.spans.any { it.start == 6 && it.end == 12 })
+        assertTrue(result.spans.any { it.start == 13 && it.end == 17 && it.style.color == ComposeTextColor.BLUE.swatchColor(false) })
+    }
+
+    @Test
+    fun blocksToHtmlAndPlainText_roundTripInlineImagesAndFormatting() {
+        val blocks =
+            listOf(
+                ComposeBlock.Text(id = "t1", value = TextFieldValue("See ++receipt++ below:")),
+                ComposeBlock.InlineImage(
+                    id = "img1",
+                    contentId = "inline-1@puremail.local",
+                    path = "/tmp/receipt.jpg",
+                    filename = "receipt.jpg",
+                    mimeType = "image/jpeg",
+                    sizeBytes = 4096L,
+                    displaySize = InlineImageDisplaySize.SMALL,
+                ),
+                ComposeBlock.Text(id = "t2", value = TextFieldValue("1. Verify total\n2. {color:#0F766E}Approve{/color}")),
+            )
+
+        assertTrue(ComposeRichText.hasRichFormatting(blocks))
+        val plain = ComposeRichText.toPlainText(blocks)
+        assertTrue(plain.contains("See receipt below:"))
+        assertTrue(plain.contains("[Image: receipt.jpg]"))
+        assertTrue(plain.contains("1. Verify total"))
+        assertTrue(plain.contains("2. Approve"))
+
+        val html = ComposeRichText.toHtml(blocks)
+        assertTrue(html.contains("<u>receipt</u>"))
+        assertTrue(html.contains("""src="cid:inline-1@puremail.local""""))
+        assertTrue(html.contains("width:50%"))
+        assertTrue(html.contains("""alt="receipt.jpg""""))
+        assertTrue(html.contains("<ol"))
+        assertTrue(html.contains("""<span style="color:#0F766E;">Approve</span>"""))
+
+        val parsed = ComposeRichText.parseDraftHtml(html)
+        val imageBlocks = parsed.blocks.filterIsInstance<ParsedDraftBlock.InlineImage>()
+        assertEquals(1, imageBlocks.size)
+        assertEquals("cid:inline-1@puremail.local", imageBlocks.first().src)
+        assertEquals("receipt.jpg", imageBlocks.first().filename)
+        assertEquals(InlineImageDisplaySize.SMALL, imageBlocks.first().displaySize)
+    }
 }

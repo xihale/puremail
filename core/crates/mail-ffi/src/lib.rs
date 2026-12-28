@@ -1010,6 +1010,8 @@ pub struct OutgoingAttachment {
     pub path: String,
     pub filename: String,
     pub mime_type: String,
+    pub content_id: Option<String>,
+    pub is_inline: bool,
 }
 
 impl From<mail_model::OutgoingAttachment> for OutgoingAttachment {
@@ -1018,6 +1020,8 @@ impl From<mail_model::OutgoingAttachment> for OutgoingAttachment {
             path: attachment.path,
             filename: attachment.filename,
             mime_type: attachment.mime_type,
+            content_id: attachment.content_id,
+            is_inline: attachment.is_inline,
         }
     }
 }
@@ -1618,6 +1622,8 @@ fn model_draft(draft: Draft) -> CoreResult<mail_model::Draft> {
                 path: attachment.path,
                 filename: attachment.filename,
                 mime_type: attachment.mime_type,
+                content_id: attachment.content_id,
+                is_inline: attachment.is_inline,
             })
             .collect(),
         from: draft.from.map(Into::into),
