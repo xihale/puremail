@@ -272,8 +272,7 @@ class BurstDigestLoadStateTest {
                 )
 
             try {
-                hydrateDigestMemberThreads(
-                    mailRepository = repo,
+                repo.hydrateDigestMemberThreads(
                     accountId = "acc-1",
                     mailboxId = "1",
                     memberThreadIds = setOf("t-1", "t-2"),
@@ -616,8 +615,7 @@ class BurstDigestLoadStateTest {
             batchLookupCalls.set(0)
 
             val hydrated =
-                hydrateDigestMemberThreads(
-                    mailRepository = repo,
+                repo.hydrateDigestMemberThreads(
                     accountId = accountId,
                     mailboxId = inboxId,
                     memberThreadIds = setOf("t-inbox", "t-custom-19", "t-archived", "t-trashed", "t-deleted"),
@@ -790,8 +788,7 @@ class BurstDigestLoadStateTest {
 
                 val t1 = System.nanoTime()
                 val batchThreads =
-                    hydrateDigestMemberThreads(
-                        mailRepository = repo,
+                    repo.hydrateDigestMemberThreads(
                         accountId = accountId,
                         mailboxId = inboxId,
                         memberThreadIds = memberIds,

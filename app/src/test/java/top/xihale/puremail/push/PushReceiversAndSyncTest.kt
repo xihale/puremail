@@ -38,7 +38,6 @@ import top.xihale.puremail.data.InMemorySettingsRepository
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.UndoManager
 import top.xihale.puremail.data.UserSettings
-import top.xihale.puremail.feature.inbox.hydrateDigestMemberThreads
 import top.xihale.puremail.navigation.buildDigestBundleId
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -930,8 +929,7 @@ class PushReceiversAndSyncTest {
 
             // Hydrate using explicit mailboxId
             val fromMailbox =
-                hydrateDigestMemberThreads(
-                    mailRepository = repo,
+                repo.hydrateDigestMemberThreads(
                     accountId = first.accountId,
                     mailboxId = first.mailboxId,
                     memberThreadIds = setOf(first.threadId),
@@ -940,8 +938,7 @@ class PushReceiversAndSyncTest {
 
             // Hydrate with blank mailboxId (cold-start fallback to Unified / account mailboxes)
             val fromFallback =
-                hydrateDigestMemberThreads(
-                    mailRepository = repo,
+                repo.hydrateDigestMemberThreads(
                     accountId = "",
                     mailboxId = "",
                     memberThreadIds = setOf(first.threadId, second.threadId),
