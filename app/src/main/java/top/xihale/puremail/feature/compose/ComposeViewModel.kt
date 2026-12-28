@@ -56,10 +56,12 @@ import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.NoOpDeviceContactsRepository
 import top.xihale.puremail.data.SerializableAddress
 import top.xihale.puremail.data.SerializableAttachment
+import top.xihale.puremail.data.SerializableComposeBlock
 import top.xihale.puremail.data.SettingsRepository
 import top.xihale.puremail.data.SignaturePlacement
 import top.xihale.puremail.data.TimeFormatPreference
 import top.xihale.puremail.data.buildDraftPayload
+import top.xihale.puremail.data.pruneOrphanedInlineAttachments
 import top.xihale.puremail.feature.inbox.formatFullDateTime
 import top.xihale.puremail.navigation.RouteLaunchState
 import top.xihale.puremail.util.HtmlPlainText
@@ -368,6 +370,12 @@ sealed interface PendingPlaceholderDispatch {
 }
 
 @Immutable
+enum class PendingForgottenAttachmentAction {
+    SEND,
+    SCHEDULE_SEND,
+}
+
+@Immutable
 data class ComposeUiState(
     val mode: ComposeMode = ComposeMode.NEW,
     val accounts: List<Account> = emptyList(),
@@ -392,6 +400,8 @@ data class ComposeUiState(
     val subject: String = "",
     val body: String = "",
     val bodyValue: TextFieldValue = TextFieldValue(""),
+    val blocks: List<ComposeBlock> = listOf(ComposeBlock.Text(id = INITIAL_TEXT_BLOCK_ID)),
+    val activeTextBlockId: String = INITIAL_TEXT_BLOCK_ID,
     val signature: String = "",
     val signaturePlacement: SignaturePlacement = SignaturePlacement.ABOVE_QUOTE,
     val signatureEditedManually: Boolean = false,
@@ -420,6 +430,7 @@ data class ComposeUiState(
     val showTemplatePicker: Boolean = false,
     val pendingPlaceholderTemplate: EmailTemplate? = null,
     val pendingPlaceholderDispatch: PendingPlaceholderDispatch? = null,
+    val pendingForgottenAttachmentAction: PendingForgottenAttachmentAction? = null,
     val pendingScheduleSheetOpen: Boolean = false,
     val pendingSubjectReplaceConfirmation: PendingTemplateInsertion? = null,
     val showSaveTemplateDialog: Boolean = false,
@@ -434,6 +445,19 @@ data class ComposeUiState(
     val isDiscarded: Boolean get() = status is ComposeStatus.Discarded
     val totalAttachmentBytes: Long
         get() = attachments.sumOf { attachmentSizes[it.path] ?: 0L }
+    val regularAttachments: List<OutgoingAttachment>
+        get() = attachments.filterNot { it.isInline }
+    val inlineAttachments: List<OutgoingAttachment>
+        get() = attachments.filter { it.isInline }
+    val hasInlineImages: Boolean
+        get() = blocks.any { it is ComposeBlock.InlineImage }
+    val activeTextBlock: ComposeBlock.Text
+        get() =
+            blocks.filterIsInstance<ComposeBlock.Text>().firstOrNull { it.id == activeTextBlockId }
+                ?: blocks.filterIsInstance<ComposeBlock.Text>().firstOrNull()
+                ?: ComposeBlock.Text(id = INITIAL_TEXT_BLOCK_ID, value = bodyValue)
+    val activeTextValue: TextFieldValue
+        get() = activeTextBlock.value
     val isStagingAttachments: Boolean
         get() = stagingAttachments.isNotEmpty()
     val stagingAttachmentBytes: Long
@@ -467,6 +491,7 @@ data class ComposeUiState(
                 bccInput.isNotBlank() ||
                 subject.isNotBlank() ||
                 body.isNotBlank() ||
+                hasInlineImages ||
                 attachments.isNotEmpty() ||
                 stagingAttachments.isNotEmpty()
 
@@ -546,7 +571,13 @@ class ComposeViewModel(
     val accountAvatars: StateFlow<Map<String, String>> = mailRepository.accountAvatars
     val localFallbackDrafts: StateFlow<List<LocalFallbackDraft>> = mailRepository.localFallbackDrafts
 
-    private val bodyHistory = ArrayDeque<TextFieldValue>()
+    private data class BodyHistorySnapshot(
+        val blocks: List<ComposeBlock>,
+        val activeTextBlockId: String,
+        val inlineAttachments: List<OutgoingAttachment>,
+    )
+
+    private val bodyHistory = ArrayDeque<BodyHistorySnapshot>()
     private val focusedRecipientFields = mutableSetOf<RecipientField>()
     private var suggestionJob: Job? = null
     private var autosaveJob: Job? = null
@@ -563,6 +594,7 @@ class ComposeViewModel(
     private var outboxCommitHandedOffToUndo = false
     private var nextUndoId: Long = 0L
     private var bypassPlaceholderGuardOnceForScheduleFingerprint: String? = null
+    private var bypassPlaceholderGuardOnceForSendFingerprint: String? = null
 
     private class ActiveStagingTask(
         val job: Job,
@@ -778,6 +810,11 @@ class ComposeViewModel(
                     )
                 val restoredAttachmentSizes = resolveAttachmentSizesOnIo(recovery.attachments, recovery.knownSizes)
                 val isBlockedByMissing = recovery.missingNames.isNotEmpty()
+                val restoredTextBlock =
+                    ComposeBlock.Text(
+                        id = INITIAL_TEXT_BLOCK_ID,
+                        value = TextFieldValue(text = body, selection = TextRange(body.length)),
+                    )
                 val restoredState =
                     _uiState.value.copy(
                         accounts = accounts,
@@ -794,7 +831,9 @@ class ComposeViewModel(
                         showCcBcc = showCcBcc,
                         subject = subject,
                         body = body,
-                        bodyValue = TextFieldValue(text = body, selection = TextRange(body.length)),
+                        bodyValue = restoredTextBlock.value,
+                        blocks = listOf(restoredTextBlock),
+                        activeTextBlockId = restoredTextBlock.id,
                         signature = signature,
                         signaturePlacement = restoredPlacement,
                         signatureEditedManually = restoredSignatureEditedManually,
@@ -897,6 +936,7 @@ class ComposeViewModel(
             var draftEmailId: String? = initialParams.draftEmailId
             var preferredFrom: Address? = null
             var loadedAttachments: List<OutgoingAttachment> = initialParams.sharedAttachments
+            var loadedBlocks: List<ComposeBlock>? = null
             val draftKnownSizes = mutableMapOf<String, Long>()
             var initialMissingAttachmentNames: List<String> = emptyList()
             var initialError: ErrorInfo? = null
@@ -921,6 +961,18 @@ class ComposeViewModel(
                         ComposeRichText.parseDraftPlainText(initialParams.prefillBody)
                     }
                 body = parsed.bodyMarkdown
+                if (parsed.blocks.any { it is ParsedDraftBlock.InlineImage }) {
+                    val materialized =
+                        materializeParsedDraftBlocks(
+                            parsedBlocks = parsed.blocks,
+                            existingAttachments = loadedAttachments,
+                        )
+                    loadedBlocks = materialized.blocks
+                    if (materialized.inlineAttachments.isNotEmpty()) {
+                        loadedAttachments = loadedAttachments + materialized.inlineAttachments
+                        draftKnownSizes.putAll(materialized.inlineSizes)
+                    }
+                }
                 draftSignature = parsed.signature
                 draftSignaturePlacement = parsed.signaturePlacement
                 draftIncludeFooter = parsed.includeSentFromFooter
@@ -968,11 +1020,24 @@ class ComposeViewModel(
                         val parsed = ComposeRichText.parseDraftHtml(draftHtml)
                         val parsedHasContent =
                             parsed.bodyMarkdown.isNotBlank() ||
+                                parsed.blocks.any { it is ParsedDraftBlock.InlineImage } ||
                                 parsed.signature.isNotBlank() ||
                                 parsed.includeSentFromFooter ||
                                 !parsed.quotedText.isNullOrBlank()
                         if (parsedHasContent) {
                             body = parsed.bodyMarkdown
+                            if (parsed.blocks.any { it is ParsedDraftBlock.InlineImage }) {
+                                val materialized =
+                                    materializeParsedDraftBlocks(
+                                        parsedBlocks = parsed.blocks,
+                                        existingAttachments = loadedAttachments,
+                                    )
+                                loadedBlocks = materialized.blocks
+                                if (materialized.inlineAttachments.isNotEmpty()) {
+                                    loadedAttachments = loadedAttachments + materialized.inlineAttachments
+                                    draftKnownSizes.putAll(materialized.inlineSizes)
+                                }
+                            }
                             draftSignature = parsed.signature
                             draftSignaturePlacement = parsed.signaturePlacement
                             draftIncludeFooter = parsed.includeSentFromFooter
@@ -1207,6 +1272,18 @@ class ComposeViewModel(
                     )
                 }
 
+            val initialBlocks =
+                loadedBlocks?.let(::normalizeComposeBlocks)
+                    ?: listOf(
+                        ComposeBlock.Text(
+                            id = INITIAL_TEXT_BLOCK_ID,
+                            value = TextFieldValue(text = body, selection = TextRange(body.length)),
+                        ),
+                    )
+            val initialActiveTextBlock =
+                initialBlocks.filterIsInstance<ComposeBlock.Text>().first()
+            val initialBodyText = blocksToBodyText(initialBlocks)
+
             val nextState =
                 _uiState.value.copy(
                     accounts = accounts,
@@ -1219,8 +1296,10 @@ class ComposeViewModel(
                     bcc = bccList,
                     showCcBcc = ccList.isNotEmpty() || bccList.isNotEmpty(),
                     subject = subject,
-                    body = body,
-                    bodyValue = TextFieldValue(text = body, selection = TextRange(body.length)),
+                    body = initialBodyText,
+                    bodyValue = initialActiveTextBlock.value,
+                    blocks = initialBlocks,
+                    activeTextBlockId = initialActiveTextBlock.id,
                     signature = signature,
                     signaturePlacement = signaturePlacement,
                     includeSentFromFooter = includeFooter,
@@ -2029,16 +2108,52 @@ class ComposeViewModel(
         updateBodyValue(TextFieldValue(text = value, selection = TextRange(value.length)))
     }
 
+    fun setActiveTextBlock(blockId: String) {
+        val current = _uiState.value
+        val target = current.blocks.filterIsInstance<ComposeBlock.Text>().firstOrNull { it.id == blockId } ?: return
+        if (current.activeTextBlockId == target.id && current.bodyValue == target.value) return
+        _uiState.update {
+            it.copy(
+                activeTextBlockId = target.id,
+                bodyValue = target.value,
+            )
+        }
+    }
+
     fun updateBodyValue(value: TextFieldValue) {
-        val prev = _uiState.value.bodyValue
+        updateTextBlockValue(_uiState.value.activeTextBlock.id, value)
+    }
+
+    fun updateTextBlockValue(
+        blockId: String,
+        value: TextFieldValue,
+    ) {
+        val state = _uiState.value
+        val targetIndex = state.blocks.indexOfFirst { it is ComposeBlock.Text && it.id == blockId }
+        val resolvedIndex =
+            if (targetIndex >= 0) {
+                targetIndex
+            } else {
+                state.blocks.indexOfFirst { it is ComposeBlock.Text }
+            }
+        if (resolvedIndex < 0) return
+        val prevBlock = state.blocks[resolvedIndex] as ComposeBlock.Text
+        val prev = prevBlock.value
         val normalized = ComposeRichText.handleBodyEdit(prev, value)
         if (prev.text != normalized.text) {
-            pushBodyHistory(prev)
+            pushBodyHistory(state)
+            val updatedBlocks =
+                state.blocks.toMutableList().apply {
+                    this[resolvedIndex] = prevBlock.copy(value = normalized)
+                }
+            val combinedBody = blocksToBodyText(updatedBlocks)
             _uiState.update {
                 val keepMissingError = it.errorResId in MISSING_ATTACHMENT_ERROR_RES_IDS
                 it.copy(
-                    body = normalized.text,
+                    body = combinedBody,
                     bodyValue = normalized,
+                    blocks = updatedBlocks,
+                    activeTextBlockId = prevBlock.id,
                     canUndoBody = bodyHistory.isNotEmpty(),
                     hasUnsavedChanges = true,
                     draftSaveStatus = clearedDraftSaveStatus(it.draftSaveStatus),
@@ -2048,22 +2163,59 @@ class ComposeViewModel(
                 )
             }
             onDraftContentMutated()
-        } else if (prev.selection != normalized.selection || prev.composition != normalized.composition) {
-            _uiState.update { it.copy(bodyValue = normalized) }
+        } else if (prev.selection != normalized.selection || prev.composition != normalized.composition || state.activeTextBlockId != prevBlock.id) {
+            val updatedBlocks =
+                state.blocks.toMutableList().apply {
+                    this[resolvedIndex] = prevBlock.copy(value = normalized)
+                }
+            _uiState.update {
+                it.copy(
+                    bodyValue = normalized,
+                    blocks = updatedBlocks,
+                    activeTextBlockId = prevBlock.id,
+                )
+            }
         }
     }
 
     fun applyFormat(action: ComposeFormatAction) {
-        val current = _uiState.value.bodyValue
-        val formatted = ComposeRichText.applyFormat(current, action)
-        val changed = formatted.text != current.text
+        val state = _uiState.value
+        val activeBlock = state.activeTextBlock
+        val formatted = ComposeRichText.applyFormat(activeBlock.value, action)
+        applyFormattedActiveBlock(state, activeBlock, formatted)
+    }
+
+    fun applyTextColor(color: ComposeTextColor) {
+        val state = _uiState.value
+        val activeBlock = state.activeTextBlock
+        val formatted = ComposeRichText.applyTextColor(activeBlock.value, color)
+        applyFormattedActiveBlock(state, activeBlock, formatted)
+    }
+
+    private fun applyFormattedActiveBlock(
+        state: ComposeUiState,
+        activeBlock: ComposeBlock.Text,
+        formatted: TextFieldValue,
+    ) {
+        val changed = formatted.text != activeBlock.value.text
         if (changed) {
-            pushBodyHistory(current)
+            pushBodyHistory(state)
         }
+        val updatedBlocks =
+            state.blocks.map { block ->
+                if (block is ComposeBlock.Text && block.id == activeBlock.id) {
+                    block.copy(value = formatted)
+                } else {
+                    block
+                }
+            }
+        val combinedBody = blocksToBodyText(updatedBlocks)
         _uiState.update {
             it.copy(
-                body = formatted.text,
+                body = combinedBody,
                 bodyValue = formatted,
+                blocks = updatedBlocks,
+                activeTextBlockId = activeBlock.id,
                 canUndoBody = bodyHistory.isNotEmpty(),
                 hasUnsavedChanges = it.hasUnsavedChanges || changed,
                 draftSaveStatus = if (changed) clearedDraftSaveStatus(it.draftSaveStatus) else it.draftSaveStatus,
@@ -2082,13 +2234,25 @@ class ComposeViewModel(
         url: String,
     ) {
         if (url.isBlank()) return
-        val current = _uiState.value.bodyValue
-        pushBodyHistory(current)
-        val formatted = ComposeRichText.insertLinkWithDetails(current, label, url)
+        val state = _uiState.value
+        val activeBlock = state.activeTextBlock
+        pushBodyHistory(state)
+        val formatted = ComposeRichText.insertLinkWithDetails(activeBlock.value, label, url)
+        val updatedBlocks =
+            state.blocks.map { block ->
+                if (block is ComposeBlock.Text && block.id == activeBlock.id) {
+                    block.copy(value = formatted)
+                } else {
+                    block
+                }
+            }
+        val combinedBody = blocksToBodyText(updatedBlocks)
         _uiState.update {
             it.copy(
-                body = formatted.text,
+                body = combinedBody,
                 bodyValue = formatted,
+                blocks = updatedBlocks,
+                activeTextBlockId = activeBlock.id,
                 canUndoBody = bodyHistory.isNotEmpty(),
                 hasUnsavedChanges = true,
                 draftSaveStatus = clearedDraftSaveStatus(it.draftSaveStatus),
@@ -2100,12 +2264,267 @@ class ComposeViewModel(
         onDraftContentMutated()
     }
 
-    fun undoBody() {
-        val previous = bodyHistory.removeLastOrNull() ?: return
+    fun insertInlinePhotoUris(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        val destDir =
+            attachmentCacheDir?.let { ComposeAttachmentStaging.inlineImagesDir(it) }
+                ?: File(System.getProperty("java.io.tmpdir"), ComposeAttachmentStaging.SUBDIR_INLINE_IMAGES).apply { mkdirs() }
+        viewModelScope.launch {
+            val staged = mutableListOf<ComposeInlineImageProcessor.ProcessedInlineImage>()
+            val oversized = mutableListOf<String>()
+            val unreadable = mutableListOf<String>()
+            var runningTotal = _uiState.value.totalAttachmentBytes
+
+            withContext(ioDispatcher) {
+                for (uri in uris) {
+                    val metadata = runCatching { attachmentUriReader.queryMetadata(uri) }.getOrNull()
+                    val filename = sanitizeAttachmentFilename(metadata?.filename ?: "photo.jpg")
+                    val mimeType = metadata?.mimeType?.takeIf { it.isNotBlank() } ?: "image/jpeg"
+                    val rawBytes =
+                        runCatching {
+                            attachmentUriReader.openInputStream(uri)?.use { it.readBytes() }
+                        }.getOrNull()
+                    if (rawBytes == null || rawBytes.isEmpty()) {
+                        unreadable += filename
+                        continue
+                    }
+                    val processed =
+                        ComposeInlineImageProcessor.processAndStageBytes(
+                            rawBytes = rawBytes,
+                            originalFilename = filename,
+                            originalMimeType = mimeType,
+                            destDir = destDir,
+                        )
+                    if (processed == null) {
+                        oversized += filename
+                        continue
+                    }
+                    if (runningTotal + processed.sizeBytes > MAX_COMPOSE_ATTACHMENT_BYTES) {
+                        runCatching { processed.file.delete() }
+                        oversized += processed.filename
+                        continue
+                    }
+                    runningTotal += processed.sizeBytes
+                    sessionStagedPaths.add(processed.file.absolutePath)
+                    staged += processed
+                }
+            }
+
+            if (staged.isNotEmpty()) {
+                val inlineAttachments =
+                    staged.map { item ->
+                        OutgoingAttachment(
+                            path = item.file.absolutePath,
+                            filename = item.filename,
+                            mimeType = item.mimeType,
+                            contentId = item.contentId,
+                            isInline = true,
+                        ) to item.sizeBytes
+                    }
+                insertInlinePhotoAttachments(inlineAttachments)
+            }
+
+            if (oversized.isNotEmpty() || unreadable.isNotEmpty()) {
+                val err = buildAttachmentError(rejectedOversized = oversized, unreadableFilenames = unreadable)
+                if (err != null) {
+                    _uiState.update {
+                        it.copy(
+                            error = err.message,
+                            errorResId = err.resId,
+                            errorArg = err.arg,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun insertInlinePhotoAttachment(
+        attachment: OutgoingAttachment,
+        sizeBytes: Long,
+        displaySize: InlineImageDisplaySize = InlineImageDisplaySize.MEDIUM,
+    ) {
+        val normalized =
+            if (attachment.isInline && !attachment.contentId.isNullOrBlank()) {
+                attachment
+            } else {
+                attachment.copy(
+                    contentId = attachment.contentId?.takeIf { it.isNotBlank() } ?: ComposeInlineImageProcessor.generateContentId(),
+                    isInline = true,
+                )
+            }
+        insertInlinePhotoAttachments(listOf(normalized to sizeBytes), displaySize)
+    }
+
+    private fun insertInlinePhotoAttachments(
+        items: List<Pair<OutgoingAttachment, Long>>,
+        displaySize: InlineImageDisplaySize = InlineImageDisplaySize.MEDIUM,
+    ) {
+        if (items.isEmpty()) return
+        val state = _uiState.value
+        pushBodyHistory(state)
+
+        val activeBlock = state.activeTextBlock
+        val activeIndex = state.blocks.indexOfFirst { it.id == activeBlock.id }.coerceAtLeast(0)
+        val rawText = activeBlock.value.text
+        val splitPos =
+            activeBlock.value.selection.min
+                .coerceIn(0, rawText.length)
+        val beforeText = rawText.substring(0, splitPos).trimEnd('\n')
+        val afterText = rawText.substring(splitPos).trimStart('\n')
+
+        val beforeBlock = activeBlock.copy(value = TextFieldValue(beforeText, TextRange(beforeText.length)))
+        val afterBlock = ComposeBlock.Text(value = TextFieldValue(afterText, TextRange(0)))
+        val imageBlocks =
+            items.map { (att, size) ->
+                ComposeBlock.InlineImage(
+                    contentId = att.contentId ?: ComposeInlineImageProcessor.generateContentId(),
+                    path = att.path,
+                    filename = att.filename,
+                    mimeType = att.mimeType,
+                    sizeBytes = size,
+                    displaySize = displaySize,
+                )
+            }
+
+        val updatedBlocks =
+            buildList {
+                addAll(state.blocks.subList(0, activeIndex))
+                add(beforeBlock)
+                addAll(imageBlocks)
+                add(afterBlock)
+                if (activeIndex + 1 < state.blocks.size) {
+                    addAll(state.blocks.subList(activeIndex + 1, state.blocks.size))
+                }
+            }
+        val normalizedBlocks = normalizeComposeBlocks(updatedBlocks)
+        val nextActiveBlock =
+            normalizedBlocks.filterIsInstance<ComposeBlock.Text>().firstOrNull { it.id == afterBlock.id }
+                ?: normalizedBlocks.filterIsInstance<ComposeBlock.Text>().last()
+        val combinedBody = blocksToBodyText(normalizedBlocks)
+
+        val addedAttachments = items.map { it.first }
+        val updatedAttachments = pruneOrphanedInlineAttachments(state.attachments + addedAttachments, normalizedBlocks)
+        val updatedSizes =
+            state.attachmentSizes +
+                items.associate { (att, size) -> att.path to size.coerceAtLeast(0L) }
+
         _uiState.update {
             it.copy(
-                body = previous.text,
-                bodyValue = previous,
+                body = combinedBody,
+                bodyValue = nextActiveBlock.value,
+                blocks = normalizedBlocks,
+                activeTextBlockId = nextActiveBlock.id,
+                attachments = updatedAttachments,
+                attachmentSizes = updatedSizes,
+                canUndoBody = bodyHistory.isNotEmpty(),
+                hasUnsavedChanges = true,
+                draftSaveStatus = clearedDraftSaveStatus(it.draftSaveStatus),
+                error = null,
+                errorResId = null,
+                errorArg = null,
+            )
+        }
+        viewModelScope.launch(ioDispatcher) {
+            syncActiveStagedPaths(updatedAttachments)
+        }
+        onDraftContentMutated()
+    }
+
+    fun resizeInlineImage(
+        blockId: String,
+        size: InlineImageDisplaySize,
+    ) {
+        val state = _uiState.value
+        val existing = state.blocks.filterIsInstance<ComposeBlock.InlineImage>().firstOrNull { it.id == blockId } ?: return
+        if (existing.displaySize == size) return
+        pushBodyHistory(state)
+        val updatedBlocks =
+            state.blocks.map { block ->
+                if (block is ComposeBlock.InlineImage && block.id == blockId) {
+                    block.copy(displaySize = size)
+                } else {
+                    block
+                }
+            }
+        _uiState.update {
+            it.copy(
+                blocks = updatedBlocks,
+                canUndoBody = bodyHistory.isNotEmpty(),
+                hasUnsavedChanges = true,
+                draftSaveStatus = clearedDraftSaveStatus(it.draftSaveStatus),
+            )
+        }
+        onDraftContentMutated()
+    }
+
+    fun cycleInlineImageSize(blockId: String) {
+        val existing =
+            _uiState.value.blocks
+                .filterIsInstance<ComposeBlock.InlineImage>()
+                .firstOrNull { it.id == blockId } ?: return
+        resizeInlineImage(blockId, existing.displaySize.next())
+    }
+
+    fun removeInlineImage(blockId: String) {
+        val state = _uiState.value
+        if (state.blocks.none { it is ComposeBlock.InlineImage && it.id == blockId }) return
+        pushBodyHistory(state)
+
+        val remainingBlocks = normalizeComposeBlocks(state.blocks.filterNot { it.id == blockId })
+        val nextActiveBlock =
+            remainingBlocks.filterIsInstance<ComposeBlock.Text>().firstOrNull { it.id == state.activeTextBlockId }
+                ?: remainingBlocks.filterIsInstance<ComposeBlock.Text>().first()
+        val combinedBody = blocksToBodyText(remainingBlocks)
+        val updatedAttachments = pruneOrphanedInlineAttachments(state.attachments, remainingBlocks)
+        val remainingPaths = updatedAttachments.map { it.path }.toSet()
+        val updatedSizes = state.attachmentSizes.filterKeys { it in remainingPaths }
+
+        _uiState.update {
+            it.copy(
+                body = combinedBody,
+                bodyValue = nextActiveBlock.value,
+                blocks = remainingBlocks,
+                activeTextBlockId = nextActiveBlock.id,
+                attachments = updatedAttachments,
+                attachmentSizes = updatedSizes,
+                canUndoBody = bodyHistory.isNotEmpty(),
+                hasUnsavedChanges = true,
+                draftSaveStatus = clearedDraftSaveStatus(it.draftSaveStatus),
+            )
+        }
+        viewModelScope.launch(ioDispatcher) {
+            syncActiveStagedPaths(updatedAttachments)
+        }
+        onDraftContentMutated()
+    }
+
+    fun undoBody() {
+        val previous = bodyHistory.removeLastOrNull() ?: return
+        val current = _uiState.value
+        val restoredBlocks = normalizeComposeBlocks(previous.blocks)
+        val activeBlock =
+            restoredBlocks.filterIsInstance<ComposeBlock.Text>().firstOrNull { it.id == previous.activeTextBlockId }
+                ?: restoredBlocks.filterIsInstance<ComposeBlock.Text>().first()
+        val restoredAttachments =
+            pruneOrphanedInlineAttachments(
+                current.regularAttachments + previous.inlineAttachments,
+                restoredBlocks,
+            )
+        val restoredSizes =
+            current.attachmentSizes +
+                restoredBlocks
+                    .filterIsInstance<ComposeBlock.InlineImage>()
+                    .associate { it.path to it.sizeBytes }
+        val combinedBody = blocksToBodyText(restoredBlocks)
+        _uiState.update {
+            it.copy(
+                body = combinedBody,
+                bodyValue = activeBlock.value,
+                blocks = restoredBlocks,
+                activeTextBlockId = activeBlock.id,
+                attachments = restoredAttachments,
+                attachmentSizes = restoredSizes,
                 canUndoBody = bodyHistory.isNotEmpty(),
                 hasUnsavedChanges = true,
                 draftSaveStatus = clearedDraftSaveStatus(it.draftSaveStatus),
@@ -2219,7 +2638,9 @@ class ComposeViewModel(
         resolvedBody: String,
         replaceSubject: Boolean,
     ) {
-        val current = _uiState.value.bodyValue
+        val state = _uiState.value
+        val activeBlock = state.activeTextBlock
+        val current = activeBlock.value
         val start = current.selection.min.coerceIn(0, current.text.length)
         val end = current.selection.max.coerceIn(start, current.text.length)
         val updatedText =
@@ -2236,21 +2657,32 @@ class ComposeViewModel(
             )
         val bodyChanged = updatedText != current.text
         if (bodyChanged) {
-            pushBodyHistory(current)
+            pushBodyHistory(state)
         }
+        val updatedBlocks =
+            state.blocks.map { block ->
+                if (block is ComposeBlock.Text && block.id == activeBlock.id) {
+                    block.copy(value = updatedBodyValue)
+                } else {
+                    block
+                }
+            }
+        val combinedBody = blocksToBodyText(updatedBlocks)
         val shouldApplySubject = replaceSubject && !resolvedSubject.isNullOrBlank()
-        _uiState.update { state ->
-            state.copy(
-                subject = if (shouldApplySubject) resolvedSubject.orEmpty() else state.subject,
-                body = updatedBodyValue.text,
+        _uiState.update { uiState ->
+            uiState.copy(
+                subject = if (shouldApplySubject) resolvedSubject.orEmpty() else uiState.subject,
+                body = combinedBody,
                 bodyValue = updatedBodyValue,
+                blocks = updatedBlocks,
+                activeTextBlockId = activeBlock.id,
                 canUndoBody = bodyHistory.isNotEmpty(),
-                hasUnsavedChanges = state.hasUnsavedChanges || bodyChanged || shouldApplySubject,
+                hasUnsavedChanges = uiState.hasUnsavedChanges || bodyChanged || shouldApplySubject,
                 draftSaveStatus =
                     if (bodyChanged || shouldApplySubject) {
-                        clearedDraftSaveStatus(state.draftSaveStatus)
+                        clearedDraftSaveStatus(uiState.draftSaveStatus)
                     } else {
-                        state.draftSaveStatus
+                        uiState.draftSaveStatus
                     },
                 error = null,
                 errorResId = null,
@@ -2346,10 +2778,115 @@ class ComposeViewModel(
         onDraftContentMutated()
     }
 
-    private fun pushBodyHistory(snapshot: TextFieldValue) {
+    private fun pushBodyHistory(state: ComposeUiState) {
         if (bodyHistory.size >= 40) bodyHistory.removeFirst()
-        bodyHistory.addLast(snapshot)
+        bodyHistory.addLast(
+            BodyHistorySnapshot(
+                blocks = state.blocks,
+                activeTextBlockId = state.activeTextBlockId,
+                inlineAttachments = state.inlineAttachments,
+            ),
+        )
     }
+
+    private data class MaterializedDraftBlocks(
+        val blocks: List<ComposeBlock>,
+        val inlineAttachments: List<OutgoingAttachment>,
+        val inlineSizes: Map<String, Long>,
+    )
+
+    private suspend fun materializeParsedDraftBlocks(
+        parsedBlocks: List<ParsedDraftBlock>,
+        existingAttachments: List<OutgoingAttachment>,
+    ): MaterializedDraftBlocks =
+        withContext(ioDispatcher) {
+            val destDir =
+                attachmentCacheDir?.let { ComposeAttachmentStaging.inlineImagesDir(it) }
+                    ?: File(System.getProperty("java.io.tmpdir"), ComposeAttachmentStaging.SUBDIR_INLINE_IMAGES).apply { mkdirs() }
+            val resultBlocks = mutableListOf<ComposeBlock>()
+            val newInlineAttachments = mutableListOf<OutgoingAttachment>()
+            val newSizes = mutableMapOf<String, Long>()
+
+            for (item in parsedBlocks) {
+                when (item) {
+                    is ParsedDraftBlock.Text -> {
+                        resultBlocks.add(
+                            ComposeBlock.Text(
+                                value = TextFieldValue(item.markdown, TextRange(item.markdown.length)),
+                            ),
+                        )
+                    }
+
+                    is ParsedDraftBlock.InlineImage -> {
+                        if (item.src.startsWith("data:image/", ignoreCase = true)) {
+                            val staged =
+                                ComposeInlineImageProcessor.stageDataUriImage(
+                                    dataUri = item.src,
+                                    suggestedFilename = item.filename,
+                                    destDir = destDir,
+                                )
+                            if (staged != null) {
+                                sessionStagedPaths.add(staged.file.absolutePath)
+                                val att =
+                                    OutgoingAttachment(
+                                        path = staged.file.absolutePath,
+                                        filename = staged.filename,
+                                        mimeType = staged.mimeType,
+                                        contentId = staged.contentId,
+                                        isInline = true,
+                                    )
+                                newInlineAttachments.add(att)
+                                newSizes[att.path] = staged.sizeBytes
+                                resultBlocks.add(
+                                    ComposeBlock.InlineImage(
+                                        contentId = staged.contentId,
+                                        path = staged.file.absolutePath,
+                                        filename = staged.filename,
+                                        mimeType = staged.mimeType,
+                                        sizeBytes = staged.sizeBytes,
+                                        displaySize = item.displaySize,
+                                    ),
+                                )
+                            }
+                        } else if (item.src.startsWith("cid:", ignoreCase = true)) {
+                            val cid =
+                                item.src
+                                    .substring(4)
+                                    .trim()
+                                    .trimStart('<')
+                                    .trimEnd('>')
+                            val matched =
+                                existingAttachments.firstOrNull {
+                                    it.contentId
+                                        ?.trim()
+                                        ?.trimStart('<')
+                                        ?.trimEnd('>')
+                                        .equals(cid, ignoreCase = true)
+                                }
+                            if (matched != null) {
+                                val size = resolveAttachmentSize(matched.path)
+                                resultBlocks.add(
+                                    ComposeBlock.InlineImage(
+                                        contentId = cid,
+                                        path = matched.path,
+                                        filename = matched.filename,
+                                        mimeType = matched.mimeType,
+                                        sizeBytes = size,
+                                        displaySize = item.displaySize,
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            MaterializedDraftBlocks(
+                blocks = normalizeComposeBlocks(resultBlocks),
+                inlineAttachments = newInlineAttachments,
+                inlineSizes = newSizes,
+            )
+        }
 
     fun stagePickedUris(uris: List<Uri>) {
         if (uris.isEmpty()) return
@@ -2401,6 +2938,7 @@ class ComposeViewModel(
         _uiState.update { state ->
             state.copy(
                 stagingAttachments = state.stagingAttachments + queuedEntries.map { it.second },
+                pendingForgottenAttachmentAction = null,
             )
         }
 
@@ -3342,13 +3880,21 @@ class ComposeViewModel(
         body: String,
     ): String = "$subject\u0000$body"
 
+    private fun shouldPromptForgottenAttachment(state: ComposeUiState): Boolean =
+        state.attachments.isEmpty() &&
+            state.stagingAttachments.isEmpty() &&
+            hasForgottenAttachmentCue(state.subject, state.body)
+
     /**
      * Pre-validates the current draft before opening [ScheduleSendSheet].
      * Clears stale inline errors and returns `true` only when the draft is ready to schedule.
      * If unresolved template placeholders remain in [ComposeUiState.subject] or [ComposeUiState.body],
      * stores a pending schedule dispatch prompt and returns `false`.
+     * If a forgotten-attachment cue matches with no attached or staging files (and
+     * [ignoreForgottenAttachment] is `false`), stores [PendingForgottenAttachmentAction.SCHEDULE_SEND]
+     * and returns `false`.
      */
-    fun prepareScheduleSend(): Boolean {
+    fun prepareScheduleSend(ignoreForgottenAttachment: Boolean = false): Boolean {
         validateReadyToSend() ?: return false
         if (_uiState.value.error != null || _uiState.value.errorResId != null) {
             _uiState.update {
@@ -3360,20 +3906,60 @@ class ComposeViewModel(
             }
         }
         val state = _uiState.value
-        val unresolved = TemplatePlaceholders.extract(state.subject, state.body)
-        if (unresolved.isNotEmpty()) {
+        val bypassPlaceholderMatches =
+            bypassPlaceholderGuardOnceForScheduleFingerprint != null &&
+                bypassPlaceholderGuardOnceForScheduleFingerprint ==
+                placeholderFingerprint(state.subject, state.body)
+        if (!bypassPlaceholderMatches) {
+            val unresolved = TemplatePlaceholders.extract(state.subject, state.body)
+            if (unresolved.isNotEmpty()) {
+                _uiState.update {
+                    it.copy(
+                        pendingPlaceholderDispatch =
+                            PendingPlaceholderDispatch.Schedule(
+                                placeholders = unresolved,
+                                scheduledAtMillis = null,
+                            ),
+                    )
+                }
+                return false
+            }
+        }
+        if (!ignoreForgottenAttachment && shouldPromptForgottenAttachment(state)) {
             _uiState.update {
                 it.copy(
-                    pendingPlaceholderDispatch =
-                        PendingPlaceholderDispatch.Schedule(
-                            placeholders = unresolved,
-                            scheduledAtMillis = null,
-                        ),
+                    pendingForgottenAttachmentAction = PendingForgottenAttachmentAction.SCHEDULE_SEND,
                 )
             }
             return false
         }
         return true
+    }
+
+    fun confirmForgottenAttachmentPrompt() {
+        val pending = _uiState.value.pendingForgottenAttachmentAction ?: return
+        _uiState.update { it.copy(pendingForgottenAttachmentAction = null) }
+        when (pending) {
+            PendingForgottenAttachmentAction.SEND -> {
+                send(ignoreForgottenAttachment = true)
+            }
+
+            PendingForgottenAttachmentAction.SCHEDULE_SEND -> {
+                if (prepareScheduleSend(ignoreForgottenAttachment = true)) {
+                    _uiState.update { it.copy(pendingScheduleSheetOpen = true) }
+                }
+            }
+        }
+    }
+
+    fun dismissForgottenAttachmentPrompt() {
+        val pending = _uiState.value.pendingForgottenAttachmentAction
+        if (pending == PendingForgottenAttachmentAction.SEND) {
+            bypassPlaceholderGuardOnceForSendFingerprint = null
+        } else if (pending == PendingForgottenAttachmentAction.SCHEDULE_SEND) {
+            bypassPlaceholderGuardOnceForScheduleFingerprint = null
+        }
+        _uiState.update { it.copy(pendingForgottenAttachmentAction = null) }
     }
 
     fun dismissUnresolvedPlaceholdersPrompt() {
@@ -3399,25 +3985,45 @@ class ComposeViewModel(
         val pending = _uiState.value.pendingPlaceholderDispatch ?: return
         val current = _uiState.value
         val updatedSubject = TemplatePlaceholders.substitute(current.subject, values)
-        val updatedBody = TemplatePlaceholders.substitute(current.body, values)
+        val updatedBlocks =
+            current.blocks.map { block ->
+                when (block) {
+                    is ComposeBlock.Text -> {
+                        val sub = TemplatePlaceholders.substitute(block.value.text, values)
+                        if (sub == block.value.text) {
+                            block
+                        } else {
+                            block.copy(
+                                value =
+                                    block.value.copy(
+                                        text = sub,
+                                        selection =
+                                            TextRange(
+                                                block.value.selection.start
+                                                    .coerceIn(0, sub.length),
+                                                block.value.selection.end
+                                                    .coerceIn(0, sub.length),
+                                            ),
+                                    ),
+                            )
+                        }
+                    }
+
+                    is ComposeBlock.InlineImage -> {
+                        block
+                    }
+                }
+            }
+        val updatedBody = blocksToBodyText(updatedBlocks)
         val subjectChanged = updatedSubject != current.subject
         val bodyChanged = updatedBody != current.body
-        val clampedStart =
-            current.bodyValue.selection.start
-                .coerceIn(0, updatedBody.length)
-        val clampedEnd =
-            current.bodyValue.selection.end
-                .coerceIn(0, updatedBody.length)
-        val updatedBodyValue =
-            if (bodyChanged) {
-                pushBodyHistory(current.bodyValue)
-                current.bodyValue.copy(
-                    text = updatedBody,
-                    selection = TextRange(clampedStart, clampedEnd),
-                )
-            } else {
-                current.bodyValue
-            }
+        if (bodyChanged) {
+            pushBodyHistory(current)
+        }
+        val updatedActiveBlock =
+            updatedBlocks.filterIsInstance<ComposeBlock.Text>().firstOrNull { it.id == current.activeTextBlockId }
+                ?: updatedBlocks.filterIsInstance<ComposeBlock.Text>().first()
+        val updatedBodyValue = updatedActiveBlock.value
         val remaining = TemplatePlaceholders.extract(updatedSubject, updatedBody)
         val nextPending =
             if (remaining.isNotEmpty()) {
@@ -3438,6 +4044,8 @@ class ComposeViewModel(
                 subject = updatedSubject,
                 body = updatedBody,
                 bodyValue = updatedBodyValue,
+                blocks = updatedBlocks,
+                activeTextBlockId = updatedActiveBlock.id,
                 canUndoBody = bodyHistory.isNotEmpty(),
                 hasUnsavedChanges = state.hasUnsavedChanges || subjectChanged || bodyChanged,
                 draftSaveStatus =
@@ -3460,7 +4068,10 @@ class ComposeViewModel(
         }
         when (pending) {
             is PendingPlaceholderDispatch.Send -> {
-                sendInternal(ignoreUnresolvedPlaceholders = true)
+                sendInternal(
+                    ignoreUnresolvedPlaceholders = true,
+                    ignoreForgottenAttachment = false,
+                )
             }
 
             is PendingPlaceholderDispatch.Schedule -> {
@@ -3474,7 +4085,15 @@ class ComposeViewModel(
                     if (subjectChanged || bodyChanged) {
                         onDraftContentMutated()
                     }
-                    _uiState.update { it.copy(pendingScheduleSheetOpen = true) }
+                    if (shouldPromptForgottenAttachment(_uiState.value)) {
+                        _uiState.update {
+                            it.copy(
+                                pendingForgottenAttachmentAction = PendingForgottenAttachmentAction.SCHEDULE_SEND,
+                            )
+                        }
+                    } else {
+                        _uiState.update { it.copy(pendingScheduleSheetOpen = true) }
+                    }
                 }
             }
         }
@@ -3489,7 +4108,10 @@ class ComposeViewModel(
         _uiState.update { it.copy(pendingPlaceholderDispatch = null) }
         when (pending) {
             is PendingPlaceholderDispatch.Send -> {
-                sendInternal(ignoreUnresolvedPlaceholders = true)
+                sendInternal(
+                    ignoreUnresolvedPlaceholders = true,
+                    ignoreForgottenAttachment = false,
+                )
             }
 
             is PendingPlaceholderDispatch.Schedule -> {
@@ -3503,17 +4125,31 @@ class ComposeViewModel(
                     val state = _uiState.value
                     bypassPlaceholderGuardOnceForScheduleFingerprint =
                         placeholderFingerprint(state.subject, state.body)
-                    _uiState.update { it.copy(pendingScheduleSheetOpen = true) }
+                    if (shouldPromptForgottenAttachment(state)) {
+                        _uiState.update {
+                            it.copy(
+                                pendingForgottenAttachmentAction = PendingForgottenAttachmentAction.SCHEDULE_SEND,
+                            )
+                        }
+                    } else {
+                        _uiState.update { it.copy(pendingScheduleSheetOpen = true) }
+                    }
                 }
             }
         }
     }
 
-    fun send() {
-        sendInternal(ignoreUnresolvedPlaceholders = false)
+    fun send(ignoreForgottenAttachment: Boolean = false) {
+        sendInternal(
+            ignoreUnresolvedPlaceholders = false,
+            ignoreForgottenAttachment = ignoreForgottenAttachment,
+        )
     }
 
-    private fun sendInternal(ignoreUnresolvedPlaceholders: Boolean) {
+    private fun sendInternal(
+        ignoreUnresolvedPlaceholders: Boolean,
+        ignoreForgottenAttachment: Boolean,
+    ) {
         if (_uiState.value.isStagingAttachments) return
         autosaveJob?.cancel()
         val accountId = validateReadyToSend() ?: return
@@ -3528,8 +4164,13 @@ class ComposeViewModel(
             }
             return
         }
-        if (!ignoreUnresolvedPlaceholders) {
-            val state = _uiState.value
+        val state = _uiState.value
+        val currentFingerprint = placeholderFingerprint(state.subject, state.body)
+        val bypassSendPlaceholder =
+            bypassPlaceholderGuardOnceForSendFingerprint != null &&
+                bypassPlaceholderGuardOnceForSendFingerprint == currentFingerprint
+        bypassPlaceholderGuardOnceForSendFingerprint = null
+        if (!ignoreUnresolvedPlaceholders && !bypassSendPlaceholder) {
             val unresolved = TemplatePlaceholders.extract(state.subject, state.body)
             if (unresolved.isNotEmpty()) {
                 _uiState.update {
@@ -3543,12 +4184,27 @@ class ComposeViewModel(
                 return
             }
         }
+        if (!ignoreForgottenAttachment && shouldPromptForgottenAttachment(state)) {
+            if (ignoreUnresolvedPlaceholders || bypassSendPlaceholder) {
+                bypassPlaceholderGuardOnceForSendFingerprint = currentFingerprint
+            }
+            _uiState.update {
+                it.copy(
+                    pendingForgottenAttachmentAction = PendingForgottenAttachmentAction.SEND,
+                    error = null,
+                    errorResId = null,
+                    errorArg = null,
+                )
+            }
+            return
+        }
 
         val undoDelaySeconds = settingsRepository.settings.value.undoSendDelaySeconds
         _uiState.update {
             it.copy(
                 status = ComposeStatus.Sending,
                 pendingUndo = null,
+                pendingForgottenAttachmentAction = null,
                 missingAttachmentNames = emptyList(),
                 error = null,
                 errorResId = null,
@@ -3971,6 +4627,11 @@ class ComposeViewModel(
             append(state.bccInput.trim()).append('|')
             append(state.subject.trim()).append('|')
             append(state.body).append('|')
+            append(
+                state.blocks
+                    .filterIsInstance<ComposeBlock.InlineImage>()
+                    .joinToString(",") { "${it.contentId}:${it.displaySize.name}" },
+            ).append('|')
             append(state.quotedText.orEmpty()).append('|')
             append(state.inReplyToEmailId.orEmpty()).append('|')
             append(state.attachments.joinToString(",") { "${it.path}:${it.filename}" }).append('|')
@@ -4134,8 +4795,9 @@ class ComposeViewModel(
             quotedText = state.quotedText,
             inReplyToEmailId = state.inReplyToEmailId,
             draftEmailId = state.draftEmailId,
-            attachments = state.attachments,
+            attachments = pruneOrphanedInlineAttachments(state.attachments, state.blocks),
             followUpAt = state.followUpAtMillis,
+            blocks = state.blocks,
         )
 
     private fun buildLocalFallbackSnapshot(
@@ -4156,13 +4818,14 @@ class ComposeViewModel(
             bccInput = state.bccInput,
             subject = state.subject,
             body = state.body,
+            blocks = state.blocks.map(SerializableComposeBlock::from),
             signature = state.signature,
             signaturePlacement = state.signaturePlacement,
             includeSentFromFooter = state.includeSentFromFooter,
             quotedText = state.quotedText,
             inReplyToEmailId = state.inReplyToEmailId,
             draftEmailId = state.draftEmailId,
-            attachments = state.attachments.map(SerializableAttachment::from),
+            attachments = pruneOrphanedInlineAttachments(state.attachments, state.blocks).map(SerializableAttachment::from),
             mode = state.mode.name,
             followUpAtMillis = state.followUpAtMillis,
             updatedAtMs = System.currentTimeMillis(),
@@ -4203,6 +4866,23 @@ class ComposeViewModel(
         syncActiveStagedPaths(presentAttachments)
         val presentAttachmentSizes = resolveAttachmentSizesOnIo(presentAttachments)
         val resolvedMode = runCatching { ComposeMode.valueOf(fallback.mode) }.getOrDefault(ComposeMode.EDIT_DRAFT)
+        val restoredBlocks =
+            if (fallback.blocks.isNotEmpty()) {
+                val presentPaths = presentAttachments.map { it.path }.toSet()
+                val validBlocks =
+                    fallback.blocks.mapNotNull { it.toComposeBlock() }.filter { block ->
+                        block !is ComposeBlock.InlineImage || block.path in presentPaths
+                    }
+                normalizeComposeBlocks(validBlocks)
+            } else {
+                listOf(
+                    ComposeBlock.Text(
+                        id = INITIAL_TEXT_BLOCK_ID,
+                        value = TextFieldValue(text = fallback.body, selection = TextRange(fallback.body.length)),
+                    ),
+                )
+            }
+        val restoredActiveTextBlock = restoredBlocks.filterIsInstance<ComposeBlock.Text>().first()
         return _uiState.value.copy(
             mode = resolvedMode,
             accounts = accounts,
@@ -4218,8 +4898,10 @@ class ComposeViewModel(
             bccInput = fallback.bccInput,
             showCcBcc = ccList.isNotEmpty() || bccList.isNotEmpty() || fallback.ccInput.isNotBlank() || fallback.bccInput.isNotBlank(),
             subject = fallback.subject,
-            body = fallback.body,
-            bodyValue = TextFieldValue(text = fallback.body, selection = TextRange(fallback.body.length)),
+            body = blocksToBodyText(restoredBlocks),
+            bodyValue = restoredActiveTextBlock.value,
+            blocks = restoredBlocks,
+            activeTextBlockId = restoredActiveBlockId(restoredActiveTextBlock),
             signature = fallback.signature,
             signaturePlacement = fallback.signaturePlacement,
             includeSentFromFooter = fallback.includeSentFromFooter,
@@ -4485,7 +5167,19 @@ private data class PersistedAttachment(
     val path: String,
     val filename: String,
     val mimeType: String,
+    val contentId: String? = null,
+    val isInline: Boolean = false,
 )
+
+private const val INITIAL_TEXT_BLOCK_ID = "initial-text-block"
+
+private fun restoredActiveBlockId(block: ComposeBlock.Text): String = block.id
+
+private fun blocksToBodyText(blocks: List<ComposeBlock>): String {
+    val textBlocks = blocks.filterIsInstance<ComposeBlock.Text>()
+    if (textBlocks.size == 1) return textBlocks[0].value.text
+    return textBlocks.map { it.value.text }.filter { it.isNotEmpty() }.joinToString("\n\n")
+}
 
 private val attachmentMetadataJson =
     Json {
@@ -4495,7 +5189,15 @@ private val attachmentMetadataJson =
 
 private fun encodePersistedAttachments(attachments: List<OutgoingAttachment>): String =
     attachmentMetadataJson.encodeToString(
-        attachments.map { PersistedAttachment(path = it.path, filename = it.filename, mimeType = it.mimeType) },
+        attachments.map {
+            PersistedAttachment(
+                path = it.path,
+                filename = it.filename,
+                mimeType = it.mimeType,
+                contentId = it.contentId,
+                isInline = it.isInline,
+            )
+        },
     )
 
 private fun decodePersistedAttachments(raw: String?): List<OutgoingAttachment> {
@@ -4503,7 +5205,15 @@ private fun decodePersistedAttachments(raw: String?): List<OutgoingAttachment> {
     return runCatching {
         attachmentMetadataJson
             .decodeFromString<List<PersistedAttachment>>(raw)
-            .map { OutgoingAttachment(path = it.path, filename = it.filename, mimeType = it.mimeType) }
+            .map {
+                OutgoingAttachment(
+                    path = it.path,
+                    filename = it.filename,
+                    mimeType = it.mimeType,
+                    contentId = it.contentId,
+                    isInline = it.isInline,
+                )
+            }
     }.getOrDefault(emptyList())
 }
 

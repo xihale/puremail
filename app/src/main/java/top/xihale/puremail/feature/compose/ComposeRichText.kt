@@ -2,6 +2,7 @@ package top.xihale.puremail.feature.compose
 
 import androidx.compose.foundation.text.input.OutputTransformation
 import androidx.compose.foundation.text.input.TextFieldBuffer
+import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -13,17 +14,157 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextGeometricTransform
 import top.xihale.puremail.data.SignaturePlacement
+import java.util.Locale
+import java.util.UUID
 
 enum class ComposeFormatAction {
     BOLD,
     ITALIC,
+    UNDERLINE,
+    STRIKETHROUGH,
     BULLET_LIST,
+    NUMBERED_LIST,
+}
+
+enum class ComposeTextColor(
+    val key: String,
+    val emailHex: String,
+    val lightArgb: Long,
+    val darkArgb: Long,
+) {
+    DEFAULT(key = "default", emailHex = "", lightArgb = 0xFF1C2129, darkArgb = 0xFFF2F4F8),
+    BLUE(key = "blue", emailHex = "#1B66D8", lightArgb = 0xFF1B66D8, darkArgb = 0xFF4C96FF),
+    TEAL(key = "teal", emailHex = "#0F766E", lightArgb = 0xFF0F766E, darkArgb = 0xFF3CC2B5),
+    AMBER(key = "amber", emailHex = "#B57D00", lightArgb = 0xFFB57D00, darkArgb = 0xFFFFC933),
+    CORAL(key = "coral", emailHex = "#CC3333", lightArgb = 0xFFCC3333, darkArgb = 0xFFFF6B6B),
+    ;
+
+    fun swatchColor(isDarkTheme: Boolean): Color = Color(if (isDarkTheme) darkArgb else lightArgb)
+
+    companion object {
+        fun fromHex(raw: String?): ComposeTextColor {
+            val normalized = raw?.trim()?.uppercase(Locale.ROOT).orEmpty()
+            return when (normalized) {
+                "#1B66D8", "#4C96FF", "#2563EB", "#004AC6" -> BLUE
+                "#0F766E", "#3CC2B5" -> TEAL
+                "#B57D00", "#FFC933", "#BC4800", "#943700" -> AMBER
+                "#CC3333", "#FF6B6B", "#BA1A1A" -> CORAL
+                else -> DEFAULT
+            }
+        }
+    }
+}
+
+enum class InlineImageDisplaySize(
+    val widthCss: String,
+    val widthFraction: Float,
+) {
+    SMALL(widthCss = "50%", widthFraction = 0.55f),
+    MEDIUM(widthCss = "75%", widthFraction = 0.80f),
+    FULL(widthCss = "100%", widthFraction = 1.0f),
+    ;
+
+    fun next(): InlineImageDisplaySize =
+        when (this) {
+            SMALL -> MEDIUM
+            MEDIUM -> FULL
+            FULL -> SMALL
+        }
+
+    companion object {
+        fun fromWidthCss(raw: String?): InlineImageDisplaySize {
+            val normalized = raw?.trim()?.lowercase(Locale.ROOT).orEmpty()
+            return when {
+                normalized.startsWith("50%") || normalized.startsWith("320px") -> SMALL
+                normalized.startsWith("100%") -> FULL
+                else -> MEDIUM
+            }
+        }
+    }
+}
+
+@Immutable
+sealed interface ComposeBlock {
+    val id: String
+
+    @Immutable
+    data class Text(
+        override val id: String = newComposeBlockId(),
+        val value: TextFieldValue = TextFieldValue(""),
+    ) : ComposeBlock
+
+    @Immutable
+    data class InlineImage(
+        override val id: String = newComposeBlockId(),
+        val contentId: String,
+        val path: String,
+        val filename: String,
+        val mimeType: String,
+        val sizeBytes: Long = 0L,
+        val displaySize: InlineImageDisplaySize = InlineImageDisplaySize.MEDIUM,
+    ) : ComposeBlock
+}
+
+fun newComposeBlockId(): String = UUID.randomUUID().toString()
+
+/**
+ * Ensures [blocks] always obeys the native block editor invariants:
+ * - At least one [ComposeBlock.Text] exists.
+ * - Adjacent [ComposeBlock.Text] blocks are merged cleanly.
+ * - Every [ComposeBlock.InlineImage] is followed by a [ComposeBlock.Text] so the user can always
+ *   tap below an image to continue typing.
+ */
+fun normalizeComposeBlocks(blocks: List<ComposeBlock>): List<ComposeBlock> {
+    if (blocks.isEmpty()) {
+        return listOf(ComposeBlock.Text())
+    }
+    val merged = ArrayList<ComposeBlock>(blocks.size + 1)
+    for (block in blocks) {
+        val last = merged.lastOrNull()
+        if (block is ComposeBlock.Text && last is ComposeBlock.Text) {
+            val combinedText =
+                when {
+                    last.value.text.isEmpty() -> block.value.text
+                    block.value.text.isEmpty() -> last.value.text
+                    else -> "${last.value.text}\n${block.value.text}"
+                }
+            merged[merged.lastIndex] =
+                last.copy(
+                    value = TextFieldValue(combinedText, TextRange(combinedText.length)),
+                )
+        } else {
+            merged.add(block)
+        }
+    }
+    if (merged.firstOrNull() !is ComposeBlock.Text) {
+        merged.add(0, ComposeBlock.Text())
+    }
+    if (merged.lastOrNull() !is ComposeBlock.Text) {
+        merged.add(ComposeBlock.Text())
+    }
+    return merged
+}
+
+sealed interface ParsedDraftBlock {
+    data class Text(
+        val markdown: String,
+    ) : ParsedDraftBlock
+
+    data class InlineImage(
+        val src: String,
+        val filename: String,
+        val displaySize: InlineImageDisplaySize = InlineImageDisplaySize.MEDIUM,
+    ) : ParsedDraftBlock
 }
 
 data class ActiveFormatState(
     val isBold: Boolean = false,
     val isItalic: Boolean = false,
+    val isUnderline: Boolean = false,
+    val isStrikethrough: Boolean = false,
     val isBulletList: Boolean = false,
+    val isNumberedList: Boolean = false,
+    val textColor: ComposeTextColor = ComposeTextColor.DEFAULT,
 )
 
 data class ParsedDraftHtml(
@@ -32,6 +173,7 @@ data class ParsedDraftHtml(
     val signaturePlacement: SignaturePlacement = SignaturePlacement.ABOVE_QUOTE,
     val includeSentFromFooter: Boolean = false,
     val quotedText: String? = null,
+    val blocks: List<ParsedDraftBlock> = emptyList(),
 )
 
 /**
@@ -44,7 +186,11 @@ object ComposeRichText {
     internal val BOLD_ITALIC_REGEX = Regex("""\*\*\*([^\n*]+?)\*\*\*""")
     internal val BOLD_REGEX = Regex("""(?<!\*)\*\*([^\n*]+?)\*\*(?!\*)""")
     internal val ITALIC_REGEX = Regex("""(?<!\*)\*([^\n*]+?)\*(?!\*)""")
+    internal val UNDERLINE_REGEX = Regex("""(?<!\+)\+\+([^\n+]+?)\+\+(?!\+)""")
+    internal val STRIKETHROUGH_REGEX = Regex("""(?<!~)~~([^\n~]+?)~~(?!~)""")
+    internal val COLOR_REGEX = Regex("""\{color:(#[0-9A-Fa-f]{6})\}([^\n{}]*?)\{/color\}""")
     internal val LINK_REGEX = Regex("""\[([^\]]+)\]\((https?://[^\s)]+)\)""")
+    internal val NUMBERED_LINE_PREFIX_REGEX = Regex("""^(\d+)\. """)
 
     fun activeFormats(value: TextFieldValue): ActiveFormatState {
         val text = value.text
@@ -53,15 +199,25 @@ object ComposeRichText {
             text
                 .lastIndexOf('\n', (cursor - 1).coerceAtLeast(0))
                 .let { if (it < 0 || cursor == 0) 0 else it + 1 }
-        val isBullet = text.startsWith("- ", startIndex = lineStart)
+        val lineEnd = text.indexOf('\n', lineStart).let { if (it < 0) text.length else it }
+        val currentLine = text.substring(lineStart, lineEnd)
+        val isBullet = currentLine.startsWith("- ")
+        val isNumbered = NUMBERED_LINE_PREFIX_REGEX.containsMatchIn(currentLine)
 
         val isBoldItalic = isInsideBoldItalic(text, cursor)
         val isBold = isBoldItalic || isInsideBold(text, cursor)
         val isItalic = isBoldItalic || isInsideSingleAsterisk(text, cursor)
+        val isUnderline = isInsideDoubleCharDelimiter(text, cursor, '+', UNDERLINE_REGEX)
+        val isStrikethrough = isInsideDoubleCharDelimiter(text, cursor, '~', STRIKETHROUGH_REGEX)
+        val textColor = activeTextColor(text, cursor)
         return ActiveFormatState(
             isBold = isBold,
             isItalic = isItalic,
+            isUnderline = isUnderline,
+            isStrikethrough = isStrikethrough,
             isBulletList = isBullet,
+            isNumberedList = isNumbered,
+            textColor = textColor,
         )
     }
 
@@ -70,15 +226,96 @@ object ComposeRichText {
         action: ComposeFormatAction,
     ): TextFieldValue =
         when (action) {
-            ComposeFormatAction.BOLD -> toggleInlineDelimiter(value, "**")
-            ComposeFormatAction.ITALIC -> toggleInlineDelimiter(value, "*")
+            ComposeFormatAction.BOLD -> toggleStarDelimiter(value, "**")
+            ComposeFormatAction.ITALIC -> toggleStarDelimiter(value, "*")
+            ComposeFormatAction.UNDERLINE -> toggleSymmetricDelimiter(value, "++")
+            ComposeFormatAction.STRIKETHROUGH -> toggleSymmetricDelimiter(value, "~~")
             ComposeFormatAction.BULLET_LIST -> toggleBulletList(value)
+            ComposeFormatAction.NUMBERED_LIST -> toggleNumberedList(value)
         }
 
+    fun applyTextColor(
+        value: TextFieldValue,
+        color: ComposeTextColor,
+    ): TextFieldValue {
+        val text = value.text
+        val start = value.selection.min.coerceIn(0, text.length)
+        val end = value.selection.max.coerceIn(0, text.length)
+
+        // If cursor/selection is inside an existing {color:#HEX}...{/color} span, replace or unwrap it.
+        val enclosing =
+            COLOR_REGEX.findAll(text).firstOrNull { match ->
+                val contentGroup = match.groups[2] ?: return@firstOrNull false
+                val contentStart = contentGroup.range.first
+                val contentEnd = contentGroup.range.last + 1
+                start >= contentStart && end <= contentEnd
+            }
+        if (enclosing != null) {
+            val content = enclosing.groupValues[2]
+            val matchStart = enclosing.range.first
+            val matchEnd = enclosing.range.last + 1
+            val currentColor = ComposeTextColor.fromHex(enclosing.groupValues[1])
+            if (color == ComposeTextColor.DEFAULT || color == currentColor) {
+                val updated = text.replaceRange(matchStart, matchEnd, content)
+                val openLen = enclosing.groups[2]!!.range.first - matchStart
+                val newStart = (start - openLen).coerceIn(matchStart, matchStart + content.length)
+                val newEnd = (end - openLen).coerceIn(newStart, matchStart + content.length)
+                return TextFieldValue(updated, TextRange(newStart, newEnd))
+            }
+            val openTag = "{color:${color.emailHex}}"
+            val replacement = "$openTag$content{/color}"
+            val updated = text.replaceRange(matchStart, matchEnd, replacement)
+            val oldOpenLen = enclosing.groups[2]!!.range.first - matchStart
+            val delta = openTag.length - oldOpenLen
+            return TextFieldValue(
+                updated,
+                TextRange(
+                    (start + delta).coerceIn(matchStart + openTag.length, matchStart + openTag.length + content.length),
+                    (end + delta).coerceIn(matchStart + openTag.length, matchStart + openTag.length + content.length),
+                ),
+            )
+        }
+
+        if (color == ComposeTextColor.DEFAULT) {
+            // Strip any color wrappers inside the selection if present.
+            if (start == end) return value
+            val selected = text.substring(start, end)
+            val stripped = COLOR_REGEX.replace(selected) { it.groupValues[2] }
+            if (stripped == selected) return value
+            val updated = text.replaceRange(start, end, stripped)
+            return TextFieldValue(updated, TextRange(start, start + stripped.length))
+        }
+
+        val openTag = "{color:${color.emailHex}}"
+        val closeTag = "{/color}"
+        if (start == end) {
+            val updated =
+                buildString(text.length + openTag.length + closeTag.length) {
+                    append(text, 0, start)
+                    append(openTag)
+                    append(closeTag)
+                    append(text, start, text.length)
+                }
+            return TextFieldValue(updated, TextRange(start + openTag.length))
+        }
+
+        val selected = COLOR_REGEX.replace(text.substring(start, end)) { it.groupValues[2] }
+        val updated =
+            buildString(text.length - (end - start) + openTag.length + selected.length + closeTag.length) {
+                append(text, 0, start)
+                append(openTag)
+                append(selected)
+                append(closeTag)
+                append(text, end, text.length)
+            }
+        return TextFieldValue(updated, TextRange(start + openTag.length, start + openTag.length + selected.length))
+    }
+
     /**
-     * Intercepts single-newline (`Enter`) edits so pressing Enter inside `**bold**` / `*italic*` /
-     * `***bold+italic***` never carries a stray closing `*` onto the next line, and handles
-     * `- ` bullet list auto-continue / empty-bullet exit cleanly.
+     * Intercepts single-newline (`Enter`) edits so pressing Enter inside inline markers
+     * (`**bold**`, `*italic*`, `***bold+italic***`, `++underline++`, `~~strike~~`, `{color}`)
+     * never carries a stray closing marker onto the next line, and handles `- ` bullet list and
+     * `1. ` numbered list auto-continue / empty-item exit cleanly.
      */
     fun handleBodyEdit(
         previous: TextFieldValue,
@@ -97,92 +334,129 @@ object ComposeRichText {
                 .lastIndexOf('\n', (insertPos - 1).coerceAtLeast(0))
                 .let { if (it < 0 || insertPos == 0) 0 else it + 1 }
         val lineEnd = prevText.indexOf('\n', insertPos).let { if (it < 0) prevText.length else it }
-        val isBulletLine = prevText.startsWith("- ", startIndex = lineStart)
+        val currentLine = prevText.substring(lineStart, lineEnd)
+        val isBulletLine = currentLine.startsWith("- ")
+        val numberedMatch = NUMBERED_LINE_PREFIX_REGEX.find(currentLine)
+        val numberedPrefix = numberedMatch?.value
+        val nextNumberedPrefix =
+            numberedMatch
+                ?.groupValues
+                ?.get(1)
+                ?.toIntOrNull()
+                ?.let { "${it + 1}. " }
 
         // Empty bullet line (`- |` + Enter) -> exit list cleanly by removing `- `
-        if (isBulletLine && prevText.substring(lineStart, lineEnd) == "- " && insertPos == lineEnd) {
+        if (isBulletLine && currentLine == "- " && insertPos == lineEnd) {
             val updated = prevText.removeRange(lineStart, lineEnd)
             return TextFieldValue(updated, TextRange(lineStart))
         }
 
+        // Empty numbered line (`1. |` + Enter) -> exit list cleanly by removing `1. `
+        if (numberedPrefix != null && currentLine == numberedPrefix && insertPos == lineEnd) {
+            val updated = prevText.removeRange(lineStart, lineEnd)
+            return TextFieldValue(updated, TextRange(lineStart))
+        }
+
+        val nextListPrefix =
+            when {
+                isBulletLine -> "- "
+                nextNumberedPrefix != null -> nextNumberedPrefix
+                else -> ""
+            }
+
         // Check if cursor sits inside an empty inline delimiter pair (`**|**`, `*|**`, `***|***`)
-        val leadingStars = countLeadingStars(prevText, insertPos)
-        val trailingStars = countTrailingStars(prevText, insertPos)
+        val leadingStars = countLeadingChar(prevText, insertPos, '*')
+        val trailingStars = countTrailingChar(prevText, insertPos, '*')
         if (leadingStars > 0 && trailingStars > 0) {
             val d = minOf(leadingStars, trailingStars).coerceAtMost(3)
             val withoutEmpty = prevText.removeRange(insertPos - d, insertPos + d)
             val newPos = insertPos - d
-            val nextPrefix = if (isBulletLine) "- " else ""
             val updated =
-                buildString(withoutEmpty.length + 1 + nextPrefix.length) {
+                buildString(withoutEmpty.length + 1 + nextListPrefix.length) {
                     append(withoutEmpty, 0, newPos)
                     append('\n')
-                    append(nextPrefix)
+                    append(nextListPrefix)
                     append(withoutEmpty, newPos, withoutEmpty.length)
                 }
-            return TextFieldValue(updated, TextRange(newPos + 1 + nextPrefix.length))
+            return TextFieldValue(updated, TextRange(newPos + 1 + nextListPrefix.length))
         }
 
-        // Check if cursor sits inside a matched inline span (`***...***`, `**...**`, `*...*`)
+        // Check empty `++|++` or `~~|~~` pair
+        for (delim in listOf("++", "~~")) {
+            if (insertPos >= 2 &&
+                insertPos + 2 <= prevText.length &&
+                prevText.substring(insertPos - 2, insertPos) == delim &&
+                prevText.substring(insertPos, insertPos + 2) == delim
+            ) {
+                val withoutEmpty = prevText.removeRange(insertPos - 2, insertPos + 2)
+                val newPos = insertPos - 2
+                val updated =
+                    buildString(withoutEmpty.length + 1 + nextListPrefix.length) {
+                        append(withoutEmpty, 0, newPos)
+                        append('\n')
+                        append(nextListPrefix)
+                        append(withoutEmpty, newPos, withoutEmpty.length)
+                    }
+                return TextFieldValue(updated, TextRange(newPos + 1 + nextListPrefix.length))
+            }
+        }
+
+        // Check if cursor sits inside a matched inline span (`***...***`, `**...**`, `*...*`, `++...++`, `~~...~~`)
         val spanMatch = findEnclosingInlineSpan(prevText, insertPos)
         if (spanMatch != null) {
-            val (range, d) = spanMatch
-            val delim = "*".repeat(d)
+            val (range, delim) = spanMatch
+            val d = delim.length
             val contentStart = range.first + d
             val contentEnd = range.last + 1 - d
-            val nextPrefix = if (isBulletLine) "- " else ""
             return when {
                 insertPos >= contentEnd -> {
-                    // End of span (`**hello|**` + Enter) -> keep closing `**` on line 1
                     val afterClose = range.last + 1
                     val updated =
-                        buildString(prevText.length + 1 + nextPrefix.length) {
+                        buildString(prevText.length + 1 + nextListPrefix.length) {
                             append(prevText, 0, afterClose)
                             append('\n')
-                            append(nextPrefix)
+                            append(nextListPrefix)
                             append(prevText, afterClose, prevText.length)
                         }
-                    TextFieldValue(updated, TextRange(afterClose + 1 + nextPrefix.length))
+                    TextFieldValue(updated, TextRange(afterClose + 1 + nextListPrefix.length))
                 }
 
                 insertPos <= contentStart -> {
-                    // Start of span (`**|hello**` + Enter) -> newline before opening `**`
                     val beforeOpen = range.first
                     val updated =
-                        buildString(prevText.length + 1 + nextPrefix.length) {
+                        buildString(prevText.length + 1 + nextListPrefix.length) {
                             append(prevText, 0, beforeOpen)
                             append('\n')
-                            append(nextPrefix)
+                            append(nextListPrefix)
                             append(prevText, beforeOpen, prevText.length)
                         }
-                    TextFieldValue(updated, TextRange(beforeOpen + 1 + nextPrefix.length + d))
+                    TextFieldValue(updated, TextRange(beforeOpen + 1 + nextListPrefix.length + d))
                 }
 
                 else -> {
-                    // Middle of span (`**hel|lo**` + Enter) -> split cleanly into `**hel**\n**lo**`
                     val updated =
-                        buildString(prevText.length + 1 + d * 2 + nextPrefix.length) {
+                        buildString(prevText.length + 1 + d * 2 + nextListPrefix.length) {
                             append(prevText, 0, insertPos)
                             append(delim)
                             append('\n')
-                            append(nextPrefix)
+                            append(nextListPrefix)
                             append(delim)
                             append(prevText, insertPos, prevText.length)
                         }
-                    TextFieldValue(updated, TextRange(insertPos + d + 1 + nextPrefix.length + d))
+                    TextFieldValue(updated, TextRange(insertPos + d + 1 + nextListPrefix.length + d))
                 }
             }
         }
 
-        // Non-empty bullet line (`- item|` + Enter) -> auto-continue with `- `
-        if (isBulletLine) {
+        // Non-empty bullet or numbered line -> auto-continue with next list prefix
+        if (nextListPrefix.isNotEmpty()) {
             val updated =
-                buildString(incoming.text.length + 2) {
+                buildString(incoming.text.length + nextListPrefix.length) {
                     append(incoming.text, 0, insertPos + 1)
-                    append("- ")
+                    append(nextListPrefix)
                     append(incoming.text, insertPos + 1, incoming.text.length)
                 }
-            return TextFieldValue(updated, TextRange(insertPos + 3))
+            return TextFieldValue(updated, TextRange(insertPos + 1 + nextListPrefix.length))
         }
 
         return incoming
@@ -191,15 +465,21 @@ object ComposeRichText {
     private fun findEnclosingInlineSpan(
         text: String,
         cursor: Int,
-    ): Pair<IntRange, Int>? {
+    ): Pair<IntRange, String>? {
         for (m in BOLD_ITALIC_REGEX.findAll(text)) {
-            if (cursor in (m.range.first + 3)..(m.range.last + 1 - 3)) return m.range to 3
+            if (cursor in (m.range.first + 3)..(m.range.last + 1 - 3)) return m.range to "***"
         }
         for (m in BOLD_REGEX.findAll(text)) {
-            if (cursor in (m.range.first + 2)..(m.range.last + 1 - 2)) return m.range to 2
+            if (cursor in (m.range.first + 2)..(m.range.last + 1 - 2)) return m.range to "**"
         }
         for (m in ITALIC_REGEX.findAll(text)) {
-            if (cursor in (m.range.first + 1)..(m.range.last)) return m.range to 1
+            if (cursor in (m.range.first + 1)..(m.range.last)) return m.range to "*"
+        }
+        for (m in UNDERLINE_REGEX.findAll(text)) {
+            if (cursor in (m.range.first + 2)..(m.range.last + 1 - 2)) return m.range to "++"
+        }
+        for (m in STRIKETHROUGH_REGEX.findAll(text)) {
+            if (cursor in (m.range.first + 2)..(m.range.last + 1 - 2)) return m.range to "~~"
         }
         return null
     }
@@ -230,13 +510,24 @@ object ComposeRichText {
         if (BOLD_ITALIC_REGEX.containsMatchIn(text)) return true
         if (BOLD_REGEX.containsMatchIn(text)) return true
         if (ITALIC_REGEX.containsMatchIn(text)) return true
+        if (UNDERLINE_REGEX.containsMatchIn(text)) return true
+        if (STRIKETHROUGH_REGEX.containsMatchIn(text)) return true
+        if (COLOR_REGEX.containsMatchIn(text)) return true
         if (LINK_REGEX.containsMatchIn(text)) return true
-        return text.lineSequence().any { it.startsWith("- ") }
+        return text.lineSequence().any { it.startsWith("- ") || NUMBERED_LINE_PREFIX_REGEX.containsMatchIn(it) }
     }
 
+    fun hasRichFormatting(blocks: List<ComposeBlock>): Boolean =
+        blocks.any { block ->
+            when (block) {
+                is ComposeBlock.InlineImage -> true
+                is ComposeBlock.Text -> hasRichFormatting(block.value.text)
+            }
+        }
+
     /**
-     * Converts the markdown-backed compose body into clean plain text (stripping `*`/`**`/`***`
-     * markers and expanding `[label](url)` to `label (url)`).
+     * Converts the markdown-backed compose body into clean plain text (stripping inline markers
+     * and expanding `[label](url)` to `label (url)`).
      */
     fun toPlainText(markdown: String): String {
         var out =
@@ -245,9 +536,12 @@ object ComposeRichText {
                 val url = m.groupValues[2]
                 if (label == url) url else "$label ($url)"
             }
+        out = COLOR_REGEX.replace(out) { it.groupValues[2] }
         out = BOLD_ITALIC_REGEX.replace(out) { it.groupValues[1] }
         out = BOLD_REGEX.replace(out) { it.groupValues[1] }
         out = ITALIC_REGEX.replace(out) { it.groupValues[1] }
+        out = UNDERLINE_REGEX.replace(out) { it.groupValues[1] }
+        out = STRIKETHROUGH_REGEX.replace(out) { it.groupValues[1] }
         return out
     }
 
@@ -332,11 +626,55 @@ object ComposeRichText {
     }
 
     /**
+     * Converts ordered [ComposeBlock] items into clean plain text, replacing inline image blocks
+     * with `[Image: filename]` placeholders so plain-text email clients remain readable.
+     */
+    fun toPlainText(blocks: List<ComposeBlock>): String {
+        val parts = mutableListOf<String>()
+        for (block in blocks) {
+            when (block) {
+                is ComposeBlock.Text -> {
+                    val plain = toPlainText(block.value.text).trimEnd()
+                    if (plain.isNotBlank()) {
+                        parts.add(plain)
+                    }
+                }
+
+                is ComposeBlock.InlineImage -> {
+                    val name = block.filename.ifBlank { "image" }
+                    parts.add("[Image: $name]")
+                }
+            }
+        }
+        return parts.joinToString("\n\n")
+    }
+
+    /**
      * Converts the markdown-backed compose body into clean, HTML-escaped email HTML
-     * (`<p>`, `<strong>`, `<em>`, `<ul><li>`, `<a href>`).
+     * (`<p>`, `<strong>`, `<em>`, `<u>`, `<s>`, `<span style="color:...">`, `<ul><li>`, `<ol><li>`,
+     * `<a href>`).
      */
     fun toHtml(
         bodyMarkdown: String,
+        signature: String = "",
+        includeSentFromFooter: Boolean = false,
+        quotedText: String? = null,
+        signaturePlacement: SignaturePlacement = SignaturePlacement.ABOVE_QUOTE,
+    ): String =
+        toHtml(
+            blocks = listOf(ComposeBlock.Text(value = TextFieldValue(bodyMarkdown))),
+            signature = signature,
+            includeSentFromFooter = includeSentFromFooter,
+            quotedText = quotedText,
+            signaturePlacement = signaturePlacement,
+        )
+
+    /**
+     * Converts ordered [ComposeBlock] items into clean, HTML-escaped email HTML including
+     * `cid:` `<img>` tags for [ComposeBlock.InlineImage] blocks.
+     */
+    fun toHtml(
+        blocks: List<ComposeBlock>,
         signature: String = "",
         includeSentFromFooter: Boolean = false,
         quotedText: String? = null,
@@ -345,13 +683,36 @@ object ComposeRichText {
         val sb = StringBuilder()
         sb.append("<div style=\"font-family:-apple-system,Roboto,sans-serif;font-size:15px;line-height:1.6;\">")
 
-        appendMarkdownBlocks(sb, bodyMarkdown.trimEnd(), paragraphStyle = "margin:0 0 10px 0;")
+        for (block in blocks) {
+            when (block) {
+                is ComposeBlock.Text -> {
+                    appendMarkdownBlockHtml(sb, block.value.text)
+                }
+
+                is ComposeBlock.InlineImage -> {
+                    val cid =
+                        escapeHtml(
+                            block.contentId
+                                .trim()
+                                .trimStart('<')
+                                .trimEnd('>'),
+                        )
+                    val alt = escapeHtml(block.filename.ifBlank { "image" })
+                    sb.append("<p style=\"margin:12px 0;\">")
+                    sb.append(
+                        "<img src=\"cid:$cid\" alt=\"$alt\" " +
+                            "style=\"display:block;width:${block.displaySize.widthCss};max-width:100%;height:auto;border-radius:12px;\" />",
+                    )
+                    sb.append("</p>")
+                }
+            }
+        }
 
         fun appendSignatureAndFooter() {
             if (signature.isNotBlank()) {
                 sb.append("<div data-puremail-signature=\"true\" style=\"margin:14px 0 0 0;color:#667085;\">")
                 sb.append("<p style=\"margin:0 0 4px 0;\">-- </p>")
-                appendMarkdownBlocks(sb, signature.trim(), paragraphStyle = "margin:0 0 4px 0;")
+                appendMarkdownBlockHtml(sb, signature.trim(), paragraphStyle = "margin:0 0 4px 0;")
                 sb.append("</div>")
             }
             if (includeSentFromFooter) {
@@ -379,14 +740,21 @@ object ComposeRichText {
         return sb.toString()
     }
 
-    private fun appendMarkdownBlocks(
+    private enum class HtmlListKind {
+        NONE,
+        UNORDERED,
+        ORDERED,
+    }
+
+    private fun appendMarkdownBlockHtml(
         sb: StringBuilder,
-        markdown: String,
-        paragraphStyle: String,
+        bodyMarkdown: String,
+        paragraphStyle: String = "margin:0 0 10px 0;",
     ) {
-        if (markdown.isEmpty()) return
-        val lines = markdown.split('\n')
-        var inList = false
+        val trimmed = bodyMarkdown.trimEnd()
+        if (trimmed.isEmpty()) return
+        val lines = trimmed.split('\n')
+        var openList = HtmlListKind.NONE
         val paragraphLines = mutableListOf<String>()
 
         fun flushParagraph() {
@@ -401,22 +769,38 @@ object ComposeRichText {
         }
 
         fun closeListIfOpen() {
-            if (inList) {
-                sb.append("</ul>")
-                inList = false
+            when (openList) {
+                HtmlListKind.UNORDERED -> sb.append("</ul>")
+                HtmlListKind.ORDERED -> sb.append("</ol>")
+                HtmlListKind.NONE -> return
             }
+            openList = HtmlListKind.NONE
         }
 
         for (line in lines) {
+            val numberedMatch = NUMBERED_LINE_PREFIX_REGEX.find(line)
             when {
                 line.startsWith("- ") -> {
                     flushParagraph()
-                    if (!inList) {
+                    if (openList != HtmlListKind.UNORDERED) {
+                        closeListIfOpen()
                         sb.append("<ul style=\"margin:0 0 10px 0;padding-left:20px;\">")
-                        inList = true
+                        openList = HtmlListKind.UNORDERED
                     }
                     sb.append("<li>")
                     sb.append(formatInlineHtml(line.removePrefix("- ")))
+                    sb.append("</li>")
+                }
+
+                numberedMatch != null -> {
+                    flushParagraph()
+                    if (openList != HtmlListKind.ORDERED) {
+                        closeListIfOpen()
+                        sb.append("<ol style=\"margin:0 0 10px 0;padding-left:22px;\">")
+                        openList = HtmlListKind.ORDERED
+                    }
+                    sb.append("<li>")
+                    sb.append(formatInlineHtml(line.removePrefix(numberedMatch.value)))
                     sb.append("</li>")
                 }
 
@@ -436,9 +820,10 @@ object ComposeRichText {
     }
 
     /**
-     * Parses saved draft HTML into editable markdown body plus any trailing PureMail signature,
-     * footer, and `<blockquote>` so reopening a draft restores rich formatting without duplicating
-     * metadata blocks.
+     * Parses saved draft HTML into editable markdown body, ordered [ParsedDraftBlock] items
+     * (including `cid:` and `data:image/...` inline images), plus any trailing PureMail signature,
+     * footer, and `<blockquote>` so reopening a draft restores rich formatting and inline images
+     * without duplicating metadata blocks.
      */
     fun parseDraftHtml(html: String): ParsedDraftHtml {
         var working =
@@ -508,13 +893,22 @@ object ComposeRichText {
             }
         }
 
-        val bodyMarkdown = fromHtml(working)
+        val parsedBlocks = parseDraftBlocks(working)
+        val bodyMarkdown =
+            parsedBlocks
+                .filterIsInstance<ParsedDraftBlock.Text>()
+                .map { it.markdown }
+                .filter { it.isNotBlank() }
+                .joinToString("\n\n")
+                .ifBlank { fromHtml(working) }
+
         return ParsedDraftHtml(
             bodyMarkdown = bodyMarkdown,
             signature = signature,
             signaturePlacement = signaturePlacement,
             includeSentFromFooter = includeSentFromFooter,
             quotedText = quotedText,
+            blocks = parsedBlocks,
         )
     }
 
@@ -527,6 +921,69 @@ object ComposeRichText {
             .removePrefix("--\n\n")
             .removePrefix("--\n")
             .trim()
+    }
+
+    private fun parseDraftBlocks(html: String): List<ParsedDraftBlock> {
+        val imgMatches = IMG_TAG_REGEX.findAll(html).toList()
+        if (imgMatches.isEmpty()) {
+            val md = fromHtml(html)
+            return if (md.isBlank()) emptyList() else listOf(ParsedDraftBlock.Text(md))
+        }
+
+        val blocks = mutableListOf<ParsedDraftBlock>()
+        var cursor = 0
+        for (match in imgMatches) {
+            val attrs = match.groupValues[1]
+            val src = extractHtmlAttr(attrs, "src")?.let(::decodeHtmlEntities)?.trim().orEmpty()
+            val isInlineSrc =
+                src.startsWith("cid:", ignoreCase = true) ||
+                    src.startsWith("data:image/", ignoreCase = true)
+            if (!isInlineSrc) continue
+
+            val before = html.substring(cursor, match.range.first)
+            val beforeMd = fromHtml(before)
+            if (beforeMd.isNotBlank()) {
+                blocks.add(ParsedDraftBlock.Text(beforeMd))
+            }
+
+            val alt = extractHtmlAttr(attrs, "alt")?.let(::decodeHtmlEntities)?.trim().orEmpty()
+            val style = extractHtmlAttr(attrs, "style").orEmpty()
+            val widthMatch = STYLE_WIDTH_REGEX.find(style)?.groupValues?.get(1)
+            val displaySize = InlineImageDisplaySize.fromWidthCss(widthMatch)
+            val filename =
+                alt.ifBlank {
+                    if (src.startsWith("cid:", ignoreCase = true)) {
+                        src.substring(4).substringBefore('@').ifBlank { "inline-image.jpg" }
+                    } else {
+                        "inline-image.jpg"
+                    }
+                }
+            blocks.add(
+                ParsedDraftBlock.InlineImage(
+                    src = src,
+                    filename = filename,
+                    displaySize = displaySize,
+                ),
+            )
+            cursor = match.range.last + 1
+        }
+
+        if (cursor < html.length) {
+            val afterMd = fromHtml(html.substring(cursor))
+            if (afterMd.isNotBlank()) {
+                blocks.add(ParsedDraftBlock.Text(afterMd))
+            }
+        }
+        return blocks
+    }
+
+    private fun extractHtmlAttr(
+        attrs: String,
+        attrName: String,
+    ): String? {
+        val regex = Regex("""(?is)\b$attrName\s*=\s*(?:"([^"]*)"|'([^']*)')""")
+        val match = regex.find(attrs) ?: return null
+        return match.groupValues[1].ifEmpty { match.groupValues[2] }
     }
 
     /**
@@ -634,9 +1091,10 @@ object ComposeRichText {
     }
 
     /**
-     * Converts email HTML (`<p>`, `<br/>`, `<strong>`/`<b>`, `<em>`/`<i>`, `<ul><li>`,
-     * `<a href>`) back into compose markdown, falling back cleanly to plain text for unsupported
-     * tags from external clients.
+     * Converts email HTML (`<p>`, `<br/>`, `<strong>`/`<b>`, `<em>`/`<i>`, `<u>`,
+     * `<s>`/`<del>`/`<strike>`, `<span style="color:...">`, `<ul><li>`, `<ol><li>`, `<a href>`)
+     * back into compose markdown, falling back cleanly to plain text for unsupported tags from
+     * external clients.
      */
     fun fromHtml(html: String): String {
         if (html.isBlank()) return ""
@@ -647,6 +1105,17 @@ object ComposeRichText {
                 .trim()
 
         // Convert inline formatting before stripping tags.
+        out =
+            COLOR_SPAN_HTML_REGEX.replace(out) { m ->
+                val rawColor = m.groupValues[1]
+                val inner = m.groupValues[2]
+                val resolved = ComposeTextColor.fromHex(rawColor)
+                if (inner.isBlank() || resolved == ComposeTextColor.DEFAULT) {
+                    inner
+                } else {
+                    "{color:${resolved.emailHex}}$inner{/color}"
+                }
+            }
         out =
             STRONG_EM_HTML_REGEX.replace(out) { m ->
                 val inner = m.groupValues[1]
@@ -666,6 +1135,16 @@ object ComposeRichText {
             ITALIC_HTML_REGEX.replace(out) { m ->
                 val inner = m.groupValues[1]
                 if (inner.isBlank()) inner else "*$inner*"
+            }
+        out =
+            UNDERLINE_HTML_REGEX.replace(out) { m ->
+                val inner = m.groupValues[1]
+                if (inner.isBlank()) inner else "++$inner++"
+            }
+        out =
+            STRIKETHROUGH_HTML_REGEX.replace(out) { m ->
+                val inner = m.groupValues[1]
+                if (inner.isBlank()) inner else "~~$inner~~"
             }
         out =
             LINK_HTML_REGEX.replace(out) { m ->
@@ -698,6 +1177,27 @@ object ComposeRichText {
                                     .replace(HTML_TAG_REGEX, "")
                                     .trim()
                             "- $itemText"
+                        }.toList()
+                if (items.isEmpty()) {
+                    ""
+                } else {
+                    val needsLeadingNewline = m.range.first > 0 && out[m.range.first - 1] != '\n'
+                    val prefix = if (needsLeadingNewline) "\n" else ""
+                    "$prefix${items.joinToString("\n")}\n\n"
+                }
+            }
+        out =
+            OL_BLOCK_REGEX.replace(out) { m ->
+                val items =
+                    LI_ITEM_REGEX
+                        .findAll(m.groupValues[1])
+                        .mapIndexed { idx, itemMatch ->
+                            val itemText =
+                                itemMatch.groupValues[1]
+                                    .replace(BR_HTML_REGEX, "\n")
+                                    .replace(HTML_TAG_REGEX, "")
+                                    .trim()
+                            "${idx + 1}. $itemText"
                         }.toList()
                 if (items.isEmpty()) {
                     ""
@@ -795,13 +1295,20 @@ object ComposeRichText {
     private val PLAIN_TRAILING_FORWARDED_REGEX = Regex("(?s)(?:^|\n\n)(---------- Forwarded message ---------[\n\\s\\S]*)$")
     private val PLAIN_TRAILING_REPLY_QUOTE_REGEX = Regex("(?:^|\n\n)(On [^\n]+ wrote:\n(?:>.*(?:\n|$))+)$")
     private val PLAIN_TRAILING_SENT_FROM_FOOTER_REGEX = Regex("(?i)(?:^|\n\n)Sent from PureMail$")
+    private val COLOR_SPAN_HTML_REGEX =
+        Regex("(?is)<span\\b[^>]*style\\s*=\\s*[\"'][^\"']*color\\s*:\\s*(#[0-9a-f]{6})[^\"']*[\"'][^>]*>(.*?)</span>")
     private val STRONG_EM_HTML_REGEX = Regex("(?is)<(?:strong|b)\\b[^>]*>\\s*<(?:em|i)\\b[^>]*>(.*?)</(?:em|i)>\\s*</(?:strong|b)>")
     private val EM_STRONG_HTML_REGEX = Regex("(?is)<(?:em|i)\\b[^>]*>\\s*<(?:strong|b)\\b[^>]*>(.*?)</(?:strong|b)>\\s*</(?:em|i)>")
     private val BOLD_HTML_REGEX = Regex("(?is)<(?:strong|b)\\b[^>]*>(.*?)</(?:strong|b)>")
     private val ITALIC_HTML_REGEX = Regex("(?is)<(?:em|i)\\b[^>]*>(.*?)</(?:em|i)>")
+    private val UNDERLINE_HTML_REGEX = Regex("(?is)<u\\b[^>]*>(.*?)</u>")
+    private val STRIKETHROUGH_HTML_REGEX = Regex("(?is)<(?:s|del|strike)\\b[^>]*>(.*?)</(?:s|del|strike)>")
     private val LINK_HTML_REGEX = Regex("(?is)<a\\b[^>]*href\\s*=\\s*[\"']([^\"']+)[\"'][^>]*>(.*?)</a>")
     private val UL_BLOCK_REGEX = Regex("(?is)<ul\\b[^>]*>(.*?)</ul>")
+    private val OL_BLOCK_REGEX = Regex("(?is)<ol\\b[^>]*>(.*?)</ol>")
     private val LI_ITEM_REGEX = Regex("(?is)<li\\b[^>]*>(.*?)</li>")
+    private val IMG_TAG_REGEX = Regex("(?is)<img\\b([^>]*)/?>")
+    private val STYLE_WIDTH_REGEX = Regex("(?i)\\bwidth\\s*:\\s*([^;\"']+)")
     private val BR_HTML_REGEX = Regex("(?i)<br\\s*/?>")
     private val P_BOUNDARY_REGEX = Regex("(?i)</p>\\s*<p\\b[^>]*>")
     private val DIV_BOUNDARY_REGEX = Regex("(?i)</div>\\s*<div\\b[^>]*>")
@@ -818,9 +1325,17 @@ object ComposeRichText {
                 val url = m.groupValues[2]
                 """<a href="$url">$label</a>"""
             }
+        out =
+            COLOR_REGEX.replace(out) { m ->
+                val hex = m.groupValues[1]
+                val inner = m.groupValues[2]
+                """<span style="color:$hex;">$inner</span>"""
+            }
         out = BOLD_ITALIC_REGEX.replace(out) { m -> "<strong><em>${m.groupValues[1]}</em></strong>" }
         out = BOLD_REGEX.replace(out) { m -> "<strong>${m.groupValues[1]}</strong>" }
         out = ITALIC_REGEX.replace(out) { m -> "<em>${m.groupValues[1]}</em>" }
+        out = UNDERLINE_REGEX.replace(out) { m -> "<u>${m.groupValues[1]}</u>" }
+        out = STRIKETHROUGH_REGEX.replace(out) { m -> "<s>${m.groupValues[1]}</s>" }
         return out
     }
 
@@ -838,7 +1353,7 @@ object ComposeRichText {
             }
         }
 
-    private fun toggleInlineDelimiter(
+    private fun toggleStarDelimiter(
         value: TextFieldValue,
         delim: String,
     ): TextFieldValue {
@@ -852,10 +1367,9 @@ object ComposeRichText {
             val afterOk = start + dLen <= text.length && text.substring(start, start + dLen) == delim
             val isExactEmptyPair =
                 if (delim == "*") {
-                    // Distinguish empty *|* (or ***|***) from empty **|**
-                    beforeOk && afterOk && countLeadingStars(text, start) % 2 == 1 && countTrailingStars(text, start) % 2 == 1
+                    beforeOk && afterOk && countLeadingChar(text, start, '*') % 2 == 1 && countTrailingChar(text, start, '*') % 2 == 1
                 } else {
-                    beforeOk && afterOk && countLeadingStars(text, start) >= 2 && countTrailingStars(text, start) >= 2
+                    beforeOk && afterOk && countLeadingChar(text, start, '*') >= 2 && countTrailingChar(text, start, '*') >= 2
                 }
             if (isExactEmptyPair) {
                 val updated = text.removeRange(start - dLen, start + dLen)
@@ -872,14 +1386,78 @@ object ComposeRichText {
         }
 
         val selected = text.substring(start, end)
-        val leadingStars = countLeadingStars(text, start)
-        val trailingStars = countTrailingStars(text, end)
+        val leadingStars = countLeadingChar(text, start, '*')
+        val trailingStars = countTrailingChar(text, end, '*')
         val hasOuter =
             if (delim == "*") {
                 leadingStars % 2 == 1 && trailingStars % 2 == 1
             } else {
                 leadingStars >= 2 && trailingStars >= 2
             }
+        if (hasOuter) {
+            val updated =
+                buildString(text.length - dLen * 2) {
+                    append(text, 0, start - dLen)
+                    append(selected)
+                    append(text, end + dLen, text.length)
+                }
+            return TextFieldValue(updated, TextRange(start - dLen, end - dLen))
+        }
+
+        if (selected.length >= dLen * 2 && selected.startsWith(delim) && selected.endsWith(delim)) {
+            val inner = selected.substring(dLen, selected.length - dLen)
+            val updated =
+                buildString(text.length - dLen * 2) {
+                    append(text, 0, start)
+                    append(inner)
+                    append(text, end, text.length)
+                }
+            return TextFieldValue(updated, TextRange(start, start + inner.length))
+        }
+
+        val updated =
+            buildString(text.length + dLen * 2) {
+                append(text, 0, start)
+                append(delim)
+                append(selected)
+                append(delim)
+                append(text, end, text.length)
+            }
+        return TextFieldValue(updated, TextRange(start + dLen, end + dLen))
+    }
+
+    private fun toggleSymmetricDelimiter(
+        value: TextFieldValue,
+        delim: String,
+    ): TextFieldValue {
+        val text = value.text
+        val start = value.selection.min.coerceIn(0, text.length)
+        val end = value.selection.max.coerceIn(0, text.length)
+        val dLen = delim.length
+
+        if (start == end) {
+            val beforeOk = start >= dLen && text.substring(start - dLen, start) == delim
+            val afterOk = start + dLen <= text.length && text.substring(start, start + dLen) == delim
+            if (beforeOk && afterOk) {
+                val updated = text.removeRange(start - dLen, start + dLen)
+                return TextFieldValue(updated, TextRange(start - dLen))
+            }
+            val updated =
+                buildString(text.length + dLen * 2) {
+                    append(text, 0, start)
+                    append(delim)
+                    append(delim)
+                    append(text, start, text.length)
+                }
+            return TextFieldValue(updated, TextRange(start + dLen))
+        }
+
+        val selected = text.substring(start, end)
+        val hasOuter =
+            start >= dLen &&
+                end + dLen <= text.length &&
+                text.substring(start - dLen, start) == delim &&
+                text.substring(end, end + dLen) == delim
         if (hasOuter) {
             val updated =
                 buildString(text.length - dLen * 2) {
@@ -931,7 +1509,10 @@ object ComposeRichText {
             if (allBulleted) {
                 lines.map { it.removePrefix("- ") }
             } else {
-                lines.map { if (it.startsWith("- ")) it else "- $it" }
+                lines.map { line ->
+                    val withoutNumber = NUMBERED_LINE_PREFIX_REGEX.replaceFirst(line, "")
+                    if (withoutNumber.startsWith("- ")) withoutNumber else "- $withoutNumber"
+                }
             }
         val replacedBlock = newLines.joinToString("\n")
         val updated =
@@ -951,26 +1532,70 @@ object ComposeRichText {
         return TextFieldValue(updated, TextRange(newStart, newCursor))
     }
 
-    private fun countLeadingStars(
+    private fun toggleNumberedList(value: TextFieldValue): TextFieldValue {
+        val text = value.text
+        val start = value.selection.min.coerceIn(0, text.length)
+        val end = value.selection.max.coerceIn(0, text.length)
+
+        val lineStart =
+            text
+                .lastIndexOf('\n', (start - 1).coerceAtLeast(0))
+                .let { if (it < 0 || start == 0) 0 else it + 1 }
+        val lineEnd = text.indexOf('\n', end).let { if (it < 0) text.length else it }
+
+        val block = text.substring(lineStart, lineEnd)
+        val lines = block.split('\n')
+        val allNumbered = lines.all { NUMBERED_LINE_PREFIX_REGEX.containsMatchIn(it) }
+
+        val newLines =
+            if (allNumbered) {
+                lines.map { NUMBERED_LINE_PREFIX_REGEX.replaceFirst(it, "") }
+            } else {
+                lines.mapIndexed { idx, line ->
+                    val stripped = NUMBERED_LINE_PREFIX_REGEX.replaceFirst(line.removePrefix("- "), "")
+                    "${idx + 1}. $stripped"
+                }
+            }
+        val replacedBlock = newLines.joinToString("\n")
+        val updated =
+            buildString(text.length - block.length + replacedBlock.length) {
+                append(text, 0, lineStart)
+                append(replacedBlock)
+                append(text, lineEnd, text.length)
+            }
+        val delta = replacedBlock.length - block.length
+        val newCursor =
+            if (start == end) {
+                (start + delta).coerceIn(lineStart, updated.length)
+            } else {
+                (end + delta).coerceIn(lineStart, updated.length)
+            }
+        val newStart = if (start == end) newCursor else lineStart
+        return TextFieldValue(updated, TextRange(newStart, newCursor))
+    }
+
+    private fun countLeadingChar(
         text: String,
         pos: Int,
+        ch: Char,
     ): Int {
         var count = 0
         var i = pos - 1
-        while (i >= 0 && text[i] == '*') {
+        while (i >= 0 && text[i] == ch) {
             count++
             i--
         }
         return count
     }
 
-    private fun countTrailingStars(
+    private fun countTrailingChar(
         text: String,
         pos: Int,
+        ch: Char,
     ): Int {
         var count = 0
         var i = pos
-        while (i < text.length && text[i] == '*') {
+        while (i < text.length && text[i] == ch) {
             count++
             i++
         }
@@ -981,7 +1606,7 @@ object ComposeRichText {
         text: String,
         cursor: Int,
     ): Boolean {
-        if (countLeadingStars(text, cursor) >= 3 && countTrailingStars(text, cursor) >= 3) {
+        if (countLeadingChar(text, cursor, '*') >= 3 && countTrailingChar(text, cursor, '*') >= 3) {
             return true
         }
         return BOLD_ITALIC_REGEX.findAll(text).any { match ->
@@ -993,7 +1618,7 @@ object ComposeRichText {
         text: String,
         cursor: Int,
     ): Boolean {
-        if (countLeadingStars(text, cursor) >= 2 && countTrailingStars(text, cursor) >= 2) {
+        if (countLeadingChar(text, cursor, '*') >= 2 && countTrailingChar(text, cursor, '*') >= 2) {
             return true
         }
         return BOLD_REGEX.findAll(text).any { match ->
@@ -1005,12 +1630,38 @@ object ComposeRichText {
         text: String,
         cursor: Int,
     ): Boolean {
-        if (countLeadingStars(text, cursor) % 2 == 1 && countTrailingStars(text, cursor) % 2 == 1) {
+        if (countLeadingChar(text, cursor, '*') % 2 == 1 && countTrailingChar(text, cursor, '*') % 2 == 1) {
             return true
         }
         return ITALIC_REGEX.findAll(text).any { match ->
             cursor >= match.range.first + 1 && cursor <= match.range.last
         }
+    }
+
+    private fun isInsideDoubleCharDelimiter(
+        text: String,
+        cursor: Int,
+        ch: Char,
+        regex: Regex,
+    ): Boolean {
+        if (countLeadingChar(text, cursor, ch) >= 2 && countTrailingChar(text, cursor, ch) >= 2) {
+            return true
+        }
+        return regex.findAll(text).any { match ->
+            cursor >= match.range.first + 2 && cursor <= match.range.last + 1 - 2
+        }
+    }
+
+    private fun activeTextColor(
+        text: String,
+        cursor: Int,
+    ): ComposeTextColor {
+        val match =
+            COLOR_REGEX.findAll(text).firstOrNull { m ->
+                val contentGroup = m.groups[2] ?: return@firstOrNull false
+                cursor >= contentGroup.range.first && cursor <= contentGroup.range.last + 1
+            } ?: return ComposeTextColor.DEFAULT
+        return ComposeTextColor.fromHex(match.groupValues[1])
     }
 }
 
@@ -1034,15 +1685,18 @@ internal data class ComposeMarkdownOutput(
 
 /**
  * WYSIWYG [OutputTransformation] that:
- * - Hides matched `***bold+italic***`, `**bold**`, and `*italic*` delimiters
- * - Applies **bold** (`FontWeight.Bold`) and CJK-compatible *italic*
- *   (`FontStyle.Italic` + `TextGeometricTransform(skewX = -0.22f)`) so both Chinese and Latin slant visibly
- * - Renders `- ` at line start as a clean colored bullet `• `
+ * - Hides matched `***bold+italic***`, `**bold**`, `*italic*`, `++underline++`,
+ *   `~~strikethrough~~`, and `{color:#HEX}...{/color}` delimiters
+ * - Applies **bold** (`FontWeight.Bold`), CJK-compatible *italic*
+ *   (`FontStyle.Italic` + `TextGeometricTransform(skewX = -0.22f)`), underline, strikethrough,
+ *   and preset text colors
+ * - Renders `- ` at line start as a clean colored bullet `• ` and styles `1. ` numbered prefixes
  * - Highlights `[label](url)` with primary underlined label and muted URL syntax
  */
 class ComposeMarkdownOutputTransformation(
     private val linkColor: Color,
     private val markerColor: Color,
+    private val isDarkTheme: Boolean = false,
 ) : OutputTransformation {
     private val italicStyle =
         SpanStyle(
@@ -1058,6 +1712,8 @@ class ComposeMarkdownOutputTransformation(
         )
 
     private val boldStyle = SpanStyle(fontWeight = FontWeight.Bold)
+    private val underlineStyle = SpanStyle(textDecoration = TextDecoration.Underline)
+    private val strikethroughStyle = SpanStyle(textDecoration = TextDecoration.LineThrough)
     private val markerStyle = SpanStyle(color = markerColor)
     private val linkStyle =
         SpanStyle(
@@ -1084,15 +1740,22 @@ class ComposeMarkdownOutputTransformation(
         }
 
         val hasAsterisk = raw.indexOf('*') >= 0
+        val hasPlus = raw.indexOf('+') >= 0
+        val hasTilde = raw.indexOf('~') >= 0
+        val hasBrace = raw.indexOf('{') >= 0
         val hasBracket = raw.indexOf('[') >= 0
         val hasBullet = raw.startsWith("- ") || raw.indexOf("\n- ") >= 0
-        if (!hasAsterisk && !hasBracket && !hasBullet) {
+        val hasDotSpace = raw.indexOf(". ") >= 0
+        if (!hasAsterisk && !hasPlus && !hasTilde && !hasBrace && !hasBracket && !hasBullet && !hasDotSpace) {
             return ComposeMarkdownOutput(raw, emptyList(), emptyList())
         }
 
         val boldItalicMatches = if (hasAsterisk) ComposeRichText.BOLD_ITALIC_REGEX.findAll(raw).toList() else emptyList()
         val boldMatches = if (hasAsterisk) ComposeRichText.BOLD_REGEX.findAll(raw).toList() else emptyList()
         val italicMatches = if (hasAsterisk) ComposeRichText.ITALIC_REGEX.findAll(raw).toList() else emptyList()
+        val underlineMatches = if (hasPlus) ComposeRichText.UNDERLINE_REGEX.findAll(raw).toList() else emptyList()
+        val strikeMatches = if (hasTilde) ComposeRichText.STRIKETHROUGH_REGEX.findAll(raw).toList() else emptyList()
+        val colorMatches = if (hasBrace) ComposeRichText.COLOR_REGEX.findAll(raw).toList() else emptyList()
         val linkMatches = if (hasBracket) ComposeRichText.LINK_REGEX.findAll(raw).toList() else emptyList()
 
         val hidden = BooleanArray(raw.length)
@@ -1129,6 +1792,41 @@ class ComposeMarkdownOutputTransformation(
                 spans.add(Triple(s + 1, e - 1, italicStyle))
             }
         }
+        for (m in underlineMatches) {
+            val s = m.range.first
+            val e = m.range.last + 1
+            if (!hidden[s] && !hidden[e - 1]) {
+                hidden[s] = true
+                hidden[s + 1] = true
+                hidden[e - 2] = true
+                hidden[e - 1] = true
+                spans.add(Triple(s + 2, e - 2, underlineStyle))
+            }
+        }
+        for (m in strikeMatches) {
+            val s = m.range.first
+            val e = m.range.last + 1
+            if (!hidden[s] && !hidden[e - 1]) {
+                hidden[s] = true
+                hidden[s + 1] = true
+                hidden[e - 2] = true
+                hidden[e - 1] = true
+                spans.add(Triple(s + 2, e - 2, strikethroughStyle))
+            }
+        }
+        for (m in colorMatches) {
+            val s = m.range.first
+            val e = m.range.last + 1
+            val contentGroup = m.groups[2] ?: continue
+            val cs = contentGroup.range.first
+            val ce = contentGroup.range.last + 1
+            for (i in s until cs) hidden[i] = true
+            for (i in ce until e) hidden[i] = true
+            val resolvedColor = ComposeTextColor.fromHex(m.groupValues[1])
+            if (resolvedColor != ComposeTextColor.DEFAULT && cs < ce) {
+                spans.add(Triple(cs, ce, SpanStyle(color = resolvedColor.swatchColor(isDarkTheme))))
+            }
+        }
         for (m in linkMatches) {
             val s = m.range.first
             val e = m.range.last + 1
@@ -1142,16 +1840,23 @@ class ComposeMarkdownOutputTransformation(
             }
         }
 
-        // Detect `- ` bullets at line starts (1:1 replacement with `• `)
+        // Detect `- ` bullets and `1. ` numbered prefixes at line starts
         val bulletIndices = if (hasBullet) mutableSetOf<Int>() else null
-        if (bulletIndices != null) {
+        if (bulletIndices != null || hasDotSpace) {
             var linePos = 0
             while (linePos < raw.length) {
-                if (raw.startsWith("- ", startIndex = linePos)) {
+                val nextNl = raw.indexOf('\n', linePos)
+                val lineEnd = if (nextNl < 0) raw.length else nextNl
+                if (bulletIndices != null && raw.startsWith("- ", startIndex = linePos)) {
                     bulletIndices.add(linePos)
                     spans.add(Triple(linePos, linePos + 1, bulletStyle))
+                } else if (hasDotSpace) {
+                    val lineSlice = raw.substring(linePos, lineEnd)
+                    val numMatch = ComposeRichText.NUMBERED_LINE_PREFIX_REGEX.find(lineSlice)
+                    if (numMatch != null) {
+                        spans.add(Triple(linePos, linePos + numMatch.value.length - 1, bulletStyle))
+                    }
                 }
-                val nextNl = raw.indexOf('\n', linePos)
                 if (nextNl < 0) break
                 linePos = nextNl + 1
             }

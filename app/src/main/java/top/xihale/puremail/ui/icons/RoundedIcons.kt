@@ -2892,3 +2892,213 @@ val Icons.Rounded.DragIndicator: ImageVector
         return _rounded_DragIndicator!!
     }
 private var _rounded_DragIndicator: ImageVector? = null
+
+val Icons.Rounded.FormatUnderlined: ImageVector
+    get() {
+        if (_rounded_FormatUnderlined != null) return _rounded_FormatUnderlined!!
+        _rounded_FormatUnderlined =
+            materialIcon(name = "Rounded.FormatUnderlined") {
+                materialPath {
+                    moveTo(12.79f, 16.95f)
+                    curveToRelative(3.03f, -0.39f, 5.21f, -3.11f, 5.21f, -6.16f)
+                    verticalLineTo(4.25f)
+                    curveTo(18.0f, 3.56f, 17.44f, 3.0f, 16.75f, 3.0f)
+                    reflectiveCurveToRelative(-1.25f, 0.56f, -1.25f, 1.25f)
+                    verticalLineToRelative(6.65f)
+                    curveToRelative(0.0f, 1.67f, -1.13f, 3.19f, -2.77f, 3.52f)
+                    curveTo(10.48f, 14.89f, 8.5f, 13.17f, 8.5f, 11.0f)
+                    verticalLineTo(4.25f)
+                    curveTo(8.5f, 3.56f, 7.94f, 3.0f, 7.25f, 3.0f)
+                    reflectiveCurveTo(6.0f, 3.56f, 6.0f, 4.25f)
+                    verticalLineTo(11.0f)
+                    curveTo(6.0f, 14.57f, 9.13f, 17.42f, 12.79f, 16.95f)
+                    close()
+                    moveTo(5.0f, 20.0f)
+                    curveToRelative(0.0f, 0.55f, 0.45f, 1.0f, 1.0f, 1.0f)
+                    horizontalLineToRelative(12.0f)
+                    curveToRelative(0.55f, 0.0f, 1.0f, -0.45f, 1.0f, -1.0f)
+                    reflectiveCurveToRelative(-0.45f, -1.0f, -1.0f, -1.0f)
+                    horizontalLineTo(6.0f)
+                    curveTo(5.45f, 19.0f, 5.0f, 19.45f, 5.0f, 20.0f)
+                    close()
+                }
+            }
+        return _rounded_FormatUnderlined!!
+    }
+private var _rounded_FormatUnderlined: ImageVector? = null
+
+val Icons.Rounded.StrikethroughS: ImageVector
+    get() {
+        if (_rounded_StrikethroughS != null) return _rounded_StrikethroughS!!
+        _rounded_StrikethroughS =
+            materialIcon(name = "Rounded.StrikethroughS") {
+                materialPath {
+                    moveTo(7.24f, 8.75f)
+                    curveToRelative(-0.26f, -0.48f, -0.39f, -1.03f, -0.39f, -1.67f)
+                    curveToRelative(0.0f, -0.61f, 0.13f, -1.16f, 0.4f, -1.67f)
+                    curveToRelative(0.26f, -0.5f, 0.63f, -0.93f, 1.11f, -1.29f)
+                    curveToRelative(0.48f, -0.35f, 1.05f, -0.63f, 1.7f, -0.83f)
+                    curveToRelative(0.66f, -0.19f, 1.39f, -0.29f, 2.18f, -0.29f)
+                    curveToRelative(0.81f, 0.0f, 1.54f, 0.11f, 2.21f, 0.34f)
+                    curveToRelative(0.66f, 0.22f, 1.23f, 0.54f, 1.69f, 0.94f)
+                    curveToRelative(0.47f, 0.4f, 0.83f, 0.88f, 1.08f, 1.43f)
+                    curveToRelative(0.25f, 0.55f, 0.38f, 1.15f, 0.38f, 1.81f)
+                    horizontalLineToRelative(-3.01f)
+                    curveToRelative(0.0f, -0.31f, -0.05f, -0.59f, -0.15f, -0.85f)
+                    curveToRelative(-0.09f, -0.25f, -0.24f, -0.47f, -0.44f, -0.65f)
+                    curveToRelative(-0.2f, -0.18f, -0.45f, -0.31f, -0.75f, -0.4f)
+                    curveToRelative(-0.3f, -0.09f, -0.65f, -0.13f, -1.05f, -0.13f)
+                    curveToRelative(-0.38f, 0.0f, -0.72f, 0.04f, -1.01f, 0.11f)
+                    curveToRelative(-0.29f, 0.07f, -0.53f, 0.18f, -0.72f, 0.32f)
+                    curveToRelative(-0.19f, 0.14f, -0.33f, 0.3f, -0.42f, 0.49f)
+                    curveToRelative(-0.09f, 0.19f, -0.14f, 0.4f, -0.14f, 0.63f)
+                    curveToRelative(0.0f, 0.24f, 0.05f, 0.46f, 0.14f, 0.67f)
+                    curveToRelative(0.09f, 0.21f, 0.24f, 0.4f, 0.43f, 0.57f)
+                    horizontalLineTo(7.24f)
+                    close()
+                    moveTo(20.0f, 12.0f)
+                    horizontalLineTo(4.0f)
+                    curveToRelative(-0.55f, 0.0f, -1.0f, 0.45f, -1.0f, 1.0f)
+                    reflectiveCurveToRelative(0.45f, 1.0f, 1.0f, 1.0f)
+                    horizontalLineToRelative(16.0f)
+                    curveToRelative(0.55f, 0.0f, 1.0f, -0.45f, 1.0f, -1.0f)
+                    reflectiveCurveTo(20.55f, 12.0f, 20.0f, 12.0f)
+                    close()
+                    moveTo(14.37f, 15.96f)
+                    curveToRelative(0.18f, 0.21f, 0.31f, 0.46f, 0.39f, 0.74f)
+                    curveToRelative(0.08f, 0.28f, 0.12f, 0.57f, 0.12f, 0.87f)
+                    curveToRelative(0.0f, 0.33f, -0.06f, 0.63f, -0.18f, 0.9f)
+                    curveToRelative(-0.12f, 0.27f, -0.29f, 0.5f, -0.52f, 0.69f)
+                    curveToRelative(-0.23f, 0.19f, -0.51f, 0.34f, -0.84f, 0.45f)
+                    curveToRelative(-0.33f, 0.11f, -0.71f, 0.16f, -1.14f, 0.16f)
+                    curveToRelative(-0.46f, 0.0f, -0.87f, -0.06f, -1.24f, -0.19f)
+                    curveToRelative(-0.37f, -0.13f, -0.68f, -0.31f, -0.93f, -0.55f)
+                    curveToRelative(-0.25f, -0.24f, -0.44f, -0.52f, -0.57f, -0.85f)
+                    curveToRelative(-0.13f, -0.33f, -0.2f, -0.7f, -0.2f, -1.11f)
+                    horizontalLineTo(6.24f)
+                    curveToRelative(0.0f, 0.76f, 0.14f, 1.44f, 0.43f, 2.04f)
+                    curveToRelative(0.29f, 0.6f, 0.69f, 1.11f, 1.21f, 1.53f)
+                    curveToRelative(0.52f, 0.42f, 1.13f, 0.74f, 1.84f, 0.97f)
+                    curveToRelative(0.71f, 0.23f, 1.48f, 0.34f, 2.33f, 0.34f)
+                    curveToRelative(0.84f, 0.0f, 1.6f, -0.1f, 2.28f, -0.31f)
+                    curveToRelative(0.68f, -0.21f, 1.26f, -0.5f, 1.75f, -0.89f)
+                    curveToRelative(0.49f, -0.39f, 0.86f, -0.86f, 1.13f, -1.42f)
+                    curveToRelative(0.27f, -0.56f, 0.4f, -1.18f, 0.4f, -1.87f)
+                    curveToRelative(0.0f, -0.54f, -0.09f, -1.03f, -0.27f, -1.47f)
+                    horizontalLineTo(14.37f)
+                    close()
+                }
+            }
+        return _rounded_StrikethroughS!!
+    }
+private var _rounded_StrikethroughS: ImageVector? = null
+
+val Icons.Rounded.FormatListNumbered: ImageVector
+    get() {
+        if (_rounded_FormatListNumbered != null) return _rounded_FormatListNumbered!!
+        _rounded_FormatListNumbered =
+            materialIcon(name = "Rounded.FormatListNumbered") {
+                materialPath {
+                    moveTo(2.0f, 17.0f)
+                    horizontalLineToRelative(2.0f)
+                    verticalLineToRelative(0.5f)
+                    horizontalLineTo(3.5f)
+                    curveToRelative(-0.28f, 0.0f, -0.5f, 0.22f, -0.5f, 0.5f)
+                    reflectiveCurveToRelative(0.22f, 0.5f, 0.5f, 0.5f)
+                    horizontalLineTo(4.0f)
+                    verticalLineTo(19.0f)
+                    horizontalLineTo(2.0f)
+                    verticalLineToRelative(1.0f)
+                    horizontalLineToRelative(3.0f)
+                    verticalLineToRelative(-4.0f)
+                    horizontalLineTo(2.0f)
+                    verticalLineTo(17.0f)
+                    close()
+                    moveTo(3.0f, 8.0f)
+                    horizontalLineToRelative(1.0f)
+                    verticalLineTo(4.0f)
+                    horizontalLineTo(2.0f)
+                    verticalLineToRelative(1.0f)
+                    horizontalLineToRelative(1.0f)
+                    verticalLineTo(8.0f)
+                    close()
+                    moveTo(2.0f, 11.0f)
+                    horizontalLineToRelative(1.8f)
+                    lineTo(2.0f, 13.1f)
+                    verticalLineTo(14.0f)
+                    horizontalLineToRelative(3.0f)
+                    verticalLineToRelative(-1.0f)
+                    horizontalLineTo(3.2f)
+                    lineTo(5.0f, 10.9f)
+                    verticalLineTo(10.0f)
+                    horizontalLineTo(2.0f)
+                    verticalLineTo(11.0f)
+                    close()
+                    moveTo(8.0f, 5.0f)
+                    curveTo(7.45f, 5.0f, 7.0f, 5.45f, 7.0f, 6.0f)
+                    reflectiveCurveToRelative(0.45f, 1.0f, 1.0f, 1.0f)
+                    horizontalLineToRelative(12.0f)
+                    curveToRelative(0.55f, 0.0f, 1.0f, -0.45f, 1.0f, -1.0f)
+                    reflectiveCurveToRelative(-0.45f, -1.0f, -1.0f, -1.0f)
+                    horizontalLineTo(8.0f)
+                    close()
+                    moveTo(8.0f, 11.0f)
+                    curveToRelative(-0.55f, 0.0f, -1.0f, 0.45f, -1.0f, 1.0f)
+                    reflectiveCurveToRelative(0.45f, 1.0f, 1.0f, 1.0f)
+                    horizontalLineToRelative(12.0f)
+                    curveToRelative(0.55f, 0.0f, 1.0f, -0.45f, 1.0f, -1.0f)
+                    reflectiveCurveToRelative(-0.45f, -1.0f, -1.0f, -1.0f)
+                    horizontalLineTo(8.0f)
+                    close()
+                    moveTo(8.0f, 17.0f)
+                    curveToRelative(-0.55f, 0.0f, -1.0f, 0.45f, -1.0f, 1.0f)
+                    reflectiveCurveToRelative(0.45f, 1.0f, 1.0f, 1.0f)
+                    horizontalLineToRelative(12.0f)
+                    curveToRelative(0.55f, 0.0f, 1.0f, -0.45f, 1.0f, -1.0f)
+                    reflectiveCurveToRelative(-0.45f, -1.0f, -1.0f, -1.0f)
+                    horizontalLineTo(8.0f)
+                    close()
+                }
+            }
+        return _rounded_FormatListNumbered!!
+    }
+private var _rounded_FormatListNumbered: ImageVector? = null
+
+val Icons.Rounded.FormatColorText: ImageVector
+    get() {
+        if (_rounded_FormatColorText != null) return _rounded_FormatColorText!!
+        _rounded_FormatColorText =
+            materialIcon(name = "Rounded.FormatColorText") {
+                materialPath {
+                    moveTo(2.0f, 20.0f)
+                    horizontalLineToRelative(20.0f)
+                    curveToRelative(0.55f, 0.0f, 1.0f, 0.45f, 1.0f, 1.0f)
+                    reflectiveCurveToRelative(-0.45f, 1.0f, -1.0f, 1.0f)
+                    horizontalLineTo(2.0f)
+                    curveToRelative(-0.55f, 0.0f, -1.0f, -0.45f, -1.0f, -1.0f)
+                    reflectiveCurveTo(1.45f, 20.0f, 2.0f, 20.0f)
+                    close()
+                    moveTo(6.49f, 17.0f)
+                    curveToRelative(0.44f, 0.0f, 0.83f, -0.28f, 0.98f, -0.7f)
+                    lineToRelative(1.03f, -2.8f)
+                    horizontalLineToRelative(7.0f)
+                    lineToRelative(1.03f, 2.8f)
+                    curveToRelative(0.15f, 0.42f, 0.54f, 0.7f, 0.98f, 0.7f)
+                    curveToRelative(0.72f, 0.0f, 1.22f, -0.72f, 0.96f, -1.39f)
+                    lineToRelative(-4.84f, -12.66f)
+                    curveTo(13.4f, 2.38f, 12.86f, 2.0f, 12.25f, 2.0f)
+                    horizontalLineToRelative(-0.5f)
+                    curveToRelative(-0.61f, 0.0f, -1.15f, 0.38f, -1.38f, 0.95f)
+                    lineTo(5.53f, 15.61f)
+                    curveTo(5.27f, 16.28f, 5.77f, 17.0f, 6.49f, 17.0f)
+                    close()
+                    moveTo(12.0f, 5.47f)
+                    lineToRelative(2.62f, 6.53f)
+                    horizontalLineTo(9.38f)
+                    lineTo(12.0f, 5.47f)
+                    close()
+                }
+            }
+        return _rounded_FormatColorText!!
+    }
+private var _rounded_FormatColorText: ImageVector? = null

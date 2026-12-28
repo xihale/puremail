@@ -229,11 +229,15 @@ fn builds_multipart_mixed_with_attachments() {
             filename: "devis.pdf".into(),
             mime_type: "application/pdf".into(),
             bytes: vec![7; 4_000],
+            content_id: None,
+            is_inline: false,
         },
         AttachmentContent {
             filename: "photo.jpg".into(),
             mime_type: "image/jpeg".into(),
             bytes: vec![1, 2, 3],
+            content_id: None,
+            is_inline: false,
         },
     ]);
     let rendered = render(&raw).unwrap();
@@ -264,6 +268,8 @@ fn keeps_non_ascii_and_slashed_filenames() {
         filename: "Facture n°12/2026.pdf".into(),
         mime_type: "application/pdf".into(),
         bytes: vec![0; 10],
+        content_id: None,
+        is_inline: false,
     }]);
     assert_eq!(
         render(&raw).unwrap().attachments[0].filename,
@@ -277,6 +283,8 @@ fn an_unknown_mime_type_is_sent_as_octet_stream() {
         filename: "notes".into(),
         mime_type: "not a type".into(),
         bytes: vec![0; 10],
+        content_id: None,
+        is_inline: false,
     }]);
     assert_eq!(
         render(&raw).unwrap().attachments[0].mime_type,
@@ -470,6 +478,8 @@ fn keeps_the_calendar_reply_next_to_attachments() {
         filename: "agenda.pdf".into(),
         mime_type: "application/pdf".into(),
         bytes: b"%PDF-1.7".to_vec(),
+        content_id: None,
+        is_inline: false,
     }]);
     assert!(raw.contains("Content-Type: multipart/mixed"));
     let body = render(raw.as_bytes()).unwrap();
@@ -710,6 +720,8 @@ fn read_message_with_attachments_parses_once_for_multiple_attachments() {
                 filename: format!("file-{i}.bin"),
                 mime_type: "application/octet-stream".into(),
                 bytes: vec![i as u8 + 1; 4096],
+                content_id: None,
+                is_inline: false,
             })
             .collect(),
         calendar: None,
@@ -987,4 +999,131 @@ fn build_message_rejects_invalid_reply_to_address() {
         draft: false,
     });
     assert!(matches!(result, Err(Error::InvalidInput(_))));
+}
+
+#[test]
+fn builds_multipart_alternative_related_for_inline_images_without_mixed() {
+    // 1x1 PNG
+    let png_bytes: Vec<u8> = vec![
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F,
+        0x15, 0xC4, 0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x00,
+        0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00, 0x00, 0x00, 0x00, 0x49,
+        0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+    ];
+    let cid = "receipt-1@puremail.local";
+    let built = build_message(OutgoingMessage {
+        message_id: "inline-only@example.com",
+        from: &Address {
+            name: Some("Alex".into()),
+            email: "alex@example.com".into(),
+        },
+        reply_to: None,
+        to: &[Address {
+            name: Some("Maya".into()),
+            email: "maya@example.com".into(),
+        }],
+        cc: &[],
+        bcc: &[],
+        subject: "Inline receipt",
+        body_text: "Here is the receipt.\n\n[Image: receipt.png]",
+        body_html: Some(
+            "<p>Here is the receipt.</p><p><img src=\"cid:receipt-1@puremail.local\" alt=\"receipt.png\" /></p>",
+        ),
+        in_reply_to: None,
+        references: &[],
+        attachments: vec![AttachmentContent {
+            filename: "receipt.png".into(),
+            mime_type: "image/png".into(),
+            bytes: png_bytes,
+            content_id: Some(cid.into()),
+            is_inline: true,
+        }],
+        calendar: None,
+        draft: false,
+    })
+    .unwrap();
+
+    let raw_str = String::from_utf8_lossy(&built.raw);
+    assert!(raw_str.contains("multipart/alternative"), "{raw_str}");
+    assert!(raw_str.contains("multipart/related"), "{raw_str}");
+    assert!(!raw_str.contains("multipart/mixed"), "{raw_str}");
+    assert!(
+        raw_str.contains("Content-ID: <receipt-1@puremail.local>")
+            || raw_str.contains("Content-Id: <receipt-1@puremail.local>"),
+        "{raw_str}"
+    );
+    assert!(raw_str.contains("Content-Disposition: inline"), "{raw_str}");
+
+    let rendered = render(&built.raw).unwrap();
+    let html = rendered.html.expect("html body");
+    assert!(html.contains("data:image/png;base64,"), "{html}");
+    assert!(!html.contains("cid:receipt-1@puremail.local"), "{html}");
+    assert!(
+        rendered.attachments.is_empty(),
+        "inline image must not appear as duplicate file attachment: {:?}",
+        rendered.attachments
+    );
+}
+
+#[test]
+fn builds_multipart_mixed_wrapping_alternative_related_when_regular_attachments_exist() {
+    let png_bytes: Vec<u8> = vec![
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F,
+        0x15, 0xC4, 0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x00,
+        0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00, 0x00, 0x00, 0x00, 0x49,
+        0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+    ];
+    let built = build_message(OutgoingMessage {
+        message_id: "inline-and-file@example.com",
+        from: &Address {
+            name: Some("Alex".into()),
+            email: "alex@example.com".into(),
+        },
+        reply_to: None,
+        to: &[Address {
+            name: Some("Maya".into()),
+            email: "maya@example.com".into(),
+        }],
+        cc: &[],
+        bcc: &[],
+        subject: "Q4 notes",
+        body_text: "See photo [Image: desk.png] and attached PDF.",
+        body_html: Some(
+            "<p>See photo</p><p><img src=\"cid:desk-1@puremail.local\" alt=\"desk.png\" /></p>",
+        ),
+        in_reply_to: None,
+        references: &[],
+        attachments: vec![
+            AttachmentContent {
+                filename: "desk.png".into(),
+                mime_type: "image/png".into(),
+                bytes: png_bytes,
+                content_id: Some("desk-1@puremail.local".into()),
+                is_inline: true,
+            },
+            AttachmentContent {
+                filename: "Q4-plan.pdf".into(),
+                mime_type: "application/pdf".into(),
+                bytes: b"%PDF-1.7".to_vec(),
+                content_id: None,
+                is_inline: false,
+            },
+        ],
+        calendar: None,
+        draft: false,
+    })
+    .unwrap();
+
+    let raw_str = String::from_utf8_lossy(&built.raw);
+    assert!(raw_str.contains("multipart/mixed"), "{raw_str}");
+    assert!(raw_str.contains("multipart/alternative"), "{raw_str}");
+    assert!(raw_str.contains("multipart/related"), "{raw_str}");
+
+    let rendered = render(&built.raw).unwrap();
+    let html = rendered.html.expect("html body");
+    assert!(html.contains("data:image/png;base64,"), "{html}");
+    assert_eq!(rendered.attachments.len(), 1);
+    assert_eq!(rendered.attachments[0].filename, "Q4-plan.pdf");
 }

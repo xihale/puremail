@@ -187,6 +187,7 @@ pub struct Account {
     pub smtp: ServerEndpoint,
     pub color: u32,
     pub authentication: Authentication,
+    pub sync_window_days: u32,
 }
 
 #[derive(Debug, Clone, Copy, uniffi::Enum)]
@@ -491,6 +492,8 @@ pub struct Mailbox {
     pub total_count: u32,
     pub unread_count: u32,
     pub remote_unfetched_unread: u32,
+    pub sync_in_background: bool,
+    pub notify_new_mail: bool,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -1008,6 +1011,8 @@ pub struct OutgoingAttachment {
     pub path: String,
     pub filename: String,
     pub mime_type: String,
+    pub content_id: Option<String>,
+    pub is_inline: bool,
 }
 
 impl From<mail_model::OutgoingAttachment> for OutgoingAttachment {
@@ -1016,6 +1021,8 @@ impl From<mail_model::OutgoingAttachment> for OutgoingAttachment {
             path: attachment.path,
             filename: attachment.filename,
             mime_type: attachment.mime_type,
+            content_id: attachment.content_id,
+            is_inline: attachment.is_inline,
         }
     }
 }
@@ -1518,6 +1525,7 @@ impl From<mail_model::Account> for Account {
             smtp: account.smtp.into(),
             color: account.color,
             authentication: account.authentication.into(),
+            sync_window_days: account.sync_window_days,
         }
     }
 }
@@ -1573,6 +1581,8 @@ impl From<mail_model::Mailbox> for Mailbox {
             total_count: mailbox.total_count,
             unread_count: mailbox.unread_count,
             remote_unfetched_unread: mailbox.remote_unfetched_unread,
+            sync_in_background: mailbox.sync_in_background,
+            notify_new_mail: mailbox.notify_new_mail,
         }
     }
 }
@@ -1614,6 +1624,8 @@ fn model_draft(draft: Draft) -> CoreResult<mail_model::Draft> {
                 path: attachment.path,
                 filename: attachment.filename,
                 mime_type: attachment.mime_type,
+                content_id: attachment.content_id,
+                is_inline: attachment.is_inline,
             })
             .collect(),
         from: draft.from.map(Into::into),
@@ -2147,6 +2159,30 @@ impl MailCore {
     pub async fn set_account_color(&self, account_id: String, color: u32) -> CoreResult<()> {
         self.blocking(move |engine| engine.set_account_color(&account_id, color))
             .await
+    }
+
+    pub async fn set_account_sync_window(
+        &self,
+        account_id: String,
+        sync_window_days: u32,
+    ) -> CoreResult<()> {
+        self.blocking(move |engine| engine.set_account_sync_window(&account_id, sync_window_days))
+            .await
+    }
+
+    pub async fn set_mailbox_sync_preferences(
+        &self,
+        mailbox_id: String,
+        sync_in_background: bool,
+        notify_new_mail: bool,
+    ) -> CoreResult<Mailbox> {
+        let mailbox_id = parse_id(&mailbox_id)?;
+        self.blocking(move |engine| {
+            engine
+                .set_mailbox_sync_preferences(mailbox_id, sync_in_background, notify_new_mail)
+                .map(Mailbox::from)
+        })
+        .await
     }
 
     pub async fn remove_account(&self, account_id: String) -> CoreResult<()> {

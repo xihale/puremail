@@ -346,6 +346,7 @@ mod tests {
             created_at: 1,
             authentication: Authentication::Password,
             oauth_server: None,
+            sync_window_days: mail_model::DEFAULT_SYNC_WINDOW_DAYS,
         };
         store.insert_account(&account).expect("insert account");
         account.id

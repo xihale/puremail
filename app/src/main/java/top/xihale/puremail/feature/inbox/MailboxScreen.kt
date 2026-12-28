@@ -3429,11 +3429,11 @@ private fun SheetPaperItem(
 
 @Composable
 internal fun PinnedSectionHeader(
+    modifier: Modifier = Modifier,
     count: Int,
     expanded: Boolean,
     collapsible: Boolean = true,
     onToggle: () -> Unit,
-    modifier: Modifier = Modifier,
 ) {
     val reduceMotion = LocalReduceMotion.current
     val targetRotation = if (expanded) 0f else -90f

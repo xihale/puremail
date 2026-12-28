@@ -118,6 +118,7 @@ data class Account(
     val smtp: ServerEndpoint,
     val color: Long,
     val authentication: Authentication,
+    val syncWindowDays: Int = 30,
 )
 
 enum class MailboxRole {
@@ -142,6 +143,8 @@ data class Mailbox(
     val totalCount: Int = 0,
     val unreadCount: Int = 0,
     val remoteUnfetchedUnread: Int = 0,
+    val syncInBackground: Boolean = false,
+    val notifyNewMail: Boolean = false,
 )
 
 data class Address(
@@ -445,6 +448,8 @@ data class OutgoingAttachment(
     val path: String,
     val filename: String,
     val mimeType: String,
+    val contentId: String? = null,
+    val isInline: Boolean = false,
 )
 
 data class Draft(

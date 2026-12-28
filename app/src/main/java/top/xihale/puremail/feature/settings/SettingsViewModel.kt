@@ -20,6 +20,7 @@ import top.xihale.puremail.R
 import top.xihale.puremail.core.Account
 import top.xihale.puremail.core.Category
 import top.xihale.puremail.core.DeliveryMode
+import top.xihale.puremail.core.Mailbox
 import top.xihale.puremail.core.ServerConfig
 import top.xihale.puremail.core.SignInRequest
 import top.xihale.puremail.core.StreamRule
@@ -67,6 +68,7 @@ class SettingsViewModel(
     private val transientState = MutableStateFlow(TransientState())
 
     val accountAvatars: StateFlow<Map<String, String>> = mailRepository.accountAvatars
+    val mailboxes: StateFlow<List<Mailbox>> = mailRepository.mailboxes
 
     val uiState: StateFlow<SettingsUiState> =
         combine(
@@ -829,6 +831,51 @@ class SettingsViewModel(
 
     fun clearConnectionDiagnostics() {
         transientState.update { it.copy(connectionDiagnostics = null) }
+    }
+
+    fun setAccountSyncWindow(
+        accountId: String,
+        syncWindowDays: Int,
+    ) {
+        viewModelScope.launch {
+            runSuspendCatching {
+                mailRepository.setAccountSyncWindow(accountId, syncWindowDays)
+            }.onFailure { err ->
+                Log.w(TAG, "Failed to update account sync window: ${err.message}", err)
+                val mapped = UserFacingErrorMapper.map(err, fallbackRes = R.string.account_sync_error_update_failed)
+                transientState.update {
+                    it.copy(
+                        error = null,
+                        errorRes = mapped.messageRes,
+                    )
+                }
+            }
+        }
+    }
+
+    fun setMailboxSyncPreferences(
+        mailboxId: String,
+        syncInBackground: Boolean,
+        notifyNewMail: Boolean,
+    ) {
+        viewModelScope.launch {
+            runSuspendCatching {
+                mailRepository.setMailboxSyncPreferences(
+                    mailboxId = mailboxId,
+                    syncInBackground = syncInBackground,
+                    notifyNewMail = notifyNewMail,
+                )
+            }.onFailure { err ->
+                Log.w(TAG, "Failed to update mailbox sync preferences: ${err.message}", err)
+                val mapped = UserFacingErrorMapper.map(err, fallbackRes = R.string.account_sync_error_update_failed)
+                transientState.update {
+                    it.copy(
+                        error = null,
+                        errorRes = mapped.messageRes,
+                    )
+                }
+            }
+        }
     }
 
     fun clearStatusAndError() {

@@ -159,6 +159,8 @@ pub struct AccountConfig {
     pub smtp: ServerEndpoint,
 }
 
+pub const DEFAULT_SYNC_WINDOW_DAYS: u32 = 30;
+
 #[derive(Debug, Clone)]
 pub struct Account {
     pub id: String,
@@ -172,6 +174,7 @@ pub struct Account {
     pub created_at: i64,
     pub authentication: Authentication,
     pub oauth_server: Option<OAuthServer>,
+    pub sync_window_days: u32,
 }
 
 impl Account {
@@ -242,6 +245,8 @@ pub struct Mailbox {
     pub total_count: u32,
     pub unread_count: u32,
     pub remote_unfetched_unread: u32,
+    pub sync_in_background: bool,
+    pub notify_new_mail: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -599,6 +604,8 @@ pub struct OutgoingAttachment {
     pub path: String,
     pub filename: String,
     pub mime_type: String,
+    pub content_id: Option<String>,
+    pub is_inline: bool,
 }
 
 #[derive(Debug, Clone)]

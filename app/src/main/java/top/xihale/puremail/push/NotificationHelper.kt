@@ -1128,6 +1128,7 @@ class NotificationHelper(
             .setAutoCancel(true)
             .build()
     }
+
     private fun buildPublicRedactedNotification(
         count: Int,
         channelId: String = CHANNEL_NEW_MAIL,

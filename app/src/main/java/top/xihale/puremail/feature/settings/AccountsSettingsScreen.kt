@@ -96,6 +96,7 @@ import top.xihale.puremail.ui.icons.Dns
 import top.xihale.puremail.ui.icons.ErrorOutline
 import top.xihale.puremail.ui.icons.NotificationsActive
 import top.xihale.puremail.ui.icons.NotificationsOff
+import top.xihale.puremail.ui.icons.Sync
 import top.xihale.puremail.ui.icons.Tune
 
 /**
@@ -254,6 +255,7 @@ fun AccountDetailSettingsScreen(
     onOpenIdentity: (accountId: String) -> Unit,
     onOpenServers: (accountId: String) -> Unit,
     modifier: Modifier = Modifier,
+    onOpenSyncFolders: (accountId: String) -> Unit = {},
     reauthCallbackUrl: String? = null,
     onReauthStarted: (accountId: String) -> Unit = {},
     onReauthCallbackConsumed: () -> Unit = {},
@@ -546,7 +548,7 @@ fun AccountDetailSettingsScreen(
             SectionHeader(stringResource(R.string.account_section_configuration))
             val isAccountSilenced = account.id in state.settings.silencedAccountIds
             SectionCard(
-                itemCount = 4,
+                itemCount = 5,
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             ) { index ->
                 when (index) {
@@ -585,6 +587,15 @@ fun AccountDetailSettingsScreen(
                     }
 
                     2 -> {
+                        SectionItem(
+                            title = stringResource(R.string.account_sync_folders_title),
+                            subtitle = formatSyncPeriodSummary(account.syncWindowDays),
+                            icon = Icons.Rounded.Sync,
+                            onClick = { onOpenSyncFolders(account.id) },
+                        )
+                    }
+
+                    3 -> {
                         SectionItem(
                             title = stringResource(R.string.account_notifications_title),
                             subtitle =

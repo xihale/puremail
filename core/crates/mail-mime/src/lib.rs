@@ -874,6 +874,8 @@ pub struct AttachmentContent {
     pub filename: String,
     pub mime_type: String,
     pub bytes: Vec<u8>,
+    pub content_id: Option<String>,
+    pub is_inline: bool,
 }
 
 pub struct BuiltMessage {
@@ -882,15 +884,61 @@ pub struct BuiltMessage {
     pub recipients: Vec<String>,
 }
 
+fn normalized_content_id(raw: &str) -> Option<String> {
+    let trimmed = raw
+        .trim()
+        .trim_start_matches('<')
+        .trim_end_matches('>')
+        .trim();
+    if trimmed.is_empty() || trimmed.chars().any(char::is_control) {
+        return None;
+    }
+    Some(trimmed.to_owned())
+}
+
+fn build_html_part(html: &str, inline_attachments: Vec<AttachmentContent>) -> Result<HtmlBodyPart> {
+    if inline_attachments.is_empty() {
+        return Ok(HtmlBodyPart::Single(SinglePart::html(html.to_owned())));
+    }
+    let mut related = MultiPart::related().singlepart(SinglePart::html(html.to_owned()));
+    for attachment in inline_attachments {
+        let content_type = ContentType::parse(&attachment.mime_type)
+            .unwrap_or_else(|_| ContentType::parse("application/octet-stream").unwrap());
+        let cid = attachment
+            .content_id
+            .as_deref()
+            .and_then(normalized_content_id)
+            .ok_or_else(|| Error::InvalidInput("missing inline content_id".into()))?;
+        related = related
+            .singlepart(LettreAttachment::new_inline(cid).body(attachment.bytes, content_type));
+    }
+    Ok(HtmlBodyPart::Related(related))
+}
+
+enum HtmlBodyPart {
+    Single(SinglePart),
+    Related(MultiPart),
+}
+
 fn alternative_body(
     text: &str,
     html: Option<&str>,
+    inline_attachments: Vec<AttachmentContent>,
     calendar: Option<&str>,
 ) -> Result<Option<MultiPart>> {
+    let html_part = match html {
+        Some(html) => Some(build_html_part(html, inline_attachments)?),
+        None => None,
+    };
     let Some(calendar) = calendar else {
-        return Ok(
-            html.map(|html| MultiPart::alternative_plain_html(text.to_owned(), html.to_owned()))
-        );
+        return Ok(html_part.map(|part| match part {
+            HtmlBodyPart::Single(single) => MultiPart::alternative()
+                .singlepart(SinglePart::plain(text.to_owned()))
+                .singlepart(single),
+            HtmlBodyPart::Related(related) => MultiPart::alternative()
+                .singlepart(SinglePart::plain(text.to_owned()))
+                .multipart(related),
+        }));
     };
     let method = calendar
         .lines()
@@ -902,8 +950,11 @@ fn alternative_body(
         ContentType::parse(&format!("text/calendar; charset=UTF-8; method={method}"))
             .map_err(|error| Error::InvalidInput(error.to_string()))?;
     let mut alternative = MultiPart::alternative().singlepart(SinglePart::plain(text.to_owned()));
-    if let Some(html) = html {
-        alternative = alternative.singlepart(SinglePart::html(html.to_owned()));
+    if let Some(part) = html_part {
+        alternative = match part {
+            HtmlBodyPart::Single(single) => alternative.singlepart(single),
+            HtmlBodyPart::Related(related) => alternative.multipart(related),
+        };
     }
     Ok(Some(
         alternative.singlepart(
@@ -950,9 +1001,31 @@ pub fn build_message(outgoing: OutgoingMessage) -> Result<BuiltMessage> {
             .join(" ");
         builder = builder.references(references);
     }
+    let has_html = outgoing.body_html.is_some();
+    let mut inline_attachments = Vec::new();
+    let mut regular_attachments = Vec::new();
+    for attachment in outgoing.attachments {
+        if has_html
+            && attachment.is_inline
+            && attachment
+                .content_id
+                .as_deref()
+                .and_then(normalized_content_id)
+                .is_some()
+        {
+            inline_attachments.push(attachment);
+        } else {
+            regular_attachments.push(attachment);
+        }
+    }
     let text = outgoing.body_text.to_owned();
-    let alternative = alternative_body(&text, outgoing.body_html, outgoing.calendar)?;
-    let message = if outgoing.attachments.is_empty() {
+    let alternative = alternative_body(
+        &text,
+        outgoing.body_html,
+        inline_attachments,
+        outgoing.calendar,
+    )?;
+    let message = if regular_attachments.is_empty() {
         match alternative {
             Some(alternative) => builder.multipart(alternative),
             None => builder.header(ContentType::TEXT_PLAIN).body(text),
@@ -962,8 +1035,7 @@ pub fn build_message(outgoing: OutgoingMessage) -> Result<BuiltMessage> {
             Some(alternative) => MultiPart::mixed().multipart(alternative),
             None => MultiPart::mixed().singlepart(SinglePart::plain(text)),
         };
-        let parts = outgoing
-            .attachments
+        let parts = regular_attachments
             .into_iter()
             .fold(body, |parts, attachment| {
                 let content_type = ContentType::parse(&attachment.mime_type)

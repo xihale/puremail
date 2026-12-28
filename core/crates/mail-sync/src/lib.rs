@@ -476,6 +476,7 @@ impl Engine {
             created_at: now_millis(),
             authentication: Authentication::Password,
             oauth_server: None,
+            sync_window_days: mail_model::DEFAULT_SYNC_WINDOW_DAYS,
         };
         self.register(&account, secret, None).await?;
         if let Some(smtp_secret) = smtp_secret {
@@ -838,6 +839,7 @@ impl Engine {
             created_at: now_millis(),
             authentication,
             oauth_server: pending.sign_in.server,
+            sync_window_days: mail_model::DEFAULT_SYNC_WINDOW_DAYS,
         };
         self.register(
             &account,
@@ -1082,6 +1084,47 @@ impl Engine {
         self.store.set_account_color(account_id, color)?;
         self.events.emit(CoreEvent::AccountsChanged);
         Ok(())
+    }
+
+    pub fn set_account_sync_window(&self, account_id: &str, sync_window_days: u32) -> Result<()> {
+        let widened = self
+            .store
+            .set_account_sync_window_days(account_id, sync_window_days)?;
+        self.events.emit(CoreEvent::AccountsChanged);
+        if widened {
+            self.dispatch(
+                account_id,
+                Command::Sync {
+                    mailbox_ids: None,
+                    force: true,
+                },
+            );
+        }
+        Ok(())
+    }
+
+    pub fn set_mailbox_sync_preferences(
+        &self,
+        mailbox_id: i64,
+        sync_in_background: bool,
+        notify_new_mail: bool,
+    ) -> Result<Mailbox> {
+        let (updated, sync_newly_enabled) = self.store.set_mailbox_sync_preferences(
+            mailbox_id,
+            sync_in_background,
+            notify_new_mail,
+        )?;
+        self.events.mailboxes_changed([updated.id]);
+        if sync_newly_enabled {
+            self.dispatch(
+                &updated.account_id,
+                Command::Sync {
+                    mailbox_ids: Some(vec![updated.id]),
+                    force: true,
+                },
+            );
+        }
+        Ok(updated)
     }
 
     pub fn remove_account(&self, account_id: &str) -> Result<()> {
@@ -3058,6 +3101,8 @@ fn read_attachments(attachments: &[OutgoingAttachment]) -> Result<Vec<Attachment
                 filename: attachment.filename.clone(),
                 mime_type: attachment.mime_type.clone(),
                 bytes: std::fs::read(&attachment.path).map_err(|_| unreadable(attachment))?,
+                content_id: attachment.content_id.clone(),
+                is_inline: attachment.is_inline,
             })
         })
         .collect()
@@ -3285,6 +3330,8 @@ fn reconstruct_draft_from_outbox(
             path,
             filename: attachment.filename,
             mime_type: attachment.mime_type,
+            content_id: None,
+            is_inline: false,
         });
     }
 

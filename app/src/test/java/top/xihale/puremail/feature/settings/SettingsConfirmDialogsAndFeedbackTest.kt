@@ -217,8 +217,13 @@ class SettingsConfirmDialogsAndFeedbackTest {
         val confirmLabel = context.getString(R.string.account_remove_confirm)
         val cancelLabel = context.getString(R.string.common_cancel)
         val removedFeedback = context.getString(R.string.settings_status_alias_removed)
+        val aliasPill = context.getString(R.string.account_identity_pill_format, "Support", "support@example.com")
 
-        composeRule.onNodeWithContentDescription(removeCd).performScrollTo().performClick()
+        // Select the non-primary alias so its remove action becomes visible
+        composeRule.onNodeWithText(aliasPill).performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(removeCd).performScrollTo().performClick()
         composeRule.onNodeWithText(dialogTitle).assertIsDisplayed()
 
         // Cancel leaves alias intact
@@ -231,7 +236,7 @@ class SettingsConfirmDialogsAndFeedbackTest {
         )
 
         // Confirm removes alias and displays localized snackbar
-        composeRule.onNodeWithContentDescription(removeCd).performScrollTo().performClick()
+        composeRule.onNodeWithText(removeCd).performScrollTo().performClick()
         composeRule.onNodeWithText(confirmLabel).performClick()
         composeRule.waitForIdle()
 

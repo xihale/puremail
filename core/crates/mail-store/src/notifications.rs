@@ -327,7 +327,7 @@ impl Store {
                          JOIN json_each(?1) ids ON e.id = ids.value
                          JOIN email_mailbox em ON em.email_id = e.id
                          JOIN mailbox m ON m.id = em.mailbox_id
-                         WHERE m.role = 'inbox' AND em.is_seen = 0",
+                         WHERE (m.role = 'inbox' OR m.notify_new_mail = 1) AND em.is_seen = 0",
                     )
                     .storage()?;
                 stmt.query_map([ids_json], |row| row.get(0))

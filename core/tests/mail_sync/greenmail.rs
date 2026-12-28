@@ -465,6 +465,8 @@ async fn sends_an_attachment_that_arrives_intact() {
         path: file.to_string_lossy().into_owned(),
         filename: "relevé.pdf".into(),
         mime_type: "application/pdf".into(),
+        content_id: None,
+        is_inline: false,
     }];
     engine.send(message).unwrap();
 
@@ -1270,6 +1272,7 @@ async fn updates_the_servers_of_an_account_only_once_they_sign_in() {
         created_at: 0,
         authentication: mail_model::Authentication::Password,
         oauth_server: None,
+        sync_window_days: mail_model::DEFAULT_SYNC_WINDOW_DAYS,
     };
     mail_store::Store::open(&directory.join("mail.db"))
         .unwrap()

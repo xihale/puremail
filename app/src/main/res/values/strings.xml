@@ -175,6 +175,11 @@
     <string name="compose_staging_close_message">Attachments are still being copied. Leaving now will cancel the remaining files.</string>
     <string name="compose_staging_close_cancel_and_leave">Cancel &amp; leave</string>
     <string name="compose_staging_close_keep_waiting">Keep waiting</string>
+    <string name="compose_forgotten_attachment_send_title">Send without attachment?</string>
+    <string name="compose_forgotten_attachment_schedule_title">Schedule without attachment?</string>
+    <string name="compose_forgotten_attachment_message">Your message mentions an attachment, but no files are attached.</string>
+    <string name="compose_forgotten_attachment_send_anyway">Send anyway</string>
+    <string name="compose_forgotten_attachment_schedule_anyway">Schedule anyway</string>
     <string name="compose_attachments_mixed_summary" tools:ignore="PluralsCandidate">%1$d ready · %2$d attaching · %3$s / 25 MB</string>
     <string name="compose_attachment_staging_starting">Attaching…</string>
     <string name="compose_cancel_staging_attachment">Cancel attaching %1$s</string>
@@ -191,6 +196,12 @@
     <string name="compose_title_draft">Draft</string>
     <string name="compose_close">Close</string>
     <string name="compose_attach_file">Attach file</string>
+    <string name="compose_insert_photo">Insert photo</string>
+    <string name="compose_remove_inline_photo">Remove photo</string>
+    <string name="compose_resize_inline_photo">Resize photo</string>
+    <string name="compose_inline_image_size_small">Small</string>
+    <string name="compose_inline_image_size_medium">Medium</string>
+    <string name="compose_inline_image_size_full">Full width</string>
     <string name="compose_send">Send</string>
     <string name="compose_preparing_message">Preparing message…</string>
     <string name="compose_dismiss_error">Dismiss error</string>
@@ -234,7 +245,16 @@
     <string name="compose_attachment_unknown_type">Unknown file type</string>
     <string name="compose_format_bold">Bold</string>
     <string name="compose_format_italic">Italic</string>
+    <string name="compose_format_underline">Underline</string>
+    <string name="compose_format_strikethrough">Strikethrough</string>
     <string name="compose_format_bullet_list">Bullet list</string>
+    <string name="compose_format_numbered_list">Numbered list</string>
+    <string name="compose_format_text_color">Text color</string>
+    <string name="compose_text_color_default">Default ink</string>
+    <string name="compose_text_color_blue">Inbox Blue</string>
+    <string name="compose_text_color_teal">Sage Teal</string>
+    <string name="compose_text_color_amber">Warm Amber</string>
+    <string name="compose_text_color_coral">Alert Coral</string>
     <string name="compose_format_insert_link">Insert link</string>
     <string name="compose_link_dialog_title">Insert link</string>
     <string name="compose_link_text_label">Text</string>
@@ -1749,4 +1769,31 @@
         <item quantity="one">Applied to %1$d Inbox message</item>
         <item quantity="other">Applied to %1$d Inbox messages</item>
     </plurals>
+    <string name="account_sync_folders_title">Sync &amp; folders</string>
+    <string name="account_sync_history_section">Sync history</string>
+    <string name="account_sync_period_title">Sync period</string>
+    <string name="account_sync_period_1_day">1 day</string>
+    <string name="account_sync_period_7_days">7 days</string>
+    <string name="account_sync_period_14_days">14 days</string>
+    <string name="account_sync_period_30_days">30 days</string>
+    <string name="account_sync_period_90_days">90 days</string>
+    <string name="account_sync_period_180_days">180 days</string>
+    <string name="account_sync_period_1_year">1 year</string>
+    <string name="account_sync_period_all">All mail</string>
+    <string name="account_sync_period_summary_all">All mail</string>
+    <string name="account_sync_period_summary_1_day">Last 1 day</string>
+    <string name="account_sync_period_summary_1_year">Last 1 year</string>
+    <string name="account_sync_period_summary_days" tools:ignore="PluralsCandidate">Last %1$d days</string>
+    <string name="account_sync_folders_section">Folders</string>
+    <string name="account_sync_folders_description">Choose which folders stay updated in the background and trigger new-mail alerts.</string>
+    <string name="account_sync_folders_empty">No custom folders</string>
+    <string name="account_sync_folder_inbox_status">Always synced · Alerts on</string>
+    <string name="account_sync_folder_inbox_locked">Inbox is always synced</string>
+    <string name="account_sync_folder_status_sync_alerts">Background sync · Alerts on</string>
+    <string name="account_sync_folder_status_sync_muted">Background sync · Alerts off</string>
+    <string name="account_sync_folder_status_on_open">Synced when opened</string>
+    <string name="account_sync_folder_toggle_sync_cd">Toggle background sync for %1$s</string>
+    <string name="account_sync_folder_toggle_alerts_cd">Toggle new-mail alerts for %1$s</string>
+    <string name="account_sync_folder_alerts_disabled_cd">Enable background sync to turn on alerts for %1$s</string>
+    <string name="account_sync_error_update_failed">Failed to update sync settings</string>
 </resources>
