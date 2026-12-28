@@ -416,4 +416,35 @@ class InboxAndHeaderSemanticsTest {
             .onNodeWithContentDescription(resString(R.string.thread_cd_flag_conversation))
             .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Heading))
     }
+
+    @Test
+    fun pinnedSectionHeader_exposesHeadingAndExpandedCollapsedStateDescription() {
+        var expanded by mutableStateOf(true)
+
+        composeRule.setContent {
+            MaterialTheme {
+                PinnedSectionHeader(
+                    count = 2,
+                    expanded = expanded,
+                    onToggle = { expanded = !expanded },
+                )
+            }
+        }
+
+        val pinnedLabel = resString(R.string.inbox_section_pinned)
+        val expandedDesc = resString(R.string.inbox_cd_pinned_expanded)
+        val collapsedDesc = resString(R.string.inbox_cd_pinned_collapsed)
+
+        val headerNode = composeRule.onNode(hasText(pinnedLabel, substring = true) and hasClickAction())
+        headerNode
+            .assert(isHeading())
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, expandedDesc))
+
+        headerNode.performClick()
+        composeRule.waitForIdle()
+
+        headerNode
+            .assert(isHeading())
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, collapsedDesc))
+    }
 }

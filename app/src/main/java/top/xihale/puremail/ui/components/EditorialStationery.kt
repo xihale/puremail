@@ -4,11 +4,14 @@ import androidx.annotation.DrawableRes
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
@@ -68,6 +71,8 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -245,6 +250,42 @@ fun StationeryModalBottomSheet(
         containerColor = thingsSheetContainerColor(),
     ) {
         content(state::hide)
+    }
+}
+
+/**
+ * Shared modal bottom-sheet title enforcing TalkBack `heading()` semantics by default while
+ * supporting optional typography overrides and trailing actions without shifting visual layout.
+ */
+@Composable
+fun StationerySheetTitle(
+    title: String,
+    modifier: Modifier = Modifier,
+    style: TextStyle = MaterialTheme.typography.headlineSmall,
+    color: Color = MaterialTheme.colorScheme.onSurface,
+    trailing: (@Composable RowScope.() -> Unit)? = null,
+) {
+    if (trailing != null) {
+        Row(
+            modifier = modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = title,
+                style = style,
+                color = color,
+                modifier = Modifier.semantics { heading() },
+            )
+            trailing()
+        }
+    } else {
+        Text(
+            text = title,
+            style = style,
+            color = color,
+            modifier = modifier.semantics { heading() },
+        )
     }
 }
 
