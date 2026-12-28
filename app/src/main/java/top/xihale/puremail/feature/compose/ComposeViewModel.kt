@@ -348,6 +348,22 @@ data class PendingTemplateInsertion(
 )
 
 @Immutable
+sealed interface PendingPlaceholderDispatch {
+    val placeholders: List<String>
+
+    @Immutable
+    data class Send(
+        override val placeholders: List<String>,
+    ) : PendingPlaceholderDispatch
+
+    @Immutable
+    data class Schedule(
+        override val placeholders: List<String>,
+        val scheduledAtMillis: Long? = null,
+    ) : PendingPlaceholderDispatch
+}
+
+@Immutable
 data class ComposeUiState(
     val mode: ComposeMode = ComposeMode.NEW,
     val accounts: List<Account> = emptyList(),
@@ -396,6 +412,8 @@ data class ComposeUiState(
     val templateSearchQuery: String = "",
     val showTemplatePicker: Boolean = false,
     val pendingPlaceholderTemplate: EmailTemplate? = null,
+    val pendingPlaceholderDispatch: PendingPlaceholderDispatch? = null,
+    val pendingScheduleSheetOpen: Boolean = false,
     val pendingSubjectReplaceConfirmation: PendingTemplateInsertion? = null,
     val showSaveTemplateDialog: Boolean = false,
     @StringRes val templateFeedbackResId: Int? = null,
@@ -537,6 +555,7 @@ class ComposeViewModel(
     private val stagingSemaphore = Semaphore(MAX_CONCURRENT_STAGING_TASKS)
     private var outboxCommitHandedOffToUndo = false
     private var nextUndoId: Long = 0L
+    private var bypassPlaceholderGuardOnceForScheduleFingerprint: String? = null
 
     private class ActiveStagingTask(
         val job: Job,
@@ -3212,9 +3231,16 @@ class ComposeViewModel(
         return accountId
     }
 
+    private fun placeholderFingerprint(
+        subject: String,
+        body: String,
+    ): String = "$subject\u0000$body"
+
     /**
      * Pre-validates the current draft before opening [ScheduleSendSheet].
      * Clears stale inline errors and returns `true` only when the draft is ready to schedule.
+     * If unresolved template placeholders remain in [ComposeUiState.subject] or [ComposeUiState.body],
+     * stores a pending schedule dispatch prompt and returns `false`.
      */
     fun prepareScheduleSend(): Boolean {
         validateReadyToSend() ?: return false
@@ -3227,10 +3253,161 @@ class ComposeViewModel(
                 )
             }
         }
+        val state = _uiState.value
+        val unresolved = TemplatePlaceholders.extract(state.subject, state.body)
+        if (unresolved.isNotEmpty()) {
+            _uiState.update {
+                it.copy(
+                    pendingPlaceholderDispatch =
+                        PendingPlaceholderDispatch.Schedule(
+                            placeholders = unresolved,
+                            scheduledAtMillis = null,
+                        ),
+                )
+            }
+            return false
+        }
         return true
     }
 
+    fun dismissUnresolvedPlaceholdersPrompt() {
+        _uiState.update { it.copy(pendingPlaceholderDispatch = null) }
+    }
+
+    fun consumePendingScheduleSheetOpen() {
+        _uiState.update { it.copy(pendingScheduleSheetOpen = false) }
+    }
+
+    fun clearSchedulePlaceholderBypass() {
+        bypassPlaceholderGuardOnceForScheduleFingerprint = null
+    }
+
+    /**
+     * Substitutes entered [values] into the current draft's subject and body for a pending
+     * pre-send or pre-schedule placeholder prompt.
+     *
+     * If any placeholders remain unresolved after substitution, keeps the prompt open with only
+     * the remaining tokens so the user can fill them or explicitly choose to send/schedule anyway.
+     */
+    fun confirmUnresolvedPlaceholders(values: Map<String, String>) {
+        val pending = _uiState.value.pendingPlaceholderDispatch ?: return
+        val current = _uiState.value
+        val updatedSubject = TemplatePlaceholders.substitute(current.subject, values)
+        val updatedBody = TemplatePlaceholders.substitute(current.body, values)
+        val subjectChanged = updatedSubject != current.subject
+        val bodyChanged = updatedBody != current.body
+        val clampedStart =
+            current.bodyValue.selection.start
+                .coerceIn(0, updatedBody.length)
+        val clampedEnd =
+            current.bodyValue.selection.end
+                .coerceIn(0, updatedBody.length)
+        val updatedBodyValue =
+            if (bodyChanged) {
+                pushBodyHistory(current.bodyValue)
+                current.bodyValue.copy(
+                    text = updatedBody,
+                    selection = TextRange(clampedStart, clampedEnd),
+                )
+            } else {
+                current.bodyValue
+            }
+        val remaining = TemplatePlaceholders.extract(updatedSubject, updatedBody)
+        val nextPending =
+            if (remaining.isNotEmpty()) {
+                when (pending) {
+                    is PendingPlaceholderDispatch.Send -> {
+                        PendingPlaceholderDispatch.Send(remaining)
+                    }
+
+                    is PendingPlaceholderDispatch.Schedule -> {
+                        pending.copy(placeholders = remaining)
+                    }
+                }
+            } else {
+                null
+            }
+        _uiState.update { state ->
+            state.copy(
+                subject = updatedSubject,
+                body = updatedBody,
+                bodyValue = updatedBodyValue,
+                canUndoBody = bodyHistory.isNotEmpty(),
+                hasUnsavedChanges = state.hasUnsavedChanges || subjectChanged || bodyChanged,
+                draftSaveStatus =
+                    if (subjectChanged || bodyChanged) {
+                        clearedDraftSaveStatus(state.draftSaveStatus)
+                    } else {
+                        state.draftSaveStatus
+                    },
+                pendingPlaceholderDispatch = nextPending,
+                error = null,
+                errorResId = null,
+                errorArg = null,
+            )
+        }
+        if (remaining.isNotEmpty()) {
+            if (subjectChanged || bodyChanged) {
+                onDraftContentMutated()
+            }
+            return
+        }
+        when (pending) {
+            is PendingPlaceholderDispatch.Send -> {
+                sendInternal(ignoreUnresolvedPlaceholders = true)
+            }
+
+            is PendingPlaceholderDispatch.Schedule -> {
+                val scheduledAtMillis = pending.scheduledAtMillis
+                if (scheduledAtMillis != null) {
+                    scheduleSendInternal(
+                        scheduledAtMillis = scheduledAtMillis,
+                        ignoreUnresolvedPlaceholders = true,
+                    )
+                } else {
+                    if (subjectChanged || bodyChanged) {
+                        onDraftContentMutated()
+                    }
+                    _uiState.update { it.copy(pendingScheduleSheetOpen = true) }
+                }
+            }
+        }
+    }
+
+    /**
+     * Bypasses the unresolved placeholder guard for the single pending send or schedule dispatch,
+     * preserving literal `{{token}}` markers verbatim.
+     */
+    fun dispatchIgnoringUnresolvedPlaceholders() {
+        val pending = _uiState.value.pendingPlaceholderDispatch ?: return
+        _uiState.update { it.copy(pendingPlaceholderDispatch = null) }
+        when (pending) {
+            is PendingPlaceholderDispatch.Send -> {
+                sendInternal(ignoreUnresolvedPlaceholders = true)
+            }
+
+            is PendingPlaceholderDispatch.Schedule -> {
+                val scheduledAtMillis = pending.scheduledAtMillis
+                if (scheduledAtMillis != null) {
+                    scheduleSendInternal(
+                        scheduledAtMillis = scheduledAtMillis,
+                        ignoreUnresolvedPlaceholders = true,
+                    )
+                } else {
+                    val state = _uiState.value
+                    bypassPlaceholderGuardOnceForScheduleFingerprint =
+                        placeholderFingerprint(state.subject, state.body)
+                    _uiState.update { it.copy(pendingScheduleSheetOpen = true) }
+                }
+            }
+        }
+    }
+
     fun send() {
+        sendInternal(ignoreUnresolvedPlaceholders = false)
+    }
+
+    private fun sendInternal(ignoreUnresolvedPlaceholders: Boolean) {
         if (_uiState.value.isStagingAttachments) return
         autosaveJob?.cancel()
         val accountId = validateReadyToSend() ?: return
@@ -3244,6 +3421,21 @@ class ComposeViewModel(
                 )
             }
             return
+        }
+        if (!ignoreUnresolvedPlaceholders) {
+            val state = _uiState.value
+            val unresolved = TemplatePlaceholders.extract(state.subject, state.body)
+            if (unresolved.isNotEmpty()) {
+                _uiState.update {
+                    it.copy(
+                        pendingPlaceholderDispatch = PendingPlaceholderDispatch.Send(unresolved),
+                        error = null,
+                        errorResId = null,
+                        errorArg = null,
+                    )
+                }
+                return
+            }
         }
 
         val undoDelaySeconds = settingsRepository.settings.value.undoSendDelaySeconds
@@ -3367,6 +3559,16 @@ class ComposeViewModel(
     }
 
     fun scheduleSend(scheduledAtMillis: Long) {
+        scheduleSendInternal(
+            scheduledAtMillis = scheduledAtMillis,
+            ignoreUnresolvedPlaceholders = false,
+        )
+    }
+
+    private fun scheduleSendInternal(
+        scheduledAtMillis: Long,
+        ignoreUnresolvedPlaceholders: Boolean,
+    ) {
         if (_uiState.value.isStagingAttachments) return
         autosaveJob?.cancel()
         val accountId = validateReadyToSend() ?: return
@@ -3390,6 +3592,30 @@ class ComposeViewModel(
                 )
             }
             return
+        }
+        val state = _uiState.value
+        val bypassFingerprint = bypassPlaceholderGuardOnceForScheduleFingerprint
+        bypassPlaceholderGuardOnceForScheduleFingerprint = null
+        val bypassMatchesCurrentDraft =
+            bypassFingerprint != null &&
+                bypassFingerprint == placeholderFingerprint(state.subject, state.body)
+        if (!ignoreUnresolvedPlaceholders && !bypassMatchesCurrentDraft) {
+            val unresolved = TemplatePlaceholders.extract(state.subject, state.body)
+            if (unresolved.isNotEmpty()) {
+                _uiState.update {
+                    it.copy(
+                        pendingPlaceholderDispatch =
+                            PendingPlaceholderDispatch.Schedule(
+                                placeholders = unresolved,
+                                scheduledAtMillis = scheduledAtMillis,
+                            ),
+                        error = null,
+                        errorResId = null,
+                        errorArg = null,
+                    )
+                }
+                return
+            }
         }
 
         _uiState.update {

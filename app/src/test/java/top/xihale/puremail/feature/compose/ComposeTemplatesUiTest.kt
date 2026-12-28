@@ -118,4 +118,75 @@ class ComposeTemplatesUiTest {
                 .getString(R.string.templates_fill_placeholders_title)
         composeRule.onNodeWithText(title).assertIsDisplayed().assert(isHeading())
     }
+
+    @Test
+    fun unresolvedPlaceholdersSheet_rendersUnicodeAndAsciiFieldsAndTriggersSendAnyway() {
+        var sentAnyway = false
+
+        composeRule.setContent {
+            MaterialTheme {
+                UnresolvedPlaceholdersSheet(
+                    pendingDispatch =
+                        PendingPlaceholderDispatch.Send(
+                            placeholders = listOf("first_name", "会议主题"),
+                        ),
+                    onFillAndContinue = {},
+                    onSendAnyway = { sentAnyway = true },
+                    onDismiss = {},
+                )
+            }
+        }
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        composeRule
+            .onNodeWithText(context.getString(R.string.templates_unresolved_title))
+            .assertIsDisplayed()
+            .assert(isHeading())
+        composeRule.onNodeWithText("First name").assertIsDisplayed()
+        composeRule.onNodeWithText("会议主题").assertIsDisplayed()
+        composeRule
+            .onNodeWithText(context.getString(R.string.templates_fill_and_send_action))
+            .assertIsDisplayed()
+
+        composeRule
+            .onNodeWithText(context.getString(R.string.templates_send_anyway_action))
+            .assertIsDisplayed()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
+        assertTrue(sentAnyway)
+    }
+
+    @Test
+    fun unresolvedPlaceholdersSheet_scheduleModeRendersScheduleLabels() {
+        var fillCalledWith: Map<String, String>? = null
+
+        composeRule.setContent {
+            MaterialTheme {
+                UnresolvedPlaceholdersSheet(
+                    pendingDispatch =
+                        PendingPlaceholderDispatch.Schedule(
+                            placeholders = listOf("占位符"),
+                            scheduledAtMillis = 1_800_000_000_000L,
+                        ),
+                    onFillAndContinue = { fillCalledWith = it },
+                    onSendAnyway = {},
+                    onDismiss = {},
+                )
+            }
+        }
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        composeRule
+            .onNodeWithText(context.getString(R.string.templates_unresolved_schedule_subtitle))
+            .assertIsDisplayed()
+        composeRule
+            .onNodeWithText(context.getString(R.string.templates_schedule_anyway_action))
+            .assertIsDisplayed()
+        composeRule
+            .onNodeWithText(context.getString(R.string.templates_fill_and_schedule_action))
+            .assertIsDisplayed()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
+        assertEquals(emptyMap<String, String>(), fillCalledWith)
+    }
 }

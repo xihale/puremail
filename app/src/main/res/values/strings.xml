@@ -1613,6 +1613,13 @@
     <string name="templates_fill_placeholders_title">Fill placeholders</string>
     <string name="templates_fill_placeholders_subtitle">Leave any field blank to keep its placeholder editable in %1$s.</string>
     <string name="templates_insert_action">Insert</string>
+    <string name="templates_unresolved_title">Unresolved placeholders</string>
+    <string name="templates_unresolved_send_subtitle">Fill the remaining fields before sending, or send as-is.</string>
+    <string name="templates_unresolved_schedule_subtitle">Fill the remaining fields before scheduling, or schedule as-is.</string>
+    <string name="templates_fill_and_send_action">Fill &amp; send</string>
+    <string name="templates_fill_and_schedule_action">Fill &amp; schedule</string>
+    <string name="templates_send_anyway_action">Send anyway</string>
+    <string name="templates_schedule_anyway_action">Schedule anyway</string>
     <string name="templates_save_dialog_title">Save as template</string>
     <string name="templates_new_dialog_title">New template</string>
     <string name="templates_edit_dialog_title">Edit template</string>

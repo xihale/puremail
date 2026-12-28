@@ -224,4 +224,199 @@ class ComposeViewModelTemplateTest {
             assertEquals("Weekly status", stored.first().subject)
             assertEquals("acc-1", stored.first().accountId)
         }
+
+    @Test
+    fun send_withUnresolvedUnicodeAndAsciiPlaceholders_interceptsSupportsPartialFillAndSends() =
+        runTest(testDispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settingsRepository = InMemorySettingsRepository(UserSettings(undoSendDelaySeconds = 0))
+            val repo =
+                MailRepository(
+                    gateway = gateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settingsRepository,
+                    undoManager = UndoManager(backgroundScope),
+                    scope = backgroundScope,
+                    ioDispatcher = testDispatcher,
+                )
+            repo.boot()
+            val vm =
+                ComposeViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settingsRepository,
+                    initialParams = ComposeInitialParams(mode = ComposeMode.NEW, accountId = "acc-1"),
+                    savedStateHandle = SavedStateHandle(),
+                    ioDispatcher = testDispatcher,
+                    operationScope = backgroundScope,
+                    attachmentCacheDir = File(System.getProperty("java.io.tmpdir"), "compose-tpl-test-4"),
+                )
+            advanceUntilIdle()
+
+            vm.updateRecipientInput(RecipientField.TO, "lin.wei@studio.cn")
+            vm.updateSubject("Notes from {{会议主题}}")
+            vm.updateBodyValue(TextFieldValue("Hi {{first_name}}, thanks for joining {{会议主题}}. {id}"))
+            vm.updateQuotedText("> Original message with {{quoted_only_token}}")
+
+            vm.send()
+            advanceUntilIdle()
+
+            // Must intercept instead of sending, and must not scan quotedText or single braces.
+            assertEquals(0, gateway.sentDrafts.size)
+            assertEquals(ComposeStatus.Editing, vm.uiState.value.status)
+            assertEquals(
+                PendingPlaceholderDispatch.Send(listOf("会议主题", "first_name")),
+                vm.uiState.value.pendingPlaceholderDispatch,
+            )
+
+            // Partial fill substitutes entered token and keeps only the remaining blank token open.
+            vm.confirmUnresolvedPlaceholders(mapOf("first_name" to "Lin", "会议主题" to "   "))
+            advanceUntilIdle()
+
+            assertEquals(0, gateway.sentDrafts.size)
+            assertEquals(ComposeStatus.Editing, vm.uiState.value.status)
+            assertEquals("Notes from {{会议主题}}", vm.uiState.value.subject)
+            assertEquals("Hi Lin, thanks for joining {{会议主题}}. {id}", vm.uiState.value.body)
+            assertEquals(
+                PendingPlaceholderDispatch.Send(listOf("会议主题")),
+                vm.uiState.value.pendingPlaceholderDispatch,
+            )
+
+            // Fill remaining token -> substitutes subject and body and dispatches immediately.
+            vm.confirmUnresolvedPlaceholders(mapOf("会议主题" to "Q3 规划"))
+            advanceUntilIdle()
+
+            assertNull(vm.uiState.value.pendingPlaceholderDispatch)
+            assertEquals(ComposeStatus.Queued, vm.uiState.value.status)
+            assertEquals(1, gateway.sentDrafts.size)
+            val sent = gateway.sentDrafts.single()
+            assertEquals("Notes from Q3 规划", sent.subject)
+            assertTrue(sent.bodyText.contains("Hi Lin, thanks for joining Q3 规划. {id}"))
+        }
+
+    @Test
+    fun send_anyway_dispatchesDraftVerbatimWithoutModifyingTokens() =
+        runTest(testDispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settingsRepository = InMemorySettingsRepository(UserSettings(undoSendDelaySeconds = 0))
+            val repo =
+                MailRepository(
+                    gateway = gateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settingsRepository,
+                    undoManager = UndoManager(backgroundScope),
+                    scope = backgroundScope,
+                    ioDispatcher = testDispatcher,
+                )
+            repo.boot()
+            val vm =
+                ComposeViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settingsRepository,
+                    initialParams = ComposeInitialParams(mode = ComposeMode.NEW, accountId = "acc-1"),
+                    savedStateHandle = SavedStateHandle(),
+                    ioDispatcher = testDispatcher,
+                    operationScope = backgroundScope,
+                    attachmentCacheDir = File(System.getProperty("java.io.tmpdir"), "compose-tpl-test-5"),
+                )
+            advanceUntilIdle()
+
+            vm.updateRecipientInput(RecipientField.TO, "dev@puremail.io")
+            vm.updateSubject("Template syntax")
+            vm.updateBodyValue(TextFieldValue("Use {{variable}} in Handlebars."))
+
+            vm.send()
+            advanceUntilIdle()
+            assertEquals(
+                PendingPlaceholderDispatch.Send(listOf("variable")),
+                vm.uiState.value.pendingPlaceholderDispatch,
+            )
+
+            vm.dispatchIgnoringUnresolvedPlaceholders()
+            advanceUntilIdle()
+
+            assertNull(vm.uiState.value.pendingPlaceholderDispatch)
+            assertEquals(ComposeStatus.Queued, vm.uiState.value.status)
+            assertEquals(1, gateway.sentDrafts.size)
+            assertEquals(
+                "Use {{variable}} in Handlebars.",
+                gateway.sentDrafts
+                    .single()
+                    .bodyText
+                    .trim(),
+            )
+        }
+
+    @Test
+    fun scheduleSend_andPrepareScheduleSend_interceptUnresolvedPlaceholdersAndPreserveTimestamp() =
+        runTest(testDispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settingsRepository = InMemorySettingsRepository(UserSettings(undoSendDelaySeconds = 0))
+            val repo =
+                MailRepository(
+                    gateway = gateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settingsRepository,
+                    undoManager = UndoManager(backgroundScope),
+                    scope = backgroundScope,
+                    ioDispatcher = testDispatcher,
+                )
+            repo.boot()
+            val vm =
+                ComposeViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settingsRepository,
+                    initialParams = ComposeInitialParams(mode = ComposeMode.NEW, accountId = "acc-1"),
+                    savedStateHandle = SavedStateHandle(),
+                    ioDispatcher = testDispatcher,
+                    operationScope = backgroundScope,
+                    attachmentCacheDir = File(System.getProperty("java.io.tmpdir"), "compose-tpl-test-6"),
+                )
+            advanceUntilIdle()
+
+            vm.updateRecipientInput(RecipientField.TO, "lin.wei@studio.cn")
+            vm.updateSubject("Follow-up on {{占位符}}")
+            vm.updateBodyValue(TextFieldValue("Hi {{prénom}}, see you soon."))
+
+            // 1. prepareScheduleSend intercepts and returns false so ScheduleSendSheet doesn't open yet.
+            assertFalse(vm.prepareScheduleSend())
+            assertEquals(
+                PendingPlaceholderDispatch.Schedule(
+                    placeholders = listOf("占位符", "prénom"),
+                    scheduledAtMillis = null,
+                ),
+                vm.uiState.value.pendingPlaceholderDispatch,
+            )
+
+            // Schedule anyway opens the schedule sheet and grants a one-shot bypass for the exact draft.
+            vm.dispatchIgnoringUnresolvedPlaceholders()
+            assertNull(vm.uiState.value.pendingPlaceholderDispatch)
+            assertTrue(vm.uiState.value.pendingScheduleSheetOpen)
+            vm.consumePendingScheduleSheetOpen()
+            assertFalse(vm.uiState.value.pendingScheduleSheetOpen)
+
+            // Canceling the schedule sheet revokes the one-shot bypass so direct scheduleSend still guards.
+            vm.clearSchedulePlaceholderBypass()
+
+            val scheduledAt = System.currentTimeMillis() + 3_600_000L
+            vm.scheduleSend(scheduledAt)
+            advanceUntilIdle()
+
+            assertEquals(ComposeStatus.Editing, vm.uiState.value.status)
+            assertEquals(
+                PendingPlaceholderDispatch.Schedule(
+                    placeholders = listOf("占位符", "prénom"),
+                    scheduledAtMillis = scheduledAt,
+                ),
+                vm.uiState.value.pendingPlaceholderDispatch,
+            )
+
+            // Filling all placeholders preserves scheduledAtMillis and schedules immediately.
+            vm.confirmUnresolvedPlaceholders(mapOf("占位符" to "设计评审", "prénom" to "Chloé"))
+            advanceUntilIdle()
+
+            assertNull(vm.uiState.value.pendingPlaceholderDispatch)
+            assertEquals(ComposeStatus.Queued, vm.uiState.value.status)
+            assertEquals("Follow-up on 设计评审", vm.uiState.value.subject)
+            assertEquals("Hi Chloé, see you soon.", vm.uiState.value.body)
+        }
 }
