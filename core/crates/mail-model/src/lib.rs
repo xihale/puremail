@@ -1162,6 +1162,250 @@ pub struct EmailTemplate {
     pub updated_at: i64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InboxRuleMatchMode {
+    All,
+    Any,
+}
+
+impl InboxRuleMatchMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            InboxRuleMatchMode::All => "all",
+            InboxRuleMatchMode::Any => "any",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<InboxRuleMatchMode> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "all" => Some(InboxRuleMatchMode::All),
+            "any" => Some(InboxRuleMatchMode::Any),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum InboxRuleCondition {
+    FromContains { value: String },
+    FromEquals { value: String },
+    ToOrCcContains { value: String },
+    SubjectContains { value: String },
+    HasAttachment,
+}
+
+impl InboxRuleCondition {
+    pub fn normalized(&self) -> Option<InboxRuleCondition> {
+        match self {
+            InboxRuleCondition::FromContains { value } => {
+                let trimmed = value.trim();
+                (!trimmed.is_empty()).then(|| InboxRuleCondition::FromContains {
+                    value: trimmed.to_owned(),
+                })
+            }
+            InboxRuleCondition::FromEquals { value } => {
+                let trimmed = value.trim();
+                (!trimmed.is_empty()).then(|| InboxRuleCondition::FromEquals {
+                    value: trimmed.to_owned(),
+                })
+            }
+            InboxRuleCondition::ToOrCcContains { value } => {
+                let trimmed = value.trim();
+                (!trimmed.is_empty()).then(|| InboxRuleCondition::ToOrCcContains {
+                    value: trimmed.to_owned(),
+                })
+            }
+            InboxRuleCondition::SubjectContains { value } => {
+                let trimmed = value.trim();
+                (!trimmed.is_empty()).then(|| InboxRuleCondition::SubjectContains {
+                    value: trimmed.to_owned(),
+                })
+            }
+            InboxRuleCondition::HasAttachment => Some(InboxRuleCondition::HasAttachment),
+        }
+    }
+
+    pub fn matches(&self, headers: &ParsedHeaders) -> bool {
+        match self {
+            InboxRuleCondition::FromContains { value } => {
+                let needle = value.trim().to_lowercase();
+                if needle.is_empty() {
+                    return false;
+                }
+                if headers
+                    .effective_sender()
+                    .is_some_and(|sender| sender.to_lowercase().contains(&needle))
+                {
+                    return true;
+                }
+                headers.from.iter().any(|address| {
+                    address.email.to_lowercase().contains(&needle)
+                        || address
+                            .name
+                            .as_deref()
+                            .is_some_and(|name| name.to_lowercase().contains(&needle))
+                })
+            }
+            InboxRuleCondition::FromEquals { value } => {
+                let needle = value.trim().to_lowercase();
+                if needle.is_empty() {
+                    return false;
+                }
+                if headers
+                    .effective_sender()
+                    .is_some_and(|sender| sender.trim().to_lowercase() == needle)
+                {
+                    return true;
+                }
+                headers
+                    .from
+                    .iter()
+                    .any(|address| address.email.trim().to_lowercase() == needle)
+            }
+            InboxRuleCondition::ToOrCcContains { value } => {
+                let needle = value.trim().to_lowercase();
+                if needle.is_empty() {
+                    return false;
+                }
+                headers.to.iter().chain(headers.cc.iter()).any(|address| {
+                    address.email.to_lowercase().contains(&needle)
+                        || address
+                            .name
+                            .as_deref()
+                            .is_some_and(|name| name.to_lowercase().contains(&needle))
+                })
+            }
+            InboxRuleCondition::SubjectContains { value } => {
+                let needle = value.trim().to_lowercase();
+                if needle.is_empty() {
+                    return false;
+                }
+                headers
+                    .subject
+                    .as_deref()
+                    .is_some_and(|subject| subject.to_lowercase().contains(&needle))
+            }
+            InboxRuleCondition::HasAttachment => headers.has_attachment,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum InboxRuleAction {
+    MoveToFolder { mailbox_id: i64 },
+    Archive,
+    MarkAsRead,
+    Star,
+    DeleteToTrash,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InboxRule {
+    pub id: i64,
+    pub name: String,
+    pub account_id: Option<String>,
+    pub priority: i32,
+    pub enabled: bool,
+    pub match_mode: InboxRuleMatchMode,
+    pub stop_processing: bool,
+    pub conditions: Vec<InboxRuleCondition>,
+    pub actions: Vec<InboxRuleAction>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+impl InboxRule {
+    pub fn matches(&self, headers: &ParsedHeaders) -> bool {
+        if self.conditions.is_empty() {
+            return false;
+        }
+        match self.match_mode {
+            InboxRuleMatchMode::All => self
+                .conditions
+                .iter()
+                .all(|condition| condition.matches(headers)),
+            InboxRuleMatchMode::Any => self
+                .conditions
+                .iter()
+                .any(|condition| condition.matches(headers)),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InboxRuleInput {
+    pub name: String,
+    pub account_id: Option<String>,
+    pub enabled: bool,
+    pub match_mode: InboxRuleMatchMode,
+    pub stop_processing: bool,
+    pub conditions: Vec<InboxRuleCondition>,
+    pub actions: Vec<InboxRuleAction>,
+}
+
+impl InboxRuleInput {
+    pub fn validate_and_normalize(&self) -> Result<InboxRuleInput> {
+        let name = self.name.trim();
+        if name.is_empty() {
+            return Err(Error::InvalidInput("rule name cannot be empty".into()));
+        }
+        let account_id = self
+            .account_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(ToOwned::to_owned);
+        let mut conditions = Vec::with_capacity(self.conditions.len());
+        for condition in &self.conditions {
+            let normalized = condition.normalized().ok_or_else(|| {
+                Error::InvalidInput("rule condition value cannot be empty".into())
+            })?;
+            conditions.push(normalized);
+        }
+        if conditions.is_empty() {
+            return Err(Error::InvalidInput(
+                "rule must have at least one valid condition".into(),
+            ));
+        }
+        if self.actions.is_empty() {
+            return Err(Error::InvalidInput(
+                "rule must have at least one action".into(),
+            ));
+        }
+        Ok(InboxRuleInput {
+            name: name.to_owned(),
+            account_id,
+            enabled: self.enabled,
+            match_mode: self.match_mode,
+            stop_processing: self.stop_processing,
+            conditions,
+            actions: self.actions.clone(),
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InboxRuleUndoEntry {
+    pub account_id: String,
+    pub email_id: i64,
+    pub original_mailbox_id: i64,
+    pub moved_to_mailbox_id: Option<i64>,
+    pub marked_read: bool,
+    pub starred: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct InboxRuleRunResult {
+    pub matched_count: u32,
+    pub updated_count: u32,
+    pub moved_count: u32,
+    pub skipped_missing_folder: bool,
+    pub undo_entries: Vec<InboxRuleUndoEntry>,
+}
+
 #[cfg(test)]
 mod search_query_tests {
     use super::*;
@@ -1221,5 +1465,160 @@ mod search_query_tests {
         // Leap day 2024-02-29 valid, 2025-02-29 invalid
         assert!(SearchDate::parse("2024-02-29").is_some());
         assert!(SearchDate::parse("2025-02-29").is_none());
+    }
+}
+
+#[cfg(test)]
+mod inbox_rule_tests {
+    use super::*;
+
+    fn sample_headers() -> ParsedHeaders {
+        ParsedHeaders {
+            subject: Some("Monthly Invoice #42".into()),
+            from: vec![Address {
+                name: Some("Acme Billing".into()),
+                email: "Billing@Acme.com".into(),
+            }],
+            to: vec![Address {
+                name: Some("Ops Team".into()),
+                email: "ops@team.io".into(),
+            }],
+            cc: vec![Address {
+                name: Some("Finance".into()),
+                email: "finance@team.io".into(),
+            }],
+            has_attachment: true,
+            original_sender: Some("bounce-billing@acme.com".into()),
+            ..ParsedHeaders::default()
+        }
+    }
+
+    #[test]
+    fn matches_all_supported_predicates_case_insensitively() {
+        let headers = sample_headers();
+        assert!(
+            InboxRuleCondition::FromContains {
+                value: "acme.com".into()
+            }
+            .matches(&headers)
+        );
+        assert!(
+            InboxRuleCondition::FromContains {
+                value: "acme billing".into()
+            }
+            .matches(&headers)
+        );
+        assert!(
+            InboxRuleCondition::FromEquals {
+                value: "billing@acme.com".into()
+            }
+            .matches(&headers)
+        );
+        assert!(
+            InboxRuleCondition::FromEquals {
+                value: "bounce-billing@acme.com".into()
+            }
+            .matches(&headers)
+        );
+        assert!(
+            !InboxRuleCondition::FromEquals {
+                value: "acme.com".into()
+            }
+            .matches(&headers)
+        );
+        assert!(
+            InboxRuleCondition::ToOrCcContains {
+                value: "ops@team.io".into()
+            }
+            .matches(&headers)
+        );
+        assert!(
+            InboxRuleCondition::ToOrCcContains {
+                value: "FINANCE@TEAM.IO".into()
+            }
+            .matches(&headers)
+        );
+        assert!(
+            InboxRuleCondition::SubjectContains {
+                value: "invoice #42".into()
+            }
+            .matches(&headers)
+        );
+        assert!(InboxRuleCondition::HasAttachment.matches(&headers));
+
+        let mut no_attach = headers;
+        no_attach.has_attachment = false;
+        assert!(!InboxRuleCondition::HasAttachment.matches(&no_attach));
+    }
+
+    #[test]
+    fn match_mode_all_and_any_evaluate_correctly() {
+        let headers = sample_headers();
+        let mut rule = InboxRule {
+            id: 1,
+            name: "Receipts".into(),
+            account_id: None,
+            priority: 0,
+            enabled: true,
+            match_mode: InboxRuleMatchMode::All,
+            stop_processing: false,
+            conditions: vec![
+                InboxRuleCondition::FromContains {
+                    value: "billing@acme.com".into(),
+                },
+                InboxRuleCondition::SubjectContains {
+                    value: "nonexistent".into(),
+                },
+            ],
+            actions: vec![InboxRuleAction::Archive],
+            created_at: 0,
+            updated_at: 0,
+        };
+        assert!(!rule.matches(&headers));
+        rule.match_mode = InboxRuleMatchMode::Any;
+        assert!(rule.matches(&headers));
+        rule.conditions.clear();
+        assert!(!rule.matches(&headers));
+    }
+
+    #[test]
+    fn validate_and_normalize_rejects_invalid_inputs() {
+        let valid = InboxRuleInput {
+            name: "  Receipts  ".into(),
+            account_id: Some("  acc-1 ".into()),
+            enabled: true,
+            match_mode: InboxRuleMatchMode::All,
+            stop_processing: true,
+            conditions: vec![InboxRuleCondition::FromContains {
+                value: "  billing@acme.com ".into(),
+            }],
+            actions: vec![InboxRuleAction::MarkAsRead],
+        };
+        let normalized = valid.validate_and_normalize().expect("valid rule");
+        assert_eq!(normalized.name, "Receipts");
+        assert_eq!(normalized.account_id.as_deref(), Some("acc-1"));
+        assert_eq!(
+            normalized.conditions,
+            vec![InboxRuleCondition::FromContains {
+                value: "billing@acme.com".into(),
+            }]
+        );
+
+        let mut empty_name = valid.clone();
+        empty_name.name = "   ".into();
+        assert!(empty_name.validate_and_normalize().is_err());
+
+        let mut empty_conditions = valid.clone();
+        empty_conditions.conditions.clear();
+        assert!(empty_conditions.validate_and_normalize().is_err());
+
+        let mut blank_condition = valid.clone();
+        blank_condition.conditions =
+            vec![InboxRuleCondition::SubjectContains { value: "  ".into() }];
+        assert!(blank_condition.validate_and_normalize().is_err());
+
+        let mut empty_actions = valid;
+        empty_actions.actions.clear();
+        assert!(empty_actions.validate_and_normalize().is_err());
     }
 }

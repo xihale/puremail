@@ -65,6 +65,8 @@ import top.xihale.puremail.feature.settings.BackupSettingsScreen
 import top.xihale.puremail.feature.settings.BlockedSendersScreen
 import top.xihale.puremail.feature.settings.HelpDiagnosticsScreen
 import top.xihale.puremail.feature.settings.IdentitySettingsScreen
+import top.xihale.puremail.feature.settings.InboxRuleEditorScreen
+import top.xihale.puremail.feature.settings.InboxRulesSettingsScreen
 import top.xihale.puremail.feature.settings.NotificationsSettingsScreen
 import top.xihale.puremail.feature.settings.PushRelaySettingsScreen
 import top.xihale.puremail.feature.settings.ReadingSettingsScreen
@@ -180,6 +182,18 @@ sealed interface Route {
 
     @Serializable
     data object SettingsTemplates : Route
+
+    @Serializable
+    data object SettingsInboxRules : Route
+
+    @Serializable
+    data class SettingsInboxRuleEditor(
+        val ruleId: String? = null,
+        val prefillAccountId: String? = null,
+        val prefillSender: String? = null,
+        val prefillSubject: String? = null,
+        val prefillHasAttachment: Boolean = false,
+    ) : Route
 
     @Serializable
     data class SettingsAccountDetail(
@@ -1011,6 +1025,16 @@ fun PureMailRouteContent(
                             ),
                         )
                     },
+                    onCreateRule = { accountId, senderEmail, subject, hasAttachment ->
+                        onNavigate(
+                            Route.SettingsInboxRuleEditor(
+                                prefillAccountId = accountId,
+                                prefillSender = senderEmail,
+                                prefillSubject = subject,
+                                prefillHasAttachment = hasAttachment,
+                            ),
+                        )
+                    },
                     onOpenAttachment = { emailId, attachment ->
                         onNavigate(
                             Route.Attachment(
@@ -1142,6 +1166,7 @@ fun PureMailRouteContent(
                     onOpenStorage = { onNavigate(Route.SettingsStorage) },
                     onOpenHelpDiagnostics = { onNavigate(Route.SettingsHelpDiagnostics) },
                     onOpenTemplates = { onNavigate(Route.SettingsTemplates) },
+                    onOpenInboxRules = { onNavigate(Route.SettingsInboxRules) },
                     onOpenAbout = { onNavigate(Route.SettingsAbout) },
                     viewModel = settingsViewModel,
                 )
@@ -1167,6 +1192,31 @@ fun PureMailRouteContent(
                 TemplatesSettingsScreen(
                     mailRepository = mailRepository,
                     onNavigateBack = onNavigateBack,
+                )
+            }
+
+            Route.SettingsInboxRules -> {
+                InboxRulesSettingsScreen(
+                    mailRepository = mailRepository,
+                    onNavigateBack = onNavigateBack,
+                    onCreateRule = {
+                        onNavigate(Route.SettingsInboxRuleEditor())
+                    },
+                    onEditRule = { ruleId ->
+                        onNavigate(Route.SettingsInboxRuleEditor(ruleId = ruleId))
+                    },
+                )
+            }
+
+            is Route.SettingsInboxRuleEditor -> {
+                InboxRuleEditorScreen(
+                    mailRepository = mailRepository,
+                    onNavigateBack = onNavigateBack,
+                    ruleId = route.ruleId,
+                    prefillAccountId = route.prefillAccountId,
+                    prefillSender = route.prefillSender,
+                    prefillSubject = route.prefillSubject,
+                    prefillHasAttachment = route.prefillHasAttachment,
                 )
             }
 

@@ -24,6 +24,9 @@ class FakeMailCoreGateway(
     private val senderCategories = mutableMapOf<String, Category>()
     private val streamRules = mutableListOf<StreamRule>()
     private val templates = mutableListOf<EmailTemplate>()
+    private val inboxRules = mutableListOf<InboxRule>()
+    var nextInboxRuleRunResult: InboxRuleRunResult? = null
+    val undoneInboxRuleEntries = mutableListOf<InboxRuleUndoEntry>()
     private val reminders = mutableMapOf<String, Double>()
     private val reminderKinds = mutableMapOf<String, ReminderKind>()
     private val reminderTimestamps = mutableMapOf<String, Long>()
@@ -2483,5 +2486,155 @@ class FakeMailCoreGateway(
             )
         templates[index] = updated
         return updated
+    }
+
+    override suspend fun listInboxRules(accountId: String?): List<InboxRule> {
+        val scoped = accountId?.trim()?.takeIf { it.isNotEmpty() }
+        return inboxRules
+            .filter { scoped == null || it.accountId == null || it.accountId == scoped }
+            .sortedWith(compareBy<InboxRule> { it.priority }.thenBy { it.id.toLongOrNull() ?: 0L })
+    }
+
+    override suspend fun createInboxRule(input: InboxRuleInput): InboxRule {
+        val normalized = validateInboxRuleInput(input)
+        val now = System.currentTimeMillis()
+        val nextPriority = (inboxRules.maxOfOrNull { it.priority } ?: -1) + 1
+        val rule =
+            InboxRule(
+                id = idCounter.incrementAndGet().toString(),
+                name = normalized.name,
+                accountId = normalized.accountId,
+                priority = nextPriority,
+                enabled = normalized.enabled,
+                matchMode = normalized.matchMode,
+                stopProcessing = normalized.stopProcessing,
+                conditions = normalized.conditions,
+                actions = normalized.actions,
+                createdAt = now,
+                updatedAt = now,
+            )
+        inboxRules += rule
+        return rule
+    }
+
+    override suspend fun updateInboxRule(
+        id: String,
+        input: InboxRuleInput,
+    ): InboxRule {
+        val normalized = validateInboxRuleInput(input)
+        val index = inboxRules.indexOfFirst { it.id == id }
+        if (index < 0) throw MailCoreException.NotFound()
+        val existing = inboxRules[index]
+        val updated =
+            existing.copy(
+                name = normalized.name,
+                accountId = normalized.accountId,
+                enabled = normalized.enabled,
+                matchMode = normalized.matchMode,
+                stopProcessing = normalized.stopProcessing,
+                conditions = normalized.conditions,
+                actions = normalized.actions,
+                updatedAt = System.currentTimeMillis(),
+            )
+        inboxRules[index] = updated
+        return updated
+    }
+
+    override suspend fun setInboxRuleEnabled(
+        id: String,
+        enabled: Boolean,
+    ): InboxRule {
+        val index = inboxRules.indexOfFirst { it.id == id }
+        if (index < 0) throw MailCoreException.NotFound()
+        val updated =
+            inboxRules[index].copy(
+                enabled = enabled,
+                updatedAt = System.currentTimeMillis(),
+            )
+        inboxRules[index] = updated
+        return updated
+    }
+
+    override suspend fun reorderInboxRules(orderedIds: List<String>): List<InboxRule> {
+        val byId = inboxRules.associateBy { it.id }
+        val ordered = mutableListOf<InboxRule>()
+        val seen = mutableSetOf<String>()
+        for (id in orderedIds) {
+            val rule = byId[id] ?: continue
+            if (seen.add(id)) ordered += rule
+        }
+        for (rule in inboxRules.sortedWith(compareBy<InboxRule> { it.priority }.thenBy { it.id.toLongOrNull() ?: 0L })) {
+            if (seen.add(rule.id)) ordered += rule
+        }
+        val now = System.currentTimeMillis()
+        inboxRules.clear()
+        ordered.forEachIndexed { idx, rule ->
+            inboxRules += rule.copy(priority = idx, updatedAt = now)
+        }
+        return inboxRules.toList()
+    }
+
+    override suspend fun deleteInboxRule(id: String): Boolean = inboxRules.removeAll { it.id == id }
+
+    override suspend fun runInboxRule(id: String): InboxRuleRunResult {
+        if (inboxRules.none { it.id == id }) throw MailCoreException.NotFound()
+        return nextInboxRuleRunResult ?: InboxRuleRunResult()
+    }
+
+    override suspend fun runAllInboxRules(): InboxRuleRunResult = nextInboxRuleRunResult ?: InboxRuleRunResult()
+
+    override suspend fun undoInboxRuleRun(entries: List<InboxRuleUndoEntry>): Int {
+        undoneInboxRuleEntries += entries
+        return entries.size
+    }
+
+    private fun validateInboxRuleInput(input: InboxRuleInput): InboxRuleInput {
+        val trimmedName = input.name.trim()
+        if (trimmedName.isEmpty()) {
+            throw MailCoreException.InvalidInput("rule name cannot be empty")
+        }
+        val normalizedConditions =
+            input.conditions.map { condition ->
+                when (condition) {
+                    is InboxRuleCondition.FromContains -> {
+                        val trimmed = condition.value.trim()
+                        if (trimmed.isEmpty()) throw MailCoreException.InvalidInput("rule condition value cannot be empty")
+                        InboxRuleCondition.FromContains(trimmed)
+                    }
+
+                    is InboxRuleCondition.FromEquals -> {
+                        val trimmed = condition.value.trim()
+                        if (trimmed.isEmpty()) throw MailCoreException.InvalidInput("rule condition value cannot be empty")
+                        InboxRuleCondition.FromEquals(trimmed)
+                    }
+
+                    is InboxRuleCondition.ToOrCcContains -> {
+                        val trimmed = condition.value.trim()
+                        if (trimmed.isEmpty()) throw MailCoreException.InvalidInput("rule condition value cannot be empty")
+                        InboxRuleCondition.ToOrCcContains(trimmed)
+                    }
+
+                    is InboxRuleCondition.SubjectContains -> {
+                        val trimmed = condition.value.trim()
+                        if (trimmed.isEmpty()) throw MailCoreException.InvalidInput("rule condition value cannot be empty")
+                        InboxRuleCondition.SubjectContains(trimmed)
+                    }
+
+                    InboxRuleCondition.HasAttachment -> {
+                        InboxRuleCondition.HasAttachment
+                    }
+                }
+            }
+        if (normalizedConditions.isEmpty()) {
+            throw MailCoreException.InvalidInput("rule must have at least one valid condition")
+        }
+        if (input.actions.isEmpty()) {
+            throw MailCoreException.InvalidInput("rule must have at least one action")
+        }
+        return input.copy(
+            name = trimmedName,
+            accountId = input.accountId?.trim()?.takeIf { it.isNotEmpty() },
+            conditions = normalizedConditions,
+        )
     }
 }

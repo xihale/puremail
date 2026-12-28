@@ -23,6 +23,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -51,6 +52,8 @@ import top.xihale.puremail.ui.icons.HelpOutline
 import top.xihale.puremail.ui.icons.MarkEmailRead
 import top.xihale.puremail.ui.icons.Palette
 import top.xihale.puremail.ui.icons.Storage
+import top.xihale.puremail.ui.icons.Tune
+import top.xihale.puremail.util.runSuspendCatching
 
 /**
  * Settings Hub screen with collapsing `LargeTopAppBar` and M3 Expressive grouped segmented
@@ -75,6 +78,7 @@ fun SettingsScreen(
     onOpenPushRelay: () -> Unit = {},
     onOpenHelpDiagnostics: () -> Unit = {},
     onOpenTemplates: () -> Unit = {},
+    onOpenInboxRules: () -> Unit = {},
     viewModel: SettingsViewModel =
         viewModel(
             factory = SettingsViewModel.factory(mailRepository, settingsRepository),
@@ -82,6 +86,10 @@ fun SettingsScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val templates by mailRepository.templates.collectAsStateWithLifecycle()
+    val inboxRules by mailRepository.inboxRules.collectAsStateWithLifecycle()
+    LaunchedEffect(mailRepository) {
+        runSuspendCatching { mailRepository.refreshInboxRules() }
+    }
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
     val themeLabel =
@@ -231,7 +239,7 @@ fun SettingsScreen(
 
                 SectionHeader(stringResource(R.string.settings_section_preferences))
                 SectionCard(
-                    itemCount = 4,
+                    itemCount = 5,
                     containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                 ) { index ->
                     when (index) {
@@ -256,6 +264,17 @@ fun SettingsScreen(
                         }
 
                         2 -> {
+                            SectionItem(
+                                title = stringResource(R.string.settings_inbox_rules_title),
+                                subtitle = stringResource(R.string.settings_inbox_rules_subtitle),
+                                icon = Icons.Rounded.Tune,
+                                showIconBadge = true,
+                                badgeText = if (inboxRules.isNotEmpty()) inboxRules.size.toString() else null,
+                                onClick = onOpenInboxRules,
+                            )
+                        }
+
+                        3 -> {
                             SectionItem(
                                 title = stringResource(R.string.settings_notifications_title),
                                 subtitle = notificationsSubtitle,

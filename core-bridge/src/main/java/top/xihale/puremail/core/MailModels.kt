@@ -620,6 +620,86 @@ data class EmailTemplate(
     val updatedAt: Long = 0L,
 )
 
+enum class InboxRuleMatchMode {
+    ALL,
+    ANY,
+}
+
+sealed class InboxRuleCondition {
+    data class FromContains(
+        val value: String,
+    ) : InboxRuleCondition()
+
+    data class FromEquals(
+        val value: String,
+    ) : InboxRuleCondition()
+
+    data class ToOrCcContains(
+        val value: String,
+    ) : InboxRuleCondition()
+
+    data class SubjectContains(
+        val value: String,
+    ) : InboxRuleCondition()
+
+    data object HasAttachment : InboxRuleCondition()
+}
+
+sealed class InboxRuleAction {
+    data class MoveToFolder(
+        val mailboxId: String,
+    ) : InboxRuleAction()
+
+    data object Archive : InboxRuleAction()
+
+    data object MarkAsRead : InboxRuleAction()
+
+    data object Star : InboxRuleAction()
+
+    data object DeleteToTrash : InboxRuleAction()
+}
+
+data class InboxRule(
+    val id: String,
+    val name: String,
+    val accountId: String? = null,
+    val priority: Int = 0,
+    val enabled: Boolean = true,
+    val matchMode: InboxRuleMatchMode = InboxRuleMatchMode.ALL,
+    val stopProcessing: Boolean = false,
+    val conditions: List<InboxRuleCondition> = emptyList(),
+    val actions: List<InboxRuleAction> = emptyList(),
+    val createdAt: Long = 0L,
+    val updatedAt: Long = 0L,
+)
+
+data class InboxRuleInput(
+    val name: String,
+    val accountId: String? = null,
+    val enabled: Boolean = true,
+    val matchMode: InboxRuleMatchMode = InboxRuleMatchMode.ALL,
+    val stopProcessing: Boolean = false,
+    val conditions: List<InboxRuleCondition>,
+    val actions: List<InboxRuleAction>,
+)
+
+data class InboxRuleUndoEntry(
+    val accountId: String,
+    val emailId: String,
+    val originalMailboxId: String,
+    val movedToMailboxId: String? = null,
+    val markedRead: Boolean = false,
+    val starred: Boolean = false,
+)
+
+data class InboxRuleRunResult(
+    val matchedCount: Int = 0,
+    val updatedCount: Int = 0,
+    val movedCount: Int = 0,
+    val skippedMissingFolder: Boolean = false,
+    val undoEntries: List<InboxRuleUndoEntry> = emptyList(),
+)
+
 sealed class CoreEvent {
     data class MailboxesChanged(
         val mailboxIds: List<String>,

@@ -2,6 +2,7 @@ mod accounts;
 mod categories;
 mod correspondents;
 mod emails;
+mod inbox_rules;
 mod mailboxes;
 mod notifications;
 mod operations;
@@ -20,6 +21,7 @@ use mail_model::{
 use rusqlite::{Connection, Row, Transaction};
 
 pub use emails::{MessageLocation, ReplyContext};
+pub use inbox_rules::InboxRuleCandidate;
 pub use mailboxes::MailboxSyncState;
 pub use operations::{
     OperationRewrite, OutboxOperation, PendingOperation, ReleaseOutboxEditOutcome,
@@ -76,6 +78,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("migrations/0048_follow_up_reminders.sql"),
     include_str!("migrations/0049_split_email_body_meta.sql"),
     include_str!("migrations/0050_reminder_notifications.sql"),
+    include_str!("migrations/0051_inbox_rules.sql"),
 ];
 
 pub struct Store {

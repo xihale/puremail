@@ -178,6 +178,7 @@ import top.xihale.puremail.ui.icons.DeleteOutline
 import top.xihale.puremail.ui.icons.Download
 import top.xihale.puremail.ui.icons.DriveFileMove
 import top.xihale.puremail.ui.icons.ExpandMore
+import top.xihale.puremail.ui.icons.FilterList
 import top.xihale.puremail.ui.icons.Forward
 import top.xihale.puremail.ui.icons.HideImage
 import top.xihale.puremail.ui.icons.Image
@@ -218,6 +219,7 @@ fun ThreadScreen(
     onOpenAttachment: (emailId: String, attachment: Attachment) -> Unit,
     modifier: Modifier = Modifier,
     onEditDraft: ((draftEmailId: String, accountId: String) -> Unit)? = null,
+    onCreateRule: ((accountId: String, senderEmail: String?, subject: String, hasAttachment: Boolean) -> Unit)? = null,
     showBackButton: Boolean = true,
     showCloseButton: Boolean = false,
     showUndoSnackbar: Boolean = showBackButton,
@@ -745,6 +747,17 @@ fun ThreadScreen(
                                                 ),
                                         )
                                     },
+                                    onCreateRule =
+                                        onCreateRule?.let { createRule ->
+                                            {
+                                                createRule(
+                                                    email.accountId,
+                                                    msgSenderEmail.ifBlank { null },
+                                                    email.subject?.takeIf { it.isNotBlank() } ?: uiState.subject,
+                                                    email.hasAttachment,
+                                                )
+                                            }
+                                        },
                                     onAnswerInvite = { answer -> viewModel.answerCalendarInvite(email.id, answer) },
                                     onAddToCalendar = { event ->
                                         try {
@@ -1172,6 +1185,7 @@ internal fun MessageCard(
     onMarkNotSpam: () -> Unit = {},
     onBlockSender: () -> Unit = {},
     onUnblockSender: () -> Unit = {},
+    onCreateRule: (() -> Unit)? = null,
     onAnswerInvite: (String) -> Unit,
     onAddToCalendar: (ParsedCalendarEvent) -> Unit = {},
     onOpenAttachment: (Attachment) -> Unit,
@@ -1574,6 +1588,21 @@ internal fun MessageCard(
                                                 onClick = {
                                                     messageMenuExpanded = false
                                                     if (isSenderBlocked) onUnblockSender() else onBlockSender()
+                                                },
+                                            )
+                                        }
+                                        if (onCreateRule != null) {
+                                            DropdownMenuItem(
+                                                text = { Text(stringResource(R.string.thread_menu_create_rule)) },
+                                                leadingIcon = {
+                                                    Icon(
+                                                        imageVector = Icons.Outlined.FilterList,
+                                                        contentDescription = null,
+                                                    )
+                                                },
+                                                onClick = {
+                                                    messageMenuExpanded = false
+                                                    onCreateRule()
                                                 },
                                             )
                                         }
