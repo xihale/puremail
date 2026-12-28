@@ -4827,3 +4827,125 @@ async fn sync_auto_routes_blocked_senders_to_junk_and_suppresses_notifications()
         Some("Lunch tomorrow")
     );
 }
+
+#[tokio::test]
+async fn repeated_move_and_delete_reuse_selected_uidvalidity_without_extra_selects() {
+    struct FakeMutationConnection {
+        mailboxes: HashMap<String, Option<u32>>,
+        selected: Option<(String, Option<u32>)>,
+        select_calls: usize,
+        moved: Vec<(Vec<u32>, String)>,
+        deleted: Vec<Vec<u32>>,
+    }
+
+    impl FakeMutationConnection {
+        fn ensure_selected(&mut self, remote_name: &str) {
+            if self.selected.as_ref().map(|(name, _)| name.as_str()) != Some(remote_name) {
+                self.select_calls += 1;
+                let uid_validity = self.mailboxes.get(remote_name).copied().flatten();
+                self.selected = Some((remote_name.to_owned(), uid_validity));
+            }
+        }
+    }
+
+    impl SelectedMailboxMutationClient for FakeMutationConnection {
+        fn selected_uid_validity(&self) -> Option<u32> {
+            self.selected.as_ref().and_then(|(_, validity)| *validity)
+        }
+
+        async fn move_messages(&mut self, uids: &[u32], target: &str) -> Result<()> {
+            self.moved.push((uids.to_vec(), target.to_owned()));
+            Ok(())
+        }
+
+        async fn create_mailbox(&mut self, _remote_name: &str) -> Result<()> {
+            Ok(())
+        }
+
+        async fn delete_messages(&mut self, uids: &[u32]) -> Result<()> {
+            self.deleted.push(uids.to_vec());
+            Ok(())
+        }
+    }
+
+    let mut conn = FakeMutationConnection {
+        mailboxes: HashMap::from([("INBOX".into(), Some(200))]),
+        selected: None,
+        select_calls: 0,
+        moved: Vec::new(),
+        deleted: Vec::new(),
+    };
+
+    // First queued Move selects INBOX once and filters stale UIDs using cached UIDVALIDITY.
+    conn.ensure_selected("INBOX");
+    let (created, validity, had_stale) = move_selected_mailbox_sources(
+        &mut conn,
+        &[
+            Source {
+                email_id: 1,
+                mailbox_id: 10,
+                uid: Some(4),
+                uidvalidity: Some(100),
+            },
+            Source {
+                email_id: 2,
+                mailbox_id: 10,
+                uid: Some(5),
+                uidvalidity: Some(200),
+            },
+        ],
+        "Archive",
+        false,
+    )
+    .await
+    .unwrap();
+    assert!(!created);
+    assert_eq!(validity, Some(200));
+    assert!(had_stale);
+
+    // Second queued Move and subsequent Delete on the same mailbox reuse selection with zero extra SELECTs.
+    conn.ensure_selected("INBOX");
+    let (_, validity, had_stale) = move_selected_mailbox_sources(
+        &mut conn,
+        &[Source {
+            email_id: 3,
+            mailbox_id: 10,
+            uid: Some(6),
+            uidvalidity: Some(200),
+        }],
+        "Archive",
+        false,
+    )
+    .await
+    .unwrap();
+    assert_eq!(validity, Some(200));
+    assert!(!had_stale);
+
+    conn.ensure_selected("INBOX");
+    let (validity, had_stale) = delete_selected_mailbox_sources(
+        &mut conn,
+        &[Source {
+            email_id: 4,
+            mailbox_id: 10,
+            uid: Some(7),
+            uidvalidity: Some(200),
+        }],
+    )
+    .await
+    .unwrap();
+    assert_eq!(validity, Some(200));
+    assert!(!had_stale);
+
+    assert_eq!(
+        conn.select_calls, 1,
+        "repeated move/delete operations on an already-selected mailbox must issue only one SELECT"
+    );
+    assert_eq!(
+        conn.moved,
+        vec![
+            (vec![5], "Archive".to_owned()),
+            (vec![6], "Archive".to_owned()),
+        ]
+    );
+    assert_eq!(conn.deleted, vec![vec![7]]);
+}
