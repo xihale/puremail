@@ -2,19 +2,13 @@ package top.xihale.puremail.push
 
 import android.content.Context
 import android.util.Log
-import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
-import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
-import androidx.work.OneTimeWorkRequestBuilder
-import androidx.work.WorkManager
-import androidx.work.WorkRequest
 import androidx.work.WorkerParameters
 import top.xihale.puremail.PureMailApp
 import top.xihale.puremail.util.runSuspendCatching
 import top.xihale.puremail.widget.PureMailWidgetUpdater
-import java.util.concurrent.TimeUnit
 
 /**
  * WorkManager worker that boots the Rust mail engine if needed, surfaces due snooze and
@@ -58,46 +52,13 @@ class ReminderWorker(
                 .setRequiredNetworkType(NetworkType.NOT_REQUIRED)
                 .build()
 
-        fun enqueueImmediate(context: Context) {
-            val request =
-                OneTimeWorkRequestBuilder<ReminderWorker>()
-                    .setConstraints(offlineConstraints)
-                    .setBackoffCriteria(
-                        BackoffPolicy.EXPONENTIAL,
-                        WorkRequest.MIN_BACKOFF_MILLIS,
-                        TimeUnit.MILLISECONDS,
-                    ).build()
-            WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
-                IMMEDIATE_WORK_NAME,
-                ExistingWorkPolicy.REPLACE,
-                request,
-            )
-        }
+        fun enqueueImmediate(context: Context) = UniqueOneTimeWorkScheduler.enqueueImmediate(context, ReminderWorker::class.java, IMMEDIATE_WORK_NAME, offlineConstraints)
 
         fun scheduleDelayed(
             context: Context,
             delayMs: Long,
-        ) {
-            val request =
-                OneTimeWorkRequestBuilder<ReminderWorker>()
-                    .setInitialDelay(delayMs.coerceAtLeast(0L), TimeUnit.MILLISECONDS)
-                    .setConstraints(offlineConstraints)
-                    .setBackoffCriteria(
-                        BackoffPolicy.EXPONENTIAL,
-                        WorkRequest.MIN_BACKOFF_MILLIS,
-                        TimeUnit.MILLISECONDS,
-                    ).build()
-            WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
-                DELAYED_WORK_NAME,
-                ExistingWorkPolicy.REPLACE,
-                request,
-            )
-        }
+        ) = UniqueOneTimeWorkScheduler.scheduleDelayed(context, ReminderWorker::class.java, DELAYED_WORK_NAME, delayMs, offlineConstraints)
 
-        fun cancel(context: Context) {
-            val wm = WorkManager.getInstance(context.applicationContext)
-            wm.cancelUniqueWork(IMMEDIATE_WORK_NAME)
-            wm.cancelUniqueWork(DELAYED_WORK_NAME)
-        }
+        fun cancel(context: Context) = UniqueOneTimeWorkScheduler.cancel(context, IMMEDIATE_WORK_NAME, DELAYED_WORK_NAME)
     }
 }
