@@ -50,4 +50,46 @@ class TemplatePlaceholdersTest {
         assertEquals("First name", TemplatePlaceholders.humanize("first_name"))
         assertEquals("Invoice id", TemplatePlaceholders.humanize("invoice-id"))
     }
+
+    @Test
+    fun extract_andSubstitute_supportChineseAndAccentedLatinTokens() {
+        val subject = "Notes from {{会议主题}}"
+        val body = "Hi {{prénom}} ({{收件人}}), {{占位符}} and {{first_name}} — ignore {{}} and {foo}."
+        val tokens = TemplatePlaceholders.extract(subject, body)
+        assertEquals(listOf("会议主题", "prénom", "收件人", "占位符", "first_name"), tokens)
+
+        val substitutedSubject =
+            TemplatePlaceholders.substitute(
+                subject,
+                mapOf("会议主题" to "Q3 产品评审"),
+            )
+        val substitutedBody =
+            TemplatePlaceholders.substitute(
+                body,
+                mapOf(
+                    "prénom" to "Chloé",
+                    "收件人" to "林伟",
+                    "占位符" to "已确认",
+                    "first_name" to "Alex",
+                ),
+            )
+        assertEquals("Notes from Q3 产品评审", substitutedSubject)
+        assertEquals("Hi Chloé (林伟), 已确认 and Alex — ignore {{}} and {foo}.", substitutedBody)
+    }
+
+    @Test
+    fun extract_andSubstitute_supportUnicodeCombiningMarks() {
+        val decomposed = "e\u0301quipe"
+        val text = "Bonjour {{$decomposed}}!"
+        assertEquals(listOf(decomposed), TemplatePlaceholders.extract(text))
+        assertEquals("Bonjour PureMail!", TemplatePlaceholders.substitute(text, mapOf(decomposed to "PureMail")))
+    }
+
+    @Test
+    fun humanize_preservesCaselessScriptsAndCapitalizesAccentedLatin() {
+        assertEquals("占位符", TemplatePlaceholders.humanize("占位符"))
+        assertEquals("会议主题", TemplatePlaceholders.humanize("会议主题"))
+        assertEquals("Prénom", TemplatePlaceholders.humanize("prénom"))
+        assertEquals("École name", TemplatePlaceholders.humanize("école_name"))
+    }
 }

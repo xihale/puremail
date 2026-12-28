@@ -436,6 +436,7 @@ fun ComposeScreen(
                 !showScheduleSheet &&
                 !showFollowUpSheet &&
                 !showLinkDialog &&
+                state.pendingPlaceholderDispatch == null &&
                 inspectedRecipient == null &&
                 inspectedAttachment == null &&
                 closeBlockReason == null &&
@@ -503,6 +504,13 @@ fun ComposeScreen(
         )
     }
 
+    LaunchedEffect(state.pendingScheduleSheetOpen) {
+        if (state.pendingScheduleSheetOpen) {
+            showScheduleSheet = true
+            viewModel.consumePendingScheduleSheetOpen()
+        }
+    }
+
     if (showScheduleSheet) {
         ScheduleSendSheet(
             timeFormat = settings.timeFormat,
@@ -510,7 +518,10 @@ fun ComposeScreen(
                 showScheduleSheet = false
                 viewModel.scheduleSend(scheduledAtMillis)
             },
-            onDismiss = { showScheduleSheet = false },
+            onDismiss = {
+                showScheduleSheet = false
+                viewModel.clearSchedulePlaceholderBypass()
+            },
         )
     }
 
@@ -544,6 +555,15 @@ fun ComposeScreen(
             template = template,
             onInsert = viewModel::confirmPlaceholderValues,
             onDismiss = viewModel::dismissPlaceholderPrompt,
+        )
+    }
+
+    state.pendingPlaceholderDispatch?.let { pendingDispatch ->
+        UnresolvedPlaceholdersSheet(
+            pendingDispatch = pendingDispatch,
+            onFillAndContinue = viewModel::confirmUnresolvedPlaceholders,
+            onSendAnyway = viewModel::dispatchIgnoringUnresolvedPlaceholders,
+            onDismiss = viewModel::dismissUnresolvedPlaceholdersPrompt,
         )
     }
 

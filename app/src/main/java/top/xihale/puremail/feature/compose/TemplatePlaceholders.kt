@@ -6,7 +6,7 @@ package top.xihale.puremail.feature.compose
  * Unmatched braces (`{{foo`, `bar}}`, `{foo}`, `{{}}`) are preserved verbatim as literal text.
  */
 object TemplatePlaceholders {
-    private val TOKEN_REGEX = Regex("""\{\{\s*([A-Za-z0-9_.-]+)\s*\}\}""")
+    private val TOKEN_REGEX = Regex("""\{\{\s*([\p{L}\p{M}\p{N}_.-]+)\s*\}\}""")
 
     /**
      * Extracts unique placeholder token names in order of first appearance across [texts].
@@ -59,10 +59,10 @@ object TemplatePlaceholders {
     fun humanize(token: String): String {
         val cleaned =
             token
-                .trim()
                 .replace('_', ' ')
                 .replace('-', ' ')
                 .replace(Regex("""\s+"""), " ")
+                .trim()
         if (cleaned.isEmpty()) return token
         return cleaned.replaceFirstChar { ch ->
             if (ch.isLowerCase()) ch.titlecase() else ch.toString()

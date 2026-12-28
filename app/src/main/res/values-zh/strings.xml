@@ -1568,6 +1568,13 @@
     <string name="templates_fill_placeholders_title">填写占位符</string>
     <string name="templates_fill_placeholders_subtitle">留空则保留占位符以便在“%1$s”中稍后编辑。</string>
     <string name="templates_insert_action">插入</string>
+    <string name="templates_unresolved_title">未填写的占位符</string>
+    <string name="templates_unresolved_send_subtitle">发送前可填写剩余字段，或按原样发送。</string>
+    <string name="templates_unresolved_schedule_subtitle">定时发送前可填写剩余字段，或按原样定时发送。</string>
+    <string name="templates_fill_and_send_action">填写并发送</string>
+    <string name="templates_fill_and_schedule_action">填写并定时发送</string>
+    <string name="templates_send_anyway_action">仍要发送</string>
+    <string name="templates_schedule_anyway_action">仍要定时发送</string>
     <string name="templates_save_dialog_title">保存为模板</string>
     <string name="templates_new_dialog_title">新建模板</string>
     <string name="templates_edit_dialog_title">编辑模板</string>

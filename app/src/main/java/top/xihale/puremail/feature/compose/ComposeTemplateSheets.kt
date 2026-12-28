@@ -428,6 +428,136 @@ internal fun TemplatePlaceholderFillSheet(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun UnresolvedPlaceholdersSheet(
+    pendingDispatch: PendingPlaceholderDispatch,
+    onFillAndContinue: (Map<String, String>) -> Unit,
+    onSendAnyway: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val isSchedule = pendingDispatch is PendingPlaceholderDispatch.Schedule
+    val placeholders = pendingDispatch.placeholders
+    val values = remember { mutableStateMapOf<String, String>() }
+
+    StationeryModalBottomSheet(
+        onDismiss = onDismiss,
+        modifier = modifier,
+    ) { dismiss ->
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 16.dp),
+        ) {
+            StationerySheetTitle(
+                title = stringResource(R.string.templates_unresolved_title),
+                style =
+                    MaterialTheme.typography.headlineSmall.copy(
+                        fontWeight = FontWeight.SemiBold,
+                    ),
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text =
+                    stringResource(
+                        if (isSchedule) {
+                            R.string.templates_unresolved_schedule_subtitle
+                        } else {
+                            R.string.templates_unresolved_send_subtitle
+                        },
+                    ),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(modifier = Modifier.height(16.dp))
+
+            Column(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 320.dp)
+                        .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                for (token in placeholders) {
+                    OutlinedTextField(
+                        value = values[token].orEmpty(),
+                        onValueChange = { values[token] = it },
+                        label = { Text(TemplatePlaceholders.humanize(token)) },
+                        placeholder = { Text("{{$token}}") },
+                        singleLine = true,
+                        shape = StationeryInputShape,
+                        colors = stationeryTextFieldColors(),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(18.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextButton(onClick = { dismiss(onSendAnyway) }) {
+                    Text(
+                        text =
+                            stringResource(
+                                if (isSchedule) {
+                                    R.string.templates_schedule_anyway_action
+                                } else {
+                                    R.string.templates_send_anyway_action
+                                },
+                            ),
+                        style =
+                            MaterialTheme.typography.labelLarge.copy(
+                                fontWeight = FontWeight.Medium,
+                            ),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Spacer(modifier = Modifier.size(OpenMailboxSpacing.sm))
+                StationeryPillButton(
+                    onClick = {
+                        val snapshot = values.toMap()
+                        val allResolved =
+                            placeholders.all { token ->
+                                val entered = snapshot[token]
+                                !entered.isNullOrBlank() && TemplatePlaceholders.extract(entered).isEmpty()
+                            }
+                        if (allResolved) {
+                            dismiss { onFillAndContinue(snapshot) }
+                        } else {
+                            onFillAndContinue(snapshot)
+                        }
+                    },
+                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+                ) {
+                    Text(
+                        text =
+                            stringResource(
+                                if (isSchedule) {
+                                    R.string.templates_fill_and_schedule_action
+                                } else {
+                                    R.string.templates_fill_and_send_action
+                                },
+                            ),
+                        style =
+                            MaterialTheme.typography.labelLarge.copy(
+                                fontWeight = FontWeight.SemiBold,
+                            ),
+                    )
+                }
+            }
+        }
+    }
+}
+
 @Composable
 internal fun SaveTemplateDialog(
     initialSubject: String,
