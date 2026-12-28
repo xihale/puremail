@@ -551,4 +551,63 @@ class ComposeRichTextTest {
         assertEquals("receipt.jpg", imageBlocks.first().filename)
         assertEquals(InlineImageDisplaySize.SMALL, imageBlocks.first().displaySize)
     }
+
+    @Test
+    fun prefillLinkDraft_handlesEmptyLabelUrlReversedAndOutOfBoundsSelections() {
+        assertEquals(
+            LinkDraft(label = "", url = "https://"),
+            ComposeRichText.prefillLinkDraft(TextFieldValue("Hello world", TextRange(5))),
+        )
+
+        assertEquals(
+            LinkDraft(label = "PureMail", url = "https://"),
+            ComposeRichText.prefillLinkDraft(TextFieldValue("Visit PureMail today", TextRange(6, 14))),
+        )
+
+        assertEquals(
+            LinkDraft(label = "", url = "http://example.com"),
+            ComposeRichText.prefillLinkDraft(TextFieldValue("See http://example.com now", TextRange(4, 22))),
+        )
+
+        assertEquals(
+            LinkDraft(label = "", url = "HTTPS://puremail.app/docs"),
+            ComposeRichText.prefillLinkDraft(TextFieldValue("HTTPS://puremail.app/docs", TextRange(0, 25))),
+        )
+
+        assertEquals(
+            LinkDraft(label = "PureMail", url = "https://"),
+            ComposeRichText.prefillLinkDraft(TextFieldValue("Visit PureMail today", TextRange(14, 6))),
+        )
+
+        assertEquals(
+            LinkDraft(label = "", url = "https://puremail.app"),
+            ComposeRichText.prefillLinkDraft(TextFieldValue("https://puremail.app", TextRange(20, 0))),
+        )
+
+        assertEquals(
+            LinkDraft(label = "hello", url = "https://"),
+            ComposeRichText.prefillLinkDraft(TextFieldValue("hello", TextRange(0, 50))),
+        )
+
+        assertEquals(
+            LinkDraft(label = "", url = "https://"),
+            ComposeRichText.prefillLinkDraft(TextFieldValue("hello", TextRange(20, 40))),
+        )
+    }
+
+    @Test
+    fun isValidLinkDraftUrl_matchesConfirmEnabledGuard() {
+        assertFalse(ComposeRichText.isValidLinkDraftUrl(""))
+        assertFalse(ComposeRichText.isValidLinkDraftUrl("   "))
+        assertFalse(ComposeRichText.isValidLinkDraftUrl("https://"))
+        assertFalse(ComposeRichText.isValidLinkDraftUrl("  https://  "))
+        assertFalse(ComposeRichText.isValidLinkDraftUrl("HTTPS://"))
+        assertFalse(ComposeRichText.isValidLinkDraftUrl("  HtTpS://  "))
+
+        assertTrue(ComposeRichText.isValidLinkDraftUrl("puremail.app"))
+        assertTrue(ComposeRichText.isValidLinkDraftUrl("a.io"))
+        assertTrue(ComposeRichText.isValidLinkDraftUrl("http://example.com"))
+        assertTrue(ComposeRichText.isValidLinkDraftUrl("https://puremail.app"))
+        assertTrue(ComposeRichText.isValidLinkDraftUrl("  https://puremail.app/docs  "))
+    }
 }

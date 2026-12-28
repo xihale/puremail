@@ -64,7 +64,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuDefaults
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
@@ -149,6 +148,7 @@ import top.xihale.puremail.ui.components.AdaptiveReaderMaxWidth
 import top.xihale.puremail.ui.components.ConfirmDialog
 import top.xihale.puremail.ui.components.ExpressiveLoadingIndicator
 import top.xihale.puremail.ui.components.FullScreenExpressiveLoading
+import top.xihale.puremail.ui.components.InsertLinkDialog
 import top.xihale.puremail.ui.components.PureMailSnackbarHost
 import top.xihale.puremail.ui.components.StationeryCompactTonalIconButton
 import top.xihale.puremail.ui.components.StationeryDialog
@@ -161,7 +161,6 @@ import top.xihale.puremail.ui.components.StationeryPillButton
 import top.xihale.puremail.ui.components.StationeryTileShape
 import top.xihale.puremail.ui.components.horizontalCutoutPadding
 import top.xihale.puremail.ui.components.rememberSyncedTextFieldState
-import top.xihale.puremail.ui.components.stationeryTextFieldColors
 import top.xihale.puremail.ui.components.thingsPaperBorder
 import top.xihale.puremail.ui.components.thingsPaperShadowElevation
 import top.xihale.puremail.ui.icons.Alarm
@@ -294,9 +293,7 @@ fun ComposeScreen(
     var invalidRecipientsForDialog by remember { mutableStateOf<List<String>>(emptyList()) }
     var isClosing by remember { mutableStateOf(false) }
     var dismissedRecoveryBanner by remember { mutableStateOf(false) }
-    var showLinkDialog by remember { mutableStateOf(false) }
-    var linkDraftLabel by remember { mutableStateOf("") }
-    var linkDraftUrl by remember { mutableStateOf("https://") }
+    var pendingLinkDraft by remember { mutableStateOf<LinkDraft?>(null) }
     var showFromMenu by remember { mutableStateOf(false) }
     var showQuoted by remember { mutableStateOf(false) }
     var pendingContactPickField by remember { mutableStateOf(RecipientField.TO) }
@@ -457,7 +454,7 @@ fun ComposeScreen(
             !showDiscardDialog &&
                 !showScheduleSheet &&
                 !showFollowUpSheet &&
-                !showLinkDialog &&
+                pendingLinkDraft == null &&
                 state.pendingPlaceholderDispatch == null &&
                 state.pendingForgottenAttachmentAction == null &&
                 inspectedRecipient == null &&
@@ -655,51 +652,15 @@ fun ComposeScreen(
         )
     }
 
-    if (showLinkDialog) {
-        StationeryDialog(
-            onDismissRequest = { showLinkDialog = false },
-            title = stringResource(R.string.compose_link_dialog_title),
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    OutlinedTextField(
-                        value = linkDraftLabel,
-                        onValueChange = { linkDraftLabel = it },
-                        label = { Text(stringResource(R.string.compose_link_text_label)) },
-                        singleLine = true,
-                        shape = StationeryInputShape,
-                        colors = stationeryTextFieldColors(),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = linkDraftUrl,
-                        onValueChange = { linkDraftUrl = it },
-                        label = { Text(stringResource(R.string.compose_link_url_label)) },
-                        singleLine = true,
-                        shape = StationeryInputShape,
-                        colors = stationeryTextFieldColors(),
-                        keyboardOptions =
-                            KeyboardOptions(
-                                keyboardType = KeyboardType.Uri,
-                                imeAction = ImeAction.Done,
-                            ),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
+    pendingLinkDraft?.let { draft ->
+        InsertLinkDialog(
+            initialDraft = draft,
+            dismissLabel = stringResource(R.string.compose_close),
+            onConfirm = { label, url ->
+                viewModel.insertLink(label, url)
+                pendingLinkDraft = null
             },
-            onConfirm = {
-                viewModel.insertLink(linkDraftLabel, linkDraftUrl)
-                showLinkDialog = false
-            },
-            confirmEnabled =
-                linkDraftUrl.trim().length > "https://".length ||
-                    (linkDraftUrl.isNotBlank() && !linkDraftUrl.trim().equals("https://", ignoreCase = true)),
-            confirmContent = {
-                Text(stringResource(R.string.compose_link_insert))
-            },
-            onDismiss = { showLinkDialog = false },
-            dismissContent = {
-                Text(stringResource(R.string.compose_close))
-            },
+            onDismiss = { pendingLinkDraft = null },
         )
     }
 
@@ -1017,20 +978,7 @@ fun ComposeScreen(
                 onNumberedList = { viewModel.applyFormat(ComposeFormatAction.NUMBERED_LIST) },
                 onSelectTextColor = viewModel::applyTextColor,
                 onLink = {
-                    val bv = state.activeTextValue
-                    val sel =
-                        bv.text.substring(
-                            bv.selection.min.coerceIn(0, bv.text.length),
-                            bv.selection.max.coerceIn(0, bv.text.length),
-                        )
-                    if (sel.startsWith("http://", ignoreCase = true) || sel.startsWith("https://", ignoreCase = true)) {
-                        linkDraftLabel = ""
-                        linkDraftUrl = sel
-                    } else {
-                        linkDraftLabel = sel
-                        linkDraftUrl = "https://"
-                    }
-                    showLinkDialog = true
+                    pendingLinkDraft = ComposeRichText.prefillLinkDraft(state.activeTextValue)
                 },
                 onUndo = viewModel::undoBody,
             )

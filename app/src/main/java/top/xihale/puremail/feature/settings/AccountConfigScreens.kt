@@ -69,7 +69,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
@@ -88,11 +87,13 @@ import top.xihale.puremail.data.SignaturePlacement
 import top.xihale.puremail.feature.compose.ComposeFormatAction
 import top.xihale.puremail.feature.compose.ComposeMarkdownOutputTransformation
 import top.xihale.puremail.feature.compose.ComposeRichText
+import top.xihale.puremail.feature.compose.LinkDraft
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.ConfirmDialog
 import top.xihale.puremail.ui.components.ConnectionDiagnosticsCard
 import top.xihale.puremail.ui.components.EmptyState
 import top.xihale.puremail.ui.components.ExpressiveLoadingIndicator
+import top.xihale.puremail.ui.components.InsertLinkDialog
 import top.xihale.puremail.ui.components.SectionCard
 import top.xihale.puremail.ui.components.SectionHeader
 import top.xihale.puremail.ui.components.SectionItem
@@ -195,9 +196,7 @@ fun IdentitySettingsScreen(
 
     var showAddAliasDialog by remember { mutableStateOf(false) }
     var pendingDeleteAlias by remember { mutableStateOf<AccountIdentity?>(null) }
-    var showLinkDialog by remember { mutableStateOf(false) }
-    var linkDraftLabel by remember { mutableStateOf("") }
-    var linkDraftUrl by remember { mutableStateOf("https://") }
+    var pendingLinkDraft by remember { mutableStateOf<LinkDraft?>(null) }
 
     val trimmedEmail = emailDraft.trim()
     val trimmedReplyTo = replyToDraft.trim()
@@ -234,56 +233,20 @@ fun IdentitySettingsScreen(
         )
     }
 
-    if (showLinkDialog) {
-        StationeryDialog(
-            onDismissRequest = { showLinkDialog = false },
-            title = stringResource(R.string.compose_link_dialog_title),
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md)) {
-                    OutlinedTextField(
-                        value = linkDraftLabel,
-                        onValueChange = { linkDraftLabel = it },
-                        label = { Text(stringResource(R.string.compose_link_text_label)) },
-                        singleLine = true,
-                        shape = StationeryInputShape,
-                        colors = stationeryTextFieldColors(),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = linkDraftUrl,
-                        onValueChange = { linkDraftUrl = it },
-                        label = { Text(stringResource(R.string.compose_link_url_label)) },
-                        singleLine = true,
-                        shape = StationeryInputShape,
-                        colors = stationeryTextFieldColors(),
-                        keyboardOptions =
-                            KeyboardOptions(
-                                keyboardType = KeyboardType.Uri,
-                                imeAction = ImeAction.Done,
-                            ),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-            },
-            onConfirm = {
+    pendingLinkDraft?.let { draft ->
+        InsertLinkDialog(
+            initialDraft = draft,
+            dismissLabel = stringResource(R.string.settings_cancel),
+            onConfirm = { label, url ->
                 signatureValue =
                     ComposeRichText.insertLinkWithDetails(
                         value = signatureValue,
-                        label = linkDraftLabel,
-                        url = linkDraftUrl,
+                        label = label,
+                        url = url,
                     )
-                showLinkDialog = false
+                pendingLinkDraft = null
             },
-            confirmEnabled =
-                linkDraftUrl.trim().length > "https://".length ||
-                    (linkDraftUrl.isNotBlank() && !linkDraftUrl.trim().equals("https://", ignoreCase = true)),
-            confirmContent = {
-                Text(stringResource(R.string.compose_link_insert))
-            },
-            onDismiss = { showLinkDialog = false },
-            dismissContent = {
-                Text(stringResource(R.string.settings_cancel))
-            },
+            onDismiss = { pendingLinkDraft = null },
         )
     }
 
@@ -609,22 +572,7 @@ fun IdentitySettingsScreen(
                             contentDescription = stringResource(R.string.compose_format_insert_link),
                             active = false,
                             onClick = {
-                                val sel =
-                                    signatureValue.text.substring(
-                                        signatureValue.selection.min.coerceIn(0, signatureValue.text.length),
-                                        signatureValue.selection.max.coerceIn(0, signatureValue.text.length),
-                                    )
-                                if (
-                                    sel.startsWith("http://", ignoreCase = true) ||
-                                    sel.startsWith("https://", ignoreCase = true)
-                                ) {
-                                    linkDraftLabel = ""
-                                    linkDraftUrl = sel
-                                } else {
-                                    linkDraftLabel = sel
-                                    linkDraftUrl = "https://"
-                                }
-                                showLinkDialog = true
+                                pendingLinkDraft = ComposeRichText.prefillLinkDraft(signatureValue)
                             },
                         )
                     }
