@@ -3,8 +3,6 @@ package top.xihale.puremail.feature.settings
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -17,22 +15,17 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
@@ -62,7 +55,6 @@ import top.xihale.puremail.R
 import top.xihale.puremail.core.Account
 import top.xihale.puremail.core.EmailTemplate
 import top.xihale.puremail.data.MailRepository
-import top.xihale.puremail.feature.compose.TemplatePlaceholderChip
 import top.xihale.puremail.feature.compose.TemplatePlaceholders
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.AdaptiveCenteredBox
@@ -74,8 +66,12 @@ import top.xihale.puremail.ui.components.SettingsSubpageTopBar
 import top.xihale.puremail.ui.components.StationeryDialog
 import top.xihale.puremail.ui.components.StationeryIconButton
 import top.xihale.puremail.ui.components.StationeryInputShape
-import top.xihale.puremail.ui.components.StationeryTextField
-import top.xihale.puremail.ui.components.stationeryTextFieldColors
+import top.xihale.puremail.ui.components.TemplateBodyPreview
+import top.xihale.puremail.ui.components.TemplateFormDialog
+import top.xihale.puremail.ui.components.TemplatePlaceholderChipsRow
+import top.xihale.puremail.ui.components.TemplatePreviewHeader
+import top.xihale.puremail.ui.components.TemplateSearchBar
+import top.xihale.puremail.ui.components.filterEmailTemplates
 import top.xihale.puremail.ui.components.thingsPaperBorder
 import top.xihale.puremail.ui.components.thingsPaperShadowElevation
 import top.xihale.puremail.ui.icons.DeleteOutline
@@ -112,21 +108,9 @@ fun TemplatesSettingsScreen(
     }
 
     val accountsById = remember(accounts) { accounts.associateBy { it.id } }
-    val normalizedQuery = searchQuery.trim().lowercase()
     val filteredTemplates =
-        remember(templates, normalizedQuery) {
-            if (normalizedQuery.isEmpty()) {
-                templates
-            } else {
-                templates.filter { template ->
-                    template.title.lowercase().contains(normalizedQuery) ||
-                        template.subject
-                            .orEmpty()
-                            .lowercase()
-                            .contains(normalizedQuery) ||
-                        template.body.lowercase().contains(normalizedQuery)
-                }
-            }
+        remember(templates, searchQuery) {
+            filterEmailTemplates(templates, searchQuery)
         }
 
     fun showToast(message: String) {
@@ -277,32 +261,9 @@ fun TemplatesSettingsScreen(
                         modifier = Modifier.fillMaxSize(),
                     )
                 } else {
-                    StationeryTextField(
-                        value = searchQuery,
-                        onValueChange = { searchQuery = it },
-                        placeholder = { Text(stringResource(R.string.templates_search_placeholder)) },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Rounded.Search,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        },
-                        trailingIcon =
-                            if (searchQuery.isNotEmpty()) {
-                                {
-                                    IconButton(onClick = { searchQuery = "" }) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Close,
-                                            contentDescription = stringResource(R.string.templates_search_clear),
-                                        )
-                                    }
-                                }
-                            } else {
-                                null
-                            },
-                        singleLine = true,
-                        shape = CircleShape,
+                    TemplateSearchBar(
+                        query = searchQuery,
+                        onQueryChange = { searchQuery = it },
                         modifier =
                             Modifier
                                 .fillMaxWidth()
@@ -348,7 +309,6 @@ fun TemplatesSettingsScreen(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TemplateSettingsCard(
     template: EmailTemplate,
@@ -377,27 +337,11 @@ private fun TemplateSettingsCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = template.title,
-                        style =
-                            MaterialTheme.typography.titleMedium.copy(
-                                fontWeight = FontWeight.SemiBold,
-                            ),
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    if (!template.subject.isNullOrBlank()) {
-                        Text(
-                            text = stringResource(R.string.templates_subject_preview, template.subject.orEmpty()),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
+                TemplatePreviewHeader(
+                    title = template.title,
+                    subject = template.subject,
+                    modifier = Modifier.weight(1f),
+                )
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     StationeryIconButton(
                         onClick = onPreview,
@@ -424,24 +368,14 @@ private fun TemplateSettingsCard(
             }
 
             if (template.body.isNotBlank()) {
-                Text(
-                    text = template.body.trim(),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                TemplateBodyPreview(
+                    body = template.body,
                     maxLines = 3,
-                    overflow = TextOverflow.Ellipsis,
                 )
             }
 
             if (placeholders.isNotEmpty()) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    for (token in placeholders) {
-                        TemplatePlaceholderChip(token = token)
-                    }
-                }
+                TemplatePlaceholderChipsRow(placeholders = placeholders)
             }
 
             Row(
@@ -470,7 +404,6 @@ private fun TemplateSettingsCard(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TemplateEditorDialog(
     existing: EmailTemplate?,
@@ -478,136 +411,81 @@ private fun TemplateEditorDialog(
     onSave: (title: String, subject: String?, body: String, accountId: String?) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var title by rememberSaveable(existing?.id) { mutableStateOf(existing?.title.orEmpty()) }
-    var subject by rememberSaveable(existing?.id) { mutableStateOf(existing?.subject.orEmpty()) }
-    var body by rememberSaveable(existing?.id) { mutableStateOf(existing?.body.orEmpty()) }
     var selectedAccountId by rememberSaveable(existing?.id) { mutableStateOf(existing?.accountId) }
     var scopeMenuExpanded by remember { mutableStateOf(false) }
 
-    val detectedPlaceholders =
-        remember(subject, body) {
-            TemplatePlaceholders.extract(subject, body)
-        }
     val selectedAccountLabel =
         accounts.firstOrNull { it.id == selectedAccountId }?.email
             ?: stringResource(R.string.templates_scope_all_accounts)
 
-    StationeryDialog(
-        onDismissRequest = onDismiss,
-        title =
+    TemplateFormDialog(
+        dialogTitle =
             if (existing == null) {
                 stringResource(R.string.templates_new_dialog_title)
             } else {
                 stringResource(R.string.templates_edit_dialog_title)
             },
-        text = {
-            Column(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                OutlinedTextField(
-                    value = title,
-                    onValueChange = { title = it },
-                    label = { Text(stringResource(R.string.templates_field_title)) },
-                    placeholder = { Text(stringResource(R.string.templates_field_title_placeholder)) },
-                    singleLine = true,
-                    shape = StationeryInputShape,
-                    colors = stationeryTextFieldColors(),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = subject,
-                    onValueChange = { subject = it },
-                    label = { Text(stringResource(R.string.templates_field_subject)) },
-                    placeholder = { Text(stringResource(R.string.templates_field_subject_placeholder)) },
-                    singleLine = true,
-                    shape = StationeryInputShape,
-                    colors = stationeryTextFieldColors(),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = body,
-                    onValueChange = { body = it },
-                    label = { Text(stringResource(R.string.templates_field_body)) },
-                    placeholder = { Text(stringResource(R.string.templates_field_body_placeholder)) },
-                    minLines = 4,
-                    maxLines = 8,
-                    shape = StationeryInputShape,
-                    colors = stationeryTextFieldColors(),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                if (detectedPlaceholders.isNotEmpty()) {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        for (token in detectedPlaceholders) {
-                            TemplatePlaceholderChip(token = token)
-                        }
-                    }
+        initialTitle = existing?.title.orEmpty(),
+        initialSubject = existing?.subject.orEmpty(),
+        initialBody = existing?.body.orEmpty(),
+        stateKey = existing?.id,
+        onConfirm = { title, subject, body ->
+            onSave(title, subject, body, selectedAccountId)
+        },
+        onDismiss = onDismiss,
+        extraContent = { subject, body ->
+            val detectedPlaceholders =
+                remember(subject, body) {
+                    TemplatePlaceholders.extract(subject, body)
                 }
-                if (accounts.isNotEmpty()) {
-                    Box(modifier = Modifier.fillMaxWidth()) {
-                        OutlinedButton(
-                            onClick = { scopeMenuExpanded = true },
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text(
-                                text = "${stringResource(R.string.templates_scope_label)}: $selectedAccountLabel",
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Icon(
-                                imageVector = Icons.Rounded.ExpandMore,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                        DropdownMenu(
-                            expanded = scopeMenuExpanded,
-                            onDismissRequest = { scopeMenuExpanded = false },
-                        ) {
+            if (detectedPlaceholders.isNotEmpty()) {
+                TemplatePlaceholderChipsRow(placeholders = detectedPlaceholders)
+            }
+            if (accounts.isNotEmpty()) {
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick = { scopeMenuExpanded = true },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = "${stringResource(R.string.templates_scope_label)}: $selectedAccountLabel",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.ExpandMore,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = scopeMenuExpanded,
+                        onDismissRequest = { scopeMenuExpanded = false },
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.templates_scope_all_accounts)) },
+                            onClick = {
+                                selectedAccountId = null
+                                scopeMenuExpanded = false
+                            },
+                        )
+                        for (account in accounts) {
                             DropdownMenuItem(
-                                text = { Text(stringResource(R.string.templates_scope_all_accounts)) },
+                                text = { Text(account.email) },
                                 onClick = {
-                                    selectedAccountId = null
+                                    selectedAccountId = account.id
                                     scopeMenuExpanded = false
                                 },
                             )
-                            for (account in accounts) {
-                                DropdownMenuItem(
-                                    text = { Text(account.email) },
-                                    onClick = {
-                                        selectedAccountId = account.id
-                                        scopeMenuExpanded = false
-                                    },
-                                )
-                            }
                         }
                     }
                 }
             }
         },
-        onConfirm = {
-            onSave(
-                title.trim(),
-                subject.trim().takeIf { it.isNotEmpty() },
-                body,
-                selectedAccountId,
-            )
-        },
-        confirmEnabled = title.isNotBlank(),
-        confirmContent = { Text(stringResource(R.string.templates_save_action)) },
-        onDismiss = onDismiss,
-        dismissContent = { Text(stringResource(R.string.compose_close)) },
     )
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TemplatePreviewDialog(
     template: EmailTemplate,
@@ -647,14 +525,7 @@ private fun TemplatePreviewDialog(
                 )
                 if (placeholders.isNotEmpty()) {
                     Spacer(modifier = Modifier.height(4.dp))
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        for (token in placeholders) {
-                            TemplatePlaceholderChip(token = token)
-                        }
-                    }
+                    TemplatePlaceholderChipsRow(placeholders = placeholders)
                 }
                 Text(
                     text = accountEmail ?: stringResource(R.string.templates_scope_all_accounts),
