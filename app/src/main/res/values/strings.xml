@@ -175,6 +175,11 @@
     <string name="compose_staging_close_message">Attachments are still being copied. Leaving now will cancel the remaining files.</string>
     <string name="compose_staging_close_cancel_and_leave">Cancel &amp; leave</string>
     <string name="compose_staging_close_keep_waiting">Keep waiting</string>
+    <string name="compose_forgotten_attachment_send_title">Send without attachment?</string>
+    <string name="compose_forgotten_attachment_schedule_title">Schedule without attachment?</string>
+    <string name="compose_forgotten_attachment_message">Your message mentions an attachment, but no files are attached.</string>
+    <string name="compose_forgotten_attachment_send_anyway">Send anyway</string>
+    <string name="compose_forgotten_attachment_schedule_anyway">Schedule anyway</string>
     <string name="compose_attachments_mixed_summary" tools:ignore="PluralsCandidate">%1$d ready · %2$d attaching · %3$s / 25 MB</string>
     <string name="compose_attachment_staging_starting">Attaching…</string>
     <string name="compose_cancel_staging_attachment">Cancel attaching %1$s</string>

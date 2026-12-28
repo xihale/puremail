@@ -437,6 +437,7 @@ fun ComposeScreen(
                 !showFollowUpSheet &&
                 !showLinkDialog &&
                 state.pendingPlaceholderDispatch == null &&
+                state.pendingForgottenAttachmentAction == null &&
                 inspectedRecipient == null &&
                 inspectedAttachment == null &&
                 closeBlockReason == null &&
@@ -564,6 +565,33 @@ fun ComposeScreen(
             onFillAndContinue = viewModel::confirmUnresolvedPlaceholders,
             onSendAnyway = viewModel::dispatchIgnoringUnresolvedPlaceholders,
             onDismiss = viewModel::dismissUnresolvedPlaceholdersPrompt,
+        )
+    }
+
+    state.pendingForgottenAttachmentAction?.let { pendingAction ->
+        val titleResId =
+            when (pendingAction) {
+                PendingForgottenAttachmentAction.SEND -> R.string.compose_forgotten_attachment_send_title
+                PendingForgottenAttachmentAction.SCHEDULE_SEND -> R.string.compose_forgotten_attachment_schedule_title
+            }
+        val secondaryActionResId =
+            when (pendingAction) {
+                PendingForgottenAttachmentAction.SEND -> R.string.compose_forgotten_attachment_send_anyway
+                PendingForgottenAttachmentAction.SCHEDULE_SEND -> R.string.compose_forgotten_attachment_schedule_anyway
+            }
+        ConfirmDialog(
+            title = stringResource(titleResId),
+            message = stringResource(R.string.compose_forgotten_attachment_message),
+            confirmLabel = stringResource(R.string.compose_attach_file),
+            dismissLabel = stringResource(secondaryActionResId),
+            icon = Icons.Rounded.AttachFile,
+            isDestructive = false,
+            onConfirm = {
+                viewModel.dismissForgottenAttachmentPrompt()
+                documentPickerLauncher.launch(arrayOf("*/*"))
+            },
+            onDismiss = viewModel::confirmForgottenAttachmentPrompt,
+            onDismissRequest = viewModel::dismissForgottenAttachmentPrompt,
         )
     }
 
