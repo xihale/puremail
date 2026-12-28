@@ -7,6 +7,9 @@ use crate::emails::{mailboxes_of, thread_ids_of};
 use crate::threads::refresh_threads;
 use crate::{StorageResult, Store, placeholders};
 
+/// Surfaced email IDs, due reminders, newly snoozed email IDs, and affected mailbox IDs.
+type SurfacedReminders = (Vec<i64>, Vec<DueReminder>, Vec<i64>, Vec<i64>);
+
 pub(crate) fn normalize_message_id(message_id: &str) -> String {
     message_id
         .trim()
@@ -396,7 +399,7 @@ impl Store {
         &self,
         now: i64,
         include_details: bool,
-    ) -> Result<(Vec<i64>, Vec<DueReminder>, Vec<i64>, Vec<i64>)> {
+    ) -> Result<SurfacedReminders> {
         self.write(|transaction| {
             let surfaced: Vec<(i64, String)> = transaction
                 .prepare_cached(

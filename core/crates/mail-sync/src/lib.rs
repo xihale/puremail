@@ -2508,6 +2508,7 @@ impl Engine {
         let built = mail_mime::build_message(OutgoingMessage {
             message_id: &message_id,
             from: &from,
+            reply_to: draft.reply_to.as_ref(),
             to: &draft.to,
             cc: &draft.cc,
             bcc: &draft.bcc,
@@ -2573,6 +2574,7 @@ impl Engine {
             draft_email_id: None,
             attachments: vec![],
             from: None,
+            reply_to: None,
             calendar: None,
             follow_up_at: None,
         })
@@ -3345,6 +3347,10 @@ fn reconstruct_draft_from_outbox(
         draft_email_id: None,
         attachments,
         from: saved.from.into_iter().next(),
+        reply_to: mail_mime::parse_summary(&raw_bytes, &[])
+            .reply_to
+            .into_iter()
+            .next(),
         calendar: saved.body.calendar,
         follow_up_at,
     })

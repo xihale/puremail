@@ -978,6 +978,7 @@ pub struct Draft {
     pub draft_email_id: Option<String>,
     pub attachments: Vec<OutgoingAttachment>,
     pub from: Option<Address>,
+    pub reply_to: Option<Address>,
     pub calendar: Option<String>,
     pub follow_up_at: Option<i64>,
 }
@@ -1040,6 +1041,7 @@ impl From<mail_model::Draft> for Draft {
             draft_email_id: draft.draft_email_id.map(|id| id.to_string()),
             attachments: draft.attachments.into_iter().map(Into::into).collect(),
             from: draft.from.map(Into::into),
+            reply_to: draft.reply_to.map(Into::into),
             calendar: draft.calendar,
             follow_up_at: draft.follow_up_at,
         }
@@ -1627,6 +1629,7 @@ fn model_draft(draft: Draft) -> CoreResult<mail_model::Draft> {
             })
             .collect(),
         from: draft.from.map(Into::into),
+        reply_to: draft.reply_to.map(Into::into),
         calendar: draft.calendar,
         follow_up_at: draft.follow_up_at,
     })

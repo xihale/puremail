@@ -4,13 +4,16 @@ import androidx.compose.foundation.text.input.OutputTransformation
 import androidx.compose.foundation.text.input.TextFieldBuffer
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextGeometricTransform
+import top.xihale.puremail.data.SignaturePlacement
 import java.util.Locale
 import java.util.UUID
 
@@ -167,6 +170,7 @@ data class ActiveFormatState(
 data class ParsedDraftHtml(
     val bodyMarkdown: String,
     val signature: String = "",
+    val signaturePlacement: SignaturePlacement = SignaturePlacement.ABOVE_QUOTE,
     val includeSentFromFooter: Boolean = false,
     val quotedText: String? = null,
     val blocks: List<ParsedDraftBlock> = emptyList(),
@@ -542,6 +546,86 @@ object ComposeRichText {
     }
 
     /**
+     * Renders markdown subset (bold, italic, links, bullet lists) into a styled [AnnotatedString]
+     * suitable for read-only previews (such as the inline signature preview in Compose), hiding
+     * raw markdown syntax including link URLs.
+     */
+    fun toPreviewAnnotatedString(
+        markdown: String,
+        linkColor: Color,
+    ): AnnotatedString {
+        if (markdown.isEmpty()) return AnnotatedString("")
+        val normalized = markdown.replace("\r\n", "\n").replace("\r", "\n")
+        val boldStyle = SpanStyle(fontWeight = FontWeight.Bold)
+        val italicStyle =
+            SpanStyle(
+                fontStyle = FontStyle.Italic,
+                textGeometricTransform = TextGeometricTransform(skewX = CJK_ITALIC_SKEW_X),
+            )
+        val boldItalicStyle =
+            SpanStyle(
+                fontWeight = FontWeight.Bold,
+                fontStyle = FontStyle.Italic,
+                textGeometricTransform = TextGeometricTransform(skewX = CJK_ITALIC_SKEW_X),
+            )
+        val linkStyle =
+            SpanStyle(
+                color = linkColor,
+                textDecoration = TextDecoration.Underline,
+            )
+
+        val tokenRegex =
+            Regex(
+                """\*\*\*([^\n*]+?)\*\*\*|(?<!\*)\*\*([^\n*]+?)\*\*(?!\*)|(?<!\*)\*([^\n*]+?)\*(?!\*)|\[([^\]]+)\]\((https?://[^\s)]+)\)""",
+            )
+        return buildAnnotatedString {
+            val lines = normalized.split('\n')
+            lines.forEachIndexed { idx, rawLine ->
+                if (idx > 0) append('\n')
+                val line =
+                    if (rawLine.startsWith("- ")) {
+                        append("• ")
+                        rawLine.removePrefix("- ")
+                    } else {
+                        rawLine
+                    }
+                var cursor = 0
+                for (match in tokenRegex.findAll(line)) {
+                    if (match.range.first > cursor) {
+                        append(line.substring(cursor, match.range.first))
+                    }
+                    val start = length
+                    when {
+                        match.groups[1] != null -> {
+                            append(match.groupValues[1])
+                            addStyle(boldItalicStyle, start, length)
+                        }
+
+                        match.groups[2] != null -> {
+                            append(match.groupValues[2])
+                            addStyle(boldStyle, start, length)
+                        }
+
+                        match.groups[3] != null -> {
+                            append(match.groupValues[3])
+                            addStyle(italicStyle, start, length)
+                        }
+
+                        match.groups[4] != null -> {
+                            append(match.groupValues[4])
+                            addStyle(linkStyle, start, length)
+                        }
+                    }
+                    cursor = match.range.last + 1
+                }
+                if (cursor < line.length) {
+                    append(line.substring(cursor))
+                }
+            }
+        }
+    }
+
+    /**
      * Converts ordered [ComposeBlock] items into clean plain text, replacing inline image blocks
      * with `[Image: filename]` placeholders so plain-text email clients remain readable.
      */
@@ -575,12 +659,14 @@ object ComposeRichText {
         signature: String = "",
         includeSentFromFooter: Boolean = false,
         quotedText: String? = null,
+        signaturePlacement: SignaturePlacement = SignaturePlacement.ABOVE_QUOTE,
     ): String =
         toHtml(
             blocks = listOf(ComposeBlock.Text(value = TextFieldValue(bodyMarkdown))),
             signature = signature,
             includeSentFromFooter = includeSentFromFooter,
             quotedText = quotedText,
+            signaturePlacement = signaturePlacement,
         )
 
     /**
@@ -592,6 +678,7 @@ object ComposeRichText {
         signature: String = "",
         includeSentFromFooter: Boolean = false,
         quotedText: String? = null,
+        signaturePlacement: SignaturePlacement = SignaturePlacement.ABOVE_QUOTE,
     ): String {
         val sb = StringBuilder()
         sb.append("<div style=\"font-family:-apple-system,Roboto,sans-serif;font-size:15px;line-height:1.6;\">")
@@ -621,18 +708,32 @@ object ComposeRichText {
             }
         }
 
-        if (signature.isNotBlank()) {
-            sb.append("<p style=\"margin:14px 0 0 0;color:#667085;\">-- <br/>")
-            sb.append(escapeHtml(signature.trim()).replace("\n", "<br/>"))
-            sb.append("</p>")
+        fun appendSignatureAndFooter() {
+            if (signature.isNotBlank()) {
+                sb.append("<div data-puremail-signature=\"true\" style=\"margin:14px 0 0 0;color:#667085;\">")
+                sb.append("<p style=\"margin:0 0 4px 0;\">-- </p>")
+                appendMarkdownBlockHtml(sb, signature.trim(), paragraphStyle = "margin:0 0 4px 0;")
+                sb.append("</div>")
+            }
+            if (includeSentFromFooter) {
+                sb.append("<p style=\"margin:10px 0 0 0;color:#667085;font-size:13px;\">Sent from PureMail</p>")
+            }
         }
-        if (includeSentFromFooter) {
-            sb.append("<p style=\"margin:10px 0 0 0;color:#667085;font-size:13px;\">Sent from PureMail</p>")
+
+        fun appendQuotedBlock() {
+            if (!quotedText.isNullOrBlank()) {
+                sb.append("<blockquote style=\"margin:14px 0 0 0;padding-left:12px;border-left:2px solid #cbd5e1;color:#667085;\">")
+                sb.append(escapeHtml(quotedText).replace("\n", "<br/>"))
+                sb.append("</blockquote>")
+            }
         }
-        if (!quotedText.isNullOrBlank()) {
-            sb.append("<blockquote style=\"margin:14px 0 0 0;padding-left:12px;border-left:2px solid #cbd5e1;color:#667085;\">")
-            sb.append(escapeHtml(quotedText).replace("\n", "<br/>"))
-            sb.append("</blockquote>")
+
+        if (signaturePlacement == SignaturePlacement.BELOW_QUOTE && !quotedText.isNullOrBlank()) {
+            appendQuotedBlock()
+            appendSignatureAndFooter()
+        } else {
+            appendSignatureAndFooter()
+            appendQuotedBlock()
         }
 
         sb.append("</div>")
@@ -648,6 +749,7 @@ object ComposeRichText {
     private fun appendMarkdownBlockHtml(
         sb: StringBuilder,
         bodyMarkdown: String,
+        paragraphStyle: String = "margin:0 0 10px 0;",
     ) {
         val trimmed = bodyMarkdown.trimEnd()
         if (trimmed.isEmpty()) return
@@ -657,7 +759,9 @@ object ComposeRichText {
 
         fun flushParagraph() {
             if (paragraphLines.isNotEmpty()) {
-                sb.append("<p style=\"margin:0 0 10px 0;\">")
+                sb.append("<p style=\"")
+                sb.append(paragraphStyle)
+                sb.append("\">")
                 sb.append(paragraphLines.joinToString("<br/>") { formatInlineHtml(it) })
                 sb.append("</p>")
                 paragraphLines.clear()
@@ -731,6 +835,26 @@ object ComposeRichText {
         // Unwrap a single outer <div>...</div> wrapper (such as the one emitted by toHtml).
         working = unwrapSingleOuterDiv(working)
 
+        var includeSentFromFooter = false
+        var signature = ""
+        var signaturePlacement = SignaturePlacement.ABOVE_QUOTE
+        var foundBelowQuoteSignature = false
+
+        // 1. Check for footer and marked signature placed below <blockquote> (BELOW_QUOTE).
+        val belowFooterMatch = TRAILING_SENT_FROM_FOOTER_REGEX.find(working)
+        if (belowFooterMatch != null) {
+            includeSentFromFooter = true
+            working = working.substring(0, belowFooterMatch.range.first).trimEnd()
+        }
+
+        val belowSigMatch = TRAILING_MARKED_SIGNATURE_REGEX.find(working)
+        if (belowSigMatch != null) {
+            signature = extractMarkedSignatureMarkdown(belowSigMatch.groupValues[1])
+            foundBelowQuoteSignature = true
+            working = working.substring(0, belowSigMatch.range.first).trimEnd()
+        }
+
+        // 2. Extract trailing <blockquote>.
         var quotedText: String? = null
         val blockquoteMatch = TRAILING_BLOCKQUOTE_REGEX.find(working)
         if (blockquoteMatch != null) {
@@ -739,20 +863,34 @@ object ComposeRichText {
                 quotedText = extractedQuote
             }
             working = working.substring(0, blockquoteMatch.range.first).trimEnd()
+            if (foundBelowQuoteSignature) {
+                signaturePlacement = SignaturePlacement.BELOW_QUOTE
+            }
         }
 
-        var includeSentFromFooter = false
-        val footerMatch = TRAILING_SENT_FROM_FOOTER_REGEX.find(working)
-        if (footerMatch != null) {
-            includeSentFromFooter = true
-            working = working.substring(0, footerMatch.range.first).trimEnd()
+        // 3. Extract above-quote footer & signature (marked or legacy <p>-- <br/>...</p>).
+        if (!includeSentFromFooter) {
+            val footerMatch = TRAILING_SENT_FROM_FOOTER_REGEX.find(working)
+            if (footerMatch != null) {
+                includeSentFromFooter = true
+                working = working.substring(0, footerMatch.range.first).trimEnd()
+            }
         }
 
-        var signature = ""
-        val signatureMatch = TRAILING_SIGNATURE_REGEX.find(working)
-        if (signatureMatch != null) {
-            signature = htmlFragmentToPlainText(signatureMatch.groupValues[1])
-            working = working.substring(0, signatureMatch.range.first).trimEnd()
+        if (signature.isEmpty()) {
+            val markedMatch = TRAILING_MARKED_SIGNATURE_REGEX.find(working)
+            if (markedMatch != null) {
+                signature = extractMarkedSignatureMarkdown(markedMatch.groupValues[1])
+                signaturePlacement = SignaturePlacement.ABOVE_QUOTE
+                working = working.substring(0, markedMatch.range.first).trimEnd()
+            } else {
+                val signatureMatch = TRAILING_SIGNATURE_REGEX.find(working)
+                if (signatureMatch != null) {
+                    signature = fromHtml(signatureMatch.groupValues[1])
+                    signaturePlacement = SignaturePlacement.ABOVE_QUOTE
+                    working = working.substring(0, signatureMatch.range.first).trimEnd()
+                }
+            }
         }
 
         val parsedBlocks = parseDraftBlocks(working)
@@ -767,10 +905,22 @@ object ComposeRichText {
         return ParsedDraftHtml(
             bodyMarkdown = bodyMarkdown,
             signature = signature,
+            signaturePlacement = signaturePlacement,
             includeSentFromFooter = includeSentFromFooter,
             quotedText = quotedText,
             blocks = parsedBlocks,
         )
+    }
+
+    private fun extractMarkedSignatureMarkdown(innerHtml: String): String {
+        val cleaned = innerHtml.replace(LEADING_SIGNATURE_DASH_P_REGEX, "").trim()
+        val markdown = fromHtml(cleaned)
+        return markdown
+            .removePrefix("-- \n\n")
+            .removePrefix("-- \n")
+            .removePrefix("--\n\n")
+            .removePrefix("--\n")
+            .trim()
     }
 
     private fun parseDraftBlocks(html: String): List<ParsedDraftBlock> {
@@ -851,6 +1001,36 @@ object ComposeRichText {
             return ParsedDraftHtml(bodyMarkdown = "")
         }
 
+        var includeSentFromFooter = false
+        var signature = ""
+        var signaturePlacement = SignaturePlacement.ABOVE_QUOTE
+
+        // Check for footer & signature placed below quoted text (BELOW_QUOTE).
+        val trailingFooterMatch = PLAIN_TRAILING_SENT_FROM_FOOTER_REGEX.find(working)
+        if (trailingFooterMatch != null) {
+            includeSentFromFooter = true
+            working = working.substring(0, trailingFooterMatch.range.first).trimEnd()
+        }
+
+        val belowSigIdxWithSpace = working.lastIndexOf("\n\n-- \n")
+        val belowSigIdxNoSpace = working.lastIndexOf("\n\n--\n")
+        val belowSigIdx = maxOf(belowSigIdxWithSpace, belowSigIdxNoSpace)
+        if (belowSigIdx >= 0) {
+            val beforeSig = working.substring(0, belowSigIdx).trimEnd()
+            val precedesQuote =
+                PLAIN_TRAILING_FORWARDED_REGEX.containsMatchIn(beforeSig) ||
+                    PLAIN_TRAILING_REPLY_QUOTE_REGEX.containsMatchIn(beforeSig)
+            if (precedesQuote) {
+                val sepLen = if (belowSigIdx == belowSigIdxWithSpace) 6 else 5
+                val candidate = working.substring(belowSigIdx + sepLen).trim()
+                if (candidate.isNotEmpty()) {
+                    signature = candidate
+                    signaturePlacement = SignaturePlacement.BELOW_QUOTE
+                    working = beforeSig
+                }
+            }
+        }
+
         var quotedText: String? = null
         val forwardedMatch = PLAIN_TRAILING_FORWARDED_REGEX.find(working)
         if (forwardedMatch != null) {
@@ -870,36 +1050,41 @@ object ComposeRichText {
             }
         }
 
-        var includeSentFromFooter = false
-        val footerMatch = PLAIN_TRAILING_SENT_FROM_FOOTER_REGEX.find(working)
-        if (footerMatch != null) {
-            includeSentFromFooter = true
-            working = working.substring(0, footerMatch.range.first).trimEnd()
+        if (!includeSentFromFooter) {
+            val footerMatch = PLAIN_TRAILING_SENT_FROM_FOOTER_REGEX.find(working)
+            if (footerMatch != null) {
+                includeSentFromFooter = true
+                working = working.substring(0, footerMatch.range.first).trimEnd()
+            }
         }
 
-        var signature = ""
-        val sigIdxWithSpace = working.lastIndexOf("\n\n-- \n")
-        val sigIdxNoSpace = working.lastIndexOf("\n\n--\n")
-        val sigIdx = maxOf(sigIdxWithSpace, sigIdxNoSpace)
-        if (sigIdx >= 0) {
-            val sepLen = if (sigIdx == sigIdxWithSpace) 6 else 5
-            val candidate = working.substring(sigIdx + sepLen).trim()
-            if (candidate.isNotEmpty()) {
-                signature = candidate
-                working = working.substring(0, sigIdx).trimEnd()
-            }
-        } else if (working.startsWith("-- \n") || working.startsWith("--\n")) {
-            val sepLen = if (working.startsWith("-- \n")) 4 else 3
-            val candidate = working.substring(sepLen).trim()
-            if (candidate.isNotEmpty()) {
-                signature = candidate
-                working = ""
+        if (signature.isEmpty()) {
+            val sigIdxWithSpace = working.lastIndexOf("\n\n-- \n")
+            val sigIdxNoSpace = working.lastIndexOf("\n\n--\n")
+            val sigIdx = maxOf(sigIdxWithSpace, sigIdxNoSpace)
+            if (sigIdx >= 0) {
+                val sepLen = if (sigIdx == sigIdxWithSpace) 6 else 5
+                val candidate = working.substring(sigIdx + sepLen).trim()
+                if (candidate.isNotEmpty()) {
+                    signature = candidate
+                    signaturePlacement = SignaturePlacement.ABOVE_QUOTE
+                    working = working.substring(0, sigIdx).trimEnd()
+                }
+            } else if (working.startsWith("-- \n") || working.startsWith("--\n")) {
+                val sepLen = if (working.startsWith("-- \n")) 4 else 3
+                val candidate = working.substring(sepLen).trim()
+                if (candidate.isNotEmpty()) {
+                    signature = candidate
+                    signaturePlacement = SignaturePlacement.ABOVE_QUOTE
+                    working = ""
+                }
             }
         }
 
         return ParsedDraftHtml(
             bodyMarkdown = working.trimEnd(),
             signature = signature,
+            signaturePlacement = signaturePlacement,
             includeSentFromFooter = includeSentFromFooter,
             quotedText = quotedText,
         )
@@ -1103,6 +1288,9 @@ object ComposeRichText {
     private val DIV_CLOSE_TAG_REGEX = Regex("(?is)</div>")
     private val TRAILING_BLOCKQUOTE_REGEX = Regex("(?is)<blockquote\\b[^>]*>(.*?)</blockquote>\\s*$")
     private val TRAILING_SENT_FROM_FOOTER_REGEX = Regex("(?is)<p\\b[^>]*>\\s*Sent from PureMail\\s*</p>\\s*$")
+    private val TRAILING_MARKED_SIGNATURE_REGEX =
+        Regex("(?is)<div\\b[^>]*\\bdata-puremail-signature\\s*=\\s*[\"']true[\"'][^>]*>(.*?)</div>\\s*$")
+    private val LEADING_SIGNATURE_DASH_P_REGEX = Regex("(?is)^\\s*<p\\b[^>]*>\\s*--\\s*</p>\\s*")
     private val TRAILING_SIGNATURE_REGEX = Regex("(?is)<p\\b[^>]*>--\\s*<br\\s*/?>(.*?)</p>\\s*$")
     private val PLAIN_TRAILING_FORWARDED_REGEX = Regex("(?s)(?:^|\n\n)(---------- Forwarded message ---------[\n\\s\\S]*)$")
     private val PLAIN_TRAILING_REPLY_QUOTE_REGEX = Regex("(?:^|\n\n)(On [^\n]+ wrote:\n(?:>.*(?:\n|$))+)$")

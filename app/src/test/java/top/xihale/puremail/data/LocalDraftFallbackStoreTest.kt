@@ -12,6 +12,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import top.xihale.puremail.core.Address
 import top.xihale.puremail.core.Draft
 import top.xihale.puremail.core.FakeMailCoreGateway
 import top.xihale.puremail.core.MailCoreException
@@ -257,4 +258,58 @@ class LocalDraftFallbackStoreTest {
                 dir.deleteRecursively()
             }
         }
+
+    @Test
+    fun `buildDraftPayload emits bodyHtml for formatted signature on plain body, respects placement, and validates replyTo`() {
+        val draft =
+            buildDraftPayload(
+                accountId = "acc-1",
+                from = Address("Alex", "alex@studio.io"),
+                replyTo = Address(null, "replies@studio.io"),
+                to = listOf(Address(null, "maya@studio.io")),
+                cc = emptyList(),
+                bcc = emptyList(),
+                subject = "Hello",
+                body = "Plain body without markdown",
+                signature = "**Alex Rivera**\n[studio.io](https://studio.io)",
+                signaturePlacement = SignaturePlacement.BELOW_QUOTE,
+                includeSentFromFooter = false,
+                quotedText = "On Mon, Maya wrote:\n> Hi",
+                inReplyToEmailId = null,
+                attachments = emptyList(),
+                draftEmailId = null,
+                followUpAt = null,
+            )
+
+        assertEquals("replies@studio.io", draft.replyTo?.email)
+        assertTrue("Formatted signature should trigger HTML part even on plain body", draft.bodyHtml != null)
+        val html = draft.bodyHtml.orEmpty()
+        assertTrue(html.contains("<strong>Alex Rivera</strong>"))
+        assertTrue(html.indexOf("<blockquote") < html.indexOf("data-puremail-signature=\"true\""))
+        assertTrue(
+            "Plain text body should place signature below quote",
+            draft.bodyText.indexOf("On Mon, Maya wrote:") < draft.bodyText.indexOf("-- \nAlex Rivera"),
+        )
+        assertFalse("Plain text signature should strip markdown markers", draft.bodyText.contains("**Alex Rivera**"))
+
+        val invalidReplyToDraft =
+            buildDraftPayload(
+                accountId = "acc-1",
+                from = Address("Alex", "alex@studio.io"),
+                replyTo = Address(null, "not-an-email"),
+                to = emptyList(),
+                cc = emptyList(),
+                bcc = emptyList(),
+                subject = "Test",
+                body = "Hi",
+                signature = "",
+                includeSentFromFooter = false,
+                quotedText = null,
+                inReplyToEmailId = null,
+                attachments = emptyList(),
+                draftEmailId = null,
+                followUpAt = null,
+            )
+        assertNull("Invalid Reply-To address must be dropped before building Draft", invalidReplyToDraft.replyTo)
+    }
 }

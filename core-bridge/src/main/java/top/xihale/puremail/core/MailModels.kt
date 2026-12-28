@@ -464,6 +464,7 @@ data class Draft(
     val draftEmailId: String? = null,
     val attachments: List<OutgoingAttachment> = emptyList(),
     val from: Address? = null,
+    val replyTo: Address? = null,
     val calendar: String? = null,
     val followUpAt: Long? = null,
 )

@@ -11,6 +11,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import top.xihale.puremail.data.SignaturePlacement
 
 class ComposeRichTextTest {
     @Test
@@ -335,6 +336,84 @@ class ComposeRichTextTest {
         assertEquals("", plainOnly.signature)
         assertFalse(plainOnly.includeSentFromFooter)
         assertEquals(null, plainOnly.quotedText)
+    }
+
+    @Test
+    fun toHtml_rendersFormattedSignatureSafelyAndRespectsPlacement() {
+        val signature =
+            "**Alex Rivera**\n*Design Lead*\n- [studio.io](https://studio.io)\n<script>alert(1)</script>"
+        val quoted = "On Dec 23, 2026, Maya wrote:\n> Hello"
+
+        val aboveHtml =
+            ComposeRichText.toHtml(
+                bodyMarkdown = "Quick update.",
+                signature = signature,
+                signaturePlacement = SignaturePlacement.ABOVE_QUOTE,
+                includeSentFromFooter = false,
+                quotedText = quoted,
+            )
+        assertTrue(aboveHtml.contains("data-puremail-signature=\"true\""))
+        assertTrue(aboveHtml.contains("<strong>Alex Rivera</strong>"))
+        assertTrue(aboveHtml.contains("<em>Design Lead</em>"))
+        assertTrue(aboveHtml.contains("<ul"))
+        assertTrue(aboveHtml.contains("<li>"))
+        assertTrue(aboveHtml.contains("<a href=\"https://studio.io\""))
+        assertTrue(aboveHtml.contains(">studio.io</a>"))
+        assertFalse(aboveHtml.contains("<script>"))
+        assertTrue(aboveHtml.contains("&lt;script&gt;alert(1)&lt;/script&gt;"))
+        assertTrue(aboveHtml.indexOf("data-puremail-signature=\"true\"") < aboveHtml.indexOf("<blockquote"))
+
+        val belowHtml =
+            ComposeRichText.toHtml(
+                bodyMarkdown = "Quick update.",
+                signature = signature,
+                signaturePlacement = SignaturePlacement.BELOW_QUOTE,
+                includeSentFromFooter = true,
+                quotedText = quoted,
+            )
+        assertTrue(belowHtml.indexOf("<blockquote") < belowHtml.indexOf("data-puremail-signature=\"true\""))
+
+        val parsedAbove = ComposeRichText.parseDraftHtml(aboveHtml)
+        assertEquals("Quick update.", parsedAbove.bodyMarkdown)
+        assertEquals(SignaturePlacement.ABOVE_QUOTE, parsedAbove.signaturePlacement)
+        assertTrue(parsedAbove.signature.contains("**Alex Rivera**"))
+        assertTrue(parsedAbove.signature.contains("[studio.io](https://studio.io)"))
+        assertEquals(quoted, parsedAbove.quotedText)
+
+        val parsedBelow = ComposeRichText.parseDraftHtml(belowHtml)
+        assertEquals("Quick update.", parsedBelow.bodyMarkdown)
+        assertEquals(SignaturePlacement.BELOW_QUOTE, parsedBelow.signaturePlacement)
+        assertTrue(parsedBelow.includeSentFromFooter)
+        assertTrue(parsedBelow.signature.contains("**Alex Rivera**"))
+        assertEquals(quoted, parsedBelow.quotedText)
+    }
+
+    @Test
+    fun parseDraftPlainText_handlesSignatureBelowQuotedTextWithoutDuplication() {
+        val body = "Sounds good!"
+        val quote = "On Dec 23, 2026, Maya wrote:\n> See you at 3pm"
+        val signature = "Alex Rivera\nStudio"
+        val plainBelow = "$body\n\n$quote\n\n-- \n$signature\n\nSent from PureMail"
+
+        val parsed = ComposeRichText.parseDraftPlainText(plainBelow)
+        assertEquals(body, parsed.bodyMarkdown)
+        assertEquals(quote, parsed.quotedText)
+        assertEquals(signature, parsed.signature)
+        assertEquals(SignaturePlacement.BELOW_QUOTE, parsed.signaturePlacement)
+        assertTrue(parsed.includeSentFromFooter)
+    }
+
+    @Test
+    fun toPreviewAnnotatedString_appliesBoldItalicAndLinkStyles() {
+        val preview =
+            ComposeRichText.toPreviewAnnotatedString(
+                markdown = "**Alex** *Lead* [site](https://studio.io)",
+                linkColor = Color.Blue,
+            )
+        assertEquals("Alex Lead site", preview.text)
+        assertTrue(preview.spanStyles.any { it.item.fontWeight == FontWeight.Bold })
+        assertTrue(preview.spanStyles.any { it.item.fontStyle == FontStyle.Italic })
+        assertTrue(preview.spanStyles.any { it.item.color == Color.Blue })
     }
 
     @Test

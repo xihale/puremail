@@ -17,6 +17,7 @@ import top.xihale.puremail.core.OutgoingAttachment
 import top.xihale.puremail.feature.compose.ComposeBlock
 import top.xihale.puremail.feature.compose.ComposeRichText
 import top.xihale.puremail.feature.compose.InlineImageDisplaySize
+import top.xihale.puremail.util.isValidEmailAddress
 import java.io.File
 import java.io.IOException
 
@@ -142,6 +143,7 @@ data class LocalFallbackDraft(
     val id: String,
     val accountId: String,
     val from: SerializableAddress? = null,
+    val replyTo: SerializableAddress? = null,
     val to: List<SerializableAddress> = emptyList(),
     val cc: List<SerializableAddress> = emptyList(),
     val bcc: List<SerializableAddress> = emptyList(),
@@ -152,6 +154,7 @@ data class LocalFallbackDraft(
     val body: String = "",
     val blocks: List<SerializableComposeBlock> = emptyList(),
     val signature: String = "",
+    val signaturePlacement: SignaturePlacement = SignaturePlacement.ABOVE_QUOTE,
     val includeSentFromFooter: Boolean = false,
     val quotedText: String? = null,
     val inReplyToEmailId: String? = null,
@@ -165,6 +168,7 @@ data class LocalFallbackDraft(
         buildDraftPayload(
             accountId = accountId,
             from = from?.toAddress(),
+            replyTo = replyTo?.toAddress(),
             to = to.map { it.toAddress() },
             cc = cc.map { it.toAddress() },
             bcc = bcc.map { it.toAddress() },
@@ -172,6 +176,7 @@ data class LocalFallbackDraft(
             body = body,
             blocks = blocks.mapNotNull { it.toComposeBlock() },
             signature = signature,
+            signaturePlacement = signaturePlacement,
             includeSentFromFooter = includeSentFromFooter,
             quotedText = quotedText,
             inReplyToEmailId = inReplyToEmailId,
@@ -211,6 +216,8 @@ internal fun buildDraftPayload(
     attachments: List<OutgoingAttachment>,
     followUpAt: Long? = null,
     blocks: List<ComposeBlock> = emptyList(),
+    replyTo: Address? = null,
+    signaturePlacement: SignaturePlacement = SignaturePlacement.ABOVE_QUOTE,
 ): Draft {
     val hasBlockInlineImages = blocks.any { it is ComposeBlock.InlineImage }
     val effectiveBlocks =
@@ -231,7 +238,17 @@ internal fun buildDraftPayload(
         } else {
             attachments.filterNot { it.isInline }
         }
-    val isRich = hasBlockInlineImages || ComposeRichText.hasRichFormatting(effectiveBlocks)
+    val isSignatureRich = ComposeRichText.hasRichFormatting(signature)
+    val isRich =
+        hasBlockInlineImages ||
+            ComposeRichText.hasRichFormatting(effectiveBlocks) ||
+            isSignatureRich
+    val plainSignature =
+        if (isSignatureRich) {
+            ComposeRichText.toPlainText(signature.trim())
+        } else {
+            signature.trim()
+        }
     val plainCore =
         if (hasBlockInlineImages) {
             ComposeRichText.toPlainText(effectiveBlocks)
@@ -243,18 +260,31 @@ internal fun buildDraftPayload(
     val fullBody =
         buildString {
             append(plainCore)
-            if (signature.isNotBlank()) {
-                if (isNotEmpty()) append("\n\n")
-                append("-- \n")
-                append(signature.trim())
+
+            fun appendSignatureAndFooter() {
+                if (plainSignature.isNotBlank()) {
+                    if (isNotEmpty()) append("\n\n")
+                    append("-- \n")
+                    append(plainSignature)
+                }
+                if (includeSentFromFooter) {
+                    if (isNotEmpty()) append("\n\n")
+                    append("Sent from PureMail")
+                }
             }
-            if (includeSentFromFooter) {
-                if (isNotEmpty()) append("\n\n")
-                append("Sent from PureMail")
+
+            fun appendQuoted() {
+                if (!quotedText.isNullOrBlank()) {
+                    if (isNotEmpty()) append("\n\n")
+                    append(quotedText)
+                }
             }
-            if (!quotedText.isNullOrBlank()) {
-                if (isNotEmpty()) append("\n\n")
-                append(quotedText)
+            if (signaturePlacement == SignaturePlacement.BELOW_QUOTE && !quotedText.isNullOrBlank()) {
+                appendQuoted()
+                appendSignatureAndFooter()
+            } else {
+                appendSignatureAndFooter()
+                appendQuoted()
             }
         }
     val htmlBody =
@@ -264,10 +294,21 @@ internal fun buildDraftPayload(
                 signature = signature,
                 includeSentFromFooter = includeSentFromFooter,
                 quotedText = quotedText,
+                signaturePlacement = signaturePlacement,
             )
         } else {
             null
         }
+    val validatedReplyTo =
+        replyTo
+            ?.let { addr ->
+                val cleanEmail = addr.email.trim()
+                if (isValidEmailAddress(cleanEmail)) {
+                    addr.copy(email = cleanEmail)
+                } else {
+                    null
+                }
+            }
 
     return Draft(
         accountId = accountId,
@@ -281,6 +322,7 @@ internal fun buildDraftPayload(
         draftEmailId = draftEmailId,
         attachments = prunedAttachments,
         from = from,
+        replyTo = validatedReplyTo,
         followUpAt = followUpAt,
     )
 }

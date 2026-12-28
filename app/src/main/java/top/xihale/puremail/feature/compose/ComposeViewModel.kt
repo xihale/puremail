@@ -49,6 +49,7 @@ import top.xihale.puremail.core.EmailSummary
 import top.xihale.puremail.core.EmailTemplate
 import top.xihale.puremail.core.MailCoreException
 import top.xihale.puremail.core.OutgoingAttachment
+import top.xihale.puremail.data.AccountIdentity
 import top.xihale.puremail.data.DeviceContactsRepository
 import top.xihale.puremail.data.LocalFallbackDraft
 import top.xihale.puremail.data.MailRepository
@@ -57,6 +58,7 @@ import top.xihale.puremail.data.SerializableAddress
 import top.xihale.puremail.data.SerializableAttachment
 import top.xihale.puremail.data.SerializableComposeBlock
 import top.xihale.puremail.data.SettingsRepository
+import top.xihale.puremail.data.SignaturePlacement
 import top.xihale.puremail.data.TimeFormatPreference
 import top.xihale.puremail.data.buildDraftPayload
 import top.xihale.puremail.data.pruneOrphanedInlineAttachments
@@ -316,8 +318,10 @@ data class ComposeInitialParams(
     val prefillQuotedText: String? = null,
     val prefillFromEmail: String? = null,
     val prefillFromName: String? = null,
+    val prefillReplyToEmail: String? = null,
     val prefillBodyHtml: String? = null,
     val prefillSignature: String? = null,
+    val prefillSignaturePlacement: SignaturePlacement? = null,
     val prefillIncludeSentFromFooter: Boolean? = null,
     val outboxOpId: String? = null,
     val prefillFollowUpAtMillis: Long? = null,
@@ -378,6 +382,7 @@ data class ComposeUiState(
     val selectedAccountId: String? = null,
     val availableFromIdentities: List<Address> = emptyList(),
     val selectedFrom: Address? = null,
+    val replyTo: Address? = null,
     val to: List<Address> = emptyList(),
     val cc: List<Address> = emptyList(),
     val bcc: List<Address> = emptyList(),
@@ -398,6 +403,8 @@ data class ComposeUiState(
     val blocks: List<ComposeBlock> = listOf(ComposeBlock.Text(id = INITIAL_TEXT_BLOCK_ID)),
     val activeTextBlockId: String = INITIAL_TEXT_BLOCK_ID,
     val signature: String = "",
+    val signaturePlacement: SignaturePlacement = SignaturePlacement.ABOVE_QUOTE,
+    val signatureEditedManually: Boolean = false,
     val includeSentFromFooter: Boolean = false,
     val quotedText: String? = null,
     val attachments: List<OutgoingAttachment> = emptyList(),
@@ -756,12 +763,27 @@ class ComposeViewModel(
                         ?: (ccList.isNotEmpty() || bccList.isNotEmpty() || ccInput.isNotBlank() || bccInput.isNotBlank())
                 val hasUnsaved = savedStateHandle.get<Boolean>(KEY_HAS_UNSAVED_CHANGES) ?: false
                 val isEditDraft = initialParams.mode == ComposeMode.EDIT_DRAFT
+                val restoredIdentity = resolveIdentityProfile(chosenAccount, matchedFrom, settings)
+                val restoredReplyTo =
+                    if (savedStateHandle.contains(KEY_REPLY_TO)) {
+                        savedStateHandle.get<String>(KEY_REPLY_TO)?.let(::parseAddress)
+                    } else {
+                        resolveReplyToAddress(restoredIdentity)
+                    }
+                val restoredPlacement =
+                    savedStateHandle
+                        .get<String>(KEY_SIGNATURE_PLACEMENT)
+                        ?.let { runCatching { SignaturePlacement.valueOf(it) }.getOrNull() }
+                        ?: restoredIdentity?.signaturePlacement
+                        ?: SignaturePlacement.ABOVE_QUOTE
+                val restoredSignatureEditedManually =
+                    savedStateHandle.get<Boolean>(KEY_SIGNATURE_EDITED_MANUALLY) ?: false
                 val signature =
                     savedStateHandle.get<String>(KEY_SIGNATURE)
                         ?: if (isEditDraft || outboxOpId != null) {
                             ""
                         } else {
-                            accountId?.let { settings.signatures[it].orEmpty() }.orEmpty()
+                            resolveSignatureForMode(restoredIdentity, initialParams.mode)
                         }
                 val includeFooter =
                     savedStateHandle.get<Boolean>(KEY_INCLUDE_SENT_FROM_FOOTER)
@@ -799,6 +821,7 @@ class ComposeViewModel(
                         selectedAccountId = accountId,
                         availableFromIdentities = allIdentities,
                         selectedFrom = matchedFrom,
+                        replyTo = restoredReplyTo,
                         to = toList,
                         cc = ccList,
                         bcc = bccList,
@@ -812,6 +835,8 @@ class ComposeViewModel(
                         blocks = listOf(restoredTextBlock),
                         activeTextBlockId = restoredTextBlock.id,
                         signature = signature,
+                        signaturePlacement = restoredPlacement,
+                        signatureEditedManually = restoredSignatureEditedManually,
                         includeSentFromFooter = includeFooter,
                         quotedText = quotedText,
                         attachments = recovery.attachments,
@@ -904,6 +929,8 @@ class ComposeViewModel(
             var body = initialParams.prefillBody.ifBlank { parsedMailto?.body.orEmpty() }
             var quotedText: String? = initialParams.prefillQuotedText
             var draftSignature = ""
+            var draftSignaturePlacement: SignaturePlacement? = null
+            var draftReplyTo: Address? = null
             var draftIncludeFooter = false
             var inReplyToId: String? = if (initialParams.restoreExactPrefill) initialParams.replyToEmailId else null
             var draftEmailId: String? = initialParams.draftEmailId
@@ -947,6 +974,7 @@ class ComposeViewModel(
                     }
                 }
                 draftSignature = parsed.signature
+                draftSignaturePlacement = parsed.signaturePlacement
                 draftIncludeFooter = parsed.includeSentFromFooter
                 if (quotedText.isNullOrBlank() && !parsed.quotedText.isNullOrBlank()) {
                     quotedText = parsed.quotedText
@@ -980,6 +1008,7 @@ class ComposeViewModel(
                 if (draftEmail != null) {
                     chosenAccount = accounts.firstOrNull { it.id == draftEmail.accountId } ?: chosenAccount
                     preferredFrom = draftEmail.from.firstOrNull()
+                    draftReplyTo = draftEmail.replyTo.firstOrNull()
                     toList = draftEmail.to.distinctBy { it.email.lowercase() }
                     ccList = draftEmail.cc.distinctBy { it.email.lowercase() }
                     subject = draftEmail.subject.orEmpty()
@@ -1010,6 +1039,7 @@ class ComposeViewModel(
                                 }
                             }
                             draftSignature = parsed.signature
+                            draftSignaturePlacement = parsed.signaturePlacement
                             draftIncludeFooter = parsed.includeSentFromFooter
                             if (quotedText.isNullOrBlank() && !parsed.quotedText.isNullOrBlank()) {
                                 quotedText = parsed.quotedText
@@ -1174,11 +1204,43 @@ class ComposeViewModel(
                 }
             val isEditDraft = initialParams.mode == ComposeMode.EDIT_DRAFT
             val preserveParsedMetadata = isEditDraft || isOutboxEdit
+            val activeIdentity = resolveIdentityProfile(chosenAccount, selectedFrom, settings)
+            val resolvedReplyTo =
+                when {
+                    initialParams.restoreExactPrefill -> {
+                        initialParams.prefillReplyToEmail
+                            ?.trim()
+                            ?.takeIf { isValidEmailAddress(it) }
+                            ?.let { Address(name = null, email = it) }
+                    }
+
+                    draftReplyTo != null -> {
+                        draftReplyTo
+                    }
+
+                    else -> {
+                        resolveReplyToAddress(activeIdentity)
+                    }
+                }
+            val signaturePlacement =
+                when {
+                    initialParams.restoreExactPrefill && initialParams.prefillSignaturePlacement != null -> {
+                        initialParams.prefillSignaturePlacement
+                    }
+
+                    preserveParsedMetadata && draftSignaturePlacement != null -> {
+                        draftSignaturePlacement
+                    }
+
+                    else -> {
+                        activeIdentity?.signaturePlacement ?: SignaturePlacement.ABOVE_QUOTE
+                    }
+                }
             val signature =
                 when {
                     initialParams.restoreExactPrefill && initialParams.prefillSignature != null -> initialParams.prefillSignature
                     preserveParsedMetadata -> draftSignature
-                    else -> accountId?.let { settings.signatures[it].orEmpty() }.orEmpty()
+                    else -> resolveSignatureForMode(activeIdentity, initialParams.mode)
                 }
             val includeFooter =
                 when {
@@ -1228,6 +1290,7 @@ class ComposeViewModel(
                     selectedAccountId = accountId,
                     availableFromIdentities = fromIdentities,
                     selectedFrom = selectedFrom,
+                    replyTo = resolvedReplyTo,
                     to = toList,
                     cc = ccList,
                     bcc = bccList,
@@ -1238,6 +1301,7 @@ class ComposeViewModel(
                     blocks = initialBlocks,
                     activeTextBlockId = initialActiveTextBlock.id,
                     signature = signature,
+                    signaturePlacement = signaturePlacement,
                     includeSentFromFooter = includeFooter,
                     quotedText = quotedText,
                     attachments = loadedAttachments,
@@ -1462,16 +1526,27 @@ class ComposeViewModel(
         val account = _uiState.value.accounts.firstOrNull { it.id == accountId } ?: return
         val settings = settingsRepository.settings.value
         val identities = buildFromIdentities(account, settings)
-        val signature = if (_uiState.value.mode == ComposeMode.EDIT_DRAFT) "" else settings.signatures[account.id].orEmpty()
-        _uiState.update {
-            it.copy(
+        val primaryFrom = identities.firstOrNull()
+        val identityProfile = resolveIdentityProfile(account, primaryFrom, settings)
+        val newReplyTo = resolveReplyToAddress(identityProfile)
+        val newPlacement = identityProfile?.signaturePlacement ?: SignaturePlacement.ABOVE_QUOTE
+        _uiState.update { current ->
+            val updatedSignature =
+                when {
+                    current.signatureEditedManually -> current.signature
+                    current.mode == ComposeMode.EDIT_DRAFT -> ""
+                    else -> resolveSignatureForMode(identityProfile, current.mode)
+                }
+            current.copy(
                 selectedAccountId = account.id,
                 availableFromIdentities = identities,
-                selectedFrom = identities.firstOrNull(),
-                signature = signature,
+                selectedFrom = primaryFrom,
+                replyTo = newReplyTo,
+                signature = updatedSignature,
+                signaturePlacement = newPlacement,
                 templates = filterTemplatesForAccount(mailRepository.templates.value, account.id),
                 hasUnsavedChanges = true,
-                draftSaveStatus = clearedDraftSaveStatus(it.draftSaveStatus),
+                draftSaveStatus = clearedDraftSaveStatus(current.draftSaveStatus),
                 error = null,
                 errorResId = null,
                 errorArg = null,
@@ -1481,15 +1556,46 @@ class ComposeViewModel(
     }
 
     fun selectFromIdentity(address: Address) {
-        _uiState.update {
-            it.copy(
+        val currentState = _uiState.value
+        val account = currentState.accounts.firstOrNull { it.id == currentState.selectedAccountId }
+        val settings = settingsRepository.settings.value
+        val identityProfile = resolveIdentityProfile(account, address, settings)
+        val newReplyTo = resolveReplyToAddress(identityProfile)
+        val newPlacement = identityProfile?.signaturePlacement ?: currentState.signaturePlacement
+        _uiState.update { current ->
+            val updatedSignature =
+                if (current.signatureEditedManually) {
+                    current.signature
+                } else {
+                    resolveSignatureForMode(identityProfile, current.mode)
+                }
+            current.copy(
                 selectedFrom = address,
+                replyTo = newReplyTo,
+                signature = updatedSignature,
+                signaturePlacement = newPlacement,
                 hasUnsavedChanges = true,
-                draftSaveStatus = clearedDraftSaveStatus(it.draftSaveStatus),
+                draftSaveStatus = clearedDraftSaveStatus(current.draftSaveStatus),
                 error = null,
                 errorResId = null,
                 errorArg = null,
             )
+        }
+        onDraftContentMutated()
+    }
+
+    fun updateSignature(signature: String) {
+        _uiState.update { current ->
+            if (current.signature == signature && current.signatureEditedManually) {
+                current
+            } else {
+                current.copy(
+                    signature = signature,
+                    signatureEditedManually = true,
+                    hasUnsavedChanges = true,
+                    draftSaveStatus = clearedDraftSaveStatus(current.draftSaveStatus),
+                )
+            }
         }
         onDraftContentMutated()
     }
@@ -4342,7 +4448,9 @@ class ComposeViewModel(
             prefillQuotedText = state.quotedText,
             prefillFromEmail = state.selectedFrom?.email,
             prefillFromName = state.selectedFrom?.name,
+            prefillReplyToEmail = state.replyTo?.email,
             prefillSignature = state.signature,
+            prefillSignaturePlacement = state.signaturePlacement,
             prefillIncludeSentFromFooter = state.includeSentFromFooter,
             outboxOpId = state.outboxOpId,
             prefillFollowUpAtMillis = state.followUpAtMillis,
@@ -4535,6 +4643,7 @@ class ComposeViewModel(
         savedStateHandle[KEY_HAS_SAVED_STATE] = true
         savedStateHandle[KEY_ACCOUNT_ID] = state.selectedAccountId
         savedStateHandle[KEY_FROM] = state.selectedFrom?.let(::formatAddressForStorage)
+        savedStateHandle[KEY_REPLY_TO] = state.replyTo?.let(::formatAddressForStorage)
         savedStateHandle[KEY_TO] = ArrayList(state.to.map(::formatAddressForStorage))
         savedStateHandle[KEY_CC] = ArrayList(state.cc.map(::formatAddressForStorage))
         savedStateHandle[KEY_BCC] = ArrayList(state.bcc.map(::formatAddressForStorage))
@@ -4551,6 +4660,8 @@ class ComposeViewModel(
         savedStateHandle[KEY_IN_REPLY_TO_EMAIL_ID] = state.inReplyToEmailId
         savedStateHandle[KEY_QUOTED_TEXT] = state.quotedText
         savedStateHandle[KEY_SIGNATURE] = state.signature
+        savedStateHandle[KEY_SIGNATURE_PLACEMENT] = state.signaturePlacement.name
+        savedStateHandle[KEY_SIGNATURE_EDITED_MANUALLY] = state.signatureEditedManually
         savedStateHandle[KEY_INCLUDE_SENT_FROM_FOOTER] = state.includeSentFromFooter
         savedStateHandle[KEY_HAS_UNSAVED_CHANGES] = state.hasUnsavedChanges
         savedStateHandle[KEY_ATTACHMENTS] = encodePersistedAttachments(state.attachments)
@@ -4561,6 +4672,7 @@ class ComposeViewModel(
         savedStateHandle[KEY_HAS_SAVED_STATE] = false
         savedStateHandle.remove<String>(KEY_ACCOUNT_ID)
         savedStateHandle.remove<String>(KEY_FROM)
+        savedStateHandle.remove<String>(KEY_REPLY_TO)
         savedStateHandle.remove<ArrayList<String>>(KEY_TO)
         savedStateHandle.remove<ArrayList<String>>(KEY_CC)
         savedStateHandle.remove<ArrayList<String>>(KEY_BCC)
@@ -4577,6 +4689,8 @@ class ComposeViewModel(
         savedStateHandle.remove<String>(KEY_IN_REPLY_TO_EMAIL_ID)
         savedStateHandle.remove<String>(KEY_QUOTED_TEXT)
         savedStateHandle.remove<String>(KEY_SIGNATURE)
+        savedStateHandle.remove<String>(KEY_SIGNATURE_PLACEMENT)
+        savedStateHandle.remove<Boolean>(KEY_SIGNATURE_EDITED_MANUALLY)
         savedStateHandle.remove<Boolean>(KEY_INCLUDE_SENT_FROM_FOOTER)
         savedStateHandle.remove<Boolean>(KEY_HAS_UNSAVED_CHANGES)
         savedStateHandle.remove<String>(KEY_ATTACHMENTS)
@@ -4669,12 +4783,14 @@ class ComposeViewModel(
         buildDraftPayload(
             accountId = accountId,
             from = state.selectedFrom,
+            replyTo = state.replyTo,
             to = state.to,
             cc = state.cc,
             bcc = state.bcc,
             subject = state.subject,
             body = state.body,
             signature = state.signature,
+            signaturePlacement = state.signaturePlacement,
             includeSentFromFooter = state.includeSentFromFooter,
             quotedText = state.quotedText,
             inReplyToEmailId = state.inReplyToEmailId,
@@ -4693,6 +4809,7 @@ class ComposeViewModel(
             id = localDraftId,
             accountId = accountId,
             from = state.selectedFrom?.let(SerializableAddress::from),
+            replyTo = state.replyTo?.let(SerializableAddress::from),
             to = state.to.map(SerializableAddress::from),
             cc = state.cc.map(SerializableAddress::from),
             bcc = state.bcc.map(SerializableAddress::from),
@@ -4703,6 +4820,7 @@ class ComposeViewModel(
             body = state.body,
             blocks = state.blocks.map(SerializableComposeBlock::from),
             signature = state.signature,
+            signaturePlacement = state.signaturePlacement,
             includeSentFromFooter = state.includeSentFromFooter,
             quotedText = state.quotedText,
             inReplyToEmailId = state.inReplyToEmailId,
@@ -4771,6 +4889,7 @@ class ComposeViewModel(
             selectedAccountId = accountId,
             availableFromIdentities = fromIdentities,
             selectedFrom = selectedFrom,
+            replyTo = fallback.replyTo?.toAddress() ?: resolveReplyToAddress(resolveIdentityProfile(chosenAccount, selectedFrom, settings)),
             to = toList,
             cc = ccList,
             bcc = bccList,
@@ -4784,6 +4903,7 @@ class ComposeViewModel(
             blocks = restoredBlocks,
             activeTextBlockId = restoredActiveBlockId(restoredActiveTextBlock),
             signature = fallback.signature,
+            signaturePlacement = fallback.signaturePlacement,
             includeSentFromFooter = fallback.includeSentFromFooter,
             quotedText = fallback.quotedText,
             attachments = presentAttachments,
@@ -4807,15 +4927,53 @@ class ComposeViewModel(
         settings: top.xihale.puremail.data.UserSettings,
     ): List<Address> {
         if (account == null) return emptyList()
-        val displayName =
-            settings.accountNames[account.id]?.takeIf { it.isNotBlank() }
-                ?: account.displayName.takeIf { it.isNotBlank() }
-        val primary = Address(name = displayName, email = account.email)
-        val aliases =
-            settings.identities[account.id].orEmpty().map {
-                Address(name = it.name.takeIf { n -> n.isNotBlank() }, email = it.email)
-            }
-        return (listOf(primary) + aliases).distinctBy { it.email.lowercase() }
+        return settings
+            .resolveAllIdentities(
+                accountId = account.id,
+                accountEmail = account.email,
+                accountDisplayName = account.displayName,
+            ).map { identity ->
+                Address(
+                    name = identity.name.takeIf { it.isNotBlank() },
+                    email = identity.email,
+                )
+            }.distinctBy { it.email.lowercase() }
+    }
+
+    private fun resolveIdentityProfile(
+        account: Account?,
+        from: Address?,
+        settings: top.xihale.puremail.data.UserSettings,
+    ): AccountIdentity? =
+        account?.let {
+            settings.resolveIdentityForEmail(
+                accountId = it.id,
+                accountEmail = it.email,
+                accountDisplayName = it.displayName,
+                fromEmail = from?.email,
+            )
+        }
+
+    private fun resolveReplyToAddress(identity: AccountIdentity?): Address? =
+        identity
+            ?.replyTo
+            ?.trim()
+            ?.takeIf { isValidEmailAddress(it) }
+            ?.let { Address(name = null, email = it) }
+
+    private fun resolveSignatureForMode(
+        identity: AccountIdentity?,
+        mode: ComposeMode,
+    ): String {
+        if (identity == null) return ""
+        val isReplyOrForward =
+            mode == ComposeMode.REPLY ||
+                mode == ComposeMode.REPLY_ALL ||
+                mode == ComposeMode.FORWARD
+        if (isReplyOrForward && !identity.includeSignatureOnReplies) {
+            return ""
+        }
+        return identity.signature
     }
 
     private data class ErrorInfo(
@@ -4950,6 +5108,7 @@ class ComposeViewModel(
         private const val KEY_HAS_SAVED_STATE = "compose_has_saved_state"
         private const val KEY_ACCOUNT_ID = "compose_account_id"
         private const val KEY_FROM = "compose_from"
+        private const val KEY_REPLY_TO = "compose_reply_to"
         private const val KEY_TO = "compose_to"
         private const val KEY_CC = "compose_cc"
         private const val KEY_BCC = "compose_bcc"
@@ -4966,6 +5125,8 @@ class ComposeViewModel(
         private const val KEY_IN_REPLY_TO_EMAIL_ID = "compose_in_reply_to_email_id"
         private const val KEY_QUOTED_TEXT = "compose_quoted_text"
         private const val KEY_SIGNATURE = "compose_signature"
+        private const val KEY_SIGNATURE_PLACEMENT = "compose_signature_placement"
+        private const val KEY_SIGNATURE_EDITED_MANUALLY = "compose_signature_edited_manually"
         private const val KEY_INCLUDE_SENT_FROM_FOOTER = "compose_include_sent_from_footer"
         private const val KEY_HAS_UNSAVED_CHANGES = "compose_has_unsaved_changes"
         internal const val KEY_ATTACHMENTS = "compose_attachments"

@@ -14,6 +14,7 @@ import kotlinx.serialization.json.Json
 import top.xihale.puremail.R
 import top.xihale.puremail.core.Account
 import top.xihale.puremail.core.Authentication
+import top.xihale.puremail.data.AccountIdentity
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SecretStore
 import top.xihale.puremail.data.SettingsRepository
@@ -88,9 +89,18 @@ class BackupManager(
             }
 
         val emailKeyedSignatures =
-            currentSettings.signatures
-                .mapNotNull { (id, sig) -> idToEmail[id]?.let { email -> email to sig } }
-                .toMap()
+            accounts
+                .mapNotNull { account ->
+                    val email = account.email.lowercase()
+                    val sig =
+                        currentSettings
+                            .resolvePrimaryIdentity(
+                                accountId = account.id,
+                                accountEmail = account.email,
+                                accountDisplayName = account.displayName,
+                            ).signature
+                    sig.takeIf { it.isNotBlank() }?.let { email to it }
+                }.toMap()
         val emailKeyedAccountNames =
             currentSettings.accountNames
                 .mapNotNull { (id, name) -> idToEmail[id]?.let { email -> email to name } }
@@ -553,6 +563,7 @@ class BackupManager(
     ) {
         fun remapId(email: String?): String? = email?.lowercase()?.let { emailToAccountId[it] }
 
+        val accountBackupByEmail = archive.accounts.associateBy { it.email.lowercase() }
         val remappedSignatures =
             archive.emailKeyedSignatures
                 .mapNotNull { (email, sig) -> remapId(email)?.let { id -> id to sig } }
@@ -561,10 +572,52 @@ class BackupManager(
             archive.emailKeyedAccountNames
                 .mapNotNull { (email, name) -> remapId(email)?.let { id -> id to name } }
                 .toMap()
-        val remappedIdentities =
+        val rawRemappedIdentities =
             archive.emailKeyedIdentities
-                .mapNotNull { (email, ids) -> remapId(email)?.let { id -> id to ids } }
-                .toMap()
+                .mapNotNull { (email, ids) ->
+                    remapId(email)?.let { id ->
+                        id to
+                            ids.map { identity ->
+                                if (identity.isPrimary || identity.id.startsWith(AccountIdentity.PRIMARY_ID_PREFIX)) {
+                                    identity.copy(
+                                        id = AccountIdentity.primaryId(id),
+                                        isPrimary = true,
+                                    )
+                                } else {
+                                    identity
+                                }
+                            }
+                    }
+                }.toMap()
+        // Migrate legacy emailKeyedSignatures into each account's primary identity when no primary
+        // identity profile was present in the backup archive.
+        val remappedIdentities =
+            buildMap {
+                putAll(rawRemappedIdentities)
+                for ((email, legacySig) in archive.emailKeyedSignatures) {
+                    if (legacySig.isBlank()) continue
+                    val id = remapId(email) ?: continue
+                    val existing = this[id].orEmpty()
+                    val hasPrimary =
+                        existing.any {
+                            it.isPrimary ||
+                                it.id == AccountIdentity.primaryId(id) ||
+                                it.email.equals(email, ignoreCase = true)
+                        }
+                    if (!hasPrimary) {
+                        val backupAccount = accountBackupByEmail[email.lowercase()]
+                        val primary =
+                            AccountIdentity(
+                                id = AccountIdentity.primaryId(id),
+                                name = remappedAccountNames[id] ?: backupAccount?.displayName.orEmpty(),
+                                email = backupAccount?.email ?: email,
+                                signature = legacySig,
+                                isPrimary = true,
+                            )
+                        put(id, listOf(primary) + existing)
+                    }
+                }
+            }
         val remappedDefaultId = remapId(archive.defaultAccountEmail)
         val remappedSilenced =
             archive.silencedAccountEmails

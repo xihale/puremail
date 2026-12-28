@@ -134,6 +134,7 @@ import top.xihale.puremail.data.AndroidDeviceContactsRepository
 import top.xihale.puremail.data.DeviceContactsRepository
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SettingsRepository
+import top.xihale.puremail.data.SignaturePlacement
 import top.xihale.puremail.feature.inbox.attachmentIconFor
 import top.xihale.puremail.feature.inbox.formatAttachmentChipDisplay
 import top.xihale.puremail.feature.inbox.formatFileSize
@@ -1199,6 +1200,31 @@ fun ComposeScreen(
                         }
                     }
 
+                    // Subtle Reply-To chip when the active identity defines a Reply-To address
+                    state.replyTo?.let { replyToAddress ->
+                        Row(
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = ADDRESS_LABEL_MIN_WIDTH + 12.dp, bottom = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.compose_reply_to_chip, replyToAddress.email),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                )
+                            }
+                        }
+                    }
+
                     // To row + contact picker + Cc/Bcc expand toggle
                     RecipientChipRow(
                         label = stringResource(R.string.compose_field_to),
@@ -1462,49 +1488,70 @@ fun ComposeScreen(
                     )
                 }
 
-                // Muted inline signature block
-                if (state.signature.isNotBlank() || state.includeSentFromFooter) {
-                    Column(
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .padding(top = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        if (state.signature.isNotBlank()) {
-                            Text(
-                                text = state.signature,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
-                            )
-                        }
-                        if (state.includeSentFromFooter) {
-                            Text(
-                                text = stringResource(R.string.compose_sent_from_footer),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
-                            )
+                val hasSignatureBlock = state.signature.isNotBlank() || state.includeSentFromFooter
+                val hasQuotedBlock = !state.quotedText.isNullOrBlank()
+
+                val renderSignatureBlock: @Composable () -> Unit = {
+                    if (hasSignatureBlock) {
+                        val signaturePreview =
+                            remember(state.signature, linkColor) {
+                                ComposeRichText.toPreviewAnnotatedString(
+                                    markdown = state.signature,
+                                    linkColor = linkColor,
+                                )
+                            }
+                        Column(
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            if (state.signature.isNotBlank()) {
+                                Text(
+                                    text = signaturePreview,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                                )
+                            }
+                            if (state.includeSentFromFooter) {
+                                Text(
+                                    text = stringResource(R.string.compose_sent_from_footer),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                                )
+                            }
                         }
                     }
                 }
 
-                // Collapsible, editable quoted / forwarded text block
-                if (!state.quotedText.isNullOrBlank()) {
-                    val quotedFieldState =
-                        rememberSyncedTextFieldState(
-                            value = state.quotedText.orEmpty(),
-                            onValueChange = viewModel::updateQuotedText,
+                val renderQuotedBlock: @Composable () -> Unit = {
+                    if (hasQuotedBlock) {
+                        val quotedFieldState =
+                            rememberSyncedTextFieldState(
+                                value = state.quotedText.orEmpty(),
+                                onValueChange = viewModel::updateQuotedText,
+                            )
+                        ComposeQuotedTextCard(
+                            quotedFieldState = quotedFieldState,
+                            showQuoted = showQuoted,
+                            onToggleShowQuoted = { showQuoted = !showQuoted },
+                            onRemoveQuoted = {
+                                showQuoted = false
+                                viewModel.clearQuotedText()
+                            },
+                            modifier = Modifier.padding(top = 12.dp),
                         )
-                    ComposeQuotedTextCard(
-                        quotedFieldState = quotedFieldState,
-                        showQuoted = showQuoted,
-                        onToggleShowQuoted = { showQuoted = !showQuoted },
-                        onRemoveQuoted = {
-                            showQuoted = false
-                            viewModel.clearQuotedText()
-                        },
-                        modifier = Modifier.padding(top = 12.dp),
-                    )
+                    }
+                }
+
+                // Muted inline signature & collapsible quoted text blocks (positioned per identity preference)
+                if (state.signaturePlacement == SignaturePlacement.BELOW_QUOTE && hasQuotedBlock) {
+                    renderQuotedBlock()
+                    renderSignatureBlock()
+                } else {
+                    renderSignatureBlock()
+                    renderQuotedBlock()
                 }
 
                 Spacer(modifier = Modifier.height(OpenMailboxSpacing.xl))

@@ -5859,6 +5859,8 @@ data class Draft (
     , 
     var `from`: Address?
     , 
+    var `replyTo`: Address?
+    , 
     var `calendar`: kotlin.String?
     , 
     var `followUpAt`: kotlin.Long?
@@ -5889,6 +5891,7 @@ public object FfiConverterTypeDraft: FfiConverterRustBuffer<Draft> {
             FfiConverterOptionalString.read(buf),
             FfiConverterSequenceTypeOutgoingAttachment.read(buf),
             FfiConverterOptionalTypeAddress.read(buf),
+            FfiConverterOptionalTypeAddress.read(buf),
             FfiConverterOptionalString.read(buf),
             FfiConverterOptionalLong.read(buf),
         )
@@ -5906,6 +5909,7 @@ public object FfiConverterTypeDraft: FfiConverterRustBuffer<Draft> {
             FfiConverterOptionalString.allocationSize(value.`draftEmailId`) +
             FfiConverterSequenceTypeOutgoingAttachment.allocationSize(value.`attachments`) +
             FfiConverterOptionalTypeAddress.allocationSize(value.`from`) +
+            FfiConverterOptionalTypeAddress.allocationSize(value.`replyTo`) +
             FfiConverterOptionalString.allocationSize(value.`calendar`) +
             FfiConverterOptionalLong.allocationSize(value.`followUpAt`)
     )
@@ -5922,6 +5926,7 @@ public object FfiConverterTypeDraft: FfiConverterRustBuffer<Draft> {
             FfiConverterOptionalString.write(value.`draftEmailId`, buf)
             FfiConverterSequenceTypeOutgoingAttachment.write(value.`attachments`, buf)
             FfiConverterOptionalTypeAddress.write(value.`from`, buf)
+            FfiConverterOptionalTypeAddress.write(value.`replyTo`, buf)
             FfiConverterOptionalString.write(value.`calendar`, buf)
             FfiConverterOptionalLong.write(value.`followUpAt`, buf)
     }

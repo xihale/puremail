@@ -1311,6 +1311,7 @@ private fun Draft.toFfi(): FfiDraft =
         draftEmailId = draftEmailId,
         attachments = attachments.map { it.toFfi() },
         from = from?.toFfi(),
+        replyTo = replyTo?.toFfi(),
         calendar = calendar,
         followUpAt = followUpAt,
     )
@@ -1515,6 +1516,7 @@ private fun FfiDraft.toDomain(): Draft =
         draftEmailId = draftEmailId,
         attachments = attachments.map { it.toDomain() },
         from = from?.toDomain(),
+        replyTo = replyTo?.toDomain(),
         calendar = calendar,
         followUpAt = followUpAt,
     )

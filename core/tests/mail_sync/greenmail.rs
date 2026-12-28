@@ -40,6 +40,7 @@ fn draft(
         draft_email_id: None,
         attachments: vec![],
         from: None,
+        reply_to: None,
         calendar: None,
         follow_up_at: None,
     }
