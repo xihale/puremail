@@ -68,9 +68,12 @@
     <string name="notif_inline_reply_failed_title">Reply couldn\'t be sent</string>
     <string name="notif_inline_reply_failed_draft_saved">Your reply to %1$s was saved to Drafts.</string>
     <string name="notif_inline_reply_failed_body">Your reply to %1$s couldn\'t be sent. Tap to open PureMail.</string>
+    <string name="notif_inline_reply_failed_redacted_draft_saved">Your reply was saved to Drafts. Open PureMail to review.</string>
+    <string name="notif_inline_reply_failed_redacted_body">Your reply couldn\'t be sent. Open PureMail to try again.</string>
     <string name="notif_action_failed_title">%1$s failed</string>
     <string name="notif_action_failed_body">Couldn\'t complete %1$s for \"%2$s\". Tap Retry or open PureMail.</string>
     <string name="notif_action_failed_open_app_body">Couldn\'t complete %1$s for \"%2$s\". Open the message in PureMail to try again.</string>
+    <string name="notif_action_failed_redacted_body">Couldn\'t complete %1$s. Open PureMail to try again.</string>
     <string name="notif_action_failed_generic_action">Action</string>
     <string name="notif_action_failed_stream_fallback">this stream</string>
 
@@ -821,6 +824,7 @@
     <string name="settings_notifications_live_updates_subtitle">Show OTP codes in the status bar chip</string>
     <string name="settings_notifications_live_updates_subtitle_permission">Tap to allow promoted notifications in system settings</string>
     <string name="settings_notifications_live_updates_subtitle_privacy">Paused while lock-screen content hiding is on</string>
+    <string name="settings_notifications_live_updates_subtitle_app_lock">Paused while App Lock is on</string>
     <string name="settings_notifications_section_schedule">Schedule &amp; timing</string>
     <string name="settings_notifications_digest_title">Daily summary</string>
     <string name="settings_notifications_digest_subtitle_on">Daily at %1$s</string>
@@ -1271,6 +1275,7 @@
     <string name="channel_send_failures_name">Send Failures</string>
     <string name="channel_send_failures_description">Alerts when an outgoing email cannot be delivered</string>
     <string name="notification_send_failed_title">Message failed to send</string>
+    <string name="notification_send_failed_redacted_body">Open PureMail to view Outbox.</string>
     <string name="drawer_outbox">Outbox</string>
     <string name="inbox_send_failed_banner_single">1 message failed to send</string>
     <string name="inbox_send_failed_view_outbox">View Outbox</string>

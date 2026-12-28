@@ -17,6 +17,7 @@ import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
+import top.xihale.puremail.MainActivity
 import top.xihale.puremail.PureMailApp
 import top.xihale.puremail.R
 import top.xihale.puremail.core.Address
@@ -44,6 +45,11 @@ class NotificationActionReceiver : BroadcastReceiver() {
         intent: Intent,
     ) {
         val action = intent.action ?: return
+        if (action !in SUPPORTED_ACTIONS) return
+        if (isBlockedByAppLock(context)) {
+            handleBlockedBroadcastAction(context, intent)
+            return
+        }
         if (action == ACTION_COPY_OTP) {
             handleCopyOtp(context, intent)
             return
@@ -113,10 +119,40 @@ class NotificationActionReceiver : BroadcastReceiver() {
         }
     }
 
-    private fun handleCopyOtp(
+    private fun isBlockedByAppLock(context: Context): Boolean {
+        val app = context.applicationContext as? PureMailApp ?: return true
+        val settingsRepository = app.container.settingsRepository
+        return shouldBlockNotificationAction(
+            settingsLoaded = settingsRepository.isLoaded.value,
+            appLockEnabled = settingsRepository.settings.value.appLockEnabled,
+        )
+    }
+
+    private fun handleBlockedBroadcastAction(
         context: Context,
         intent: Intent,
     ) {
+        val app = context.applicationContext as? PureMailApp
+        val helper = app?.container?.notificationHelper
+        for (notificationId in resolveStaleNotificationIds(intent)) {
+            helper?.cancelNotification(notificationId)
+        }
+        runCatching {
+            val openIntent = buildOpenAppFallbackIntent(context.applicationContext, intent)
+            context.applicationContext.startActivity(openIntent)
+        }.onFailure { err ->
+            Log.w(TAG, "Unable to route blocked notification action to MainActivity", err)
+        }
+    }
+
+    internal fun handleCopyOtp(
+        context: Context,
+        intent: Intent,
+    ) {
+        if (isBlockedByAppLock(context)) {
+            handleBlockedBroadcastAction(context, intent)
+            return
+        }
         runCatching {
             val code = intent.getStringExtra(NotificationHelper.EXTRA_VERIFICATION_CODE)
             if (!code.isNullOrBlank()) {
@@ -159,6 +195,61 @@ class NotificationActionReceiver : BroadcastReceiver() {
         const val ACTION_COPY_OTP = "top.xihale.puremail.NOTIFICATION_COPY_OTP"
         const val ACTION_STREAM_TO_DIGEST = "top.xihale.puremail.NOTIFICATION_STREAM_TO_DIGEST"
         const val ACTION_STREAM_TO_SILENT = "top.xihale.puremail.NOTIFICATION_STREAM_TO_SILENT"
+
+        private val SUPPORTED_ACTIONS =
+            setOf(
+                ACTION_MARK_READ,
+                ACTION_ARCHIVE,
+                ACTION_DELETE,
+                ACTION_INLINE_REPLY,
+                ACTION_COPY_OTP,
+                ACTION_STREAM_TO_DIGEST,
+                ACTION_STREAM_TO_SILENT,
+            )
+
+        internal fun shouldBlockNotificationAction(
+            settingsLoaded: Boolean,
+            appLockEnabled: Boolean,
+        ): Boolean = !settingsLoaded || appLockEnabled
+
+        internal fun resolveStaleNotificationIds(intent: Intent): List<Int> {
+            val ids = LinkedHashSet<Int>()
+            val failureNotificationId = intent.getIntExtra(NotificationHelper.EXTRA_FAILURE_NOTIFICATION_ID, -1)
+            if (failureNotificationId >= 0) ids.add(failureNotificationId)
+            val explicitId = intent.getIntExtra(NotificationHelper.EXTRA_NOTIFICATION_ID, -1)
+            if (explicitId >= 0) {
+                ids.add(explicitId)
+            } else {
+                val emailId = intent.getStringExtra(NotificationHelper.EXTRA_EMAIL_ID)
+                if (!emailId.isNullOrBlank()) {
+                    ids.add(NotificationHelper.notificationIdForEmail(emailId))
+                } else {
+                    val accountId = intent.getStringExtra(NotificationHelper.EXTRA_ACCOUNT_ID)
+                    val streamKey = intent.getStringExtra(NotificationHelper.EXTRA_STREAM_KEY)
+                    if (!accountId.isNullOrBlank() && !streamKey.isNullOrBlank()) {
+                        ids.add(NotificationPolicy.streamSummaryNotificationId(accountId, streamKey))
+                    }
+                }
+            }
+            return ids.toList()
+        }
+
+        internal fun buildOpenAppFallbackIntent(
+            context: Context,
+            sourceIntent: Intent,
+        ): Intent =
+            Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                val threadId = sourceIntent.getStringExtra(NotificationHelper.EXTRA_THREAD_ID)
+                val mailboxId = sourceIntent.getStringExtra(NotificationHelper.EXTRA_MAILBOX_ID)
+                val emailId = sourceIntent.getStringExtra(NotificationHelper.EXTRA_EMAIL_ID)
+                if (!threadId.isNullOrBlank()) {
+                    action = NotificationHelper.ACTION_OPEN_THREAD
+                    putExtra(NotificationHelper.EXTRA_THREAD_ID, threadId)
+                    if (!mailboxId.isNullOrBlank()) putExtra(NotificationHelper.EXTRA_MAILBOX_ID, mailboxId)
+                    if (!emailId.isNullOrBlank()) putExtra(NotificationHelper.EXTRA_EMAIL_ID, emailId)
+                }
+            }
 
         internal const val KEY_ACTION = "action"
         internal const val KEY_EMAIL_ID = "email_id"
@@ -272,6 +363,17 @@ class NotificationActionWorker(
         val container = app.container
         val action = inputData.getString(NotificationActionReceiver.KEY_ACTION) ?: return Result.failure()
 
+        if (
+            evaluateAppLockGuard(
+                action = action,
+                inputData = inputData,
+                settingsRepository = container.settingsRepository,
+                cancelNotification = { staleId -> container.notificationHelper.cancelNotification(staleId) },
+            )
+        ) {
+            return Result.failure()
+        }
+
         if (action == NotificationActionReceiver.ACTION_STREAM_TO_DIGEST ||
             action == NotificationActionReceiver.ACTION_STREAM_TO_SILENT
         ) {
@@ -328,11 +430,17 @@ class NotificationActionWorker(
                             streamLabel = label,
                             notificationId = notificationId,
                         )
+                    val redactContent =
+                        NotificationActionReceiver.shouldBlockNotificationAction(
+                            settingsLoaded = container.settingsRepository.isLoaded.value,
+                            appLockEnabled = container.settingsRepository.settings.value.appLockEnabled,
+                        )
                     container.notificationHelper.notifyActionFailed(
                         action = action,
                         targetId = "$accountId:$streamKey",
                         targetLabel = label,
                         retryIntent = retryIntent,
+                        redactContent = redactContent,
                     )
                 },
             )
@@ -411,11 +519,17 @@ class NotificationActionWorker(
                         } else {
                             null
                         }
+                    val redactContent =
+                        NotificationActionReceiver.shouldBlockNotificationAction(
+                            settingsLoaded = container.settingsRepository.isLoaded.value,
+                            appLockEnabled = container.settingsRepository.settings.value.appLockEnabled,
+                        )
                     container.notificationHelper.notifyActionFailed(
                         action = action,
                         targetId = emailId,
                         targetLabel = label ?: resolvedSubject,
                         retryIntent = retryIntent,
+                        redactContent = redactContent,
                     )
                 },
             )
@@ -498,11 +612,17 @@ class NotificationActionWorker(
             },
             saveDraft = { draft -> container.mailRepository.saveDraft(draft) },
             notifyFailure = { id, rec, subj, saved ->
+                val redactContent =
+                    NotificationActionReceiver.shouldBlockNotificationAction(
+                        settingsLoaded = container.settingsRepository.isLoaded.value,
+                        appLockEnabled = container.settingsRepository.settings.value.appLockEnabled,
+                    )
                 container.notificationHelper.notifyInlineReplyFailed(
                     emailId = id,
                     recipient = rec,
                     subject = subj,
                     draftSaved = saved,
+                    redactContent = redactContent,
                 )
             },
         )
@@ -516,6 +636,49 @@ class NotificationActionWorker(
     companion object {
         private const val TAG = "NotificationActionWkr"
         internal const val MAX_RETRIES = 3
+
+        internal suspend fun evaluateAppLockGuard(
+            action: String,
+            inputData: Data,
+            settingsRepository: SettingsRepository,
+            cancelNotification: (Int) -> Unit,
+            loadTimeoutMs: Long = SETTINGS_LOAD_TIMEOUT_MS,
+        ): Boolean {
+            if (!settingsRepository.isLoaded.value && loadTimeoutMs > 0L) {
+                withTimeoutOrNull(loadTimeoutMs) {
+                    settingsRepository.isLoaded.first { it }
+                }
+            }
+            val blocked =
+                NotificationActionReceiver.shouldBlockNotificationAction(
+                    settingsLoaded = settingsRepository.isLoaded.value,
+                    appLockEnabled = settingsRepository.settings.value.appLockEnabled,
+                )
+            if (blocked) {
+                resolveNotificationIdFromInputData(action, inputData)?.let(cancelNotification)
+            }
+            return blocked
+        }
+
+        internal fun resolveNotificationIdFromInputData(
+            action: String,
+            inputData: Data,
+        ): Int? {
+            val explicitId = inputData.getInt(NotificationActionReceiver.KEY_NOTIFICATION_ID, -1)
+            if (explicitId >= 0) return explicitId
+            if (action == NotificationActionReceiver.ACTION_STREAM_TO_DIGEST ||
+                action == NotificationActionReceiver.ACTION_STREAM_TO_SILENT
+            ) {
+                val accountId = inputData.getString(NotificationActionReceiver.KEY_ACCOUNT_ID)
+                val streamKey = inputData.getString(NotificationActionReceiver.KEY_STREAM_KEY)?.trim()
+                if (!accountId.isNullOrBlank() && !streamKey.isNullOrBlank()) {
+                    return NotificationPolicy.streamSummaryNotificationId(accountId, streamKey)
+                }
+                return null
+            }
+            val emailId = inputData.getString(NotificationActionReceiver.KEY_EMAIL_ID)
+            return emailId?.takeIf { it.isNotBlank() }?.let { NotificationHelper.notificationIdForEmail(it) }
+        }
 
         internal suspend fun ensureHeadlessBoot(mailRepository: MailRepository) {
             if (!mailRepository.isBooted.value) {

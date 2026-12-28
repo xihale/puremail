@@ -90,7 +90,12 @@ class NotificationRouter internal constructor(
             val pending = mailRepository.pendingNotifications(accountId)
             if (pending.isEmpty()) return
 
-            val settings = settingsRepository.settings.value
+            val settings =
+                if (settingsRepository.isLoaded.value) {
+                    settingsRepository.settings.value
+                } else {
+                    settingsRepository.settings.value.copy(appLockEnabled = true)
+                }
             if (!settings.notificationsEnabled) {
                 // Notifications disabled: acknowledge so stale items don't fire later if re-enabled.
                 mailRepository.acknowledgeNotifications(pending.map { it.email.id })

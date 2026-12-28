@@ -50,13 +50,16 @@ class LiveUpdatePolicyTest {
         assertFalse(LiveUpdatePolicy.shouldPromoteOtp(base.copy(notificationsEnabled = false), "482910", sdkInt = 36))
         assertFalse(LiveUpdatePolicy.shouldPromoteOtp(base.copy(liveUpdatesEnabled = false), "482910", sdkInt = 36))
         assertFalse(LiveUpdatePolicy.shouldPromoteOtp(base.copy(notificationPrivacyHideContent = true), "482910", sdkInt = 36))
+        assertFalse(LiveUpdatePolicy.shouldPromoteOtp(base.copy(appLockEnabled = true), "482910", sdkInt = 36))
         assertFalse(LiveUpdatePolicy.shouldPromoteOtp(base, "", sdkInt = 36))
         assertFalse(LiveUpdatePolicy.shouldPromoteOtp(base, null, sdkInt = 36))
 
         assertTrue(LiveUpdatePolicy.shouldPromotePickupCode(base, "3-2-1048", sdkInt = 36))
         assertFalse(LiveUpdatePolicy.shouldPromotePickupCode(base.copy(notificationPrivacyHideContent = true), "3-2-1048", sdkInt = 36))
+        assertFalse(LiveUpdatePolicy.shouldPromotePickupCode(base.copy(appLockEnabled = true), "3-2-1048", sdkInt = 36))
 
         assertTrue(LiveUpdatePolicy.shouldPromoteSchedule(base, eventTimeMillis = 2000L, nowMillis = 1000L, sdkInt = 36))
+        assertFalse(LiveUpdatePolicy.shouldPromoteSchedule(base.copy(appLockEnabled = true), eventTimeMillis = 2000L, nowMillis = 1000L, sdkInt = 36))
         assertFalse(LiveUpdatePolicy.shouldPromoteSchedule(base, eventTimeMillis = 1000L, nowMillis = 1000L, sdkInt = 36))
 
         assertEquals(

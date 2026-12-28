@@ -159,6 +159,10 @@ fun SecuritySettingsScreen(
                                             onSuccess = {
                                                 appLockManager.unlock()
                                                 viewModel.setAppLockEnabled(true)
+                                                (context.applicationContext as? PureMailApp)
+                                                    ?.container
+                                                    ?.notificationHelper
+                                                    ?.cancelAllMailNotifications()
                                             },
                                             onError = { msg ->
                                                 scope.launch {
