@@ -44,6 +44,8 @@ import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Button
@@ -54,9 +56,11 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
@@ -91,6 +95,8 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -818,15 +824,13 @@ fun ComposeScreen(
                         scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                     ),
                 navigationIcon = {
-                    IconButton(
+                    StationeryIconButton(
                         onClick = handleClose,
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = stringResource(R.string.compose_close),
                         enabled = !state.isSubmitting && !isClosing,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = stringResource(R.string.compose_close),
-                        )
-                    }
+                        iconSize = 24.dp,
+                    )
                 },
                 title = {
                     Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
@@ -1624,53 +1628,111 @@ internal fun ComposeTopBarActions(
     hasFollowUpReminder: Boolean = false,
     onFollowUpReminder: () -> Unit = {},
 ) {
+    var overflowExpanded by remember { mutableStateOf(false) }
+
     Row(
         modifier = modifier,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        StationeryIconButton(
-            onClick = onDiscard,
-            imageVector = Icons.Rounded.DeleteOutline,
-            contentDescription = stringResource(R.string.compose_discard_draft),
-            enabled = discardEnabled,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Spacer(modifier = Modifier.width(OpenMailboxSpacing.xs))
-        StationeryCompactTonalIconButton(
-            onClick = onScheduleSend,
-            imageVector = Icons.Outlined.Schedule,
-            contentDescription = stringResource(R.string.compose_schedule_send_options),
-            enabled = sendControlsEnabled,
-        )
-        if (onSaveAsTemplate != null) {
-            Spacer(modifier = Modifier.width(OpenMailboxSpacing.xs))
+        Box {
             StationeryIconButton(
-                onClick = onSaveAsTemplate,
-                imageVector = Icons.Rounded.BookmarkAdd,
-                contentDescription = stringResource(R.string.compose_save_as_template),
-                enabled = saveAsTemplateEnabled,
+                onClick = { overflowExpanded = true },
+                imageVector = Icons.Outlined.MoreVert,
+                contentDescription = stringResource(R.string.compose_more_options),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            DropdownMenu(
+                expanded = overflowExpanded,
+                onDismissRequest = { overflowExpanded = false },
+            ) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.compose_schedule_send_options)) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Outlined.Schedule,
+                            contentDescription = null,
+                        )
+                    },
+                    enabled = sendControlsEnabled,
+                    onClick = {
+                        overflowExpanded = false
+                        onScheduleSend()
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.compose_follow_up_reminder)) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.NotificationsActive,
+                            contentDescription = null,
+                        )
+                    },
+                    trailingIcon =
+                        if (hasFollowUpReminder) {
+                            {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = null,
+                                )
+                            }
+                        } else {
+                            null
+                        },
+                    colors =
+                        if (hasFollowUpReminder) {
+                            MenuDefaults.itemColors(
+                                textColor = MaterialTheme.colorScheme.primary,
+                                leadingIconColor = MaterialTheme.colorScheme.primary,
+                                trailingIconColor = MaterialTheme.colorScheme.primary,
+                            )
+                        } else {
+                            MenuDefaults.itemColors()
+                        },
+                    enabled = sendControlsEnabled,
+                    onClick = {
+                        overflowExpanded = false
+                        onFollowUpReminder()
+                    },
+                    modifier = Modifier.semantics { selected = hasFollowUpReminder },
+                )
+                if (onSaveAsTemplate != null) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.compose_save_as_template)) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.BookmarkAdd,
+                                contentDescription = null,
+                            )
+                        },
+                        enabled = saveAsTemplateEnabled,
+                        onClick = {
+                            overflowExpanded = false
+                            onSaveAsTemplate()
+                        },
+                    )
+                }
+                HorizontalDivider()
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.compose_discard_draft)) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.DeleteOutline,
+                            contentDescription = null,
+                        )
+                    },
+                    colors =
+                        MenuDefaults.itemColors(
+                            textColor = MaterialTheme.colorScheme.error,
+                            leadingIconColor = MaterialTheme.colorScheme.error,
+                        ),
+                    enabled = discardEnabled,
+                    onClick = {
+                        overflowExpanded = false
+                        onDiscard()
+                    },
+                )
+            }
         }
-        Spacer(modifier = Modifier.width(OpenMailboxSpacing.xs))
-        StationeryCompactTonalIconButton(
-            onClick = onFollowUpReminder,
-            imageVector = Icons.Rounded.NotificationsActive,
-            contentDescription = stringResource(R.string.compose_follow_up_reminder),
-            enabled = sendControlsEnabled,
-            containerColor =
-                if (hasFollowUpReminder) {
-                    MaterialTheme.colorScheme.secondaryContainer
-                } else {
-                    MaterialTheme.colorScheme.surfaceContainerHigh
-                },
-            contentColor =
-                if (hasFollowUpReminder) {
-                    MaterialTheme.colorScheme.onSecondaryContainer
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
-        )
         Spacer(modifier = Modifier.width(OpenMailboxSpacing.sm))
         StationeryPillButton(
             onClick = onSend,

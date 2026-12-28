@@ -117,23 +117,24 @@ class StationeryTouchTargetsAndTokensTest {
             }
         }
 
-        val discardNode = composeRule.onNodeWithContentDescription(resString(R.string.compose_discard_draft))
-        val scheduleNode = composeRule.onNodeWithContentDescription(resString(R.string.compose_schedule_send_options))
+        val moreOptionsNode = composeRule.onNodeWithContentDescription(resString(R.string.compose_more_options))
         val sendNode = composeRule.onNodeWithText(resString(R.string.compose_send))
 
-        discardNode.assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
-        scheduleNode.assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
+        moreOptionsNode.assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
         sendNode.assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
 
-        val scheduleBounds = scheduleNode.getUnclippedBoundsInRoot()
+        val moreOptionsBounds = moreOptionsNode.getUnclippedBoundsInRoot()
         val sendBounds = sendNode.getUnclippedBoundsInRoot()
-        val horizontalGap = sendBounds.left - scheduleBounds.right
+        val horizontalGap = sendBounds.left - moreOptionsBounds.right
         assertTrue(
-            "Expected >= 8.dp gap between Schedule Send and Send, got $horizontalGap",
+            "Expected >= 8.dp gap between More options and Send, got $horizontalGap",
             horizontalGap >= 8.dp,
         )
 
-        scheduleNode.performClick()
+        moreOptionsNode.performClick()
+        composeRule
+            .onNodeWithText(resString(R.string.compose_schedule_send_options))
+            .performClick()
         sendNode.performClick()
         assertTrue(scheduleClicks == 1 && sendClicks == 1)
     }

@@ -153,6 +153,7 @@
 <!-- Compose -->
     <string name="compose_discard">丢弃</string>
     <string name="compose_discard_draft">丢弃草稿</string>
+    <string name="compose_more_options">更多选项</string>
     <string name="compose_discard_draft_dialog_title">丢弃草稿？</string>
     <string name="compose_discard_draft_dialog_message">此草稿将被永久删除。</string>
     <string name="compose_keep_editing">继续编辑</string>
