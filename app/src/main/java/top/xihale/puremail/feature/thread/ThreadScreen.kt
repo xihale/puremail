@@ -352,7 +352,7 @@ fun ThreadScreen(
                         )
                     }.onFailure {
                         snackbarHostState.showSnackbar(
-                            resources.getString(R.string.thread_saved_source_to, event.path),
+                            resources.getString(R.string.thread_error_share_source),
                         )
                     }
                 }
@@ -550,6 +550,7 @@ fun ThreadScreen(
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.thread_menu_export_source)) },
                                 leadingIcon = { Icon(Icons.Outlined.Code, contentDescription = null) },
+                                enabled = !uiState.isExportingSource,
                                 onClick = {
                                     overflowExpanded = false
                                     val dir = File(context.cacheDir, "eml")
@@ -747,6 +748,7 @@ fun ThreadScreen(
                                     onReplyAll = { onReply(email.id, true) },
                                     onForward = { onForward(email.id) },
                                     isPreparingPrint = uiState.isPreparingPrint,
+                                    isExportingSource = uiState.isExportingSource,
                                     onPrint = { viewModel.printMessage(email.id) },
                                     onExportSource = {
                                         val dir = File(context.cacheDir, "eml")
@@ -800,13 +802,21 @@ fun ThreadScreen(
                 }
             }
 
+            val activeProgressBanner =
+                when {
+                    uiState.isPreparingPrint -> Icons.Outlined.Print to R.string.thread_preparing_print
+                    uiState.isExportingSource -> Icons.Outlined.Code to R.string.thread_exporting_source
+                    else -> null
+                }
             AnimatedVisibility(
-                visible = uiState.isPreparingPrint,
+                visible = activeProgressBanner != null,
                 modifier =
                     Modifier
                         .align(Alignment.TopCenter)
                         .fillMaxWidth(),
             ) {
+                val (bannerIcon, bannerLabelRes) =
+                    activeProgressBanner ?: (Icons.Outlined.Print to R.string.thread_preparing_print)
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
                     tonalElevation = 2.dp,
@@ -826,13 +836,13 @@ fun ThreadScreen(
                                     ),
                         ) {
                             Icon(
-                                imageVector = Icons.Outlined.Print,
+                                imageVector = bannerIcon,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(16.dp),
                             )
                             Text(
-                                text = stringResource(R.string.thread_preparing_print),
+                                text = stringResource(bannerLabelRes),
                                 style = MaterialTheme.typography.labelLarge,
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
@@ -1137,6 +1147,7 @@ internal fun MessageCard(
     onReplyAll: () -> Unit,
     onForward: () -> Unit,
     isPreparingPrint: Boolean = false,
+    isExportingSource: Boolean = false,
     onPrint: () -> Unit,
     onExportSource: () -> Unit,
     onEditDraft: (() -> Unit)? = null,
@@ -1542,6 +1553,7 @@ internal fun MessageCard(
                                                     contentDescription = null,
                                                 )
                                             },
+                                            enabled = !isExportingSource,
                                             onClick = {
                                                 messageMenuExpanded = false
                                                 onExportSource()

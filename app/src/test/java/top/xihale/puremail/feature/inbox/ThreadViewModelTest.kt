@@ -1420,4 +1420,82 @@ class ThreadViewModelTest {
                 cancelAndIgnoreRemainingEvents()
             }
         }
+
+    @Test
+    fun exportSourceSetsBusyStateBlocksConcurrentTapsAndClearsFlagOnSuccessAndFailure() =
+        runTest {
+            val delegate = FakeMailCoreGateway(seedSampleData = true)
+            val saveGate = CompletableDeferred<String>()
+            val saveCount = AtomicInteger(0)
+            var shouldThrow = false
+            val gatedGateway =
+                object : MailCoreGateway by delegate {
+                    override suspend fun saveSource(
+                        emailId: String,
+                        directory: String,
+                    ): String {
+                        val callIndex = saveCount.incrementAndGet()
+                        if (callIndex == 1) {
+                            return saveGate.await()
+                        }
+                        if (shouldThrow) {
+                            throw MailCoreException.Storage("disk full")
+                        }
+                        return delegate.saveSource(emailId, directory)
+                    }
+                }
+            val settings = InMemorySettingsRepository()
+            val repo =
+                MailRepository(
+                    gateway = gatedGateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settings,
+                    undoManager = UndoManager(scope = backgroundScope),
+                    scope = backgroundScope,
+                )
+            repo.boot(prefetchUi = false)
+
+            val vm = ThreadViewModel(repo, settings, threadId = "201", mailboxId = "1")
+            advanceUntilIdle()
+            assertFalse(vm.uiState.value.isExportingSource)
+
+            val exportDir =
+                kotlin.io.path
+                    .createTempDirectory("puremail-export-busy-test")
+                    .toFile()
+            try {
+                vm.events.test {
+                    vm.exportSource(exportDir.absolutePath, emailId = "101")
+                    runCurrent()
+                    assertTrue(vm.uiState.value.isExportingSource)
+
+                    // Concurrent taps while exporting must be ignored.
+                    vm.exportSource(exportDir.absolutePath, emailId = "101")
+                    vm.exportSource(exportDir.absolutePath, emailId = "102")
+                    runCurrent()
+                    assertEquals(1, saveCount.get())
+
+                    saveGate.complete("${exportDir.absolutePath}/message-101.eml")
+                    advanceUntilIdle()
+
+                    assertEquals(
+                        ThreadEvent.ShareSourceFile("${exportDir.absolutePath}/message-101.eml"),
+                        awaitItem(),
+                    )
+                    assertFalse(vm.uiState.value.isExportingSource)
+
+                    // Failure path also clears isExportingSource in finally.
+                    shouldThrow = true
+                    vm.exportSource(exportDir.absolutePath, emailId = "102")
+                    advanceUntilIdle()
+
+                    val errEvent = awaitItem() as ThreadEvent.ShowMessageRes
+                    assertEquals(R.string.error_storage, errEvent.resId)
+                    assertFalse(vm.uiState.value.isExportingSource)
+                    cancelAndIgnoreRemainingEvents()
+                }
+            } finally {
+                exportDir.deleteRecursively()
+            }
+        }
 }

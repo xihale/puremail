@@ -4936,4 +4936,99 @@ class ComposeViewModelTest {
                 stagingRoot.deleteRecursively()
             }
         }
+
+    @Test
+    fun `reply formats quoted attribution and unknown sender using localized ComposeQuoteStrings`() =
+        runTest(testDispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val receivedAt = 1_735_000_000_000.0
+            gateway.seedEmail(
+                email =
+                    EmailSummary(
+                        id = "960",
+                        accountId = "acc-1",
+                        threadId = "9960",
+                        subject = "Localized Reply",
+                        from = listOf(Address("林小梅", "mei@example.cn")),
+                        to = listOf(Address("Alex", "alex@openmailbox.dev")),
+                        preview = "你好",
+                        receivedAt = receivedAt,
+                    ),
+                mailboxId = "1",
+                body = RenderedBody(html = null, text = "你好，请查收。"),
+            )
+            gateway.seedEmail(
+                email =
+                    EmailSummary(
+                        id = "961",
+                        accountId = "acc-1",
+                        threadId = "9961",
+                        subject = "Unknown Sender",
+                        from = emptyList(),
+                        to = listOf(Address("Alex", "alex@openmailbox.dev")),
+                        preview = "无发件人",
+                        receivedAt = 0.0,
+                    ),
+                mailboxId = "1",
+                body = RenderedBody(html = null, text = "正文内容"),
+            )
+            val settings = InMemorySettingsRepository(UserSettings(timeFormat = TimeFormatPreference.H24))
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+            repo.boot()
+            advanceUntilIdle()
+
+            val zhQuoteStrings =
+                ComposeQuoteStrings(
+                    unknownSender = "未知发件人",
+                    formatAttributionWithDate = { date, sender -> "在 $date，$sender 写道：" },
+                    formatAttributionEarlier = { sender -> "在较早的邮件中，$sender 写道：" },
+                )
+
+            val expectedDate =
+                formatFullDateTime(
+                    receivedAt,
+                    timeFormat = TimeFormatPreference.H24,
+                    is24HourSystem = true,
+                )
+
+            val datedVm =
+                ComposeViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    initialParams =
+                        ComposeInitialParams(
+                            mode = ComposeMode.REPLY,
+                            replyToEmailId = "960",
+                            threadId = "9960",
+                            mailboxId = "1",
+                        ),
+                    savedStateHandle = SavedStateHandle(),
+                    quoteStrings = zhQuoteStrings,
+                )
+            advanceUntilIdle()
+            assertEquals(
+                "在 $expectedDate，林小梅 <mei@example.cn> 写道：\n> 你好，请查收。",
+                datedVm.uiState.value.quotedText,
+            )
+
+            val unknownVm =
+                ComposeViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    initialParams =
+                        ComposeInitialParams(
+                            mode = ComposeMode.REPLY,
+                            replyToEmailId = "961",
+                            threadId = "9961",
+                            mailboxId = "1",
+                        ),
+                    savedStateHandle = SavedStateHandle(),
+                    quoteStrings = zhQuoteStrings,
+                )
+            advanceUntilIdle()
+            assertEquals(
+                "在较早的邮件中，未知发件人 写道：\n> 正文内容",
+                unknownVm.uiState.value.quotedText,
+            )
+        }
 }

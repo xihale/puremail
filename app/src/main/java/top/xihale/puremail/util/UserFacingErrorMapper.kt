@@ -8,6 +8,7 @@ import top.xihale.puremail.core.MailCoreException
 import top.xihale.puremail.core.SyncErrorKind
 import top.xihale.puremail.core.SyncStatus
 import top.xihale.puremail.data.backup.BackupCryptoException
+import top.xihale.puremail.push.PushRelayResult
 import java.io.IOException
 import java.util.Locale
 
@@ -168,6 +169,66 @@ object UserFacingErrorMapper {
             messageRes = messageRes,
             diagnosticDetail = sanitizeDiagnostic(status.message),
         )
+    }
+
+    /**
+     * Maps a [PushRelayResult.Failure] to a localized [UserFacingError] without embedding
+     * raw socket, TLS, or HTTP body details in primary UI copy.
+     */
+    fun mapPushRelayFailure(failure: PushRelayResult.Failure): UserFacingError {
+        val diagnostic = sanitizeDiagnostic(failure.detail)
+        return when (failure.reason) {
+            PushRelayResult.FailureReason.INVALID_URL -> {
+                UserFacingError(
+                    messageRes = R.string.settings_push_relay_status_invalid_url,
+                    diagnosticDetail = diagnostic,
+                )
+            }
+
+            PushRelayResult.FailureReason.UNAUTHORIZED -> {
+                UserFacingError(
+                    messageRes = R.string.settings_push_relay_status_unauthorized,
+                    formatArgs = listOf(failure.statusCode),
+                    diagnosticDetail = diagnostic,
+                )
+            }
+
+            PushRelayResult.FailureReason.HTTP_ERROR -> {
+                UserFacingError(
+                    messageRes = R.string.settings_push_relay_status_http_error,
+                    formatArgs = listOf(failure.statusCode),
+                    diagnosticDetail = diagnostic,
+                )
+            }
+
+            PushRelayResult.FailureReason.NETWORK_ERROR -> {
+                UserFacingError(
+                    messageRes = R.string.settings_push_relay_status_network_error,
+                    diagnosticDetail = diagnostic,
+                )
+            }
+
+            PushRelayResult.FailureReason.TIMEOUT -> {
+                UserFacingError(
+                    messageRes = R.string.settings_push_relay_status_timeout,
+                    diagnosticDetail = diagnostic,
+                )
+            }
+
+            PushRelayResult.FailureReason.TLS_ERROR -> {
+                UserFacingError(
+                    messageRes = R.string.settings_push_relay_status_tls_error,
+                    diagnosticDetail = diagnostic,
+                )
+            }
+
+            PushRelayResult.FailureReason.UNEXPECTED_ERROR -> {
+                UserFacingError(
+                    messageRes = R.string.settings_push_relay_status_unexpected_error,
+                    diagnosticDetail = diagnostic,
+                )
+            }
+        }
     }
 
     /**

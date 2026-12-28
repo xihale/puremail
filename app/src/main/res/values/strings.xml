@@ -116,7 +116,11 @@
     <string name="settings_push_relay_status_invalid_url">URL must start with https://</string>
     <string name="settings_push_relay_status_unauthorized">Unauthorized (HTTP %1$d)</string>
     <string name="settings_push_relay_status_http_error">Server returned HTTP %1$d</string>
-    <string name="settings_push_relay_status_network_error">Connection failed: %1$s</string>
+    <string name="settings_push_relay_status_network_error">Could not reach the Push Relay server. Check the URL and your network connection.</string>
+    <string name="settings_push_relay_status_timeout">Connection timed out. Check that the Push Relay server is reachable.</string>
+    <string name="settings_push_relay_status_tls_error">Secure connection (TLS) failed. Check the server certificate.</string>
+    <string name="settings_push_relay_status_unexpected_error">Unexpected error while contacting the Push Relay server.</string>
+    <string name="settings_push_relay_status_cleanup_failed">Could not clean up the previous Push Relay server.</string>
     <string name="settings_push_relay_risk_title">Security Notice</string>
     <string name="settings_push_relay_risk_body">No official push server — connect only your own trusted HTTPS puremail-pushd. Checked IMAP credentials are uploaded to it; use revocable app passwords.</string>
     <string name="settings_push_relay_consent_title">Enable Push Relay?</string>
@@ -540,7 +544,7 @@
     <string name="thread_load_remote_images">Load</string>
     <string name="thread_always_show_remote_images_from_sender">Always show from this sender</string>
     <string name="thread_share_source_title">Share message source</string>
-    <string name="thread_saved_source_to">Saved source to %1$s</string>
+    <string name="thread_error_share_source">Could not open share sheet for exported message</string>
     <string name="thread_cd_archive">Archive</string>
     <string name="thread_cd_delete">Delete</string>
     <string name="thread_cd_mark_unread">Mark unread</string>
@@ -612,6 +616,7 @@
     <string name="thread_reminder_cleared">Reminder cleared</string>
     <string name="thread_error_clear_reminder">Failed to clear reminder</string>
     <string name="thread_error_export_source">Failed to export message source</string>
+    <string name="thread_exporting_source">Exporting message source…</string>
     <string name="thread_preparing_print">Preparing print document…</string>
     <string name="thread_error_print">Failed to prepare print document</string>
 
@@ -1160,7 +1165,7 @@
     <string name="storage_confirm_clear_temp_title">Clear WebView &amp; temp files?</string>
     <string name="storage_confirm_clear_temp_body">Clears WebView, source &amp; share temp files.</string>
     <string name="storage_confirm_compact_title">Compact database?</string>
-    <string name="storage_confirm_compact_body">Reclaims unused SQLite space. No data deleted.</string>
+    <string name="storage_confirm_compact_body">Reclaims unused local storage space. No messages or data will be deleted.</string>
     <string name="storage_toast_cleared_all">All caches cleared</string>
     <string name="storage_toast_cleared_bodies">Email body cache cleared</string>
     <string name="storage_toast_cleared_attachments">Attachments cache cleared</string>
@@ -1621,7 +1626,11 @@
     <string name="templates_delete_dialog_title">Delete template?</string>
     <string name="templates_delete_dialog_message">Delete \"%1$s\"? This cannot be undone.</string>
     <string name="templates_deleted_toast">Template deleted</string>
+    <string name="templates_delete_failed">Failed to delete template</string>
     <string name="templates_updated_toast">Template updated</string>
+    <string name="compose_quote_unknown_sender">Unknown sender</string>
+    <string name="compose_quote_attribution_with_date">On %1$s, %2$s wrote:</string>
+    <string name="compose_quote_attribution_earlier">On earlier message, %1$s wrote:</string>
     <plurals name="templates_usage_count">
         <item quantity="one">Used %1$d time</item>
         <item quantity="other">Used %1$d times</item>

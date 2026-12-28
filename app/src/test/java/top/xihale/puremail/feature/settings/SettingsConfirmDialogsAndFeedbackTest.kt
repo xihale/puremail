@@ -362,4 +362,75 @@ class SettingsConfirmDialogsAndFeedbackTest {
         composeRule.onNodeWithText(expectedFeedback).assertIsDisplayed()
         composeRule.onNodeWithText(digestTimeTitle).performScrollTo().assertIsDisplayed()
     }
+
+    @Test
+    fun templatesSettings_showsLocalizedErrorWhenDeleteFails() {
+        val baseGateway = FakeMailCoreGateway(seedSampleData = true)
+        var failDelete = true
+        val gateway =
+            object : MailCoreGateway by baseGateway {
+                override suspend fun deleteTemplate(id: String): Boolean {
+                    if (failDelete) {
+                        throw MailCoreException.Storage("raw sqlite failure")
+                    }
+                    return baseGateway.deleteTemplate(id)
+                }
+            }
+        val settings = InMemorySettingsRepository()
+        val repo =
+            MailRepository(
+                gateway = gateway,
+                secretStore = InMemorySecretStore(),
+                settingsRepository = settings,
+                undoManager = UndoManager(appScope),
+                scope = appScope,
+                ioDispatcher = Dispatchers.Unconfined,
+            )
+        runBlocking {
+            repo.boot()
+            repo.createTemplate(
+                title = "Follow-up",
+                subject = "Checking in",
+                body = "Hi there",
+                accountId = null,
+            )
+        }
+
+        composeRule.setContent {
+            MaterialTheme {
+                TemplatesSettingsScreen(
+                    mailRepository = repo,
+                    onNavigateBack = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val deleteAction = context.getString(R.string.templates_delete_action)
+        val storageError = context.getString(R.string.error_storage)
+        val deletedToast = context.getString(R.string.templates_deleted_toast)
+
+        // Open delete confirmation dialog and confirm while deleteTemplate fails.
+        composeRule.onNodeWithContentDescription(deleteAction).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(deleteAction).performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(storageError).assertIsDisplayed()
+        composeRule.onNodeWithText("raw sqlite failure", substring = true).assertDoesNotExist()
+        assertEquals(1, repo.templates.value.size)
+
+        // Let the short error snackbar expire, then verify successful deletion still shows confirmation.
+        composeRule.mainClock.advanceTimeBy(5_000L)
+        composeRule.waitForIdle()
+
+        failDelete = false
+        composeRule.onNodeWithContentDescription(deleteAction).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(deleteAction).performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(deletedToast).assertIsDisplayed()
+        assertTrue(repo.templates.value.isEmpty())
+    }
 }

@@ -11,6 +11,7 @@ import top.xihale.puremail.core.MailCoreException
 import top.xihale.puremail.core.SyncErrorKind
 import top.xihale.puremail.core.SyncStatus
 import top.xihale.puremail.data.backup.BackupCryptoException
+import top.xihale.puremail.push.PushRelayResult
 import java.io.File
 import java.io.IOException
 import javax.xml.parsers.DocumentBuilderFactory
@@ -124,6 +125,52 @@ class UserFacingErrorMapperTest {
                     SyncStatus.Failed(SyncErrorKind.SERVER, "server: 503 unavailable"),
                 ).messageRes,
         )
+    }
+
+    @Test
+    fun `maps every PushRelayResult FailureReason without leaking raw detail into formatArgs`() {
+        val rawDetail = "java.net.ConnectException: Failed to connect to /10.0.0.1:443 token=secret123"
+        val expectedByReason =
+            mapOf(
+                PushRelayResult.FailureReason.INVALID_URL to R.string.settings_push_relay_status_invalid_url,
+                PushRelayResult.FailureReason.UNAUTHORIZED to R.string.settings_push_relay_status_unauthorized,
+                PushRelayResult.FailureReason.HTTP_ERROR to R.string.settings_push_relay_status_http_error,
+                PushRelayResult.FailureReason.NETWORK_ERROR to R.string.settings_push_relay_status_network_error,
+                PushRelayResult.FailureReason.TIMEOUT to R.string.settings_push_relay_status_timeout,
+                PushRelayResult.FailureReason.TLS_ERROR to R.string.settings_push_relay_status_tls_error,
+                PushRelayResult.FailureReason.UNEXPECTED_ERROR to R.string.settings_push_relay_status_unexpected_error,
+            )
+        assertEquals(PushRelayResult.FailureReason.entries.toSet(), expectedByReason.keys)
+
+        for ((reason, expectedRes) in expectedByReason) {
+            val statusCode = if (reason == PushRelayResult.FailureReason.UNAUTHORIZED) 401 else 502
+            val mapped =
+                UserFacingErrorMapper.mapPushRelayFailure(
+                    PushRelayResult.Failure(
+                        reason = reason,
+                        statusCode = statusCode,
+                        detail = rawDetail,
+                    ),
+                )
+            assertEquals("Unexpected resource ID for $reason", expectedRes, mapped.messageRes)
+            val expectedArgs =
+                when (reason) {
+                    PushRelayResult.FailureReason.UNAUTHORIZED,
+                    PushRelayResult.FailureReason.HTTP_ERROR,
+                    -> listOf(statusCode)
+
+                    else -> emptyList()
+                }
+            assertEquals("formatArgs must never embed raw detail for $reason", expectedArgs, mapped.formatArgs)
+            assertFalse(
+                "formatArgs must not contain raw detail for $reason",
+                mapped.formatArgs.any { it.toString().contains("ConnectException") || it.toString().contains("secret123") },
+            )
+            val diagnostic = mapped.diagnosticDetail
+            assertNotNull(diagnostic)
+            assertFalse("diagnosticDetail must redact tokens", diagnostic!!.contains("secret123"))
+            assertTrue(diagnostic.contains("[redacted]"))
+        }
     }
 
     @Test
@@ -267,6 +314,26 @@ class UserFacingErrorMapperTest {
                     .map { it.value }
                     .sorted()
                     .toList(),
+            )
+        }
+    }
+
+    @Test
+    fun `user facing strings xml do not expose banned database engine jargon`() {
+        val allowedTechnicalAttributionKeys = setOf("settings_about_oss_engine_detail")
+        val bannedJargonRegex = Regex("""\b(sqlite|postgres|postgresql|mysql|rocksdb|leveldb)\b""", RegexOption.IGNORE_CASE)
+
+        for (relativePath in listOf("values/strings.xml", "values-zh/strings.xml")) {
+            val strings = parseStringResources(resolveStringsFile(relativePath))
+            val violations =
+                strings.entries
+                    .filter { (key, value) ->
+                        key !in allowedTechnicalAttributionKeys && bannedJargonRegex.containsMatchIn(value)
+                    }.map { (key, value) -> "$relativePath:$key=\"$value\"" }
+            assertEquals(
+                "User-facing strings must not expose internal database engine names",
+                emptyList<String>(),
+                violations,
             )
         }
     }

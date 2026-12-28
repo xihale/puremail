@@ -133,6 +133,7 @@ data class ThreadUiState(
     val isPinned: Boolean = false,
     val isLoading: Boolean = true,
     val isPreparingPrint: Boolean = false,
+    val isExportingSource: Boolean = false,
     val errorMessage: String? = null,
     @StringRes val errorMessageRes: Int? = null,
     val activeSheet: ThreadSheet? = null,
@@ -167,6 +168,7 @@ class ThreadViewModel(
 
     private var loadJob: Job? = null
     private var printJob: Job? = null
+    private var exportSourceJob: Job? = null
     private var isPageActive: Boolean = initiallyActive
     private var hasMarkedReadForCurrentVisit: Boolean = false
 
@@ -1038,19 +1040,26 @@ class ThreadViewModel(
         directory: String,
         emailId: String? = null,
     ) {
+        if (exportSourceJob?.isActive == true || _uiState.value.isExportingSource) return
         val targetId = emailId ?: _uiState.value.latestEmail?.id ?: return
-        viewModelScope.launch {
-            runSuspendCatching {
-                withContext(ioDispatcher) {
-                    File(directory).mkdirs()
-                    mailRepository.saveSource(targetId, directory)
+        _uiState.update { it.copy(isExportingSource = true) }
+        exportSourceJob =
+            viewModelScope.launch {
+                try {
+                    runSuspendCatching {
+                        withContext(ioDispatcher) {
+                            File(directory).mkdirs()
+                            mailRepository.saveSource(targetId, directory)
+                        }
+                    }.onSuccess { path ->
+                        _events.tryEmit(ThreadEvent.ShareSourceFile(path))
+                    }.onFailure { err ->
+                        emitError(err, R.string.thread_error_export_source)
+                    }
+                } finally {
+                    _uiState.update { it.copy(isExportingSource = false) }
                 }
-            }.onSuccess { path ->
-                _events.tryEmit(ThreadEvent.ShareSourceFile(path))
-            }.onFailure { err ->
-                emitError(err, R.string.thread_error_export_source)
             }
-        }
     }
 
     fun printMessage(emailId: String) {

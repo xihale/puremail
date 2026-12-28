@@ -98,6 +98,7 @@ import top.xihale.puremail.ui.icons.Sync
 import top.xihale.puremail.ui.icons.Visibility
 import top.xihale.puremail.ui.icons.VisibilityOff
 import top.xihale.puremail.ui.icons.WarningAmber
+import top.xihale.puremail.util.UserFacingErrorMapper
 
 private const val UNIFIED_PUSH_DISTRIBUTORS_URL = "https://unifiedpush.org/users/distributors/"
 
@@ -257,24 +258,7 @@ fun PushRelaySettingsScreen(
         }
     }
 
-    fun formatFailure(result: PushRelayResult.Failure): String =
-        when (result.reason) {
-            PushRelayResult.FailureReason.INVALID_URL -> {
-                resources.getString(R.string.settings_push_relay_status_invalid_url)
-            }
-
-            PushRelayResult.FailureReason.UNAUTHORIZED -> {
-                resources.getString(R.string.settings_push_relay_status_unauthorized, result.statusCode)
-            }
-
-            PushRelayResult.FailureReason.HTTP_ERROR -> {
-                resources.getString(R.string.settings_push_relay_status_http_error, result.statusCode)
-            }
-
-            PushRelayResult.FailureReason.NETWORK_ERROR -> {
-                resources.getString(R.string.settings_push_relay_status_network_error, result.detail)
-            }
-        }
+    fun formatFailure(result: PushRelayResult.Failure): String = UserFacingErrorMapper.mapPushRelayFailure(result).resolve(resources)
 
     fun formatUnifiedPushIssue(issue: UnifiedPushRegistrationIssue): String =
         when (issue) {
@@ -496,7 +480,7 @@ fun PushRelaySettingsScreen(
             if (!cleanup.isSuccess) {
                 val errDetail =
                     cleanup.failure?.let { formatFailure(it) }
-                        ?: resources.getString(R.string.settings_push_relay_status_network_error, "cleanup failed")
+                        ?: resources.getString(R.string.settings_push_relay_status_cleanup_failed)
                 pendingCleanupFailure = savedUrl to errDetail
                 return
             }
