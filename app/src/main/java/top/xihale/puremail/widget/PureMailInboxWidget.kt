@@ -5,6 +5,7 @@ import android.content.Context
 import android.os.Build
 import android.widget.RemoteViews
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -25,6 +26,7 @@ import androidx.glance.appwidget.action.actionRunCallback
 import androidx.glance.appwidget.appWidgetBackground
 import androidx.glance.appwidget.cornerRadius
 import androidx.glance.appwidget.provideContent
+import androidx.glance.appwidget.state.getAppWidgetState
 import androidx.glance.background
 import androidx.glance.currentState
 import androidx.glance.layout.Alignment
@@ -49,6 +51,7 @@ import top.xihale.puremail.R
 import top.xihale.puremail.theme.OpenMailboxDarkColorScheme
 import top.xihale.puremail.theme.OpenMailboxLightColorScheme
 import top.xihale.puremail.theme.OpenMailboxPureDarkColorScheme
+import top.xihale.puremail.util.runSuspendCatching
 
 /**
  * PureMail Home Screen Inbox Widget built with Jetpack Glance (`SizeMode.Exact`).
@@ -68,14 +71,21 @@ class PureMailInboxWidget : GlanceAppWidget() {
         context: Context,
         id: GlanceId,
     ) {
-        val initialSnapshot = PureMailWidgetUpdater.loadWidgetSnapshot(context)
+        val initialSnapshot =
+            resolveInitialSnapshot(
+                readCachedJson = {
+                    getAppWidgetState(context, PreferencesGlanceStateDefinition, id)[PureMailWidgetUpdater.KEY_SNAPSHOT_JSON]
+                },
+                loadFreshSnapshot = { PureMailWidgetUpdater.loadWidgetSnapshot(context) },
+            )
 
         provideContent {
             val prefs = currentState<Preferences>()
+            val rawSnapshot = prefs[PureMailWidgetUpdater.KEY_SNAPSHOT_JSON]
             val snapshot =
-                PureMailWidgetUpdater.decodeSnapshot(
-                    prefs[PureMailWidgetUpdater.KEY_SNAPSHOT_JSON],
-                ) ?: initialSnapshot
+                remember(rawSnapshot) {
+                    PureMailWidgetUpdater.decodeSnapshot(rawSnapshot)
+                } ?: initialSnapshot
 
             PureMailWidgetTheme(snapshot = snapshot) {
                 PureMailInboxWidgetContent(snapshot = snapshot)
@@ -120,6 +130,14 @@ class PureMailInboxWidget : GlanceAppWidget() {
                         surface = OpenMailboxPureDarkColorScheme.surfaceContainerLow,
                     ),
             )
+
+        internal suspend fun resolveInitialSnapshot(
+            readCachedJson: suspend () -> String?,
+            loadFreshSnapshot: suspend () -> PureMailWidgetSnapshot,
+        ): PureMailWidgetSnapshot {
+            val cachedJson = runSuspendCatching { readCachedJson() }.getOrNull()
+            return PureMailWidgetUpdater.decodeSnapshot(cachedJson) ?: loadFreshSnapshot()
+        }
 
         internal fun isCompactSize(size: DpSize): Boolean = size.width < 220.dp || size.height < 140.dp
 
