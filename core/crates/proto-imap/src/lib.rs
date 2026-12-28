@@ -120,12 +120,18 @@ pub struct BodyPart {
     pub is_attachment: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct SelectedMailbox {
+    name: String,
+    uid_validity: Option<u32>,
+    supports_pinned_keyword: bool,
+}
+
 pub struct ImapConnection {
     session: Session,
     host: String,
     pub capabilities: Capabilities,
-    selected: Option<String>,
-    selected_supports_pinned_keyword: bool,
+    selected: Option<SelectedMailbox>,
     poisoned: bool,
 }
 
@@ -135,11 +141,21 @@ impl ImapConnection {
     }
 
     pub fn selected_supports_pinned_keyword(&self) -> bool {
-        self.selected_supports_pinned_keyword
+        self.selected
+            .as_ref()
+            .is_some_and(|selected| selected.supports_pinned_keyword)
     }
 
     pub fn selected_mailbox(&self) -> Option<&str> {
-        self.selected.as_deref()
+        self.selected
+            .as_ref()
+            .map(|selected| selected.name.as_str())
+    }
+
+    pub fn selected_uid_validity(&self) -> Option<u32> {
+        self.selected
+            .as_ref()
+            .and_then(|selected| selected.uid_validity)
     }
 }
 
@@ -494,7 +510,6 @@ pub async fn connect(
         host: endpoint.host.clone(),
         capabilities,
         selected: None,
-        selected_supports_pinned_keyword: false,
         poisoned: false,
     })
 }
@@ -852,7 +867,7 @@ impl ImapConnection {
         } else {
             "(MESSAGES UNSEEN UIDNEXT UIDVALIDITY)"
         };
-        let selected = self.selected.as_deref() == Some(remote_name);
+        let selected = self.selected_mailbox() == Some(remote_name);
         let mailbox = status_complete(
             &mut self.session,
             &mut self.poisoned,
@@ -876,31 +891,25 @@ impl ImapConnection {
     }
 
     pub async fn select(&mut self, remote_name: &str) -> Result<MailboxStatus> {
-        let mailbox = select_complete(
+        select_on_session(
             &mut self.session,
             &mut self.poisoned,
+            &mut self.selected,
             remote_name,
             self.capabilities.condstore,
         )
-        .await?;
-        let supports_pinned_keyword = permanent_flags_support_pinned(&mailbox.permanent_flags);
-        self.selected = Some(remote_name.to_owned());
-        self.selected_supports_pinned_keyword = supports_pinned_keyword;
-        Ok(MailboxStatus {
-            messages: mailbox.exists,
-            unseen: mailbox.unseen.unwrap_or_default(),
-            uid_next: mailbox.uid_next,
-            uid_validity: mailbox.uid_validity,
-            highest_modseq: mailbox.highest_modseq,
-            supports_pinned_keyword,
-        })
+        .await
     }
 
     pub async fn ensure_selected(&mut self, remote_name: &str) -> Result<()> {
-        if self.selected.as_deref() != Some(remote_name) {
-            self.select(remote_name).await?;
-        }
-        Ok(())
+        ensure_selected_on_session(
+            &mut self.session,
+            &mut self.poisoned,
+            &mut self.selected,
+            remote_name,
+            self.capabilities.condstore,
+        )
+        .await
     }
 
     pub async fn noop(&mut self) -> Result<()> {
@@ -1290,35 +1299,25 @@ impl ImapConnection {
         from_remote_name: &str,
         to_remote_name: &str,
     ) -> Result<()> {
-        validate_non_empty_mailbox_name(from_remote_name)?;
-        validate_non_empty_mailbox_name(to_remote_name)?;
-        timed_on(
+        rename_mailbox_on_session(
+            &mut self.session,
             &mut self.poisoned,
-            NETWORK_TIMEOUT,
-            self.session.rename(from_remote_name, to_remote_name),
+            &mut self.selected,
+            from_remote_name,
+            to_remote_name,
         )
-        .await?;
-        if self.selected.as_deref() == Some(from_remote_name) {
-            self.selected = None;
-        }
-        Ok(())
+        .await
     }
 
     pub async fn delete_mailbox(&mut self, remote_name: &str) -> Result<()> {
-        validate_non_empty_mailbox_name(remote_name)?;
-        if self.selected.as_deref() == Some(remote_name) {
-            let _ = self.select("INBOX").await;
-        }
-        timed_on(
+        delete_mailbox_on_session(
+            &mut self.session,
             &mut self.poisoned,
-            NETWORK_TIMEOUT,
-            self.session.delete(remote_name),
+            &mut self.selected,
+            remote_name,
+            self.capabilities.condstore,
         )
-        .await?;
-        if self.selected.as_deref() == Some(remote_name) {
-            self.selected = None;
-        }
-        Ok(())
+        .await
     }
 
     pub async fn append(&mut self, remote_name: &str, raw: &[u8]) -> Result<()> {
@@ -1353,7 +1352,6 @@ impl ImapConnection {
             host,
             capabilities,
             selected,
-            selected_supports_pinned_keyword,
             mut poisoned,
         } = self;
         let mut idle = session.idle();
@@ -1378,7 +1376,6 @@ impl ImapConnection {
                 host,
                 capabilities,
                 selected,
-                selected_supports_pinned_keyword,
                 poisoned,
             },
             changed,
@@ -1401,6 +1398,96 @@ fn complete(
         Some(_) => Ok(mailbox),
         None => Err(Error::Network(format!("missing UIDVALIDITY in {context}"))),
     }
+}
+
+async fn select_on_session<T>(
+    session: &mut async_imap::Session<T>,
+    poisoned: &mut bool,
+    selected: &mut Option<SelectedMailbox>,
+    remote_name: &str,
+    condstore: bool,
+) -> Result<MailboxStatus>
+where
+    T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + std::fmt::Debug + Send,
+{
+    // RFC 3501: a failed SELECT leaves the connection in the authenticated (unselected) state.
+    *selected = None;
+    let mailbox = select_complete(session, poisoned, remote_name, condstore).await?;
+    let supports_pinned_keyword = permanent_flags_support_pinned(&mailbox.permanent_flags);
+    *selected = Some(SelectedMailbox {
+        name: remote_name.to_owned(),
+        uid_validity: mailbox.uid_validity,
+        supports_pinned_keyword,
+    });
+    Ok(MailboxStatus {
+        messages: mailbox.exists,
+        unseen: mailbox.unseen.unwrap_or_default(),
+        uid_next: mailbox.uid_next,
+        uid_validity: mailbox.uid_validity,
+        highest_modseq: mailbox.highest_modseq,
+        supports_pinned_keyword,
+    })
+}
+
+async fn ensure_selected_on_session<T>(
+    session: &mut async_imap::Session<T>,
+    poisoned: &mut bool,
+    selected: &mut Option<SelectedMailbox>,
+    remote_name: &str,
+    condstore: bool,
+) -> Result<()>
+where
+    T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + std::fmt::Debug + Send,
+{
+    if selected.as_ref().map(|item| item.name.as_str()) != Some(remote_name) {
+        select_on_session(session, poisoned, selected, remote_name, condstore).await?;
+    }
+    Ok(())
+}
+
+async fn rename_mailbox_on_session<T>(
+    session: &mut async_imap::Session<T>,
+    poisoned: &mut bool,
+    selected: &mut Option<SelectedMailbox>,
+    from_remote_name: &str,
+    to_remote_name: &str,
+) -> Result<()>
+where
+    T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + std::fmt::Debug + Send,
+{
+    validate_non_empty_mailbox_name(from_remote_name)?;
+    validate_non_empty_mailbox_name(to_remote_name)?;
+    timed_on(
+        poisoned,
+        NETWORK_TIMEOUT,
+        session.rename(from_remote_name, to_remote_name),
+    )
+    .await?;
+    if selected.as_ref().map(|item| item.name.as_str()) == Some(from_remote_name) {
+        *selected = None;
+    }
+    Ok(())
+}
+
+async fn delete_mailbox_on_session<T>(
+    session: &mut async_imap::Session<T>,
+    poisoned: &mut bool,
+    selected: &mut Option<SelectedMailbox>,
+    remote_name: &str,
+    condstore: bool,
+) -> Result<()>
+where
+    T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + std::fmt::Debug + Send,
+{
+    validate_non_empty_mailbox_name(remote_name)?;
+    if selected.as_ref().map(|item| item.name.as_str()) == Some(remote_name) {
+        let _ = select_on_session(session, poisoned, selected, "INBOX", condstore).await;
+    }
+    timed_on(poisoned, NETWORK_TIMEOUT, session.delete(remote_name)).await?;
+    if selected.as_ref().map(|item| item.name.as_str()) == Some(remote_name) {
+        *selected = None;
+    }
+    Ok(())
 }
 
 async fn select_complete<T>(
@@ -3376,5 +3463,248 @@ mod regression_tests {
         assert!(!is_parse_error(&Error::NotFound));
         assert!(!is_parse_error(&Error::Cancelled));
         assert!(!is_parse_error(&Error::AccountExists));
+    }
+
+    async fn spawn_selection_mock_server(
+        server_stream: tokio::io::DuplexStream,
+    ) -> tokio::task::JoinHandle<Vec<String>> {
+        tokio::spawn(async move {
+            use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+            let mut reader = BufReader::new(server_stream);
+            reader
+                .get_mut()
+                .write_all(b"* OK mock ready\r\n")
+                .await
+                .unwrap();
+            let mut commands = Vec::new();
+            let mut line = String::new();
+            while reader.read_line(&mut line).await.unwrap() > 0 {
+                let trimmed = line.trim_end().to_string();
+                let tag = trimmed.split_whitespace().next().unwrap_or("A").to_string();
+                let upper = trimmed.to_ascii_uppercase();
+                commands.push(trimmed.clone());
+                if upper.contains(" SELECT ") {
+                    if trimmed.contains("Missing") {
+                        reader
+                            .get_mut()
+                            .write_all(
+                                format!("{tag} NO [NONEXISTENT] no such mailbox\r\n").as_bytes(),
+                            )
+                            .await
+                            .unwrap();
+                    } else {
+                        let (uid_validity, perm_flags) = if trimmed.contains("INBOX") {
+                            (101, "\\Seen \\Flagged $Pinned")
+                        } else if trimmed.contains("Archive") {
+                            (202, "\\Seen \\Flagged")
+                        } else if trimmed.contains("Work") {
+                            (303, "\\Seen")
+                        } else if trimmed.contains("Projects") {
+                            (404, "\\Seen \\*")
+                        } else {
+                            (505, "\\Seen")
+                        };
+                        let response = format!(
+                            "* 3 EXISTS\r\n\
+                             * OK [UIDVALIDITY {uid_validity}] UIDs valid\r\n\
+                             * OK [PERMANENTFLAGS ({perm_flags})] Permanent flags\r\n\
+                             {tag} OK [READ-WRITE] SELECT completed\r\n"
+                        );
+                        reader
+                            .get_mut()
+                            .write_all(response.as_bytes())
+                            .await
+                            .unwrap();
+                    }
+                } else {
+                    reader
+                        .get_mut()
+                        .write_all(format!("{tag} OK done\r\n").as_bytes())
+                        .await
+                        .unwrap();
+                }
+                line.clear();
+            }
+            commands
+        })
+    }
+
+    #[tokio::test]
+    async fn ensure_selected_caches_uidvalidity_and_skips_redundant_select() {
+        let (client_stream, server_stream) = tokio::io::duplex(8192);
+        let server = spawn_selection_mock_server(server_stream).await;
+
+        let client = async_imap::Client::new(client_stream);
+        let mut session = client.login("user", "pass").await.unwrap();
+        let mut poisoned = false;
+        let mut selected = None;
+        let caps = Capabilities {
+            uidplus: true,
+            ..Capabilities::default()
+        };
+
+        // Repeated operations on the same mailbox must only SELECT once.
+        for uid in [10u32, 11, 12] {
+            ensure_selected_on_session(&mut session, &mut poisoned, &mut selected, "INBOX", false)
+                .await
+                .unwrap();
+            assert_eq!(
+                selected,
+                Some(SelectedMailbox {
+                    name: "INBOX".into(),
+                    uid_validity: Some(101),
+                    supports_pinned_keyword: true,
+                })
+            );
+            delete_messages_on_session(&mut session, &mut poisoned, &caps, &[uid])
+                .await
+                .unwrap();
+        }
+
+        // Switching to a different mailbox must issue a new SELECT and update cached state.
+        ensure_selected_on_session(&mut session, &mut poisoned, &mut selected, "Archive", false)
+            .await
+            .unwrap();
+        ensure_selected_on_session(&mut session, &mut poisoned, &mut selected, "Archive", false)
+            .await
+            .unwrap();
+        assert_eq!(
+            selected,
+            Some(SelectedMailbox {
+                name: "Archive".into(),
+                uid_validity: Some(202),
+                supports_pinned_keyword: false,
+            })
+        );
+
+        drop(session);
+        let commands = server.await.unwrap();
+        let inbox_selects = commands
+            .iter()
+            .filter(|cmd| cmd.to_ascii_uppercase().contains(" SELECT ") && cmd.contains("INBOX"))
+            .count();
+        let archive_selects = commands
+            .iter()
+            .filter(|cmd| cmd.to_ascii_uppercase().contains(" SELECT ") && cmd.contains("Archive"))
+            .count();
+        assert_eq!(
+            inbox_selects, 1,
+            "repeated operations on INBOX must not issue redundant SELECTs: {commands:?}"
+        );
+        assert_eq!(
+            archive_selects, 1,
+            "switching to Archive must issue exactly one SELECT: {commands:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn rename_delete_and_failed_select_clear_cached_selection() {
+        let (client_stream, server_stream) = tokio::io::duplex(8192);
+        let server = spawn_selection_mock_server(server_stream).await;
+
+        let client = async_imap::Client::new(client_stream);
+        let mut session = client.login("user", "pass").await.unwrap();
+        let mut poisoned = false;
+        let mut selected = None;
+
+        ensure_selected_on_session(&mut session, &mut poisoned, &mut selected, "Work", false)
+            .await
+            .unwrap();
+        assert_eq!(
+            selected.as_ref().and_then(|item| item.uid_validity),
+            Some(303)
+        );
+
+        // Renaming an unrelated mailbox keeps cached selection intact.
+        rename_mailbox_on_session(
+            &mut session,
+            &mut poisoned,
+            &mut selected,
+            "Other",
+            "Other2",
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            selected.as_ref().map(|item| item.name.as_str()),
+            Some("Work")
+        );
+
+        // Renaming the selected mailbox clears cached selection.
+        rename_mailbox_on_session(
+            &mut session,
+            &mut poisoned,
+            &mut selected,
+            "Work",
+            "Projects",
+        )
+        .await
+        .unwrap();
+        assert_eq!(selected, None);
+
+        // Re-selecting after rename populates fresh UIDVALIDITY.
+        ensure_selected_on_session(
+            &mut session,
+            &mut poisoned,
+            &mut selected,
+            "Projects",
+            false,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            selected,
+            Some(SelectedMailbox {
+                name: "Projects".into(),
+                uid_validity: Some(404),
+                supports_pinned_keyword: true,
+            })
+        );
+
+        // Deleting the selected mailbox switches to INBOX and updates cached state.
+        delete_mailbox_on_session(
+            &mut session,
+            &mut poisoned,
+            &mut selected,
+            "Projects",
+            false,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            selected,
+            Some(SelectedMailbox {
+                name: "INBOX".into(),
+                uid_validity: Some(101),
+                supports_pinned_keyword: true,
+            })
+        );
+
+        // Failed SELECT must clear cached selection rather than leaving stale INBOX state.
+        let err = select_on_session(&mut session, &mut poisoned, &mut selected, "Missing", false)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, Error::Server(_)), "unexpected error: {err:?}");
+        assert_eq!(selected, None);
+
+        // Subsequent ensure_selected for INBOX must issue a new SELECT after failure.
+        ensure_selected_on_session(&mut session, &mut poisoned, &mut selected, "INBOX", false)
+            .await
+            .unwrap();
+        assert_eq!(
+            selected.as_ref().and_then(|item| item.uid_validity),
+            Some(101)
+        );
+
+        drop(session);
+        let commands = server.await.unwrap();
+        let inbox_selects = commands
+            .iter()
+            .filter(|cmd| cmd.to_ascii_uppercase().contains(" SELECT ") && cmd.contains("INBOX"))
+            .count();
+        assert_eq!(
+            inbox_selects, 2,
+            "expected one INBOX SELECT during delete and one after failed SELECT: {commands:?}"
+        );
     }
 }

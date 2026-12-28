@@ -1395,31 +1395,14 @@ impl Worker {
                 for (mailbox_id, mailbox_sources) in group_sources_by_mailbox(&sources) {
                     let remote_name = remote_names.get(&mailbox_id).ok_or(Error::NotFound)?;
                     let (created, current_validity, had_stale) = self
-                        .with_imap(None, async |connection| {
-                            let selected = connection.select(remote_name).await?;
-                            let (uids, had_stale) =
-                                valid_uids_for_generation(&mailbox_sources, selected.uid_validity);
-                            if uids.is_empty() {
-                                return Ok((false, selected.uid_validity, had_stale));
-                            }
-                            let created = match connection.move_messages(&uids, &target).await {
-                                Ok(()) => false,
-                                Err(Error::Server(message))
-                                    if target_never_synced
-                                        || is_missing_mailbox_error(&message) =>
-                                {
-                                    if let Err(create_err) =
-                                        connection.create_mailbox(&target).await
-                                        && !is_already_exists_error(&create_err)
-                                    {
-                                        return Err(create_err);
-                                    }
-                                    connection.move_messages(&uids, &target).await?;
-                                    true
-                                }
-                                Err(error) => return Err(error),
-                            };
-                            Ok((created, selected.uid_validity, had_stale))
+                        .with_imap(Some(remote_name), async |connection| {
+                            move_selected_mailbox_sources(
+                                connection,
+                                &mailbox_sources,
+                                &target,
+                                target_never_synced,
+                            )
+                            .await
                         })
                         .await?;
                     if had_stale {
@@ -1448,14 +1431,8 @@ impl Worker {
                 for (mailbox_id, mailbox_sources) in group_sources_by_mailbox(&sources) {
                     let remote_name = remote_names.get(&mailbox_id).ok_or(Error::NotFound)?;
                     let (current_validity, had_stale) = self
-                        .with_imap(None, async |connection| {
-                            let selected = connection.select(remote_name).await?;
-                            let (uids, had_stale) =
-                                valid_uids_for_generation(&mailbox_sources, selected.uid_validity);
-                            if !uids.is_empty() {
-                                connection.delete_messages(&uids).await?;
-                            }
-                            Ok((selected.uid_validity, had_stale))
+                        .with_imap(Some(remote_name), async |connection| {
+                            delete_selected_mailbox_sources(connection, &mailbox_sources).await
                         })
                         .await?;
                     if had_stale {
@@ -1759,6 +1736,72 @@ fn group_sources_by_mailbox(sources: &[Source]) -> BTreeMap<i64, Vec<Source>> {
         }
     }
     groups
+}
+
+trait SelectedMailboxMutationClient {
+    fn selected_uid_validity(&self) -> Option<u32>;
+    async fn move_messages(&mut self, uids: &[u32], target: &str) -> Result<()>;
+    async fn create_mailbox(&mut self, remote_name: &str) -> Result<()>;
+    async fn delete_messages(&mut self, uids: &[u32]) -> Result<()>;
+}
+
+impl SelectedMailboxMutationClient for ImapConnection {
+    fn selected_uid_validity(&self) -> Option<u32> {
+        ImapConnection::selected_uid_validity(self)
+    }
+
+    async fn move_messages(&mut self, uids: &[u32], target: &str) -> Result<()> {
+        ImapConnection::move_messages(self, uids, target).await
+    }
+
+    async fn create_mailbox(&mut self, remote_name: &str) -> Result<()> {
+        ImapConnection::create_mailbox(self, remote_name).await
+    }
+
+    async fn delete_messages(&mut self, uids: &[u32]) -> Result<()> {
+        ImapConnection::delete_messages(self, uids).await
+    }
+}
+
+async fn move_selected_mailbox_sources<C: SelectedMailboxMutationClient>(
+    connection: &mut C,
+    mailbox_sources: &[Source],
+    target: &str,
+    target_never_synced: bool,
+) -> Result<(bool, Option<u32>, bool)> {
+    let current_validity = connection.selected_uid_validity();
+    let (uids, had_stale) = valid_uids_for_generation(mailbox_sources, current_validity);
+    if uids.is_empty() {
+        return Ok((false, current_validity, had_stale));
+    }
+    let created = match connection.move_messages(&uids, target).await {
+        Ok(()) => false,
+        Err(Error::Server(message))
+            if target_never_synced || is_missing_mailbox_error(&message) =>
+        {
+            if let Err(create_err) = connection.create_mailbox(target).await
+                && !is_already_exists_error(&create_err)
+            {
+                return Err(create_err);
+            }
+            connection.move_messages(&uids, target).await?;
+            true
+        }
+        Err(error) => return Err(error),
+    };
+    Ok((created, current_validity, had_stale))
+}
+
+async fn delete_selected_mailbox_sources<C: SelectedMailboxMutationClient>(
+    connection: &mut C,
+    mailbox_sources: &[Source],
+) -> Result<(Option<u32>, bool)> {
+    let current_validity = connection.selected_uid_validity();
+    let (uids, had_stale) = valid_uids_for_generation(mailbox_sources, current_validity);
+    if !uids.is_empty() {
+        connection.delete_messages(&uids).await?;
+    }
+    Ok((current_validity, had_stale))
 }
 
 fn valid_uids_for_generation(
