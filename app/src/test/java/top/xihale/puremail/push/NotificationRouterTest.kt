@@ -9,14 +9,19 @@ import top.xihale.puremail.core.Address
 import top.xihale.puremail.core.Category
 import top.xihale.puremail.core.DeliveryMode
 import top.xihale.puremail.core.DigestEnqueueItem
+import top.xihale.puremail.core.DueReminder
 import top.xihale.puremail.core.EmailSummary
 import top.xihale.puremail.core.FakeMailCoreGateway
+import top.xihale.puremail.core.Keyword
 import top.xihale.puremail.core.MailCoreGateway
 import top.xihale.puremail.core.NewMessage
+import top.xihale.puremail.core.ReminderKind
 import top.xihale.puremail.core.SendingSignals
 import top.xihale.puremail.core.StreamNotificationState
 import top.xihale.puremail.core.StreamScopeKind
 import top.xihale.puremail.core.StreamStateKey
+import top.xihale.puremail.core.ThreadFilter
+import top.xihale.puremail.core.ThreadScope
 import top.xihale.puremail.data.InMemorySecretStore
 import top.xihale.puremail.data.InMemorySettingsRepository
 import top.xihale.puremail.data.MailRepository
@@ -438,5 +443,128 @@ class NotificationRouterTest {
 
             assertEquals(1, postedLines.size)
             assertEquals(listOf("（无主题）"), postedLines[0])
+        }
+
+    @Test
+    fun processDueReminders_postsSnoozeAndSeenFollowUpDefersWhenPermissionMissingAndDoesNotDuplicate() =
+        runTest {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val inboxId = gateway.listMailboxes(null).first().id
+            val page =
+                gateway.listThreads(
+                    scope = ThreadScope.Mailbox(inboxId),
+                    filter = ThreadFilter(),
+                    category = null,
+                    limit = 10,
+                )
+            val snoozeEmailId = page.threads[0].latest.id
+            val followUpEmailId = page.threads[1].latest.id
+            // Mark follow-up email as already seen (simulating an already-read sent message).
+            gateway.setKeywords(listOf(followUpEmailId), add = listOf(Keyword.SEEN))
+
+            val pastMs = System.currentTimeMillis() - 60_000L
+            gateway.setReminder(snoozeEmailId, pastMs.toDouble())
+            gateway.setFollowUpReminderForTest(followUpEmailId, (pastMs + 1_000L).toDouble())
+
+            val settingsRepo =
+                InMemorySettingsRepository(
+                    UserSettings(
+                        notificationsEnabled = true,
+                        notificationDigestEnabled = true,
+                    ),
+                )
+            val repo =
+                MailRepository(
+                    gateway = gateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settingsRepo,
+                    undoManager = UndoManager(backgroundScope),
+                    scope = backgroundScope,
+                )
+
+            var hasPermission = false
+            val postedReminders = mutableListOf<DueReminder>()
+            val router =
+                NotificationRouter(
+                    mailRepository = repo,
+                    settingsRepository = settingsRepo,
+                    hasNotificationPermission = { hasPermission },
+                    postRoutedMessage = { _, _, _, _ -> false },
+                    postCoalescedStream = { _, _, _, _, _, _ -> },
+                    scheduleDigest = {},
+                    postReminder = { reminder, _, _ ->
+                        postedReminders += reminder
+                        true
+                    },
+                )
+
+            // Missing POST_NOTIFICATIONS -> surfaces due reminders but defers acknowledgment.
+            val deferred = router.processDueReminders()
+            assertEquals(2, deferred.size)
+            assertTrue(postedReminders.isEmpty())
+
+            // Grant permission -> both snooze and already-seen follow-up post and acknowledge.
+            hasPermission = true
+            val delivered = router.processDueReminders()
+            assertEquals(2, delivered.size)
+            assertEquals(2, postedReminders.size)
+            assertEquals(setOf(ReminderKind.SNOOZE, ReminderKind.FOLLOW_UP), postedReminders.map { it.kind }.toSet())
+
+            // Subsequent run produces zero duplicates.
+            val secondRun = router.processDueReminders()
+            assertTrue(secondRun.isEmpty())
+            assertEquals(2, postedReminders.size)
+        }
+
+    @Test
+    fun processDueReminders_acknowledgesWithoutPostingWhenMasterNotificationsDisabled() =
+        runTest {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val inboxId = gateway.listMailboxes(null).first().id
+            val emailId =
+                gateway
+                    .listThreads(
+                        scope = ThreadScope.Mailbox(inboxId),
+                        filter = ThreadFilter(),
+                        category = null,
+                        limit = 10,
+                    ).threads[0]
+                    .latest
+                    .id
+            gateway.setReminder(emailId, (System.currentTimeMillis() - 10_000L).toDouble())
+
+            val settingsRepo = InMemorySettingsRepository(UserSettings(notificationsEnabled = false))
+            val repo =
+                MailRepository(
+                    gateway = gateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settingsRepo,
+                    undoManager = UndoManager(backgroundScope),
+                    scope = backgroundScope,
+                )
+
+            val postedReminders = mutableListOf<DueReminder>()
+            val router =
+                NotificationRouter(
+                    mailRepository = repo,
+                    settingsRepository = settingsRepo,
+                    hasNotificationPermission = { true },
+                    postRoutedMessage = { _, _, _, _ -> false },
+                    postCoalescedStream = { _, _, _, _, _, _ -> },
+                    scheduleDigest = {},
+                    postReminder = { reminder, _, _ ->
+                        postedReminders += reminder
+                        true
+                    },
+                )
+
+            router.processDueReminders()
+            assertTrue(postedReminders.isEmpty())
+
+            // Re-enabling notifications later must not fire the stale reminder.
+            settingsRepo.setNotificationsEnabled(true)
+            val afterReenable = router.processDueReminders()
+            assertTrue(afterReenable.isEmpty())
+            assertTrue(postedReminders.isEmpty())
         }
 }

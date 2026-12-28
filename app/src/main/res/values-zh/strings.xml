@@ -1282,6 +1282,11 @@
     <!-- Outbox & send failure recovery -->
     <string name="channel_send_failures_name">发送失败提醒</string>
     <string name="channel_send_failures_description">当外发邮件未能送达时发出通知</string>
+    <string name="channel_reminders_name">提醒</string>
+    <string name="channel_reminders_description">稍后处理与跟进提醒到期时的通知</string>
+    <string name="notif_reminder_snooze_title">稍后处理提醒 · %1$s</string>
+    <string name="notif_reminder_follow_up_title">跟进提醒 · %1$s</string>
+    <string name="notif_reminder_redacted_text">您有一条到期的邮件提醒</string>
     <string name="notification_send_failed_title">邮件发送失败</string>
     <string name="notification_send_failed_redacted_body">请打开 PureMail 查看发件箱。</string>
     <string name="drawer_outbox">发件箱</string>

@@ -240,6 +240,18 @@ data class ThreadReminder(
     val reminderKind: ReminderKind? = null,
 )
 
+data class DueReminder(
+    val emailId: String,
+    val threadId: String,
+    val accountId: String,
+    val mailboxId: String,
+    val kind: ReminderKind,
+    val sender: String? = null,
+    val subject: String? = null,
+    val snippet: String? = null,
+    val remindAt: Long,
+)
+
 data class SendingSignals(
     val bulk: Boolean = false,
     val automated: Boolean = false,

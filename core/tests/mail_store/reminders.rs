@@ -1057,3 +1057,124 @@ fn rescheduling_follow_up_with_kind_preserves_kind_and_cancel_on_reply() {
         (None, false, None)
     );
 }
+
+#[test]
+fn next_reminder_at_returns_earliest_across_reminder_and_pending_follow_up() {
+    let (store, _dir, inbox, sent) = setup_inbox_and_sent();
+    assert_eq!(store.next_reminder_at().unwrap(), None);
+
+    store
+        .insert_messages(
+            "alice",
+            inbox,
+            &[message(1, "snooze-1@example.com", &[], 5_000)],
+        )
+        .unwrap();
+    let snooze_thread = thread_with(&store, "Subject 1");
+    let email_id = snooze_thread.latest.id;
+    let snooze_thread_id = snooze_thread.thread_id;
+    store.set_reminder(email_id, 40_000).unwrap();
+    assert_eq!(store.next_reminder_at().unwrap(), Some(40_000));
+
+    // Pending follow-up earlier than snooze wins.
+    store
+        .register_pending_follow_up("alice", "sent-early@example.com", 25_000)
+        .unwrap();
+    assert_eq!(store.next_reminder_at().unwrap(), Some(25_000));
+
+    // Binding the pending follow-up keeps 25_000 as earliest.
+    store
+        .insert_messages(
+            "alice",
+            sent,
+            &[sent_message(10, "sent-early@example.com", &[], 6_000)],
+        )
+        .unwrap();
+    assert_eq!(store.next_reminder_at().unwrap(), Some(25_000));
+
+    // Surfacing the 25_000 follow-up advances next_reminder_at to 40_000 even before ack.
+    let (due, snoozes, _) = store.surface_due_reminders_with_details(30_000).unwrap();
+    assert_eq!(due.len(), 1);
+    assert!(snoozes.is_empty());
+    assert_eq!(store.next_reminder_at().unwrap(), Some(40_000));
+
+    // Clearing the remaining snooze yields None.
+    store.clear_thread_reminders(snooze_thread_id).unwrap();
+    assert_eq!(store.next_reminder_at().unwrap(), None);
+}
+
+#[test]
+fn surface_due_reminders_with_details_returns_structured_fields_and_tracks_notification_ack() {
+    use mail_model::ReminderKind;
+
+    let (store, _dir, inbox, sent) = setup_inbox_and_sent();
+    let mut snooze_msg = message(1, "snooze-detail@example.com", &[], 5_000);
+    snooze_msg.headers.subject = Some("Quarterly Review".into());
+    snooze_msg.headers.preview = Some("Please check Q4 numbers".into());
+    store
+        .insert_messages("alice", inbox, &[snooze_msg])
+        .unwrap();
+    let snooze_thread = thread_with(&store, "Quarterly Review");
+    store.set_reminder(snooze_thread.latest.id, 15_000).unwrap();
+
+    // Already-seen sent follow-up message.
+    let mut follow_up_msg = sent_message(2, "sent-detail@example.com", &[], 6_000);
+    follow_up_msg.flags.seen = true;
+    follow_up_msg.headers.subject = Some("Contract Proposal".into());
+    follow_up_msg.headers.preview = Some("Following up on our call".into());
+    store
+        .register_pending_follow_up("alice", "sent-detail@example.com", 20_000)
+        .unwrap();
+    store
+        .insert_messages("alice", sent, &[follow_up_msg])
+        .unwrap();
+
+    // First surfacing at t=25_000 returns both reminders ordered by remind_at.
+    let (due, snooze_ids, changed) = store.surface_due_reminders_with_details(25_000).unwrap();
+    assert_eq!(due.len(), 2);
+    assert_eq!(snooze_ids, vec![snooze_thread.latest.id]);
+    assert!(changed.contains(&inbox));
+
+    let first = &due[0];
+    assert_eq!(first.email_id, snooze_thread.latest.id);
+    assert_eq!(first.thread_id, snooze_thread.thread_id);
+    assert_eq!(first.account_id, "alice");
+    assert_eq!(first.mailbox_id, inbox);
+    assert_eq!(first.kind, ReminderKind::Snooze);
+    assert_eq!(first.sender.as_deref(), Some("Bob"));
+    assert_eq!(first.subject.as_deref(), Some("Quarterly Review"));
+    assert_eq!(first.snippet.as_deref(), Some("Please check Q4 numbers"));
+    assert_eq!(first.remind_at, 15_000);
+
+    let second = &due[1];
+    assert_eq!(second.account_id, "alice");
+    assert_eq!(second.mailbox_id, inbox);
+    assert_eq!(second.kind, ReminderKind::FollowUp);
+    assert_eq!(second.sender.as_deref(), Some("Alice"));
+    assert_eq!(second.subject.as_deref(), Some("Contract Proposal"));
+    assert_eq!(second.snippet.as_deref(), Some("Following up on our call"));
+    assert_eq!(second.remind_at, 20_000);
+
+    // Without acknowledgment (e.g. POST_NOTIFICATIONS denied), re-calling does NOT re-surface
+    // snoozes or emit mailbox changes, yet still returns both unnotified due reminders.
+    let (retry_due, retry_snoozes, retry_changed) =
+        store.surface_due_reminders_with_details(26_000).unwrap();
+    assert_eq!(retry_due.len(), 2);
+    assert!(retry_snoozes.is_empty());
+    assert!(retry_changed.is_empty());
+
+    // Acknowledging the first reminder leaves only the second unnotified.
+    store
+        .acknowledge_reminder_notifications(&[first.email_id], 27_000)
+        .unwrap();
+    let (remaining, _, _) = store.surface_due_reminders_with_details(28_000).unwrap();
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0].email_id, second.email_id);
+
+    // Acknowledging the second leaves no pending reminder notifications (no duplicates).
+    store
+        .acknowledge_reminder_notifications(&[second.email_id], 29_000)
+        .unwrap();
+    let (empty, _, _) = store.surface_due_reminders_with_details(30_000).unwrap();
+    assert!(empty.is_empty());
+}

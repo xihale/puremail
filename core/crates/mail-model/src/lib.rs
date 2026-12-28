@@ -364,6 +364,19 @@ impl ReminderKind {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DueReminder {
+    pub email_id: i64,
+    pub thread_id: i64,
+    pub account_id: String,
+    pub mailbox_id: i64,
+    pub kind: ReminderKind,
+    pub sender: Option<String>,
+    pub subject: Option<String>,
+    pub snippet: Option<String>,
+    pub remind_at: i64,
+}
+
 #[derive(Debug, Clone)]
 pub struct ThreadSummary {
     pub thread_id: i64,

@@ -671,6 +671,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_acknowledge_notifications(
     ): Int
+    external fun uniffi_mail_ffi_checksum_method_mailcore_acknowledge_reminder_notifications(
+    ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_add_account(
     ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_add_oauth_account(
@@ -763,6 +765,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_move_threads(
     ): Int
+    external fun uniffi_mail_ffi_checksum_method_mailcore_next_reminder_at(
+    ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_next_scheduled_send_at(
     ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_on_background(
@@ -841,6 +845,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_suggest_addresses(
     ): Int
+    external fun uniffi_mail_ffi_checksum_method_mailcore_surface_due_reminder_details(
+    ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_surface_due_reminders(
     ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_sync_now(
@@ -909,6 +915,8 @@ external fun uniffi_mail_ffi_fn_free_mailcore(`handle`: Long,uniffi_out_err: Uni
 external fun uniffi_mail_ffi_fn_constructor_mailcore_open(`dataDirectory`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_acknowledge_notifications(`ptr`: Long,`emailIds`: RustBuffer.ByValue,
+): Long
+external fun uniffi_mail_ffi_fn_method_mailcore_acknowledge_reminder_notifications(`ptr`: Long,`emailIds`: RustBuffer.ByValue,
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_add_account(`ptr`: Long,`config`: RustBuffer.ByValue,`secret`: RustBuffer.ByValue,`smtpSecret`: RustBuffer.ByValue,
 ): Long
@@ -1002,6 +1010,8 @@ external fun uniffi_mail_ffi_fn_method_mailcore_move_thread(`ptr`: Long,`mailbox
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_move_threads(`ptr`: Long,`threads`: RustBuffer.ByValue,`destination`: RustBuffer.ByValue,`holdMs`: Int,
 ): Long
+external fun uniffi_mail_ffi_fn_method_mailcore_next_reminder_at(`ptr`: Long,
+): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_next_scheduled_send_at(`ptr`: Long,
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_on_background(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
@@ -1079,6 +1089,8 @@ external fun uniffi_mail_ffi_fn_method_mailcore_stream_notification_states(`ptr`
 external fun uniffi_mail_ffi_fn_method_mailcore_subscribe(`ptr`: Long,`listener`: Long,uniffi_out_err: UniffiRustCallStatus, 
 ): Unit
 external fun uniffi_mail_ffi_fn_method_mailcore_suggest_addresses(`ptr`: Long,`query`: RustBuffer.ByValue,`limit`: Int,
+): Long
+external fun uniffi_mail_ffi_fn_method_mailcore_surface_due_reminder_details(`ptr`: Long,
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_surface_due_reminders(`ptr`: Long,
 ): Long
@@ -1242,6 +1254,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_acknowledge_notifications() != 7263) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_mail_ffi_checksum_method_mailcore_acknowledge_reminder_notifications() != 58251) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_add_account() != 24878) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1380,6 +1395,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_move_threads() != 2045) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_mail_ffi_checksum_method_mailcore_next_reminder_at() != 37432) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_next_scheduled_send_at() != 28677) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1495,6 +1513,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_suggest_addresses() != 13097) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_mail_ffi_checksum_method_mailcore_surface_due_reminder_details() != 28804) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_surface_due_reminders() != 37202) {
@@ -2403,6 +2424,8 @@ public interface MailCoreInterface {
     
     suspend fun `acknowledgeNotifications`(`emailIds`: List<kotlin.String>)
     
+    suspend fun `acknowledgeReminderNotifications`(`emailIds`: List<kotlin.String>)
+    
     suspend fun `addAccount`(`config`: AccountConfig, `secret`: kotlin.String, `smtpSecret`: kotlin.String?): Account
     
     suspend fun `addOauthAccount`(`callbackUrl`: kotlin.String, `displayName`: kotlin.String): Account
@@ -2495,6 +2518,8 @@ public interface MailCoreInterface {
     
     suspend fun `moveThreads`(`threads`: List<ThreadKey>, `destination`: Destination, `holdMs`: kotlin.UInt): List<ThreadRelocation>
     
+    suspend fun `nextReminderAt`(): kotlin.Long?
+    
     suspend fun `nextScheduledSendAt`(): kotlin.Long?
     
     fun `onBackground`()
@@ -2572,6 +2597,8 @@ public interface MailCoreInterface {
     fun `subscribe`(`listener`: EventListener)
     
     suspend fun `suggestAddresses`(`query`: kotlin.String, `limit`: kotlin.UInt): List<Address>
+    
+    suspend fun `surfaceDueReminderDetails`(): List<DueReminder>
     
     suspend fun `surfaceDueReminders`(): List<kotlin.String>
     
@@ -2711,6 +2738,28 @@ open class MailCore: Disposable, AutoCloseable, MailCoreInterface
         return uniffiRustCallAsync(
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_mail_ffi_fn_method_mailcore_acknowledge_notifications(
+                uniffiHandle,
+                FfiConverterSequenceString.lower(`emailIds`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_mail_ffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_mail_ffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_mail_ffi_rust_future_free_void(future) },
+        // lift function
+        { Unit },
+        
+        // Error FFI converter
+        CoreException.ErrorHandler,
+    )
+    }
+
+    
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `acknowledgeReminderNotifications`(`emailIds`: List<kotlin.String>) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_mail_ffi_fn_method_mailcore_acknowledge_reminder_notifications(
                 uniffiHandle,
                 FfiConverterSequenceString.lower(`emailIds`),
             )
@@ -3690,6 +3739,27 @@ open class MailCore: Disposable, AutoCloseable, MailCoreInterface
     
     @Throws(CoreException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `nextReminderAt`() : kotlin.Long? {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_mail_ffi_fn_method_mailcore_next_reminder_at(
+                uniffiHandle,
+                
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_mail_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_mail_ffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_mail_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterOptionalLong.lift(it) },
+        // Error FFI converter
+        CoreException.ErrorHandler,
+    )
+    }
+
+    
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
     override suspend fun `nextScheduledSendAt`() : kotlin.Long? {
         return uniffiRustCallAsync(
         callWithHandle { uniffiHandle ->
@@ -4481,6 +4551,27 @@ open class MailCore: Disposable, AutoCloseable, MailCoreInterface
         { future -> UniffiLib.ffi_mail_ffi_rust_future_free_rust_buffer(future) },
         // lift function
         { FfiConverterSequenceTypeAddress.lift(it) },
+        // Error FFI converter
+        CoreException.ErrorHandler,
+    )
+    }
+
+    
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `surfaceDueReminderDetails`() : List<DueReminder> {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_mail_ffi_fn_method_mailcore_surface_due_reminder_details(
+                uniffiHandle,
+                
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_mail_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_mail_ffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_mail_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterSequenceTypeDueReminder.lift(it) },
         // Error FFI converter
         CoreException.ErrorHandler,
     )
@@ -5497,6 +5588,79 @@ public object FfiConverterTypeDraft: FfiConverterRustBuffer<Draft> {
             FfiConverterOptionalTypeAddress.write(value.`from`, buf)
             FfiConverterOptionalString.write(value.`calendar`, buf)
             FfiConverterOptionalLong.write(value.`followUpAt`, buf)
+    }
+}
+
+
+
+data class DueReminder (
+    var `emailId`: kotlin.String
+    , 
+    var `threadId`: kotlin.String
+    , 
+    var `accountId`: kotlin.String
+    , 
+    var `mailboxId`: kotlin.String
+    , 
+    var `kind`: ReminderKind
+    , 
+    var `sender`: kotlin.String?
+    , 
+    var `subject`: kotlin.String?
+    , 
+    var `snippet`: kotlin.String?
+    , 
+    var `remindAt`: kotlin.Long
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeDueReminder: FfiConverterRustBuffer<DueReminder> {
+    override fun read(buf: ByteBuffer): DueReminder {
+        return DueReminder(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterTypeReminderKind.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterLong.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: DueReminder) = (
+            FfiConverterString.allocationSize(value.`emailId`) +
+            FfiConverterString.allocationSize(value.`threadId`) +
+            FfiConverterString.allocationSize(value.`accountId`) +
+            FfiConverterString.allocationSize(value.`mailboxId`) +
+            FfiConverterTypeReminderKind.allocationSize(value.`kind`) +
+            FfiConverterOptionalString.allocationSize(value.`sender`) +
+            FfiConverterOptionalString.allocationSize(value.`subject`) +
+            FfiConverterOptionalString.allocationSize(value.`snippet`) +
+            FfiConverterLong.allocationSize(value.`remindAt`)
+    )
+
+    override fun write(value: DueReminder, buf: ByteBuffer) {
+            FfiConverterString.write(value.`emailId`, buf)
+            FfiConverterString.write(value.`threadId`, buf)
+            FfiConverterString.write(value.`accountId`, buf)
+            FfiConverterString.write(value.`mailboxId`, buf)
+            FfiConverterTypeReminderKind.write(value.`kind`, buf)
+            FfiConverterOptionalString.write(value.`sender`, buf)
+            FfiConverterOptionalString.write(value.`subject`, buf)
+            FfiConverterOptionalString.write(value.`snippet`, buf)
+            FfiConverterLong.write(value.`remindAt`, buf)
     }
 }
 
@@ -9168,6 +9332,34 @@ public object FfiConverterSequenceTypeDigestItem: FfiConverterRustBuffer<List<Di
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeDigestItem.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeDueReminder: FfiConverterRustBuffer<List<DueReminder>> {
+    override fun read(buf: ByteBuffer): List<DueReminder> {
+        val len = buf.getInt()
+        return List<DueReminder>(len) {
+            FfiConverterTypeDueReminder.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<DueReminder>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeDueReminder.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<DueReminder>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeDueReminder.write(it, buf)
         }
     }
 }

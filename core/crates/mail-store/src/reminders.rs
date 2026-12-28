@@ -1,11 +1,11 @@
 use std::collections::HashSet;
 
-use mail_model::{ReminderKind, Result};
-use rusqlite::{OptionalExtension, Transaction, params};
+use mail_model::{DueReminder, ReminderKind, Result};
+use rusqlite::{OptionalExtension, Transaction, params, params_from_iter};
 
 use crate::emails::{mailboxes_of, thread_ids_of};
 use crate::threads::refresh_threads;
-use crate::{StorageResult, Store};
+use crate::{StorageResult, Store, placeholders};
 
 pub(crate) fn normalize_message_id(message_id: &str) -> String {
     message_id
@@ -159,6 +159,96 @@ pub(crate) fn bind_pending_follow_up_in_tx(
     Ok(true)
 }
 
+fn load_unnotified_due_reminders(transaction: &Transaction) -> Result<Vec<DueReminder>> {
+    let mut statement = transaction
+        .prepare_cached(
+            "SELECT
+               r.email_id,
+               e.thread_id,
+               e.account_id,
+               COALESCE(
+                 (SELECT mt.mailbox_id
+                  FROM mailbox_thread mt
+                  JOIN mailbox m ON m.id = mt.mailbox_id
+                  WHERE mt.thread_id = e.thread_id
+                    AND (m.role IS NULL OR m.role NOT IN ('trash', 'junk', 'drafts'))
+                  ORDER BY
+                    CASE m.role
+                      WHEN 'inbox' THEN 0
+                      WHEN 'sent' THEN 1
+                      WHEN 'archive' THEN 2
+                      WHEN 'all' THEN 3
+                      ELSE 4
+                    END,
+                    mt.mailbox_id ASC
+                  LIMIT 1),
+                 (SELECT em.mailbox_id
+                  FROM email_mailbox em
+                  JOIN mailbox m ON m.id = em.mailbox_id
+                  WHERE em.email_id = e.id
+                    AND (m.role IS NULL OR m.role NOT IN ('trash', 'junk', 'drafts'))
+                  ORDER BY
+                    CASE m.role
+                      WHEN 'inbox' THEN 0
+                      WHEN 'sent' THEN 1
+                      WHEN 'archive' THEN 2
+                      WHEN 'all' THEN 3
+                      ELSE 4
+                    END,
+                    em.mailbox_id ASC
+                  LIMIT 1),
+                 (SELECT em.mailbox_id
+                  FROM email_mailbox em
+                  WHERE em.email_id = e.id
+                  ORDER BY em.mailbox_id ASC
+                  LIMIT 1),
+                 0
+               ) AS mailbox_id,
+               r.kind,
+               e.from_json,
+               e.subject,
+               e.preview,
+               r.remind_at
+             FROM reminder r
+             JOIN email e ON e.id = r.email_id
+             WHERE r.surfaced_at IS NOT NULL
+               AND r.notified_at IS NULL
+             ORDER BY r.remind_at ASC, r.email_id ASC",
+        )
+        .storage()?;
+    statement
+        .query_map([], |row| {
+            let kind_str: String = row.get(4)?;
+            let from_json: String = row.get(5)?;
+            let from = crate::addresses_from_json(&from_json);
+            let sender = from.first().and_then(|addr| {
+                addr.name
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|name| !name.is_empty())
+                    .map(str::to_owned)
+                    .or_else(|| {
+                        let email = addr.email.trim();
+                        (!email.is_empty()).then(|| email.to_owned())
+                    })
+            });
+            Ok(DueReminder {
+                email_id: row.get(0)?,
+                thread_id: row.get(1)?,
+                account_id: row.get(2)?,
+                mailbox_id: row.get(3)?,
+                kind: ReminderKind::parse(&kind_str).unwrap_or(ReminderKind::Snooze),
+                sender,
+                subject: row.get(6)?,
+                snippet: row.get(7)?,
+                remind_at: row.get(8)?,
+            })
+        })
+        .storage()?
+        .collect::<rusqlite::Result<_>>()
+        .storage()
+}
+
 impl Store {
     pub fn set_reminder(&self, email_id: i64, remind_at: i64) -> Result<Vec<i64>> {
         self.set_reminder_with_kind(email_id, remind_at, ReminderKind::Snooze)
@@ -284,6 +374,29 @@ impl Store {
     }
 
     pub fn surface_due_reminders_split(&self, now: i64) -> Result<(Vec<i64>, Vec<i64>, Vec<i64>)> {
+        let (newly_surfaced_ids, _, snooze_email_ids, mailboxes) =
+            self.surface_due_reminders_internal(now, false)?;
+        Ok((newly_surfaced_ids, snooze_email_ids, mailboxes))
+    }
+
+    /// Surfaces any pending reminders whose `remind_at <= now` (marking `surfaced_at` once),
+    /// refreshes affected thread projections, and returns all surfaced reminders whose
+    /// notification has not yet been acknowledged (`notified_at IS NULL`), along with the
+    /// newly surfaced snooze email IDs (which should be marked unread) and changed mailbox IDs.
+    pub fn surface_due_reminders_with_details(
+        &self,
+        now: i64,
+    ) -> Result<(Vec<DueReminder>, Vec<i64>, Vec<i64>)> {
+        let (_, due_reminders, snooze_email_ids, mailboxes) =
+            self.surface_due_reminders_internal(now, true)?;
+        Ok((due_reminders, snooze_email_ids, mailboxes))
+    }
+
+    fn surface_due_reminders_internal(
+        &self,
+        now: i64,
+        include_details: bool,
+    ) -> Result<(Vec<i64>, Vec<DueReminder>, Vec<i64>, Vec<i64>)> {
         self.write(|transaction| {
             let surfaced: Vec<(i64, String)> = transaction
                 .prepare_cached(
@@ -295,26 +408,74 @@ impl Store {
                 .storage()?
                 .collect::<rusqlite::Result<_>>()
                 .storage()?;
-            if surfaced.is_empty() {
-                return Ok((Vec::new(), Vec::new(), Vec::new()));
-            }
-            let email_ids: Vec<i64> = surfaced.iter().map(|(id, _)| *id).collect();
-            let snooze_email_ids: Vec<i64> = surfaced
-                .iter()
-                .filter(|(_, kind)| kind != ReminderKind::FollowUp.as_str())
-                .map(|(id, _)| *id)
-                .collect();
-            let threads = thread_ids_of(transaction, &email_ids)?;
-            refresh_threads(transaction, &threads)?;
-            let mut mailboxes: HashSet<i64> =
-                mailboxes_of(transaction, &thread_email_ids(transaction, &threads)?)?
-                    .into_iter()
+
+            let (email_ids, snooze_email_ids, sorted_mailboxes) = if surfaced.is_empty() {
+                (Vec::new(), Vec::new(), Vec::new())
+            } else {
+                let email_ids: Vec<i64> = surfaced.iter().map(|(id, _)| *id).collect();
+                let snooze_email_ids: Vec<i64> = surfaced
+                    .iter()
+                    .filter(|(_, kind)| kind != ReminderKind::FollowUp.as_str())
+                    .map(|(id, _)| *id)
                     .collect();
-            mailboxes.extend(thread_mailbox_ids(transaction, &threads)?);
-            let mut sorted_mailboxes: Vec<i64> = mailboxes.into_iter().collect();
-            sorted_mailboxes.sort_unstable();
-            Ok((email_ids, snooze_email_ids, sorted_mailboxes))
+                let threads = thread_ids_of(transaction, &email_ids)?;
+                refresh_threads(transaction, &threads)?;
+                let mut mailboxes: HashSet<i64> =
+                    mailboxes_of(transaction, &thread_email_ids(transaction, &threads)?)?
+                        .into_iter()
+                        .collect();
+                mailboxes.extend(thread_mailbox_ids(transaction, &threads)?);
+                let mut sorted_mailboxes: Vec<i64> = mailboxes.into_iter().collect();
+                sorted_mailboxes.sort_unstable();
+                (email_ids, snooze_email_ids, sorted_mailboxes)
+            };
+
+            let due_reminders = if include_details {
+                load_unnotified_due_reminders(transaction)?
+            } else {
+                Vec::new()
+            };
+            Ok((email_ids, due_reminders, snooze_email_ids, sorted_mailboxes))
         })
+    }
+
+    pub fn acknowledge_reminder_notifications(&self, email_ids: &[i64], now: i64) -> Result<()> {
+        if email_ids.is_empty() {
+            return Ok(());
+        }
+        const CHUNK_SIZE: usize = 400;
+        self.write(|transaction| {
+            for chunk in email_ids.chunks(CHUNK_SIZE) {
+                let sql = format!(
+                    "UPDATE reminder SET notified_at = ?
+                     WHERE notified_at IS NULL AND email_id IN ({})",
+                    placeholders(chunk.len())
+                );
+                let mut statement = transaction.prepare(&sql).storage()?;
+                let mut values = Vec::with_capacity(chunk.len() + 1);
+                values.push(now);
+                values.extend_from_slice(chunk);
+                statement.execute(params_from_iter(values)).storage()?;
+            }
+            Ok(())
+        })
+    }
+
+    pub fn next_reminder_at(&self) -> Result<Option<i64>> {
+        let connection = self.read();
+        connection
+            .query_row(
+                "SELECT MIN(remind_at) FROM (
+                   SELECT MIN(remind_at) AS remind_at FROM reminder WHERE surfaced_at IS NULL
+                   UNION ALL
+                   SELECT MIN(remind_at) AS remind_at FROM pending_follow_up
+                 ) WHERE remind_at IS NOT NULL",
+                [],
+                |row| row.get(0),
+            )
+            .optional()
+            .storage()
+            .map(Option::flatten)
     }
 
     pub fn thread_reminder(&self, mailbox_id: i64, thread_id: i64) -> Result<(Option<i64>, bool)> {

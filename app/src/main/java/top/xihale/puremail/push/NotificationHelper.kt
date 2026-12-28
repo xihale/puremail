@@ -17,7 +17,9 @@ import top.xihale.puremail.R
 import top.xihale.puremail.core.Account
 import top.xihale.puremail.core.Category
 import top.xihale.puremail.core.DigestItem
+import top.xihale.puremail.core.DueReminder
 import top.xihale.puremail.core.NewMessage
+import top.xihale.puremail.core.ReminderKind
 import top.xihale.puremail.data.NotificationTriageAction
 import top.xihale.puremail.data.UserSettings
 import top.xihale.puremail.util.PickupCodeExtractor
@@ -114,6 +116,17 @@ class NotificationHelper(
                 setShowBadge(true)
             }
 
+        val remindersChannel =
+            NotificationChannel(
+                CHANNEL_REMINDERS,
+                appContext.getString(R.string.channel_reminders_name),
+                NotificationManager.IMPORTANCE_HIGH,
+            ).apply {
+                description = appContext.getString(R.string.channel_reminders_description)
+                lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+                setShowBadge(true)
+            }
+
         val channels =
             buildList {
                 add(newMailChannel)
@@ -164,6 +177,7 @@ class NotificationHelper(
                     )
                 }
                 add(sendFailuresChannel)
+                add(remindersChannel)
                 add(pushServiceChannel)
                 add(otpLiveUpdatesChannel)
                 add(pickupLiveUpdatesChannel)
@@ -1018,6 +1032,102 @@ class NotificationHelper(
             appContext.resources.getQuantityString(R.plurals.notif_redacted_multiple, count, count)
         }
 
+    /**
+     * Posts a high-priority notification for a due snooze or follow-up [reminder] on
+     * [CHANNEL_REMINDERS] using [NotificationPolicy.REMINDER_ID_RANGE].
+     *
+     * Respects [UserSettings.notificationsEnabled], Android `POST_NOTIFICATIONS` permission,
+     * and [UserSettings.notificationPrivacyHideContent], and opens the target thread on tap.
+     */
+    fun postReminderNotification(
+        reminder: DueReminder,
+        account: Account?,
+        settings: UserSettings,
+    ): Boolean {
+        if (!settings.notificationsEnabled || !hasNotificationPermission()) return false
+        ensureChannels(includeLegacyCategoryChannels = account == null || account.id.isBlank())
+
+        val notificationId = notificationIdForReminder(reminder.threadId)
+        val sender =
+            reminder.sender?.trim()?.takeIf { it.isNotEmpty() }
+                ?: appContext.getString(R.string.unknown_sender)
+        val subject =
+            reminder.subject?.trim()?.takeIf { it.isNotEmpty() }
+                ?: appContext.getString(R.string.no_subject)
+        val snippet = reminder.snippet?.trim().orEmpty()
+
+        val titleRes = resolveReminderTitleRes(reminder.kind)
+        val contentTitle = appContext.getString(titleRes, sender)
+        val bigText =
+            buildString {
+                append(subject)
+                if (snippet.isNotEmpty()) {
+                    append('\n')
+                    append(snippet)
+                }
+            }
+
+        val openIntent =
+            Intent(appContext, MainActivity::class.java).apply {
+                action = ACTION_OPEN_THREAD
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra(EXTRA_THREAD_ID, reminder.threadId)
+                putExtra(EXTRA_MAILBOX_ID, reminder.mailboxId)
+                putExtra(EXTRA_EMAIL_ID, reminder.emailId)
+                putExtra(EXTRA_ACCOUNT_ID, reminder.accountId)
+            }
+        val openPending =
+            PendingIntent.getActivity(
+                appContext,
+                NotificationPolicy.pendingIntentRequestCode(notificationId, NotificationPolicy.ACTION_SLOT_OPEN),
+                openIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+
+        val builder =
+            NotificationCompat
+                .Builder(appContext, CHANNEL_REMINDERS)
+                .setSmallIcon(R.drawable.ic_stat_puremail)
+                .setContentTitle(contentTitle)
+                .setContentText(subject)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(bigText))
+                .setCategory(NotificationCompat.CATEGORY_REMINDER)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setWhen(reminder.remindAt)
+                .setShowWhen(true)
+                .setNumber(1)
+                .setBadgeIconType(NotificationCompat.BADGE_ICON_SMALL)
+                .setAutoCancel(true)
+                .setContentIntent(openPending)
+
+        if (account != null) {
+            builder.setSubText(account.email)
+        }
+
+        if (settings.notificationPrivacyHideContent) {
+            builder
+                .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                .setPublicVersion(buildPublicRedactedReminderNotification())
+        }
+
+        val notification = builder.build()
+        applyLauncherBadgeCount(notification, 1)
+        notificationManager.notify(notificationId, notification)
+        return true
+    }
+
+    private fun buildPublicRedactedReminderNotification(): Notification {
+        val appName = appContext.getString(R.string.app_name)
+        return NotificationCompat
+            .Builder(appContext, CHANNEL_REMINDERS)
+            .setSmallIcon(R.drawable.ic_stat_puremail)
+            .setContentTitle(NotificationPolicy.redactedTitle(appName))
+            .setContentText(appContext.getString(R.string.notif_reminder_redacted_text))
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setAutoCancel(true)
+            .build()
+    }
     private fun buildPublicRedactedNotification(
         count: Int,
         channelId: String = CHANNEL_NEW_MAIL,
@@ -1557,6 +1667,7 @@ class NotificationHelper(
         const val CHANNEL_SCHEDULE_LIVE_UPDATES = "schedule-live-updates"
         const val CHANNEL_DIGEST = "digest"
         const val CHANNEL_SEND_FAILURES = "send-failures"
+        const val CHANNEL_REMINDERS = "reminders"
 
         const val GROUP_NEW_MAIL = "top.xihale.puremail.NEW_MAIL"
         const val OTP_LIVE_UPDATE_NOTIFICATION_ID = 4000
@@ -1641,6 +1752,13 @@ class NotificationHelper(
         fun notificationIdForEmail(emailId: String): Int = NotificationPolicy.notificationIdForEmail(emailId)
 
         fun notificationIdForReminder(threadId: String): Int = NotificationPolicy.notificationIdForReminder(threadId)
+
+        @StringRes
+        internal fun resolveReminderTitleRes(kind: ReminderKind): Int =
+            when (kind) {
+                ReminderKind.SNOOZE -> R.string.notif_reminder_snooze_title
+                ReminderKind.FOLLOW_UP -> R.string.notif_reminder_follow_up_title
+            }
 
         internal data class TriageQuickActionConfig(
             val broadcastAction: String,
