@@ -167,6 +167,12 @@ data class ActiveFormatState(
     val textColor: ComposeTextColor = ComposeTextColor.DEFAULT,
 )
 
+@Immutable
+data class LinkDraft(
+    val label: String,
+    val url: String,
+)
+
 data class ParsedDraftHtml(
     val bodyMarkdown: String,
     val signature: String = "",
@@ -482,6 +488,29 @@ object ComposeRichText {
             if (cursor in (m.range.first + 2)..(m.range.last + 1 - 2)) return m.range to "~~"
         }
         return null
+    }
+
+    fun prefillLinkDraft(value: TextFieldValue): LinkDraft {
+        val text = value.text
+        val selected =
+            text.substring(
+                value.selection.min.coerceIn(0, text.length),
+                value.selection.max.coerceIn(0, text.length),
+            )
+        return if (
+            selected.startsWith("http://", ignoreCase = true) ||
+            selected.startsWith("https://", ignoreCase = true)
+        ) {
+            LinkDraft(label = "", url = selected)
+        } else {
+            LinkDraft(label = selected, url = "https://")
+        }
+    }
+
+    fun isValidLinkDraftUrl(url: String): Boolean {
+        val trimmed = url.trim()
+        return trimmed.length > "https://".length ||
+            (url.isNotBlank() && !trimmed.equals("https://", ignoreCase = true))
     }
 
     fun insertLinkWithDetails(
