@@ -103,6 +103,27 @@ fn resolve_relocation_mailbox_tx(
     Ok(resolved.filter(|&target_id| target_id != inbox_mailbox_id))
 }
 
+fn apply_and_enqueue_keywords_tx(
+    tx: &mut WriteTx<'_>,
+    account_id: &str,
+    email_ids: &[i64],
+    add: &[Keyword],
+    remove: &[Keyword],
+    touched_mailboxes: &mut BTreeSet<i64>,
+    changed_ids: &mut HashSet<i64>,
+) -> Result<()> {
+    if email_ids.is_empty() {
+        return Ok(());
+    }
+    let (mboxes, changed) = tx.set_keywords_returning_changed(email_ids, add, remove)?;
+    touched_mailboxes.extend(mboxes);
+    if !changed.is_empty() {
+        changed_ids.extend(changed.iter().copied());
+        operations::enqueue_keywords_tx(tx, account_id, changed, add.to_vec(), remove.to_vec())?;
+    }
+    Ok(())
+}
+
 pub(crate) fn apply_inbox_rules_to_new_messages(
     store: &Store,
     account_id: &str,
@@ -232,37 +253,25 @@ pub(crate) fn execute_rules_on_candidates(
                 let mut moved_to_map: HashMap<i64, i64> = HashMap::new();
                 let mut skipped_missing = false;
 
-                if !read_ids.is_empty() {
-                    let (mboxes, changed) =
-                        tx.set_keywords_returning_changed(&read_ids, &[Keyword::Seen], &[])?;
-                    touched_mailboxes.extend(mboxes);
-                    if !changed.is_empty() {
-                        marked_read_set.extend(changed.iter().copied());
-                        operations::enqueue_keywords_tx(
-                            tx,
-                            &account_id,
-                            changed,
-                            vec![Keyword::Seen],
-                            vec![],
-                        )?;
-                    }
-                }
+                apply_and_enqueue_keywords_tx(
+                    tx,
+                    &account_id,
+                    &read_ids,
+                    &[Keyword::Seen],
+                    &[],
+                    &mut touched_mailboxes,
+                    &mut marked_read_set,
+                )?;
 
-                if !star_ids.is_empty() {
-                    let (mboxes, changed) =
-                        tx.set_keywords_returning_changed(&star_ids, &[Keyword::Flagged], &[])?;
-                    touched_mailboxes.extend(mboxes);
-                    if !changed.is_empty() {
-                        starred_set.extend(changed.iter().copied());
-                        operations::enqueue_keywords_tx(
-                            tx,
-                            &account_id,
-                            changed,
-                            vec![Keyword::Flagged],
-                            vec![],
-                        )?;
-                    }
-                }
+                apply_and_enqueue_keywords_tx(
+                    tx,
+                    &account_id,
+                    &star_ids,
+                    &[Keyword::Flagged],
+                    &[],
+                    &mut touched_mailboxes,
+                    &mut starred_set,
+                )?;
 
                 let now = now_millis();
                 for (target, email_ids) in moves_by_target {
@@ -403,37 +412,25 @@ pub(crate) fn undo_inbox_rule_entries(
                 }
             }
 
-            if !unread_ids.is_empty() {
-                let (mboxes, changed) =
-                    tx.set_keywords_returning_changed(&unread_ids, &[], &[Keyword::Seen])?;
-                touched.extend(mboxes);
-                if !changed.is_empty() {
-                    reverted_ids.extend(changed.iter().copied());
-                    operations::enqueue_keywords_tx(
-                        tx,
-                        &account_id,
-                        changed,
-                        vec![],
-                        vec![Keyword::Seen],
-                    )?;
-                }
-            }
+            apply_and_enqueue_keywords_tx(
+                tx,
+                &account_id,
+                &unread_ids,
+                &[],
+                &[Keyword::Seen],
+                &mut touched,
+                &mut reverted_ids,
+            )?;
 
-            if !unstar_ids.is_empty() {
-                let (mboxes, changed) =
-                    tx.set_keywords_returning_changed(&unstar_ids, &[], &[Keyword::Flagged])?;
-                touched.extend(mboxes);
-                if !changed.is_empty() {
-                    reverted_ids.extend(changed.iter().copied());
-                    operations::enqueue_keywords_tx(
-                        tx,
-                        &account_id,
-                        changed,
-                        vec![],
-                        vec![Keyword::Flagged],
-                    )?;
-                }
-            }
+            apply_and_enqueue_keywords_tx(
+                tx,
+                &account_id,
+                &unstar_ids,
+                &[],
+                &[Keyword::Flagged],
+                &mut touched,
+                &mut reverted_ids,
+            )?;
 
             Ok((
                 touched,
@@ -812,6 +809,144 @@ mod tests {
             .unwrap();
         assert_eq!(inbox_after.threads.len(), 2);
         assert!(inbox_after.threads.iter().all(|t| !t.is_flagged));
+
+        drop(store);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn mark_as_read_rule_is_idempotent_and_supports_undo() {
+        let (store, dir) = test_store();
+        let (inbox, _receipts, _archive, _trash) = setup_account_with_mailboxes(&store);
+
+        let mark_read_rule = store
+            .create_inbox_rule(
+                &InboxRuleInput {
+                    name: "Mark newsletters read".into(),
+                    account_id: Some("acc1".into()),
+                    enabled: true,
+                    match_mode: InboxRuleMatchMode::All,
+                    stop_processing: false,
+                    conditions: vec![InboxRuleCondition::SubjectContains {
+                        value: "Digest".into(),
+                    }],
+                    actions: vec![InboxRuleAction::MarkAsRead],
+                },
+                1_000,
+            )
+            .unwrap();
+
+        let messages = vec![fetched(30, "news@example.com", "Daily Digest", false)];
+        store
+            .insert_messages_tracking_duplicates("acc1", inbox, &messages)
+            .unwrap();
+
+        // First application marks the message read and enqueues a set_keywords op.
+        let candidates = store.inbox_messages_for_rules(Some("acc1")).unwrap();
+        let (res1, changed1, affected1) =
+            execute_rules_on_candidates(&store, std::slice::from_ref(&mark_read_rule), &candidates)
+                .unwrap();
+        assert_eq!(res1.matched_count, 1);
+        assert_eq!(res1.updated_count, 1);
+        assert_eq!(res1.moved_count, 0);
+        assert_eq!(res1.undo_entries.len(), 1);
+        assert!(res1.undo_entries[0].marked_read);
+        assert!(!res1.undo_entries[0].starred);
+        assert_eq!(res1.undo_entries[0].moved_to_mailbox_id, None);
+        assert!(changed1.contains(&inbox));
+        assert!(affected1.contains("acc1"));
+
+        let inbox_after_apply = store
+            .list_threads(
+                mail_model::ThreadScope::Mailbox(inbox),
+                &mail_model::ThreadFilter::default(),
+                None,
+                None,
+                20,
+            )
+            .unwrap();
+        assert_eq!(inbox_after_apply.threads.len(), 1);
+        assert_eq!(inbox_after_apply.threads[0].unread_count, 0);
+
+        let email_id = res1.undo_entries[0].email_id;
+        let pending_after_apply = store
+            .write_tx(|tx| tx.waiting_operations("acc1", "set_keywords"))
+            .unwrap();
+        assert_eq!(pending_after_apply.len(), 1);
+        let apply_op: operations::Operation =
+            serde_json::from_str(&pending_after_apply[0].payload).unwrap();
+        assert_eq!(
+            apply_op,
+            operations::Operation::SetKeywords {
+                email_ids: vec![email_id],
+                add: vec![Keyword::Seen],
+                remove: vec![],
+            }
+        );
+
+        // Re-applying the same rule when Seen is already set is a no-op (no undo entry, no new op).
+        let (res2, _changed2, affected2) =
+            execute_rules_on_candidates(&store, &[mark_read_rule], &candidates).unwrap();
+        assert_eq!(res2.matched_count, 1);
+        assert_eq!(res2.updated_count, 0);
+        assert!(res2.undo_entries.is_empty());
+        assert!(affected2.is_empty());
+
+        let pending_after_reapply = store
+            .write_tx(|tx| tx.waiting_operations("acc1", "set_keywords"))
+            .unwrap();
+        assert_eq!(pending_after_reapply.len(), 1);
+        let reapply_op: operations::Operation =
+            serde_json::from_str(&pending_after_reapply[0].payload).unwrap();
+        assert_eq!(reapply_op, apply_op);
+
+        // Undoing MarkAsRead marks the message unread again and updates the enqueued keyword op.
+        let (reverted, undo_changed, undo_affected) =
+            undo_inbox_rule_entries(&store, &res1.undo_entries).unwrap();
+        assert_eq!(reverted, 1);
+        assert!(undo_changed.contains(&inbox));
+        assert!(undo_affected.contains("acc1"));
+
+        let inbox_after_undo = store
+            .list_threads(
+                mail_model::ThreadScope::Mailbox(inbox),
+                &mail_model::ThreadFilter::default(),
+                None,
+                None,
+                20,
+            )
+            .unwrap();
+        assert_eq!(inbox_after_undo.threads.len(), 1);
+        assert_eq!(inbox_after_undo.threads[0].unread_count, 1);
+
+        let pending_after_undo = store
+            .write_tx(|tx| tx.waiting_operations("acc1", "set_keywords"))
+            .unwrap();
+        assert_eq!(pending_after_undo.len(), 1);
+        let undo_op: operations::Operation =
+            serde_json::from_str(&pending_after_undo[0].payload).unwrap();
+        assert_eq!(
+            undo_op,
+            operations::Operation::SetKeywords {
+                email_ids: vec![email_id],
+                add: vec![],
+                remove: vec![Keyword::Seen],
+            }
+        );
+
+        // Repeating undo when Seen is already removed is also a no-op.
+        let (reverted_again, _undo_changed_again, undo_affected_again) =
+            undo_inbox_rule_entries(&store, &res1.undo_entries).unwrap();
+        assert_eq!(reverted_again, 0);
+        assert!(undo_affected_again.is_empty());
+
+        let pending_after_reundo = store
+            .write_tx(|tx| tx.waiting_operations("acc1", "set_keywords"))
+            .unwrap();
+        assert_eq!(pending_after_reundo.len(), 1);
+        let reundo_op: operations::Operation =
+            serde_json::from_str(&pending_after_reundo[0].payload).unwrap();
+        assert_eq!(reundo_op, undo_op);
 
         drop(store);
         std::fs::remove_dir_all(&dir).ok();
