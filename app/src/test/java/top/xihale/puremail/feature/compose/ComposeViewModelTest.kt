@@ -49,6 +49,7 @@ import top.xihale.puremail.data.InMemorySettingsRepository
 import top.xihale.puremail.data.LocalDraftFallbackStore
 import top.xihale.puremail.data.LocalFallbackDraft
 import top.xihale.puremail.data.MailRepository
+import top.xihale.puremail.data.SignaturePlacement
 import top.xihale.puremail.data.TimeFormatPreference
 import top.xihale.puremail.data.UndoManager
 import top.xihale.puremail.data.UserSettings
@@ -5165,5 +5166,120 @@ class ComposeViewModelTest {
                 "在较早的邮件中，未知发件人 写道：\n> 正文内容",
                 unknownVm.uiState.value.quotedText,
             )
+        }
+
+    @Test
+    fun `selectFromIdentity swaps signature, replyTo, and placement unless manually edited, and respects includeSignatureOnReplies`() =
+        runTest(testDispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val primaryIdentity =
+                AccountIdentity(
+                    id = AccountIdentity.primaryId("acc-1"),
+                    name = "Alex Rivera",
+                    email = "alex@openmailbox.dev",
+                    replyTo = "alex-reply@openmailbox.dev",
+                    signature = "**Alex**",
+                    signaturePlacement = SignaturePlacement.ABOVE_QUOTE,
+                    includeSignatureOnReplies = false,
+                    isPrimary = true,
+                )
+            val pressIdentity =
+                AccountIdentity(
+                    id = "alias-press",
+                    name = "Press Desk",
+                    email = "press@openmailbox.dev",
+                    replyTo = "media@openmailbox.dev",
+                    signature = "*Press Team*",
+                    signaturePlacement = SignaturePlacement.BELOW_QUOTE,
+                    includeSignatureOnReplies = true,
+                    isPrimary = false,
+                )
+            val settings =
+                InMemorySettingsRepository(
+                    UserSettings(
+                        undoSendDelaySeconds = 0,
+                        identities = mapOf("acc-1" to listOf(primaryIdentity, pressIdentity)),
+                    ),
+                )
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+            repo.boot()
+            advanceUntilIdle()
+
+            // 1. NEW compose loads primary identity's signature, replyTo, and placement
+            val newVm = ComposeViewModel(repo, settings, ComposeInitialParams(mode = ComposeMode.NEW), SavedStateHandle())
+            advanceUntilIdle()
+            assertEquals("**Alex**", newVm.uiState.value.signature)
+            assertEquals(
+                "alex-reply@openmailbox.dev",
+                newVm.uiState.value.replyTo
+                    ?.email,
+            )
+            assertEquals(SignaturePlacement.ABOVE_QUOTE, newVm.uiState.value.signaturePlacement)
+
+            // 2. Switching From to press alias swaps signature, replyTo, and placement
+            newVm.selectFromIdentity(Address("Press Desk", "press@openmailbox.dev"))
+            assertEquals("*Press Team*", newVm.uiState.value.signature)
+            assertEquals(
+                "media@openmailbox.dev",
+                newVm.uiState.value.replyTo
+                    ?.email,
+            )
+            assertEquals(SignaturePlacement.BELOW_QUOTE, newVm.uiState.value.signaturePlacement)
+
+            // 3. Manually editing signature prevents subsequent From switches from overwriting it
+            newVm.updateSignature("Custom one-off signature")
+            newVm.selectFromIdentity(Address("Alex Rivera", "alex@openmailbox.dev"))
+            assertEquals("Custom one-off signature", newVm.uiState.value.signature)
+            assertEquals(
+                "alex-reply@openmailbox.dev",
+                newVm.uiState.value.replyTo
+                    ?.email,
+            )
+            assertEquals(SignaturePlacement.ABOVE_QUOTE, newVm.uiState.value.signaturePlacement)
+
+            // 4. Sending propagates replyTo onto outgoing Draft
+            newVm.updateRecipientInput(RecipientField.TO, "bob@example.com")
+            newVm.commitRecipientInput(RecipientField.TO)
+            newVm.updateSubject("Press release")
+            newVm.updateBody("See attached.")
+            newVm.send()
+            advanceUntilIdle()
+            assertEquals(
+                "alex-reply@openmailbox.dev",
+                gateway.sentDrafts
+                    .last()
+                    .replyTo
+                    ?.email,
+            )
+
+            // 5. REPLY mode omits signature when includeSignatureOnReplies = false, but applies it when switching to alias with true
+            val replyVm =
+                ComposeViewModel(
+                    repo,
+                    settings,
+                    ComposeInitialParams(
+                        mode = ComposeMode.REPLY,
+                        replyToEmailId = "1",
+                        threadId = "1",
+                        mailboxId = "1",
+                    ),
+                    SavedStateHandle(),
+                )
+            advanceUntilIdle()
+            assertEquals("", replyVm.uiState.value.signature)
+            assertEquals(
+                "alex-reply@openmailbox.dev",
+                replyVm.uiState.value.replyTo
+                    ?.email,
+            )
+
+            replyVm.selectFromIdentity(Address("Press Desk", "press@openmailbox.dev"))
+            assertEquals("*Press Team*", replyVm.uiState.value.signature)
+            assertEquals(
+                "media@openmailbox.dev",
+                replyVm.uiState.value.replyTo
+                    ?.email,
+            )
+            assertEquals(SignaturePlacement.BELOW_QUOTE, replyVm.uiState.value.signaturePlacement)
         }
 }

@@ -856,6 +856,7 @@ fn tnef_message_with_attachments(tnef: tnef::Tnef) -> Result<ParsedMessageWithAt
 pub struct OutgoingMessage<'a> {
     pub message_id: &'a str,
     pub from: &'a Address,
+    pub reply_to: Option<&'a Address>,
     pub to: &'a [Address],
     pub cc: &'a [Address],
     pub bcc: &'a [Address],
@@ -919,6 +920,9 @@ pub fn build_message(outgoing: OutgoingMessage) -> Result<BuiltMessage> {
         .from(from.clone())
         .subject(outgoing.subject)
         .message_id(Some(format!("<{}>", outgoing.message_id)));
+    if let Some(reply_to) = outgoing.reply_to {
+        builder = builder.reply_to(mailbox(reply_to)?);
+    }
     if outgoing.draft {
         builder = builder.keep_bcc().envelope(
             Envelope::new(Some(from.email.clone()), vec![from.email])

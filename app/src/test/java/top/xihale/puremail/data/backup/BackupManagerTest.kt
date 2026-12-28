@@ -186,7 +186,15 @@ class BackupManagerTest {
             assertEquals("Best, Alex", restoredSettings.signatures[restoredAcc.id])
             assertFalse("acc-1" in restoredSettings.signatures)
             assertEquals("Personal Box", restoredSettings.accountNames[restoredAcc.id])
-            assertEquals(listOf(identity), restoredSettings.identities[restoredAcc.id])
+            val restoredPrimary =
+                restoredSettings.resolvePrimaryIdentity(
+                    accountId = restoredAcc.id,
+                    accountEmail = restoredAcc.email,
+                    accountDisplayName = restoredAcc.displayName,
+                )
+            assertTrue(restoredPrimary.isPrimary)
+            assertEquals("Best, Alex", restoredPrimary.signature)
+            assertEquals(listOf(identity), restoredSettings.resolveAliasIdentities(restoredAcc.id, restoredAcc.email))
             assertEquals(setOf(restoredAcc.id), restoredSettings.silencedAccountIds)
             assertEquals(listOf(restoredAcc.id), restoredSettings.accountOrder)
         }
@@ -675,5 +683,85 @@ class BackupManagerTest {
                 )
                 assertTrue("Policy $policy must preserve local appLockEnabled = true", dstSettings.settings.value.appLockEnabled)
             }
+        }
+
+    @Test
+    fun `per-identity Reply-To, formatted signature, placement, and reply toggle round-trip across backup`() =
+        runTest {
+            val srcGateway = FakeMailCoreGateway(seedSampleData = true)
+            val srcSecrets = InMemorySecretStore(mapOf("acc-1" to "pw-1"))
+            val primaryIdentity =
+                AccountIdentity(
+                    id = AccountIdentity.primaryId("acc-1"),
+                    name = "Alex Rivera",
+                    email = "alex@openmailbox.dev",
+                    replyTo = "alex-replies@openmailbox.dev",
+                    signature = "**Alex Rivera**\n[studio.io](https://studio.io)",
+                    signaturePlacement = top.xihale.puremail.data.SignaturePlacement.BELOW_QUOTE,
+                    includeSignatureOnReplies = false,
+                    isPrimary = true,
+                )
+            val pressAlias =
+                AccountIdentity(
+                    id = "alias-press",
+                    name = "Press Desk",
+                    email = "press@openmailbox.dev",
+                    replyTo = "media-team@openmailbox.dev",
+                    signature = "*Press Inquiries*",
+                    signaturePlacement = top.xihale.puremail.data.SignaturePlacement.ABOVE_QUOTE,
+                    includeSignatureOnReplies = true,
+                    isPrimary = false,
+                )
+            val srcSettings =
+                InMemorySettingsRepository(
+                    UserSettings(
+                        identities = mapOf("acc-1" to listOf(primaryIdentity, pressAlias)),
+                    ),
+                )
+            val srcRepo = MailRepository(srcGateway, srcSecrets, srcSettings, UndoManager(backgroundScope), backgroundScope)
+            srcRepo.boot()
+            runCurrent()
+
+            val backupBytes =
+                ByteArrayOutputStream().use { out ->
+                    BackupManager(srcRepo, srcSettings, srcSecrets).exportBackup(
+                        out,
+                        "passphrase",
+                        includeCredentials = true,
+                    )
+                    out.toByteArray()
+                }
+
+            val dstGateway = FakeMailCoreGateway(seedSampleData = false)
+            val dstSecrets = InMemorySecretStore()
+            val dstSettings = InMemorySettingsRepository()
+            val dstRepo = MailRepository(dstGateway, dstSecrets, dstSettings, UndoManager(backgroundScope), backgroundScope)
+            dstRepo.boot()
+            runCurrent()
+
+            BackupManager(dstRepo, dstSettings, dstSecrets).importBackup(
+                ByteArrayInputStream(backupBytes),
+                "passphrase",
+                ConflictPolicy.OVERWRITE,
+            )
+
+            val restoredAcc = dstRepo.accounts.value.first { it.email == "alex@openmailbox.dev" }
+            val restoredPrimary =
+                dstSettings.settings.value.resolvePrimaryIdentity(
+                    restoredAcc.id,
+                    restoredAcc.email,
+                    restoredAcc.displayName,
+                )
+            assertEquals("alex-replies@openmailbox.dev", restoredPrimary.replyTo)
+            assertEquals("**Alex Rivera**\n[studio.io](https://studio.io)", restoredPrimary.signature)
+            assertEquals(top.xihale.puremail.data.SignaturePlacement.BELOW_QUOTE, restoredPrimary.signaturePlacement)
+            assertFalse(restoredPrimary.includeSignatureOnReplies)
+
+            val restoredAliases = dstSettings.settings.value.resolveAliasIdentities(restoredAcc.id, restoredAcc.email)
+            assertEquals(1, restoredAliases.size)
+            assertEquals("media-team@openmailbox.dev", restoredAliases.single().replyTo)
+            assertEquals("*Press Inquiries*", restoredAliases.single().signature)
+            assertEquals(top.xihale.puremail.data.SignaturePlacement.ABOVE_QUOTE, restoredAliases.single().signaturePlacement)
+            assertTrue(restoredAliases.single().includeSignatureOnReplies)
         }
 }

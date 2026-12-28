@@ -72,6 +72,7 @@ import top.xihale.puremail.core.Category
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SettingsRepository
 import top.xihale.puremail.feature.accounts.launchCustomTab
+import top.xihale.puremail.feature.compose.ComposeRichText
 import top.xihale.puremail.theme.ACCOUNT_COLOR_OPTIONS
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.theme.accountColorFromArgb
@@ -550,12 +551,24 @@ fun AccountDetailSettingsScreen(
             ) { index ->
                 when (index) {
                     0 -> {
+                        val primarySig =
+                            state.settings
+                                .resolvePrimaryIdentity(
+                                    accountId = account.id,
+                                    accountEmail = account.email,
+                                    accountDisplayName = account.displayName,
+                                ).signature
+                        val previewSig =
+                            ComposeRichText
+                                .toPlainText(primarySig)
+                                .replace('\n', ' ')
+                                .trim()
+                                .take(40)
+                                .ifBlank { null }
                         SectionItem(
                             title = stringResource(R.string.account_identity_title),
                             subtitle =
-                                state.settings.signatures[account.id]
-                                    ?.take(40)
-                                    ?.ifBlank { null }
+                                previewSig
                                     ?: stringResource(R.string.account_identity_subtitle),
                             icon = Icons.Rounded.Badge,
                             onClick = { onOpenIdentity(account.id) },

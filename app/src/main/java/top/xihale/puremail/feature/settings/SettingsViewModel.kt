@@ -621,28 +621,69 @@ class SettingsViewModel(
         }
     }
 
+    fun saveIdentity(
+        accountId: String,
+        identity: AccountIdentity,
+    ): Boolean {
+        val cleanEmail = identity.email.trim()
+        if (!identity.isPrimary && !isValidEmailAddress(cleanEmail)) {
+            transientState.update { it.copy(error = null, errorRes = R.string.settings_error_invalid_alias) }
+            return false
+        }
+        val cleanReplyTo = identity.replyTo?.trim()?.takeIf { it.isNotEmpty() }
+        if (cleanReplyTo != null && !isValidEmailAddress(cleanReplyTo)) {
+            transientState.update { it.copy(error = null, errorRes = R.string.settings_error_invalid_reply_to) }
+            return false
+        }
+        val normalized =
+            identity.copy(
+                name = identity.name.trim(),
+                email = cleanEmail,
+                replyTo = cleanReplyTo,
+                signature = identity.signature.trimEnd(),
+            )
+        viewModelScope.launch {
+            settingsRepository.upsertIdentity(accountId, normalized)
+            transientState.update {
+                it.copy(
+                    statusMessageRes = R.string.settings_status_identity_saved,
+                    statusMessageArg = null,
+                    error = null,
+                    errorRes = null,
+                )
+            }
+        }
+        return true
+    }
+
     fun addIdentity(
         accountId: String,
         name: String,
         email: String,
-    ) {
+        replyTo: String? = null,
+    ): String? {
         val cleanEmail = email.trim()
         if (!isValidEmailAddress(cleanEmail)) {
             transientState.update { it.copy(error = null, errorRes = R.string.settings_error_invalid_alias) }
-            return
+            return null
         }
+        val cleanReplyTo = replyTo?.trim()?.takeIf { it.isNotEmpty() }
+        if (cleanReplyTo != null && !isValidEmailAddress(cleanReplyTo)) {
+            transientState.update { it.copy(error = null, errorRes = R.string.settings_error_invalid_reply_to) }
+            return null
+        }
+        val newId = UUID.randomUUID().toString()
         viewModelScope.launch {
-            val current =
-                settingsRepository.settings.value.identities[accountId]
-                    .orEmpty()
-            val updated =
-                current +
+            settingsRepository.upsertIdentity(
+                accountId = accountId,
+                identity =
                     AccountIdentity(
-                        id = UUID.randomUUID().toString(),
+                        id = newId,
                         name = name.trim(),
                         email = cleanEmail,
-                    )
-            settingsRepository.setIdentities(accountId, updated)
+                        replyTo = cleanReplyTo,
+                    ),
+            )
             transientState.update {
                 it.copy(
                     statusMessageRes = R.string.settings_status_alias_added,
@@ -652,6 +693,7 @@ class SettingsViewModel(
                 )
             }
         }
+        return newId
     }
 
     fun removeIdentity(

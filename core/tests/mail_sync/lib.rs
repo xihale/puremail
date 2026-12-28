@@ -576,6 +576,7 @@ fn draft_with(attachments: Vec<OutgoingAttachment>) -> Draft {
         draft_email_id: None,
         attachments,
         from: None,
+        reply_to: None,
         calendar: None,
         follow_up_at: None,
     }
@@ -2776,6 +2777,7 @@ fn outbox_lists_queued_sending_and_failed_messages() {
             draft_email_id: None,
             attachments: Vec::new(),
             from: None,
+            reply_to: None,
             calendar: None,
             follow_up_at: None,
         })
@@ -2825,6 +2827,7 @@ fn outbox_retry_resets_failed_attempts_and_error() {
             draft_email_id: None,
             attachments: Vec::new(),
             from: None,
+            reply_to: None,
             calendar: None,
             follow_up_at: None,
         })
@@ -2871,6 +2874,7 @@ fn outbox_blocks_cancel_and_edit_while_in_flight() {
             draft_email_id: None,
             attachments: Vec::new(),
             from: None,
+            reply_to: None,
             calendar: None,
             follow_up_at: None,
         })
@@ -2932,6 +2936,7 @@ fn outbox_edit_reconstructs_draft_with_attachments_and_removes_stale_row() {
                 mime_type: "text/plain".into(),
             }],
             from: None,
+            reply_to: None,
             calendar: None,
             follow_up_at: None,
         })
@@ -3013,6 +3018,7 @@ fn outbox_cancel_removes_row() {
             draft_email_id: None,
             attachments: Vec::new(),
             from: None,
+            reply_to: None,
             calendar: None,
             follow_up_at: None,
         })
@@ -3240,6 +3246,7 @@ fn pre_migration_inline_raw_rows_list_retry_edit_and_send_without_data_loss() {
             name: Some("Alice".into()),
             email: "alice@example.com".into(),
         },
+        reply_to: None,
         to: &[Address {
             name: Some("Bob".into()),
             email: "bob@example.org".into(),

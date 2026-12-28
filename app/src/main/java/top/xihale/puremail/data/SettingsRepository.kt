@@ -100,11 +100,28 @@ data class UnbundledStreamRecord(
 }
 
 @Serializable
+enum class SignaturePlacement {
+    ABOVE_QUOTE,
+    BELOW_QUOTE,
+}
+
+@Serializable
 data class AccountIdentity(
     val id: String,
     val name: String,
     val email: String,
-)
+    val replyTo: String? = null,
+    val signature: String = "",
+    val signaturePlacement: SignaturePlacement = SignaturePlacement.ABOVE_QUOTE,
+    val includeSignatureOnReplies: Boolean = true,
+    val isPrimary: Boolean = false,
+) {
+    companion object {
+        const val PRIMARY_ID_PREFIX = "primary:"
+
+        fun primaryId(accountId: String): String = "$PRIMARY_ID_PREFIX$accountId"
+    }
+}
 
 @Serializable
 data class FilterCriteria(
@@ -231,6 +248,65 @@ data class UserSettings(
             .map { it.key }
             .distinct()
             .toList()
+
+    fun resolvePrimaryIdentity(
+        accountId: String,
+        accountEmail: String,
+        accountDisplayName: String = "",
+    ): AccountIdentity {
+        val stored =
+            identities[accountId].orEmpty().firstOrNull {
+                it.isPrimary ||
+                    it.id == AccountIdentity.primaryId(accountId) ||
+                    it.email.equals(accountEmail, ignoreCase = true)
+            }
+        val fallbackName = accountNames[accountId]?.takeIf { it.isNotBlank() } ?: accountDisplayName
+        return if (stored != null) {
+            stored.copy(
+                id = AccountIdentity.primaryId(accountId),
+                name = stored.name.ifBlank { fallbackName },
+                email = accountEmail,
+                isPrimary = true,
+            )
+        } else {
+            AccountIdentity(
+                id = AccountIdentity.primaryId(accountId),
+                name = fallbackName,
+                email = accountEmail,
+                signature = signatures[accountId].orEmpty(),
+                isPrimary = true,
+            )
+        }
+    }
+
+    fun resolveAliasIdentities(
+        accountId: String,
+        accountEmail: String,
+    ): List<AccountIdentity> =
+        identities[accountId].orEmpty().filterNot {
+            it.isPrimary ||
+                it.id == AccountIdentity.primaryId(accountId) ||
+                it.email.equals(accountEmail, ignoreCase = true)
+        }
+
+    fun resolveAllIdentities(
+        accountId: String,
+        accountEmail: String,
+        accountDisplayName: String = "",
+    ): List<AccountIdentity> =
+        listOf(resolvePrimaryIdentity(accountId, accountEmail, accountDisplayName)) +
+            resolveAliasIdentities(accountId, accountEmail)
+
+    fun resolveIdentityForEmail(
+        accountId: String,
+        accountEmail: String,
+        accountDisplayName: String = "",
+        fromEmail: String? = null,
+    ): AccountIdentity {
+        val all = resolveAllIdentities(accountId, accountEmail, accountDisplayName)
+        if (fromEmail.isNullOrBlank()) return all.first()
+        return all.firstOrNull { it.email.equals(fromEmail.trim(), ignoreCase = true) } ?: all.first()
+    }
 }
 
 interface SettingsRepository {
@@ -311,9 +387,23 @@ interface SettingsRepository {
         accountId: String,
         signature: String,
     ) = update { current ->
-        val updated = current.signatures.toMutableMap()
-        if (signature.isBlank()) updated.remove(accountId) else updated[accountId] = signature
-        current.copy(signatures = updated)
+        val existingList = current.identities[accountId].orEmpty()
+        val primaryIdx =
+            existingList.indexOfFirst {
+                it.isPrimary || it.id == AccountIdentity.primaryId(accountId)
+            }
+        val updatedSigs = current.signatures.toMutableMap()
+        if (primaryIdx >= 0) {
+            val updatedList = existingList.toMutableList()
+            updatedList[primaryIdx] = updatedList[primaryIdx].copy(signature = signature)
+            val updatedIdentities = current.identities.toMutableMap()
+            updatedIdentities[accountId] = updatedList
+            updatedSigs.remove(accountId)
+            current.copy(signatures = updatedSigs, identities = updatedIdentities)
+        } else {
+            if (signature.isBlank()) updatedSigs.remove(accountId) else updatedSigs[accountId] = signature
+            current.copy(signatures = updatedSigs)
+        }
     }
 
     suspend fun setAccountName(
@@ -332,6 +422,52 @@ interface SettingsRepository {
         val updated = current.identities.toMutableMap()
         if (identities.isEmpty()) updated.remove(accountId) else updated[accountId] = identities
         current.copy(identities = updated)
+    }
+
+    suspend fun upsertIdentity(
+        accountId: String,
+        identity: AccountIdentity,
+    ) = update { current ->
+        val existing = current.identities[accountId].orEmpty().toMutableList()
+        val matchIdx =
+            if (identity.isPrimary) {
+                existing.indexOfFirst { it.isPrimary || it.id == AccountIdentity.primaryId(accountId) }
+            } else {
+                existing.indexOfFirst { it.id == identity.id }
+            }
+        val normalized =
+            if (identity.isPrimary) {
+                identity.copy(id = AccountIdentity.primaryId(accountId), isPrimary = true)
+            } else {
+                identity
+            }
+        if (matchIdx >= 0) {
+            existing[matchIdx] = normalized
+        } else if (normalized.isPrimary) {
+            existing.add(0, normalized)
+        } else {
+            existing.add(normalized)
+        }
+        val updatedIdentities = current.identities.toMutableMap()
+        updatedIdentities[accountId] = existing
+
+        val updatedSignatures = current.signatures.toMutableMap()
+        val updatedAccountNames = current.accountNames.toMutableMap()
+        if (normalized.isPrimary) {
+            // Once migrated onto the primary identity profile, clear the legacy account-level entry
+            // so clearing the primary signature does not resurrect the old value.
+            updatedSignatures.remove(accountId)
+            if (normalized.name.isBlank()) {
+                updatedAccountNames.remove(accountId)
+            } else {
+                updatedAccountNames[accountId] = normalized.name
+            }
+        }
+        current.copy(
+            identities = updatedIdentities,
+            signatures = updatedSignatures,
+            accountNames = updatedAccountNames,
+        )
     }
 
     suspend fun setNotificationsEnabled(enabled: Boolean) = update { it.copy(notificationsEnabled = enabled) }

@@ -102,6 +102,7 @@ fn built_reply_keeps_bcc_out_of_the_headers() {
     let built = build_message(OutgoingMessage {
         message_id: "new@example.com",
         from: &from,
+        reply_to: None,
         to: &[bob],
         cc: &[],
         bcc: &[carol],
@@ -141,6 +142,7 @@ fn bcc_recipients_become_a_header_only_when_asked() {
     let built = build_message(OutgoingMessage {
         message_id: "new@example.com",
         from: &from,
+        reply_to: None,
         to: &[bob],
         cc: &[],
         bcc: &[carol],
@@ -175,6 +177,7 @@ fn with_attachments(attachments: Vec<AttachmentContent>) -> Vec<u8> {
     build_message(OutgoingMessage {
         message_id: "files@example.com",
         from: &from,
+        reply_to: None,
         to: &[bob],
         cc: &[],
         bcc: &[],
@@ -200,6 +203,7 @@ fn a_reply_with_html_keeps_the_quoted_formatting() {
     let built = build_message(OutgoingMessage {
         message_id: "html@example.com",
         from: &alice,
+        reply_to: None,
         to: std::slice::from_ref(&alice),
         cc: &[],
         bcc: &[],
@@ -429,6 +433,7 @@ fn calendar_reply(attachments: Vec<AttachmentContent>) -> String {
     let built = build_message(OutgoingMessage {
         message_id: "answer@example.com",
         from: &bob,
+        reply_to: None,
         to: &[claire],
         cc: &[],
         bcc: &[],
@@ -685,6 +690,7 @@ fn read_message_with_attachments_parses_once_for_multiple_attachments() {
             name: Some("Alice".into()),
             email: "alice@example.com".into(),
         },
+        reply_to: None,
         to: &[Address {
             name: Some("Bob".into()),
             email: "bob@example.com".into(),
@@ -906,4 +912,79 @@ fn bcc_header_prefix_scans_only_headers_on_large_attachment_payload() {
         elapsed < std::time::Duration::from_millis(100),
         "bcc_header_prefix should run in O(header size), took {elapsed:?}"
     );
+}
+
+#[test]
+fn build_message_emits_reply_to_header_when_present() {
+    let from = Address {
+        name: Some("Alex Chen (Press)".into()),
+        email: "press@studio.io".into(),
+    };
+    let reply_to = Address {
+        name: Some("Media Team".into()),
+        email: "media-team@studio.io".into(),
+    };
+    let to = Address {
+        name: None,
+        email: "reporter@news.example".into(),
+    };
+    let built = build_message(OutgoingMessage {
+        message_id: "reply-to-1@studio.io",
+        from: &from,
+        reply_to: Some(&reply_to),
+        to: &[to],
+        cc: &[],
+        bcc: &[],
+        subject: "Press Release",
+        body_text: "Hello!",
+        body_html: Some("<div><p>Hello!</p></div>"),
+        in_reply_to: None,
+        references: &[],
+        attachments: vec![],
+        calendar: None,
+        draft: false,
+    })
+    .unwrap();
+    let raw = String::from_utf8(built.raw.clone()).unwrap();
+    assert!(
+        raw.contains("Reply-To: \"Media Team\" <media-team@studio.io>"),
+        "{raw}"
+    );
+    assert!(raw.contains("Content-Type: multipart/alternative"), "{raw}");
+    let parsed_headers = parse_summary(&built.raw, &[]);
+    assert_eq!(parsed_headers.reply_to.len(), 1);
+    assert_eq!(parsed_headers.reply_to[0].email, "media-team@studio.io");
+}
+
+#[test]
+fn build_message_rejects_invalid_reply_to_address() {
+    let from = Address {
+        name: None,
+        email: "press@studio.io".into(),
+    };
+    let invalid_reply_to = Address {
+        name: None,
+        email: "not-an-email".into(),
+    };
+    let to = Address {
+        name: None,
+        email: "reporter@news.example".into(),
+    };
+    let result = build_message(OutgoingMessage {
+        message_id: "reply-to-invalid@studio.io",
+        from: &from,
+        reply_to: Some(&invalid_reply_to),
+        to: &[to],
+        cc: &[],
+        bcc: &[],
+        subject: "Invalid",
+        body_text: "Body",
+        body_html: None,
+        in_reply_to: None,
+        references: &[],
+        attachments: vec![],
+        calendar: None,
+        draft: false,
+    });
+    assert!(matches!(result, Err(Error::InvalidInput(_))));
 }

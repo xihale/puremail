@@ -614,6 +614,7 @@ pub struct Draft {
     pub draft_email_id: Option<i64>,
     pub attachments: Vec<OutgoingAttachment>,
     pub from: Option<Address>,
+    pub reply_to: Option<Address>,
     pub calendar: Option<String>,
     pub follow_up_at: Option<i64>,
 }
