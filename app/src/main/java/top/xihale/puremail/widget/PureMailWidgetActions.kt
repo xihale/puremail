@@ -51,12 +51,12 @@ class RefreshInboxWidgetAction : ActionCallback {
             enqueueImmediateSync: (Context) -> Unit = { ctx ->
                 SyncWorker.enqueueImmediate(ctx)
             },
-            requestWidgetUpdate: suspend (Context) -> Unit = { ctx ->
-                PureMailWidgetUpdater.requestUpdate(ctx)
+            setOfflineNoticeState: suspend (Context) -> Unit = { ctx ->
+                PureMailWidgetUpdater.setOfflineNoticeState(ctx)
             },
         ) {
             if (!isOnline(context)) {
-                requestWidgetUpdate(context)
+                setOfflineNoticeState(context)
                 return
             }
             setSyncingState(context, true)

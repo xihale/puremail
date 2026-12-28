@@ -15,6 +15,11 @@
     <string name="widget_no_subject">(No subject)</string>
     <string name="widget_unknown_sender">Unknown sender</string>
     <string name="widget_error_fallback">Unable to load PureMail widget</string>
+    <string name="widget_load_error_title">Couldn\'t load inbox</string>
+    <string name="widget_load_error_subtitle">Check your connection or try again</string>
+    <string name="widget_action_retry">Retry</string>
+    <string name="widget_status_offline">Offline · Showing cached mail</string>
+    <string name="widget_status_offline_compact">Offline</string>
     <string name="widget_time_yesterday">Yesterday</string>
     <plurals name="widget_unread_count_badge">
         <item quantity="one">%1$d unread</item>

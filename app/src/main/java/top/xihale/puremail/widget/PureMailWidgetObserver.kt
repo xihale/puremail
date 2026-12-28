@@ -6,8 +6,10 @@ import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
@@ -36,15 +38,19 @@ object PureMailWidgetObserver {
         val dynamicColor: Boolean,
         val pureDark: Boolean,
         val timeFormat: TimeFormatPreference,
+        val localeTag: String,
     ) {
         companion object {
-            fun from(settings: UserSettings) =
-                WidgetSettingsKey(
-                    appLockEnabled = settings.appLockEnabled,
-                    dynamicColor = settings.dynamicColor,
-                    pureDark = settings.pureDark,
-                    timeFormat = settings.timeFormat,
-                )
+            fun from(
+                settings: UserSettings,
+                localeTag: String,
+            ) = WidgetSettingsKey(
+                appLockEnabled = settings.appLockEnabled,
+                dynamicColor = settings.dynamicColor,
+                pureDark = settings.pureDark,
+                timeFormat = settings.timeFormat,
+                localeTag = localeTag,
+            )
         }
     }
 
@@ -60,17 +66,17 @@ object PureMailWidgetObserver {
         mailboxChanges: SharedFlow<Set<String>>,
         newMailEvents: SharedFlow<List<NewMessage>>,
         requestUpdate: suspend () -> Unit,
+        localeTag: StateFlow<String> = MutableStateFlow(""),
         coldStartDelayMs: Long = COLD_START_DELAY_MS,
         mailboxDebounceMs: Long = MAILBOX_DEBOUNCE_MS,
     ): List<Job> {
         // Observe security & display settings immediately without waiting for MailRepository boot
-        // or the cold-start window so toggling App Lock redacts widget previews right away.
+        // or the cold-start window so toggling App Lock or switching language refreshes widgets right away.
         val settingsJob =
             scope.launch(dispatcher) {
                 settingsLoaded.first { it }
                 var previousKey: WidgetSettingsKey? = null
-                settings
-                    .map(WidgetSettingsKey::from)
+                combine(settings, localeTag, WidgetSettingsKey::from)
                     .distinctUntilChanged()
                     .collect { key ->
                         val shouldUpdate = previousKey != null || key.appLockEnabled

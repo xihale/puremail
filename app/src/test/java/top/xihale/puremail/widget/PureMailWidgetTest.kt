@@ -19,11 +19,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import top.xihale.puremail.core.Account
 import top.xihale.puremail.core.Address
+import top.xihale.puremail.core.Authentication
 import top.xihale.puremail.core.Category
 import top.xihale.puremail.core.EmailSummary
 import top.xihale.puremail.core.Mailbox
 import top.xihale.puremail.core.MailboxRole
 import top.xihale.puremail.core.NewMessage
+import top.xihale.puremail.core.Security
+import top.xihale.puremail.core.ServerEndpoint
 import top.xihale.puremail.core.ThreadSummary
 import top.xihale.puremail.data.TimeFormatPreference
 import top.xihale.puremail.data.UserSettings
@@ -54,6 +57,9 @@ class PureMailWidgetTest {
                 useDynamicColor = true,
                 pureDark = false,
                 isSyncing = true,
+                loadStatus = WidgetLoadStatus.LOAD_ERROR,
+                offlineNoticeAtEpochMillis = 1_797_600_000_000L,
+                localeTag = "zh-CN",
             )
 
         val encoded = PureMailWidgetUpdater.encodeSnapshot(original)
@@ -62,12 +68,15 @@ class PureMailWidgetTest {
     }
 
     @Test
-    fun decodeSnapshotDefaultsIsSyncingToFalseForLegacyJson() {
+    fun decodeSnapshotDefaultsNewFieldsForLegacyJson() {
         val legacyJson =
             """{"isLocked":false,"hasAccounts":true,"unreadCount":3,"threads":[],"useDynamicColor":false,"pureDark":false}"""
         val decoded = PureMailWidgetUpdater.decodeSnapshot(legacyJson)
         assertNotNull(decoded)
         assertFalse(decoded!!.isSyncing)
+        assertEquals(WidgetLoadStatus.OK, decoded.loadStatus)
+        assertEquals(0L, decoded.offlineNoticeAtEpochMillis)
+        assertEquals("", decoded.localeTag)
     }
 
     @Test
@@ -246,7 +255,7 @@ class PureMailWidgetTest {
                 .toEpochMilli()
                 .toDouble()
         assertEquals(
-            "2025/04/09",
+            "Apr 9, 2025",
             PureMailWidgetUpdater.formatWidgetTimestamp(
                 epochMillis = previousYearMillis,
                 nowInstant = now,
@@ -254,6 +263,17 @@ class PureMailWidgetTest {
                 is24Hour = true,
                 yesterdayLabel = "Yesterday",
                 locale = Locale.US,
+            ),
+        )
+        assertEquals(
+            "2025年4月9日",
+            PureMailWidgetUpdater.formatWidgetTimestamp(
+                epochMillis = previousYearMillis,
+                nowInstant = now,
+                zoneId = zone,
+                is24Hour = true,
+                yesterdayLabel = "昨天",
+                locale = Locale.SIMPLIFIED_CHINESE,
             ),
         )
 
@@ -461,24 +481,24 @@ class PureMailWidgetTest {
     }
 
     @Test
-    fun offlineRefreshGuardSkipsSyncingAndRefreshesFromLocalState() =
+    fun offlineRefreshGuardSkipsSyncingAndRecordsOfflineNotice() =
         runTest {
             val dummyContext: Context = ContextWrapper(null)
             val syncingStates = mutableListOf<Boolean>()
             var enqueueCount = 0
-            var updateCount = 0
+            var offlineNoticeCount = 0
 
             RefreshInboxWidgetAction.executeRefreshAction(
                 context = dummyContext,
                 isOnline = { false },
                 setSyncingState = { _, syncing -> syncingStates += syncing },
                 enqueueImmediateSync = { enqueueCount++ },
-                requestWidgetUpdate = { updateCount++ },
+                setOfflineNoticeState = { offlineNoticeCount++ },
             )
 
             assertTrue(syncingStates.isEmpty())
             assertEquals(0, enqueueCount)
-            assertEquals(1, updateCount)
+            assertEquals(1, offlineNoticeCount)
         }
 
     @Test
@@ -487,19 +507,19 @@ class PureMailWidgetTest {
             val dummyContext: Context = ContextWrapper(null)
             val syncingStates = mutableListOf<Boolean>()
             var enqueueCount = 0
-            var updateCount = 0
+            var offlineNoticeCount = 0
 
             RefreshInboxWidgetAction.executeRefreshAction(
                 context = dummyContext,
                 isOnline = { true },
                 setSyncingState = { _, syncing -> syncingStates += syncing },
                 enqueueImmediateSync = { enqueueCount++ },
-                requestWidgetUpdate = { updateCount++ },
+                setOfflineNoticeState = { offlineNoticeCount++ },
             )
 
             assertEquals(listOf(true), syncingStates)
             assertEquals(1, enqueueCount)
-            assertEquals(0, updateCount)
+            assertEquals(0, offlineNoticeCount)
         }
 
     @Test
@@ -513,10 +533,227 @@ class PureMailWidgetTest {
                 isOnline = { true },
                 setSyncingState = { _, syncing -> syncingStates += syncing },
                 enqueueImmediateSync = { error("WorkManager unavailable") },
-                requestWidgetUpdate = {},
+                setOfflineNoticeState = {},
             )
 
             assertEquals(listOf(true, false), syncingStates)
+        }
+
+    @Test
+    fun buildWidgetSnapshotRecordsLoadErrorOnBootFailure() =
+        runTest {
+            val snapshot =
+                PureMailWidgetUpdater.buildWidgetSnapshot(
+                    settingsLoaded = true,
+                    settings = UserSettings(appLockEnabled = false, dynamicColor = true, pureDark = false),
+                    isBooted = false,
+                    bootRepository = { error("SQLite open failed") },
+                    readAccounts = { emptyList() },
+                    readMailboxes = { emptyList() },
+                    listInboxThreads = { emptyList() },
+                    is24Hour = true,
+                    yesterdayLabel = "Yesterday",
+                    unknownSender = "Unknown sender",
+                    noSubject = "(No subject)",
+                    locale = Locale.US,
+                    onError = { _, _ -> },
+                )
+
+            assertFalse(snapshot.isLocked)
+            assertEquals(WidgetLoadStatus.LOAD_ERROR, snapshot.loadStatus)
+            assertTrue(snapshot.hasAccounts)
+            assertTrue(snapshot.threads.isEmpty())
+            assertEquals("en-US", snapshot.localeTag)
+        }
+
+    @Test
+    fun buildWidgetSnapshotRecordsLoadErrorOnListThreadsFailure() =
+        runTest {
+            val account =
+                Account(
+                    id = "acc-1",
+                    email = "alice@puremail.dev",
+                    displayName = "Alice",
+                    username = "alice@puremail.dev",
+                    smtpUsername = null,
+                    imap = ServerEndpoint("imap.puremail.dev", 993, Security.TLS),
+                    smtp = ServerEndpoint("smtp.puremail.dev", 465, Security.TLS),
+                    color = 0xFF1B66D8L,
+                    authentication = Authentication.PASSWORD,
+                )
+            val inbox =
+                Mailbox(
+                    id = "mb-inbox",
+                    accountId = "acc-1",
+                    name = "INBOX",
+                    depth = 0,
+                    role = MailboxRole.INBOX,
+                    unreadCount = 4,
+                )
+
+            val snapshot =
+                PureMailWidgetUpdater.buildWidgetSnapshot(
+                    settingsLoaded = true,
+                    settings = UserSettings(appLockEnabled = false),
+                    isBooted = true,
+                    bootRepository = {},
+                    readAccounts = { listOf(account) },
+                    readMailboxes = { listOf(inbox) },
+                    listInboxThreads = { error("Query timeout") },
+                    is24Hour = true,
+                    yesterdayLabel = "Yesterday",
+                    unknownSender = "Unknown sender",
+                    noSubject = "(No subject)",
+                    locale = Locale.SIMPLIFIED_CHINESE,
+                    onError = { _, _ -> },
+                )
+
+            assertFalse(snapshot.isLocked)
+            assertEquals(WidgetLoadStatus.LOAD_ERROR, snapshot.loadStatus)
+            assertTrue(snapshot.hasAccounts)
+            assertEquals(4, snapshot.unreadCount)
+            assertTrue(snapshot.threads.isEmpty())
+            assertEquals("zh-CN", snapshot.localeTag)
+        }
+
+    @Test
+    fun appLockTakesPrecedenceOverBootErrorAndOfflineNotice() =
+        runTest {
+            var bootCalled = false
+            val snapshot =
+                PureMailWidgetUpdater.buildWidgetSnapshot(
+                    settingsLoaded = true,
+                    settings = UserSettings(appLockEnabled = true),
+                    isBooted = false,
+                    bootRepository = {
+                        bootCalled = true
+                        error("Should not boot while locked")
+                    },
+                    readAccounts = { emptyList() },
+                    readMailboxes = { emptyList() },
+                    listInboxThreads = { emptyList() },
+                    is24Hour = true,
+                    yesterdayLabel = "Yesterday",
+                    unknownSender = "Unknown sender",
+                    noSubject = "(No subject)",
+                    locale = Locale.US,
+                    onError = { _, _ -> },
+                )
+
+            assertFalse(bootCalled)
+            assertTrue(snapshot.isLocked)
+            assertEquals(WidgetLoadStatus.OK, snapshot.loadStatus)
+            assertFalse(snapshot.hasActiveOfflineNotice())
+
+            val lockedOfflineAttempt =
+                PureMailWidgetUpdater.applyOfflineNoticeState(
+                    snapshot = snapshot,
+                    nowEpochMillis = 1_797_600_000_000L,
+                )
+            assertTrue(lockedOfflineAttempt.isLocked)
+            assertEquals(0L, lockedOfflineAttempt.offlineNoticeAtEpochMillis)
+            assertFalse(lockedOfflineAttempt.hasActiveOfflineNotice(nowEpochMillis = 1_797_600_000_000L))
+        }
+
+    @Test
+    fun offlineNoticePreservesCachedThreadsExpiresAndClearsOnSync() {
+        val startEpochMs = 1_797_600_000_000L
+        val cachedThread =
+            WidgetThreadItem(
+                threadId = "t-1",
+                mailboxId = "mb-inbox",
+                sender = "Alice Chen",
+                subject = "Q4 Design Review",
+                timestampLabel = "09:42",
+                isUnread = true,
+            )
+        val base =
+            PureMailWidgetSnapshot(
+                isLocked = false,
+                hasAccounts = true,
+                unreadCount = 3,
+                threads = listOf(cachedThread),
+                isSyncing = true,
+                syncStartedAtEpochMillis = startEpochMs - 5_000L,
+            )
+
+        val offline =
+            PureMailWidgetUpdater.applyOfflineNoticeState(
+                snapshot = base,
+                nowEpochMillis = startEpochMs,
+            )
+        assertFalse(offline.isSyncing)
+        assertEquals(0L, offline.syncStartedAtEpochMillis)
+        assertEquals(startEpochMs, offline.offlineNoticeAtEpochMillis)
+        assertEquals(listOf(cachedThread), offline.threads)
+        assertEquals(3, offline.unreadCount)
+
+        // Active within expiry window.
+        assertTrue(offline.hasActiveOfflineNotice(nowEpochMillis = startEpochMs))
+        assertTrue(offline.hasActiveOfflineNotice(nowEpochMillis = startEpochMs + PureMailWidgetUpdater.OFFLINE_NOTICE_EXPIRY_MS))
+
+        // Expired past expiry window or on clock rollback.
+        assertFalse(offline.hasActiveOfflineNotice(nowEpochMillis = startEpochMs + PureMailWidgetUpdater.OFFLINE_NOTICE_EXPIRY_MS + 1L))
+        assertFalse(offline.hasActiveOfflineNotice(nowEpochMillis = startEpochMs - 1L))
+
+        // Suppressed when loadStatus is LOAD_ERROR.
+        assertFalse(offline.copy(loadStatus = WidgetLoadStatus.LOAD_ERROR).hasActiveOfflineNotice(nowEpochMillis = startEpochMs))
+
+        // Starting an online sync clears the offline notice immediately.
+        val syncing =
+            PureMailWidgetUpdater.applySyncingState(
+                snapshot = offline,
+                isSyncing = true,
+                nowEpochMillis = startEpochMs + 1_000L,
+            )
+        assertEquals(0L, syncing.offlineNoticeAtEpochMillis)
+        assertFalse(syncing.hasActiveOfflineNotice(nowEpochMillis = startEpochMs + 1_000L))
+    }
+
+    @Test
+    fun resolveInitialSnapshotReloadsWhenCachedLocaleDiffers() =
+        runTest {
+            val cachedEn =
+                PureMailWidgetSnapshot(
+                    isLocked = false,
+                    hasAccounts = true,
+                    unreadCount = 2,
+                    localeTag = "en-US",
+                )
+            val freshZh =
+                PureMailWidgetSnapshot(
+                    isLocked = false,
+                    hasAccounts = true,
+                    unreadCount = 2,
+                    localeTag = "zh-CN",
+                )
+            val cachedJson = PureMailWidgetUpdater.encodeSnapshot(cachedEn)
+
+            var freshLoadsForSameLocale = 0
+            val sameLocale =
+                PureMailInboxWidget.resolveInitialSnapshot(
+                    readCachedJson = { cachedJson },
+                    loadFreshSnapshot = {
+                        freshLoadsForSameLocale++
+                        freshZh
+                    },
+                    currentLocaleTag = "en-US",
+                )
+            assertEquals(cachedEn, sameLocale)
+            assertEquals(0, freshLoadsForSameLocale)
+
+            var freshLoadsForChangedLocale = 0
+            val changedLocale =
+                PureMailInboxWidget.resolveInitialSnapshot(
+                    readCachedJson = { cachedJson },
+                    loadFreshSnapshot = {
+                        freshLoadsForChangedLocale++
+                        freshZh
+                    },
+                    currentLocaleTag = "zh-CN",
+                )
+            assertEquals(freshZh, changedLocale)
+            assertEquals(1, freshLoadsForChangedLocale)
         }
 
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -531,6 +768,7 @@ class PureMailWidgetTest {
             val mailboxes = MutableStateFlow<List<Mailbox>>(emptyList())
             val mailboxChanges = MutableSharedFlow<Set<String>>(extraBufferCapacity = 16)
             val newMailEvents = MutableSharedFlow<List<NewMessage>>(extraBufferCapacity = 16)
+            val localeTag = MutableStateFlow("en-US")
             var updateCount = 0
 
             val jobs =
@@ -545,6 +783,7 @@ class PureMailWidgetTest {
                     mailboxChanges = mailboxChanges,
                     newMailEvents = newMailEvents,
                     requestUpdate = { updateCount++ },
+                    localeTag = localeTag,
                 )
 
             // Initial unlocked emission does not trigger a cold-start widget update.
@@ -570,17 +809,22 @@ class PureMailWidgetTest {
             runCurrent()
             assertEquals(3, updateCount)
 
+            // Locale switches trigger an immediate widget snapshot rebuild.
+            localeTag.value = "zh-CN"
+            runCurrent()
+            assertEquals(4, updateCount)
+
             // Mailbox changes before the 1500ms cold-start delay do not fire prematurely.
             isBooted.value = true
             mailboxChanges.tryEmit(setOf("mb-inbox"))
             advanceTimeBy(1_000L)
             runCurrent()
-            assertEquals(3, updateCount)
+            assertEquals(4, updateCount)
 
             // Past the 1500ms cold-start delay + 750ms debounce, initial booted state triggers once.
             advanceTimeBy(500L + PureMailWidgetObserver.MAILBOX_DEBOUNCE_MS + 1L)
             runCurrent()
-            assertEquals(4, updateCount)
+            assertEquals(5, updateCount)
 
             // Rapid burst of mailbox unread update + mailboxChanges + newMailEvents coalesces into one update.
             mailboxes.value =
@@ -600,11 +844,11 @@ class PureMailWidgetTest {
             newMailEvents.tryEmit(emptyList())
             advanceTimeBy(PureMailWidgetObserver.MAILBOX_DEBOUNCE_MS - 100L)
             runCurrent()
-            assertEquals(4, updateCount)
+            assertEquals(5, updateCount)
 
             advanceTimeBy(101L)
             runCurrent()
-            assertEquals(5, updateCount)
+            assertEquals(6, updateCount)
 
             jobs.forEach { it.cancel() }
         }
