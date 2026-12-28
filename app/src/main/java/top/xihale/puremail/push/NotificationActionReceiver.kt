@@ -362,9 +362,7 @@ class NotificationActionWorker(
                 subject = resolvedSubject,
                 runAttemptCount = runAttemptCount,
                 ensureBooted = {
-                    if (!container.mailRepository.isBooted.value) {
-                        container.mailRepository.boot()
-                    }
+                    ensureHeadlessBoot(container.mailRepository)
                 },
                 resolveMissingMailboxId = {
                     val recovered =
@@ -431,9 +429,7 @@ class NotificationActionWorker(
             emailId = emailId,
             runAttemptCount = runAttemptCount,
             prepareReply = {
-                if (!container.mailRepository.isBooted.value) {
-                    container.mailRepository.boot()
-                }
+                ensureHeadlessBoot(container.mailRepository)
                 val replyText =
                     inputData
                         .getString(NotificationActionReceiver.KEY_REPLY_TEXT)
@@ -520,6 +516,12 @@ class NotificationActionWorker(
     companion object {
         private const val TAG = "NotificationActionWkr"
         internal const val MAX_RETRIES = 3
+
+        internal suspend fun ensureHeadlessBoot(mailRepository: MailRepository) {
+            if (!mailRepository.isBooted.value) {
+                mailRepository.boot(prefetchUi = false)
+            }
+        }
 
         internal data class ResolvedMailboxMetadata(
             val mailboxId: String?,
@@ -791,9 +793,7 @@ class NotificationActionWorker(
             scheduleNextDigest: (UserSettings) -> Unit,
             cancelNotification: (Int) -> Unit,
         ) {
-            if (!mailRepository.isBooted.value) {
-                mailRepository.boot(prefetchUi = false)
-            }
+            ensureHeadlessBoot(mailRepository)
             val targetMode =
                 if (action == NotificationActionReceiver.ACTION_STREAM_TO_DIGEST) {
                     DeliveryMode.SCHEDULED_DIGEST
