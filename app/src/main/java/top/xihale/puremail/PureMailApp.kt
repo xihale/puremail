@@ -4,15 +4,16 @@ import android.app.Activity
 import android.app.Application
 import android.content.ComponentCallbacks2
 import android.content.Context
+import android.content.res.Configuration
 import android.os.Bundle
 import android.util.Log
-import androidx.work.Configuration
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.disk.DiskCache
 import coil3.memory.MemoryCache
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
@@ -34,14 +35,16 @@ import top.xihale.puremail.widget.PureMailWidgetObserver
 import top.xihale.puremail.widget.PureMailWidgetUpdater
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
+import androidx.work.Configuration as WorkConfiguration
 
 class PureMailApp :
     Application(),
-    Configuration.Provider,
+    WorkConfiguration.Provider,
     SingletonImageLoader.Factory {
     lateinit var container: AppContainer
         private set
 
+    private val activeLocaleTag = MutableStateFlow("")
     private val deferredInitStarted = AtomicBoolean(false)
     private var startedActivityCount = 0
     private var isMailForegrounded = false
@@ -71,15 +74,16 @@ class PureMailApp :
             }.build()
     }
 
-    override val workManagerConfiguration: Configuration
+    override val workManagerConfiguration: WorkConfiguration
         get() =
-            Configuration
+            WorkConfiguration
                 .Builder()
                 .setMinimumLoggingLevel(if (BuildConfig.DEBUG) Log.DEBUG else Log.ERROR)
                 .build()
 
     override fun onCreate() {
         super.onCreate()
+        activeLocaleTag.value = PureMailWidgetUpdater.resolveActiveLocale(this).toLanguageTag()
         container = DefaultAppContainer(this)
 
         registerActivityLifecycleCallbacks(
@@ -173,8 +177,8 @@ class PureMailApp :
             }
         }
 
-        // Observe settings (immediately for App Lock privacy) and mailbox state (debounced after
-        // cold-start) to keep home screen widgets accurate across all sync modes.
+        // Observe settings (immediately for App Lock privacy and locale switches) and mailbox state
+        // (debounced after cold-start) to keep home screen widgets accurate across all sync modes.
         PureMailWidgetObserver.start(
             scope = container.applicationScope,
             dispatcher = Dispatchers.IO,
@@ -186,7 +190,13 @@ class PureMailApp :
             mailboxChanges = container.mailRepository.mailboxChanges,
             newMailEvents = container.mailRepository.newMailEvents,
             requestUpdate = { PureMailWidgetUpdater.requestUpdate(this@PureMailApp) },
+            localeTag = activeLocaleTag,
         )
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        activeLocaleTag.value = PureMailWidgetUpdater.resolveActiveLocale(this).toLanguageTag()
     }
 
     /**

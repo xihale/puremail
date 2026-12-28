@@ -53,6 +53,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -72,6 +73,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import top.xihale.puremail.PureMailApp
 import top.xihale.puremail.R
 import top.xihale.puremail.core.Account
 import top.xihale.puremail.core.Category
@@ -150,6 +154,7 @@ import top.xihale.puremail.util.AppLanguage
 import top.xihale.puremail.util.PureMailLocaleManager
 import top.xihale.puremail.util.isContactsPermissionPermanentlyDenied
 import top.xihale.puremail.util.openAppDetailsSettings
+import top.xihale.puremail.widget.PureMailWidgetUpdater
 
 /**
  * Appearance settings: Theme mode (System / Light / Dark), Dynamic Color (Android 12+),
@@ -170,6 +175,7 @@ fun AppearanceSettingsScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val settings = state.settings
     val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
     val haptics = rememberPureMailHaptics(enabled = settings.hapticsEnabled)
     val supportsDynamicColor = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     val supportsPerAppLanguage = PureMailLocaleManager.isSupported()
@@ -311,6 +317,12 @@ fun AppearanceSettingsScreen(
                                 haptics.segmentTick()
                                 currentLanguage = lang
                                 PureMailLocaleManager.setLanguage(context, lang)
+                                val appContext = context.applicationContext
+                                val updateScope =
+                                    (appContext as? PureMailApp)?.container?.applicationScope ?: coroutineScope
+                                updateScope.launch(Dispatchers.IO) {
+                                    PureMailWidgetUpdater.requestUpdate(appContext)
+                                }
                             }
                         },
                     )
