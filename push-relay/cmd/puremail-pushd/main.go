@@ -932,18 +932,16 @@ func (s *relayServer) dispatchWakeup(ctx context.Context, userID string, payload
 	)
 	for _, dev := range devices {
 		sem <- struct{}{}
-		wg.Add(1)
-		go func(d store.DeviceRecord) {
-			defer wg.Done()
+		wg.Go(func() {
 			defer func() { <-sem }()
-			if err := deliver(d); err != nil {
+			if err := deliver(dev); err != nil {
 				errMu.Lock()
 				if firstErr == nil {
 					firstErr = err
 				}
 				errMu.Unlock()
 			}
-		}(dev)
+		})
 	}
 	wg.Wait()
 	return firstErr

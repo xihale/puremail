@@ -117,12 +117,10 @@ func TestEncryptedStoreConcurrentSaveAtomic(t *testing.T) {
 	var wg sync.WaitGroup
 	errCh := make(chan error, workers)
 	for i := range workers {
-		wg.Add(1)
-		go func(id int) {
-			defer wg.Done()
+		wg.Go(func() {
 			state := PersistentState{
 				Users: map[string]UserState{
-					fmt.Sprintf("user-%d", id): {
+					fmt.Sprintf("user-%d", i): {
 						Devices: map[string]DeviceRecord{
 							"https://ntfy.example/dev": {Endpoint: "https://ntfy.example/dev", Mode: "unified_push"},
 						},
@@ -132,7 +130,7 @@ func TestEncryptedStoreConcurrentSaveAtomic(t *testing.T) {
 			if err := st.Save(state); err != nil {
 				errCh <- err
 			}
-		}(i)
+		})
 	}
 	wg.Wait()
 	close(errCh)
@@ -679,7 +677,7 @@ func TestEncryptedStoreWarmSaveNoArgon2AllocationRegression(t *testing.T) {
 
 	res := testing.Benchmark(func(b *testing.B) {
 		b.ReportAllocs()
-		for i := 0; i < b.N; i++ {
+		for b.Loop() {
 			if err := st.Save(sample); err != nil {
 				b.Fatalf("Save: %v", err)
 			}
@@ -723,7 +721,7 @@ func BenchmarkEncryptedStoreSaveLoad(b *testing.B) {
 
 	b.Run("Save", func(b *testing.B) {
 		b.ReportAllocs()
-		for i := 0; i < b.N; i++ {
+		for b.Loop() {
 			if err := st.Save(sample); err != nil {
 				b.Fatalf("Save: %v", err)
 			}
@@ -735,7 +733,7 @@ func BenchmarkEncryptedStoreSaveLoad(b *testing.B) {
 	}
 	b.Run("Load", func(b *testing.B) {
 		b.ReportAllocs()
-		for i := 0; i < b.N; i++ {
+		for b.Loop() {
 			if _, err := st.Load(); err != nil {
 				b.Fatalf("Load: %v", err)
 			}
@@ -784,13 +782,11 @@ func BenchmarkEncryptedStoreEnabledDuringSave(b *testing.B) {
 	<-started
 
 	b.ReportAllocs()
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		if !st.Enabled() {
 			b.Fatal("expected store to remain enabled")
 		}
 	}
-	b.StopTimer()
 
 	close(stop)
 	wg.Wait()

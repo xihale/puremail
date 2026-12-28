@@ -1283,8 +1283,7 @@ func BenchmarkPollMailboxStatusSimulatedRTT(b *testing.B) {
 		defer closeSrv()
 
 		state := &mailboxState{}
-		b.ResetTimer()
-		for i := 0; i < b.N; i++ {
+		for b.Loop() {
 			var statusData *goimap.StatusData
 			err := runWithWatchdog(context.Background(), pollCmdTimeout, abort, func() error {
 				if err := client.Noop().Wait(); err != nil {
@@ -1304,7 +1303,6 @@ func BenchmarkPollMailboxStatusSimulatedRTT(b *testing.B) {
 				state.observe(statusData.NumMessages, statusData.UIDNext)
 			}
 		}
-		b.StopTimer()
 	})
 
 	b.Run("Pipelined", func(b *testing.B) {
@@ -1312,8 +1310,7 @@ func BenchmarkPollMailboxStatusSimulatedRTT(b *testing.B) {
 		defer closeSrv()
 
 		state := &mailboxState{}
-		b.ResetTimer()
-		for i := 0; i < b.N; i++ {
+		for b.Loop() {
 			if err := pollMailboxStatus(
 				context.Background(),
 				client,
@@ -1327,7 +1324,6 @@ func BenchmarkPollMailboxStatusSimulatedRTT(b *testing.B) {
 				b.Fatalf("pipelined poll failed: %v", err)
 			}
 		}
-		b.StopTimer()
 	})
 }
 
@@ -1501,9 +1497,7 @@ func TestSetupPostGreetingSessionExaminesBeforeCapabilityRefresh(t *testing.T) {
 				// Hold the CAPABILITY response until after EXAMINE's missed-mail wakeup
 				// has already fired, proving EXAMINE and fireWakeup do not wait on CAPABILITY.
 				capTag := tag
-				capWG.Add(1)
-				go func() {
-					defer capWG.Done()
+				capWG.Go(func() {
 					select {
 					case <-wakeupFired:
 					case <-time.After(2 * time.Second):
@@ -1512,7 +1506,7 @@ func TestSetupPostGreetingSessionExaminesBeforeCapabilityRefresh(t *testing.T) {
 					if err := writeServer("* CAPABILITY IMAP4rev1 IDLE\r\n%s OK CAPABILITY completed\r\n", capTag); err == nil {
 						close(capReplySent)
 					}
-				}()
+				})
 			default:
 				serverErr <- fmt.Errorf("unexpected command %q on wire", cmd)
 				return
