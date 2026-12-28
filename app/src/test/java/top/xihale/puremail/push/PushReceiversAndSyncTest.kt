@@ -4,15 +4,19 @@ import android.annotation.SuppressLint
 import android.content.Intent
 import androidx.work.ListenableWorker
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import top.xihale.puremail.core.BurstBundleConfig
 import top.xihale.puremail.core.Category
 import top.xihale.puremail.core.DeliveryMode
 import top.xihale.puremail.core.Destination
@@ -21,9 +25,13 @@ import top.xihale.puremail.core.DigestItem
 import top.xihale.puremail.core.Draft
 import top.xihale.puremail.core.EmailSummary
 import top.xihale.puremail.core.FakeMailCoreGateway
+import top.xihale.puremail.core.InboxListPage
+import top.xihale.puremail.core.MailCoreGateway
 import top.xihale.puremail.core.NewMessage
 import top.xihale.puremail.core.StreamNotificationState
 import top.xihale.puremail.core.StreamScopeKind
+import top.xihale.puremail.core.ThreadFilter
+import top.xihale.puremail.core.ThreadPage
 import top.xihale.puremail.core.ThreadScope
 import top.xihale.puremail.data.InMemorySecretStore
 import top.xihale.puremail.data.InMemorySettingsRepository
@@ -32,6 +40,7 @@ import top.xihale.puremail.data.UndoManager
 import top.xihale.puremail.data.UserSettings
 import top.xihale.puremail.feature.inbox.hydrateDigestMemberThreads
 import top.xihale.puremail.navigation.buildDigestBundleId
+import java.util.concurrent.atomic.AtomicInteger
 
 class PushReceiversAndSyncTest {
     @SuppressLint("AuthLeak")
@@ -1370,4 +1379,67 @@ class PushReceiversAndSyncTest {
         assertNotNull(work)
         assertEquals("GitHub CI", work!!.getString(NotificationActionReceiver.KEY_STREAM_LABEL))
     }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun notificationActionWorker_ensureHeadlessBootSkipsUiPrefetchAndIsNoOpWhenAlreadyBooted() =
+        runTest {
+            val delegate = FakeMailCoreGateway(seedSampleData = true)
+            val listThreadsCalls = AtomicInteger(0)
+            val listInboxItemsCalls = AtomicInteger(0)
+
+            val gateway =
+                object : MailCoreGateway by delegate {
+                    override suspend fun listThreads(
+                        scope: ThreadScope,
+                        filter: ThreadFilter,
+                        category: Category?,
+                        cursor: String?,
+                        limit: Int,
+                    ): ThreadPage {
+                        listThreadsCalls.incrementAndGet()
+                        return delegate.listThreads(scope, filter, category, cursor, limit)
+                    }
+
+                    override suspend fun listInboxItems(
+                        scope: ThreadScope,
+                        filter: ThreadFilter,
+                        category: Category?,
+                        cursor: String?,
+                        limit: Int,
+                        config: BurstBundleConfig,
+                    ): InboxListPage {
+                        listInboxItemsCalls.incrementAndGet()
+                        return delegate.listInboxItems(scope, filter, category, cursor, limit, config)
+                    }
+                }
+            val repo =
+                MailRepository(
+                    gateway = gateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = InMemorySettingsRepository(),
+                    undoManager = UndoManager(backgroundScope),
+                    scope = backgroundScope,
+                )
+
+            assertFalse(repo.isBooted.value)
+
+            NotificationActionWorker.ensureHeadlessBoot(repo)
+            runCurrent()
+
+            assertTrue(repo.isBooted.value)
+            assertEquals(0, listInboxItemsCalls.get())
+            assertEquals(0, listThreadsCalls.get())
+            assertNull(repo.getCachedInboxListPage(ThreadScope.Unified, ThreadFilter(), Category.PRIMARY))
+            assertEquals(0, repo.memoryCache.stats().threadPageCount)
+
+            // Calling again after boot is a no-op and triggers no additional UI prefetch.
+            NotificationActionWorker.ensureHeadlessBoot(repo)
+            runCurrent()
+
+            assertTrue(repo.isBooted.value)
+            assertEquals(0, listInboxItemsCalls.get())
+            assertEquals(0, listThreadsCalls.get())
+            assertEquals(0, repo.memoryCache.stats().threadPageCount)
+        }
 }
