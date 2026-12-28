@@ -3,6 +3,8 @@ package top.xihale.puremail.feature.settings
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -394,9 +396,10 @@ class InboxRulesViewModel(
 
     companion object {
         fun factory(mailRepository: MailRepository): ViewModelProvider.Factory =
-            object : ViewModelProvider.Factory {
-                @Suppress("UNCHECKED_CAST")
-                override fun <T : ViewModel> create(modelClass: Class<T>): T = InboxRulesViewModel(mailRepository) as T
+            viewModelFactory {
+                initializer {
+                    InboxRulesViewModel(mailRepository)
+                }
             }
     }
 }
