@@ -806,6 +806,35 @@ impl From<mail_model::OutboxStatus> for OutboxStatus {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct DueReminder {
+    pub email_id: String,
+    pub thread_id: String,
+    pub account_id: String,
+    pub mailbox_id: String,
+    pub kind: ReminderKind,
+    pub sender: Option<String>,
+    pub subject: Option<String>,
+    pub snippet: Option<String>,
+    pub remind_at: i64,
+}
+
+impl From<mail_model::DueReminder> for DueReminder {
+    fn from(item: mail_model::DueReminder) -> DueReminder {
+        DueReminder {
+            email_id: item.email_id.to_string(),
+            thread_id: item.thread_id.to_string(),
+            account_id: item.account_id,
+            mailbox_id: item.mailbox_id.to_string(),
+            kind: item.kind.into(),
+            sender: item.sender,
+            subject: item.subject,
+            snippet: item.snippet,
+            remind_at: item.remind_at,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct OutboxMessage {
     pub id: String,
     pub account_id: String,
@@ -2484,6 +2513,26 @@ impl MailCore {
             .blocking(|engine| engine.surface_due_reminders())
             .await?;
         Ok(email_ids.iter().map(i64::to_string).collect())
+    }
+
+    pub async fn surface_due_reminder_details(&self) -> CoreResult<Vec<DueReminder>> {
+        let reminders = self
+            .blocking(|engine| engine.surface_due_reminder_details())
+            .await?;
+        Ok(reminders.into_iter().map(Into::into).collect())
+    }
+
+    pub async fn acknowledge_reminder_notifications(
+        &self,
+        email_ids: Vec<String>,
+    ) -> CoreResult<()> {
+        let email_ids = parse_ids(&email_ids)?;
+        self.blocking(move |engine| engine.acknowledge_reminder_notifications(&email_ids))
+            .await
+    }
+
+    pub async fn next_reminder_at(&self) -> CoreResult<Option<i64>> {
+        self.blocking(|engine| engine.next_reminder_at()).await
     }
 
     pub async fn thread_reminder(

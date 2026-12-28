@@ -25,7 +25,10 @@ class FakeMailCoreGateway(
     private val streamRules = mutableListOf<StreamRule>()
     private val templates = mutableListOf<EmailTemplate>()
     private val reminders = mutableMapOf<String, Double>()
+    private val reminderKinds = mutableMapOf<String, ReminderKind>()
+    private val reminderTimestamps = mutableMapOf<String, Long>()
     private val remindedEmailIds = mutableSetOf<String>()
+    private val notifiedReminderEmailIds = mutableSetOf<String>()
     private val pinnedEmailIds = mutableSetOf<String>()
     private val threadPinnedAt = mutableMapOf<String, Double>()
     private var lastPinnedAtMs: Double = 0.0
@@ -1525,12 +1528,32 @@ class FakeMailCoreGateway(
         emailId: String,
         remindAt: Double,
     ) {
+        setReminderWithKind(emailId, remindAt, ReminderKind.SNOOZE)
+    }
+
+    fun setFollowUpReminderForTest(
+        emailId: String,
+        remindAt: Double,
+    ) {
+        setReminderWithKind(emailId, remindAt, ReminderKind.FOLLOW_UP)
+    }
+
+    private fun setReminderWithKind(
+        emailId: String,
+        remindAt: Double,
+        kind: ReminderKind,
+    ) {
         val target = emails[emailId] ?: throw MailCoreException.NotFound()
         emails.values.filter { it.threadId == target.threadId }.forEach {
             reminders.remove(it.id)
+            reminderKinds.remove(it.id)
+            reminderTimestamps.remove(it.id)
             remindedEmailIds.remove(it.id)
+            notifiedReminderEmailIds.remove(it.id)
         }
         reminders[emailId] = remindAt
+        reminderKinds[emailId] = kind
+        reminderTimestamps[emailId] = remindAt.toLong()
         recomputeMailboxCounts()
         emailMailbox[emailId]?.let { _events.tryEmit(CoreEvent.MailboxesChanged(listOf(it))) }
     }
@@ -1538,7 +1561,12 @@ class FakeMailCoreGateway(
     override suspend fun clearThreadReminders(threadId: String): List<String> {
         val cleared =
             emails.values.filter { it.threadId == threadId }.map { it.id }.filter {
-                reminders.remove(it) != null || remindedEmailIds.remove(it)
+                val removedPending = reminders.remove(it) != null
+                val removedReminded = remindedEmailIds.remove(it)
+                reminderKinds.remove(it)
+                reminderTimestamps.remove(it)
+                notifiedReminderEmailIds.remove(it)
+                removedPending || removedReminded
             }
         if (cleared.isNotEmpty()) {
             recomputeMailboxCounts()
@@ -1560,6 +1588,37 @@ class FakeMailCoreGateway(
         }
         return due
     }
+
+    override suspend fun surfaceDueReminderDetails(): List<DueReminder> {
+        surfaceDueReminders()
+        return remindedEmailIds
+            .filter { it !in notifiedReminderEmailIds }
+            .mapNotNull { emailId ->
+                val email = emails[emailId] ?: return@mapNotNull null
+                val mailboxId = emailMailbox[emailId] ?: return@mapNotNull null
+                val sender =
+                    email.from.firstOrNull()?.let { addr ->
+                        addr.name?.takeIf { it.isNotBlank() } ?: addr.email.takeIf { it.isNotBlank() }
+                    }
+                DueReminder(
+                    emailId = email.id,
+                    threadId = email.threadId,
+                    accountId = email.accountId,
+                    mailboxId = mailboxId,
+                    kind = reminderKinds[emailId] ?: ReminderKind.SNOOZE,
+                    sender = sender,
+                    subject = email.subject,
+                    snippet = email.preview,
+                    remindAt = reminderTimestamps[emailId] ?: System.currentTimeMillis(),
+                )
+            }.sortedWith(compareBy<DueReminder> { it.remindAt }.thenBy { it.emailId })
+    }
+
+    override suspend fun acknowledgeReminderNotifications(emailIds: List<String>) {
+        notifiedReminderEmailIds.addAll(emailIds)
+    }
+
+    override suspend fun nextReminderAt(): Long? = reminders.values.minOrNull()?.toLong()
 
     override suspend fun threadReminder(
         mailboxId: String,

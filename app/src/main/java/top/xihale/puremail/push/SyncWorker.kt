@@ -65,7 +65,10 @@ class SyncWorker(
                         "hasPermission=${container.notificationHelper.hasNotificationPermission()}",
                 )
                 container.notificationRouter.processPendingNotifications(accountId = targetAccountId)
-                container.mailRepository.surfaceDueReminders()
+                runSuspendCatching {
+                    container.notificationRouter.processDueReminders()
+                    container.reconcileReminderAlarm()
+                }
                 runSuspendCatching { container.cacheManager.pruneOrphanedComposeStaging() }
                 Result.success()
             }.getOrElse { err ->

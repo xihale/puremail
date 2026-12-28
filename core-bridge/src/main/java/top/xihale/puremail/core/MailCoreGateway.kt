@@ -297,6 +297,12 @@ interface MailCoreGateway {
 
     suspend fun surfaceDueReminders(): List<String>
 
+    suspend fun surfaceDueReminderDetails(): List<DueReminder>
+
+    suspend fun acknowledgeReminderNotifications(emailIds: List<String>)
+
+    suspend fun nextReminderAt(): Long?
+
     suspend fun threadReminder(
         mailboxId: String,
         threadId: String,

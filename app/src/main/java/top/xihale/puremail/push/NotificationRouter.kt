@@ -9,12 +9,14 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import top.xihale.puremail.core.Account
 import top.xihale.puremail.core.DigestEnqueueItem
+import top.xihale.puremail.core.DueReminder
 import top.xihale.puremail.core.NewMessage
 import top.xihale.puremail.core.StreamNotificationState
 import top.xihale.puremail.core.StreamStateKey
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SettingsRepository
 import top.xihale.puremail.data.UserSettings
+import top.xihale.puremail.util.runSuspendCatching
 import java.time.Instant
 import java.time.ZoneId
 
@@ -40,6 +42,7 @@ class NotificationRouter internal constructor(
         List<String>,
     ) -> Unit,
     private val scheduleDigest: (UserSettings) -> Unit,
+    private val postReminder: (DueReminder, Account?, UserSettings) -> Boolean = { _, _, _ -> false },
     private val nowMsProvider: () -> Long = { System.currentTimeMillis() },
 ) {
     constructor(
@@ -72,6 +75,13 @@ class NotificationRouter internal constructor(
         scheduleDigest = { settings ->
             DigestAlarmReceiver.scheduleNext(context.applicationContext, settings)
         },
+        postReminder = { reminder, account, settings ->
+            notificationHelper.postReminderNotification(
+                reminder = reminder,
+                account = account,
+                settings = settings,
+            )
+        },
     )
 
     private data class PendingCoalescedPost(
@@ -83,6 +93,7 @@ class NotificationRouter internal constructor(
     )
 
     private val routingMutex = Mutex()
+    private val reminderMutex = Mutex()
     private val recentBurstThreadIds = LinkedHashMap<Pair<String, String>, ArrayDeque<String>>()
 
     suspend fun processPendingNotifications(accountId: String? = null) {
@@ -300,6 +311,60 @@ class NotificationRouter internal constructor(
             }
         }
     }
+
+    /**
+     * Surfaces due snooze and follow-up reminders and posts dedicated reminder notifications
+     * directly, bypassing stream digest and burst-coalescing suppression rules.
+     *
+     * Respects [UserSettings.notificationsEnabled] and Android `POST_NOTIFICATIONS` permission:
+     * when permission is missing, reminders remain unacknowledged in SQLite so they alert once
+     * permission is granted.
+     */
+    suspend fun processDueReminders(): List<DueReminder> =
+        reminderMutex.withLock {
+            val dueReminders = mailRepository.surfaceDueReminderDetails()
+            if (dueReminders.isEmpty()) {
+                return emptyList()
+            }
+
+            val settings = settingsRepository.settings.value
+            if (!settings.notificationsEnabled) {
+                // Master notifications toggle is off: acknowledge so stale reminders don't fire later if re-enabled.
+                mailRepository.acknowledgeReminderNotifications(dueReminders.map { it.emailId })
+                return dueReminders
+            }
+
+            if (!hasNotificationPermission()) {
+                Log.w(TAG, "Deferring ${dueReminders.size} due reminder notification(s): missing POST_NOTIFICATIONS permission")
+                return dueReminders
+            }
+
+            withContext(NonCancellable) {
+                val accounts =
+                    mailRepository.accounts.value.ifEmpty {
+                        runSuspendCatching { mailRepository.gateway.listAccounts() }.getOrDefault(emptyList())
+                    }
+                val accountsById = accounts.associateBy { it.id }
+                val acknowledgedIds = mutableListOf<String>()
+
+                for (reminder in dueReminders) {
+                    val posted =
+                        postReminder(
+                            reminder,
+                            accountsById[reminder.accountId],
+                            settings,
+                        )
+                    if (posted) {
+                        acknowledgedIds.add(reminder.emailId)
+                    }
+                }
+
+                if (acknowledgedIds.isNotEmpty()) {
+                    mailRepository.acknowledgeReminderNotifications(acknowledgedIds)
+                }
+            }
+            dueReminders
+        }
 
     private fun recordRecentThreadId(
         accountId: String,

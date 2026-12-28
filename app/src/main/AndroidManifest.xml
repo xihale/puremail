@@ -166,6 +166,10 @@
             android:exported="false" />
 
         <receiver
+            android:name=".push.ReminderAlarmReceiver"
+            android:exported="false" />
+
+        <receiver
             android:name=".push.NotificationActionReceiver"
             android:exported="false" />
 

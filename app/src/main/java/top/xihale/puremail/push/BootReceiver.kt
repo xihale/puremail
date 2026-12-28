@@ -42,6 +42,9 @@ class BootReceiver : BroadcastReceiver() {
                         runSuspendCatching {
                             container.reconcileScheduledSendAlarm()
                         }
+                        runSuspendCatching {
+                            container.reconcileReminderAlarm()
+                        }
                     }
                     return@launch
                 }
@@ -67,6 +70,9 @@ class BootReceiver : BroadcastReceiver() {
                     container.reconcileBackgroundSync(settings)
                     runSuspendCatching {
                         container.reconcileScheduledSendAlarm()
+                    }
+                    runSuspendCatching {
+                        container.reconcileReminderAlarm()
                     }
                 }
             } finally {

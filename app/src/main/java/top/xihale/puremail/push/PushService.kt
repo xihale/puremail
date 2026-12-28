@@ -22,6 +22,7 @@ import kotlinx.coroutines.launch
 import top.xihale.puremail.MainActivity
 import top.xihale.puremail.PureMailApp
 import top.xihale.puremail.R
+import top.xihale.puremail.util.runSuspendCatching
 import top.xihale.puremail.widget.PureMailWidgetUpdater
 
 /**
@@ -80,8 +81,16 @@ class PushService : Service() {
                 }
                 container.mailRepository.setBackgroundWatch(true)
                 container.notificationRouter.processPendingNotifications()
+                runSuspendCatching {
+                    container.notificationRouter.processDueReminders()
+                    container.reconcileReminderAlarm()
+                }
                 container.mailRepository.newMailEvents.collect {
                     container.notificationRouter.processPendingNotifications()
+                    runSuspendCatching {
+                        container.notificationRouter.processDueReminders()
+                        container.reconcileReminderAlarm()
+                    }
                     PureMailWidgetUpdater.requestUpdate(this@PushService)
                 }
             }

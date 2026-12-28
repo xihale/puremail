@@ -30,6 +30,7 @@ import top.xihale.puremail.core.Destination
 import top.xihale.puremail.core.DigestEnqueueItem
 import top.xihale.puremail.core.DigestItem
 import top.xihale.puremail.core.Draft
+import top.xihale.puremail.core.DueReminder
 import top.xihale.puremail.core.EmailMove
 import top.xihale.puremail.core.EmailSummary
 import top.xihale.puremail.core.EmailTemplate
@@ -97,6 +98,8 @@ interface AppContainer {
     suspend fun reconcileBackgroundSync(settings: UserSettings = settingsRepository.settings.value)
 
     suspend fun reconcileScheduledSendAlarm()
+
+    suspend fun reconcileReminderAlarm(minDelayIfPastMs: Long = 0L)
 
     fun trimMemoryIfInitialized(clearAll: Boolean = false)
 }
@@ -204,6 +207,10 @@ class DefaultAppContainer(
                 top.xihale.puremail.push.ScheduledSendAlarmReceiver
                     .reconcile(appContext, nextAtMs)
             },
+            onReminderChanged = { nextAtMs ->
+                top.xihale.puremail.push.ReminderAlarmReceiver
+                    .reconcile(appContext, nextAtMs)
+            },
             onAccountsSynced = { accounts -> notificationHelper.syncAccountChannels(accounts) },
             onAccountUpserted = { account -> notificationHelper.ensureAccountChannels(account) },
             onAccountRemoved = { accountId -> notificationHelper.deleteAccountChannels(accountId) },
@@ -261,6 +268,19 @@ class DefaultAppContainer(
         val nextAtMs = runSuspendCatching { mailRepository.nextScheduledSendAt() }.getOrNull()
         top.xihale.puremail.push.ScheduledSendAlarmReceiver
             .reconcile(appContext, nextAtMs)
+    }
+
+    override suspend fun reconcileReminderAlarm(minDelayIfPastMs: Long) {
+        val nowMs = System.currentTimeMillis()
+        val rawNextAtMs = runSuspendCatching { mailRepository.nextReminderAt() }.getOrNull()
+        val effectiveNextAtMs =
+            if (rawNextAtMs != null && minDelayIfPastMs > 0L && rawNextAtMs <= nowMs) {
+                nowMs + minDelayIfPastMs
+            } else {
+                rawNextAtMs
+            }
+        top.xihale.puremail.push.ReminderAlarmReceiver
+            .reconcile(appContext, effectiveNextAtMs, nowMs = nowMs)
     }
 
     override fun trimMemoryIfInitialized(clearAll: Boolean) {
@@ -594,6 +614,12 @@ internal class LazyMailCoreGateway(
     override suspend fun clearThreadReminders(threadId: String): List<String> = awaitGateway().clearThreadReminders(threadId)
 
     override suspend fun surfaceDueReminders(): List<String> = awaitGateway().surfaceDueReminders()
+
+    override suspend fun surfaceDueReminderDetails(): List<DueReminder> = awaitGateway().surfaceDueReminderDetails()
+
+    override suspend fun acknowledgeReminderNotifications(emailIds: List<String>) = awaitGateway().acknowledgeReminderNotifications(emailIds)
+
+    override suspend fun nextReminderAt(): Long? = awaitGateway().nextReminderAt()
 
     override suspend fun threadReminder(
         mailboxId: String,

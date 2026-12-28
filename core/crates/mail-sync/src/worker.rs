@@ -1560,7 +1560,7 @@ impl Worker {
                         if let Some((message_id, remind_at)) = follow_up_registration.clone() {
                             let account_id = account.id.clone();
                             let store = store_for_follow_up.clone();
-                            let _ = run_bg_blocking(&bg_for_follow_up, move || {
+                            let changed = run_bg_blocking(&bg_for_follow_up, move || {
                                 store.register_pending_follow_up(
                                     &account_id,
                                     &message_id,
@@ -1568,6 +1568,9 @@ impl Worker {
                                 )
                             })
                             .await?;
+                            if !changed.is_empty() {
+                                events.mailboxes_changed(changed);
+                            }
                         }
                         Ok(filed_by_server)
                     },

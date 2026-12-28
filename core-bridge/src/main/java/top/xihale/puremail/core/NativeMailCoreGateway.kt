@@ -29,6 +29,7 @@ import uniffi.mail_ffi.Destination as FfiDestination
 import uniffi.mail_ffi.DigestEnqueueItem as FfiDigestEnqueueItem
 import uniffi.mail_ffi.DigestItem as FfiDigestItem
 import uniffi.mail_ffi.Draft as FfiDraft
+import uniffi.mail_ffi.DueReminder as FfiDueReminder
 import uniffi.mail_ffi.EmailMove as FfiEmailMove
 import uniffi.mail_ffi.EmailSummary as FfiEmailSummary
 import uniffi.mail_ffi.EmailTemplate as FfiEmailTemplate
@@ -501,6 +502,12 @@ class NativeMailCoreGateway private constructor(
 
     override suspend fun surfaceDueReminders(): List<String> = withIo { core.surfaceDueReminders() }
 
+    override suspend fun surfaceDueReminderDetails(): List<DueReminder> = withIo { core.surfaceDueReminderDetails().map { it.toDomain() } }
+
+    override suspend fun acknowledgeReminderNotifications(emailIds: List<String>) = withIo { core.acknowledgeReminderNotifications(emailIds) }
+
+    override suspend fun nextReminderAt(): Long? = withIo { core.nextReminderAt() }
+
     override suspend fun threadReminder(
         mailboxId: String,
         threadId: String,
@@ -964,6 +971,19 @@ private fun FfiThreadReminder.toDomain(): ThreadReminder =
         remindAt = remindAt,
         reminded = reminded,
         reminderKind = reminderKind?.toDomain(),
+    )
+
+private fun FfiDueReminder.toDomain(): DueReminder =
+    DueReminder(
+        emailId = emailId,
+        threadId = threadId,
+        accountId = accountId,
+        mailboxId = mailboxId,
+        kind = kind.toDomain(),
+        sender = sender,
+        subject = subject,
+        snippet = snippet,
+        remindAt = remindAt,
     )
 
 private fun FfiSendingSignals.toDomain(): SendingSignals =

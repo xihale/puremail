@@ -1663,6 +1663,28 @@ impl Engine {
         Ok(email_ids)
     }
 
+    pub fn surface_due_reminder_details(&self) -> Result<Vec<mail_model::DueReminder>> {
+        let (due_reminders, snooze_email_ids, changed) = self
+            .store
+            .surface_due_reminders_with_details(now_millis())?;
+        if !changed.is_empty() {
+            self.events.mailboxes_changed(changed);
+        }
+        if !snooze_email_ids.is_empty() {
+            self.set_keywords(&snooze_email_ids, &[], &[Keyword::Seen])?;
+        }
+        Ok(due_reminders)
+    }
+
+    pub fn acknowledge_reminder_notifications(&self, email_ids: &[i64]) -> Result<()> {
+        self.store
+            .acknowledge_reminder_notifications(email_ids, now_millis())
+    }
+
+    pub fn next_reminder_at(&self) -> Result<Option<i64>> {
+        self.store.next_reminder_at()
+    }
+
     pub fn thread_reminder(&self, mailbox_id: i64, thread_id: i64) -> Result<(Option<i64>, bool)> {
         self.store.thread_reminder(mailbox_id, thread_id)
     }

@@ -46,6 +46,7 @@ import top.xihale.puremail.core.CoreEvent
 import top.xihale.puremail.core.DeliveryMode
 import top.xihale.puremail.core.Destination
 import top.xihale.puremail.core.Draft
+import top.xihale.puremail.core.DueReminder
 import top.xihale.puremail.core.EmailMove
 import top.xihale.puremail.core.EmailSummary
 import top.xihale.puremail.core.EmailTemplate
@@ -154,6 +155,7 @@ class MailRepository(
     private val onSendFailureAlert: ((SendFailureAlert) -> Unit)? = null,
     private val onSendFailuresCleared: (() -> Unit)? = null,
     private val onScheduledSendChanged: ((Long?) -> Unit)? = null,
+    private val onReminderChanged: ((Long?) -> Unit)? = null,
     private val onAccountsSynced: ((List<Account>) -> Unit)? = null,
     private val onAccountUpserted: ((Account) -> Unit)? = null,
     private val onAccountRemoved: ((String) -> Unit)? = null,
@@ -413,6 +415,7 @@ class MailRepository(
 
                     _isBooted.value = true
                     _bootState.value = BootState.Ready
+                    notifyReminderAlarm()
                     diagnosticLogStore?.record(
                         category = DiagnosticCategory.APP,
                         level = DiagnosticLevel.DEBUG,
@@ -691,6 +694,7 @@ class MailRepository(
         _snoozedCount.value =
             runSuspendCatching { gateway.pendingReminders().size }
                 .getOrDefault(_snoozedCount.value)
+        notifyReminderAlarm()
         val inboxIds =
             effectiveMailboxes
                 .asSequence()
@@ -1849,12 +1853,14 @@ class MailRepository(
     ) = withContext(ioDispatcher) {
         gateway.setReminder(emailId, remindAt)
         refreshMailboxesAndSnoozedCount()
+        notifyReminderAlarm()
     }
 
     suspend fun clearThreadReminders(threadId: String): List<String> =
         withContext(ioDispatcher) {
             val cleared = gateway.clearThreadReminders(threadId)
             refreshMailboxesAndSnoozedCount()
+            notifyReminderAlarm()
             cleared
         }
 
@@ -1864,8 +1870,33 @@ class MailRepository(
             if (surfaced.isNotEmpty()) {
                 refreshMailboxesAndSnoozedCount()
             }
+            notifyReminderAlarm()
             surfaced
         }
+
+    suspend fun surfaceDueReminderDetails(): List<DueReminder> =
+        withContext(ioDispatcher) {
+            val due = gateway.surfaceDueReminderDetails()
+            if (due.isNotEmpty()) {
+                refreshMailboxesAndSnoozedCount()
+            }
+            notifyReminderAlarm()
+            due
+        }
+
+    suspend fun acknowledgeReminderNotifications(emailIds: List<String>) =
+        withContext(ioDispatcher) {
+            if (emailIds.isEmpty()) return@withContext
+            gateway.acknowledgeReminderNotifications(emailIds)
+        }
+
+    suspend fun nextReminderAt(): Long? = withContext(ioDispatcher) { gateway.nextReminderAt() }
+
+    private suspend fun notifyReminderAlarm() {
+        val callback = onReminderChanged ?: return
+        val nextAt = runSuspendCatching { gateway.nextReminderAt() }.getOrNull()
+        callback(nextAt)
+    }
 
     suspend fun threadReminder(
         mailboxId: String,
@@ -1955,6 +1986,9 @@ class MailRepository(
         if (replaceOutboxOpId != null) {
             notifyScheduledSendAlarm()
         }
+        if (draft.followUpAt != null) {
+            notifyReminderAlarm()
+        }
         _sendQueuedEvents.tryEmit(Unit)
     }
 
@@ -2015,6 +2049,9 @@ class MailRepository(
             }
             refreshOutboxInternal()
             notifyScheduledSendAlarm()
+            if (draft.followUpAt != null) {
+                notifyReminderAlarm()
+            }
             _scheduledSendEvents.tryEmit(
                 ScheduledSendEvent(
                     opId = opId,
@@ -2052,6 +2089,7 @@ class MailRepository(
             awaitSecretsUnlocked()
             gateway.drainDueSends(budgetMs)
             refreshOutboxInternal()
+            notifyReminderAlarm()
         }
 
     suspend fun retryOutboxMessage(opId: String) =
