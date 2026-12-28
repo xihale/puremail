@@ -56,6 +56,7 @@ import top.xihale.puremail.ui.components.StationeryDialog
 import top.xihale.puremail.ui.components.StationeryInputShape
 import top.xihale.puremail.ui.components.StationeryModalBottomSheet
 import top.xihale.puremail.ui.components.StationeryPillButton
+import top.xihale.puremail.ui.components.StationerySheetTitle
 import top.xihale.puremail.ui.components.StationeryTextField
 import top.xihale.puremail.ui.components.editorialHairlineColor
 import top.xihale.puremail.ui.components.stationeryTextFieldColors
@@ -110,34 +111,29 @@ internal fun TemplatesPickerSheet(
                     .navigationBarsPadding()
                     .padding(horizontal = 20.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = stringResource(R.string.templates_sheet_title),
-                    style =
-                        MaterialTheme.typography.headlineSmall.copy(
-                            fontWeight = FontWeight.SemiBold,
-                        ),
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                TextButton(
-                    onClick = {
-                        dismiss(onManageTemplates)
-                    },
-                ) {
-                    Text(
-                        text = stringResource(R.string.templates_manage),
-                        style =
-                            MaterialTheme.typography.labelLarge.copy(
-                                fontWeight = FontWeight.SemiBold,
-                            ),
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                }
-            }
+            StationerySheetTitle(
+                title = stringResource(R.string.templates_sheet_title),
+                style =
+                    MaterialTheme.typography.headlineSmall.copy(
+                        fontWeight = FontWeight.SemiBold,
+                    ),
+                trailing = {
+                    TextButton(
+                        onClick = {
+                            dismiss(onManageTemplates)
+                        },
+                    ) {
+                        Text(
+                            text = stringResource(R.string.templates_manage),
+                            style =
+                                MaterialTheme.typography.labelLarge.copy(
+                                    fontWeight = FontWeight.SemiBold,
+                                ),
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                },
+            )
 
             Spacer(modifier = Modifier.height(10.dp))
 
@@ -364,13 +360,12 @@ internal fun TemplatePlaceholderFillSheet(
                     .padding(horizontal = 20.dp)
                     .padding(bottom = 16.dp),
         ) {
-            Text(
-                text = stringResource(R.string.templates_fill_placeholders_title),
+            StationerySheetTitle(
+                title = stringResource(R.string.templates_fill_placeholders_title),
                 style =
                     MaterialTheme.typography.headlineSmall.copy(
                         fontWeight = FontWeight.SemiBold,
                     ),
-                color = MaterialTheme.colorScheme.onSurface,
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(

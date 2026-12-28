@@ -98,6 +98,7 @@ import top.xihale.puremail.ui.components.StationeryModalBottomSheet
 import top.xihale.puremail.ui.components.StationeryPrimaryButton
 import top.xihale.puremail.ui.components.StationeryTileShape
 import top.xihale.puremail.ui.components.iconRes
+import top.xihale.puremail.ui.components.politeLiveRegion
 import top.xihale.puremail.ui.components.rememberSyncedTextFieldState
 import top.xihale.puremail.ui.components.thingsPaperBorder
 import top.xihale.puremail.ui.components.thingsPaperShadowElevation
@@ -1883,7 +1884,7 @@ private fun ConnectionDiagnosticsCard(diagnostics: ConnectionDiagnosticsUi) {
 }
 
 @Composable
-private fun DiagnosticStageRow(row: DiagnosticStageRowUi) {
+internal fun DiagnosticStageRow(row: DiagnosticStageRowUi) {
     val containerColor =
         when (row.tone) {
             DiagnosticRowTone.VERIFIED -> MaterialTheme.colorScheme.tertiaryContainer
@@ -1936,6 +1937,7 @@ private fun DiagnosticStageRow(row: DiagnosticStageRowUi) {
                 .fillMaxWidth()
                 .clip(StationeryIconBadgeShape)
                 .background(containerColor)
+                .politeLiveRegion(mergeDescendants = true)
                 .padding(horizontal = 12.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.Top,

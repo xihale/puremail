@@ -44,6 +44,7 @@ import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.theme.accountColorFromArgb
 import top.xihale.puremail.ui.components.StationeryMinTouchTarget
 import top.xihale.puremail.ui.components.StationeryModalBottomSheet
+import top.xihale.puremail.ui.components.StationerySheetTitle
 import top.xihale.puremail.ui.components.thingsPaperBorder
 import top.xihale.puremail.ui.components.thingsSheetItemContainerColor
 import top.xihale.puremail.ui.icons.AttachFile
@@ -122,10 +123,8 @@ internal fun FiltersSheetContent(
     Column(
         modifier = modifier.fillMaxWidth(),
     ) {
-        Text(
-            text = stringResource(R.string.filter_title),
-            style = MaterialTheme.typography.headlineSmall,
-            color = MaterialTheme.colorScheme.onSurface,
+        StationerySheetTitle(
+            title = stringResource(R.string.filter_title),
             modifier =
                 Modifier
                     .fillMaxWidth()

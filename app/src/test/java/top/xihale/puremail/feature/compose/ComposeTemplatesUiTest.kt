@@ -1,11 +1,17 @@
 package top.xihale.puremail.feature.compose
 
+import android.content.Context
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.isHeading
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -13,6 +19,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import top.xihale.puremail.R
 import top.xihale.puremail.core.EmailTemplate
 
 @RunWith(RobolectricTestRunner::class)
@@ -47,8 +54,11 @@ class ComposeTemplatesUiTest {
             }
         }
 
-        composeRule.onNodeWithText("Templates").assertIsDisplayed()
-        composeRule.onNodeWithText("Manage").assertIsDisplayed()
+        composeRule.onNodeWithText("Templates").assertIsDisplayed().assert(isHeading())
+        composeRule
+            .onNodeWithText("Manage")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Heading))
         composeRule.onNodeWithText("Save draft as template").assertIsDisplayed()
         composeRule.onNodeWithText("Meeting Follow-Up").assertIsDisplayed()
         composeRule.onNodeWithText("{{first_name}}").assertIsDisplayed()
@@ -80,5 +90,32 @@ class ComposeTemplatesUiTest {
         composeRule.onNodeWithText("Manage").performSemanticsAction(SemanticsActions.OnClick)
         composeRule.waitForIdle()
         assertTrue(manageTapped)
+    }
+
+    @Test
+    fun templatePlaceholderFillSheet_exposesHeadingOnTitle() {
+        val template =
+            EmailTemplate(
+                id = "2",
+                title = "Intro",
+                subject = "Hello {{name}}",
+                body = "Nice to meet you, {{name}}.",
+            )
+
+        composeRule.setContent {
+            MaterialTheme {
+                TemplatePlaceholderFillSheet(
+                    template = template,
+                    onInsert = {},
+                    onDismiss = {},
+                )
+            }
+        }
+
+        val title =
+            ApplicationProvider
+                .getApplicationContext<Context>()
+                .getString(R.string.templates_fill_placeholders_title)
+        composeRule.onNodeWithText(title).assertIsDisplayed().assert(isHeading())
     }
 }

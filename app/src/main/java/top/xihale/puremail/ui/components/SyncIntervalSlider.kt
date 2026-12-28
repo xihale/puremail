@@ -222,7 +222,8 @@ fun SyncIntervalSlider(
                 modifier =
                     Modifier
                         .fillMaxWidth()
-                        .padding(top = OpenMailboxSpacing.md),
+                        .padding(top = OpenMailboxSpacing.md)
+                        .politeLiveRegion(mergeDescendants = true),
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),

@@ -106,6 +106,7 @@ import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
@@ -3342,7 +3343,7 @@ private fun SheetPaperItem(
 }
 
 @Composable
-private fun PinnedSectionHeader(
+internal fun PinnedSectionHeader(
     count: Int,
     expanded: Boolean,
     onToggle: () -> Unit,
@@ -3367,8 +3368,10 @@ private fun PinnedSectionHeader(
             modifier
                 .fillMaxWidth()
                 .heightIn(min = StationeryMinTouchTarget)
-                .semantics { stateDescription = stateDesc }
-                .clickable(role = Role.Button, onClick = onToggle)
+                .semantics {
+                    heading()
+                    stateDescription = stateDesc
+                }.clickable(role = Role.Button, onClick = onToggle)
                 .padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.xs),
     ) {
         Icon(

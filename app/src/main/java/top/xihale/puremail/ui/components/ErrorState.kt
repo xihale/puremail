@@ -84,22 +84,27 @@ fun ErrorState(
 
         Spacer(modifier = Modifier.height(OpenMailboxSpacing.xl))
 
-        Text(
-            text = title,
-            style = MaterialTheme.typography.headlineSmall,
-            color = MaterialTheme.colorScheme.onSurface,
-            textAlign = TextAlign.Center,
-        )
-
-        if (!message.isNullOrBlank()) {
-            Spacer(modifier = Modifier.height(OpenMailboxSpacing.sm))
+        Column(
+            modifier = Modifier.politeLiveRegion(mergeDescendants = true),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
             Text(
-                text = message,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                text = title,
+                style = MaterialTheme.typography.headlineSmall,
+                color = MaterialTheme.colorScheme.onSurface,
                 textAlign = TextAlign.Center,
-                modifier = Modifier.widthIn(max = 280.dp),
             )
+
+            if (!message.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(OpenMailboxSpacing.sm))
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.widthIn(max = 280.dp),
+                )
+            }
         }
 
         Spacer(modifier = Modifier.height(OpenMailboxSpacing.xl))
@@ -189,7 +194,10 @@ fun InlineErrorBanner(
                 color = MaterialTheme.colorScheme.onErrorContainer,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
+                modifier =
+                    Modifier
+                        .weight(1f)
+                        .politeLiveRegion(),
             )
             TextButton(
                 onClick = onRetry,

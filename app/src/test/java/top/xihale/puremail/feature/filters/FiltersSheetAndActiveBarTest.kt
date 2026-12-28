@@ -7,8 +7,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.isHeading
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -112,7 +114,7 @@ class FiltersSheetAndActiveBarTest {
             }
         }
 
-        composeRule.onNodeWithText("Filter conversations").assertIsDisplayed()
+        composeRule.onNodeWithText("Filter conversations").assertIsDisplayed().assert(isHeading())
         composeRule
             .onNodeWithText("Reset")
             .assertIsDisplayed()

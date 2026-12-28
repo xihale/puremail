@@ -25,6 +25,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import top.xihale.puremail.R
 import top.xihale.puremail.data.TimeFormatPreference
@@ -34,6 +36,7 @@ import top.xihale.puremail.ui.components.FutureDateTimePickerDialogs
 import top.xihale.puremail.ui.components.FutureTimeValidationMode
 import top.xihale.puremail.ui.components.StationeryInputShape
 import top.xihale.puremail.ui.components.StationeryModalBottomSheet
+import top.xihale.puremail.ui.components.StationerySheetTitle
 import top.xihale.puremail.ui.components.rememberStationerySheetState
 import top.xihale.puremail.ui.components.thingsPaperBorder
 import top.xihale.puremail.ui.components.thingsPaperShadowElevation
@@ -118,8 +121,8 @@ fun RemindSheet(
                     .padding(bottom = OpenMailboxSpacing.xl),
             verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
         ) {
-            Text(
-                text =
+            StationerySheetTitle(
+                title =
                     stringResource(
                         when {
                             mode == RemindSheetMode.FOLLOW_UP -> R.string.follow_up_sheet_title
@@ -127,8 +130,6 @@ fun RemindSheet(
                             else -> R.string.remind_title
                         },
                     ),
-                style = MaterialTheme.typography.headlineSmall,
-                color = MaterialTheme.colorScheme.onSurface,
             )
             Spacer(modifier = Modifier.height(OpenMailboxSpacing.xs))
 
@@ -214,7 +215,7 @@ fun RemindSheet(
 }
 
 @Composable
-private fun RemindOptionRow(
+internal fun RemindOptionRow(
     icon: ImageVector,
     title: String,
     subtitle: String,
@@ -232,7 +233,10 @@ private fun RemindOptionRow(
             },
         border = if (selected) null else thingsPaperBorder(),
         shadowElevation = if (selected) 0.dp else thingsPaperShadowElevation(),
-        modifier = Modifier.fillMaxWidth(),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .semantics { this.selected = selected },
     ) {
         Row(
             modifier =
