@@ -17,6 +17,10 @@ import org.junit.Before
 import org.junit.Test
 import top.xihale.puremail.R
 import top.xihale.puremail.core.Category
+import top.xihale.puremail.core.ConnectionStageErrorKind
+import top.xihale.puremail.core.ConnectionStageOutcome
+import top.xihale.puremail.core.ConnectionStageStatus
+import top.xihale.puremail.core.ConnectionTestResult
 import top.xihale.puremail.core.DeliveryMode
 import top.xihale.puremail.core.FakeMailCoreGateway
 import top.xihale.puremail.core.MailCoreException
@@ -35,7 +39,11 @@ import top.xihale.puremail.data.ThemePreference
 import top.xihale.puremail.data.TimeFormatPreference
 import top.xihale.puremail.data.UndoManager
 import top.xihale.puremail.data.UserSettings
+import top.xihale.puremail.feature.accounts.DiagnosticRowTone
 import top.xihale.puremail.feature.settings.SettingsViewModel
+import top.xihale.puremail.feature.settings.parseValidServerPort
+import top.xihale.puremail.feature.settings.syncDefaultImapPort
+import top.xihale.puremail.feature.settings.syncDefaultSmtpPort
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SettingsViewModelTest {
@@ -476,5 +484,228 @@ class SettingsViewModelTest {
             assertFalse(settings.settings.value.pushEnabled)
             assertFalse(settings.settings.value.backgroundSyncEnabled)
             assertFalse(gateway.backgroundWatchEnabled)
+        }
+
+    @Test
+    fun `updateServers forwards smtpSecret independently from imap secret`() =
+        runTest(testDispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val secrets = InMemorySecretStore()
+            secrets.putAccountSecret("acc-1", "existing-imap-secret")
+            val settings = InMemorySettingsRepository()
+            val repo =
+                MailRepository(
+                    gateway = gateway,
+                    secretStore = secrets,
+                    settingsRepository = settings,
+                    undoManager = UndoManager(backgroundScope),
+                    scope = backgroundScope,
+                    ioDispatcher = testDispatcher,
+                )
+            repo.boot()
+            advanceUntilIdle()
+
+            val vm = SettingsViewModel(repo, settings)
+            val collectJob = backgroundScope.launch { vm.uiState.collect {} }
+            advanceUntilIdle()
+
+            vm.updateServers(
+                accountId = "acc-1",
+                servers =
+                    ServerConfig(
+                        imap = ServerEndpoint("imap.fastmail.com", 993, Security.TLS),
+                        smtp = ServerEndpoint("smtp.fastmail.com", 587, Security.START_TLS),
+                        username = "alex@fastmail.com",
+                        smtpUsername = "relay@fastmail.com",
+                    ),
+                secret = null,
+                smtpSecret = "rotated-smtp-secret",
+            )
+            advanceUntilIdle()
+
+            assertEquals("existing-imap-secret", secrets.getAccountSecret("acc-1"))
+            assertEquals("rotated-smtp-secret", secrets.getSmtpSecret("acc-1"))
+            assertEquals(
+                "relay@fastmail.com",
+                repo.accounts.value
+                    .first { it.id == "acc-1" }
+                    .smtpUsername,
+            )
+            assertEquals(R.string.settings_status_servers_saved, vm.uiState.value.statusMessageRes)
+            assertNull(vm.uiState.value.errorRes)
+
+            collectJob.cancel()
+        }
+
+    @Test
+    fun `server port validation enforces 1 to 65535 bounds and rejects invalid updates`() =
+        runTest(testDispatcher) {
+            assertNull(parseValidServerPort(""))
+            assertNull(parseValidServerPort("   "))
+            assertNull(parseValidServerPort("0"))
+            assertNull(parseValidServerPort("65536"))
+            assertNull(parseValidServerPort("70000"))
+            assertNull(parseValidServerPort("abc"))
+            assertEquals(1, parseValidServerPort("1"))
+            assertEquals(993, parseValidServerPort("993"))
+            assertEquals(65535, parseValidServerPort("65535"))
+
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settings = InMemorySettingsRepository()
+            val repo =
+                MailRepository(
+                    gateway = gateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settings,
+                    undoManager = UndoManager(backgroundScope),
+                    scope = backgroundScope,
+                    ioDispatcher = testDispatcher,
+                )
+            repo.boot()
+            advanceUntilIdle()
+
+            val vm = SettingsViewModel(repo, settings)
+            val collectJob = backgroundScope.launch { vm.uiState.collect {} }
+            advanceUntilIdle()
+
+            vm.updateServers(
+                accountId = "acc-1",
+                servers =
+                    ServerConfig(
+                        imap = ServerEndpoint("imap.fastmail.com", 0, Security.TLS),
+                        smtp = ServerEndpoint("smtp.fastmail.com", 465, Security.TLS),
+                        username = "alex@fastmail.com",
+                    ),
+            )
+            advanceUntilIdle()
+            assertEquals(R.string.account_error_valid_imap_port, vm.uiState.value.errorRes)
+
+            vm.updateServers(
+                accountId = "acc-1",
+                servers =
+                    ServerConfig(
+                        imap = ServerEndpoint("imap.fastmail.com", 993, Security.TLS),
+                        smtp = ServerEndpoint("smtp.fastmail.com", 65536, Security.TLS),
+                        username = "alex@fastmail.com",
+                    ),
+            )
+            advanceUntilIdle()
+            assertEquals(R.string.account_error_valid_smtp_port, vm.uiState.value.errorRes)
+
+            collectJob.cancel()
+        }
+
+    @Test
+    fun `default port sync swaps standard ports on security toggle and preserves custom ports`() {
+        assertEquals("143", syncDefaultImapPort("993", Security.START_TLS))
+        assertEquals("993", syncDefaultImapPort("143", Security.TLS))
+        assertEquals("1993", syncDefaultImapPort("1993", Security.START_TLS))
+        assertEquals("1993", syncDefaultImapPort("1993", Security.TLS))
+
+        assertEquals("587", syncDefaultSmtpPort("465", Security.START_TLS))
+        assertEquals("465", syncDefaultSmtpPort("587", Security.TLS))
+        assertEquals("2525", syncDefaultSmtpPort("2525", Security.START_TLS))
+        assertEquals("2525", syncDefaultSmtpPort("2525", Security.TLS))
+    }
+
+    @Test
+    fun `testExistingAccountConnection falls back to SecretStore and populates per-stage diagnostics`() =
+        runTest(testDispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            var capturedSecret: String? = null
+            var capturedSmtpSecret: String? = null
+            gateway.testConnectionHandler = { _, _, secret, smtpSecret ->
+                capturedSecret = secret
+                capturedSmtpSecret = smtpSecret
+                ConnectionTestResult(
+                    imap = ConnectionStageOutcome(status = ConnectionStageStatus.AUTHENTICATED),
+                    smtp =
+                        ConnectionStageOutcome(
+                            status = ConnectionStageStatus.FAILED,
+                            errorKind = ConnectionStageErrorKind.AUTH,
+                        ),
+                    oauthIssuer = null,
+                )
+            }
+            val secrets = InMemorySecretStore()
+            secrets.putAccountSecret("acc-1", "stored-imap-pass")
+            secrets.putSmtpSecret("acc-1", "stored-smtp-pass")
+            val settings = InMemorySettingsRepository()
+            val repo =
+                MailRepository(
+                    gateway = gateway,
+                    secretStore = secrets,
+                    settingsRepository = settings,
+                    undoManager = UndoManager(backgroundScope),
+                    scope = backgroundScope,
+                    ioDispatcher = testDispatcher,
+                )
+            repo.boot()
+            advanceUntilIdle()
+
+            val vm = SettingsViewModel(repo, settings)
+            val collectJob = backgroundScope.launch { vm.uiState.collect {} }
+            advanceUntilIdle()
+
+            val servers =
+                ServerConfig(
+                    imap = ServerEndpoint("imap.fastmail.com", 993, Security.TLS),
+                    smtp = ServerEndpoint("smtp.fastmail.com", 587, Security.START_TLS),
+                    username = "alex@fastmail.com",
+                    smtpUsername = "relay@fastmail.com",
+                )
+
+            // Blank password inputs fall back to SecretStore
+            vm.testExistingAccountConnection(
+                accountId = "acc-1",
+                email = "alex@fastmail.com",
+                servers = servers,
+                secret = "",
+                smtpSecret = "",
+                useSeparateSmtpCredentials = true,
+            )
+            advanceUntilIdle()
+
+            assertEquals("stored-imap-pass", capturedSecret)
+            assertEquals("stored-smtp-pass", capturedSmtpSecret)
+            assertFalse(vm.uiState.value.isTestingConnection)
+            val diagnostics = vm.uiState.value.connectionDiagnostics!!
+            assertEquals(DiagnosticRowTone.VERIFIED, diagnostics.imap.tone)
+            assertEquals(DiagnosticRowTone.FAILED, diagnostics.smtp.tone)
+            assertEquals(R.string.account_diag_hint_auth, diagnostics.smtp.hintText?.resId)
+
+            // Entered SMTP password overrides stored SMTP secret while IMAP keeps stored secret
+            vm.testExistingAccountConnection(
+                accountId = "acc-1",
+                email = "alex@fastmail.com",
+                servers = servers,
+                secret = null,
+                smtpSecret = "override-smtp-pass",
+                useSeparateSmtpCredentials = true,
+            )
+            advanceUntilIdle()
+
+            assertEquals("stored-imap-pass", capturedSecret)
+            assertEquals("override-smtp-pass", capturedSmtpSecret)
+
+            // Disabling separate SMTP credentials passes null smtpSecret
+            vm.testExistingAccountConnection(
+                accountId = "acc-1",
+                email = "alex@fastmail.com",
+                servers = servers.copy(smtpUsername = null),
+                secret = null,
+                smtpSecret = null,
+                useSeparateSmtpCredentials = false,
+            )
+            advanceUntilIdle()
+
+            assertEquals("stored-imap-pass", capturedSecret)
+            assertNull(capturedSmtpSecret)
+
+            vm.clearConnectionDiagnostics()
+            advanceUntilIdle()
+            assertNull(vm.uiState.value.connectionDiagnostics)
+
+            collectJob.cancel()
         }
 }

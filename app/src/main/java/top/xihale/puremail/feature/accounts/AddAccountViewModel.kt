@@ -678,7 +678,7 @@ class AddAccountViewModel(
                     smtpSecret = smtpSecret,
                 )
             }.onSuccess { result ->
-                val diagnostics = buildDiagnosticsUi(servers, result)
+                val diagnostics = buildConnectionDiagnosticsUi(servers, result)
                 _uiState.update {
                     it.copy(
                         activeOp = null,
@@ -703,110 +703,6 @@ class AddAccountViewModel(
             }
         }
     }
-
-    private fun buildDiagnosticsUi(
-        servers: ServerConfig,
-        result: ConnectionTestResult,
-    ): ConnectionDiagnosticsUi =
-        ConnectionDiagnosticsUi(
-            imap =
-                buildStageRowUi(
-                    isImap = true,
-                    endpoint = servers.imap,
-                    outcome = result.imap,
-                    oauthSupported = result.oauthIssuer != null,
-                ),
-            smtp =
-                buildStageRowUi(
-                    isImap = false,
-                    endpoint = servers.smtp,
-                    outcome = result.smtp,
-                    oauthSupported = false,
-                ),
-            oauthIssuer = result.oauthIssuer,
-        )
-
-    private fun buildStageRowUi(
-        isImap: Boolean,
-        endpoint: ServerEndpoint,
-        outcome: ConnectionStageOutcome,
-        oauthSupported: Boolean,
-    ): DiagnosticStageRowUi {
-        val tone =
-            when (outcome.status) {
-                ConnectionStageStatus.AUTHENTICATED -> DiagnosticRowTone.VERIFIED
-                ConnectionStageStatus.REACHABLE -> DiagnosticRowTone.NEUTRAL
-                ConnectionStageStatus.FAILED -> DiagnosticRowTone.FAILED
-            }
-        val titleRes =
-            when (outcome.status) {
-                ConnectionStageStatus.AUTHENTICATED -> {
-                    if (isImap) R.string.account_diag_imap_verified else R.string.account_diag_smtp_verified
-                }
-
-                ConnectionStageStatus.REACHABLE -> {
-                    if (isImap) R.string.account_diag_imap_reachable else R.string.account_diag_smtp_reachable
-                }
-
-                ConnectionStageStatus.FAILED -> {
-                    if (isImap) R.string.account_diag_imap_failed else R.string.account_diag_smtp_failed
-                }
-            }
-        val hintText =
-            if (outcome.status == ConnectionStageStatus.FAILED) {
-                LocalizedText(hintResForErrorKind(outcome.errorKind))
-            } else {
-                null
-            }
-        val detailText =
-            when (outcome.status) {
-                ConnectionStageStatus.AUTHENTICATED -> {
-                    LocalizedText(
-                        R.string.account_diag_detail_login_ok,
-                        listOf(endpoint.host, endpoint.port),
-                    )
-                }
-
-                ConnectionStageStatus.REACHABLE -> {
-                    LocalizedText(
-                        if (isImap && oauthSupported) {
-                            R.string.account_diag_detail_oauth_unverified
-                        } else {
-                            R.string.account_diag_detail_unverified
-                        },
-                        listOf(endpoint.host, endpoint.port),
-                    )
-                }
-
-                ConnectionStageStatus.FAILED -> {
-                    LocalizedText(
-                        R.string.account_diag_detail_failed,
-                        listOf(endpoint.host, endpoint.port),
-                    )
-                }
-            }
-        return DiagnosticStageRowUi(
-            status = outcome.status,
-            tone = tone,
-            host = endpoint.host,
-            port = endpoint.port,
-            titleText = LocalizedText(titleRes),
-            detailText = detailText,
-            hintText = hintText,
-        )
-    }
-
-    @StringRes
-    private fun hintResForErrorKind(kind: ConnectionStageErrorKind?): Int =
-        when (kind) {
-            ConnectionStageErrorKind.AUTH -> R.string.account_diag_hint_auth
-            ConnectionStageErrorKind.TIMEOUT -> R.string.account_diag_hint_timeout
-            ConnectionStageErrorKind.UNREACHABLE -> R.string.account_diag_hint_unreachable
-            ConnectionStageErrorKind.TLS -> R.string.account_diag_hint_tls
-            ConnectionStageErrorKind.SERVER -> R.string.account_diag_hint_server
-            ConnectionStageErrorKind.INVALID_INPUT -> R.string.account_diag_hint_invalid_input
-            ConnectionStageErrorKind.NETWORK, null -> R.string.account_diag_hint_network
-        }
 
     /**
      * Connects a manual IMAP/SMTP account and persists credentials securely via [MailRepository].
@@ -1018,3 +914,107 @@ class AddAccountViewModel(
             }
     }
 }
+
+internal fun buildConnectionDiagnosticsUi(
+    servers: ServerConfig,
+    result: ConnectionTestResult,
+): ConnectionDiagnosticsUi =
+    ConnectionDiagnosticsUi(
+        imap =
+            buildDiagnosticStageRowUi(
+                isImap = true,
+                endpoint = servers.imap,
+                outcome = result.imap,
+                oauthSupported = result.oauthIssuer != null,
+            ),
+        smtp =
+            buildDiagnosticStageRowUi(
+                isImap = false,
+                endpoint = servers.smtp,
+                outcome = result.smtp,
+                oauthSupported = false,
+            ),
+        oauthIssuer = result.oauthIssuer,
+    )
+
+private fun buildDiagnosticStageRowUi(
+    isImap: Boolean,
+    endpoint: ServerEndpoint,
+    outcome: ConnectionStageOutcome,
+    oauthSupported: Boolean,
+): DiagnosticStageRowUi {
+    val tone =
+        when (outcome.status) {
+            ConnectionStageStatus.AUTHENTICATED -> DiagnosticRowTone.VERIFIED
+            ConnectionStageStatus.REACHABLE -> DiagnosticRowTone.NEUTRAL
+            ConnectionStageStatus.FAILED -> DiagnosticRowTone.FAILED
+        }
+    val titleRes =
+        when (outcome.status) {
+            ConnectionStageStatus.AUTHENTICATED -> {
+                if (isImap) R.string.account_diag_imap_verified else R.string.account_diag_smtp_verified
+            }
+
+            ConnectionStageStatus.REACHABLE -> {
+                if (isImap) R.string.account_diag_imap_reachable else R.string.account_diag_smtp_reachable
+            }
+
+            ConnectionStageStatus.FAILED -> {
+                if (isImap) R.string.account_diag_imap_failed else R.string.account_diag_smtp_failed
+            }
+        }
+    val hintText =
+        if (outcome.status == ConnectionStageStatus.FAILED) {
+            LocalizedText(diagnosticHintResForErrorKind(outcome.errorKind))
+        } else {
+            null
+        }
+    val detailText =
+        when (outcome.status) {
+            ConnectionStageStatus.AUTHENTICATED -> {
+                LocalizedText(
+                    R.string.account_diag_detail_login_ok,
+                    listOf(endpoint.host, endpoint.port),
+                )
+            }
+
+            ConnectionStageStatus.REACHABLE -> {
+                LocalizedText(
+                    if (isImap && oauthSupported) {
+                        R.string.account_diag_detail_oauth_unverified
+                    } else {
+                        R.string.account_diag_detail_unverified
+                    },
+                    listOf(endpoint.host, endpoint.port),
+                )
+            }
+
+            ConnectionStageStatus.FAILED -> {
+                LocalizedText(
+                    R.string.account_diag_detail_failed,
+                    listOf(endpoint.host, endpoint.port),
+                )
+            }
+        }
+    return DiagnosticStageRowUi(
+        status = outcome.status,
+        tone = tone,
+        host = endpoint.host,
+        port = endpoint.port,
+        titleText = LocalizedText(titleRes),
+        detailText = detailText,
+        hintText = hintText,
+    )
+}
+
+@StringRes
+private fun diagnosticHintResForErrorKind(kind: ConnectionStageErrorKind?): Int =
+    when (kind) {
+        ConnectionStageErrorKind.AUTH -> R.string.account_diag_hint_auth
+        ConnectionStageErrorKind.TIMEOUT -> R.string.account_diag_hint_timeout
+        ConnectionStageErrorKind.UNREACHABLE -> R.string.account_diag_hint_unreachable
+        ConnectionStageErrorKind.TLS -> R.string.account_diag_hint_tls
+        ConnectionStageErrorKind.SERVER -> R.string.account_diag_hint_server
+        ConnectionStageErrorKind.INVALID_INPUT -> R.string.account_diag_hint_invalid_input
+        ConnectionStageErrorKind.NETWORK, null -> R.string.account_diag_hint_network
+    }
