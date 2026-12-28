@@ -1536,6 +1536,7 @@ impl Engine {
                         email_id,
                         indices: uncached,
                         directory,
+                        skip_cache_check: true,
                         reply,
                     })
                     .await?;

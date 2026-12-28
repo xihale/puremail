@@ -737,6 +737,141 @@ async fn fetch_section_uses_body_peek_section_and_enforces_max_bytes() {
 }
 
 #[tokio::test]
+async fn fetch_sections_batches_single_uid_fetch_handles_split_responses_and_isolates_max_bytes() {
+    use tokio::io::{AsyncBufReadExt, BufReader};
+
+    let (client_stream, server_stream) = tokio::io::duplex(8192);
+    let server = tokio::spawn(async move {
+        let (read_half, mut write_half) = tokio::io::split(server_stream);
+        let mut reader = BufReader::new(read_half);
+        write_half.write_all(b"* OK ready\r\n").await.unwrap();
+        let mut commands = Vec::new();
+        let mut line = String::new();
+        while reader.read_line(&mut line).await.unwrap() > 0 {
+            let trimmed = line.trim().to_owned();
+            let tag = trimmed.split_whitespace().next().unwrap_or("A0").to_owned();
+            commands.push(trimmed.clone());
+            if trimmed.contains("BODY.PEEK[2]<0.11> BODY.PEEK[3]<0.11> BODY.PEEK[4.1]<0.11>") {
+                // Split response across multiple untagged * FETCH lines, with section 3 oversized
+                // and an unrelated UID 999 response that must be ignored.
+                write_half
+                    .write_all(
+                        format!(
+                            "* 99 FETCH (UID 999 BODY[2]<0> {{5}}\r\nwrong)\r\n\
+                             * 1 FETCH (UID 42 BODY[2]<0> {{5}}\r\nalpha)\r\n\
+                             * 1 FETCH (UID 42 BODY[3]<0> {{11}}\r\n0123456789X BODY[4.1]<0> {{4}}\r\nbeta)\r\n\
+                             {tag} OK done\r\n"
+                        )
+                        .as_bytes(),
+                    )
+                    .await
+                    .unwrap();
+            } else if trimmed.contains("BODY.PEEK[2] BODY.PEEK[3]") {
+                write_half
+                    .write_all(
+                        format!(
+                            "* 1 FETCH (UID 42 BODY[2] {{5}}\r\ngamma BODY[3] {{5}}\r\ndelta)\r\n\
+                             {tag} OK done\r\n"
+                        )
+                        .as_bytes(),
+                    )
+                    .await
+                    .unwrap();
+            } else {
+                write_half
+                    .write_all(format!("{tag} OK done\r\n").as_bytes())
+                    .await
+                    .unwrap();
+            }
+            line.clear();
+        }
+        commands
+    });
+
+    let client = async_imap::Client::new(client_stream);
+    let mut session = client.login("user", "pass").await.unwrap();
+    let mut poisoned = false;
+
+    // Duplicate section "2" is deduplicated while preserving order.
+    let results = fetch_sections_on_session(
+        &mut session,
+        &mut poisoned,
+        42,
+        &["2", "3", "2", "4.1"],
+        10,
+        NETWORK_TIMEOUT,
+    )
+    .await
+    .unwrap();
+    assert!(!poisoned);
+    assert_eq!(results.len(), 3);
+    assert_eq!(results["2"].as_ref().unwrap(), b"alpha");
+    assert!(
+        matches!(results["3"], Err(Error::Server(ref m)) if m.contains("maximum size")),
+        "{:?}",
+        results["3"]
+    );
+    assert_eq!(results["4.1"].as_ref().unwrap(), b"beta");
+
+    // Non-partial mode omits <0.limit>.
+    let non_partial = fetch_sections_with_mode(
+        &mut session,
+        &mut poisoned,
+        42,
+        &["2", "3"],
+        10,
+        NETWORK_TIMEOUT,
+        false,
+    )
+    .await
+    .unwrap();
+    assert!(!poisoned);
+    assert_eq!(non_partial["2"].as_ref().unwrap(), b"gamma");
+    assert_eq!(non_partial["3"].as_ref().unwrap(), b"delta");
+
+    // Empty section list sends no command.
+    let empty =
+        fetch_sections_on_session(&mut session, &mut poisoned, 42, &[], 10, NETWORK_TIMEOUT)
+            .await
+            .unwrap();
+    assert!(empty.is_empty());
+
+    // Invalid section token is rejected before sending any command.
+    let invalid = fetch_sections_on_session(
+        &mut session,
+        &mut poisoned,
+        42,
+        &["2", "3] BAD"],
+        10,
+        NETWORK_TIMEOUT,
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(invalid, Error::InvalidInput(_)), "{invalid:?}");
+
+    drop(session);
+    let commands = server.await.unwrap();
+    assert!(
+        commands.iter().any(|c| {
+            c.contains(
+                "UID FETCH 42 (UID BODY.PEEK[2]<0.11> BODY.PEEK[3]<0.11> BODY.PEEK[4.1]<0.11>)",
+            )
+        }),
+        "expected single multi-section UID FETCH command, got {commands:?}"
+    );
+    assert!(
+        commands
+            .iter()
+            .any(|c| c.contains("UID FETCH 42 (UID BODY.PEEK[2] BODY.PEEK[3])")),
+        "expected non-partial multi-section UID FETCH command, got {commands:?}"
+    );
+    assert!(
+        !commands.iter().any(|c| c.contains("BAD")),
+        "invalid section must not be sent over wire, got {commands:?}"
+    );
+}
+
+#[tokio::test]
 async fn empty_uid_search_sends_zero_noop_commands() {
     use tokio::io::{AsyncBufReadExt, BufReader};
 

@@ -1388,6 +1388,18 @@ impl AttachmentFetchClient for MockImapAttachmentClient {
             .await
     }
 
+    async fn fetch_sections(
+        &mut self,
+        _remote_name: &str,
+        uid: u32,
+        sections: &[&str],
+    ) -> Result<HashMap<String, Result<Vec<u8>>>> {
+        self.ensure_session()
+            .await
+            .fetch_sections(uid, sections)
+            .await
+    }
+
     async fn fetch_raw(&mut self, _remote_name: &str, uid: u32) -> Result<Vec<u8>> {
         self.ensure_session().await.fetch_raw(uid).await
     }
@@ -1451,18 +1463,36 @@ async fn spawn_mock_imap_connection(
                             send(&mut write_half, &stats, head.as_bytes()).await;
                             send(&mut write_half, &stats, &msg.raw).await;
                             send(&mut write_half, &stats, tail.as_bytes()).await;
-                        } else if let Some(start) = rest.find("BODY.PEEK[") {
-                            let after = &trimmed[start + "BODY.PEEK[".len()..];
-                            let section = after.split(']').next().unwrap_or("");
+                        } else if rest.contains("BODY.PEEK[") {
+                            let mut requested_sections = Vec::new();
+                            let mut search_offset = 0;
+                            while let Some(pos) = rest[search_offset..].find("BODY.PEEK[") {
+                                let abs_start = search_offset + pos + "BODY.PEEK[".len();
+                                let after = &trimmed[abs_start..];
+                                if let Some(end) = after.find(']') {
+                                    requested_sections.push(&after[..end]);
+                                    search_offset = abs_start + end + 1;
+                                } else {
+                                    break;
+                                }
+                            }
                             stats.lock().await.section_fetches += 1;
-                            if let Some(data) = msg.sections.get(section) {
-                                let head = format!(
-                                    "* 1 FETCH (UID {uid} BODY[{section}]<0> {{{}}}\r\n",
-                                    data.len()
-                                );
-                                let tail = format!(")\r\n{tag} OK FETCH completed\r\n");
+                            let found: Vec<(&str, &Vec<u8>)> = requested_sections
+                                .into_iter()
+                                .filter_map(|section| {
+                                    msg.sections.get(section).map(|data| (section, data))
+                                })
+                                .collect();
+                            if !found.is_empty() {
+                                let head = format!("* 1 FETCH (UID {uid}");
                                 send(&mut write_half, &stats, head.as_bytes()).await;
-                                send(&mut write_half, &stats, data).await;
+                                for (section, data) in found {
+                                    let part_head =
+                                        format!(" BODY[{section}]<0> {{{}}}\r\n", data.len());
+                                    send(&mut write_half, &stats, part_head.as_bytes()).await;
+                                    send(&mut write_half, &stats, data).await;
+                                }
+                                let tail = format!(")\r\n{tag} OK FETCH completed\r\n");
                                 send(&mut write_half, &stats, tail.as_bytes()).await;
                             } else {
                                 let resp = format!("{tag} NO section not found\r\n");
@@ -2155,7 +2185,7 @@ Content-Transfer-Encoding: 8bit\r\n\r\n"
         batch_elapsed,
     );
     assert_eq!(batch_stats.bodystructure_fetches, 1);
-    assert_eq!(batch_stats.section_fetches, 5);
+    assert_eq!(batch_stats.section_fetches, 1);
     assert_eq!(batch_stats.raw_fetches, 0);
 
     let _ = std::fs::remove_dir_all(&seq_dir);
@@ -2240,6 +2270,21 @@ async fn save_attachments_isolates_max_size_and_propagates_auth_and_network_erro
                 .get(section)
                 .cloned()
                 .unwrap_or(Err(Error::NotFound))
+        }
+
+        async fn fetch_sections(
+            &mut self,
+            _remote_name: &str,
+            _uid: u32,
+            sections: &[&str],
+        ) -> Result<HashMap<String, Result<Vec<u8>>>> {
+            let mut out = HashMap::with_capacity(sections.len());
+            for &section in sections {
+                if let Some(res) = self.section_results.get(section) {
+                    out.insert(section.to_owned(), res.clone());
+                }
+            }
+            Ok(out)
         }
 
         async fn fetch_raw(&mut self, _remote_name: &str, _uid: u32) -> Result<Vec<u8>> {
@@ -2341,6 +2386,243 @@ Content-Type: multipart/mixed; boundary=\"e\"\r\n\r\n\
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&dir_auth);
     let _ = std::fs::remove_dir_all(&dir_net);
+}
+
+#[tokio::test]
+async fn save_attachments_chunks_by_byte_budget_and_handles_partial_batch_fallback() {
+    struct ChunkingStubClient {
+        parts: Vec<BodyPart>,
+        batch_calls: Vec<Vec<String>>,
+        single_calls: Vec<String>,
+        raw_calls: usize,
+        raw: Vec<u8>,
+        section_data: HashMap<String, Vec<u8>>,
+        omit_from_batch: HashSet<String>,
+        fail_batch_with: Option<Error>,
+    }
+
+    impl AttachmentFetchClient for ChunkingStubClient {
+        async fn fetch_body_structure(
+            &mut self,
+            _remote_name: &str,
+            _uid: u32,
+        ) -> Result<Option<Vec<BodyPart>>> {
+            Ok(Some(self.parts.clone()))
+        }
+
+        async fn fetch_section(
+            &mut self,
+            _remote_name: &str,
+            _uid: u32,
+            section: &str,
+        ) -> Result<Vec<u8>> {
+            self.single_calls.push(section.to_owned());
+            self.section_data
+                .get(section)
+                .cloned()
+                .ok_or(Error::NotFound)
+        }
+
+        async fn fetch_sections(
+            &mut self,
+            _remote_name: &str,
+            _uid: u32,
+            sections: &[&str],
+        ) -> Result<HashMap<String, Result<Vec<u8>>>> {
+            self.batch_calls
+                .push(sections.iter().map(|s| (*s).to_owned()).collect());
+            if let Some(error) = self.fail_batch_with.clone() {
+                return Err(error);
+            }
+            let mut out = HashMap::new();
+            for &section in sections {
+                if self.omit_from_batch.contains(section) {
+                    continue;
+                }
+                if let Some(bytes) = self.section_data.get(section) {
+                    out.insert(section.to_owned(), Ok(bytes.clone()));
+                }
+            }
+            Ok(out)
+        }
+
+        async fn fetch_raw(&mut self, _remote_name: &str, _uid: u32) -> Result<Vec<u8>> {
+            self.raw_calls += 1;
+            Ok(self.raw.clone())
+        }
+    }
+
+    let (store, _events, inbox, _) = setup_fake_sync();
+    let raw = b"From: a@example.com\r\nTo: alice@example.com\r\nSubject: Chunking\r\nMIME-Version: 1.0\r\n\
+Content-Type: multipart/mixed; boundary=\"c\"\r\n\r\n\
+--c\r\nContent-Type: text/plain\r\n\r\nBody\r\n\
+--c\r\nContent-Type: application/octet-stream; name=\"a.bin\"\r\nContent-Disposition: attachment; filename=\"a.bin\"\r\n\r\naaa\r\n\
+--c\r\nContent-Type: application/octet-stream; name=\"b.bin\"\r\nContent-Disposition: attachment; filename=\"b.bin\"\r\n\r\nbbb\r\n\
+--c\r\nContent-Type: application/octet-stream; name=\"c.bin\"\r\nContent-Disposition: attachment; filename=\"c.bin\"\r\n\r\nccc\r\n\
+--c\r\nContent-Type: application/octet-stream; name=\"d.bin\"\r\nContent-Disposition: attachment; filename=\"d.bin\"\r\n\r\nddd\r\n\
+--c--\r\n";
+    let email_id = seed_email_for_attachment_test(&store, &inbox, 404, raw, false);
+
+    // Declared octets: 5 MiB + 4 MiB exceeds 8 MiB budget -> [2], [3, 4] (4 + 3 <= 8 MiB),
+    // and 10 MiB (> 8 MiB) gets its own batch -> [5].
+    let mib = 1024 * 1024;
+    let parts = vec![
+        BodyPart {
+            section: "2".into(),
+            mime_type: "application/octet-stream".into(),
+            filename: Some("a.bin".into()),
+            transfer_encoding: "8bit".into(),
+            disposition: Some("attachment".into()),
+            content_id: None,
+            octets: 5 * mib,
+            is_attachment: true,
+        },
+        BodyPart {
+            section: "3".into(),
+            mime_type: "application/octet-stream".into(),
+            filename: Some("b.bin".into()),
+            transfer_encoding: "8bit".into(),
+            disposition: Some("attachment".into()),
+            content_id: None,
+            octets: 4 * mib,
+            is_attachment: true,
+        },
+        BodyPart {
+            section: "4".into(),
+            mime_type: "application/octet-stream".into(),
+            filename: Some("c.bin".into()),
+            transfer_encoding: "8bit".into(),
+            disposition: Some("attachment".into()),
+            content_id: None,
+            octets: 3 * mib,
+            is_attachment: true,
+        },
+        BodyPart {
+            section: "5".into(),
+            mime_type: "application/octet-stream".into(),
+            filename: Some("d.bin".into()),
+            transfer_encoding: "8bit".into(),
+            disposition: Some("attachment".into()),
+            content_id: None,
+            octets: 10 * mib,
+            is_attachment: true,
+        },
+    ];
+    let section_data = HashMap::from([
+        ("2".into(), b"aaa".to_vec()),
+        ("3".into(), b"bbb".to_vec()),
+        ("4".into(), b"ccc".to_vec()),
+        ("5".into(), b"ddd".to_vec()),
+    ]);
+
+    // 1. Byte-budget chunking + partial omission ("4" omitted from multi-section response ->
+    //    retried via single fetch_section with zero fetch_raw calls).
+    let dir_chunk = temp_attachment_dir("batch-chunking");
+    let mut client = ChunkingStubClient {
+        parts: parts.clone(),
+        batch_calls: Vec::new(),
+        single_calls: Vec::new(),
+        raw_calls: 0,
+        raw: raw.to_vec(),
+        section_data: section_data.clone(),
+        omit_from_batch: HashSet::from(["4".to_owned()]),
+        fail_batch_with: None,
+    };
+    let outcomes = save_attachments_with(&mut client, &store, email_id, &[0, 1, 2, 3], &dir_chunk)
+        .await
+        .unwrap();
+    assert_eq!(
+        client.batch_calls,
+        vec![
+            vec!["2".to_owned()],
+            vec!["3".to_owned(), "4".to_owned()],
+            vec!["5".to_owned()],
+        ]
+    );
+    assert_eq!(client.single_calls, vec!["4".to_owned()]);
+    assert_eq!(client.raw_calls, 0);
+    assert_eq!(
+        std::fs::read(outcomes[0].as_ref().unwrap()).unwrap(),
+        b"aaa"
+    );
+    assert_eq!(
+        std::fs::read(outcomes[1].as_ref().unwrap()).unwrap(),
+        b"bbb"
+    );
+    assert_eq!(
+        std::fs::read(outcomes[2].as_ref().unwrap()).unwrap(),
+        b"ccc"
+    );
+    assert_eq!(
+        std::fs::read(outcomes[3].as_ref().unwrap()).unwrap(),
+        b"ddd"
+    );
+
+    // 2. Parse error during multi-section fetch falls back to single-section fetch_section
+    //    instead of failing the entire batch.
+    let dir_parse = temp_attachment_dir("batch-parse-fallback");
+    let mut parse_client = ChunkingStubClient {
+        parts: parts.clone(),
+        batch_calls: Vec::new(),
+        single_calls: Vec::new(),
+        raw_calls: 0,
+        raw: raw.to_vec(),
+        section_data: section_data.clone(),
+        omit_from_batch: HashSet::new(),
+        fail_batch_with: Some(Error::Network("error during parsing response".into())),
+    };
+    let parse_outcomes =
+        save_attachments_with(&mut parse_client, &store, email_id, &[1, 2], &dir_parse)
+            .await
+            .unwrap();
+    assert_eq!(
+        parse_client.batch_calls,
+        vec![vec!["3".to_owned(), "4".to_owned()]]
+    );
+    assert_eq!(
+        parse_client.single_calls,
+        vec!["3".to_owned(), "4".to_owned()]
+    );
+    assert_eq!(parse_client.raw_calls, 0);
+    assert_eq!(
+        std::fs::read(parse_outcomes[0].as_ref().unwrap()).unwrap(),
+        b"bbb"
+    );
+    assert_eq!(
+        std::fs::read(parse_outcomes[1].as_ref().unwrap()).unwrap(),
+        b"ccc"
+    );
+
+    // 3. When check_cache=false (used by Engine::save_attachments after its own cache scan),
+    //    save_attachments_with_cache_mode skips find_cached_contained_file and fetches directly.
+    let mut skip_cache_client = ChunkingStubClient {
+        parts,
+        batch_calls: Vec::new(),
+        single_calls: Vec::new(),
+        raw_calls: 0,
+        raw: raw.to_vec(),
+        section_data,
+        omit_from_batch: HashSet::new(),
+        fail_batch_with: None,
+    };
+    let refetched = save_attachments_with_cache_mode(
+        &mut skip_cache_client,
+        &store,
+        email_id,
+        &[0],
+        &dir_chunk,
+        false,
+    )
+    .await
+    .unwrap();
+    assert_eq!(skip_cache_client.batch_calls, vec![vec!["2".to_owned()]]);
+    assert_eq!(
+        std::fs::read(refetched[0].as_ref().unwrap()).unwrap(),
+        b"aaa"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir_chunk);
+    let _ = std::fs::remove_dir_all(&dir_parse);
 }
 
 #[test]
