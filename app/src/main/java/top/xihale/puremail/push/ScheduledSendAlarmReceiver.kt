@@ -1,12 +1,9 @@
 package top.xihale.puremail.push
 
-import android.annotation.SuppressLint
 import android.app.AlarmManager
-import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.os.Build
 import android.util.Log
 
 /**
@@ -33,69 +30,16 @@ class ScheduledSendAlarmReceiver : BroadcastReceiver() {
             context: Context,
             nextScheduledAtMs: Long?,
             nowMs: Long = System.currentTimeMillis(),
-        ) {
-            if (nextScheduledAtMs == null) {
-                cancel(context)
-            } else {
-                scheduleAt(context, nextScheduledAtMs, nowMs)
-            }
-        }
+        ) = ExactAlarmScheduler.reconcile(context, ScheduledSendAlarmReceiver::class.java, REQUEST_CODE, nextScheduledAtMs, nowMs, ScheduledSendWorker::scheduleDelayed, ScheduledSendWorker::cancel)
 
-        @SuppressLint("ScheduleExactAlarm")
         fun scheduleAt(
             context: Context,
             triggerAtMs: Long,
             nowMs: Long = System.currentTimeMillis(),
-        ) {
-            val appContext = context.applicationContext
-            val clampedTriggerMs = triggerAtMs.coerceAtLeast(nowMs)
-            val alarmManager = appContext.getSystemService(AlarmManager::class.java)
-            if (alarmManager != null) {
-                val operation = pendingIntent(appContext)
-                val useExact = canUseExactAlarms(alarmManager)
-                if (useExact) {
-                    try {
-                        alarmManager.setExactAndAllowWhileIdle(
-                            AlarmManager.RTC_WAKEUP,
-                            clampedTriggerMs,
-                            operation,
-                        )
-                    } catch (_: SecurityException) {
-                        alarmManager.setAndAllowWhileIdle(
-                            AlarmManager.RTC_WAKEUP,
-                            clampedTriggerMs,
-                            operation,
-                        )
-                    }
-                } else {
-                    alarmManager.setAndAllowWhileIdle(
-                        AlarmManager.RTC_WAKEUP,
-                        clampedTriggerMs,
-                        operation,
-                    )
-                }
-            }
-            val delayMs = (clampedTriggerMs - nowMs).coerceAtLeast(0L)
-            ScheduledSendWorker.scheduleDelayed(appContext, delayMs)
-        }
+        ) = ExactAlarmScheduler.scheduleAt(context, ScheduledSendAlarmReceiver::class.java, REQUEST_CODE, triggerAtMs, nowMs, ScheduledSendWorker::scheduleDelayed)
 
-        fun cancel(context: Context) {
-            val appContext = context.applicationContext
-            val alarmManager = appContext.getSystemService(AlarmManager::class.java)
-            alarmManager?.cancel(pendingIntent(appContext))
-            ScheduledSendWorker.cancel(appContext)
-        }
+        fun cancel(context: Context) = ExactAlarmScheduler.cancel(context, ScheduledSendAlarmReceiver::class.java, REQUEST_CODE, ScheduledSendWorker::cancel)
 
-        internal fun canUseExactAlarms(alarmManager: AlarmManager): Boolean = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || alarmManager.canScheduleExactAlarms()
-
-        private fun pendingIntent(context: Context): PendingIntent {
-            val intent = Intent(context, ScheduledSendAlarmReceiver::class.java)
-            return PendingIntent.getBroadcast(
-                context,
-                REQUEST_CODE,
-                intent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-            )
-        }
+        internal fun canUseExactAlarms(alarmManager: AlarmManager): Boolean = ExactAlarmScheduler.canUseExactAlarms(alarmManager)
     }
 }
