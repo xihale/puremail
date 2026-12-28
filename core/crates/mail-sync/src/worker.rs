@@ -413,7 +413,7 @@ impl Worker {
         }
     }
 
-    async fn serve_urgent(&mut self) {
+    async fn serve_urgent_commands(&mut self, mut handle: impl AsyncFnMut(&mut Self, Command)) {
         while let Ok(command) = self.receiver.try_recv() {
             match command {
                 Command::DrainOperations => match self.drain_operations().await {
@@ -426,39 +426,45 @@ impl Worker {
                     Ok(_) => {}
                     Err(error) => self.report(error),
                 },
-                command @ (Command::FetchBody { .. }
-                | Command::SaveAttachment { .. }
-                | Command::SaveAttachments { .. }
-                | Command::SaveSource { .. }
-                | Command::SearchRemote { .. }
-                | Command::CreateMailbox { .. }
-                | Command::RenameMailbox { .. }
-                | Command::DeleteMailbox { .. }) => self.handle_urgent(command).await,
-                other => self.deferred.push_back(other),
+                command => handle(self, command).await,
             }
         }
     }
 
+    async fn serve_urgent(&mut self) {
+        self.serve_urgent_commands(async |worker, command| worker.handle_urgent(command).await)
+            .await;
+    }
+
     async fn serve_urgent_non_search(&mut self) {
-        while let Ok(command) = self.receiver.try_recv() {
-            match command {
-                Command::DrainOperations => match self.drain_operations().await {
-                    Ok(refresh) if !refresh.is_empty() => {
-                        self.deferred.push_back(Command::Sync {
-                            mailbox_ids: Some(refresh),
-                            force: false,
-                        });
-                    }
-                    Ok(_) => {}
-                    Err(error) => self.report(error),
-                },
-                command @ (Command::FetchBody { .. }
-                | Command::SaveAttachment { .. }
-                | Command::SaveAttachments { .. }
-                | Command::SaveSource { .. }) => self.handle_interactive_read(command).await,
-                other => self.deferred.push_back(other),
-            }
+        self.serve_urgent_commands(async |worker, command| {
+            worker.handle_interactive_read(command).await
+        })
+        .await;
+    }
+
+    async fn postpone_operation_and_notify(
+        &self,
+        pending_id: i64,
+        attempts: u32,
+        detail: String,
+        is_send: bool,
+    ) -> Result<()> {
+        let retry_at = now_millis() + operations::backoff_ms(attempts);
+        let store = self.store.clone();
+        let failed_count = run_bg_blocking(&self.bg_blocking, move || {
+            store.postpone_operation(pending_id, attempts, retry_at, &detail)?;
+            Ok(if is_send {
+                store.failed_send_count(None).unwrap_or(0)
+            } else {
+                0
+            })
+        })
+        .await?;
+        if is_send {
+            crate::emit_outbox_changed(&self.events, Some(self.account.id.clone()), failed_count);
         }
+        Ok(())
     }
 
     async fn next_retry_delay(&self) -> Option<Duration> {
@@ -699,9 +705,11 @@ impl Worker {
         Ok(created)
     }
 
-    async fn rename_mailbox(&mut self, mailbox_id: i64, new_name: &str) -> Result<Mailbox> {
-        let trimmed = new_name.trim();
-        validate_folder_leaf_name(trimmed, None)?;
+    async fn load_custom_mailbox(
+        &self,
+        mailbox_id: i64,
+        system_folder_error: &'static str,
+    ) -> Result<Mailbox> {
         let store = self.store.clone();
         let account_id = self.account.id.clone();
         let existing = run_blocking(move || store.mailbox(mailbox_id)).await?;
@@ -711,10 +719,17 @@ impl Worker {
             ));
         }
         if existing.role.is_some() {
-            return Err(Error::InvalidInput(
-                "system folders cannot be renamed".into(),
-            ));
+            return Err(Error::InvalidInput(system_folder_error.into()));
         }
+        Ok(existing)
+    }
+
+    async fn rename_mailbox(&mut self, mailbox_id: i64, new_name: &str) -> Result<Mailbox> {
+        let trimmed = new_name.trim();
+        validate_folder_leaf_name(trimmed, None)?;
+        let existing = self
+            .load_custom_mailbox(mailbox_id, "system folders cannot be renamed")
+            .await?;
 
         let encoded_leaf = encode_utf7_imap(trimmed);
         let old_remote = existing.remote_name.clone();
@@ -755,19 +770,9 @@ impl Worker {
     }
 
     async fn delete_mailbox(&mut self, mailbox_id: i64) -> Result<()> {
-        let store = self.store.clone();
-        let account_id = self.account.id.clone();
-        let existing = run_blocking(move || store.mailbox(mailbox_id)).await?;
-        if existing.account_id != account_id {
-            return Err(Error::InvalidInput(
-                "folder belongs to a different account".into(),
-            ));
-        }
-        if existing.role.is_some() {
-            return Err(Error::InvalidInput(
-                "system folders cannot be deleted".into(),
-            ));
-        }
+        let existing = self
+            .load_custom_mailbox(mailbox_id, "system folders cannot be deleted")
+            .await?;
 
         let remote_name = existing.remote_name.clone();
         self.with_imap(None, async |connection| {
@@ -1162,37 +1167,24 @@ impl Worker {
                 }
                 Err(error @ (Error::Network(_) | Error::Auth)) => {
                     let attempts = pending.attempts + 1;
-                    let retry_at = now_millis() + operations::backoff_ms(attempts);
-                    let detail = error.to_string();
-                    let store = self.store.clone();
-                    let failed_count = run_bg_blocking(&self.bg_blocking, move || {
-                        store.postpone_operation(pending_id, attempts, retry_at, &detail)?;
-                        Ok(if is_send {
-                            store.failed_send_count(None).unwrap_or(0)
-                        } else {
-                            0
-                        })
-                    })
+                    self.postpone_operation_and_notify(
+                        pending_id,
+                        attempts,
+                        error.to_string(),
+                        is_send,
+                    )
                     .await?;
-                    if is_send {
-                        crate::emit_outbox_changed(
-                            &self.events,
-                            Some(self.account.id.clone()),
-                            failed_count,
-                        );
-                    }
                     return Err(error);
                 }
                 Err(error) => {
                     let attempts = pending.attempts + 1;
-                    let detail = error.to_string();
-                    let store = self.store.clone();
                     if attempts >= MAX_ATTEMPTS
                         || matches!(
                             error,
                             Error::Server(_) | Error::InvalidInput(_) | Error::NotFound
                         )
                     {
+                        let store = self.store.clone();
                         let error_text = error.to_string();
                         let detail_for_store = error_text.clone();
                         let send_info = match operation {
@@ -1239,23 +1231,13 @@ impl Worker {
                             );
                         }
                     } else {
-                        let retry_at = now_millis() + operations::backoff_ms(attempts);
-                        let failed_count = run_bg_blocking(&self.bg_blocking, move || {
-                            store.postpone_operation(pending_id, attempts, retry_at, &detail)?;
-                            Ok(if is_send {
-                                store.failed_send_count(None).unwrap_or(0)
-                            } else {
-                                0
-                            })
-                        })
+                        self.postpone_operation_and_notify(
+                            pending_id,
+                            attempts,
+                            error.to_string(),
+                            is_send,
+                        )
                         .await?;
-                        if is_send {
-                            crate::emit_outbox_changed(
-                                &self.events,
-                                Some(self.account.id.clone()),
-                                failed_count,
-                            );
-                        }
                     }
                 }
             }
@@ -2926,6 +2908,32 @@ struct PendingMailboxSync {
     remaining_uids: Vec<u32>,
 }
 
+fn ingest_fetched_summaries(
+    store: &Store,
+    account_id: &str,
+    mailbox_id: i64,
+    summaries: Vec<FetchedSummary>,
+) -> Result<(Vec<FetchedMessage>, Vec<u32>)> {
+    let mut deleted_uids = Vec::new();
+    let messages: Vec<FetchedMessage> = summaries
+        .into_iter()
+        .filter_map(|summary| {
+            if summary.flags.deleted {
+                deleted_uids.push(summary.uid);
+                None
+            } else {
+                Some(fetched_message(summary))
+            }
+        })
+        .collect();
+    if !deleted_uids.is_empty() {
+        store.ignore_uids(mailbox_id, &deleted_uids, "deleted")?;
+    }
+    let rejected_duplicates =
+        store.insert_messages_tracking_duplicates(account_id, mailbox_id, &messages)?;
+    Ok((messages, rejected_duplicates))
+}
+
 async fn fetch_summary_batches_with<C: MailboxSyncClient>(
     client: &mut C,
     store: &Arc<Store>,
@@ -2943,25 +2951,11 @@ async fn fetch_summary_batches_with<C: MailboxSyncClient>(
         let mailbox_id = mailbox.id;
         let mailbox_role = mailbox.role;
         let (inserted_any, changed_mailboxes) = run_bg_blocking_opt(semaphore.clone(), move || {
-            let mut deleted_uids = Vec::new();
-            let messages: Vec<FetchedMessage> = summaries
-                .into_iter()
-                .filter_map(|summary| {
-                    if summary.flags.deleted {
-                        deleted_uids.push(summary.uid);
-                        None
-                    } else {
-                        Some(fetched_message(summary))
-                    }
-                })
-                .collect();
-            if !deleted_uids.is_empty() {
-                store_for_batch.ignore_uids(mailbox_id, &deleted_uids, "deleted")?;
-            }
-            let rejected_duplicates = store_for_batch.insert_messages_tracking_duplicates(
+            let (messages, rejected_duplicates) = ingest_fetched_summaries(
+                &store_for_batch,
                 &account_id_owned,
                 mailbox_id,
-                &messages,
+                summaries,
             )?;
             let changed_mailboxes = if mailbox_role == Some(MailboxRole::Inbox) {
                 let (routed_junk_id, blocked_uids) = auto_route_blocked_senders(
@@ -3189,25 +3183,11 @@ async fn search_remote_mailboxes_with<C: MailboxSyncClient>(
             let store_for_batch = store.clone();
             let account_id_owned = account_id.to_owned();
             let inserted = run_blocking(move || {
-                let mut deleted_uids = Vec::new();
-                let messages: Vec<FetchedMessage> = summaries
-                    .into_iter()
-                    .filter_map(|summary| {
-                        if summary.flags.deleted {
-                            deleted_uids.push(summary.uid);
-                            None
-                        } else {
-                            Some(fetched_message(summary))
-                        }
-                    })
-                    .collect();
-                if !deleted_uids.is_empty() {
-                    store_for_batch.ignore_uids(mailbox_id, &deleted_uids, "deleted")?;
-                }
-                let rejected_duplicates = store_for_batch.insert_messages_tracking_duplicates(
+                let (messages, rejected_duplicates) = ingest_fetched_summaries(
+                    &store_for_batch,
                     &account_id_owned,
                     mailbox_id,
-                    &messages,
+                    summaries,
                 )?;
                 Ok(messages.len().saturating_sub(rejected_duplicates.len()))
             })
