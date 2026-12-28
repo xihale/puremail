@@ -34,7 +34,6 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -61,7 +60,6 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.launch
 import top.xihale.puremail.R
 import top.xihale.puremail.core.InboxRuleMatchMode
-import top.xihale.puremail.core.InboxRuleRunResult
 import top.xihale.puremail.core.Mailbox
 import top.xihale.puremail.core.MailboxRole
 import top.xihale.puremail.data.MailRepository
@@ -146,50 +144,6 @@ fun InboxRuleEditorScreen(
     val selectedFolder = remember(state.mailboxes, draft.moveToFolderId) { state.mailboxes.find { it.id == draft.moveToFolderId } }
     val hasBrokenSelectedFolder = draft.moveToFolderEnabled && draft.moveToFolderId != null && selectedFolder == null
 
-    fun showRunResultSnackbar(result: InboxRuleRunResult) {
-        scope.launch {
-            snackbarHostState.currentSnackbarData?.dismiss()
-            val message =
-                when {
-                    result.skippedMissingFolder && result.matchedCount == 0 -> {
-                        resources.getString(R.string.inbox_rules_run_skipped_missing_folder)
-                    }
-
-                    result.matchedCount == 0 -> {
-                        resources.getString(R.string.inbox_rules_run_none_matched)
-                    }
-
-                    else -> {
-                        resources.getQuantityString(
-                            R.plurals.inbox_rules_run_matched_count,
-                            result.matchedCount,
-                            result.matchedCount,
-                        )
-                    }
-                }
-            val actionLabel =
-                if (result.undoEntries.isNotEmpty()) {
-                    resources.getString(R.string.inbox_rules_undo)
-                } else {
-                    null
-                }
-            val outcome =
-                snackbarHostState.showSnackbar(
-                    message = message,
-                    actionLabel = actionLabel,
-                    duration = SnackbarDuration.Long,
-                )
-            if (outcome == SnackbarResult.ActionPerformed && result.undoEntries.isNotEmpty()) {
-                viewModel.undoRuleRun(result.undoEntries).onSuccess {
-                    snackbarHostState.showSnackbar(
-                        message = resources.getString(R.string.inbox_rules_run_undone),
-                        duration = SnackbarDuration.Short,
-                    )
-                }
-            }
-        }
-    }
-
     if (showDeleteConfirm && ruleId != null) {
         ConfirmDialog(
             title = stringResource(R.string.inbox_rules_editor_delete_title),
@@ -254,7 +208,13 @@ fun InboxRuleEditorScreen(
                                     .saveRule(existingRuleId = ruleId, draft = draft)
                                     .onSuccess { (_, runResult) ->
                                         if (runResult != null) {
-                                            showRunResultSnackbar(runResult)
+                                            showInboxRuleRunResultSnackbar(
+                                                scope = scope,
+                                                snackbarHostState = snackbarHostState,
+                                                resources = resources,
+                                                result = runResult,
+                                                onUndo = viewModel::undoRuleRun,
+                                            )
                                         }
                                         onNavigateBack()
                                     }.onFailure {
@@ -650,7 +610,15 @@ fun InboxRuleEditorScreen(
                             enabled = !state.isRunning,
                             onClick = {
                                 scope.launch {
-                                    viewModel.runRule(ruleId).onSuccess(::showRunResultSnackbar)
+                                    viewModel.runRule(ruleId).onSuccess { result ->
+                                        showInboxRuleRunResultSnackbar(
+                                            scope = scope,
+                                            snackbarHostState = snackbarHostState,
+                                            resources = resources,
+                                            result = result,
+                                            onUndo = viewModel::undoRuleRun,
+                                        )
+                                    }
                                 }
                             },
                             modifier = Modifier.fillMaxWidth(),
