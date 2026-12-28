@@ -1,5 +1,6 @@
 mod credentials;
 mod events;
+mod inbox_rules;
 mod operations;
 mod worker;
 
@@ -1752,6 +1753,84 @@ impl Engine {
 
     pub fn increment_template_usage(&self, id: i64) -> Result<mail_model::EmailTemplate> {
         self.store.increment_template_usage(id, now_millis())
+    }
+
+    pub fn list_inbox_rules(&self, account_id: Option<&str>) -> Result<Vec<mail_model::InboxRule>> {
+        self.store.list_inbox_rules(account_id)
+    }
+
+    pub fn create_inbox_rule(
+        &self,
+        input: &mail_model::InboxRuleInput,
+    ) -> Result<mail_model::InboxRule> {
+        self.store.create_inbox_rule(input, now_millis())
+    }
+
+    pub fn update_inbox_rule(
+        &self,
+        id: i64,
+        input: &mail_model::InboxRuleInput,
+    ) -> Result<mail_model::InboxRule> {
+        self.store.update_inbox_rule(id, input, now_millis())
+    }
+
+    pub fn set_inbox_rule_enabled(&self, id: i64, enabled: bool) -> Result<mail_model::InboxRule> {
+        self.store.set_inbox_rule_enabled(id, enabled, now_millis())
+    }
+
+    pub fn reorder_inbox_rules(&self, ordered_ids: &[i64]) -> Result<Vec<mail_model::InboxRule>> {
+        self.store.reorder_inbox_rules(ordered_ids, now_millis())
+    }
+
+    pub fn delete_inbox_rule(&self, id: i64) -> Result<bool> {
+        self.store.delete_inbox_rule(id)
+    }
+
+    pub fn run_inbox_rule(&self, rule_id: i64) -> Result<mail_model::InboxRuleRunResult> {
+        let Some(rule) = self.store.get_inbox_rule(rule_id)? else {
+            return Err(Error::NotFound);
+        };
+        let candidates = self
+            .store
+            .inbox_messages_for_rules(rule.account_id.as_deref())?;
+        let (result, changed_mailboxes, affected_accounts) =
+            inbox_rules::execute_rules_on_candidates(&self.store, &[rule], &candidates)?;
+        if !changed_mailboxes.is_empty() {
+            self.events.mailboxes_changed(changed_mailboxes);
+        }
+        for account_id in affected_accounts {
+            self.dispatch(&account_id, Command::DrainOperations);
+        }
+        Ok(result)
+    }
+
+    pub fn run_all_inbox_rules(&self) -> Result<mail_model::InboxRuleRunResult> {
+        let rules = self.store.list_enabled_inbox_rules(None)?;
+        if rules.is_empty() {
+            return Ok(mail_model::InboxRuleRunResult::default());
+        }
+        let candidates = self.store.inbox_messages_for_rules(None)?;
+        let (result, changed_mailboxes, affected_accounts) =
+            inbox_rules::execute_rules_on_candidates(&self.store, &rules, &candidates)?;
+        if !changed_mailboxes.is_empty() {
+            self.events.mailboxes_changed(changed_mailboxes);
+        }
+        for account_id in affected_accounts {
+            self.dispatch(&account_id, Command::DrainOperations);
+        }
+        Ok(result)
+    }
+
+    pub fn undo_inbox_rule_run(&self, entries: &[mail_model::InboxRuleUndoEntry]) -> Result<u32> {
+        let (reverted, changed_mailboxes, affected_accounts) =
+            inbox_rules::undo_inbox_rule_entries(&self.store, entries)?;
+        if !changed_mailboxes.is_empty() {
+            self.events.mailboxes_changed(changed_mailboxes);
+        }
+        for account_id in affected_accounts {
+            self.dispatch(&account_id, Command::DrainOperations);
+        }
+        Ok(reverted)
     }
 
     pub fn list_stream_rules(&self, account_id: Option<&str>) -> Result<Vec<StreamRule>> {

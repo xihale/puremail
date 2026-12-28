@@ -2844,3 +2844,51 @@ val Icons.Rounded.PushPin: ImageVector
         return _rounded_PushPin!!
     }
 private var _rounded_PushPin: ImageVector? = null
+
+val Icons.Rounded.DragIndicator: ImageVector
+    get() {
+        if (_rounded_DragIndicator != null) return _rounded_DragIndicator!!
+        _rounded_DragIndicator =
+            materialIcon(name = "Rounded.DragIndicator") {
+                materialPath {
+                    moveTo(11.0f, 18.0f)
+                    curveToRelative(0.0f, 1.1f, -0.9f, 2.0f, -2.0f, 2.0f)
+                    reflectiveCurveToRelative(-2.0f, -0.9f, -2.0f, -2.0f)
+                    reflectiveCurveToRelative(0.9f, -2.0f, 2.0f, -2.0f)
+                    reflectiveCurveToRelative(2.0f, 0.9f, 2.0f, 2.0f)
+                    close()
+                    moveTo(9.0f, 10.0f)
+                    curveToRelative(-1.1f, 0.0f, -2.0f, 0.9f, -2.0f, 2.0f)
+                    reflectiveCurveToRelative(0.9f, 2.0f, 2.0f, 2.0f)
+                    reflectiveCurveToRelative(2.0f, -0.9f, 2.0f, -2.0f)
+                    reflectiveCurveToRelative(-0.9f, -2.0f, -2.0f, -2.0f)
+                    close()
+                    moveTo(9.0f, 4.0f)
+                    curveToRelative(-1.1f, 0.0f, -2.0f, 0.9f, -2.0f, 2.0f)
+                    reflectiveCurveToRelative(0.9f, 2.0f, 2.0f, 2.0f)
+                    reflectiveCurveToRelative(2.0f, -0.9f, 2.0f, -2.0f)
+                    reflectiveCurveToRelative(-0.9f, -2.0f, -2.0f, -2.0f)
+                    close()
+                    moveTo(15.0f, 8.0f)
+                    curveToRelative(1.1f, 0.0f, 2.0f, -0.9f, 2.0f, -2.0f)
+                    reflectiveCurveToRelative(-0.9f, -2.0f, -2.0f, -2.0f)
+                    reflectiveCurveToRelative(-2.0f, 0.9f, -2.0f, 2.0f)
+                    reflectiveCurveToRelative(0.9f, 2.0f, 2.0f, 2.0f)
+                    close()
+                    moveTo(15.0f, 10.0f)
+                    curveToRelative(-1.1f, 0.0f, -2.0f, 0.9f, -2.0f, 2.0f)
+                    reflectiveCurveToRelative(0.9f, 2.0f, 2.0f, 2.0f)
+                    reflectiveCurveToRelative(2.0f, -0.9f, 2.0f, -2.0f)
+                    reflectiveCurveToRelative(-0.9f, -2.0f, -2.0f, -2.0f)
+                    close()
+                    moveTo(15.0f, 16.0f)
+                    curveToRelative(-1.1f, 0.0f, -2.0f, 0.9f, -2.0f, 2.0f)
+                    reflectiveCurveToRelative(0.9f, 2.0f, 2.0f, 2.0f)
+                    reflectiveCurveToRelative(2.0f, -0.9f, 2.0f, -2.0f)
+                    reflectiveCurveToRelative(-0.9f, -2.0f, -2.0f, -2.0f)
+                    close()
+                }
+            }
+        return _rounded_DragIndicator!!
+    }
+private var _rounded_DragIndicator: ImageVector? = null

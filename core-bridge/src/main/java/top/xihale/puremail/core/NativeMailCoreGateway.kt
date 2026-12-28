@@ -35,6 +35,13 @@ import uniffi.mail_ffi.EmailSummary as FfiEmailSummary
 import uniffi.mail_ffi.EmailTemplate as FfiEmailTemplate
 import uniffi.mail_ffi.InboxListItem as FfiInboxListItem
 import uniffi.mail_ffi.InboxListPage as FfiInboxListPage
+import uniffi.mail_ffi.InboxRule as FfiInboxRule
+import uniffi.mail_ffi.InboxRuleAction as FfiInboxRuleAction
+import uniffi.mail_ffi.InboxRuleCondition as FfiInboxRuleCondition
+import uniffi.mail_ffi.InboxRuleInput as FfiInboxRuleInput
+import uniffi.mail_ffi.InboxRuleMatchMode as FfiInboxRuleMatchMode
+import uniffi.mail_ffi.InboxRuleRunResult as FfiInboxRuleRunResult
+import uniffi.mail_ffi.InboxRuleUndoEntry as FfiInboxRuleUndoEntry
 import uniffi.mail_ffi.InstantStreamRule as FfiInstantStreamRule
 import uniffi.mail_ffi.Keyword as FfiKeyword
 import uniffi.mail_ffi.Mailbox as FfiMailbox
@@ -685,6 +692,30 @@ class NativeMailCoreGateway private constructor(
 
     override suspend fun incrementTemplateUsage(id: String): EmailTemplate = withIo { core.incrementTemplateUsage(id).toDomain() }
 
+    override suspend fun listInboxRules(accountId: String?): List<InboxRule> = withIo { core.listInboxRules(accountId).map { it.toDomain() } }
+
+    override suspend fun createInboxRule(input: InboxRuleInput): InboxRule = withIo { core.createInboxRule(input.toFfi()).toDomain() }
+
+    override suspend fun updateInboxRule(
+        id: String,
+        input: InboxRuleInput,
+    ): InboxRule = withIo { core.updateInboxRule(id, input.toFfi()).toDomain() }
+
+    override suspend fun setInboxRuleEnabled(
+        id: String,
+        enabled: Boolean,
+    ): InboxRule = withIo { core.setInboxRuleEnabled(id, enabled).toDomain() }
+
+    override suspend fun reorderInboxRules(orderedIds: List<String>): List<InboxRule> = withIo { core.reorderInboxRules(orderedIds).map { it.toDomain() } }
+
+    override suspend fun deleteInboxRule(id: String): Boolean = withIo { core.deleteInboxRule(id) }
+
+    override suspend fun runInboxRule(id: String): InboxRuleRunResult = withIo { core.runInboxRule(id).toDomain() }
+
+    override suspend fun runAllInboxRules(): InboxRuleRunResult = withIo { core.runAllInboxRules().toDomain() }
+
+    override suspend fun undoInboxRuleRun(entries: List<InboxRuleUndoEntry>): Int = withIo { core.undoInboxRuleRun(entries.map { it.toFfi() }).toInt() }
+
     private suspend fun <T> withIo(block: suspend () -> T): T =
         withContext(ioDispatcher) {
             try {
@@ -839,6 +870,109 @@ private fun FfiEmailTemplate.toDomain(): EmailTemplate =
         usageCount = usageCount.toLong(),
         createdAt = createdAt,
         updatedAt = updatedAt,
+    )
+
+private fun FfiInboxRuleMatchMode.toDomain(): InboxRuleMatchMode =
+    when (this) {
+        FfiInboxRuleMatchMode.ALL -> InboxRuleMatchMode.ALL
+        FfiInboxRuleMatchMode.ANY -> InboxRuleMatchMode.ANY
+    }
+
+private fun InboxRuleMatchMode.toFfi(): FfiInboxRuleMatchMode =
+    when (this) {
+        InboxRuleMatchMode.ALL -> FfiInboxRuleMatchMode.ALL
+        InboxRuleMatchMode.ANY -> FfiInboxRuleMatchMode.ANY
+    }
+
+private fun FfiInboxRuleCondition.toDomain(): InboxRuleCondition =
+    when (this) {
+        is FfiInboxRuleCondition.FromContains -> InboxRuleCondition.FromContains(value)
+        is FfiInboxRuleCondition.FromEquals -> InboxRuleCondition.FromEquals(value)
+        is FfiInboxRuleCondition.ToOrCcContains -> InboxRuleCondition.ToOrCcContains(value)
+        is FfiInboxRuleCondition.SubjectContains -> InboxRuleCondition.SubjectContains(value)
+        FfiInboxRuleCondition.HasAttachment -> InboxRuleCondition.HasAttachment
+    }
+
+private fun InboxRuleCondition.toFfi(): FfiInboxRuleCondition =
+    when (this) {
+        is InboxRuleCondition.FromContains -> FfiInboxRuleCondition.FromContains(value)
+        is InboxRuleCondition.FromEquals -> FfiInboxRuleCondition.FromEquals(value)
+        is InboxRuleCondition.ToOrCcContains -> FfiInboxRuleCondition.ToOrCcContains(value)
+        is InboxRuleCondition.SubjectContains -> FfiInboxRuleCondition.SubjectContains(value)
+        InboxRuleCondition.HasAttachment -> FfiInboxRuleCondition.HasAttachment
+    }
+
+private fun FfiInboxRuleAction.toDomain(): InboxRuleAction =
+    when (this) {
+        is FfiInboxRuleAction.MoveToFolder -> InboxRuleAction.MoveToFolder(mailboxId)
+        FfiInboxRuleAction.Archive -> InboxRuleAction.Archive
+        FfiInboxRuleAction.MarkAsRead -> InboxRuleAction.MarkAsRead
+        FfiInboxRuleAction.Star -> InboxRuleAction.Star
+        FfiInboxRuleAction.DeleteToTrash -> InboxRuleAction.DeleteToTrash
+    }
+
+private fun InboxRuleAction.toFfi(): FfiInboxRuleAction =
+    when (this) {
+        is InboxRuleAction.MoveToFolder -> FfiInboxRuleAction.MoveToFolder(mailboxId)
+        InboxRuleAction.Archive -> FfiInboxRuleAction.Archive
+        InboxRuleAction.MarkAsRead -> FfiInboxRuleAction.MarkAsRead
+        InboxRuleAction.Star -> FfiInboxRuleAction.Star
+        InboxRuleAction.DeleteToTrash -> FfiInboxRuleAction.DeleteToTrash
+    }
+
+private fun FfiInboxRule.toDomain(): InboxRule =
+    InboxRule(
+        id = id,
+        name = name,
+        accountId = accountId,
+        priority = priority,
+        enabled = enabled,
+        matchMode = matchMode.toDomain(),
+        stopProcessing = stopProcessing,
+        conditions = conditions.map { it.toDomain() },
+        actions = actions.map { it.toDomain() },
+        createdAt = createdAt,
+        updatedAt = updatedAt,
+    )
+
+private fun InboxRuleInput.toFfi(): FfiInboxRuleInput =
+    FfiInboxRuleInput(
+        name = name,
+        accountId = accountId,
+        enabled = enabled,
+        matchMode = matchMode.toFfi(),
+        stopProcessing = stopProcessing,
+        conditions = conditions.map { it.toFfi() },
+        actions = actions.map { it.toFfi() },
+    )
+
+private fun FfiInboxRuleUndoEntry.toDomain(): InboxRuleUndoEntry =
+    InboxRuleUndoEntry(
+        accountId = accountId,
+        emailId = emailId,
+        originalMailboxId = originalMailboxId,
+        movedToMailboxId = movedToMailboxId,
+        markedRead = markedRead,
+        starred = starred,
+    )
+
+private fun InboxRuleUndoEntry.toFfi(): FfiInboxRuleUndoEntry =
+    FfiInboxRuleUndoEntry(
+        accountId = accountId,
+        emailId = emailId,
+        originalMailboxId = originalMailboxId,
+        movedToMailboxId = movedToMailboxId,
+        markedRead = markedRead,
+        starred = starred,
+    )
+
+private fun FfiInboxRuleRunResult.toDomain(): InboxRuleRunResult =
+    InboxRuleRunResult(
+        matchedCount = matchedCount.toInt(),
+        updatedCount = updatedCount.toInt(),
+        movedCount = movedCount.toInt(),
+        skippedMissingFolder = skippedMissingFolder,
+        undoEntries = undoEntries.map { it.toDomain() },
     )
 
 private fun Address.toFfi(): FfiAddress = FfiAddress(name = name, email = email)

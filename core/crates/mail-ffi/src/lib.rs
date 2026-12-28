@@ -235,6 +235,250 @@ impl From<mail_model::EmailTemplate> for EmailTemplate {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum InboxRuleMatchMode {
+    All,
+    Any,
+}
+
+impl From<mail_model::InboxRuleMatchMode> for InboxRuleMatchMode {
+    fn from(mode: mail_model::InboxRuleMatchMode) -> Self {
+        match mode {
+            mail_model::InboxRuleMatchMode::All => InboxRuleMatchMode::All,
+            mail_model::InboxRuleMatchMode::Any => InboxRuleMatchMode::Any,
+        }
+    }
+}
+
+impl From<InboxRuleMatchMode> for mail_model::InboxRuleMatchMode {
+    fn from(mode: InboxRuleMatchMode) -> Self {
+        match mode {
+            InboxRuleMatchMode::All => mail_model::InboxRuleMatchMode::All,
+            InboxRuleMatchMode::Any => mail_model::InboxRuleMatchMode::Any,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum InboxRuleCondition {
+    FromContains { value: String },
+    FromEquals { value: String },
+    ToOrCcContains { value: String },
+    SubjectContains { value: String },
+    HasAttachment,
+}
+
+impl From<mail_model::InboxRuleCondition> for InboxRuleCondition {
+    fn from(condition: mail_model::InboxRuleCondition) -> Self {
+        match condition {
+            mail_model::InboxRuleCondition::FromContains { value } => {
+                InboxRuleCondition::FromContains { value }
+            }
+            mail_model::InboxRuleCondition::FromEquals { value } => {
+                InboxRuleCondition::FromEquals { value }
+            }
+            mail_model::InboxRuleCondition::ToOrCcContains { value } => {
+                InboxRuleCondition::ToOrCcContains { value }
+            }
+            mail_model::InboxRuleCondition::SubjectContains { value } => {
+                InboxRuleCondition::SubjectContains { value }
+            }
+            mail_model::InboxRuleCondition::HasAttachment => InboxRuleCondition::HasAttachment,
+        }
+    }
+}
+
+impl From<InboxRuleCondition> for mail_model::InboxRuleCondition {
+    fn from(condition: InboxRuleCondition) -> Self {
+        match condition {
+            InboxRuleCondition::FromContains { value } => {
+                mail_model::InboxRuleCondition::FromContains { value }
+            }
+            InboxRuleCondition::FromEquals { value } => {
+                mail_model::InboxRuleCondition::FromEquals { value }
+            }
+            InboxRuleCondition::ToOrCcContains { value } => {
+                mail_model::InboxRuleCondition::ToOrCcContains { value }
+            }
+            InboxRuleCondition::SubjectContains { value } => {
+                mail_model::InboxRuleCondition::SubjectContains { value }
+            }
+            InboxRuleCondition::HasAttachment => mail_model::InboxRuleCondition::HasAttachment,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum InboxRuleAction {
+    MoveToFolder { mailbox_id: String },
+    Archive,
+    MarkAsRead,
+    Star,
+    DeleteToTrash,
+}
+
+impl From<mail_model::InboxRuleAction> for InboxRuleAction {
+    fn from(action: mail_model::InboxRuleAction) -> Self {
+        match action {
+            mail_model::InboxRuleAction::MoveToFolder { mailbox_id } => {
+                InboxRuleAction::MoveToFolder {
+                    mailbox_id: mailbox_id.to_string(),
+                }
+            }
+            mail_model::InboxRuleAction::Archive => InboxRuleAction::Archive,
+            mail_model::InboxRuleAction::MarkAsRead => InboxRuleAction::MarkAsRead,
+            mail_model::InboxRuleAction::Star => InboxRuleAction::Star,
+            mail_model::InboxRuleAction::DeleteToTrash => InboxRuleAction::DeleteToTrash,
+        }
+    }
+}
+
+impl TryFrom<InboxRuleAction> for mail_model::InboxRuleAction {
+    type Error = CoreError;
+
+    fn try_from(action: InboxRuleAction) -> CoreResult<Self> {
+        Ok(match action {
+            InboxRuleAction::MoveToFolder { mailbox_id } => {
+                mail_model::InboxRuleAction::MoveToFolder {
+                    mailbox_id: parse_id(&mailbox_id)?,
+                }
+            }
+            InboxRuleAction::Archive => mail_model::InboxRuleAction::Archive,
+            InboxRuleAction::MarkAsRead => mail_model::InboxRuleAction::MarkAsRead,
+            InboxRuleAction::Star => mail_model::InboxRuleAction::Star,
+            InboxRuleAction::DeleteToTrash => mail_model::InboxRuleAction::DeleteToTrash,
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct InboxRule {
+    pub id: String,
+    pub name: String,
+    pub account_id: Option<String>,
+    pub priority: i32,
+    pub enabled: bool,
+    pub match_mode: InboxRuleMatchMode,
+    pub stop_processing: bool,
+    pub conditions: Vec<InboxRuleCondition>,
+    pub actions: Vec<InboxRuleAction>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+impl From<mail_model::InboxRule> for InboxRule {
+    fn from(rule: mail_model::InboxRule) -> Self {
+        InboxRule {
+            id: rule.id.to_string(),
+            name: rule.name,
+            account_id: rule.account_id,
+            priority: rule.priority,
+            enabled: rule.enabled,
+            match_mode: rule.match_mode.into(),
+            stop_processing: rule.stop_processing,
+            conditions: rule.conditions.into_iter().map(Into::into).collect(),
+            actions: rule.actions.into_iter().map(Into::into).collect(),
+            created_at: rule.created_at,
+            updated_at: rule.updated_at,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct InboxRuleInput {
+    pub name: String,
+    pub account_id: Option<String>,
+    pub enabled: bool,
+    pub match_mode: InboxRuleMatchMode,
+    pub stop_processing: bool,
+    pub conditions: Vec<InboxRuleCondition>,
+    pub actions: Vec<InboxRuleAction>,
+}
+
+impl TryFrom<InboxRuleInput> for mail_model::InboxRuleInput {
+    type Error = CoreError;
+
+    fn try_from(input: InboxRuleInput) -> CoreResult<Self> {
+        let actions = input
+            .actions
+            .into_iter()
+            .map(mail_model::InboxRuleAction::try_from)
+            .collect::<CoreResult<Vec<_>>>()?;
+        Ok(mail_model::InboxRuleInput {
+            name: input.name,
+            account_id: input.account_id,
+            enabled: input.enabled,
+            match_mode: input.match_mode.into(),
+            stop_processing: input.stop_processing,
+            conditions: input.conditions.into_iter().map(Into::into).collect(),
+            actions,
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct InboxRuleUndoEntry {
+    pub account_id: String,
+    pub email_id: String,
+    pub original_mailbox_id: String,
+    pub moved_to_mailbox_id: Option<String>,
+    pub marked_read: bool,
+    pub starred: bool,
+}
+
+impl From<mail_model::InboxRuleUndoEntry> for InboxRuleUndoEntry {
+    fn from(entry: mail_model::InboxRuleUndoEntry) -> Self {
+        InboxRuleUndoEntry {
+            account_id: entry.account_id,
+            email_id: entry.email_id.to_string(),
+            original_mailbox_id: entry.original_mailbox_id.to_string(),
+            moved_to_mailbox_id: entry.moved_to_mailbox_id.map(|id| id.to_string()),
+            marked_read: entry.marked_read,
+            starred: entry.starred,
+        }
+    }
+}
+
+impl TryFrom<InboxRuleUndoEntry> for mail_model::InboxRuleUndoEntry {
+    type Error = CoreError;
+
+    fn try_from(entry: InboxRuleUndoEntry) -> CoreResult<Self> {
+        Ok(mail_model::InboxRuleUndoEntry {
+            account_id: entry.account_id,
+            email_id: parse_id(&entry.email_id)?,
+            original_mailbox_id: parse_id(&entry.original_mailbox_id)?,
+            moved_to_mailbox_id: entry
+                .moved_to_mailbox_id
+                .as_deref()
+                .map(parse_id)
+                .transpose()?,
+            marked_read: entry.marked_read,
+            starred: entry.starred,
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct InboxRuleRunResult {
+    pub matched_count: u32,
+    pub updated_count: u32,
+    pub moved_count: u32,
+    pub skipped_missing_folder: bool,
+    pub undo_entries: Vec<InboxRuleUndoEntry>,
+}
+
+impl From<mail_model::InboxRuleRunResult> for InboxRuleRunResult {
+    fn from(result: mail_model::InboxRuleRunResult) -> Self {
+        InboxRuleRunResult {
+            matched_count: result.matched_count,
+            updated_count: result.updated_count,
+            moved_count: result.moved_count,
+            skipped_missing_folder: result.skipped_missing_folder,
+            undo_entries: result.undo_entries.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct Mailbox {
     pub id: String,
@@ -2918,6 +3162,88 @@ impl MailCore {
     pub async fn increment_template_usage(&self, id: String) -> CoreResult<EmailTemplate> {
         let id = parse_id(&id)?;
         self.blocking(move |engine| engine.increment_template_usage(id).map(EmailTemplate::from))
+            .await
+    }
+
+    pub async fn list_inbox_rules(&self, account_id: Option<String>) -> CoreResult<Vec<InboxRule>> {
+        self.blocking(move |engine| {
+            Ok(engine
+                .list_inbox_rules(account_id.as_deref())?
+                .into_iter()
+                .map(InboxRule::from)
+                .collect())
+        })
+        .await
+    }
+
+    pub async fn create_inbox_rule(&self, input: InboxRuleInput) -> CoreResult<InboxRule> {
+        let input = mail_model::InboxRuleInput::try_from(input)?;
+        self.blocking(move |engine| engine.create_inbox_rule(&input).map(InboxRule::from))
+            .await
+    }
+
+    pub async fn update_inbox_rule(
+        &self,
+        id: String,
+        input: InboxRuleInput,
+    ) -> CoreResult<InboxRule> {
+        let id = parse_id(&id)?;
+        let input = mail_model::InboxRuleInput::try_from(input)?;
+        self.blocking(move |engine| engine.update_inbox_rule(id, &input).map(InboxRule::from))
+            .await
+    }
+
+    pub async fn set_inbox_rule_enabled(&self, id: String, enabled: bool) -> CoreResult<InboxRule> {
+        let id = parse_id(&id)?;
+        self.blocking(move |engine| {
+            engine
+                .set_inbox_rule_enabled(id, enabled)
+                .map(InboxRule::from)
+        })
+        .await
+    }
+
+    pub async fn reorder_inbox_rules(
+        &self,
+        ordered_ids: Vec<String>,
+    ) -> CoreResult<Vec<InboxRule>> {
+        let ids = ordered_ids
+            .iter()
+            .map(|id| parse_id(id))
+            .collect::<CoreResult<Vec<_>>>()?;
+        self.blocking(move |engine| {
+            Ok(engine
+                .reorder_inbox_rules(&ids)?
+                .into_iter()
+                .map(InboxRule::from)
+                .collect())
+        })
+        .await
+    }
+
+    pub async fn delete_inbox_rule(&self, id: String) -> CoreResult<bool> {
+        let id = parse_id(&id)?;
+        self.blocking(move |engine| engine.delete_inbox_rule(id))
+            .await
+    }
+
+    pub async fn run_inbox_rule(&self, id: String) -> CoreResult<InboxRuleRunResult> {
+        let id = parse_id(&id)?;
+        self.blocking(move |engine| engine.run_inbox_rule(id).map(InboxRuleRunResult::from))
+            .await
+    }
+
+    pub async fn run_all_inbox_rules(&self) -> CoreResult<InboxRuleRunResult> {
+        self.blocking(move |engine| engine.run_all_inbox_rules().map(InboxRuleRunResult::from))
+            .await
+    }
+
+    pub async fn undo_inbox_rule_run(&self, entries: Vec<InboxRuleUndoEntry>) -> CoreResult<u32> {
+        let entries = entries
+            .into_iter()
+            .map(mail_model::InboxRuleUndoEntry::try_from)
+            .collect::<CoreResult<Vec<_>>>()?;
+        self.blocking(move |engine| engine.undo_inbox_rule_run(&entries))
             .await
     }
 }

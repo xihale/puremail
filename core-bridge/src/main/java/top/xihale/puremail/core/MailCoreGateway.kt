@@ -445,4 +445,28 @@ interface MailCoreGateway {
     suspend fun deleteTemplate(id: String): Boolean
 
     suspend fun incrementTemplateUsage(id: String): EmailTemplate
+
+    suspend fun listInboxRules(accountId: String? = null): List<InboxRule> = emptyList()
+
+    suspend fun createInboxRule(input: InboxRuleInput): InboxRule = throw MailCoreException.InvalidInput("inbox rules unavailable")
+
+    suspend fun updateInboxRule(
+        id: String,
+        input: InboxRuleInput,
+    ): InboxRule = throw MailCoreException.NotFound()
+
+    suspend fun setInboxRuleEnabled(
+        id: String,
+        enabled: Boolean,
+    ): InboxRule = throw MailCoreException.NotFound()
+
+    suspend fun reorderInboxRules(orderedIds: List<String>): List<InboxRule> = emptyList()
+
+    suspend fun deleteInboxRule(id: String): Boolean = false
+
+    suspend fun runInboxRule(id: String): InboxRuleRunResult = InboxRuleRunResult()
+
+    suspend fun runAllInboxRules(): InboxRuleRunResult = InboxRuleRunResult()
+
+    suspend fun undoInboxRuleRun(entries: List<InboxRuleUndoEntry>): Int = 0
 }

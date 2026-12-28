@@ -2926,7 +2926,7 @@ async fn fetch_summary_batches_with<C: MailboxSyncClient>(
         let account_id_owned = account_id.to_owned();
         let mailbox_id = mailbox.id;
         let mailbox_role = mailbox.role;
-        let (inserted_any, routed_junk_id) = run_bg_blocking_opt(semaphore.clone(), move || {
+        let (inserted_any, changed_mailboxes) = run_bg_blocking_opt(semaphore.clone(), move || {
             let mut deleted_uids = Vec::new();
             let messages: Vec<FetchedMessage> = summaries
                 .into_iter()
@@ -2947,22 +2947,42 @@ async fn fetch_summary_batches_with<C: MailboxSyncClient>(
                 mailbox_id,
                 &messages,
             )?;
-            let routed_junk_id = if mailbox_role == Some(MailboxRole::Inbox) {
-                auto_route_blocked_senders(
+            let changed_mailboxes = if mailbox_role == Some(MailboxRole::Inbox) {
+                let (routed_junk_id, blocked_uids) = auto_route_blocked_senders(
                     &store_for_batch,
                     &account_id_owned,
                     mailbox_id,
                     &messages,
                     &rejected_duplicates,
-                )?
+                )?;
+                let mut changed = Vec::new();
+                if let Some(junk_id) = routed_junk_id {
+                    changed.push(junk_id);
+                }
+                let rule_mailboxes = crate::inbox_rules::apply_inbox_rules_to_new_messages(
+                    &store_for_batch,
+                    &account_id_owned,
+                    mailbox_id,
+                    &messages,
+                    &rejected_duplicates,
+                    &blocked_uids,
+                )?;
+                changed.extend(rule_mailboxes);
+                changed
             } else {
-                None
+                Vec::new()
             };
-            Ok((messages.len() > rejected_duplicates.len(), routed_junk_id))
+            Ok((
+                messages.len() > rejected_duplicates.len(),
+                changed_mailboxes,
+            ))
         })
         .await?;
-        if let Some(junk_id) = routed_junk_id {
-            events.mailboxes_changed([mailbox.id, junk_id]);
+        if !changed_mailboxes.is_empty() {
+            let mut all_changed = Vec::with_capacity(changed_mailboxes.len() + 1);
+            all_changed.push(mailbox.id);
+            all_changed.extend(changed_mailboxes);
+            events.mailboxes_changed(all_changed);
         } else if inserted_any {
             events.mailboxes_changed([mailbox.id]);
         }
@@ -2977,13 +2997,13 @@ fn auto_route_blocked_senders(
     inbox_mailbox_id: i64,
     messages: &[FetchedMessage],
     rejected_duplicates: &[u32],
-) -> Result<Option<i64>> {
+) -> Result<(Option<i64>, HashSet<u32>)> {
     if messages.is_empty() {
-        return Ok(None);
+        return Ok((None, HashSet::new()));
     }
     let blocked = store.blocked_sender_set(account_id)?;
     if blocked.is_empty() {
-        return Ok(None);
+        return Ok((None, HashSet::new()));
     }
     let rejected: HashSet<u32> = rejected_duplicates.iter().copied().collect();
     let blocked_uids: Vec<u32> = messages
@@ -3001,24 +3021,24 @@ fn auto_route_blocked_senders(
         .map(|message| message.uid)
         .collect();
     if blocked_uids.is_empty() {
-        return Ok(None);
+        return Ok((None, HashSet::new()));
     }
     let Some(junk) = store.mailbox_by_role(account_id, MailboxRole::Junk)? else {
-        return Ok(None);
+        return Ok((None, HashSet::new()));
     };
     if junk.id == inbox_mailbox_id {
-        return Ok(None);
+        return Ok((None, HashSet::new()));
     }
     let email_ids = store.email_ids_for_uids(inbox_mailbox_id, &blocked_uids)?;
     if email_ids.is_empty() {
-        return Ok(None);
+        return Ok((None, HashSet::new()));
     }
     let sources = store.move_emails(&email_ids, inbox_mailbox_id, Some(junk.id))?;
     if sources.is_empty() {
-        return Ok(None);
+        return Ok((None, HashSet::new()));
     }
     operations::enqueue_relocation(store, account_id, sources, Some(junk.id), now_millis())?;
-    Ok(Some(junk.id))
+    Ok((Some(junk.id), blocked_uids.into_iter().collect()))
 }
 
 fn select_remote_search_mailboxes(

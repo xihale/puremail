@@ -48,6 +48,7 @@ fun ThreadPagerScreen(
     onOpenAttachment: (emailId: String, attachment: Attachment) -> Unit,
     modifier: Modifier = Modifier,
     onEditDraft: ((draftEmailId: String, accountId: String, threadId: String, mailboxId: String) -> Unit)? = null,
+    onCreateRule: ((accountId: String, senderEmail: String?, subject: String, hasAttachment: Boolean) -> Unit)? = null,
     isTwoPaneDetail: Boolean = false,
     onTwoPaneTriageCompleted: ((ThreadQueueItem, ThreadTriageAction) -> Unit)? = null,
 ) {
@@ -213,6 +214,7 @@ fun ThreadPagerScreen(
                         }
                     },
                 onOpenAttachment = onOpenAttachment,
+                onCreateRule = onCreateRule,
                 showBackButton = !isTwoPaneDetail,
                 showCloseButton = isTwoPaneDetail,
                 showUndoSnackbar = false,

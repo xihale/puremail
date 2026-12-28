@@ -121,6 +121,42 @@ impl Store {
         Ok(out)
     }
 
+    pub fn email_id_map_for_uids(
+        &self,
+        mailbox_id: i64,
+        uids: &[u32],
+    ) -> Result<HashMap<u32, i64>> {
+        if uids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let connection = self.read();
+        let mut out = HashMap::with_capacity(uids.len());
+        for chunk in uids.chunks(SQLITE_IN_CHUNK_SIZE) {
+            let mut statement = connection
+                .prepare(&format!(
+                    "SELECT uid, email_id FROM email_mailbox
+                     WHERE mailbox_id = ?1 AND uid IN ({})",
+                    placeholders(chunk.len())
+                ))
+                .storage()?;
+            let params: Vec<Value> = std::iter::once(Value::Integer(mailbox_id))
+                .chain(chunk.iter().map(|&uid| Value::Integer(i64::from(uid))))
+                .collect();
+            let rows = statement
+                .query_map(params_from_iter(params), |row| {
+                    Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?))
+                })
+                .storage()?;
+            for row in rows {
+                let (uid, email_id) = row.storage()?;
+                if let Ok(uid_u32) = u32::try_from(uid) {
+                    out.insert(uid_u32, email_id);
+                }
+            }
+        }
+        Ok(out)
+    }
+
     pub fn local_uid_count(&self, mailbox_id: i64) -> Result<u32> {
         let connection = self.read();
         connection

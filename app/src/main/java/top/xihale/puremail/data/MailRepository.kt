@@ -52,6 +52,10 @@ import top.xihale.puremail.core.EmailSummary
 import top.xihale.puremail.core.EmailTemplate
 import top.xihale.puremail.core.InboxListItem
 import top.xihale.puremail.core.InboxListPage
+import top.xihale.puremail.core.InboxRule
+import top.xihale.puremail.core.InboxRuleInput
+import top.xihale.puremail.core.InboxRuleRunResult
+import top.xihale.puremail.core.InboxRuleUndoEntry
 import top.xihale.puremail.core.InstantStreamRule
 import top.xihale.puremail.core.Keyword
 import top.xihale.puremail.core.MailCoreGateway
@@ -220,6 +224,9 @@ class MailRepository(
 
     private val _templates = MutableStateFlow<List<EmailTemplate>>(emptyList())
     val templates: StateFlow<List<EmailTemplate>> = _templates.asStateFlow()
+
+    private val _inboxRules = MutableStateFlow<List<InboxRule>>(emptyList())
+    val inboxRules: StateFlow<List<InboxRule>> = _inboxRules.asStateFlow()
 
     private val _failedSendCount = MutableStateFlow(0)
     val failedSendCount: StateFlow<Int> = _failedSendCount.asStateFlow()
@@ -1981,6 +1988,80 @@ class MailRepository(
             val updated = gateway.incrementTemplateUsage(id)
             _templates.value = gateway.listTemplates(accountId = null)
             updated
+        }
+
+    // --- Inbox Rules ---
+
+    suspend fun refreshInboxRules(): List<InboxRule> =
+        withContext(ioDispatcher) {
+            val loaded = gateway.listInboxRules(accountId = null)
+            _inboxRules.value = loaded
+            loaded
+        }
+
+    suspend fun listInboxRules(accountId: String? = null): List<InboxRule> =
+        withContext(ioDispatcher) {
+            val loaded = gateway.listInboxRules(accountId)
+            if (accountId == null) {
+                _inboxRules.value = loaded
+            }
+            loaded
+        }
+
+    suspend fun createInboxRule(input: InboxRuleInput): InboxRule =
+        withContext(ioDispatcher) {
+            val created = gateway.createInboxRule(input)
+            _inboxRules.value = gateway.listInboxRules(accountId = null)
+            created
+        }
+
+    suspend fun updateInboxRule(
+        id: String,
+        input: InboxRuleInput,
+    ): InboxRule =
+        withContext(ioDispatcher) {
+            val updated = gateway.updateInboxRule(id, input)
+            _inboxRules.value = gateway.listInboxRules(accountId = null)
+            updated
+        }
+
+    suspend fun setInboxRuleEnabled(
+        id: String,
+        enabled: Boolean,
+    ): InboxRule =
+        withContext(ioDispatcher) {
+            val updated = gateway.setInboxRuleEnabled(id, enabled)
+            _inboxRules.value = gateway.listInboxRules(accountId = null)
+            updated
+        }
+
+    suspend fun reorderInboxRules(orderedIds: List<String>): List<InboxRule> =
+        withContext(ioDispatcher) {
+            val reordered = gateway.reorderInboxRules(orderedIds)
+            _inboxRules.value = reordered
+            reordered
+        }
+
+    suspend fun deleteInboxRule(id: String): Boolean =
+        withContext(ioDispatcher) {
+            val deleted = gateway.deleteInboxRule(id)
+            _inboxRules.value = gateway.listInboxRules(accountId = null)
+            deleted
+        }
+
+    suspend fun runInboxRule(id: String): InboxRuleRunResult =
+        withContext(ioDispatcher) {
+            gateway.runInboxRule(id)
+        }
+
+    suspend fun runAllInboxRules(): InboxRuleRunResult =
+        withContext(ioDispatcher) {
+            gateway.runAllInboxRules()
+        }
+
+    suspend fun undoInboxRuleRun(entries: List<InboxRuleUndoEntry>): Int =
+        withContext(ioDispatcher) {
+            gateway.undoInboxRuleRun(entries)
         }
 
     // --- Compose, Attachments & Misc ---
