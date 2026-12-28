@@ -153,6 +153,7 @@
 <!-- Compose -->
     <string name="compose_discard">Discard</string>
     <string name="compose_discard_draft">Discard draft</string>
+    <string name="compose_more_options">More options</string>
     <string name="compose_discard_draft_dialog_title">Discard draft?</string>
     <string name="compose_discard_draft_dialog_message">This draft will be permanently deleted.</string>
     <string name="compose_keep_editing">Keep editing</string>

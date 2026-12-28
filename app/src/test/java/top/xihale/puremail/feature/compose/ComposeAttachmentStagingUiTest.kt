@@ -114,10 +114,17 @@ class ComposeAttachmentStagingUiTest {
         }
 
         composeRule
-            .onNodeWithContentDescription(resString(R.string.compose_schedule_send_options))
+            .onNodeWithText(resString(R.string.compose_send))
             .assertIsNotEnabled()
         composeRule
-            .onNodeWithText(resString(R.string.compose_send))
+            .onNodeWithContentDescription(resString(R.string.compose_more_options))
+            .assertIsDisplayed()
+            .performClick()
+        composeRule
+            .onNodeWithText(resString(R.string.compose_schedule_send_options))
+            .assertIsNotEnabled()
+        composeRule
+            .onNodeWithText(resString(R.string.compose_follow_up_reminder))
             .assertIsNotEnabled()
         assertEquals(0, sendClicks)
         assertEquals(0, scheduleClicks)
