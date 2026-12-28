@@ -38,6 +38,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -56,6 +57,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
@@ -137,6 +139,7 @@ fun SearchScreen(
     val queryFieldState = rememberSyncedTextFieldState(uiState.query, viewModel::onQueryChange)
 
     val focusRequester = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
     var showFromDialog by remember { mutableStateOf(false) }
     var showDateSheet by remember { mutableStateOf(false) }
 
@@ -150,7 +153,9 @@ fun SearchScreen(
         }
 
     LaunchedEffect(Unit) {
-        runCatching { focusRequester.requestFocus() }
+        if (viewModel.consumeInitialFocusRequest()) {
+            runCatching { focusRequester.requestFocus() }
+        }
     }
 
     if (showFromDialog) {
@@ -239,8 +244,14 @@ fun SearchScreen(
                                     keyboardOptions = queryKeyboardOptions,
                                     onKeyboardAction = { performDefaultAction ->
                                         when (queryKeyboardOptions.imeAction) {
-                                            ImeAction.Search -> viewModel.submitQuery()
-                                            else -> performDefaultAction()
+                                            ImeAction.Search -> {
+                                                focusManager.clearFocus()
+                                                viewModel.submitQuery()
+                                            }
+
+                                            else -> {
+                                                performDefaultAction()
+                                            }
                                         }
                                     },
                                     lineLimits = TextFieldLineLimits.SingleLine,
@@ -288,17 +299,8 @@ fun SearchScreen(
                 uiState.errorMessageResId?.let { stringResource(it) }
                     ?: uiState.errorMessage?.takeIf { it.isNotBlank() }
 
-            when {
-                uiState.isSearching -> {
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        ExpressiveLoadingIndicator(size = 44.dp, contained = true)
-                    }
-                }
-
-                uiState.query.isBlank() -> {
+            when (uiState.phase) {
+                SearchPhase.IDLE -> {
                     if (uiState.recentQueries.isEmpty()) {
                         EmptyState(
                             icon = Icons.Outlined.Search,
@@ -404,134 +406,162 @@ fun SearchScreen(
                     }
                 }
 
-                uiState.results.isEmpty() && resolvedError != null -> {
-                    ErrorState(
-                        title = stringResource(R.string.search_error_title),
-                        message = resolvedError,
-                        onRetry = { viewModel.submitQuery() },
-                        modifier = Modifier.fillMaxSize(),
-                    )
+                SearchPhase.DEBOUNCING -> {
+                    Box(modifier = Modifier.fillMaxSize())
                 }
 
-                uiState.results.isEmpty() -> {
-                    LazyColumn(
-                        contentPadding =
-                            PaddingValues(
-                                horizontal = OpenMailboxSpacing.lg,
-                                vertical = OpenMailboxSpacing.lg,
-                            ),
-                        verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.lg),
+                SearchPhase.LOADING_INITIAL -> {
+                    Box(
                         modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        if (!uiState.isSearchingRemote) {
-                            item(key = "no_results_empty", contentType = "no_results_empty") {
-                                EmptyState(
-                                    icon = Icons.Outlined.SearchOff,
-                                    title = stringResource(R.string.search_no_results_title),
-                                    subtitle = stringResource(R.string.search_no_results_subtitle, uiState.query),
-                                    modifier =
-                                        Modifier
-                                            .fillMaxWidth()
-                                            .padding(vertical = OpenMailboxSpacing.lg),
-                                )
-                            }
-                        }
-                        item(key = "remote_search_empty_card", contentType = "remote_search_card") {
-                            SearchOnServerCard(
-                                uiState = uiState,
-                                onSearchOnServer = viewModel::searchOnServer,
-                            )
-                        }
+                        ExpressiveLoadingIndicator(size = 44.dp, contained = true)
                     }
                 }
 
-                else -> {
-                    val showAccountDot = accounts.size > 1
-                    val reduceMotion = LocalReduceMotion.current
-                    val resultFadeSpec = PureMailMotion.fastEffectsSpec<Float>()
-                    val highlightTerms = uiState.filters.freeTerms
-                    Column(modifier = Modifier.fillMaxSize()) {
-                        AnimatedVisibility(
-                            visible = resolvedError != null,
-                            enter = PureMailMotion.expandEnter(),
-                            exit = PureMailMotion.shrinkExit(),
-                        ) {
-                            InlineErrorBanner(
-                                message = resolvedError.orEmpty(),
-                                onRetry = { viewModel.submitQuery() },
-                                onDismiss = viewModel::clearError,
-                                modifier =
-                                    Modifier.padding(
-                                        horizontal = OpenMailboxSpacing.lg,
-                                        vertical = OpenMailboxSpacing.xs,
-                                    ),
-                            )
-                        }
+                SearchPhase.EMPTY -> {
+                    if (uiState.completedQuery == uiState.query.trim()) {
                         LazyColumn(
                             contentPadding =
                                 PaddingValues(
-                                    start = OpenMailboxSpacing.lg,
-                                    end = OpenMailboxSpacing.lg,
-                                    top = OpenMailboxSpacing.sm,
-                                    bottom = OpenMailboxSpacing.xl,
+                                    horizontal = OpenMailboxSpacing.lg,
+                                    vertical = OpenMailboxSpacing.lg,
                                 ),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier =
-                                Modifier
-                                    .weight(1f)
-                                    .fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.lg),
+                            modifier = Modifier.fillMaxSize(),
                         ) {
-                            items(
-                                items = uiState.results,
-                                key = { "${it.mailboxId}:${it.email.id}" },
-                                contentType = { "search_hit" },
-                            ) { hit ->
-                                val dotColor =
-                                    if (showAccountDot) {
-                                        accountColorById[hit.email.accountId]
-                                    } else {
-                                        null
-                                    }
-                                SearchHitRow(
-                                    hit = hit,
-                                    highlightTerms = highlightTerms,
-                                    accountDotColor = dotColor,
-                                    showContactPicture = settings.contactPictures,
-                                    timeFormat = settings.timeFormat,
-                                    onClick = {
-                                        viewModel.recordRecentQuery(uiState.query)
-                                        val queue =
-                                            ThreadNavQueue.fromItems(
-                                                items =
-                                                    uiState.results.map {
-                                                        ThreadQueueItem(
-                                                            threadId = it.email.threadId,
-                                                            mailboxId = it.mailboxId,
-                                                        )
-                                                    },
-                                                selectedThreadId = hit.email.threadId,
-                                                selectedMailboxId = hit.mailboxId,
-                                            )
-                                        onOpenThread(hit.email.threadId, hit.mailboxId, queue)
-                                    },
-                                    modifier =
-                                        if (reduceMotion) {
+                            if (!uiState.isSearchingRemote) {
+                                item(key = "no_results_empty", contentType = "no_results_empty") {
+                                    EmptyState(
+                                        icon = Icons.Outlined.SearchOff,
+                                        title = stringResource(R.string.search_no_results_title),
+                                        subtitle = stringResource(R.string.search_no_results_subtitle, uiState.query),
+                                        modifier =
                                             Modifier
-                                        } else {
-                                            Modifier.animateItem(
-                                                fadeInSpec = resultFadeSpec,
-                                                placementSpec = null,
-                                                fadeOutSpec = resultFadeSpec,
-                                            )
-                                        },
-                                )
+                                                .fillMaxWidth()
+                                                .padding(vertical = OpenMailboxSpacing.lg),
+                                    )
+                                }
                             }
-                            item(key = "remote_search_card", contentType = "remote_search_card") {
-                                Spacer(modifier = Modifier.height(OpenMailboxSpacing.xs))
+                            item(key = "remote_search_empty_card", contentType = "remote_search_card") {
                                 SearchOnServerCard(
                                     uiState = uiState,
                                     onSearchOnServer = viewModel::searchOnServer,
                                 )
+                            }
+                        }
+                    } else {
+                        Box(modifier = Modifier.fillMaxSize())
+                    }
+                }
+
+                SearchPhase.REFRESHING,
+                SearchPhase.RESULTS,
+                SearchPhase.ERROR,
+                -> {
+                    if (uiState.phase == SearchPhase.ERROR && uiState.results.isEmpty() && resolvedError != null) {
+                        ErrorState(
+                            title = stringResource(R.string.search_error_title),
+                            message = resolvedError,
+                            onRetry = { viewModel.submitQuery() },
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        val showAccountDot = accounts.size > 1
+                        val reduceMotion = LocalReduceMotion.current
+                        val resultFadeSpec = PureMailMotion.fastEffectsSpec<Float>()
+                        val highlightTerms = uiState.filters.freeTerms
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            AnimatedVisibility(
+                                visible = uiState.phase == SearchPhase.REFRESHING,
+                                enter = PureMailMotion.expandEnter(),
+                                exit = PureMailMotion.shrinkExit(),
+                            ) {
+                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                            }
+                            AnimatedVisibility(
+                                visible = resolvedError != null,
+                                enter = PureMailMotion.expandEnter(),
+                                exit = PureMailMotion.shrinkExit(),
+                            ) {
+                                InlineErrorBanner(
+                                    message = resolvedError.orEmpty(),
+                                    onRetry = { viewModel.submitQuery() },
+                                    onDismiss = viewModel::clearError,
+                                    modifier =
+                                        Modifier.padding(
+                                            horizontal = OpenMailboxSpacing.lg,
+                                            vertical = OpenMailboxSpacing.xs,
+                                        ),
+                                )
+                            }
+                            LazyColumn(
+                                contentPadding =
+                                    PaddingValues(
+                                        start = OpenMailboxSpacing.lg,
+                                        end = OpenMailboxSpacing.lg,
+                                        top = OpenMailboxSpacing.sm,
+                                        bottom = OpenMailboxSpacing.xl,
+                                    ),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier =
+                                    Modifier
+                                        .weight(1f)
+                                        .fillMaxWidth(),
+                            ) {
+                                items(
+                                    items = uiState.results,
+                                    key = { "${it.mailboxId}:${it.email.id}" },
+                                    contentType = { "search_hit" },
+                                ) { hit ->
+                                    val dotColor =
+                                        if (showAccountDot) {
+                                            accountColorById[hit.email.accountId]
+                                        } else {
+                                            null
+                                        }
+                                    SearchHitRow(
+                                        hit = hit,
+                                        highlightTerms = highlightTerms,
+                                        accountDotColor = dotColor,
+                                        showContactPicture = settings.contactPictures,
+                                        timeFormat = settings.timeFormat,
+                                        onClick = {
+                                            focusManager.clearFocus()
+                                            viewModel.recordRecentQuery(uiState.query)
+                                            val queue =
+                                                ThreadNavQueue.fromItems(
+                                                    items =
+                                                        uiState.results.map {
+                                                            ThreadQueueItem(
+                                                                threadId = it.email.threadId,
+                                                                mailboxId = it.mailboxId,
+                                                            )
+                                                        },
+                                                    selectedThreadId = hit.email.threadId,
+                                                    selectedMailboxId = hit.mailboxId,
+                                                )
+                                            onOpenThread(hit.email.threadId, hit.mailboxId, queue)
+                                        },
+                                        modifier =
+                                            if (reduceMotion) {
+                                                Modifier
+                                            } else {
+                                                Modifier.animateItem(
+                                                    fadeInSpec = resultFadeSpec,
+                                                    placementSpec = null,
+                                                    fadeOutSpec = resultFadeSpec,
+                                                )
+                                            },
+                                    )
+                                }
+                                item(key = "remote_search_card", contentType = "remote_search_card") {
+                                    Spacer(modifier = Modifier.height(OpenMailboxSpacing.xs))
+                                    SearchOnServerCard(
+                                        uiState = uiState,
+                                        onSearchOnServer = viewModel::searchOnServer,
+                                    )
+                                }
                             }
                         }
                     }

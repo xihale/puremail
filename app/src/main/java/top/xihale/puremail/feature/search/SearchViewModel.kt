@@ -28,12 +28,23 @@ import top.xihale.puremail.data.UserSettings
 import top.xihale.puremail.util.UserFacingErrorMapper
 import top.xihale.puremail.util.runSuspendCatching
 
+enum class SearchPhase {
+    IDLE,
+    DEBOUNCING,
+    LOADING_INITIAL,
+    REFRESHING,
+    RESULTS,
+    EMPTY,
+    ERROR,
+}
+
 @Immutable
 data class SearchUiState(
     val query: String = "",
     val results: List<SearchHit> = emptyList(),
     val recentQueries: List<String> = emptyList(),
-    val isSearching: Boolean = false,
+    val phase: SearchPhase = SearchPhase.IDLE,
+    val completedQuery: String? = null,
     val scopeToMailboxId: String? = null,
     val errorMessage: String? = null,
     @StringRes val errorMessageResId: Int? = null,
@@ -44,7 +55,10 @@ data class SearchUiState(
     val remoteFailedAccounts: List<String> = emptyList(),
     val remoteErrorMessage: String? = null,
     @StringRes val remoteErrorResId: Int? = null,
-)
+) {
+    val isSearching: Boolean
+        get() = phase == SearchPhase.LOADING_INITIAL || phase == SearchPhase.REFRESHING
+}
 
 @OptIn(FlowPreview::class)
 class SearchViewModel(
@@ -67,6 +81,15 @@ class SearchViewModel(
 
     private var searchJob: Job? = null
     private var remoteSearchJob: Job? = null
+    private var initialFocusConsumed: Boolean = false
+
+    fun consumeInitialFocusRequest(): Boolean {
+        if (initialFocusConsumed || _uiState.value.query.isNotBlank()) {
+            return false
+        }
+        initialFocusConsumed = true
+        return true
+    }
 
     init {
         viewModelScope.launch {
@@ -100,11 +123,33 @@ class SearchViewModel(
 
     fun onQueryChange(newQuery: String) {
         remoteSearchJob?.cancel()
+        searchJob?.cancel()
         val parsed = SearchQueryHelper.parse(newQuery)
-        _uiState.update {
-            it.copy(
+        if (newQuery.isBlank()) {
+            _uiState.update {
+                it.copy(
+                    query = newQuery,
+                    filters = parsed,
+                    results = emptyList(),
+                    phase = SearchPhase.IDLE,
+                    completedQuery = null,
+                    errorMessage = null,
+                    errorMessageResId = null,
+                    isSearchingRemote = false,
+                    remoteSearchDone = false,
+                    remoteFetchedCount = 0,
+                    remoteFailedAccounts = emptyList(),
+                    remoteErrorMessage = null,
+                    remoteErrorResId = null,
+                )
+            }
+            return
+        }
+        _uiState.update { state ->
+            state.copy(
                 query = newQuery,
                 filters = parsed,
+                phase = if (state.results.isNotEmpty()) SearchPhase.REFRESHING else SearchPhase.DEBOUNCING,
                 errorMessage = null,
                 errorMessageResId = null,
                 isSearchingRemote = false,
@@ -114,11 +159,6 @@ class SearchViewModel(
                 remoteErrorMessage = null,
                 remoteErrorResId = null,
             )
-        }
-        searchJob?.cancel()
-        if (newQuery.isBlank()) {
-            _uiState.update { it.copy(results = emptyList(), isSearching = false) }
-            return
         }
         searchJob =
             viewModelScope.launch {
@@ -132,10 +172,11 @@ class SearchViewModel(
         if (raw.isEmpty()) return
         remoteSearchJob?.cancel()
         val parsed = SearchQueryHelper.parse(raw)
-        _uiState.update {
-            it.copy(
+        _uiState.update { state ->
+            state.copy(
                 query = raw,
                 filters = parsed,
+                phase = if (state.results.isEmpty()) SearchPhase.LOADING_INITIAL else SearchPhase.REFRESHING,
                 errorMessage = null,
                 errorMessageResId = null,
                 isSearchingRemote = false,
@@ -156,9 +197,16 @@ class SearchViewModel(
     fun setMailboxScope(mailboxId: String?) {
         if (_uiState.value.scopeToMailboxId == mailboxId) return
         remoteSearchJob?.cancel()
-        _uiState.update {
-            it.copy(
+        val currentQuery = _uiState.value.query.trim()
+        _uiState.update { state ->
+            state.copy(
                 scopeToMailboxId = mailboxId,
+                phase =
+                    if (currentQuery.isNotEmpty()) {
+                        if (state.results.isEmpty()) SearchPhase.LOADING_INITIAL else SearchPhase.REFRESHING
+                    } else {
+                        state.phase
+                    },
                 isSearchingRemote = false,
                 remoteSearchDone = false,
                 remoteFetchedCount = 0,
@@ -167,7 +215,6 @@ class SearchViewModel(
                 remoteErrorResId = null,
             )
         }
-        val currentQuery = _uiState.value.query.trim()
         if (currentQuery.isNotEmpty()) {
             searchJob?.cancel()
             searchJob =
@@ -226,6 +273,8 @@ class SearchViewModel(
                             )
                         state.copy(
                             results = merged,
+                            phase = if (merged.isEmpty()) SearchPhase.EMPTY else SearchPhase.RESULTS,
+                            completedQuery = raw,
                             isSearchingRemote = false,
                             remoteSearchDone = true,
                             remoteFetchedCount = remote.fetchedCount,
@@ -284,7 +333,8 @@ class SearchViewModel(
                 query = "",
                 filters = ParsedSearchFilters(),
                 results = emptyList(),
-                isSearching = false,
+                phase = SearchPhase.IDLE,
+                completedQuery = null,
                 errorMessage = null,
                 errorMessageResId = null,
                 isSearchingRemote = false,
@@ -299,11 +349,33 @@ class SearchViewModel(
 
     private fun applyTransformedQuery(nextQuery: String) {
         remoteSearchJob?.cancel()
+        searchJob?.cancel()
         val parsed = SearchQueryHelper.parse(nextQuery)
-        _uiState.update {
-            it.copy(
+        if (nextQuery.isBlank()) {
+            _uiState.update {
+                it.copy(
+                    query = nextQuery,
+                    filters = parsed,
+                    results = emptyList(),
+                    phase = SearchPhase.IDLE,
+                    completedQuery = null,
+                    errorMessage = null,
+                    errorMessageResId = null,
+                    isSearchingRemote = false,
+                    remoteSearchDone = false,
+                    remoteFetchedCount = 0,
+                    remoteFailedAccounts = emptyList(),
+                    remoteErrorMessage = null,
+                    remoteErrorResId = null,
+                )
+            }
+            return
+        }
+        _uiState.update { state ->
+            state.copy(
                 query = nextQuery,
                 filters = parsed,
+                phase = if (state.results.isEmpty()) SearchPhase.LOADING_INITIAL else SearchPhase.REFRESHING,
                 errorMessage = null,
                 errorMessageResId = null,
                 isSearchingRemote = false,
@@ -314,11 +386,6 @@ class SearchViewModel(
                 remoteErrorResId = null,
             )
         }
-        searchJob?.cancel()
-        if (nextQuery.isBlank()) {
-            _uiState.update { it.copy(results = emptyList(), isSearching = false) }
-            return
-        }
         searchJob =
             viewModelScope.launch {
                 executeSearch(nextQuery.trim(), recordRecent = false)
@@ -326,7 +393,23 @@ class SearchViewModel(
     }
 
     fun clearError() {
-        _uiState.update { it.copy(errorMessage = null, errorMessageResId = null) }
+        _uiState.update { state ->
+            val nextPhase =
+                if (state.phase == SearchPhase.ERROR) {
+                    when {
+                        state.results.isNotEmpty() -> SearchPhase.RESULTS
+                        state.query.isBlank() -> SearchPhase.IDLE
+                        else -> SearchPhase.ERROR
+                    }
+                } else {
+                    state.phase
+                }
+            state.copy(
+                phase = nextPhase,
+                errorMessage = null,
+                errorMessageResId = null,
+            )
+        }
     }
 
     private fun affectsCurrentScope(changedIds: Set<String>): Boolean {
@@ -341,7 +424,13 @@ class SearchViewModel(
         showLoading: Boolean = true,
     ) {
         if (showLoading) {
-            _uiState.update { it.copy(isSearching = true, errorMessage = null, errorMessageResId = null) }
+            _uiState.update { state ->
+                state.copy(
+                    phase = if (state.results.isEmpty()) SearchPhase.LOADING_INITIAL else SearchPhase.REFRESHING,
+                    errorMessage = null,
+                    errorMessageResId = null,
+                )
+            }
         }
         val mailboxIds = _uiState.value.scopeToMailboxId?.let { listOf(it) } ?: emptyList()
         runSuspendCatching {
@@ -353,7 +442,8 @@ class SearchViewModel(
             _uiState.update { state ->
                 state.copy(
                     results = hits,
-                    isSearching = false,
+                    phase = if (hits.isEmpty()) SearchPhase.EMPTY else SearchPhase.RESULTS,
+                    completedQuery = query,
                     errorMessage = null,
                     errorMessageResId = null,
                 )
@@ -361,9 +451,10 @@ class SearchViewModel(
         }.onFailure { err ->
             Log.w(TAG, "Search failed: ${err.message}", err)
             val mapped = UserFacingErrorMapper.map(err, fallbackRes = R.string.search_failed)
-            _uiState.update {
-                it.copy(
-                    isSearching = false,
+            _uiState.update { state ->
+                state.copy(
+                    phase = SearchPhase.ERROR,
+                    completedQuery = query,
                     errorMessage = null,
                     errorMessageResId = mapped.messageRes,
                 )

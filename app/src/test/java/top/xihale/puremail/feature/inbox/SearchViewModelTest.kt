@@ -28,6 +28,7 @@ import top.xihale.puremail.data.InMemorySettingsRepository
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.UndoManager
 import top.xihale.puremail.feature.search.SearchDatePreset
+import top.xihale.puremail.feature.search.SearchPhase
 import top.xihale.puremail.feature.search.SearchViewModel
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -615,5 +616,287 @@ class SearchViewModelTest {
             remoteGate.complete(RemoteSearchResult(hits = emptyList(), fetchedCount = 0, failedAccounts = emptyList()))
             advanceUntilIdle()
             assertFalse(vm.uiState.value.isSearchingRemote)
+        }
+
+    @Test
+    fun incrementalQueryTransitionsThroughDebouncingLoadingInitialAndRefreshingWithoutClearingPriorResults() =
+        runTest {
+            val delegate = FakeMailCoreGateway(seedSampleData = true)
+            var searchGate: CompletableDeferred<List<SearchHit>>? = null
+            val gatedGateway =
+                object : MailCoreGateway by delegate {
+                    override suspend fun search(
+                        query: String,
+                        limit: Int,
+                        mailboxIds: List<String>,
+                    ): List<SearchHit> = searchGate?.await() ?: delegate.search(query, limit, mailboxIds)
+                }
+            val settings = InMemorySettingsRepository()
+            val repo =
+                MailRepository(
+                    gateway = gatedGateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settings,
+                    undoManager = UndoManager(scope = backgroundScope),
+                    scope = backgroundScope,
+                )
+            repo.boot()
+
+            val vm = SearchViewModel(repo, settings)
+            assertEquals(SearchPhase.IDLE, vm.uiState.value.phase)
+            assertNull(vm.uiState.value.completedQuery)
+            assertFalse(vm.uiState.value.isSearching)
+
+            // Typing first character enters DEBOUNCING immediately without flashing EMPTY.
+            val firstGate = CompletableDeferred<List<SearchHit>>()
+            searchGate = firstGate
+            vm.onQueryChange("C")
+            assertEquals(SearchPhase.DEBOUNCING, vm.uiState.value.phase)
+            assertFalse(vm.uiState.value.isSearching)
+            assertNull(vm.uiState.value.completedQuery)
+
+            // Still DEBOUNCING before 180ms elapses.
+            advanceTimeBy(100L)
+            assertEquals(SearchPhase.DEBOUNCING, vm.uiState.value.phase)
+            assertFalse(vm.uiState.value.isSearching)
+
+            // Once debounce fires with empty results, transitions to LOADING_INITIAL.
+            advanceTimeBy(100L)
+            assertEquals(SearchPhase.LOADING_INITIAL, vm.uiState.value.phase)
+            assertTrue(vm.uiState.value.isSearching)
+
+            val firstHits = delegate.search(query = "Cerulean", limit = 50, mailboxIds = emptyList())
+            assertTrue(firstHits.isNotEmpty())
+            firstGate.complete(firstHits)
+            advanceUntilIdle()
+            assertEquals(SearchPhase.RESULTS, vm.uiState.value.phase)
+            assertFalse(vm.uiState.value.isSearching)
+            assertEquals("C", vm.uiState.value.completedQuery)
+            assertEquals(
+                firstHits.map { it.email.id },
+                vm.uiState.value.results
+                    .map { it.email.id },
+            )
+
+            // Typing additional characters while results exist enters REFRESHING and keeps prior results.
+            val secondGate = CompletableDeferred<List<SearchHit>>()
+            searchGate = secondGate
+            vm.onQueryChange("Cerulean ")
+            assertEquals(SearchPhase.REFRESHING, vm.uiState.value.phase)
+            assertTrue(vm.uiState.value.isSearching)
+            assertEquals(
+                firstHits.map { it.email.id },
+                vm.uiState.value.results
+                    .map { it.email.id },
+            )
+
+            advanceTimeBy(200L)
+            assertEquals(SearchPhase.REFRESHING, vm.uiState.value.phase)
+            assertEquals(
+                firstHits.map { it.email.id },
+                vm.uiState.value.results
+                    .map { it.email.id },
+            )
+
+            secondGate.complete(firstHits)
+            advanceUntilIdle()
+            assertEquals(SearchPhase.RESULTS, vm.uiState.value.phase)
+            assertFalse(vm.uiState.value.isSearching)
+            assertEquals("Cerulean", vm.uiState.value.completedQuery)
+
+            // Clearing query resets to IDLE and clears completedQuery.
+            vm.onQueryChange("   ")
+            assertEquals(SearchPhase.IDLE, vm.uiState.value.phase)
+            assertNull(vm.uiState.value.completedQuery)
+            assertTrue(
+                vm.uiState.value.results
+                    .isEmpty(),
+            )
+            assertFalse(vm.uiState.value.isSearching)
+        }
+
+    @Test
+    fun emptyCompletionSetsPhaseAndCompletedQueryAndRemoteSearchTransitionsToResults() =
+        runTest {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settings = InMemorySettingsRepository()
+            val repo =
+                MailRepository(
+                    gateway = gateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settings,
+                    undoManager = UndoManager(scope = backgroundScope),
+                    scope = backgroundScope,
+                )
+            repo.boot()
+
+            val remoteOnly =
+                EmailSummary(
+                    id = "990",
+                    accountId = "1",
+                    threadId = "990",
+                    subject = "Zephyr quarterly report",
+                    from = listOf(Address("Ops", "ops@example.com")),
+                    to = listOf(Address("Alex Mercer", "alex@openmailbox.dev")),
+                    preview = "Remote-only match",
+                    receivedAt = 1_765_850_000_000.0,
+                    isSeen = true,
+                    hasAttachment = false,
+                )
+            gateway.seedRemoteOnlyEmail(remoteOnly, mailboxId = "1")
+
+            val vm = SearchViewModel(repo, settings)
+            vm.onQueryChange("  Zephyr  ")
+            assertEquals(SearchPhase.DEBOUNCING, vm.uiState.value.phase)
+
+            advanceTimeBy(200L)
+            advanceUntilIdle()
+            assertEquals(SearchPhase.EMPTY, vm.uiState.value.phase)
+            assertEquals("Zephyr", vm.uiState.value.completedQuery)
+            assertTrue(
+                vm.uiState.value.results
+                    .isEmpty(),
+            )
+
+            // Searching on server when local was EMPTY transitions to RESULTS if remote hits arrive.
+            vm.searchOnServer()
+            advanceUntilIdle()
+            assertEquals(SearchPhase.RESULTS, vm.uiState.value.phase)
+            assertEquals("Zephyr", vm.uiState.value.completedQuery)
+            assertEquals(
+                listOf("990"),
+                vm.uiState.value.results
+                    .map { it.email.id },
+            )
+        }
+
+    @Test
+    fun errorPhaseRecoveryAndClearErrorPreserveResultsStateMachine() =
+        runTest {
+            val delegate = FakeMailCoreGateway(seedSampleData = true)
+            var shouldFail = true
+            val flakyGateway =
+                object : MailCoreGateway by delegate {
+                    override suspend fun search(
+                        query: String,
+                        limit: Int,
+                        mailboxIds: List<String>,
+                    ): List<SearchHit> {
+                        if (shouldFail) throw RuntimeException("search boom")
+                        return delegate.search(query, limit, mailboxIds)
+                    }
+                }
+            val settings = InMemorySettingsRepository()
+            val repo =
+                MailRepository(
+                    gateway = flakyGateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settings,
+                    undoManager = UndoManager(scope = backgroundScope),
+                    scope = backgroundScope,
+                )
+            repo.boot()
+
+            val vm = SearchViewModel(repo, settings)
+            vm.submitQuery("Cerulean")
+            advanceUntilIdle()
+            assertEquals(SearchPhase.ERROR, vm.uiState.value.phase)
+            assertEquals("Cerulean", vm.uiState.value.completedQuery)
+            assertFalse(vm.uiState.value.isSearching)
+
+            shouldFail = false
+            vm.submitQuery()
+            advanceUntilIdle()
+            assertEquals(SearchPhase.RESULTS, vm.uiState.value.phase)
+            assertEquals("Cerulean", vm.uiState.value.completedQuery)
+
+            shouldFail = true
+            vm.submitQuery("flight")
+            advanceUntilIdle()
+            assertEquals(SearchPhase.ERROR, vm.uiState.value.phase)
+            assertTrue(
+                vm.uiState.value.results
+                    .isNotEmpty(),
+            )
+
+            vm.clearError()
+            assertEquals(SearchPhase.RESULTS, vm.uiState.value.phase)
+            assertNull(vm.uiState.value.errorMessageResId)
+        }
+
+    @Test
+    fun silentMailboxRefreshNeverEntersLoadingOrRefreshingPhases() =
+        runTest {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settings = InMemorySettingsRepository()
+            val repo =
+                MailRepository(
+                    gateway = gateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settings,
+                    undoManager = UndoManager(scope = backgroundScope),
+                    scope = backgroundScope,
+                )
+            repo.boot()
+
+            val vm = SearchViewModel(repo, settings, initialMailboxId = "1")
+            vm.submitQuery("flight")
+            advanceUntilIdle()
+            assertEquals(SearchPhase.RESULTS, vm.uiState.value.phase)
+
+            val observedPhases = mutableListOf<SearchPhase>()
+            val collector =
+                backgroundScope.launch {
+                    vm.uiState.collect { observedPhases += it.phase }
+                }
+            advanceUntilIdle()
+            observedPhases.clear()
+
+            val hit =
+                vm.uiState.value.results
+                    .first { it.email.id == "103" }
+            repo.setThreadKeywords(
+                mailboxId = "1",
+                threadId = hit.email.threadId,
+                add = listOf(Keyword.SEEN),
+                remove = emptyList(),
+            )
+            advanceTimeBy(120L)
+            advanceUntilIdle()
+
+            assertTrue(SearchPhase.LOADING_INITIAL !in observedPhases)
+            assertTrue(SearchPhase.REFRESHING !in observedPhases)
+            assertEquals(SearchPhase.RESULTS, vm.uiState.value.phase)
+            collector.cancel()
+        }
+
+    @Test
+    fun consumeInitialFocusRequestReturnsTrueOnlyOnceWhenQueryIsBlank() =
+        runTest {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settings = InMemorySettingsRepository()
+            val repo =
+                MailRepository(
+                    gateway = gateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settings,
+                    undoManager = UndoManager(scope = backgroundScope),
+                    scope = backgroundScope,
+                )
+            repo.boot()
+
+            val freshVm = SearchViewModel(repo, settings)
+            assertTrue(freshVm.consumeInitialFocusRequest())
+            // Subsequent re-entries (e.g. returning from ThreadPagerScreen) must not re-focus.
+            assertFalse(freshVm.consumeInitialFocusRequest())
+
+            freshVm.submitQuery("flight")
+            advanceUntilIdle()
+            assertFalse(freshVm.consumeInitialFocusRequest())
+
+            // A ViewModel that already has a non-blank query must not request initial focus.
+            val activeQueryVm = SearchViewModel(repo, settings)
+            activeQueryVm.onQueryChange("flight")
+            assertFalse(activeQueryVm.consumeInitialFocusRequest())
         }
 }
