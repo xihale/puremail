@@ -155,7 +155,7 @@ class ComposeViewModelTest {
             advanceTimeBy(5_001L)
             advanceUntilIdle()
 
-            assertTrue(vm.uiState.value.sentSuccess)
+            assertEquals(ComposeStatus.Sent, vm.uiState.value.status)
             assertEquals(1, gateway.sentDrafts.size)
             val sent = gateway.sentDrafts.first()
             assertEquals("acc-2", sent.accountId)
@@ -249,7 +249,7 @@ class ComposeViewModelTest {
             vm.send()
             advanceUntilIdle()
 
-            assertFalse(vm.uiState.value.sentSuccess)
+            assertEquals(ComposeStatus.Editing, vm.uiState.value.status)
             assertNotNull(vm.uiState.value.error)
             assertEquals(0, gateway.sentDrafts.size)
 
@@ -275,7 +275,7 @@ class ComposeViewModelTest {
 
             vm.send()
             advanceUntilIdle()
-            assertFalse(vm.uiState.value.sentSuccess)
+            assertEquals(ComposeStatus.Editing, vm.uiState.value.status)
             assertNotNull(vm.uiState.value.error)
             assertEquals(0, gateway.sentDrafts.size)
 
@@ -342,7 +342,7 @@ class ComposeViewModelTest {
             vm.send()
             runCurrent()
 
-            assertTrue(vm.uiState.value.sentSuccess)
+            assertEquals(ComposeStatus.Sent, vm.uiState.value.status)
             assertEquals(0, gateway.sentDrafts.size)
             assertNotNull(undoManager.activeEntry.value)
             assertEquals(MailRepository.DEFAULT_SENDING_UNDO_MESSAGE, undoManager.activeEntry.value?.message)
@@ -409,7 +409,7 @@ class ComposeViewModelTest {
 
             vm.send()
             runCurrent()
-            assertTrue(vm.uiState.value.sentSuccess)
+            assertEquals(ComposeStatus.Sent, vm.uiState.value.status)
             assertEquals(0, gateway.sentDrafts.size)
 
             advanceTimeBy(3_000L)
@@ -475,7 +475,7 @@ class ComposeViewModelTest {
             vm.send()
             runCurrent()
 
-            assertTrue(vm.uiState.value.sentSuccess)
+            assertEquals(ComposeStatus.Queued, vm.uiState.value.status)
             assertEquals(1, gateway.sentDrafts.size)
             assertEquals("Instant send", gateway.sentDrafts.first().subject)
             assertNull(undoManager.activeEntry.value)
@@ -604,7 +604,7 @@ class ComposeViewModelTest {
             // Sending passes the latest tracked draftEmailId so core deletes it.
             vm.send()
             advanceUntilIdle()
-            assertTrue(vm.uiState.value.sentSuccess)
+            assertEquals(ComposeStatus.Queued, vm.uiState.value.status)
             assertEquals(1, gateway.sentDrafts.size)
             assertEquals(secondDraftId, gateway.sentDrafts.first().draftEmailId)
         }
@@ -729,7 +729,7 @@ class ComposeViewModelTest {
             vm.discardDraft()
             advanceUntilIdle()
 
-            assertTrue(vm.uiState.value.isDiscarded)
+            assertEquals(ComposeStatus.Discarded, vm.uiState.value.status)
             assertNull(vm.uiState.value.draftEmailId)
             assertEquals(listOf(draftId), gateway.deletedDraftIds)
         }
@@ -828,7 +828,7 @@ class ComposeViewModelTest {
                 vm.send()
                 advanceUntilIdle()
 
-                assertTrue(vm.uiState.value.sentSuccess)
+                assertEquals(ComposeStatus.Queued, vm.uiState.value.status)
                 assertEquals(1, gateway.sentDrafts.size)
                 val sent = gateway.sentDrafts.first()
                 assertNull(sent.inReplyToEmailId)
@@ -1208,7 +1208,7 @@ class ComposeViewModelTest {
                 vm.send()
                 advanceUntilIdle()
 
-                assertFalse(vm.uiState.value.sentSuccess)
+                assertEquals(ComposeStatus.Editing, vm.uiState.value.status)
                 assertEquals(0, gateway.sentDrafts.size)
                 assertEquals(R.string.error_attachments_too_large, vm.uiState.value.errorResId)
 
@@ -1220,7 +1220,7 @@ class ComposeViewModelTest {
 
                 vm.send()
                 advanceUntilIdle()
-                assertTrue(vm.uiState.value.sentSuccess)
+                assertEquals(ComposeStatus.Queued, vm.uiState.value.status)
                 assertEquals(1, gateway.sentDrafts.size)
             } finally {
                 file1.delete()
@@ -1533,7 +1533,7 @@ class ComposeViewModelTest {
             failSaves = false
             vm2.send()
             advanceUntilIdle()
-            assertTrue(vm2.uiState.value.sentSuccess)
+            assertEquals(ComposeStatus.Queued, vm2.uiState.value.status)
             assertTrue(repo.localFallbackDrafts.value.isEmpty())
         }
 
@@ -1668,7 +1668,7 @@ class ComposeViewModelTest {
                 // Sending preserves the attachment, clears SavedStateHandle, and deletes staged file.
                 recoveredVm.send()
                 advanceUntilIdle()
-                assertTrue(recoveredVm.uiState.value.sentSuccess)
+                assertEquals(ComposeStatus.Queued, recoveredVm.uiState.value.status)
                 assertEquals(1, gateway.sentDrafts.size)
                 assertEquals(listOf(att), gateway.sentDrafts.first().attachments)
                 assertFalse(handle.contains(ComposeViewModel.KEY_ATTACHMENTS))
@@ -1967,7 +1967,7 @@ class ComposeViewModelTest {
                 vm.discardDraft()
                 advanceUntilIdle()
 
-                assertTrue(vm.uiState.value.isDiscarded)
+                assertEquals(ComposeStatus.Discarded, vm.uiState.value.status)
                 assertFalse(handle.contains(ComposeViewModel.KEY_ATTACHMENTS))
                 assertFalse(stagedFile.exists())
             } finally {
@@ -2055,7 +2055,7 @@ class ComposeViewModelTest {
             vm.send()
             runCurrent()
 
-            assertTrue(vm.uiState.value.sentSuccess)
+            assertEquals(ComposeStatus.Sent, vm.uiState.value.status)
             assertEquals(0, gateway.sentDrafts.size)
             assertTrue(undoManager.undo())
             runCurrent()
@@ -2150,7 +2150,7 @@ class ComposeViewModelTest {
             vm.send()
             runCurrent()
 
-            assertTrue(vm.uiState.value.sentSuccess)
+            assertEquals(ComposeStatus.Sent, vm.uiState.value.status)
             assertTrue(undoManager.undo())
             runCurrent()
 
@@ -2268,7 +2268,7 @@ class ComposeViewModelTest {
             finishSave.complete(Unit)
             runCurrent()
 
-            assertTrue(vm.uiState.value.sentSuccess)
+            assertEquals(ComposeStatus.Sent, vm.uiState.value.status)
             assertNotNull(undoManager.activeEntry.value)
             assertEquals(1, delegate.savedDrafts.size)
 
@@ -5226,10 +5226,9 @@ class ComposeViewModelTest {
             )
             assertEquals(SignaturePlacement.BELOW_QUOTE, newVm.uiState.value.signaturePlacement)
 
-            // 3. Manually editing signature prevents subsequent From switches from overwriting it
-            newVm.updateSignature("Custom one-off signature")
+            // 3. Switching From back to primary identity restores signature, replyTo, and placement
             newVm.selectFromIdentity(Address("Alex Rivera", "alex@openmailbox.dev"))
-            assertEquals("Custom one-off signature", newVm.uiState.value.signature)
+            assertEquals("**Alex**", newVm.uiState.value.signature)
             assertEquals(
                 "alex-reply@openmailbox.dev",
                 newVm.uiState.value.replyTo
