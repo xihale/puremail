@@ -78,6 +78,83 @@ class PureMailWidgetTest {
     }
 
     @Test
+    fun resolveInitialSnapshotSkipsFreshLoadOnValidCachedJson() =
+        runTest {
+            val cachedSnapshot =
+                PureMailWidgetSnapshot(
+                    isLocked = false,
+                    hasAccounts = true,
+                    unreadCount = 5,
+                    threads =
+                        listOf(
+                            WidgetThreadItem(
+                                threadId = "t-cached",
+                                mailboxId = "m-inbox",
+                                sender = "Bob",
+                                subject = "Cached subject",
+                                timestampLabel = "10:15",
+                                isUnread = true,
+                            ),
+                        ),
+                    useDynamicColor = true,
+                    pureDark = false,
+                    isSyncing = true,
+                    syncStartedAtEpochMillis = 1_797_600_000_000L,
+                )
+            val cachedJson = PureMailWidgetUpdater.encodeSnapshot(cachedSnapshot)
+            var freshLoadCount = 0
+
+            val resolved =
+                PureMailInboxWidget.resolveInitialSnapshot(
+                    readCachedJson = { cachedJson },
+                    loadFreshSnapshot = {
+                        freshLoadCount++
+                        PureMailWidgetSnapshot(isLocked = true)
+                    },
+                )
+
+            assertEquals(cachedSnapshot, resolved)
+            assertEquals(0, freshLoadCount)
+        }
+
+    @Test
+    fun resolveInitialSnapshotLoadsFreshOnMissingBlankCorruptOrFailedRead() =
+        runTest {
+            val freshSnapshot =
+                PureMailWidgetSnapshot(
+                    isLocked = false,
+                    hasAccounts = true,
+                    unreadCount = 2,
+                )
+
+            for (invalidCached in listOf(null, "", "   ", "{not valid json")) {
+                var freshLoadCount = 0
+                val resolved =
+                    PureMailInboxWidget.resolveInitialSnapshot(
+                        readCachedJson = { invalidCached },
+                        loadFreshSnapshot = {
+                            freshLoadCount++
+                            freshSnapshot
+                        },
+                    )
+                assertEquals(freshSnapshot, resolved)
+                assertEquals(1, freshLoadCount)
+            }
+
+            var errorFallbackCount = 0
+            val resolvedAfterReadFailure =
+                PureMailInboxWidget.resolveInitialSnapshot(
+                    readCachedJson = { error("Glance state unavailable") },
+                    loadFreshSnapshot = {
+                        errorFallbackCount++
+                        freshSnapshot
+                    },
+                )
+            assertEquals(freshSnapshot, resolvedAfterReadFailure)
+            assertEquals(1, errorFallbackCount)
+        }
+
+    @Test
     fun responsiveBreakpointsClassifyCompactAndExpandedSizes() {
         assertTrue(PureMailInboxWidget.isCompactSize(DpSize(140.dp, 130.dp)))
         assertTrue(PureMailInboxWidget.isCompactSize(DpSize(200.dp, 180.dp)))
