@@ -1,5 +1,7 @@
 package top.xihale.puremail.feature.settings
 
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewmodel.CreationExtras
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -14,6 +16,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -242,4 +245,27 @@ class InboxRulesViewModelTest {
             assertTrue(viewModel.deleteRule(created2.id).getOrThrow())
             assertEquals(listOf(created1.id), mailRepository.inboxRules.value.map { it.id })
         }
+
+    @Test
+    fun `factory creates InboxRulesViewModel for matching class`() =
+        runTest(testDispatcher) {
+            val factory = InboxRulesViewModel.factory(mailRepository)
+
+            val viewModel = factory.create(InboxRulesViewModel::class.java, CreationExtras.Empty)
+            advanceUntilIdle()
+
+            assertEquals(InboxRulesViewModel::class.java, viewModel::class.java)
+            assertEquals(emptyList<InboxRule>(), viewModel.uiState.value.rules)
+        }
+
+    @Test
+    fun `factory throws IllegalArgumentException for unrelated ViewModel class`() {
+        class OtherViewModel : ViewModel()
+
+        val factory = InboxRulesViewModel.factory(mailRepository)
+
+        assertThrows(IllegalArgumentException::class.java) {
+            factory.create(OtherViewModel::class.java, CreationExtras.Empty)
+        }
+    }
 }
