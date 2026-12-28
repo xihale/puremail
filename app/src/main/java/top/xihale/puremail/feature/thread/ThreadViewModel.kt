@@ -36,6 +36,7 @@ import top.xihale.puremail.core.Draft
 import top.xihale.puremail.core.EmailSummary
 import top.xihale.puremail.core.Keyword
 import top.xihale.puremail.core.Mailbox
+import top.xihale.puremail.core.ReminderKind
 import top.xihale.puremail.core.RenderedBody
 import top.xihale.puremail.core.StreamRule
 import top.xihale.puremail.core.StreamScopeKind
@@ -1006,12 +1007,20 @@ class ThreadViewModel(
     fun setReminder(remindAtEpochMillis: Double) {
         _uiState.update { it.copy(activeSheet = null) }
         val targetId = _uiState.value.latestEmail?.id ?: return
+        val reminderKind = _uiState.value.reminder.reminderKind ?: ReminderKind.SNOOZE
         viewModelScope.launch {
             runSuspendCatching {
-                mailRepository.setReminder(targetId, remindAtEpochMillis)
+                mailRepository.setReminder(targetId, remindAtEpochMillis, kind = reminderKind)
             }.onSuccess {
                 _uiState.update {
-                    it.copy(reminder = ThreadReminder(remindAt = remindAtEpochMillis, reminded = false))
+                    it.copy(
+                        reminder =
+                            ThreadReminder(
+                                remindAt = remindAtEpochMillis,
+                                reminded = false,
+                                reminderKind = reminderKind,
+                            ),
+                    )
                 }
                 _events.tryEmit(ThreadEvent.ShowMessageRes(R.string.thread_reminder_set))
             }.onFailure { err ->

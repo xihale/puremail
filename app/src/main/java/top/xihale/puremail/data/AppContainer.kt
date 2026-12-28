@@ -43,6 +43,7 @@ import top.xihale.puremail.core.NativeMailCoreGateway
 import top.xihale.puremail.core.NewMessage
 import top.xihale.puremail.core.OutboxMessage
 import top.xihale.puremail.core.Relocation
+import top.xihale.puremail.core.ReminderKind
 import top.xihale.puremail.core.RemoteSearchResult
 import top.xihale.puremail.core.RenderedBody
 import top.xihale.puremail.core.SavedAttachmentResult
@@ -589,7 +590,8 @@ internal class LazyMailCoreGateway(
     override suspend fun setReminder(
         emailId: String,
         remindAt: Double,
-    ) = awaitGateway().setReminder(emailId, remindAt)
+        kind: ReminderKind,
+    ) = awaitGateway().setReminder(emailId, remindAt, kind)
 
     override suspend fun clearThreadReminders(threadId: String): List<String> = awaitGateway().clearThreadReminders(threadId)
 

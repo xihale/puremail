@@ -161,20 +161,20 @@ pub(crate) fn bind_pending_follow_up_in_tx(
 
 impl Store {
     pub fn set_reminder(&self, email_id: i64, remind_at: i64) -> Result<Vec<i64>> {
-        self.set_reminder_with_kind(email_id, remind_at, ReminderKind::Snooze, false)
+        self.set_reminder_with_kind(email_id, remind_at, ReminderKind::Snooze)
     }
 
     pub fn set_follow_up_reminder(&self, email_id: i64, remind_at: i64) -> Result<Vec<i64>> {
-        self.set_reminder_with_kind(email_id, remind_at, ReminderKind::FollowUp, true)
+        self.set_reminder_with_kind(email_id, remind_at, ReminderKind::FollowUp)
     }
 
-    fn set_reminder_with_kind(
+    pub fn set_reminder_with_kind(
         &self,
         email_id: i64,
         remind_at: i64,
         kind: ReminderKind,
-        cancel_on_reply: bool,
     ) -> Result<Vec<i64>> {
+        let cancel_on_reply = kind == ReminderKind::FollowUp;
         self.write(|transaction| {
             let threads = thread_ids_of(transaction, &[email_id])?;
             for thread_id in &threads {

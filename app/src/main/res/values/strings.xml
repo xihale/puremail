@@ -1632,8 +1632,10 @@
     <string name="compose_follow_up_chip">Follow up if no reply · %1$s</string>
     <string name="compose_follow_up_remove">Remove follow-up reminder</string>
     <string name="compose_follow_up_after_schedule_error">Follow-up reminder must be after scheduled send time.</string>
+    <string name="compose_follow_up_past_time_error">Choose a future follow-up time or remove the reminder.</string>
     <string name="follow_up_sheet_title">Remind me if no reply</string>
     <string name="follow_up_in_2_days">In 2 days</string>
+    <string name="follow_up_reschedule">Reschedule follow-up</string>
     <string name="follow_up_clear">Remove follow-up</string>
     <string name="inbox_badge_follow_up">Follow-up</string>
 </resources>

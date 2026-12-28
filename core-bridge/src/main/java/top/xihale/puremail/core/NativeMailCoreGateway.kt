@@ -495,7 +495,8 @@ class NativeMailCoreGateway private constructor(
     override suspend fun setReminder(
         emailId: String,
         remindAt: Double,
-    ) = withIo { core.setReminder(emailId, remindAt) }
+        kind: ReminderKind,
+    ) = withIo { core.setReminderWithKind(emailId, remindAt, kind.toFfi()) }
 
     override suspend fun clearThreadReminders(threadId: String): List<String> = withIo { core.clearThreadReminders(threadId) }
 
@@ -926,6 +927,12 @@ private fun FfiReminderKind.toDomain(): ReminderKind =
     when (this) {
         FfiReminderKind.SNOOZE -> ReminderKind.SNOOZE
         FfiReminderKind.FOLLOW_UP -> ReminderKind.FOLLOW_UP
+    }
+
+private fun ReminderKind.toFfi(): FfiReminderKind =
+    when (this) {
+        ReminderKind.SNOOZE -> FfiReminderKind.SNOOZE
+        ReminderKind.FOLLOW_UP -> FfiReminderKind.FOLLOW_UP
     }
 
 private fun FfiThreadSummary.toDomain(): ThreadSummary =

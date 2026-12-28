@@ -74,6 +74,7 @@ data class LocalFallbackDraft(
     val draftEmailId: String? = null,
     val attachments: List<SerializableAttachment> = emptyList(),
     val mode: String = "NEW",
+    val followUpAtMillis: Long? = null,
     val updatedAtMs: Long,
 ) {
     fun toCoreDraft(): Draft =
@@ -91,6 +92,7 @@ data class LocalFallbackDraft(
             inReplyToEmailId = inReplyToEmailId,
             draftEmailId = draftEmailId,
             attachments = attachments.map { it.toOutgoingAttachment() },
+            followUpAt = followUpAtMillis,
         )
 }
 

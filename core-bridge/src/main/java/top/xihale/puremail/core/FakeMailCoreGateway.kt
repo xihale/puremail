@@ -26,6 +26,7 @@ class FakeMailCoreGateway(
     private val templates = mutableListOf<EmailTemplate>()
     private val reminders = mutableMapOf<String, Double>()
     private val remindedEmailIds = mutableSetOf<String>()
+    private val reminderKinds = mutableMapOf<String, ReminderKind>()
     private val pinnedEmailIds = mutableSetOf<String>()
     private val threadPinnedAt = mutableMapOf<String, Double>()
     private var lastPinnedAtMs: Double = 0.0
@@ -699,6 +700,7 @@ class FakeMailCoreGateway(
         val mbId = emailMailbox[latest.id]!!
         val remindAt = sorted.mapNotNull { reminders[it.id] }.minOrNull()
         val reminded = sorted.any { it.id in remindedEmailIds }
+        val reminderKind = sorted.firstNotNullOfOrNull { reminderKinds[it.id] }
         val isPinned = sorted.any { it.id in pinnedEmailIds }
         val pinnedAt = if (isPinned) threadPinnedAt[key] else null
         return ThreadSummary(
@@ -732,6 +734,7 @@ class FakeMailCoreGateway(
             category = categoryFor(sorted.first()),
             remindAt = remindAt,
             reminded = reminded,
+            reminderKind = reminderKind,
         )
     }
 
@@ -1524,13 +1527,16 @@ class FakeMailCoreGateway(
     override suspend fun setReminder(
         emailId: String,
         remindAt: Double,
+        kind: ReminderKind,
     ) {
         val target = emails[emailId] ?: throw MailCoreException.NotFound()
         emails.values.filter { it.threadId == target.threadId }.forEach {
             reminders.remove(it.id)
             remindedEmailIds.remove(it.id)
+            reminderKinds.remove(it.id)
         }
         reminders[emailId] = remindAt
+        reminderKinds[emailId] = kind
         recomputeMailboxCounts()
         emailMailbox[emailId]?.let { _events.tryEmit(CoreEvent.MailboxesChanged(listOf(it))) }
     }
@@ -1538,7 +1544,10 @@ class FakeMailCoreGateway(
     override suspend fun clearThreadReminders(threadId: String): List<String> {
         val cleared =
             emails.values.filter { it.threadId == threadId }.map { it.id }.filter {
-                reminders.remove(it) != null || remindedEmailIds.remove(it)
+                val removedReminder = reminders.remove(it) != null
+                val removedReminded = remindedEmailIds.remove(it)
+                reminderKinds.remove(it)
+                removedReminder || removedReminded
             }
         if (cleared.isNotEmpty()) {
             recomputeMailboxCounts()
@@ -1569,6 +1578,7 @@ class FakeMailCoreGateway(
         return ThreadReminder(
             remindAt = ids.mapNotNull { reminders[it] }.minOrNull(),
             reminded = ids.any { it in remindedEmailIds },
+            reminderKind = ids.firstNotNullOfOrNull { reminderKinds[it] },
         )
     }
 
