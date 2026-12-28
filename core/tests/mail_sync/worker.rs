@@ -5360,3 +5360,181 @@ async fn sync_respects_account_sync_window_days_and_all_mail_uses_search_all() {
             .is_none()
     );
 }
+
+#[test]
+fn ingest_fetched_summaries_ignores_deleted_uids_and_tracks_duplicates() {
+    let store = crate::test_support::store();
+    store
+        .insert_account(&crate::test_support::account("alice"))
+        .unwrap();
+    store
+        .replace_mailboxes(
+            "alice",
+            &[RemoteMailbox {
+                remote_name: "INBOX".into(),
+                name: "Inbox".into(),
+                depth: 0,
+                role: Some(MailboxRole::Inbox),
+                selectable: true,
+            }],
+        )
+        .unwrap();
+    let inbox = store.list_mailboxes(Some("alice")).unwrap().remove(0);
+
+    let summary = |uid: u32, message_id: &str, deleted: bool| FetchedSummary {
+        uid,
+        flags: mail_model::Flags {
+            deleted,
+            ..Default::default()
+        },
+        internal_date: Some(1_700_000_000_000),
+        size: 128,
+        header: format!(
+            "Message-ID: {message_id}\r\nFrom: sender@example.com\r\nSubject: Msg {uid}\r\n\r\n"
+        )
+        .into_bytes(),
+        text: Vec::new(),
+        preview: None,
+        has_attachment: Some(false),
+        has_calendar: None,
+    };
+
+    let (messages, rejected) = ingest_fetched_summaries(
+        &store,
+        "alice",
+        inbox.id,
+        vec![
+            summary(12, "<keep@example.com>", false),
+            summary(11, "<deleted@example.com>", true),
+            summary(10, "<keep@example.com>", false),
+        ],
+    )
+    .unwrap();
+
+    assert_eq!(
+        messages.iter().map(|m| m.uid).collect::<Vec<_>>(),
+        vec![12, 10]
+    );
+    assert_eq!(rejected, vec![10]);
+    let mut ignored = store.ignored_uids(inbox.id).unwrap();
+    ignored.sort_unstable();
+    assert_eq!(ignored, vec![10, 11]);
+    assert_eq!(store.local_uids(inbox.id).unwrap(), vec![12]);
+}
+
+#[tokio::test]
+async fn custom_folder_guards_reject_foreign_and_system_mailboxes() {
+    let store = crate::test_support::store();
+    let alice = crate::test_support::account("alice");
+    let bob = crate::test_support::account("bob");
+    store.insert_account(&alice).unwrap();
+    store.insert_account(&bob).unwrap();
+    store
+        .replace_mailboxes(
+            "alice",
+            &[
+                RemoteMailbox {
+                    remote_name: "INBOX".into(),
+                    name: "Inbox".into(),
+                    depth: 0,
+                    role: Some(MailboxRole::Inbox),
+                    selectable: true,
+                },
+                RemoteMailbox {
+                    remote_name: "Projects".into(),
+                    name: "Projects".into(),
+                    depth: 0,
+                    role: None,
+                    selectable: true,
+                },
+            ],
+        )
+        .unwrap();
+    store
+        .replace_mailboxes(
+            "bob",
+            &[
+                RemoteMailbox {
+                    remote_name: "INBOX".into(),
+                    name: "Inbox".into(),
+                    depth: 0,
+                    role: Some(MailboxRole::Inbox),
+                    selectable: true,
+                },
+                RemoteMailbox {
+                    remote_name: "Custom".into(),
+                    name: "Custom".into(),
+                    depth: 0,
+                    role: None,
+                    selectable: true,
+                },
+            ],
+        )
+        .unwrap();
+
+    let alice_mailboxes = store.list_mailboxes(Some("alice")).unwrap();
+    let alice_inbox = alice_mailboxes
+        .iter()
+        .find(|m| m.role == Some(MailboxRole::Inbox))
+        .unwrap()
+        .clone();
+    let alice_custom = alice_mailboxes
+        .iter()
+        .find(|m| m.role.is_none())
+        .unwrap()
+        .clone();
+    let bob_custom = store
+        .list_mailboxes(Some("bob"))
+        .unwrap()
+        .into_iter()
+        .find(|m| m.role.is_none())
+        .unwrap();
+
+    let (_cmd_tx, cmd_rx) = mpsc::unbounded_channel();
+    let mut worker = Worker::new(
+        alice,
+        Arc::new(RwLock::new(Some("secret".into()))),
+        Arc::new(RwLock::new(None)),
+        TokenCache::default(),
+        Arc::clone(&store),
+        Events::default(),
+        cmd_rx,
+        Arc::new(Semaphore::new(crate::BACKGROUND_BLOCKING_PERMITS)),
+    );
+
+    // Leaf-name validation runs before mailbox lookup/guards in rename_mailbox.
+    let err = worker
+        .rename_mailbox(alice_inbox.id, "   ")
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, Error::InvalidInput(ref msg) if msg != "system folders cannot be renamed")
+    );
+
+    // Both rename and delete reject folders owned by another account.
+    assert!(matches!(
+        worker.rename_mailbox(bob_custom.id, "Renamed").await,
+        Err(Error::InvalidInput(msg)) if msg == "folder belongs to a different account"
+    ));
+    assert!(matches!(
+        worker.delete_mailbox(bob_custom.id).await,
+        Err(Error::InvalidInput(msg)) if msg == "folder belongs to a different account"
+    ));
+
+    // Rename and delete preserve their distinct system-folder error messages.
+    assert!(matches!(
+        worker.rename_mailbox(alice_inbox.id, "Renamed").await,
+        Err(Error::InvalidInput(msg)) if msg == "system folders cannot be renamed"
+    ));
+    assert!(matches!(
+        worker.delete_mailbox(alice_inbox.id).await,
+        Err(Error::InvalidInput(msg)) if msg == "system folders cannot be deleted"
+    ));
+
+    // Custom mailbox owned by the worker's account passes load_custom_mailbox.
+    let loaded = worker
+        .load_custom_mailbox(alice_custom.id, "system folders cannot be deleted")
+        .await
+        .unwrap();
+    assert_eq!(loaded.id, alice_custom.id);
+}
