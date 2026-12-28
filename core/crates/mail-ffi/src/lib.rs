@@ -2786,11 +2786,6 @@ impl MailCore {
         .await
     }
 
-    pub async fn set_reminder(&self, email_id: String, remind_at: f64) -> CoreResult<()> {
-        self.set_reminder_with_kind(email_id, remind_at, ReminderKind::Snooze)
-            .await
-    }
-
     pub async fn set_reminder_with_kind(
         &self,
         email_id: String,
