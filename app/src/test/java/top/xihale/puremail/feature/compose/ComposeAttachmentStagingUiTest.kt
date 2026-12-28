@@ -9,6 +9,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -120,5 +121,49 @@ class ComposeAttachmentStagingUiTest {
             .assertIsNotEnabled()
         assertEquals(0, sendClicks)
         assertEquals(0, scheduleClicks)
+    }
+
+    @Test
+    fun attachmentSection_updatesDisplayedProgressFromDedicatedFlowWithoutRecomposingParent() {
+        val progressFlow = MutableStateFlow<Map<String, Long>>(emptyMap())
+        val staging =
+            StagingAttachment(
+                id = "stage-live",
+                filename = "Deck.pdf",
+                mimeType = "application/pdf",
+                bytesCopied = 0L,
+                totalBytes = 10L * 1024L * 1024L,
+            )
+        var parentRecompositions = 0
+
+        composeRule.setContent {
+            parentRecompositions++
+            PureMailTheme(themePreference = ThemePreference.LIGHT, reduceMotion = true) {
+                ComposeAttachmentSection(
+                    attachments = emptyList(),
+                    attachmentSizes = emptyMap(),
+                    totalAttachmentBytes = 0L,
+                    isAttachmentsOverLimit = false,
+                    stagingAttachments = listOf(staging),
+                    stagingProgressBytesFlow = progressFlow,
+                    onInspectAttachment = { _, _ -> },
+                    onRemoveAttachment = {},
+                    onCancelStagingAttachment = {},
+                )
+            }
+        }
+
+        composeRule
+            .onNodeWithText("0 B / 10.0 MB")
+            .assertIsDisplayed()
+        assertEquals(1, parentRecompositions)
+
+        progressFlow.value = mapOf("stage-live" to 4L * 1024L * 1024L)
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithText("4.0 MB / 10.0 MB")
+            .assertIsDisplayed()
+        assertEquals(1, parentRecompositions)
     }
 }

@@ -12,7 +12,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -52,7 +54,11 @@ import top.xihale.puremail.data.UndoManager
 import top.xihale.puremail.data.UserSettings
 import top.xihale.puremail.feature.inbox.formatFullDateTime
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.CoroutineContext
 import kotlin.io.path.createTempDirectory
 
@@ -4657,5 +4663,277 @@ class ComposeViewModelTest {
 
             assertNull(vm.uiState.value.errorResId)
             assertEquals(ComposeStatus.Queued, vm.uiState.value.status)
+        }
+
+    @Test
+    fun `stagePickedSources throttles progress to 100ms monotonic window without emitting uiState churn`() =
+        runTest(testDispatcher) {
+            val stagingRoot = createTempDirectory("compose-staging-throttle").toFile()
+            try {
+                val gateway = FakeMailCoreGateway(seedSampleData = true)
+                val settings = InMemorySettingsRepository(UserSettings(undoSendDelaySeconds = 0))
+                val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+                repo.boot()
+                advanceUntilIdle()
+
+                val clockMs = AtomicLong(1_000L)
+                val vm =
+                    ComposeViewModel(
+                        mailRepository = repo,
+                        settingsRepository = settings,
+                        savedStateHandle = SavedStateHandle(),
+                        operationScope = backgroundScope,
+                        attachmentCacheDir = stagingRoot,
+                        ioDispatcher = testDispatcher,
+                        monotonicClockMs = { clockMs.get() },
+                    )
+                advanceUntilIdle()
+
+                val uiStates = mutableListOf<ComposeUiState>()
+                val progressSnapshots = mutableListOf<Map<String, Long>>()
+                val uiCollector =
+                    backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+                        vm.uiState.collect { uiStates += it }
+                    }
+                val progressCollector =
+                    backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+                        vm.stagingProgressBytes.collect { progressSnapshots += it }
+                    }
+                uiStates.clear()
+                progressSnapshots.clear()
+
+                val chunkSize = 16 * 1024
+                val totalChunks = 20 // 320 KB (> 128 KB old byte step)
+                val source =
+                    object : PickedAttachmentSource {
+                        override fun queryMetadata(): PickedAttachmentMetadata =
+                            PickedAttachmentMetadata(
+                                filename = "throttled.bin",
+                                mimeType = "application/octet-stream",
+                                declaredSizeBytes = chunkSize.toLong() * totalChunks,
+                            )
+
+                        override fun openInputStream(): java.io.InputStream =
+                            object : java.io.InputStream() {
+                                private var chunksDelivered = 0
+
+                                override fun read(): Int = -1
+
+                                override fun read(
+                                    b: ByteArray,
+                                    off: Int,
+                                    len: Int,
+                                ): Int {
+                                    if (chunksDelivered >= totalChunks) return -1
+                                    chunksDelivered++
+                                    when (chunksDelivered) {
+                                        in 1..10 -> {
+                                            // Advance less than 100 ms total across 160 KB
+                                            clockMs.set(1_000L + chunksDelivered * 5L)
+                                        }
+
+                                        11 -> {
+                                            // Cross the first 100 ms boundary
+                                            assertTrue(
+                                                "Expected zero progress emissions before 100 ms",
+                                                vm.stagingProgressBytes.value.isEmpty(),
+                                            )
+                                            clockMs.set(1_100L)
+                                        }
+
+                                        in 12..15 -> {
+                                            clockMs.set(1_150L)
+                                        }
+
+                                        16 -> {
+                                            // Cross the second 100 ms boundary
+                                            clockMs.set(1_200L)
+                                        }
+
+                                        else -> {
+                                            clockMs.set(1_210L)
+                                        }
+                                    }
+                                    val count = minOf(len, chunkSize)
+                                    b.fill(0x5A, off, off + count)
+                                    return count
+                                }
+                            }
+                    }
+
+                vm.stagePickedSources(listOf(source))
+                advanceUntilIdle()
+                uiCollector.cancel()
+                progressCollector.cancel()
+
+                // Only the two >= 100 ms boundaries emitted byte progress
+                val emittedByteValues = progressSnapshots.mapNotNull { it.values.singleOrNull() }
+                assertEquals(
+                    listOf(11L * chunkSize, 16L * chunkSize),
+                    emittedByteValues,
+                )
+                assertTrue(
+                    "Progress map must be cleared after completion",
+                    vm.stagingProgressBytes.value.isEmpty(),
+                )
+
+                // uiState must NOT emit during progress ticks: only once with metadata populated
+                val statesWithFilename =
+                    uiStates.filter { state ->
+                        state.stagingAttachments.any { it.filename == "throttled.bin" }
+                    }
+                assertEquals(1, statesWithFilename.size)
+                assertEquals(
+                    0L,
+                    statesWithFilename
+                        .single()
+                        .stagingAttachments
+                        .single()
+                        .bytesCopied,
+                )
+
+                assertFalse(vm.uiState.value.isStagingAttachments)
+                val promoted =
+                    vm.uiState.value.attachments
+                        .single()
+                assertEquals("throttled.bin", promoted.filename)
+                assertEquals(chunkSize.toLong() * totalChunks, vm.uiState.value.attachmentSizes[promoted.path])
+            } finally {
+                stagingRoot.deleteRecursively()
+            }
+        }
+
+    @Test
+    fun `stagePickedSources batches initial placeholders, caps concurrency at 2, and skips disk writes when queued task is cancelled`() =
+        runTest(testDispatcher) {
+            val stagingRoot = createTempDirectory("compose-staging-concurrency").toFile()
+            val firstWaveGate = CountDownLatch(1)
+            try {
+                val gateway = FakeMailCoreGateway(seedSampleData = true)
+                val settings = InMemorySettingsRepository(UserSettings(undoSendDelaySeconds = 0))
+                val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+                repo.boot()
+                advanceUntilIdle()
+
+                val vm =
+                    ComposeViewModel(
+                        mailRepository = repo,
+                        settingsRepository = settings,
+                        savedStateHandle = SavedStateHandle(),
+                        operationScope = backgroundScope,
+                        attachmentCacheDir = stagingRoot,
+                        ioDispatcher = Dispatchers.IO,
+                    )
+                advanceUntilIdle()
+
+                val uiStates = mutableListOf<ComposeUiState>()
+                val uiCollector =
+                    backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+                        vm.uiState.collect { uiStates += it }
+                    }
+                uiStates.clear()
+
+                val firstWaveStarted = CountDownLatch(ComposeViewModel.MAX_CONCURRENT_STAGING_TASKS)
+                val activeCopies = AtomicInteger(0)
+                val maxObservedConcurrent = AtomicInteger(0)
+                val queriedFiles = ConcurrentHashMap.newKeySet<String>()
+                val openedFiles = ConcurrentHashMap.newKeySet<String>()
+
+                fun createGatedSource(
+                    name: String,
+                    blockOnFirstWave: Boolean,
+                ): PickedAttachmentSource =
+                    object : PickedAttachmentSource {
+                        override fun queryMetadata(): PickedAttachmentMetadata {
+                            queriedFiles += name
+                            return PickedAttachmentMetadata(name, "application/octet-stream", 64L)
+                        }
+
+                        override fun openInputStream(): java.io.InputStream =
+                            object : java.io.InputStream() {
+                                private var done = false
+
+                                override fun read(): Int = -1
+
+                                override fun read(
+                                    b: ByteArray,
+                                    off: Int,
+                                    len: Int,
+                                ): Int {
+                                    if (done) return -1
+                                    openedFiles += name
+                                    val concurrent = activeCopies.incrementAndGet()
+                                    maxObservedConcurrent.accumulateAndGet(concurrent, ::maxOf)
+                                    try {
+                                        if (blockOnFirstWave) {
+                                            firstWaveStarted.countDown()
+                                            firstWaveGate.await(5, TimeUnit.SECONDS)
+                                        }
+                                        done = true
+                                        val payload = "payload-$name".toByteArray()
+                                        System.arraycopy(payload, 0, b, off, payload.size)
+                                        return payload.size
+                                    } finally {
+                                        activeCopies.decrementAndGet()
+                                    }
+                                }
+                            }
+                    }
+
+                val sources =
+                    listOf(
+                        createGatedSource("file0.bin", blockOnFirstWave = true),
+                        createGatedSource("file1.bin", blockOnFirstWave = true),
+                        createGatedSource("file2.bin", blockOnFirstWave = false),
+                        createGatedSource("file3.bin", blockOnFirstWave = false),
+                    )
+
+                vm.stagePickedSources(sources)
+
+                // All 4 placeholders must be inserted in a single batched _uiState.update
+                assertTrue(uiStates.isNotEmpty())
+                assertEquals(4, uiStates.first().stagingAttachments.size)
+                assertEquals(4, vm.uiState.value.stagingAttachments.size)
+
+                // Wait for the first 2 tasks to occupy both permits
+                assertTrue(awaitLatchPumpingMain(firstWaveStarted))
+                Thread.sleep(50)
+                runCurrent()
+
+                assertEquals(ComposeViewModel.MAX_CONCURRENT_STAGING_TASKS, maxObservedConcurrent.get())
+                assertEquals(ComposeViewModel.MAX_CONCURRENT_STAGING_TASKS, openedFiles.size)
+
+                // Cancel one of the queued tasks while it is still waiting on stagingSemaphore
+                val queuedItem =
+                    vm.uiState.value.stagingAttachments
+                        .first { it.filename.isEmpty() }
+                vm.cancelStagingAttachment(queuedItem.id)
+                assertEquals(3, vm.uiState.value.stagingAttachments.size)
+
+                // Release permits and wait for the remaining 3 tasks to complete
+                firstWaveGate.countDown()
+                val doneDeadline = System.currentTimeMillis() + 5_000L
+                while (System.currentTimeMillis() < doneDeadline && vm.uiState.value.isStagingAttachments) {
+                    runCurrent()
+                    Thread.sleep(10)
+                }
+                advanceUntilIdle()
+                uiCollector.cancel()
+
+                assertTrue(
+                    "Concurrency exceeded cap: ${maxObservedConcurrent.get()}",
+                    maxObservedConcurrent.get() <= ComposeViewModel.MAX_CONCURRENT_STAGING_TASKS,
+                )
+                assertFalse(vm.uiState.value.isStagingAttachments)
+                assertTrue(vm.stagingProgressBytes.value.isEmpty())
+                assertEquals(3, vm.uiState.value.attachments.size)
+                assertEquals(3, openedFiles.size)
+                assertEquals(3, queriedFiles.size)
+                val pickedDir = ComposeAttachmentStaging.pickedDir(stagingRoot)
+                assertEquals(3, pickedDir.listFiles().orEmpty().size)
+            } finally {
+                firstWaveGate.countDown()
+                stagingRoot.deleteRecursively()
+            }
         }
 }
