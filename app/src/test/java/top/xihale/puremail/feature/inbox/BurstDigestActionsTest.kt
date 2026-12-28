@@ -48,7 +48,6 @@ import top.xihale.puremail.navigation.buildDigestBundleId
 import top.xihale.puremail.push.NotificationDecision
 import top.xihale.puremail.push.NotificationPolicy
 import top.xihale.puremail.theme.segmentedItemShape
-import java.util.concurrent.atomic.AtomicInteger
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class BurstDigestActionsTest {
@@ -228,52 +227,6 @@ class BurstDigestActionsTest {
         }
 
     @Test
-    fun `markAllRead failure suppresses confirmation haptics, preserves thread state, and maps localized error`() =
-        runTest(testDispatcher) {
-            val delegate = FakeMailCoreGateway(seedSampleData = true)
-            val failingGateway =
-                object : MailCoreGateway by delegate {
-                    override suspend fun setThreadKeywords(
-                        mailboxId: String,
-                        threadId: String,
-                        add: List<Keyword>,
-                        remove: List<Keyword>,
-                    ): Unit = throw MailCoreException.Network("network: connection reset")
-
-                    override suspend fun setThreadsKeywords(
-                        threads: List<ThreadKey>,
-                        add: List<Keyword>,
-                        remove: List<Keyword>,
-                    ): List<String> = throw MailCoreException.Network("network: connection reset")
-                }
-            val repo =
-                MailRepository(
-                    failingGateway,
-                    InMemorySecretStore(),
-                    InMemorySettingsRepository(),
-                    UndoManager(backgroundScope),
-                    backgroundScope,
-                    testDispatcher,
-                )
-
-            var threads = listOf(sampleThread("t-1", unreadCount = 2), sampleThread("t-2", unreadCount = 1))
-            var confirmCount = 0
-
-            val outcome =
-                BurstDigestActions.markAllRead(
-                    mailRepository = repo,
-                    memberThreads = threads,
-                    onConfirmHaptic = { confirmCount++ },
-                    onUpdateThreads = { threads = it },
-                )
-
-            assertEquals(0, confirmCount)
-            assertEquals(listOf(2, 1), threads.map { it.unreadCount })
-            val failure = outcome as BurstDigestActionOutcome.Failure
-            assertEquals(R.string.error_network, failure.error.messageRes)
-        }
-
-    @Test
     fun `archiveBundle failure suppresses confirmation haptics, preserves threads, and maps localized error`() =
         runTest(testDispatcher) {
             val delegate = FakeMailCoreGateway(seedSampleData = true)
@@ -364,7 +317,7 @@ class BurstDigestActionsTest {
         }
 
     @Test
-    fun `markAllRead and archiveBundle trigger confirmation haptics and update state on success`() =
+    fun `archiveBundle triggers confirmation haptics and updates state on success`() =
         runTest(testDispatcher) {
             val gateway = FakeMailCoreGateway(seedSampleData = true)
             val undo = UndoManager(backgroundScope)
@@ -390,17 +343,6 @@ class BurstDigestActionsTest {
 
             var currentThreads = initialThreads
             var confirmCount = 0
-            val markOutcome =
-                BurstDigestActions.markAllRead(
-                    mailRepository = repo,
-                    memberThreads = currentThreads,
-                    onConfirmHaptic = { confirmCount++ },
-                    onUpdateThreads = { currentThreads = it },
-                )
-            assertTrue(markOutcome is BurstDigestActionOutcome.Success)
-            assertEquals(1, confirmCount)
-            assertTrue(currentThreads.all { it.unreadCount == 0 })
-
             val archiveOutcome =
                 BurstDigestActions.archiveBundle(
                     mailRepository = repo,
@@ -412,7 +354,7 @@ class BurstDigestActionsTest {
                     onClearThreads = { currentThreads = emptyList() },
                 )
             assertTrue(archiveOutcome is BurstDigestActionOutcome.Success)
-            assertEquals(2, confirmCount)
+            assertEquals(1, confirmCount)
             assertTrue(currentThreads.isEmpty())
         }
 
@@ -493,69 +435,6 @@ class BurstDigestActionsTest {
             segmentedItemShape(index = 199, count = 200),
         )
     }
-
-    @Test
-    fun `markAllRead at zero unread performs zero repository writes and skips haptics`() =
-        runTest(testDispatcher) {
-            val delegate = FakeMailCoreGateway(seedSampleData = true)
-            val keywordWrites = AtomicInteger(0)
-            val countingGateway =
-                object : MailCoreGateway by delegate {
-                    override suspend fun setThreadsKeywords(
-                        threads: List<ThreadKey>,
-                        add: List<Keyword>,
-                        remove: List<Keyword>,
-                    ): List<String> {
-                        keywordWrites.incrementAndGet()
-                        return delegate.setThreadsKeywords(threads, add, remove)
-                    }
-
-                    override suspend fun setThreadKeywords(
-                        mailboxId: String,
-                        threadId: String,
-                        add: List<Keyword>,
-                        remove: List<Keyword>,
-                    ) {
-                        keywordWrites.incrementAndGet()
-                        delegate.setThreadKeywords(mailboxId, threadId, add, remove)
-                    }
-                }
-            val repo =
-                MailRepository(
-                    countingGateway,
-                    InMemorySecretStore(),
-                    InMemorySettingsRepository(),
-                    UndoManager(backgroundScope),
-                    backgroundScope,
-                    testDispatcher,
-                )
-
-            val allReadThreads =
-                listOf(
-                    sampleThread("t-1", unreadCount = 0),
-                    sampleThread("t-2", unreadCount = 0),
-                )
-            var confirmCount = 0
-            var updated = false
-
-            val outcome =
-                BurstDigestActions.markAllRead(
-                    mailRepository = repo,
-                    memberThreads = allReadThreads,
-                    onConfirmHaptic = { confirmCount++ },
-                    onUpdateThreads = { updated = true },
-                )
-
-            assertEquals(BurstDigestActionOutcome.Success(confirmed = false), outcome)
-            assertEquals(0, confirmCount)
-            assertFalse(updated)
-            assertEquals(0, keywordWrites.get())
-
-            val directResult = markBurstDigestAllRead(repo, allReadThreads)
-            assertTrue(directResult.isSuccess)
-            assertEquals(allReadThreads, directResult.getOrThrow())
-            assertEquals(0, keywordWrites.get())
-        }
 
     @Test
     fun `unbundle registers reversible undo that calls rebundleBurst and surfaces failures`() =

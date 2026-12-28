@@ -81,7 +81,6 @@ import top.xihale.puremail.core.Category
 import top.xihale.puremail.core.DeliveryMode
 import top.xihale.puremail.core.Destination
 import top.xihale.puremail.core.InboxListItem
-import top.xihale.puremail.core.Keyword
 import top.xihale.puremail.core.StreamRule
 import top.xihale.puremail.core.StreamScopeKind
 import top.xihale.puremail.core.ThreadSummary
@@ -208,21 +207,6 @@ private const val DIGEST_SKELETON_ROW_COUNT = 4
  * In two-pane mode ([showBackButton] = false), [MailboxScreen] owns the single [UndoSnackbarEffect].
  */
 internal fun shouldShowDigestUndoSnackbar(showBackButton: Boolean): Boolean = showBackButton
-
-internal suspend fun markBurstDigestAllRead(
-    mailRepository: MailRepository,
-    memberThreads: List<ThreadSummary>,
-): Result<List<ThreadSummary>> {
-    val targets = memberThreads.filter { it.unreadCount > 0 }
-    if (targets.isEmpty()) return Result.success(memberThreads)
-    return runSuspendCatching {
-        mailRepository.setThreadsKeywords(
-            threads = targets,
-            add = listOf(Keyword.SEEN),
-        )
-        memberThreads.map { it.copy(unreadCount = 0) }
-    }
-}
 
 /**
  * Dedicated Unified Digest Reader for a virtual burst bundle.
@@ -669,27 +653,6 @@ internal sealed interface BurstDigestActionOutcome {
 }
 
 internal object BurstDigestActions {
-    suspend fun markAllRead(
-        mailRepository: MailRepository,
-        memberThreads: List<ThreadSummary>,
-        onConfirmHaptic: () -> Unit,
-        onUpdateThreads: (List<ThreadSummary>) -> Unit,
-    ): BurstDigestActionOutcome {
-        if (memberThreads.none { it.unreadCount > 0 }) return BurstDigestActionOutcome.Success(confirmed = false)
-        return markBurstDigestAllRead(mailRepository, memberThreads).fold(
-            onSuccess = { updated ->
-                onConfirmHaptic()
-                onUpdateThreads(updated)
-                BurstDigestActionOutcome.Success()
-            },
-            onFailure = { err ->
-                BurstDigestActionOutcome.Failure(
-                    UserFacingErrorMapper.map(err, fallbackRes = R.string.error_unknown),
-                )
-            },
-        )
-    }
-
     suspend fun archiveBundle(
         mailRepository: MailRepository,
         memberThreads: List<ThreadSummary>,
@@ -1187,18 +1150,6 @@ fun DeliveryCadenceSheet(
         }
     }
 }
-
-internal suspend fun hydrateDigestMemberThreads(
-    mailRepository: MailRepository,
-    accountId: String,
-    mailboxId: String,
-    memberThreadIds: Set<String>,
-): List<ThreadSummary> =
-    mailRepository.hydrateDigestMemberThreads(
-        accountId = accountId,
-        mailboxId = mailboxId,
-        memberThreadIds = memberThreadIds,
-    )
 
 private data class CadenceOptionUi(
     val cadence: DeliveryMode,
