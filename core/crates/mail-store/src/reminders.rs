@@ -257,10 +257,6 @@ impl Store {
         self.set_reminder_with_kind(email_id, remind_at, ReminderKind::Snooze)
     }
 
-    pub fn set_follow_up_reminder(&self, email_id: i64, remind_at: i64) -> Result<Vec<i64>> {
-        self.set_reminder_with_kind(email_id, remind_at, ReminderKind::FollowUp)
-    }
-
     pub fn set_reminder_with_kind(
         &self,
         email_id: i64,

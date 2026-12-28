@@ -1682,10 +1682,6 @@ impl Engine {
         Ok(changed_email_ids)
     }
 
-    pub fn set_reminder(&self, email_id: i64, remind_at: i64) -> Result<()> {
-        self.set_reminder_with_kind(email_id, remind_at, mail_model::ReminderKind::Snooze)
-    }
-
     pub fn set_reminder_with_kind(
         &self,
         email_id: i64,
@@ -1738,10 +1734,6 @@ impl Engine {
 
     pub fn next_reminder_at(&self) -> Result<Option<i64>> {
         self.store.next_reminder_at()
-    }
-
-    pub fn thread_reminder(&self, mailbox_id: i64, thread_id: i64) -> Result<(Option<i64>, bool)> {
-        self.store.thread_reminder(mailbox_id, thread_id)
     }
 
     pub fn thread_reminder_with_kind(
