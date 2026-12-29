@@ -612,6 +612,27 @@ class ComposeRichTextTest {
     }
 
     @Test
+    fun parseDraftPlainText_extractsChineseReplyQuotesAboveAndBelowSignature() {
+        val datedQuote = "在 2026年12月23日 14:15，Maya Chen <maya@studio.co> 写道：\n> 请查收附件。\n> 第二行"
+        val plainAbove = "收到，谢谢！\n\n-- \nAlex Rivera\n\nSent from PureMail\n\n$datedQuote"
+        val parsedAbove = ComposeRichText.parseDraftPlainText(plainAbove)
+        assertEquals("收到，谢谢！", parsedAbove.bodyMarkdown)
+        assertEquals("Alex Rivera", parsedAbove.signature)
+        assertEquals(SignaturePlacement.ABOVE_QUOTE, parsedAbove.signaturePlacement)
+        assertTrue(parsedAbove.includeSentFromFooter)
+        assertEquals(datedQuote, parsedAbove.quotedText)
+
+        val earlierQuote = "在较早的邮件中，Maya 写道：\n> 明天见"
+        val plainBelow = "好的\n\n$earlierQuote\n\n-- \nAlex Rivera\n\nSent from PureMail"
+        val parsedBelow = ComposeRichText.parseDraftPlainText(plainBelow)
+        assertEquals("好的", parsedBelow.bodyMarkdown)
+        assertEquals("Alex Rivera", parsedBelow.signature)
+        assertEquals(SignaturePlacement.BELOW_QUOTE, parsedBelow.signaturePlacement)
+        assertTrue(parsedBelow.includeSentFromFooter)
+        assertEquals(earlierQuote, parsedBelow.quotedText)
+    }
+
+    @Test
     fun enterInsideColorSpan_handlesStartMiddleEndEmptyAndListPrefixes() {
         val open = "{color:#1B66D8}"
         val close = "{/color}"

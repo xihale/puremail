@@ -403,6 +403,7 @@ data class ComposeUiState(
     val blocks: List<ComposeBlock> = listOf(ComposeBlock.Text(id = INITIAL_TEXT_BLOCK_ID)),
     val activeTextBlockId: String = INITIAL_TEXT_BLOCK_ID,
     val signature: String = "",
+    val signatureEditedManually: Boolean = false,
     val signaturePlacement: SignaturePlacement = SignaturePlacement.ABOVE_QUOTE,
     val includeSentFromFooter: Boolean = false,
     val quotedText: String? = null,
@@ -769,12 +770,19 @@ class ComposeViewModel(
                         ?.let { runCatching { SignaturePlacement.valueOf(it) }.getOrNull() }
                         ?: restoredIdentity?.signaturePlacement
                         ?: SignaturePlacement.ABOVE_QUOTE
+                val signatureEditedManually =
+                    savedStateHandle.get<Boolean>(KEY_SIGNATURE_EDITED_MANUALLY) ?: false
                 val signature =
                     savedStateHandle.get<String>(KEY_SIGNATURE)
                         ?: if (isEditDraft || outboxOpId != null) {
                             ""
                         } else {
-                            resolveSignatureForMode(restoredIdentity, initialParams.mode)
+                            resolveSignatureForMode(
+                                identity = restoredIdentity,
+                                mode = initialParams.mode,
+                                inReplyToEmailId = inReplyToId,
+                                quotedText = quotedText,
+                            )
                         }
                 val includeFooter =
                     savedStateHandle.get<Boolean>(KEY_INCLUDE_SENT_FROM_FOOTER)
@@ -826,6 +834,7 @@ class ComposeViewModel(
                         blocks = listOf(restoredTextBlock),
                         activeTextBlockId = restoredTextBlock.id,
                         signature = signature,
+                        signatureEditedManually = signatureEditedManually,
                         signaturePlacement = restoredPlacement,
                         includeSentFromFooter = includeFooter,
                         quotedText = quotedText,
@@ -933,41 +942,25 @@ class ComposeViewModel(
 
             val isOutboxEdit = initialParams.outboxOpId != null && !initialParams.restoreExactPrefill
             if (isOutboxEdit) {
-                val outboxHtml = initialParams.prefillBodyHtml?.takeIf { it.isNotBlank() }
-                val parsed =
-                    if (outboxHtml != null) {
-                        val htmlParsed = ComposeRichText.parseDraftHtml(outboxHtml)
-                        val htmlHasContent =
-                            htmlParsed.bodyMarkdown.isNotBlank() ||
-                                htmlParsed.signature.isNotBlank() ||
-                                htmlParsed.includeSentFromFooter ||
-                                !htmlParsed.quotedText.isNullOrBlank()
-                        if (htmlHasContent) {
-                            htmlParsed
-                        } else {
-                            ComposeRichText.parseDraftPlainText(initialParams.prefillBody)
-                        }
-                    } else {
-                        ComposeRichText.parseDraftPlainText(initialParams.prefillBody)
-                    }
-                body = parsed.bodyMarkdown
-                if (parsed.blocks.any { it is ParsedDraftBlock.InlineImage }) {
-                    val materialized =
-                        materializeParsedDraftBlocks(
-                            parsedBlocks = parsed.blocks,
-                            existingAttachments = loadedAttachments,
-                        )
-                    loadedBlocks = materialized.blocks
-                    if (materialized.inlineAttachments.isNotEmpty()) {
-                        loadedAttachments = loadedAttachments + materialized.inlineAttachments
-                        draftKnownSizes.putAll(materialized.inlineSizes)
-                    }
+                val hydrated =
+                    hydrateDraftContent(
+                        html = initialParams.prefillBodyHtml,
+                        plainText = initialParams.prefillBody,
+                        existingAttachments = loadedAttachments,
+                    )
+                body = hydrated.body
+                if (hydrated.blocks != null) {
+                    loadedBlocks = hydrated.blocks
                 }
-                draftSignature = parsed.signature
-                draftSignaturePlacement = parsed.signaturePlacement
-                draftIncludeFooter = parsed.includeSentFromFooter
-                if (quotedText.isNullOrBlank() && !parsed.quotedText.isNullOrBlank()) {
-                    quotedText = parsed.quotedText
+                if (hydrated.inlineAttachments.isNotEmpty()) {
+                    loadedAttachments = loadedAttachments + hydrated.inlineAttachments
+                    draftKnownSizes.putAll(hydrated.inlineSizes)
+                }
+                draftSignature = hydrated.signature
+                draftSignaturePlacement = hydrated.signaturePlacement
+                draftIncludeFooter = hydrated.includeSentFromFooter
+                if (quotedText.isNullOrBlank() && !hydrated.quotedText.isNullOrBlank()) {
+                    quotedText = hydrated.quotedText
                 }
                 val prefillEmail = initialParams.prefillFromEmail?.trim()?.takeIf { it.isNotEmpty() }
                 if (prefillEmail != null) {
@@ -1005,40 +998,25 @@ class ComposeViewModel(
                 }
                 if (draftBody != null) {
                     bccList = draftBody.bcc.distinctBy { it.email.lowercase() }
-                    val draftHtml = draftBody.html?.takeIf { it.isNotBlank() }
-                    if (draftHtml != null) {
-                        val parsed = ComposeRichText.parseDraftHtml(draftHtml)
-                        val parsedHasContent =
-                            parsed.bodyMarkdown.isNotBlank() ||
-                                parsed.blocks.any { it is ParsedDraftBlock.InlineImage } ||
-                                parsed.signature.isNotBlank() ||
-                                parsed.includeSentFromFooter ||
-                                !parsed.quotedText.isNullOrBlank()
-                        if (parsedHasContent) {
-                            body = parsed.bodyMarkdown
-                            if (parsed.blocks.any { it is ParsedDraftBlock.InlineImage }) {
-                                val materialized =
-                                    materializeParsedDraftBlocks(
-                                        parsedBlocks = parsed.blocks,
-                                        existingAttachments = loadedAttachments,
-                                    )
-                                loadedBlocks = materialized.blocks
-                                if (materialized.inlineAttachments.isNotEmpty()) {
-                                    loadedAttachments = loadedAttachments + materialized.inlineAttachments
-                                    draftKnownSizes.putAll(materialized.inlineSizes)
-                                }
-                            }
-                            draftSignature = parsed.signature
-                            draftSignaturePlacement = parsed.signaturePlacement
-                            draftIncludeFooter = parsed.includeSentFromFooter
-                            if (quotedText.isNullOrBlank() && !parsed.quotedText.isNullOrBlank()) {
-                                quotedText = parsed.quotedText
-                            }
-                        } else {
-                            body = draftBody.text.takeIf { it.isNotBlank() }.orEmpty()
-                        }
-                    } else {
-                        body = draftBody.text.takeIf { it.isNotBlank() }.orEmpty()
+                    val hydrated =
+                        hydrateDraftContent(
+                            html = draftBody.html,
+                            plainText = draftBody.text,
+                            existingAttachments = loadedAttachments,
+                        )
+                    body = hydrated.body
+                    if (hydrated.blocks != null) {
+                        loadedBlocks = hydrated.blocks
+                    }
+                    if (hydrated.inlineAttachments.isNotEmpty()) {
+                        loadedAttachments = loadedAttachments + hydrated.inlineAttachments
+                        draftKnownSizes.putAll(hydrated.inlineSizes)
+                    }
+                    draftSignature = hydrated.signature
+                    draftSignaturePlacement = hydrated.signaturePlacement
+                    draftIncludeFooter = hydrated.includeSentFromFooter
+                    if (quotedText.isNullOrBlank() && !hydrated.quotedText.isNullOrBlank()) {
+                        quotedText = hydrated.quotedText
                     }
                     if (draftBody.attachments.isNotEmpty()) {
                         val result =
@@ -1521,12 +1499,7 @@ class ComposeViewModel(
         val newReplyTo = resolveReplyToAddress(identityProfile)
         val newPlacement = identityProfile?.signaturePlacement ?: SignaturePlacement.ABOVE_QUOTE
         _uiState.update { current ->
-            val updatedSignature =
-                if (current.mode == ComposeMode.EDIT_DRAFT) {
-                    ""
-                } else {
-                    resolveSignatureForMode(identityProfile, current.mode)
-                }
+            val updatedSignature = resolveSignatureForIdentitySwitch(current, identityProfile)
             current.copy(
                 selectedAccountId = account.id,
                 availableFromIdentities = identities,
@@ -1553,7 +1526,7 @@ class ComposeViewModel(
         val newReplyTo = resolveReplyToAddress(identityProfile)
         val newPlacement = identityProfile?.signaturePlacement ?: currentState.signaturePlacement
         _uiState.update { current ->
-            val updatedSignature = resolveSignatureForMode(identityProfile, current.mode)
+            val updatedSignature = resolveSignatureForIdentitySwitch(current, identityProfile)
             current.copy(
                 selectedFrom = address,
                 replyTo = newReplyTo,
@@ -1565,6 +1538,25 @@ class ComposeViewModel(
                 errorResId = null,
                 errorArg = null,
             )
+        }
+        onDraftContentMutated()
+    }
+
+    fun updateSignature(signature: String) {
+        _uiState.update { current ->
+            if (current.signature == signature && current.signatureEditedManually) {
+                current
+            } else {
+                current.copy(
+                    signature = signature,
+                    signatureEditedManually = true,
+                    hasUnsavedChanges = true,
+                    draftSaveStatus = clearedDraftSaveStatus(current.draftSaveStatus),
+                    error = null,
+                    errorResId = null,
+                    errorArg = null,
+                )
+            }
         }
         onDraftContentMutated()
     }
@@ -4567,10 +4559,11 @@ class ComposeViewModel(
             state.attachments.isNotEmpty() ||
             state.followUpAtMillis != null
 
-    private fun computeFingerprint(state: ComposeUiState): String =
+    internal fun computeFingerprint(state: ComposeUiState): String =
         buildString {
             append(state.selectedAccountId.orEmpty()).append('|')
             append(state.selectedFrom?.let(::formatAddressForStorage).orEmpty()).append('|')
+            append(state.replyTo?.let(::formatAddressForStorage).orEmpty()).append('|')
             append(state.to.joinToString(",") { formatAddressForStorage(it) }).append('|')
             append(state.cc.joinToString(",") { formatAddressForStorage(it) }).append('|')
             append(state.bcc.joinToString(",") { formatAddressForStorage(it) }).append('|')
@@ -4584,6 +4577,9 @@ class ComposeViewModel(
                     .filterIsInstance<ComposeBlock.InlineImage>()
                     .joinToString(",") { "${it.contentId}:${it.displaySize.name}" },
             ).append('|')
+            append(state.signature).append('|')
+            append(state.signaturePlacement.name).append('|')
+            append(state.includeSentFromFooter).append('|')
             append(state.quotedText.orEmpty()).append('|')
             append(state.inReplyToEmailId.orEmpty()).append('|')
             append(state.attachments.joinToString(",") { "${it.path}:${it.filename}" }).append('|')
@@ -4612,6 +4608,7 @@ class ComposeViewModel(
         savedStateHandle[KEY_IN_REPLY_TO_EMAIL_ID] = state.inReplyToEmailId
         savedStateHandle[KEY_QUOTED_TEXT] = state.quotedText
         savedStateHandle[KEY_SIGNATURE] = state.signature
+        savedStateHandle[KEY_SIGNATURE_EDITED_MANUALLY] = state.signatureEditedManually
         savedStateHandle[KEY_SIGNATURE_PLACEMENT] = state.signaturePlacement.name
         savedStateHandle[KEY_INCLUDE_SENT_FROM_FOOTER] = state.includeSentFromFooter
         savedStateHandle[KEY_HAS_UNSAVED_CHANGES] = state.hasUnsavedChanges
@@ -4640,6 +4637,7 @@ class ComposeViewModel(
         savedStateHandle.remove<String>(KEY_IN_REPLY_TO_EMAIL_ID)
         savedStateHandle.remove<String>(KEY_QUOTED_TEXT)
         savedStateHandle.remove<String>(KEY_SIGNATURE)
+        savedStateHandle.remove<Boolean>(KEY_SIGNATURE_EDITED_MANUALLY)
         savedStateHandle.remove<String>(KEY_SIGNATURE_PLACEMENT)
         savedStateHandle.remove<Boolean>(KEY_INCLUDE_SENT_FROM_FOOTER)
         savedStateHandle.remove<Boolean>(KEY_HAS_UNSAVED_CHANGES)
@@ -4911,15 +4909,91 @@ class ComposeViewModel(
             ?.takeIf { isValidEmailAddress(it) }
             ?.let { Address(name = null, email = it) }
 
+    private data class HydratedDraftContent(
+        val body: String,
+        val blocks: List<ComposeBlock>? = null,
+        val inlineAttachments: List<OutgoingAttachment> = emptyList(),
+        val inlineSizes: Map<String, Long> = emptyMap(),
+        val signature: String = "",
+        val signaturePlacement: SignaturePlacement = SignaturePlacement.ABOVE_QUOTE,
+        val includeSentFromFooter: Boolean = false,
+        val quotedText: String? = null,
+    )
+
+    private suspend fun hydrateDraftContent(
+        html: String?,
+        plainText: String?,
+        existingAttachments: List<OutgoingAttachment>,
+    ): HydratedDraftContent {
+        val nonBlankHtml = html?.takeIf { it.isNotBlank() }
+        val parsed =
+            if (nonBlankHtml != null) {
+                val htmlParsed = ComposeRichText.parseDraftHtml(nonBlankHtml)
+                val htmlHasContent =
+                    htmlParsed.bodyMarkdown.isNotBlank() ||
+                        htmlParsed.blocks.any { it is ParsedDraftBlock.InlineImage } ||
+                        htmlParsed.signature.isNotBlank() ||
+                        htmlParsed.includeSentFromFooter ||
+                        !htmlParsed.quotedText.isNullOrBlank()
+                if (htmlHasContent) {
+                    htmlParsed
+                } else {
+                    ComposeRichText.parseDraftPlainText(plainText.orEmpty())
+                }
+            } else {
+                ComposeRichText.parseDraftPlainText(plainText.orEmpty())
+            }
+        var blocks: List<ComposeBlock>? = null
+        var inlineAttachments: List<OutgoingAttachment> = emptyList()
+        var inlineSizes: Map<String, Long> = emptyMap()
+        if (parsed.blocks.any { it is ParsedDraftBlock.InlineImage }) {
+            val materialized =
+                materializeParsedDraftBlocks(
+                    parsedBlocks = parsed.blocks,
+                    existingAttachments = existingAttachments,
+                )
+            blocks = materialized.blocks
+            inlineAttachments = materialized.inlineAttachments
+            inlineSizes = materialized.inlineSizes
+        }
+        return HydratedDraftContent(
+            body = parsed.bodyMarkdown,
+            blocks = blocks,
+            inlineAttachments = inlineAttachments,
+            inlineSizes = inlineSizes,
+            signature = parsed.signature,
+            signaturePlacement = parsed.signaturePlacement,
+            includeSentFromFooter = parsed.includeSentFromFooter,
+            quotedText = parsed.quotedText,
+        )
+    }
+
+    private fun resolveSignatureForIdentitySwitch(
+        current: ComposeUiState,
+        identity: AccountIdentity?,
+    ): String {
+        if (current.signatureEditedManually) return current.signature
+        return resolveSignatureForMode(
+            identity = identity,
+            mode = current.mode,
+            inReplyToEmailId = current.inReplyToEmailId,
+            quotedText = current.quotedText,
+        )
+    }
+
     private fun resolveSignatureForMode(
         identity: AccountIdentity?,
         mode: ComposeMode,
+        inReplyToEmailId: String? = null,
+        quotedText: String? = null,
     ): String {
         if (identity == null) return ""
         val isReplyOrForward =
             mode == ComposeMode.REPLY ||
                 mode == ComposeMode.REPLY_ALL ||
-                mode == ComposeMode.FORWARD
+                mode == ComposeMode.FORWARD ||
+                inReplyToEmailId != null ||
+                !quotedText.isNullOrBlank()
         if (isReplyOrForward && !identity.includeSignatureOnReplies) {
             return ""
         }
@@ -5075,6 +5149,7 @@ class ComposeViewModel(
         private const val KEY_IN_REPLY_TO_EMAIL_ID = "compose_in_reply_to_email_id"
         private const val KEY_QUOTED_TEXT = "compose_quoted_text"
         private const val KEY_SIGNATURE = "compose_signature"
+        private const val KEY_SIGNATURE_EDITED_MANUALLY = "compose_signature_edited_manually"
         private const val KEY_SIGNATURE_PLACEMENT = "compose_signature_placement"
         private const val KEY_INCLUDE_SENT_FROM_FOOTER = "compose_include_sent_from_footer"
         private const val KEY_HAS_UNSAVED_CHANGES = "compose_has_unsaved_changes"
