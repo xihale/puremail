@@ -8,6 +8,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -42,10 +43,14 @@ fun NativeHtmlBody(
     html: String,
     modifier: Modifier = Modifier,
     onSuspiciousLink: ((displayText: String?, url: String) -> Unit)? = null,
+    findQuery: String = "",
+    activeMatchIndex: Int = -1,
+    onFindMatchCountChanged: ((Int) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val linkColor = MaterialTheme.colorScheme.primary
     val currentOnSuspiciousLink by rememberUpdatedState(onSuspiciousLink)
+    val currentOnFindMatchCountChanged by rememberUpdatedState(onFindMatchCountChanged)
     var pendingSuspiciousUrl by remember { mutableStateOf<Pair<String?, String>?>(null) }
 
     val annotatedText =
@@ -97,6 +102,35 @@ fun NativeHtmlBody(
             parsed
         }
 
+    val matchCount =
+        remember(annotatedText, findQuery) {
+            if (findQuery.isBlank()) {
+                0
+            } else {
+                findMatchRanges(annotatedText.text, findQuery).size
+            }
+        }
+    LaunchedEffect(findQuery, matchCount) {
+        currentOnFindMatchCountChanged?.invoke(matchCount)
+    }
+
+    val highlightColors = rememberFindHighlightColors()
+    val displayAnnotatedText =
+        remember(annotatedText, findQuery, activeMatchIndex, highlightColors) {
+            if (findQuery.isBlank()) {
+                annotatedText
+            } else {
+                highlightMatches(
+                    source = annotatedText,
+                    query = findQuery,
+                    activeMatchIndex = activeMatchIndex,
+                    inactiveHighlightColor = highlightColors.inactiveBackground,
+                    activeHighlightColor = highlightColors.activeBackground,
+                    activeTextColor = highlightColors.activeText,
+                )
+            }
+        }
+
     SelectionContainer(
         modifier =
             modifier
@@ -104,7 +138,7 @@ fun NativeHtmlBody(
                 .padding(horizontal = 16.dp, vertical = 14.dp),
     ) {
         Text(
-            text = annotatedText,
+            text = displayAnnotatedText,
             style =
                 MaterialTheme.typography.bodyMedium.copy(
                     fontSize = 15.5.sp,

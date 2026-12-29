@@ -3,6 +3,7 @@ package top.xihale.puremail.feature.thread
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.text.format.DateFormat
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
@@ -47,6 +48,7 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.AlertDialog
@@ -265,6 +267,17 @@ fun ThreadScreen(
         }
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     var overflowExpanded by remember { mutableStateOf(false) }
+    val findState = rememberMessageFindState(key = "${threadId}_$mailboxId")
+    val visibleMessageIds =
+        remember(uiState.displayItems) {
+            uiState.displayItems.filterIsInstance<ThreadDisplayItem.Message>().map { it.email.id }
+        }
+    LaunchedEffect(visibleMessageIds) {
+        findState.updateMessageOrder(visibleMessageIds)
+    }
+    BackHandler(enabled = findState.isOpen) {
+        findState.close()
+    }
     val printController =
         rememberEmailPrintController(
             snackbarHostState = snackbarHostState,
@@ -390,262 +403,286 @@ fun ThreadScreen(
         containerColor = MaterialTheme.colorScheme.surface,
         snackbarHost = { PureMailSnackbarHost(hostState = snackbarHostState) },
         topBar = {
-            TopAppBar(
-                title = {},
-                navigationIcon = {
-                    if (showBackButton) {
-                        IconButton(onClick = onBack) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                                contentDescription = stringResource(R.string.thread_cd_back),
-                            )
-                        }
-                    } else if (showCloseButton) {
-                        IconButton(onClick = onBack) {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier =
-                                    Modifier
-                                        .size(36.dp)
-                                        .clip(CircleShape)
-                                        .background(MaterialTheme.colorScheme.surfaceContainer),
-                            ) {
+            val topBarWindowInsets =
+                if (showBackButton) {
+                    TopAppBarDefaults.windowInsets.union(
+                        WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal),
+                    )
+                } else {
+                    TopAppBarDefaults.windowInsets
+                }
+            if (findState.isOpen) {
+                ThreadFindBar(
+                    query = findState.query,
+                    counterLabel = findState.counterLabel,
+                    hasMatches = findState.hasMatches,
+                    isZeroMatches = findState.isZeroMatches,
+                    onQueryChange = findState::updateQuery,
+                    onClearQuery = { findState.updateQuery("") },
+                    onPrevious = findState::previousMatch,
+                    onNext = findState::nextMatch,
+                    onClose = findState::close,
+                    windowInsets = topBarWindowInsets,
+                )
+            } else {
+                TopAppBar(
+                    title = {},
+                    navigationIcon = {
+                        if (showBackButton) {
+                            IconButton(onClick = onBack) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = stringResource(R.string.thread_cd_close_conversation),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(20.dp),
+                                    imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                                    contentDescription = stringResource(R.string.thread_cd_back),
                                 )
                             }
+                        } else if (showCloseButton) {
+                            IconButton(onClick = onBack) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier =
+                                        Modifier
+                                            .size(36.dp)
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.surfaceContainer),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = stringResource(R.string.thread_cd_close_conversation),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                            }
                         }
-                    }
-                },
-                actions = {
-                    IconButton(
-                        onClick = {
-                            viewModel.archive(resources.getString(R.string.inbox_undo_archived))
-                        },
-                    ) {
-                        Icon(Icons.Outlined.Archive, contentDescription = stringResource(R.string.thread_cd_archive))
-                    }
-                    IconButton(
-                        onClick = {
-                            viewModel.delete(
-                                undoMessage = resources.getString(R.string.inbox_undo_moved_to_trash),
-                                permanentDeletedMessage = resources.getString(R.string.delete_forever_snackbar_single),
-                            )
-                        },
-                    ) {
-                        Icon(
-                            Icons.Outlined.DeleteOutline,
-                            contentDescription =
-                                stringResource(
-                                    if (isPermanentDelete) R.string.delete_forever_action else R.string.thread_cd_delete,
-                                ),
-                        )
-                    }
-                    IconButton(onClick = viewModel::markUnread) {
-                        Icon(Icons.Outlined.MarkEmailUnread, contentDescription = stringResource(R.string.thread_cd_mark_unread))
-                    }
-                    Box {
-                        IconButton(onClick = { overflowExpanded = true }) {
-                            Icon(Icons.Outlined.MoreVert, contentDescription = stringResource(R.string.thread_cd_more_options))
-                        }
-                        DropdownMenu(
-                            expanded = overflowExpanded,
-                            onDismissRequest = { overflowExpanded = false },
+                    },
+                    actions = {
+                        IconButton(
+                            onClick = {
+                                viewModel.archive(resources.getString(R.string.inbox_undo_archived))
+                            },
                         ) {
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        stringResource(
-                                            if (uiState.isPinned) R.string.thread_menu_unpin else R.string.thread_menu_pin,
-                                        ),
-                                    )
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector =
-                                            if (uiState.isPinned) {
-                                                Icons.Rounded.PushPin
-                                            } else {
-                                                Icons.Outlined.PushPin
-                                            },
-                                        contentDescription = null,
-                                    )
-                                },
-                                onClick = {
-                                    overflowExpanded = false
-                                    viewModel.togglePin(
-                                        pinnedUndoMessage = resources.getString(R.string.inbox_undo_pinned),
-                                        unpinnedUndoMessage = resources.getString(R.string.inbox_undo_unpinned),
-                                    )
-                                },
+                            Icon(Icons.Outlined.Archive, contentDescription = stringResource(R.string.thread_cd_archive))
+                        }
+                        IconButton(
+                            onClick = {
+                                viewModel.delete(
+                                    undoMessage = resources.getString(R.string.inbox_undo_moved_to_trash),
+                                    permanentDeletedMessage = resources.getString(R.string.delete_forever_snackbar_single),
+                                )
+                            },
+                        ) {
+                            Icon(
+                                Icons.Outlined.DeleteOutline,
+                                contentDescription =
+                                    stringResource(
+                                        if (isPermanentDelete) R.string.delete_forever_action else R.string.thread_cd_delete,
+                                    ),
                             )
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        stringResource(
-                                            if (isInJunkMailbox) R.string.spam_action_not_spam else R.string.spam_action_report,
-                                        ),
-                                    )
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector =
-                                            if (isInJunkMailbox) {
-                                                Icons.Outlined.Inbox
-                                            } else {
-                                                Icons.Outlined.ReportGmailerrorred
-                                            },
-                                        contentDescription = null,
-                                    )
-                                },
-                                onClick = {
-                                    overflowExpanded = false
-                                    if (isInJunkMailbox) {
-                                        viewModel.requestNotSpam(
-                                            resources.getString(R.string.inbox_undo_marked_not_spam),
-                                        )
-                                    } else {
-                                        viewModel.reportSpam(
-                                            resources.getString(R.string.inbox_undo_reported_spam),
-                                        )
-                                    }
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.thread_menu_move_to_folder)) },
-                                leadingIcon = { Icon(Icons.AutoMirrored.Outlined.DriveFileMove, contentDescription = null) },
-                                onClick = {
-                                    overflowExpanded = false
-                                    viewModel.openMoveSheet()
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.thread_menu_change_category)) },
-                                leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Label, contentDescription = null) },
-                                onClick = {
-                                    overflowExpanded = false
-                                    viewModel.openCategorySheet()
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.thread_menu_delivery_cadence)) },
-                                leadingIcon = { Icon(Icons.Rounded.Tune, contentDescription = null) },
-                                onClick = {
-                                    overflowExpanded = false
-                                    viewModel.openDeliveryCadenceSheet()
-                                },
-                            )
-                            val hasReminder = uiState.reminder.remindAt != null
-                            val isFollowUp = uiState.reminder.reminderKind == ReminderKind.FOLLOW_UP
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        stringResource(
-                                            when {
-                                                hasReminder && isFollowUp -> R.string.follow_up_reschedule
-                                                hasReminder -> R.string.snoozed_reschedule
-                                                else -> R.string.thread_menu_remind_me
-                                            },
-                                        ),
-                                    )
-                                },
-                                leadingIcon = { Icon(Icons.Outlined.Alarm, contentDescription = null) },
-                                onClick = {
-                                    overflowExpanded = false
-                                    viewModel.openRemindSheet()
-                                },
-                            )
-                            if (hasReminder) {
+                        }
+                        IconButton(onClick = viewModel::markUnread) {
+                            Icon(Icons.Outlined.MarkEmailUnread, contentDescription = stringResource(R.string.thread_cd_mark_unread))
+                        }
+                        Box {
+                            IconButton(onClick = { overflowExpanded = true }) {
+                                Icon(Icons.Outlined.MoreVert, contentDescription = stringResource(R.string.thread_cd_more_options))
+                            }
+                            DropdownMenu(
+                                expanded = overflowExpanded,
+                                onDismissRequest = { overflowExpanded = false },
+                            ) {
                                 DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            stringResource(
-                                                if (isFollowUp) R.string.follow_up_clear else R.string.snoozed_unsnooze,
-                                            ),
-                                        )
-                                    },
-                                    leadingIcon = { Icon(Icons.Outlined.AlarmOff, contentDescription = null) },
+                                    text = { Text(stringResource(R.string.thread_menu_find_in_thread)) },
+                                    leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
                                     onClick = {
                                         overflowExpanded = false
-                                        viewModel.clearReminder()
+                                        findState.open()
                                     },
                                 )
-                            }
-                            if (uiState.emails.size > 1) {
-                                val allExpanded = uiState.areAllEmailsExpanded
                                 DropdownMenuItem(
                                     text = {
                                         Text(
                                             stringResource(
-                                                if (allExpanded) {
-                                                    R.string.thread_menu_collapse_all
-                                                } else {
-                                                    R.string.thread_menu_expand_all
-                                                },
+                                                if (uiState.isPinned) R.string.thread_menu_unpin else R.string.thread_menu_pin,
                                             ),
                                         )
                                     },
                                     leadingIcon = {
                                         Icon(
                                             imageVector =
-                                                if (allExpanded) {
-                                                    Icons.Outlined.ExpandLess
+                                                if (uiState.isPinned) {
+                                                    Icons.Rounded.PushPin
                                                 } else {
-                                                    Icons.Outlined.ExpandMore
+                                                    Icons.Outlined.PushPin
                                                 },
                                             contentDescription = null,
                                         )
                                     },
                                     onClick = {
                                         overflowExpanded = false
-                                        if (allExpanded) {
-                                            viewModel.collapseAll()
+                                        viewModel.togglePin(
+                                            pinnedUndoMessage = resources.getString(R.string.inbox_undo_pinned),
+                                            unpinnedUndoMessage = resources.getString(R.string.inbox_undo_unpinned),
+                                        )
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            stringResource(
+                                                if (isInJunkMailbox) R.string.spam_action_not_spam else R.string.spam_action_report,
+                                            ),
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector =
+                                                if (isInJunkMailbox) {
+                                                    Icons.Outlined.Inbox
+                                                } else {
+                                                    Icons.Outlined.ReportGmailerrorred
+                                                },
+                                            contentDescription = null,
+                                        )
+                                    },
+                                    onClick = {
+                                        overflowExpanded = false
+                                        if (isInJunkMailbox) {
+                                            viewModel.requestNotSpam(
+                                                resources.getString(R.string.inbox_undo_marked_not_spam),
+                                            )
                                         } else {
-                                            viewModel.expandAll()
+                                            viewModel.reportSpam(
+                                                resources.getString(R.string.inbox_undo_reported_spam),
+                                            )
                                         }
                                     },
                                 )
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.thread_menu_move_to_folder)) },
+                                    leadingIcon = { Icon(Icons.AutoMirrored.Outlined.DriveFileMove, contentDescription = null) },
+                                    onClick = {
+                                        overflowExpanded = false
+                                        viewModel.openMoveSheet()
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.thread_menu_change_category)) },
+                                    leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Label, contentDescription = null) },
+                                    onClick = {
+                                        overflowExpanded = false
+                                        viewModel.openCategorySheet()
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.thread_menu_delivery_cadence)) },
+                                    leadingIcon = { Icon(Icons.Rounded.Tune, contentDescription = null) },
+                                    onClick = {
+                                        overflowExpanded = false
+                                        viewModel.openDeliveryCadenceSheet()
+                                    },
+                                )
+                                val hasReminder = uiState.reminder.remindAt != null
+                                val isFollowUp = uiState.reminder.reminderKind == ReminderKind.FOLLOW_UP
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            stringResource(
+                                                when {
+                                                    hasReminder && isFollowUp -> R.string.follow_up_reschedule
+                                                    hasReminder -> R.string.snoozed_reschedule
+                                                    else -> R.string.thread_menu_remind_me
+                                                },
+                                            ),
+                                        )
+                                    },
+                                    leadingIcon = { Icon(Icons.Outlined.Alarm, contentDescription = null) },
+                                    onClick = {
+                                        overflowExpanded = false
+                                        viewModel.openRemindSheet()
+                                    },
+                                )
+                                if (hasReminder) {
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                stringResource(
+                                                    if (isFollowUp) R.string.follow_up_clear else R.string.snoozed_unsnooze,
+                                                ),
+                                            )
+                                        },
+                                        leadingIcon = { Icon(Icons.Outlined.AlarmOff, contentDescription = null) },
+                                        onClick = {
+                                            overflowExpanded = false
+                                            viewModel.clearReminder()
+                                        },
+                                    )
+                                }
+                                if (uiState.emails.size > 1) {
+                                    val allExpanded = uiState.areAllEmailsExpanded
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                stringResource(
+                                                    if (allExpanded) {
+                                                        R.string.thread_menu_collapse_all
+                                                    } else {
+                                                        R.string.thread_menu_expand_all
+                                                    },
+                                                ),
+                                            )
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector =
+                                                    if (allExpanded) {
+                                                        Icons.Outlined.ExpandLess
+                                                    } else {
+                                                        Icons.Outlined.ExpandMore
+                                                    },
+                                                contentDescription = null,
+                                            )
+                                        },
+                                        onClick = {
+                                            overflowExpanded = false
+                                            if (allExpanded) {
+                                                viewModel.collapseAll()
+                                            } else {
+                                                viewModel.expandAll()
+                                            }
+                                        },
+                                    )
+                                }
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.thread_menu_print_all)) },
+                                    leadingIcon = { Icon(Icons.Outlined.Print, contentDescription = null) },
+                                    enabled = !uiState.isPreparingPrint,
+                                    onClick = {
+                                        overflowExpanded = false
+                                        viewModel.printThread()
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.thread_menu_export_source)) },
+                                    leadingIcon = { Icon(Icons.Outlined.Code, contentDescription = null) },
+                                    enabled = !uiState.isExportingSource,
+                                    onClick = {
+                                        overflowExpanded = false
+                                        val dir = File(context.cacheDir, "eml")
+                                        viewModel.exportSource(dir.absolutePath)
+                                    },
+                                )
                             }
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.thread_menu_print_all)) },
-                                leadingIcon = { Icon(Icons.Outlined.Print, contentDescription = null) },
-                                enabled = !uiState.isPreparingPrint,
-                                onClick = {
-                                    overflowExpanded = false
-                                    viewModel.printThread()
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.thread_menu_export_source)) },
-                                leadingIcon = { Icon(Icons.Outlined.Code, contentDescription = null) },
-                                enabled = !uiState.isExportingSource,
-                                onClick = {
-                                    overflowExpanded = false
-                                    val dir = File(context.cacheDir, "eml")
-                                    viewModel.exportSource(dir.absolutePath)
-                                },
-                            )
                         }
-                    }
-                },
-                colors =
-                    TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                    ),
-                windowInsets =
-                    if (showBackButton) {
-                        TopAppBarDefaults.windowInsets.union(
-                            WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal),
-                        )
-                    } else {
-                        TopAppBarDefaults.windowInsets
                     },
-                scrollBehavior = scrollBehavior,
-            )
+                    colors =
+                        TopAppBarDefaults.topAppBarColors(
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                        ),
+                    windowInsets = topBarWindowInsets,
+                    scrollBehavior = scrollBehavior,
+                )
+            }
         },
         modifier = modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
     ) { innerPadding ->
@@ -724,6 +761,28 @@ fun ThreadScreen(
                                 }
                             } else if (displayIndex == 0) {
                                 hasAutoScrolled = true
+                            }
+                        }
+
+                        val activeFindMessageId = if (findState.isOpen) findState.activeLocation?.messageId else null
+                        LaunchedEffect(activeFindMessageId, displayItems) {
+                            val targetMessageId = activeFindMessageId ?: return@LaunchedEffect
+                            val displayIndex =
+                                displayItems.indexOfFirst { item ->
+                                    item is ThreadDisplayItem.Message && item.email.id == targetMessageId
+                                }
+                            if (displayIndex >= 0) {
+                                val headerCount = 1 + if (isInJunkMailbox) 1 else 0
+                                val targetIndex = headerCount + displayIndex
+                                val isAlreadyVisible =
+                                    listState.layoutInfo.visibleItemsInfo.any { it.index == targetIndex }
+                                if (!isAlreadyVisible) {
+                                    if (reduceMotion) {
+                                        listState.scrollToItem(targetIndex)
+                                    } else {
+                                        listState.animateScrollToItem(targetIndex)
+                                    }
+                                }
                             }
                         }
 
@@ -912,6 +971,17 @@ fun ThreadScreen(
                                                     null
                                                 },
                                             onRetryBody = { viewModel.retryBody(email.id) },
+                                            findQuery = if (findState.isOpen) findState.query else "",
+                                            activeFindMatchIndex =
+                                                if (findState.isOpen) {
+                                                    findState.activeMatchIndexFor(email.id)
+                                                } else {
+                                                    -1
+                                                },
+                                            onFindMatchCountChanged = { count ->
+                                                findState.updateMatchCount(email.id, count)
+                                            },
+                                            onFindInMessage = { findState.open() },
                                         )
                                     }
                                 }
@@ -1391,6 +1461,10 @@ internal fun MessageCard(
     onExportSource: () -> Unit,
     onEditDraft: (() -> Unit)? = null,
     onRetryBody: () -> Unit = {},
+    findQuery: String = "",
+    activeFindMatchIndex: Int = -1,
+    onFindMatchCountChanged: (Int) -> Unit = {},
+    onFindInMessage: (() -> Unit)? = null,
 ) {
     val unknownSender = stringResource(R.string.inbox_unknown_sender)
     val yesterdayLabel = stringResource(R.string.inbox_yesterday)
@@ -1437,9 +1511,16 @@ internal fun MessageCard(
     val hasPlainTextOption = isWebViewEmail && !body.text.isNullOrBlank()
     val hasRenderModeOption = isWebViewEmail
     val hasTranslateOption = !body?.text.isNullOrBlank() || !html.isNullOrBlank()
-    val hasViewMenuOptions = hasPlainTextOption || hasRenderModeOption || hasTranslateOption
+    val hasFindOption = onFindInMessage != null && (!body?.text.isNullOrBlank() || !html.isNullOrBlank())
+    val hasViewMenuOptions = hasFindOption || hasPlainTextOption || hasRenderModeOption || hasTranslateOption
     val hasMessageActions = !email.isDraft
     val hasMenuOptions = hasMessageActions || hasViewMenuOptions
+
+    LaunchedEffect(isExpanded, body, findQuery) {
+        if (!isExpanded || body == null) {
+            onFindMatchCountChanged(0)
+        }
+    }
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -1857,6 +1938,21 @@ internal fun MessageCard(
                                         if (hasViewMenuOptions) {
                                             HorizontalDivider()
                                         }
+                                    }
+                                    if (hasFindOption) {
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.thread_menu_find_in_message)) },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.Search,
+                                                    contentDescription = null,
+                                                )
+                                            },
+                                            onClick = {
+                                                messageMenuExpanded = false
+                                                onFindInMessage()
+                                            },
+                                        )
                                     }
                                     MessageReaderMenuItems(
                                         hasRenderModeOption = hasRenderModeOption,
@@ -2351,8 +2447,41 @@ internal fun MessageCard(
                             Column(modifier = Modifier.fillMaxWidth()) {
                                 if (!html.isNullOrBlank()) {
                                     if (canRenderNatively) {
-                                        NativeHtmlBody(html = html)
+                                        NativeHtmlBody(
+                                            html = html,
+                                            findQuery = findQuery,
+                                            activeMatchIndex = activeFindMatchIndex,
+                                            onFindMatchCountChanged = onFindMatchCountChanged,
+                                        )
                                     } else if (showPlainTextFallback && loadedBody.text.isNotBlank()) {
+                                        val plainMatchCount =
+                                            remember(loadedBody.text, findQuery) {
+                                                if (findQuery.isBlank()) {
+                                                    0
+                                                } else {
+                                                    findMatchRanges(loadedBody.text, findQuery).size
+                                                }
+                                            }
+                                        LaunchedEffect(findQuery, plainMatchCount) {
+                                            onFindMatchCountChanged(plainMatchCount)
+                                        }
+                                        val highlightColors = rememberFindHighlightColors()
+                                        val highlightedPlainText =
+                                            remember(
+                                                loadedBody.text,
+                                                findQuery,
+                                                activeFindMatchIndex,
+                                                highlightColors,
+                                            ) {
+                                                highlightMatches(
+                                                    text = loadedBody.text,
+                                                    query = findQuery,
+                                                    activeMatchIndex = activeFindMatchIndex,
+                                                    inactiveHighlightColor = highlightColors.inactiveBackground,
+                                                    activeHighlightColor = highlightColors.activeBackground,
+                                                    activeTextColor = highlightColors.activeText,
+                                                )
+                                            }
                                         SelectionContainer(
                                             modifier =
                                                 Modifier
@@ -2360,7 +2489,7 @@ internal fun MessageCard(
                                                     .padding(horizontal = 16.dp, vertical = 14.dp),
                                         ) {
                                             Text(
-                                                text = loadedBody.text,
+                                                text = highlightedPlainText,
                                                 style =
                                                     MaterialTheme.typography.bodyMedium.copy(
                                                         fontSize = 15.5.sp,
@@ -2377,9 +2506,40 @@ internal fun MessageCard(
                                             renderMode = renderMode,
                                             containerColor = MaterialTheme.colorScheme.surface,
                                             isParentScrollingProvider = isParentScrollingProvider,
+                                            findQuery = findQuery,
+                                            activeMatchIndex = activeFindMatchIndex,
+                                            onFindMatchCountChanged = onFindMatchCountChanged,
                                         )
                                     }
                                 } else {
+                                    val plainMatchCount =
+                                        remember(loadedBody.text, findQuery) {
+                                            if (findQuery.isBlank()) {
+                                                0
+                                            } else {
+                                                findMatchRanges(loadedBody.text, findQuery).size
+                                            }
+                                        }
+                                    LaunchedEffect(findQuery, plainMatchCount) {
+                                        onFindMatchCountChanged(plainMatchCount)
+                                    }
+                                    val highlightColors = rememberFindHighlightColors()
+                                    val highlightedPlainText =
+                                        remember(
+                                            loadedBody.text,
+                                            findQuery,
+                                            activeFindMatchIndex,
+                                            highlightColors,
+                                        ) {
+                                            highlightMatches(
+                                                text = loadedBody.text,
+                                                query = findQuery,
+                                                activeMatchIndex = activeFindMatchIndex,
+                                                inactiveHighlightColor = highlightColors.inactiveBackground,
+                                                activeHighlightColor = highlightColors.activeBackground,
+                                                activeTextColor = highlightColors.activeText,
+                                            )
+                                        }
                                     SelectionContainer(
                                         modifier =
                                             Modifier
@@ -2387,7 +2547,7 @@ internal fun MessageCard(
                                                 .padding(horizontal = 16.dp, vertical = 14.dp),
                                     ) {
                                         Text(
-                                            text = loadedBody.text,
+                                            text = highlightedPlainText,
                                             style =
                                                 MaterialTheme.typography.bodyMedium.copy(
                                                     fontSize = 15.5.sp,

@@ -615,6 +615,13 @@
     <string name="thread_menu_remind_me">Remind me</string>
     <string name="thread_menu_print_all">Print all</string>
     <string name="thread_menu_print">Print</string>
+    <string name="thread_menu_find_in_thread">Find in thread</string>
+    <string name="thread_menu_find_in_message">Find in message</string>
+    <string name="thread_find_hint">Find in message</string>
+    <string name="thread_find_close">Close find</string>
+    <string name="thread_find_clear">Clear search</string>
+    <string name="thread_find_previous">Previous match</string>
+    <string name="thread_find_next">Next match</string>
     <string name="thread_menu_export_source">Export message source (.eml)</string>
     <string name="thread_loading_conversation">Loading conversation…</string>
     <string name="thread_loading_body">Loading message…</string>

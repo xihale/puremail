@@ -62,6 +62,8 @@ private val MAX_MEASURED_HEIGHT_DP = MAX_MEASURED_HEIGHT_CSS_PX.dp
 private const val READY_FALLBACK_DELAY_MS = 350L
 private const val ASYNC_STYLE_HTML_THRESHOLD_CHARS = 8_192
 private const val MAX_POOLED_WEBVIEWS = 2
+private const val FIND_DEBOUNCE_MS = 120L
+private const val MAX_FIND_SYNC_STEPS = 256
 private const val MAX_MOBILE_HORIZONTAL_PADDING_PX = 8
 private const val CLAMPED_HORIZONTAL_PADDING_PX = 0
 
@@ -101,8 +103,35 @@ fun HtmlBodyWebView(
     renderMode: HtmlRenderMode = HtmlRenderMode.CLEAN,
     containerColor: Color = MaterialTheme.colorScheme.surface,
     isParentScrollingProvider: () -> Boolean = { false },
+    findQuery: String = "",
+    activeMatchIndex: Int = -1,
+    onFindMatchCountChanged: ((Int) -> Unit)? = null,
 ) {
+    val currentOnFindMatchCountChanged by rememberUpdatedState(onFindMatchCountChanged)
     if (html.isNullOrBlank()) {
+        val matchCount =
+            remember(plainText, findQuery) {
+                if (findQuery.isBlank()) {
+                    0
+                } else {
+                    findMatchRanges(plainText, findQuery).size
+                }
+            }
+        LaunchedEffect(findQuery, matchCount) {
+            currentOnFindMatchCountChanged?.invoke(matchCount)
+        }
+        val highlightColors = rememberFindHighlightColors()
+        val highlightedText =
+            remember(plainText, findQuery, activeMatchIndex, highlightColors) {
+                highlightMatches(
+                    text = plainText,
+                    query = findQuery,
+                    activeMatchIndex = activeMatchIndex,
+                    inactiveHighlightColor = highlightColors.inactiveBackground,
+                    activeHighlightColor = highlightColors.activeBackground,
+                    activeTextColor = highlightColors.activeText,
+                )
+            }
         SelectionContainer(
             modifier =
                 modifier
@@ -110,7 +139,7 @@ fun HtmlBodyWebView(
                     .padding(horizontal = 16.dp, vertical = 14.dp),
         ) {
             Text(
-                text = plainText,
+                text = highlightedText,
                 style =
                     MaterialTheme.typography.bodyMedium.copy(
                         fontSize = 15.5.sp,
@@ -249,11 +278,26 @@ fun HtmlBodyWebView(
 
     var webViewRef by remember { mutableStateOf<AutoSizingWebView?>(null) }
     val currentScrollingProvider by rememberUpdatedState(isParentScrollingProvider)
+    val currentActiveMatchIndex by rememberUpdatedState(activeMatchIndex)
     LaunchedEffect(webViewRef) {
         val webView = webViewRef ?: return@LaunchedEffect
         snapshotFlow { currentScrollingProvider() }
             .distinctUntilChanged()
             .collect { scrolling -> webView.setParentScrolling(scrolling) }
+    }
+    LaunchedEffect(webViewRef, findQuery) {
+        val webView = webViewRef ?: return@LaunchedEffect
+        if (findQuery.isBlank()) {
+            webView.clearFindSearch()
+            currentOnFindMatchCountChanged?.invoke(0)
+        } else {
+            delay(FIND_DEBOUNCE_MS)
+            webView.updateFindQuery(findQuery, currentActiveMatchIndex)
+        }
+    }
+    LaunchedEffect(webViewRef, activeMatchIndex) {
+        val webView = webViewRef ?: return@LaunchedEffect
+        webView.updateActiveFindMatchIndex(activeMatchIndex)
     }
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, webViewRef) {
@@ -309,6 +353,9 @@ fun HtmlBodyWebView(
                     isNestedScrollingEnabled = false
                     onContentHeightChanged = { heightCssPx ->
                         currentOnContentHeightChanged(heightCssPx)
+                    }
+                    this.onFindMatchCountChanged = { count ->
+                        currentOnFindMatchCountChanged?.invoke(count)
                     }
                     settings.apply {
                         // CSP `script-src 'none'` blocks all email scripts & inline handlers;
@@ -409,6 +456,7 @@ fun HtmlBodyWebView(
                                 val gen = autoView.currentGeneration()
                                 autoView.syncContentHeight()
                                 autoView.scheduleDelayedHeightChecks()
+                                autoView.onPageFinishedForFind(gen)
                                 autoView.postVisualStateReady(gen) {
                                     currentOnReady()
                                 }
@@ -492,10 +540,12 @@ private class AutoSizingWebView(
     context: Context,
 ) : WebView(context) {
     var onContentHeightChanged: ((Int) -> Unit)? = null
+    var onFindMatchCountChanged: ((Int) -> Unit)? = null
 
     private var isInitialized: Boolean = false
     private var isDestroyed: Boolean = false
     private var loadGeneration: Long = 0L
+    private var findSearchGeneration: Long = 0L
     private var lastReportedContentHeight: Int = 0
     private var downX: Float = 0f
     private var downY: Float = 0f
@@ -503,6 +553,12 @@ private class AutoSizingWebView(
     private var pendingRecheckAfterScroll: Boolean = false
     private var deferredRecheckRunnable: Runnable? = null
     private val delayedRunnables = mutableListOf<Runnable>()
+    private var activeFindQuery: String = ""
+    private var desiredActiveMatchIndex: Int = -1
+    private var currentWebViewMatchOrdinal: Int = -1
+    private var currentWebViewMatchCount: Int = 0
+    private var pendingFindSyncSteps: Int = 0
+    private var isPageLoadedForFind: Boolean = false
 
     init {
         isInitialized = true
@@ -583,10 +639,112 @@ private class AutoSizingWebView(
         if (!isInitialized || isDestroyed) return
         cancelPendingChecks()
         pendingRecheckAfterScroll = false
+        isPageLoadedForFind = false
+        currentWebViewMatchOrdinal = -1
+        currentWebViewMatchCount = 0
+        pendingFindSyncSteps = 0
         loadGeneration += 1L
         lastReportedContentHeight = 0
         loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
         scheduleDelayedHeightChecks()
+    }
+
+    fun updateFindQuery(
+        query: String,
+        targetMatchIndex: Int,
+    ) {
+        if (!isInitialized || isDestroyed) return
+        if (query.isBlank()) {
+            clearFindSearch()
+            return
+        }
+        activeFindQuery = query
+        desiredActiveMatchIndex = targetMatchIndex
+        findSearchGeneration += 1L
+        currentWebViewMatchOrdinal = -1
+        currentWebViewMatchCount = 0
+        pendingFindSyncSteps = 0
+        if (isPageLoadedForFind) {
+            executeFindAllAsync()
+        }
+    }
+
+    fun updateActiveFindMatchIndex(targetMatchIndex: Int) {
+        desiredActiveMatchIndex = targetMatchIndex
+        if (!isInitialized || isDestroyed || activeFindQuery.isBlank() || !isPageLoadedForFind) return
+        val count = currentWebViewMatchCount
+        if (count <= 0 || targetMatchIndex !in 0 until count) return
+        val current = currentWebViewMatchOrdinal
+        if (current == targetMatchIndex) return
+        val forwardDistance =
+            if (current < 0) {
+                targetMatchIndex
+            } else {
+                (targetMatchIndex - current + count) % count
+            }
+        val backwardDistance =
+            if (current < 0) {
+                count - targetMatchIndex
+            } else {
+                (current - targetMatchIndex + count) % count
+            }
+        val forward = forwardDistance <= backwardDistance
+        val steps = minOf(forwardDistance, backwardDistance)
+        if (steps <= 0) return
+        pendingFindSyncSteps = (steps - 1).coerceAtMost(MAX_FIND_SYNC_STEPS)
+        findNext(forward)
+    }
+
+    fun onPageFinishedForFind(expectedGeneration: Long) {
+        if (!isInitialized || isDestroyed || expectedGeneration != loadGeneration) return
+        isPageLoadedForFind = true
+        if (activeFindQuery.isNotBlank()) {
+            findSearchGeneration += 1L
+            executeFindAllAsync()
+        }
+    }
+
+    fun clearFindSearch() {
+        activeFindQuery = ""
+        desiredActiveMatchIndex = -1
+        currentWebViewMatchOrdinal = -1
+        currentWebViewMatchCount = 0
+        pendingFindSyncSteps = 0
+        findSearchGeneration += 1L
+        if (isInitialized && !isDestroyed) {
+            clearMatches()
+        }
+    }
+
+    private fun executeFindAllAsync() {
+        if (!isInitialized || isDestroyed || activeFindQuery.isBlank()) return
+        val expectedLoadGen = loadGeneration
+        val expectedFindGen = findSearchGeneration
+        setFindListener { activeMatchOrdinal, numberOfMatches, isDoneCounting ->
+            if (isDestroyed || expectedLoadGen != loadGeneration || expectedFindGen != findSearchGeneration) {
+                return@setFindListener
+            }
+            if (!isDoneCounting) return@setFindListener
+            currentWebViewMatchOrdinal = activeMatchOrdinal
+            currentWebViewMatchCount = numberOfMatches
+            onFindMatchCountChanged?.invoke(numberOfMatches)
+            if (
+                numberOfMatches > 0 &&
+                desiredActiveMatchIndex in 0 until numberOfMatches &&
+                activeMatchOrdinal != desiredActiveMatchIndex
+            ) {
+                if (pendingFindSyncSteps > 0) {
+                    pendingFindSyncSteps -= 1
+                    val forwardDistance = (desiredActiveMatchIndex - activeMatchOrdinal + numberOfMatches) % numberOfMatches
+                    val backwardDistance = (activeMatchOrdinal - desiredActiveMatchIndex + numberOfMatches) % numberOfMatches
+                    findNext(forwardDistance <= backwardDistance)
+                }
+            } else {
+                pendingFindSyncSteps = 0
+            }
+        }
+        pendingFindSyncSteps = if (desiredActiveMatchIndex > 0) MAX_FIND_SYNC_STEPS else 0
+        findAllAsync(activeFindQuery)
     }
 
     fun setParentScrolling(scrolling: Boolean) {
@@ -726,12 +884,22 @@ private class AutoSizingWebView(
 
     fun resetForPool() {
         onContentHeightChanged = null
+        onFindMatchCountChanged = null
         cancelPendingChecks()
+        activeFindQuery = ""
+        desiredActiveMatchIndex = -1
+        currentWebViewMatchOrdinal = -1
+        currentWebViewMatchCount = 0
+        pendingFindSyncSteps = 0
+        isPageLoadedForFind = false
         loadGeneration += 1L
+        findSearchGeneration += 1L
         lastReportedContentHeight = 0
         isParentScrolling = false
         pendingRecheckAfterScroll = false
         tag = null
+        setFindListener(null)
+        clearMatches()
         webViewClient = BLANK_WEB_VIEW_CLIENT
         setBackgroundColor(AndroidColor.TRANSPARENT)
         stopLoading()
@@ -744,7 +912,17 @@ private class AutoSizingWebView(
     fun cleanup() {
         isDestroyed = true
         onContentHeightChanged = null
+        onFindMatchCountChanged = null
+        activeFindQuery = ""
+        desiredActiveMatchIndex = -1
+        currentWebViewMatchOrdinal = -1
+        currentWebViewMatchCount = 0
+        pendingFindSyncSteps = 0
+        isPageLoadedForFind = false
+        findSearchGeneration += 1L
         cancelPendingChecks()
+        setFindListener(null)
+        clearMatches()
         stopLoading()
         loadUrl("about:blank")
         clearHistory()
