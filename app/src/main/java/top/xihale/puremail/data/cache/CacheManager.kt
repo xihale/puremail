@@ -154,15 +154,17 @@ class CacheManager(
      * Touches an attachment cache file and its parent directory (`{emailId}-{index}`)
      * so LRU eviction preserves recently opened attachments.
      */
-    fun touchAttachmentFile(path: String) {
-        runCatching {
-            val file = File(path)
-            val now = System.currentTimeMillis()
-            if (file.exists()) {
-                file.setLastModified(now)
-                file.parentFile?.let { parent ->
-                    if (parent.parentFile?.canonicalPath == attachmentsCacheDir.canonicalPath) {
-                        parent.setLastModified(now)
+    suspend fun touchAttachmentFile(path: String) {
+        withContext(ioDispatcher) {
+            runCatching {
+                val file = File(path)
+                val now = System.currentTimeMillis()
+                if (file.exists()) {
+                    file.setLastModified(now)
+                    file.parentFile?.let { parent ->
+                        if (parent.parentFile?.canonicalPath == attachmentsCacheDir.canonicalPath) {
+                            parent.setLastModified(now)
+                        }
                     }
                 }
             }

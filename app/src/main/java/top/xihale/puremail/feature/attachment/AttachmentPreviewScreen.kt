@@ -94,6 +94,7 @@ import top.xihale.puremail.ui.icons.ErrorOutline
 import top.xihale.puremail.ui.icons.OpenInNew
 import top.xihale.puremail.ui.motion.PureMailMotion
 import top.xihale.puremail.util.UserFacingErrorMapper
+import top.xihale.puremail.util.runSuspendCatching
 import top.xihale.puremail.util.saveToDownloads
 import java.io.File
 import java.io.Reader
@@ -189,8 +190,11 @@ fun AttachmentPreviewScreen(
         isLoading = true
         errorMessage = null
         pdfFallback = null
-        val destDir = File(context.cacheDir, "attachments").apply { mkdirs() }
-        runCatching {
+        runSuspendCatching {
+            val destDir =
+                withContext(Dispatchers.IO) {
+                    File(context.cacheDir, "attachments").apply { mkdirs() }
+                }
             val path =
                 when {
                     !emlFilePath.isNullOrBlank() -> {
@@ -217,7 +221,6 @@ fun AttachmentPreviewScreen(
                 ?.container
                 ?.cacheManager
                 ?.touchAttachmentFile(path)
-            val file = File(path)
             val resolvedImage =
                 if (mimeType.startsWith("image/", ignoreCase = true)) {
                     mailRepository.readableImage(path) ?: path
@@ -225,10 +228,15 @@ fun AttachmentPreviewScreen(
                     null
                 }
             val resolvedText =
-                if (mimeType.startsWith("text/", ignoreCase = true) && file.exists()) {
+                if (mimeType.startsWith("text/", ignoreCase = true)) {
                     withContext(Dispatchers.IO) {
-                        file.inputStream().bufferedReader().use { reader ->
-                            readTextPreview(reader)
+                        val file = File(path)
+                        if (file.exists()) {
+                            file.inputStream().bufferedReader().use { reader ->
+                                readTextPreview(reader)
+                            }
+                        } else {
+                            null
                         }
                     }
                 } else {
