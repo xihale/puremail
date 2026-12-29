@@ -5429,6 +5429,232 @@ async fn sync_respects_account_sync_window_days_and_all_mail_uses_search_all() {
     );
 }
 
+#[tokio::test]
+async fn inbox_all_mail_sync_skips_search_unseen_when_status_is_run() {
+    let (store, events, inbox, _) = setup_fake_sync();
+    store.set_account_sync_window_days("alice", 0).unwrap();
+
+    let now = now_millis();
+    store
+        .save_mailbox_sync_state(
+            inbox.id,
+            &MailboxSyncState {
+                uidvalidity: Some(42),
+                uidnext: Some(2),
+                highest_modseq: Some(10),
+                sync_since: None,
+                synced_at: Some(now - 60_000),
+            },
+        )
+        .unwrap();
+
+    let mut mb = FakeMailbox {
+        uid_validity: 42,
+        uid_next: 3,
+        highest_modseq: Some(11),
+        ..FakeMailbox::default()
+    };
+    mb.messages.insert(
+        1,
+        FakeMsg {
+            uid: 1,
+            message_id: "<old-unseen@example.com>",
+            received_at: now - 60 * ONE_DAY_MS,
+            flags: mail_model::Flags::default(),
+        },
+    );
+    mb.messages.insert(
+        2,
+        FakeMsg {
+            uid: 2,
+            message_id: "<recent-seen@example.com>",
+            received_at: now - 2 * ONE_DAY_MS,
+            flags: mail_model::Flags {
+                seen: true,
+                ..Default::default()
+            },
+        },
+    );
+
+    let mut imap = FakeImap::new();
+    imap.condstore = true;
+    imap.mailboxes.insert("INBOX".into(), mb);
+
+    sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, true, None)
+        .await
+        .unwrap();
+
+    assert_eq!(imap.status_calls, 1);
+    assert_eq!(imap.search_all_calls, 1);
+    assert_eq!(imap.search_since_calls, 0);
+    assert_eq!(imap.search_unseen_calls, 0);
+    assert_eq!(store.local_uid_count(inbox.id).unwrap(), 2);
+    let updated = store.mailbox(inbox.id).unwrap();
+    assert_eq!(updated.unread_count, 1);
+    assert_eq!(updated.remote_unfetched_unread, 0);
+}
+
+#[tokio::test]
+async fn inbox_all_mail_sync_skips_search_unseen_when_status_is_skipped_and_updates_unread_after_flag_changes()
+ {
+    let (store, events, inbox, _) = setup_fake_sync();
+    store.set_account_sync_window_days("alice", 0).unwrap();
+
+    let now = now_millis();
+    let mut mb = FakeMailbox {
+        uid_validity: 42,
+        uid_next: 3,
+        ..FakeMailbox::default()
+    };
+    mb.messages.insert(
+        1,
+        FakeMsg {
+            uid: 1,
+            message_id: "<old-unseen@example.com>",
+            received_at: now - 60 * ONE_DAY_MS,
+            flags: mail_model::Flags::default(),
+        },
+    );
+    mb.messages.insert(
+        2,
+        FakeMsg {
+            uid: 2,
+            message_id: "<recent-seen@example.com>",
+            received_at: now - 2 * ONE_DAY_MS,
+            flags: mail_model::Flags {
+                seen: true,
+                ..Default::default()
+            },
+        },
+    );
+
+    let mut imap = FakeImap::new();
+    imap.condstore = false;
+    imap.mailboxes.insert("INBOX".into(), mb);
+
+    // Initial sync (skip_status = true): fetches all UIDs without search_unseen.
+    sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, true, None)
+        .await
+        .unwrap();
+    assert_eq!(imap.status_calls, 0);
+    assert_eq!(imap.search_all_calls, 1);
+    assert_eq!(imap.search_unseen_calls, 0);
+    let updated = store.mailbox(inbox.id).unwrap();
+    assert_eq!(updated.unread_count, 1);
+    assert_eq!(updated.remote_unfetched_unread, 0);
+
+    // Server marks UID 1 as \Seen during a skip_status sync (force + condstore=false).
+    imap.mailboxes
+        .get_mut("INBOX")
+        .unwrap()
+        .messages
+        .get_mut(&1)
+        .unwrap()
+        .flags
+        .seen = true;
+    sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, true, None)
+        .await
+        .unwrap();
+    assert_eq!(imap.status_calls, 0);
+    assert_eq!(imap.search_all_calls, 2);
+    assert_eq!(imap.search_unseen_calls, 0);
+    let updated = store.mailbox(inbox.id).unwrap();
+    assert_eq!(updated.unread_count, 0);
+    assert_eq!(updated.remote_unfetched_unread, 0);
+
+    // Server marks both UID 1 and UID 2 as unseen during a skip_status sync.
+    for msg in imap
+        .mailboxes
+        .get_mut("INBOX")
+        .unwrap()
+        .messages
+        .values_mut()
+    {
+        msg.flags.seen = false;
+    }
+    sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, true, None)
+        .await
+        .unwrap();
+    assert_eq!(imap.status_calls, 0);
+    assert_eq!(imap.search_all_calls, 3);
+    assert_eq!(imap.search_unseen_calls, 0);
+    let updated = store.mailbox(inbox.id).unwrap();
+    assert_eq!(updated.unread_count, 2);
+    assert_eq!(updated.remote_unfetched_unread, 0);
+}
+
+#[tokio::test]
+async fn inbox_windowed_sync_still_calls_search_unseen() {
+    let (store, events, inbox, _) = setup_fake_sync();
+    store.set_account_sync_window_days("alice", 7).unwrap();
+
+    let now = now_millis();
+    let mut mb = FakeMailbox {
+        uid_validity: 42,
+        uid_next: 3,
+        ..FakeMailbox::default()
+    };
+    mb.messages.insert(
+        1,
+        FakeMsg {
+            uid: 1,
+            message_id: "<old-unseen@example.com>",
+            received_at: now - 60 * ONE_DAY_MS,
+            flags: mail_model::Flags::default(),
+        },
+    );
+    mb.messages.insert(
+        2,
+        FakeMsg {
+            uid: 2,
+            message_id: "<recent-seen@example.com>",
+            received_at: now - 2 * ONE_DAY_MS,
+            flags: mail_model::Flags {
+                seen: true,
+                ..Default::default()
+            },
+        },
+    );
+
+    // Seed UID 2 locally so initial-sync page lookback doesn't expand the 7-day window.
+    store
+        .insert_messages(
+            "alice",
+            inbox.id,
+            &[FetchedMessage {
+                uid: 2,
+                flags: mail_model::Flags {
+                    seen: true,
+                    ..Default::default()
+                },
+                internal_date: Some(now - 2 * ONE_DAY_MS),
+                size: 100,
+                headers: mail_mime::parse_summary(
+                    b"Message-ID: <recent-seen@example.com>\r\nFrom: sender@example.com\r\nSubject: Recent\r\n\r\n",
+                    &[],
+                ),
+            }],
+        )
+        .unwrap();
+
+    let mut imap = FakeImap::new();
+    imap.mailboxes.insert("INBOX".into(), mb);
+
+    sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, true, None)
+        .await
+        .unwrap();
+
+    assert_eq!(imap.search_since_calls, 1);
+    assert_eq!(imap.search_all_calls, 0);
+    assert_eq!(imap.search_unseen_calls, 1);
+    let mut uids = store.local_uids(inbox.id).unwrap();
+    uids.sort_unstable();
+    assert_eq!(uids, vec![1, 2]);
+    let updated = store.mailbox(inbox.id).unwrap();
+    assert_eq!(updated.unread_count, 1);
+    assert_eq!(updated.remote_unfetched_unread, 0);
+}
+
 #[test]
 fn ingest_fetched_summaries_ignores_deleted_uids_and_tracks_duplicates() {
     let store = crate::test_support::store();
