@@ -103,6 +103,13 @@ sealed interface ComposeBlock {
         val sizeBytes: Long = 0L,
         val displaySize: InlineImageDisplaySize = InlineImageDisplaySize.MEDIUM,
     ) : ComposeBlock
+
+    @Immutable
+    data class PendingInlineImage(
+        override val id: String = newComposeBlockId(),
+        val filename: String = "",
+        val displaySize: InlineImageDisplaySize = InlineImageDisplaySize.MEDIUM,
+    ) : ComposeBlock
 }
 
 fun newComposeBlockId(): String = UUID.randomUUID().toString()
@@ -111,8 +118,8 @@ fun newComposeBlockId(): String = UUID.randomUUID().toString()
  * Ensures [blocks] always obeys the native block editor invariants:
  * - At least one [ComposeBlock.Text] exists.
  * - Adjacent [ComposeBlock.Text] blocks are merged cleanly.
- * - Every [ComposeBlock.InlineImage] is followed by a [ComposeBlock.Text] so the user can always
- *   tap below an image to continue typing.
+ * - Every [ComposeBlock.InlineImage] and [ComposeBlock.PendingInlineImage] is bracketed by
+ *   [ComposeBlock.Text] blocks so the user can always tap above or below to continue typing.
  */
 fun normalizeComposeBlocks(blocks: List<ComposeBlock>): List<ComposeBlock> {
     if (blocks.isEmpty()) {
@@ -654,6 +661,7 @@ object ComposeRichText {
         blocks.any { block ->
             when (block) {
                 is ComposeBlock.InlineImage -> true
+                is ComposeBlock.PendingInlineImage -> false
                 is ComposeBlock.Text -> hasRichFormatting(block.value.text)
             }
         }
@@ -778,6 +786,10 @@ object ComposeRichText {
                     val name = block.filename.ifBlank { "image" }
                     parts.add("[Image: $name]")
                 }
+
+                is ComposeBlock.PendingInlineImage -> {
+                    Unit
+                }
             }
         }
         return parts.joinToString("\n\n")
@@ -838,6 +850,10 @@ object ComposeRichText {
                             "style=\"display:block;width:${block.displaySize.widthCss};max-width:100%;height:auto;border-radius:12px;\" />",
                     )
                     sb.append("</p>")
+                }
+
+                is ComposeBlock.PendingInlineImage -> {
+                    Unit
                 }
             }
         }

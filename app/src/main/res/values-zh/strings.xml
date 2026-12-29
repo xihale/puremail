@@ -197,6 +197,8 @@
     <string name="compose_close">关闭</string>
     <string name="compose_attach_file">添加附件</string>
     <string name="compose_insert_photo">插入图片</string>
+    <string name="compose_inline_photo_processing">正在处理图片…</string>
+    <string name="compose_cancel_inline_photo">取消插入图片</string>
     <string name="compose_remove_inline_photo">移除图片</string>
     <string name="compose_resize_inline_photo">调整图片大小</string>
     <string name="compose_inline_image_size_small">小图</string>

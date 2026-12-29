@@ -450,6 +450,8 @@ data class ComposeUiState(
         get() = attachments.filter { it.isInline }
     val hasInlineImages: Boolean
         get() = blocks.any { it is ComposeBlock.InlineImage }
+    val hasPendingInlineImages: Boolean
+        get() = blocks.any { it is ComposeBlock.PendingInlineImage }
     val activeTextBlock: ComposeBlock.Text
         get() =
             blocks.filterIsInstance<ComposeBlock.Text>().firstOrNull { it.id == activeTextBlockId }
@@ -458,7 +460,7 @@ data class ComposeUiState(
     val activeTextValue: TextFieldValue
         get() = activeTextBlock.value
     val isStagingAttachments: Boolean
-        get() = stagingAttachments.isNotEmpty()
+        get() = stagingAttachments.isNotEmpty() || hasPendingInlineImages
     val isAttachmentsOverLimit: Boolean
         get() = totalAttachmentBytes > MAX_COMPOSE_ATTACHMENT_BYTES
     val isAutosaveBlockedByMissingAttachments: Boolean
@@ -488,7 +490,7 @@ data class ComposeUiState(
                 body.isNotBlank() ||
                 hasInlineImages ||
                 attachments.isNotEmpty() ||
-                stagingAttachments.isNotEmpty()
+                isStagingAttachments
 
     /**
      * Returns true whenever there are edits that have not yet been autosaved (to server or local fallback),
@@ -585,6 +587,7 @@ class ComposeViewModel(
     private val sessionStagedPaths = ConcurrentHashMap.newKeySet<String>()
     private val outboxStagedAttachmentPaths = ConcurrentHashMap.newKeySet<String>()
     private val stagingTasks = ConcurrentHashMap<String, ActiveStagingTask>()
+    private val inlinePhotoStagingTasks = ConcurrentHashMap<String, ActiveStagingTask>()
     private val stagingSemaphore = Semaphore(MAX_CONCURRENT_STAGING_TASKS)
     private var outboxCommitHandedOffToUndo = false
     private var nextUndoId: Long = 0L
@@ -2257,81 +2260,7 @@ class ComposeViewModel(
         val destDir =
             attachmentCacheDir?.let { ComposeAttachmentStaging.inlineImagesDir(it) }
                 ?: File(System.getProperty("java.io.tmpdir"), ComposeAttachmentStaging.SUBDIR_INLINE_IMAGES).apply { mkdirs() }
-        viewModelScope.launch {
-            val staged = mutableListOf<ComposeInlineImageProcessor.ProcessedInlineImage>()
-            val oversized = mutableListOf<String>()
-            val unreadable = mutableListOf<String>()
-            var runningTotal = _uiState.value.totalAttachmentBytes
 
-            withContext(ioDispatcher) {
-                for (uri in uris) {
-                    val metadata = runCatching { attachmentUriReader.queryMetadata(uri) }.getOrNull()
-                    val filename = sanitizeAttachmentFilename(metadata?.filename ?: "photo.jpg")
-                    val mimeType = metadata?.mimeType?.takeIf { it.isNotBlank() } ?: "image/jpeg"
-                    val rawBytes =
-                        runCatching {
-                            attachmentUriReader.openInputStream(uri)?.use { it.readBytes() }
-                        }.getOrNull()
-                    if (rawBytes == null || rawBytes.isEmpty()) {
-                        unreadable += filename
-                        continue
-                    }
-                    val processed =
-                        ComposeInlineImageProcessor.processAndStageBytes(
-                            rawBytes = rawBytes,
-                            originalFilename = filename,
-                            originalMimeType = mimeType,
-                            destDir = destDir,
-                        )
-                    if (processed == null) {
-                        oversized += filename
-                        continue
-                    }
-                    if (runningTotal + processed.sizeBytes > MAX_COMPOSE_ATTACHMENT_BYTES) {
-                        runCatching { processed.file.delete() }
-                        oversized += processed.filename
-                        continue
-                    }
-                    runningTotal += processed.sizeBytes
-                    sessionStagedPaths.add(processed.file.absolutePath)
-                    staged += processed
-                }
-            }
-
-            if (staged.isNotEmpty()) {
-                val inlineAttachments =
-                    staged.map { item ->
-                        OutgoingAttachment(
-                            path = item.file.absolutePath,
-                            filename = item.filename,
-                            mimeType = item.mimeType,
-                            contentId = item.contentId,
-                            isInline = true,
-                        ) to item.sizeBytes
-                    }
-                insertInlinePhotoAttachments(inlineAttachments)
-            }
-
-            if (oversized.isNotEmpty() || unreadable.isNotEmpty()) {
-                val err = buildAttachmentError(rejectedOversized = oversized, unreadableFilenames = unreadable)
-                if (err != null) {
-                    _uiState.update {
-                        it.copy(
-                            error = err.message,
-                            errorResId = err.resId,
-                            errorArg = err.arg,
-                        )
-                    }
-                }
-            }
-        }
-    }
-
-    private fun insertInlinePhotoAttachments(
-        items: List<Pair<OutgoingAttachment, Long>>,
-        displaySize: InlineImageDisplaySize = InlineImageDisplaySize.MEDIUM,
-    ) {
-        if (items.isEmpty()) return
         val state = _uiState.value
         pushBodyHistory(state)
 
@@ -2346,23 +2275,29 @@ class ComposeViewModel(
 
         val beforeBlock = activeBlock.copy(value = TextFieldValue(beforeText, TextRange(beforeText.length)))
         val afterBlock = ComposeBlock.Text(value = TextFieldValue(afterText, TextRange(0)))
-        val imageBlocks =
-            items.map { (att, size) ->
-                ComposeBlock.InlineImage(
-                    contentId = att.contentId ?: ComposeInlineImageProcessor.generateContentId(),
-                    path = att.path,
-                    filename = att.filename,
-                    mimeType = att.mimeType,
-                    sizeBytes = size,
-                    displaySize = displaySize,
-                )
+
+        val queuedEntries =
+            uris.map { uri ->
+                val blockId = newComposeBlockId()
+                val placeholder = ComposeBlock.PendingInlineImage(id = blockId)
+                val destPathRef = AtomicReference<String?>(null)
+                val job =
+                    viewModelScope.launch(start = CoroutineStart.LAZY) {
+                        runInlinePhotoStagingTask(
+                            blockId = blockId,
+                            uri = uri,
+                            destDir = destDir,
+                            destPathRef = destPathRef,
+                        )
+                    }
+                Triple(blockId, placeholder, ActiveStagingTask(job = job, destPath = destPathRef))
             }
 
         val updatedBlocks =
             buildList {
                 addAll(state.blocks.subList(0, activeIndex))
                 add(beforeBlock)
-                addAll(imageBlocks)
+                addAll(queuedEntries.map { it.second })
                 add(afterBlock)
                 if (activeIndex + 1 < state.blocks.size) {
                     addAll(state.blocks.subList(activeIndex + 1, state.blocks.size))
@@ -2374,33 +2309,288 @@ class ComposeViewModel(
                 ?: normalizedBlocks.filterIsInstance<ComposeBlock.Text>().last()
         val combinedBody = blocksToBodyText(normalizedBlocks)
 
-        val addedAttachments = items.map { it.first }
-        val updatedAttachments = pruneOrphanedInlineAttachments(state.attachments + addedAttachments, normalizedBlocks)
-        val updatedSizes =
-            state.attachmentSizes +
-                items.associate { (att, size) -> att.path to size.coerceAtLeast(0L) }
-
         _uiState.update {
             it.copy(
                 body = combinedBody,
                 bodyValue = nextActiveBlock.value,
                 blocks = normalizedBlocks,
                 activeTextBlockId = nextActiveBlock.id,
-                attachments = updatedAttachments,
-                attachmentSizes = updatedSizes,
                 canUndoBody = bodyHistory.isNotEmpty(),
-                hasUnsavedChanges = true,
-                draftSaveStatus = clearedDraftSaveStatus(it.draftSaveStatus),
-                error = null,
-                errorResId = null,
-                errorArg = null,
+                pendingForgottenAttachmentAction = null,
             )
         }
-        viewModelScope.launch(ioDispatcher) {
-            syncActiveStagedPaths(updatedAttachments)
+
+        for ((blockId, _, task) in queuedEntries) {
+            inlinePhotoStagingTasks[blockId] = task
         }
-        onDraftContentMutated()
+        for ((_, _, task) in queuedEntries) {
+            task.job.start()
+        }
     }
+
+    fun cancelPendingInlineImage(blockId: String) {
+        val task = inlinePhotoStagingTasks.remove(blockId)
+        task?.job?.cancel()
+        removePendingInlineBlockFromState(blockId)
+        val partialPath = task?.destPath?.get()
+        if (partialPath != null) {
+            sessionStagedPaths.remove(partialPath)
+            operationScope.launch(ioDispatcher) {
+                deletePartialStagingFiles(listOf(partialPath))
+                syncActiveStagedPaths(_uiState.value.attachments)
+            }
+        }
+        if (!_uiState.value.isStagingAttachments && isInitialized && _uiState.value.hasUnsavedChanges) {
+            scheduleAutosave()
+        }
+    }
+
+    private suspend fun runInlinePhotoStagingTask(
+        blockId: String,
+        uri: Uri,
+        destDir: File,
+        destPathRef: AtomicReference<String?>,
+    ) {
+        var filename = "photo.jpg"
+        try {
+            stagingSemaphore.withPermit {
+                currentCoroutineContext().ensureActive()
+                val metadata =
+                    withContext(ioDispatcher) {
+                        runCatching { attachmentUriReader.queryMetadata(uri) }.getOrNull()
+                    }
+                currentCoroutineContext().ensureActive()
+                filename = sanitizeAttachmentFilename(metadata?.filename ?: "photo.jpg")
+                val mimeType = metadata?.mimeType?.takeIf { it.isNotBlank() } ?: "image/jpeg"
+
+                _uiState.update { state ->
+                    if (state.blocks.none { it is ComposeBlock.PendingInlineImage && it.id == blockId }) {
+                        state
+                    } else {
+                        state.copy(
+                            blocks =
+                                state.blocks.map { block ->
+                                    if (block is ComposeBlock.PendingInlineImage && block.id == blockId) {
+                                        block.copy(filename = filename)
+                                    } else {
+                                        block
+                                    }
+                                },
+                        )
+                    }
+                }
+
+                val stageResult =
+                    withContext(ioDispatcher) {
+                        val ioContext = coroutineContext
+                        ComposeInlineImageProcessor.processAndStageStreamResult(
+                            openStream = { attachmentUriReader.openInputStream(uri) },
+                            originalFilename = filename,
+                            originalMimeType = mimeType,
+                            destDir = destDir,
+                            declaredSizeBytes = metadata?.declaredSizeBytes,
+                            onDestFileCreated = { file ->
+                                destPathRef.set(file.absolutePath)
+                                sessionStagedPaths.add(file.absolutePath)
+                            },
+                            checkCancelled = {
+                                ioContext.ensureActive()
+                            },
+                        )
+                    }
+
+                currentCoroutineContext().ensureActive()
+                if (!inlinePhotoStagingTasks.containsKey(blockId)) {
+                    val path =
+                        (stageResult as? ComposeInlineImageProcessor.StreamStageResult.Success)?.image?.file?.absolutePath
+                            ?: destPathRef.get()
+                    cleanupFailedInlinePhotoFile(blockId, path)
+                    return
+                }
+
+                when (stageResult) {
+                    ComposeInlineImageProcessor.StreamStageResult.Unreadable -> {
+                        cleanupFailedInlinePhotoFile(blockId, destPathRef.get())
+                        removePendingInlineBlockFromState(
+                            blockId = blockId,
+                            unreadableFilename = filename,
+                        )
+                    }
+
+                    ComposeInlineImageProcessor.StreamStageResult.Oversized -> {
+                        cleanupFailedInlinePhotoFile(blockId, destPathRef.get())
+                        removePendingInlineBlockFromState(
+                            blockId = blockId,
+                            oversizedFilename = filename,
+                        )
+                    }
+
+                    is ComposeInlineImageProcessor.StreamStageResult.Success -> {
+                        val processed = stageResult.image
+                        destPathRef.set(processed.file.absolutePath)
+                        sessionStagedPaths.add(processed.file.absolutePath)
+                        inlinePhotoStagingTasks.remove(blockId)
+
+                        var accepted = false
+                        var updatedAttachmentsSnapshot: List<OutgoingAttachment> = emptyList()
+                        _uiState.update { state ->
+                            accepted = false
+                            val blockIndex =
+                                state.blocks.indexOfFirst { it is ComposeBlock.PendingInlineImage && it.id == blockId }
+                            if (blockIndex < 0) {
+                                state
+                            } else if (state.totalAttachmentBytes + processed.sizeBytes > MAX_COMPOSE_ATTACHMENT_BYTES) {
+                                val remainingBlocks = normalizeComposeBlocks(state.blocks.filterNot { it.id == blockId })
+                                val nextActiveBlock = resolveActiveTextBlock(remainingBlocks, state.activeTextBlockId)
+                                val err =
+                                    buildAttachmentError(
+                                        rejectedOversized = listOf(processed.filename),
+                                        unreadableFilenames = emptyList(),
+                                    )
+                                state.copy(
+                                    body = blocksToBodyText(remainingBlocks),
+                                    bodyValue = nextActiveBlock.value,
+                                    blocks = remainingBlocks,
+                                    activeTextBlockId = nextActiveBlock.id,
+                                    error = err?.message ?: state.error,
+                                    errorResId = err?.resId ?: state.errorResId,
+                                    errorArg = err?.arg ?: state.errorArg,
+                                )
+                            } else {
+                                accepted = true
+                                val pending = state.blocks[blockIndex] as ComposeBlock.PendingInlineImage
+                                val imageBlock =
+                                    ComposeBlock.InlineImage(
+                                        id = pending.id,
+                                        contentId = processed.contentId,
+                                        path = processed.file.absolutePath,
+                                        filename = processed.filename,
+                                        mimeType = processed.mimeType,
+                                        sizeBytes = processed.sizeBytes,
+                                        displaySize = pending.displaySize,
+                                    )
+                                val updatedBlocks =
+                                    state.blocks.toMutableList().apply {
+                                        set(blockIndex, imageBlock)
+                                    }
+                                val normalizedBlocks = normalizeComposeBlocks(updatedBlocks)
+                                val nextActiveBlock = resolveActiveTextBlock(normalizedBlocks, state.activeTextBlockId)
+                                val inlineAttachment =
+                                    OutgoingAttachment(
+                                        path = processed.file.absolutePath,
+                                        filename = processed.filename,
+                                        mimeType = processed.mimeType,
+                                        contentId = processed.contentId,
+                                        isInline = true,
+                                    )
+                                val updatedAttachments =
+                                    pruneOrphanedInlineAttachments(
+                                        state.attachments + inlineAttachment,
+                                        normalizedBlocks,
+                                    )
+                                updatedAttachmentsSnapshot = updatedAttachments
+                                val updatedSizes =
+                                    state.attachmentSizes +
+                                        (inlineAttachment.path to processed.sizeBytes.coerceAtLeast(0L))
+                                state.copy(
+                                    body = blocksToBodyText(normalizedBlocks),
+                                    bodyValue = nextActiveBlock.value,
+                                    blocks = normalizedBlocks,
+                                    activeTextBlockId = nextActiveBlock.id,
+                                    attachments = updatedAttachments,
+                                    attachmentSizes = updatedSizes,
+                                    canUndoBody = bodyHistory.isNotEmpty(),
+                                    hasUnsavedChanges = true,
+                                    draftSaveStatus = clearedDraftSaveStatus(state.draftSaveStatus),
+                                    error = null,
+                                    errorResId = null,
+                                    errorArg = null,
+                                )
+                            }
+                        }
+
+                        if (!accepted) {
+                            cleanupFailedInlinePhotoFile(blockId, processed.file.absolutePath)
+                        } else {
+                            viewModelScope.launch(ioDispatcher) {
+                                syncActiveStagedPaths(updatedAttachmentsSnapshot)
+                            }
+                            onDraftContentMutated()
+                        }
+                    }
+                }
+            }
+        } catch (cancelled: CancellationException) {
+            cleanupFailedInlinePhotoFile(blockId, destPathRef.get())
+            removePendingInlineBlockFromState(blockId)
+            throw cancelled
+        } catch (_: Exception) {
+            cleanupFailedInlinePhotoFile(blockId, destPathRef.get())
+            removePendingInlineBlockFromState(
+                blockId = blockId,
+                unreadableFilename = filename,
+            )
+        }
+    }
+
+    private fun removePendingInlineBlockFromState(
+        blockId: String,
+        oversizedFilename: String? = null,
+        unreadableFilename: String? = null,
+    ) {
+        val err =
+            if (oversizedFilename != null || unreadableFilename != null) {
+                buildAttachmentError(
+                    rejectedOversized = listOfNotNull(oversizedFilename),
+                    unreadableFilenames = listOfNotNull(unreadableFilename),
+                )
+            } else {
+                null
+            }
+        _uiState.update { state ->
+            val hasPending = state.blocks.any { it is ComposeBlock.PendingInlineImage && it.id == blockId }
+            if (!hasPending && err == null) {
+                state
+            } else {
+                val remainingBlocks =
+                    if (hasPending) {
+                        normalizeComposeBlocks(state.blocks.filterNot { it.id == blockId })
+                    } else {
+                        state.blocks
+                    }
+                val nextActiveBlock = resolveActiveTextBlock(remainingBlocks, state.activeTextBlockId)
+                state.copy(
+                    body = blocksToBodyText(remainingBlocks),
+                    bodyValue = nextActiveBlock.value,
+                    blocks = remainingBlocks,
+                    activeTextBlockId = nextActiveBlock.id,
+                    error = err?.message ?: state.error,
+                    errorResId = err?.resId ?: state.errorResId,
+                    errorArg = err?.arg ?: state.errorArg,
+                )
+            }
+        }
+    }
+
+    private suspend fun cleanupFailedInlinePhotoFile(
+        blockId: String,
+        path: String?,
+    ) {
+        inlinePhotoStagingTasks.remove(blockId)
+        if (path == null) return
+        sessionStagedPaths.remove(path)
+        withContext(NonCancellable + ioDispatcher) {
+            deletePartialStagingFiles(listOf(path))
+            syncActiveStagedPaths(_uiState.value.attachments)
+        }
+    }
+
+    private fun resolveActiveTextBlock(
+        blocks: List<ComposeBlock>,
+        preferredId: String,
+    ): ComposeBlock.Text =
+        blocks.filterIsInstance<ComposeBlock.Text>().firstOrNull { it.id == preferredId }
+            ?: blocks.filterIsInstance<ComposeBlock.Text>().first()
 
     fun resizeInlineImage(
         blockId: String,
@@ -2751,10 +2941,17 @@ class ComposeViewModel(
 
     private fun pushBodyHistory(state: ComposeUiState) {
         if (bodyHistory.size >= 40) bodyHistory.removeFirst()
+        val stableBlocks =
+            normalizeComposeBlocks(
+                state.blocks.filterNot { it is ComposeBlock.PendingInlineImage },
+            )
+        val stableActiveId =
+            stableBlocks.filterIsInstance<ComposeBlock.Text>().firstOrNull { it.id == state.activeTextBlockId }?.id
+                ?: stableBlocks.filterIsInstance<ComposeBlock.Text>().first().id
         bodyHistory.addLast(
             BodyHistorySnapshot(
-                blocks = state.blocks,
-                activeTextBlockId = state.activeTextBlockId,
+                blocks = stableBlocks,
+                activeTextBlockId = stableActiveId,
                 inlineAttachments = state.inlineAttachments,
             ),
         )
@@ -2948,7 +3145,25 @@ class ComposeViewModel(
             if (current.isEmpty()) current else emptyMap()
         }
         _uiState.update { state ->
-            if (state.stagingAttachments.isEmpty()) state else state.copy(stagingAttachments = emptyList())
+            val hasPendingInline = state.blocks.any { it is ComposeBlock.PendingInlineImage }
+            if (state.stagingAttachments.isEmpty() && !hasPendingInline) {
+                state
+            } else if (!hasPendingInline) {
+                state.copy(stagingAttachments = emptyList())
+            } else {
+                val remainingBlocks =
+                    normalizeComposeBlocks(
+                        state.blocks.filterNot { it is ComposeBlock.PendingInlineImage },
+                    )
+                val nextActiveBlock = resolveActiveTextBlock(remainingBlocks, state.activeTextBlockId)
+                state.copy(
+                    stagingAttachments = emptyList(),
+                    body = blocksToBodyText(remainingBlocks),
+                    bodyValue = nextActiveBlock.value,
+                    blocks = remainingBlocks,
+                    activeTextBlockId = nextActiveBlock.id,
+                )
+            }
         }
         if (pathsToDelete.isNotEmpty()) {
             operationScope.launch(ioDispatcher) {
@@ -2959,10 +3174,17 @@ class ComposeViewModel(
     }
 
     private fun cancelAndCollectActiveStagingPaths(): List<String> {
-        val ids = stagingTasks.keys.toList()
         val paths = mutableListOf<String>()
-        for (id in ids) {
+        for (id in stagingTasks.keys.toList()) {
             val task = stagingTasks.remove(id) ?: continue
+            task.job.cancel()
+            task.destPath.get()?.let { path ->
+                paths += path
+                sessionStagedPaths.remove(path)
+            }
+        }
+        for (id in inlinePhotoStagingTasks.keys.toList()) {
+            val task = inlinePhotoStagingTasks.remove(id) ?: continue
             task.job.cancel()
             task.destPath.get()?.let { path ->
                 paths += path
@@ -3480,7 +3702,13 @@ class ComposeViewModel(
     private fun scheduleAutosave() {
         autosaveJob?.cancel()
         val current = _uiState.value
-        if (!isInitialized || current.status !is ComposeStatus.Editing || current.isAutosaveBlockedByMissingAttachments) return
+        if (!isInitialized ||
+            current.status !is ComposeStatus.Editing ||
+            current.isAutosaveBlockedByMissingAttachments ||
+            current.isStagingAttachments
+        ) {
+            return
+        }
         autosaveJob =
             viewModelScope.launch {
                 delay(autosaveDebounceMs)
@@ -3663,7 +3891,7 @@ class ComposeViewModel(
                     )
                     val state = _uiState.value
                     if (!isInitialized || state.status !is ComposeStatus.Editing) break
-                    if (state.isAutosaveBlockedByMissingAttachments) break
+                    if (state.isAutosaveBlockedByMissingAttachments || state.isStagingAttachments) break
                     val accountId = state.selectedAccountId ?: break
                     if (state.error != null) break
                     if (state.isAttachmentsOverLimit) break
@@ -3853,7 +4081,7 @@ class ComposeViewModel(
 
     private fun shouldPromptForgottenAttachment(state: ComposeUiState): Boolean =
         state.attachments.isEmpty() &&
-            state.stagingAttachments.isEmpty() &&
+            !state.isStagingAttachments &&
             hasForgottenAttachmentCue(state.subject, state.body)
 
     /**
@@ -3980,7 +4208,9 @@ class ComposeViewModel(
                         }
                     }
 
-                    is ComposeBlock.InlineImage -> {
+                    is ComposeBlock.InlineImage,
+                    is ComposeBlock.PendingInlineImage,
+                    -> {
                         block
                     }
                 }
@@ -4692,7 +4922,9 @@ class ComposeViewModel(
             }
         }
 
-    private fun activeInFlightStagingPaths(): List<String> = stagingTasks.values.mapNotNull { it.destPath.get() }
+    private fun activeInFlightStagingPaths(): List<String> =
+        stagingTasks.values.mapNotNull { it.destPath.get() } +
+            inlinePhotoStagingTasks.values.mapNotNull { it.destPath.get() }
 
     private suspend fun syncActiveStagedPaths(attachments: List<OutgoingAttachment>) {
         val pendingUndoPath =
@@ -4796,7 +5028,7 @@ class ComposeViewModel(
             bccInput = state.bccInput,
             subject = state.subject,
             body = state.body,
-            blocks = state.blocks.map(SerializableComposeBlock::from),
+            blocks = state.blocks.mapNotNull(SerializableComposeBlock::from),
             signature = state.signature,
             signaturePlacement = state.signaturePlacement,
             includeSentFromFooter = state.includeSentFromFooter,

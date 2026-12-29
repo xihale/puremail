@@ -197,6 +197,8 @@
     <string name="compose_close">Close</string>
     <string name="compose_attach_file">Attach file</string>
     <string name="compose_insert_photo">Insert photo</string>
+    <string name="compose_inline_photo_processing">Preparing photo…</string>
+    <string name="compose_cancel_inline_photo">Cancel photo</string>
     <string name="compose_remove_inline_photo">Remove photo</string>
     <string name="compose_resize_inline_photo">Resize photo</string>
     <string name="compose_inline_image_size_small">Small</string>
