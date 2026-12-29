@@ -12,6 +12,8 @@ pub use stream::{
     stream_display_label,
 };
 
+use std::cell::OnceCell;
+
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, thiserror::Error)]
@@ -1404,7 +1406,248 @@ pub struct InboxRule {
     pub updated_at: i64,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct NormalizedAddress {
+    email_lower: String,
+    name_lower: Option<String>,
+}
+
+impl NormalizedAddress {
+    fn from_address(address: &Address) -> Self {
+        Self {
+            email_lower: address.email.to_lowercase(),
+            name_lower: address.name.as_deref().map(str::to_lowercase),
+        }
+    }
+}
+
+/// Lazily normalized, lowercased header view for evaluating multiple compiled inbox rules
+/// against a single candidate message without repeated allocations.
+#[derive(Debug)]
+pub struct NormalizedInboxRuleHeaders<'a, M: InboxRuleMessageView + ?Sized = ParsedHeaders> {
+    message: &'a M,
+    original_sender: OnceCell<Option<String>>,
+    from: OnceCell<Vec<NormalizedAddress>>,
+    to: OnceCell<Vec<NormalizedAddress>>,
+    cc: OnceCell<Vec<NormalizedAddress>>,
+    subject: OnceCell<Option<String>>,
+}
+
+impl<'a, M: InboxRuleMessageView + ?Sized> NormalizedInboxRuleHeaders<'a, M> {
+    pub fn new(message: &'a M) -> Self {
+        Self {
+            message,
+            original_sender: OnceCell::new(),
+            from: OnceCell::new(),
+            to: OnceCell::new(),
+            cc: OnceCell::new(),
+            subject: OnceCell::new(),
+        }
+    }
+
+    fn original_sender(&self) -> Option<&str> {
+        self.original_sender
+            .get_or_init(|| {
+                self.message
+                    .original_sender()
+                    .map(str::trim)
+                    .filter(|sender| !sender.is_empty())
+                    .map(str::to_lowercase)
+            })
+            .as_deref()
+    }
+
+    fn sender_addresses(&self) -> &[NormalizedAddress] {
+        self.from.get_or_init(|| {
+            self.message
+                .sender_addresses()
+                .iter()
+                .map(NormalizedAddress::from_address)
+                .collect()
+        })
+    }
+
+    fn to_addresses(&self) -> &[NormalizedAddress] {
+        self.to.get_or_init(|| {
+            self.message
+                .to_addresses()
+                .iter()
+                .map(NormalizedAddress::from_address)
+                .collect()
+        })
+    }
+
+    fn cc_addresses(&self) -> &[NormalizedAddress] {
+        self.cc.get_or_init(|| {
+            self.message
+                .cc_addresses()
+                .iter()
+                .map(NormalizedAddress::from_address)
+                .collect()
+        })
+    }
+
+    fn subject(&self) -> Option<&str> {
+        self.subject
+            .get_or_init(|| self.message.subject().map(str::to_lowercase))
+            .as_deref()
+    }
+
+    fn has_attachment(&self) -> bool {
+        self.message.has_attachment()
+    }
+}
+
+/// Precompiled representation of an [`InboxRuleCondition`] with its trimmed, lowercased needle
+/// computed once up front.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CompiledInboxRuleCondition {
+    FromContains { needle: String },
+    FromEquals { needle: String },
+    ToOrCcContains { needle: String },
+    SubjectContains { needle: String },
+    HasAttachment,
+}
+
+impl CompiledInboxRuleCondition {
+    pub fn compile(condition: &InboxRuleCondition) -> Self {
+        match condition {
+            InboxRuleCondition::FromContains { value } => Self::FromContains {
+                needle: value.trim().to_lowercase(),
+            },
+            InboxRuleCondition::FromEquals { value } => Self::FromEquals {
+                needle: value.trim().to_lowercase(),
+            },
+            InboxRuleCondition::ToOrCcContains { value } => Self::ToOrCcContains {
+                needle: value.trim().to_lowercase(),
+            },
+            InboxRuleCondition::SubjectContains { value } => Self::SubjectContains {
+                needle: value.trim().to_lowercase(),
+            },
+            InboxRuleCondition::HasAttachment => Self::HasAttachment,
+        }
+    }
+
+    pub fn matches<M: InboxRuleMessageView + ?Sized>(
+        &self,
+        headers: &NormalizedInboxRuleHeaders<'_, M>,
+    ) -> bool {
+        match self {
+            Self::FromContains { needle } => {
+                if needle.is_empty() {
+                    return false;
+                }
+                if headers
+                    .original_sender()
+                    .is_some_and(|sender| sender.contains(needle.as_str()))
+                {
+                    return true;
+                }
+                headers.sender_addresses().iter().any(|address| {
+                    address.email_lower.contains(needle.as_str())
+                        || address
+                            .name_lower
+                            .as_deref()
+                            .is_some_and(|name| name.contains(needle.as_str()))
+                })
+            }
+            Self::FromEquals { needle } => {
+                if needle.is_empty() {
+                    return false;
+                }
+                if headers
+                    .original_sender()
+                    .is_some_and(|sender| sender == needle.as_str())
+                {
+                    return true;
+                }
+                headers
+                    .sender_addresses()
+                    .iter()
+                    .any(|address| address.email_lower.trim() == needle.as_str())
+            }
+            Self::ToOrCcContains { needle } => {
+                if needle.is_empty() {
+                    return false;
+                }
+                let matches_addr = |address: &NormalizedAddress| {
+                    address.email_lower.contains(needle.as_str())
+                        || address
+                            .name_lower
+                            .as_deref()
+                            .is_some_and(|name| name.contains(needle.as_str()))
+                };
+                if headers.to_addresses().iter().any(matches_addr) {
+                    return true;
+                }
+                headers.cc_addresses().iter().any(matches_addr)
+            }
+            Self::SubjectContains { needle } => {
+                if needle.is_empty() {
+                    return false;
+                }
+                headers
+                    .subject()
+                    .is_some_and(|subject| subject.contains(needle.as_str()))
+            }
+            Self::HasAttachment => headers.has_attachment(),
+        }
+    }
+}
+
+/// Precompiled [`InboxRule`] pairing a borrowed rule reference with compiled conditions for
+/// repeated evaluation across a batch of messages.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompiledInboxRule<'a> {
+    rule: &'a InboxRule,
+    conditions: Vec<CompiledInboxRuleCondition>,
+}
+
+impl<'a> CompiledInboxRule<'a> {
+    pub fn compile(rule: &'a InboxRule) -> Self {
+        Self {
+            rule,
+            conditions: rule
+                .conditions
+                .iter()
+                .map(CompiledInboxRuleCondition::compile)
+                .collect(),
+        }
+    }
+
+    pub fn rule(&self) -> &'a InboxRule {
+        self.rule
+    }
+
+    pub fn conditions(&self) -> &[CompiledInboxRuleCondition] {
+        &self.conditions
+    }
+
+    pub fn matches<M: InboxRuleMessageView + ?Sized>(
+        &self,
+        headers: &NormalizedInboxRuleHeaders<'_, M>,
+    ) -> bool {
+        if self.conditions.is_empty() {
+            return false;
+        }
+        match self.rule.match_mode {
+            InboxRuleMatchMode::All => self
+                .conditions
+                .iter()
+                .all(|condition| condition.matches(headers)),
+            InboxRuleMatchMode::Any => self
+                .conditions
+                .iter()
+                .any(|condition| condition.matches(headers)),
+        }
+    }
+}
+
 impl InboxRule {
+    pub fn compile(&self) -> CompiledInboxRule<'_> {
+        CompiledInboxRule::compile(self)
+    }
+
     pub fn matches(&self, headers: &ParsedHeaders) -> bool {
         self.matches_view(headers)
     }
@@ -1711,5 +1954,346 @@ mod inbox_rule_tests {
         let mut empty_actions = valid;
         empty_actions.actions.clear();
         assert!(empty_actions.validate_and_normalize().is_err());
+    }
+
+    fn make_rule(match_mode: InboxRuleMatchMode, conditions: Vec<InboxRuleCondition>) -> InboxRule {
+        InboxRule {
+            id: 1,
+            name: "Test rule".into(),
+            account_id: None,
+            priority: 0,
+            enabled: true,
+            match_mode,
+            stop_processing: false,
+            conditions,
+            actions: vec![InboxRuleAction::MarkAsRead],
+            created_at: 0,
+            updated_at: 0,
+        }
+    }
+
+    #[test]
+    fn compiled_rules_match_identically_to_uncompiled_rules_across_edge_cases() {
+        let messages = [
+            sample_headers(),
+            // Unicode case folding: Turkish dotted capital I (İ -> i\u{307}), German ß, accented letters, Greek sigma
+            ParsedHeaders {
+                subject: Some("  İstanbul Straße ÉTÉ ΣΟΦΙΑ  ".into()),
+                from: vec![
+                    Address {
+                        name: Some("  Müller & Söhne  ".into()),
+                        email: "  İnfo@Straße.DE  ".into(),
+                    },
+                    Address {
+                        name: None,
+                        email: "secondary@example.org".into(),
+                    },
+                ],
+                to: vec![Address {
+                    name: Some("Équipe Produit".into()),
+                    email: "ÉQUIPE@EXAMPLE.FR".into(),
+                }],
+                cc: vec![Address {
+                    name: Some("İstanbul Ops".into()),
+                    email: "ops@straße.de".into(),
+                }],
+                has_attachment: false,
+                original_sender: Some("  BOUNCE+İSTANBUL@STRASSE.DE  ".into()),
+                ..ParsedHeaders::default()
+            },
+            // Whitespace-only original_sender falls back to from addresses
+            ParsedHeaders {
+                subject: None,
+                from: vec![Address {
+                    name: None,
+                    email: "  Alice@Example.COM  ".into(),
+                }],
+                to: vec![],
+                cc: vec![Address {
+                    name: Some("CC Display Name".into()),
+                    email: "cc-only@example.net".into(),
+                }],
+                has_attachment: true,
+                original_sender: Some("   \t  ".into()),
+                ..ParsedHeaders::default()
+            },
+            // Empty headers
+            ParsedHeaders::default(),
+        ];
+
+        let conditions = [
+            // Whitespace & case variations
+            InboxRuleCondition::FromContains {
+                value: "  ACME.COM ".into(),
+            },
+            InboxRuleCondition::FromContains {
+                value: "acme billing".into(),
+            },
+            InboxRuleCondition::FromContains {
+                value: "bounce-billing@acme.com".into(),
+            },
+            InboxRuleCondition::FromContains {
+                value: "müller".into(),
+            },
+            InboxRuleCondition::FromContains {
+                value: "i\u{307}nfo@straße.de".into(),
+            },
+            InboxRuleCondition::FromContains {
+                value: "İSTANBUL".into(),
+            },
+            InboxRuleCondition::FromContains {
+                value: "   ".into(),
+            },
+            InboxRuleCondition::FromContains { value: "".into() },
+            // FromEquals with trimming, original_sender precedence, and Unicode
+            InboxRuleCondition::FromEquals {
+                value: "  billing@acme.com  ".into(),
+            },
+            InboxRuleCondition::FromEquals {
+                value: "BOUNCE-BILLING@ACME.COM".into(),
+            },
+            InboxRuleCondition::FromEquals {
+                value: "acme.com".into(),
+            },
+            InboxRuleCondition::FromEquals {
+                value: "  alice@example.com ".into(),
+            },
+            InboxRuleCondition::FromEquals {
+                value: "i\u{307}nfo@straße.de".into(),
+            },
+            InboxRuleCondition::FromEquals {
+                value: "bounce+i\u{307}stanbul@strasse.de".into(),
+            },
+            InboxRuleCondition::FromEquals {
+                value: "   ".into(),
+            },
+            // ToOrCcContains (email & display name, to vs cc)
+            InboxRuleCondition::ToOrCcContains {
+                value: "  OPS TEAM ".into(),
+            },
+            InboxRuleCondition::ToOrCcContains {
+                value: "FINANCE@TEAM.IO".into(),
+            },
+            InboxRuleCondition::ToOrCcContains {
+                value: "équiPe".into(),
+            },
+            InboxRuleCondition::ToOrCcContains {
+                value: "i\u{307}stanbul ops".into(),
+            },
+            InboxRuleCondition::ToOrCcContains {
+                value: "cc display".into(),
+            },
+            InboxRuleCondition::ToOrCcContains { value: "".into() },
+            // SubjectContains (Unicode & whitespace & None)
+            InboxRuleCondition::SubjectContains {
+                value: "  INVOICE #42 ".into(),
+            },
+            InboxRuleCondition::SubjectContains {
+                value: "i\u{307}stanbul straße été".into(),
+            },
+            InboxRuleCondition::SubjectContains {
+                value: "σοφια".into(),
+            },
+            InboxRuleCondition::SubjectContains {
+                value: "   ".into(),
+            },
+            // HasAttachment
+            InboxRuleCondition::HasAttachment,
+        ];
+
+        // Verify every individual condition and combined All/Any/Empty rules
+        let mut rules: Vec<InboxRule> = conditions
+            .iter()
+            .cloned()
+            .map(|c| make_rule(InboxRuleMatchMode::All, vec![c]))
+            .collect();
+        rules.push(make_rule(InboxRuleMatchMode::All, vec![]));
+        rules.push(make_rule(InboxRuleMatchMode::Any, vec![]));
+        rules.push(make_rule(
+            InboxRuleMatchMode::All,
+            vec![
+                InboxRuleCondition::FromContains {
+                    value: "acme.com".into(),
+                },
+                InboxRuleCondition::SubjectContains {
+                    value: "invoice".into(),
+                },
+                InboxRuleCondition::HasAttachment,
+            ],
+        ));
+        rules.push(make_rule(
+            InboxRuleMatchMode::All,
+            vec![
+                InboxRuleCondition::FromContains {
+                    value: "acme.com".into(),
+                },
+                InboxRuleCondition::SubjectContains {
+                    value: "missing".into(),
+                },
+            ],
+        ));
+        rules.push(make_rule(
+            InboxRuleMatchMode::Any,
+            vec![
+                InboxRuleCondition::FromEquals {
+                    value: "nobody@nowhere.test".into(),
+                },
+                InboxRuleCondition::ToOrCcContains {
+                    value: "cc-only@example.net".into(),
+                },
+            ],
+        ));
+        rules.push(make_rule(
+            InboxRuleMatchMode::Any,
+            vec![
+                InboxRuleCondition::SubjectContains { value: "  ".into() },
+                InboxRuleCondition::FromEquals { value: "".into() },
+            ],
+        ));
+
+        let compiled_rules: Vec<CompiledInboxRule<'_>> =
+            rules.iter().map(InboxRule::compile).collect();
+
+        for (msg_idx, headers) in messages.iter().enumerate() {
+            let normalized = NormalizedInboxRuleHeaders::new(headers);
+            for (rule_idx, (rule, compiled)) in rules.iter().zip(&compiled_rules).enumerate() {
+                assert_eq!(
+                    compiled.matches(&normalized),
+                    rule.matches(headers),
+                    "mismatch for message {msg_idx}, rule {rule_idx}: {rule:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn normalized_headers_lazily_initialize_each_field_at_most_once() {
+        use std::cell::Cell;
+
+        struct CountingMessage<'a> {
+            headers: &'a ParsedHeaders,
+            subject_calls: Cell<usize>,
+            original_sender_calls: Cell<usize>,
+            from_calls: Cell<usize>,
+            to_calls: Cell<usize>,
+            cc_calls: Cell<usize>,
+        }
+
+        impl<'a> CountingMessage<'a> {
+            fn new(headers: &'a ParsedHeaders) -> Self {
+                Self {
+                    headers,
+                    subject_calls: Cell::new(0),
+                    original_sender_calls: Cell::new(0),
+                    from_calls: Cell::new(0),
+                    to_calls: Cell::new(0),
+                    cc_calls: Cell::new(0),
+                }
+            }
+        }
+
+        impl InboxRuleMessageView for CountingMessage<'_> {
+            fn subject(&self) -> Option<&str> {
+                self.subject_calls.set(self.subject_calls.get() + 1);
+                self.headers.subject()
+            }
+
+            fn original_sender(&self) -> Option<&str> {
+                self.original_sender_calls
+                    .set(self.original_sender_calls.get() + 1);
+                self.headers.original_sender()
+            }
+
+            fn sender_addresses(&self) -> &[Address] {
+                self.from_calls.set(self.from_calls.get() + 1);
+                self.headers.sender_addresses()
+            }
+
+            fn to_addresses(&self) -> &[Address] {
+                self.to_calls.set(self.to_calls.get() + 1);
+                self.headers.to_addresses()
+            }
+
+            fn cc_addresses(&self) -> &[Address] {
+                self.cc_calls.set(self.cc_calls.get() + 1);
+                self.headers.cc_addresses()
+            }
+
+            fn has_attachment(&self) -> bool {
+                self.headers.has_attachment()
+            }
+        }
+
+        let headers = sample_headers();
+
+        // 1. HasAttachment-only rule should touch zero header fields.
+        let counting_attach = CountingMessage::new(&headers);
+        let norm_attach = NormalizedInboxRuleHeaders::new(&counting_attach);
+        let attach_rule = make_rule(
+            InboxRuleMatchMode::All,
+            vec![InboxRuleCondition::HasAttachment],
+        );
+        assert!(attach_rule.compile().matches(&norm_attach));
+        assert_eq!(counting_attach.subject_calls.get(), 0);
+        assert_eq!(counting_attach.original_sender_calls.get(), 0);
+        assert_eq!(counting_attach.from_calls.get(), 0);
+        assert_eq!(counting_attach.to_calls.get(), 0);
+        assert_eq!(counting_attach.cc_calls.get(), 0);
+
+        // 2. Matching on original_sender skips from; matching on to skips cc.
+        let counting_short = CountingMessage::new(&headers);
+        let norm_short = NormalizedInboxRuleHeaders::new(&counting_short);
+        let orig_rule = make_rule(
+            InboxRuleMatchMode::All,
+            vec![InboxRuleCondition::FromContains {
+                value: "bounce-billing".into(),
+            }],
+        );
+        let to_rule = make_rule(
+            InboxRuleMatchMode::All,
+            vec![InboxRuleCondition::ToOrCcContains {
+                value: "ops@team.io".into(),
+            }],
+        );
+        assert!(orig_rule.compile().matches(&norm_short));
+        assert!(to_rule.compile().matches(&norm_short));
+        assert_eq!(counting_short.original_sender_calls.get(), 1);
+        assert_eq!(counting_short.from_calls.get(), 0);
+        assert_eq!(counting_short.to_calls.get(), 1);
+        assert_eq!(counting_short.cc_calls.get(), 0);
+        assert_eq!(counting_short.subject_calls.get(), 0);
+
+        // 3. Evaluating many rules across all fields initializes each field at most once.
+        let counting_all = CountingMessage::new(&headers);
+        let norm_all = NormalizedInboxRuleHeaders::new(&counting_all);
+        let multi_rules: Vec<InboxRule> = (0..10)
+            .map(|i| {
+                make_rule(
+                    InboxRuleMatchMode::Any,
+                    vec![
+                        InboxRuleCondition::FromContains {
+                            value: format!("nomatch-from-{i}"),
+                        },
+                        InboxRuleCondition::FromEquals {
+                            value: format!("nomatch-eq-{i}"),
+                        },
+                        InboxRuleCondition::ToOrCcContains {
+                            value: format!("nomatch-to-{i}"),
+                        },
+                        InboxRuleCondition::SubjectContains {
+                            value: format!("nomatch-subj-{i}"),
+                        },
+                    ],
+                )
+            })
+            .collect();
+        for rule in &multi_rules {
+            assert!(!rule.compile().matches(&norm_all));
+        }
+        assert_eq!(counting_all.original_sender_calls.get(), 1);
+        assert_eq!(counting_all.from_calls.get(), 1);
+        assert_eq!(counting_all.to_calls.get(), 1);
+        assert_eq!(counting_all.cc_calls.get(), 1);
+        assert_eq!(counting_all.subject_calls.get(), 1);
     }
 }

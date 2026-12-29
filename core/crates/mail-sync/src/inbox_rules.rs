@@ -1,8 +1,9 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use mail_model::{
-    FetchedMessage, InboxRule, InboxRuleAction, InboxRuleFieldMask, InboxRuleMessageView,
-    InboxRuleRunResult, InboxRuleUndoEntry, Keyword, MailboxRole, Result, now_millis,
+    CompiledInboxRule, FetchedMessage, InboxRule, InboxRuleAction, InboxRuleFieldMask,
+    InboxRuleMessageView, InboxRuleRunResult, InboxRuleUndoEntry, Keyword, MailboxRole,
+    NormalizedInboxRuleHeaders, Result, now_millis,
 };
 use mail_store::{INBOX_RULE_BATCH_SIZE, InboxRuleCandidate, Store, WriteTx};
 
@@ -24,24 +25,24 @@ struct MessageRulePlan {
     skipped_missing_folder: bool,
 }
 
-fn evaluate_rules_for_message<'a, M, I>(
-    rules: I,
+fn evaluate_rules_for_message<M>(
+    rules: &[&CompiledInboxRule<'_>],
     account_id: &str,
-    message: &M,
+    headers: &NormalizedInboxRuleHeaders<'_, M>,
     account_mailboxes: &HashSet<i64>,
 ) -> MessageRulePlan
 where
     M: InboxRuleMessageView + ?Sized,
-    I: IntoIterator<Item = &'a InboxRule>,
 {
     let mut plan = MessageRulePlan::default();
-    for rule in rules {
+    for compiled in rules {
+        let rule = compiled.rule();
         if let Some(rule_account_id) = rule.account_id.as_deref()
             && rule_account_id != account_id
         {
             continue;
         }
-        if !rule.matches_view(message) {
+        if !compiled.matches(headers) {
             continue;
         }
         plan.matched = true;
@@ -379,6 +380,7 @@ pub(crate) fn execute_rules_on_existing_inboxes_with_batch_size(
     }
 
     let batch_size = batch_size.max(1);
+    let compiled_rules: Vec<CompiledInboxRule<'_>> = rules.iter().map(InboxRule::compile).collect();
     let inboxes = store.inbox_mailboxes_for_rules(account_id)?;
     let mut result = InboxRuleRunResult::default();
     let mut changed_mailboxes: BTreeSet<i64> = BTreeSet::new();
@@ -386,10 +388,12 @@ pub(crate) fn execute_rules_on_existing_inboxes_with_batch_size(
     let mut stats = InboxRuleBatchRunStats::default();
 
     for inbox in inboxes {
-        let applicable_rules: Vec<&InboxRule> = rules
+        let applicable_rules: Vec<&CompiledInboxRule<'_>> = compiled_rules
             .iter()
-            .filter(|rule| {
-                rule.account_id
+            .filter(|compiled| {
+                compiled
+                    .rule()
+                    .account_id
                     .as_deref()
                     .is_none_or(|scoped| scoped == inbox.account_id)
             })
@@ -400,7 +404,8 @@ pub(crate) fn execute_rules_on_existing_inboxes_with_batch_size(
         }
         stats.scanned_inboxes += 1;
 
-        let field_mask = InboxRuleFieldMask::from_rules(applicable_rules.iter().copied());
+        let field_mask =
+            InboxRuleFieldMask::from_rules(applicable_rules.iter().map(|compiled| compiled.rule()));
         let account_mailboxes: HashSet<i64> = store
             .list_mailboxes(Some(&inbox.account_id))?
             .into_iter()
@@ -424,10 +429,11 @@ pub(crate) fn execute_rules_on_existing_inboxes_with_batch_size(
                 cursor = last.email_id;
             }
             for candidate in &batch {
+                let normalized = NormalizedInboxRuleHeaders::new(candidate);
                 let plan = evaluate_rules_for_message(
-                    applicable_rules.iter().copied(),
+                    &applicable_rules,
                     &inbox.account_id,
-                    candidate,
+                    &normalized,
                     &account_mailboxes,
                 );
                 stats.json_parse_count += candidate.json_parse_count();
@@ -466,6 +472,8 @@ pub(crate) fn execute_rules_on_candidates(
         return Ok((InboxRuleRunResult::default(), Vec::new(), HashSet::new()));
     }
 
+    let compiled_rules: Vec<CompiledInboxRule<'_>> = rules.iter().map(InboxRule::compile).collect();
+
     // Group candidates by (account_id, inbox_mailbox_id).
     let mut by_account_inbox: HashMap<(String, i64), Vec<&InboxRuleCandidate>> = HashMap::new();
     for candidate in candidates {
@@ -480,6 +488,20 @@ pub(crate) fn execute_rules_on_candidates(
     let mut affected_accounts: HashSet<String> = HashSet::new();
 
     for ((account_id, inbox_mailbox_id), group) in by_account_inbox {
+        let applicable_rules: Vec<&CompiledInboxRule<'_>> = compiled_rules
+            .iter()
+            .filter(|compiled| {
+                compiled
+                    .rule()
+                    .account_id
+                    .as_deref()
+                    .is_none_or(|scoped| scoped == account_id)
+            })
+            .collect();
+        if applicable_rules.is_empty() {
+            continue;
+        }
+
         let account_mailboxes: HashSet<i64> = store
             .list_mailboxes(Some(&account_id))?
             .into_iter()
@@ -488,10 +510,11 @@ pub(crate) fn execute_rules_on_candidates(
 
         let mut buckets = InboxActionBuckets::default();
         for candidate in group {
+            let normalized = NormalizedInboxRuleHeaders::new(&candidate.headers);
             let plan = evaluate_rules_for_message(
-                rules,
+                &applicable_rules,
                 &account_id,
-                &candidate.headers,
+                &normalized,
                 &account_mailboxes,
             );
             buckets.record(candidate.email_id, plan);
