@@ -373,7 +373,12 @@
     <string name="attach_saving_to_downloads">Saving to Downloads…</string>
     <string name="attach_save_all">Save all</string>
     <string name="attach_saving_all">Saving…</string>
+    <string name="attach_saving_all_progress">Saving %1$d / %2$d</string>
+    <string name="attach_saving_all_cancelling">Cancelling…</string>
+    <string name="attach_cancel_save_all">Cancel</string>
+    <string name="attach_save_all_cancelled">Attachment export cancelled</string>
     <string name="attach_error_save_all_failed">Failed to save attachments to Downloads</string>
+    <string name="attach_error_save_all_named">Failed to save %1$s: %2$s</string>
     <string name="attach_text_truncated_notice">Showing first 64 KiB of this file.</string>
 
     <!-- Onboarding -->
@@ -2025,5 +2030,21 @@
     <plurals name="attach_saved_all_partial">
         <item quantity="one">Saved %1$d attachment to Downloads (%2$d failed)</item>
         <item quantity="other">Saved %1$d attachments to Downloads (%2$d failed)</item>
+    </plurals>
+    <plurals name="attach_save_all_cancelled_partial">
+        <item quantity="one">Cancelled after saving %1$d attachment</item>
+        <item quantity="other">Cancelled after saving %1$d attachments</item>
+    </plurals>
+    <plurals name="attach_saved_all_partial_named">
+        <item quantity="one">Saved %1$d attachment; failed: %2$s (%3$s)</item>
+        <item quantity="other">Saved %1$d attachments; failed: %2$s (%3$s)</item>
+    </plurals>
+    <plurals name="attach_saved_all_partial_named_multi">
+        <item quantity="one">Saved %1$d attachment (%2$d failed: %3$s — %4$s)</item>
+        <item quantity="other">Saved %1$d attachments (%2$d failed: %3$s — %4$s)</item>
+    </plurals>
+    <plurals name="attach_error_save_all_named_multi">
+        <item quantity="one">Failed to save %1$d attachment (%2$s: %3$s)</item>
+        <item quantity="other">Failed to save %1$d attachments (%2$s: %3$s)</item>
     </plurals>
 </resources>

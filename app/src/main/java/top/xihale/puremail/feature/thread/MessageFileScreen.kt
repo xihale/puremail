@@ -58,16 +58,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.NonCancellable
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import top.xihale.puremail.PureMailApp
 import top.xihale.puremail.R
 import top.xihale.puremail.core.Attachment
 import top.xihale.puremail.core.SavedMessage
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.UserSettings
+import top.xihale.puremail.data.cache.CacheManager
 import top.xihale.puremail.feature.inbox.formatFileSize
 import top.xihale.puremail.feature.inbox.formatFullDateTime
 import top.xihale.puremail.feature.inbox.primarySenderEmail
@@ -87,7 +86,6 @@ import top.xihale.puremail.ui.icons.HideImage
 import top.xihale.puremail.ui.icons.Print
 import top.xihale.puremail.ui.motion.PureMailMotion
 import top.xihale.puremail.util.UserFacingErrorMapper
-import top.xihale.puremail.util.runSuspendCatching
 import top.xihale.puremail.util.saveToDownloads
 import java.io.File
 
@@ -116,6 +114,7 @@ fun MessageFileScreen(
     onOpenAttachment: (filePath: String, attachment: Attachment) -> Unit,
     modifier: Modifier = Modifier,
     settings: UserSettings = UserSettings(),
+    bulkAttachmentExporter: BulkAttachmentExporter? = null,
     exportToDownloads: (context: Context, sourcePath: String, filename: String, mimeType: String) -> Result<*> =
         { ctx, sourcePath, filename, mimeType ->
             saveToDownloads(
@@ -131,6 +130,36 @@ fun MessageFileScreen(
     val is24HourSystem = LocalIs24HourClock.current
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
+    val resolvedBulkAttachmentExporter =
+        remember(bulkAttachmentExporter, mailRepository, context) {
+            bulkAttachmentExporter
+                ?: (context.applicationContext as? PureMailApp)
+                    ?.container
+                    ?.takeIf { it.mailRepository === mailRepository }
+                    ?.bulkAttachmentExporter
+                ?: BulkAttachmentExporter(
+                    scope = mailRepository.applicationScope,
+                    mailRepository = mailRepository,
+                    attachmentsCacheDirProvider = {
+                        File(context.applicationContext.cacheDir, CacheManager.DIR_ATTACHMENTS)
+                    },
+                    emlTempRootDirProvider = {
+                        File(context.applicationContext.cacheDir, BulkAttachmentExporter.DIR_EML_BULK_SAVE)
+                    },
+                    touchAttachmentFile = {},
+                    defaultExportToDownloads = { sourcePath, filename, mimeType ->
+                        saveToDownloads(
+                            context = context.applicationContext,
+                            sourcePath = sourcePath,
+                            filename = filename,
+                            mimeType = mimeType,
+                        ).map { (displayName, _) -> displayName }
+                    },
+                )
+        }
+    val activeBulkExports by resolvedBulkAttachmentExporter.activeExports.collectAsStateWithLifecycle()
+    val exportKey = remember(filePath) { BulkAttachmentExportKey.EmlFile(filePath) }
+    val exportProgress = activeBulkExports[exportKey]
     val printController =
         rememberEmailPrintController(
             snackbarHostState = snackbarHostState,
@@ -147,9 +176,20 @@ fun MessageFileScreen(
     var renderMode by remember(filePath) { mutableStateOf(HtmlRenderMode.CLEAN) }
     var showPlainTextFallback by remember(filePath) { mutableStateOf(false) }
     var overflowExpanded by remember(filePath) { mutableStateOf(false) }
-    var isSavingAllAttachments by remember(filePath) { mutableStateOf(false) }
     var retryCount by remember(filePath) { mutableIntStateOf(0) }
     val findState = rememberMessageFindState(key = filePath, initialMessageOrder = listOf(filePath))
+
+    LaunchedEffect(resolvedBulkAttachmentExporter, exportKey) {
+        resolvedBulkAttachmentExporter.events.collect { event ->
+            if (event.key != exportKey) return@collect
+            showBulkAttachmentExportSnackbar(
+                event = event,
+                resources = resources,
+                snackbarHostState = snackbarHostState,
+                onRetry = { resolvedBulkAttachmentExporter.retryFailed(exportKey) },
+            )
+        }
+    }
 
     BackHandler(enabled = findState.isOpen) {
         findState.close()
@@ -629,126 +669,24 @@ fun MessageFileScreen(
                                             if (saved.body.attachments.size >= 2) {
                                                 MessageAttachmentsHeader(
                                                     attachments = saved.body.attachments,
-                                                    isSavingAll = isSavingAllAttachments,
+                                                    exportProgress = exportProgress,
                                                     onSaveAll = {
-                                                        if (isSavingAllAttachments) return@MessageAttachmentsHeader
-                                                        isSavingAllAttachments = true
                                                         val appContext = context.applicationContext
-                                                        val attachments = saved.body.attachments
-                                                        coroutineScope.launch {
-                                                            val runDir =
-                                                                File(
-                                                                    appContext.cacheDir,
-                                                                    "eml_attachments_bulk_save/${System.nanoTime()}",
-                                                                )
-                                                            val extractedFiles = mutableListOf<File>()
-                                                            try {
-                                                                val (savedCount, failedCount) =
-                                                                    withContext(Dispatchers.IO) {
-                                                                        runDir.mkdirs()
-                                                                        val batchResult =
-                                                                            runSuspendCatching {
-                                                                                mailRepository.saveAttachmentsFromFile(
-                                                                                    path = filePath,
-                                                                                    indices = attachments.map { it.index },
-                                                                                    directory = runDir.absolutePath,
-                                                                                )
-                                                                            }
-                                                                        val extractedResults = batchResult.getOrNull()
-                                                                        if (extractedResults == null) {
-                                                                            batchResult.exceptionOrNull()?.let { err ->
-                                                                                Log.w(
-                                                                                    MESSAGE_FILE_TAG,
-                                                                                    "Failed to extract .eml attachments: ${err.message}",
-                                                                                    err,
-                                                                                )
-                                                                            }
-                                                                            return@withContext 0 to attachments.size
-                                                                        }
-                                                                        extractedResults.forEach { res ->
-                                                                            res.path
-                                                                                ?.takeIf { it.isNotBlank() }
-                                                                                ?.let { extractedFiles += File(it) }
-                                                                        }
-                                                                        val resultsByIndex =
-                                                                            extractedResults.associateBy { it.index }
-                                                                        var savedTotal = 0
-                                                                        var failedTotal = 0
-                                                                        for (att in attachments) {
-                                                                            val result = resultsByIndex[att.index]
-                                                                            val extractedPath = result?.path
-                                                                            if (result == null ||
-                                                                                extractedPath.isNullOrBlank() ||
-                                                                                result.error != null
-                                                                            ) {
-                                                                                Log.w(
-                                                                                    MESSAGE_FILE_TAG,
-                                                                                    "Failed to extract .eml attachment ${att.filename}: ${result?.error ?: "missing result"}",
-                                                                                )
-                                                                                failedTotal++
-                                                                                continue
-                                                                            }
-                                                                            val exported =
-                                                                                try {
-                                                                                    exportToDownloads(
-                                                                                        appContext,
-                                                                                        extractedPath,
-                                                                                        att.filename,
-                                                                                        att.mimeType,
-                                                                                    )
-                                                                                } catch (cancelled: CancellationException) {
-                                                                                    throw cancelled
-                                                                                } catch (err: Throwable) {
-                                                                                    Result.failure<Any>(err)
-                                                                                }
-                                                                            exported
-                                                                                .onSuccess {
-                                                                                    savedTotal++
-                                                                                }.onFailure { err ->
-                                                                                    Log.w(
-                                                                                        MESSAGE_FILE_TAG,
-                                                                                        "Failed to save .eml attachment ${att.filename} to Downloads: ${err.message}",
-                                                                                        err,
-                                                                                    )
-                                                                                    failedTotal++
-                                                                                }
-                                                                        }
-                                                                        savedTotal to failedTotal
-                                                                    }
-                                                                val feedback =
-                                                                    when {
-                                                                        savedCount > 0 && failedCount == 0 -> {
-                                                                            resources.getQuantityString(
-                                                                                R.plurals.attach_saved_all_to_downloads,
-                                                                                savedCount,
-                                                                                savedCount,
-                                                                            )
-                                                                        }
-
-                                                                        savedCount > 0 && failedCount > 0 -> {
-                                                                            resources.getQuantityString(
-                                                                                R.plurals.attach_saved_all_partial,
-                                                                                savedCount,
-                                                                                savedCount,
-                                                                                failedCount,
-                                                                            )
-                                                                        }
-
-                                                                        else -> {
-                                                                            resources.getString(
-                                                                                R.string.attach_error_save_all_failed,
-                                                                            )
-                                                                        }
-                                                                    }
-                                                                snackbarHostState.showSnackbar(feedback)
-                                                            } finally {
-                                                                withContext(NonCancellable + Dispatchers.IO) {
-                                                                    extractedFiles.forEach { file -> runCatching { file.delete() } }
-                                                                    runCatching { runDir.deleteRecursively() }
-                                                                }
-                                                                isSavingAllAttachments = false
-                                                            }
-                                                        }
+                                                        resolvedBulkAttachmentExporter.exportEmlAttachments(
+                                                            filePath = filePath,
+                                                            attachments = saved.body.attachments,
+                                                            exportToDownloads = { sourcePath, filename, mimeType ->
+                                                                exportToDownloads(
+                                                                    appContext,
+                                                                    sourcePath,
+                                                                    filename,
+                                                                    mimeType,
+                                                                ).map { it.toString() }
+                                                            },
+                                                        )
+                                                    },
+                                                    onCancelSaveAll = {
+                                                        resolvedBulkAttachmentExporter.cancel(exportKey)
                                                     },
                                                 )
                                             }

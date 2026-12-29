@@ -373,7 +373,12 @@
     <string name="attach_saving_to_downloads">正在保存到下载…</string>
     <string name="attach_save_all">全部保存</string>
     <string name="attach_saving_all">正在保存…</string>
+    <string name="attach_saving_all_progress">正在保存 %1$d / %2$d</string>
+    <string name="attach_saving_all_cancelling">正在取消…</string>
+    <string name="attach_cancel_save_all">取消</string>
+    <string name="attach_save_all_cancelled">已取消保存附件</string>
     <string name="attach_error_save_all_failed">保存附件到下载失败</string>
+    <string name="attach_error_save_all_named">保存 %1$s 失败：%2$s</string>
     <string name="attach_text_truncated_notice">仅显示此文件的前 64 KiB。</string>
 
     <!-- Onboarding -->
@@ -1962,5 +1967,17 @@
     </plurals>
     <plurals name="attach_saved_all_partial">
         <item quantity="other">已保存 %1$d 个附件到下载（%2$d 个失败）</item>
+    </plurals>
+    <plurals name="attach_save_all_cancelled_partial">
+        <item quantity="other">已取消（已保存 %1$d 个附件）</item>
+    </plurals>
+    <plurals name="attach_saved_all_partial_named">
+        <item quantity="other">已保存 %1$d 个附件，失败：%2$s（%3$s）</item>
+    </plurals>
+    <plurals name="attach_saved_all_partial_named_multi">
+        <item quantity="other">已保存 %1$d 个附件（%2$d 个失败：%3$s — %4$s）</item>
+    </plurals>
+    <plurals name="attach_error_save_all_named_multi">
+        <item quantity="other">%1$d 个附件保存失败（%2$s：%3$s）</item>
     </plurals>
 </resources>

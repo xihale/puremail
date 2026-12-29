@@ -135,6 +135,7 @@ class MainActivity : FragmentActivity() {
                             settingsRepository = container.settingsRepository,
                             secretStore = container.secretStore,
                             diagnosticLogStore = container.diagnosticLogStore,
+                            bulkAttachmentExporter = container.bulkAttachmentExporter,
                             pendingAction = action,
                             onActionConsumed = { pendingAction.value = null },
                             onSetupGuideCompleted = {

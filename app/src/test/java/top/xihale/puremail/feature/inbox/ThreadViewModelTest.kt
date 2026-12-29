@@ -41,6 +41,8 @@ import top.xihale.puremail.data.InMemorySecretStore
 import top.xihale.puremail.data.InMemorySettingsRepository
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.UndoManager
+import top.xihale.puremail.feature.thread.BulkAttachmentExportKey
+import top.xihale.puremail.feature.thread.BulkAttachmentExporter
 import top.xihale.puremail.feature.thread.ThreadDisplayItem
 import top.xihale.puremail.feature.thread.ThreadEvent
 import top.xihale.puremail.feature.thread.ThreadTriageAction
@@ -2139,6 +2141,24 @@ class ThreadViewModelTest {
                 )
             repo.boot(prefetchUi = false)
 
+            val cacheDir = Files.createTempDirectory("puremail-save-all-cache").toFile()
+            val emlTempDir = Files.createTempDirectory("puremail-save-all-eml").toFile()
+            val touchedPaths = mutableListOf<String>()
+            val exportedNames = mutableListOf<String>()
+            val exporter =
+                BulkAttachmentExporter(
+                    scope = backgroundScope,
+                    mailRepository = repo,
+                    attachmentsCacheDirProvider = { cacheDir },
+                    emlTempRootDirProvider = { emlTempDir },
+                    touchAttachmentFile = { path -> touchedPaths += path },
+                    defaultExportToDownloads = { sourcePath, filename, _ ->
+                        assertTrue("Expected cached file to exist during export", File(sourcePath).exists())
+                        exportedNames += filename
+                        Result.success(filename)
+                    },
+                    ioDispatcher = testDispatcher,
+                )
             val vm =
                 ThreadViewModel(
                     mailRepository = repo,
@@ -2146,32 +2166,20 @@ class ThreadViewModelTest {
                     threadId = "thread-att-1",
                     mailboxId = "1",
                     ioDispatcher = testDispatcher,
+                    bulkAttachmentExporter = exporter,
                 )
             advanceUntilIdle()
 
-            val tempRoot = Files.createTempDirectory("puremail-save-all-test").toFile()
-            val exportedNames = mutableListOf<String>()
             try {
-                vm.events.test {
-                    vm.saveAllAttachments(
-                        emailId = email.id,
-                        tempDirectory = tempRoot.absolutePath,
-                        exportToDownloads = { sourcePath, filename, _ ->
-                            assertTrue("Expected temp file to exist during export", File(sourcePath).exists())
-                            exportedNames += filename
-                            Result.success(filename)
-                        },
-                    )
+                vm.bulkAttachmentEvents.test {
+                    vm.saveAllAttachments(emailId = email.id)
                     advanceUntilIdle()
 
-                    assertEquals(
-                        ThreadEvent.ShowPluralRes(
-                            resId = R.plurals.attach_saved_all_to_downloads,
-                            quantity = 3,
-                            formatArgs = listOf(3),
-                        ),
-                        awaitItem(),
-                    )
+                    val event = awaitItem()
+                    assertEquals(BulkAttachmentExportKey.Email(email.id), event.key)
+                    assertEquals(3, event.savedCount)
+                    assertEquals(3, event.totalCount)
+                    assertTrue(event.failures.isEmpty())
                     cancelAndIgnoreRemainingEvents()
                 }
 
@@ -2181,16 +2189,14 @@ class ThreadViewModelTest {
                         .isEmpty(),
                 )
                 assertEquals(3, createdTempFiles.size)
+                assertEquals(3, touchedPaths.size)
                 assertTrue(
-                    "Expected all temporary extracted files to be deleted",
-                    createdTempFiles.none { it.exists() },
-                )
-                assertTrue(
-                    "Expected per-run staging subdirectories to be removed",
-                    tempRoot.listFiles().orEmpty().isEmpty(),
+                    "Expected cached files to remain in attachmentsCacheDir after export",
+                    createdTempFiles.all { it.exists() },
                 )
             } finally {
-                tempRoot.deleteRecursively()
+                cacheDir.deleteRecursively()
+                emlTempDir.deleteRecursively()
             }
         }
 
@@ -2254,6 +2260,18 @@ class ThreadViewModelTest {
                 )
             repo.boot(prefetchUi = false)
 
+            val cacheDir = Files.createTempDirectory("puremail-save-all-dup").toFile()
+            val emlTempDir = Files.createTempDirectory("puremail-save-all-dup-eml").toFile()
+            val exporter =
+                BulkAttachmentExporter(
+                    scope = backgroundScope,
+                    mailRepository = repo,
+                    attachmentsCacheDirProvider = { cacheDir },
+                    emlTempRootDirProvider = { emlTempDir },
+                    touchAttachmentFile = {},
+                    defaultExportToDownloads = { _, filename, _ -> Result.success(filename) },
+                    ioDispatcher = testDispatcher,
+                )
             val vm =
                 ThreadViewModel(
                     mailRepository = repo,
@@ -2261,40 +2279,33 @@ class ThreadViewModelTest {
                     threadId = "thread-att-dup",
                     mailboxId = "1",
                     ioDispatcher = testDispatcher,
+                    bulkAttachmentExporter = exporter,
                 )
             advanceUntilIdle()
 
-            val tempRoot = Files.createTempDirectory("puremail-save-all-dup").toFile()
             try {
-                vm.saveAllAttachments(
-                    emailId = email.id,
-                    tempDirectory = tempRoot.absolutePath,
-                    exportToDownloads = { _, filename, _ -> Result.success(filename) },
-                )
+                vm.saveAllAttachments(emailId = email.id)
                 runCurrent()
                 assertTrue(email.id in vm.uiState.value.savingAllAttachmentsEmailIds)
 
                 // Second tap while active must be ignored.
-                vm.saveAllAttachments(
-                    emailId = email.id,
-                    tempDirectory = tempRoot.absolutePath,
-                    exportToDownloads = { _, filename, _ -> Result.success(filename) },
-                )
+                vm.saveAllAttachments(emailId = email.id)
                 runCurrent()
                 assertEquals(1, saveCalls.get())
 
                 gate.complete(Unit)
-                advanceUntilIdle()
+                runCurrent()
 
                 assertEquals(1, saveCalls.get())
                 assertFalse(email.id in vm.uiState.value.savingAllAttachmentsEmailIds)
             } finally {
-                tempRoot.deleteRecursively()
+                cacheDir.deleteRecursively()
+                emlTempDir.deleteRecursively()
             }
         }
 
     @Test
-    fun saveAllAttachmentsHandlesPartialFailuresAndCleansUpTempFiles() =
+    fun saveAllAttachmentsHandlesPartialFailuresAndRetriesOnlyFailedIndices() =
         runTest {
             val testDispatcher = StandardTestDispatcher(testScheduler)
             val attachments =
@@ -2303,7 +2314,10 @@ class ThreadViewModelTest {
                     Attachment(index = 1, filename = "extract-fail.pdf", mimeType = "application/pdf", size = 200.0),
                     Attachment(index = 2, filename = "export-fail.pdf", mimeType = "application/pdf", size = 300.0),
                 )
-            val createdTempFiles = mutableListOf<File>()
+            val createdCacheFiles = mutableListOf<File>()
+            val requestedBatches = mutableListOf<List<Int>>()
+            var failExtract = true
+            var failExport = true
             val baseGateway = FakeMailCoreGateway(seedSampleData = false)
             val email =
                 EmailSummary(
@@ -2332,13 +2346,14 @@ class ThreadViewModelTest {
                         indices: List<Int>,
                         directory: String,
                     ): List<SavedAttachmentResult> {
+                        requestedBatches += indices
                         val dir = File(directory).apply { mkdirs() }
                         return indices.map { idx ->
-                            if (idx == 1) {
+                            if (idx == 1 && failExtract) {
                                 SavedAttachmentResult(index = idx, error = "not found")
                             } else {
                                 val file = File(dir, "file-$idx.pdf").apply { writeText("payload-$idx") }
-                                createdTempFiles += file
+                                createdCacheFiles += file
                                 SavedAttachmentResult(index = idx, path = file.absolutePath)
                             }
                         }
@@ -2356,6 +2371,24 @@ class ThreadViewModelTest {
                 )
             repo.boot(prefetchUi = false)
 
+            val cacheDir = Files.createTempDirectory("puremail-save-all-partial").toFile()
+            val emlTempDir = Files.createTempDirectory("puremail-save-all-partial-eml").toFile()
+            val exporter =
+                BulkAttachmentExporter(
+                    scope = backgroundScope,
+                    mailRepository = repo,
+                    attachmentsCacheDirProvider = { cacheDir },
+                    emlTempRootDirProvider = { emlTempDir },
+                    touchAttachmentFile = {},
+                    defaultExportToDownloads = { _, filename, _ ->
+                        if (filename == "export-fail.pdf" && failExport) {
+                            Result.failure(IOException("disk full"))
+                        } else {
+                            Result.success(filename)
+                        }
+                    },
+                    ioDispatcher = testDispatcher,
+                )
             val vm =
                 ThreadViewModel(
                     mailRepository = repo,
@@ -2363,45 +2396,43 @@ class ThreadViewModelTest {
                     threadId = "thread-att-partial",
                     mailboxId = "1",
                     ioDispatcher = testDispatcher,
+                    bulkAttachmentExporter = exporter,
                 )
             advanceUntilIdle()
 
-            val tempRoot = Files.createTempDirectory("puremail-save-all-partial").toFile()
             try {
-                vm.events.test {
-                    vm.saveAllAttachments(
-                        emailId = email.id,
-                        tempDirectory = tempRoot.absolutePath,
-                        exportToDownloads = { _, filename, _ ->
-                            if (filename == "export-fail.pdf") {
-                                Result.failure(IOException("disk full"))
-                            } else {
-                                Result.success(filename)
-                            }
-                        },
-                    )
+                vm.bulkAttachmentEvents.test {
+                    vm.saveAllAttachments(emailId = email.id)
                     advanceUntilIdle()
 
-                    assertEquals(
-                        ThreadEvent.ShowPluralRes(
-                            resId = R.plurals.attach_saved_all_partial,
-                            quantity = 1,
-                            formatArgs = listOf(1, 2),
-                        ),
-                        awaitItem(),
-                    )
+                    val partialEvent = awaitItem()
+                    assertEquals(1, partialEvent.savedCount)
+                    assertEquals(2, partialEvent.failedCount)
+                    assertEquals("extract-fail.pdf", partialEvent.failures[0].filename)
+                    assertEquals(R.string.error_not_found, partialEvent.failures[0].error.messageRes)
+                    assertEquals("export-fail.pdf", partialEvent.failures[1].filename)
+                    assertEquals(R.string.error_io, partialEvent.failures[1].error.messageRes)
+
+                    failExtract = false
+                    failExport = false
+                    vm.retrySaveAllAttachments(email.id)
+                    advanceUntilIdle()
+
+                    val retryEvent = awaitItem()
+                    assertEquals(2, retryEvent.savedCount)
+                    assertTrue(retryEvent.failures.isEmpty())
                     cancelAndIgnoreRemainingEvents()
                 }
 
+                assertEquals(listOf(listOf(0, 1, 2), listOf(1, 2)), requestedBatches)
                 assertTrue(
                     vm.uiState.value.savingAllAttachmentsEmailIds
                         .isEmpty(),
                 )
-                assertEquals(2, createdTempFiles.size)
-                assertTrue(createdTempFiles.none { it.exists() })
-                assertTrue(tempRoot.listFiles().orEmpty().isEmpty())
+                assertTrue(createdCacheFiles.all { it.exists() })
             } finally {
-                tempRoot.deleteRecursively()
+                cacheDir.deleteRecursively()
+                emlTempDir.deleteRecursively()
             }
         }
 
@@ -2455,6 +2486,18 @@ class ThreadViewModelTest {
                 )
             repo.boot(prefetchUi = false)
 
+            val cacheDir = Files.createTempDirectory("puremail-save-all-err").toFile()
+            val emlTempDir = Files.createTempDirectory("puremail-save-all-err-eml").toFile()
+            val exporter =
+                BulkAttachmentExporter(
+                    scope = backgroundScope,
+                    mailRepository = repo,
+                    attachmentsCacheDirProvider = { cacheDir },
+                    emlTempRootDirProvider = { emlTempDir },
+                    touchAttachmentFile = {},
+                    defaultExportToDownloads = { _, filename, _ -> Result.success(filename) },
+                    ioDispatcher = testDispatcher,
+                )
             val vm =
                 ThreadViewModel(
                     mailRepository = repo,
@@ -2462,24 +2505,20 @@ class ThreadViewModelTest {
                     threadId = "thread-att-err",
                     mailboxId = "1",
                     ioDispatcher = testDispatcher,
+                    bulkAttachmentExporter = exporter,
                 )
             advanceUntilIdle()
 
-            val tempRoot = Files.createTempDirectory("puremail-save-all-err").toFile()
             try {
-                vm.events.test {
-                    vm.saveAllAttachments(
-                        emailId = email.id,
-                        tempDirectory = tempRoot.absolutePath,
-                        exportToDownloads = { _, filename, _ -> Result.success(filename) },
-                    )
+                vm.bulkAttachmentEvents.test {
+                    vm.saveAllAttachments(emailId = email.id)
                     advanceUntilIdle()
 
                     val event = awaitItem()
-                    assertTrue(
-                        "Expected error message event, got $event",
-                        event is ThreadEvent.ShowMessageRes || event is ThreadEvent.ShowMessage,
-                    )
+                    assertEquals(0, event.savedCount)
+                    assertEquals(2, event.failedCount)
+                    assertEquals("a.pdf", event.firstFailure?.filename)
+                    assertEquals(R.string.error_io, event.firstFailure?.error?.messageRes)
                     cancelAndIgnoreRemainingEvents()
                 }
 
@@ -2487,9 +2526,9 @@ class ThreadViewModelTest {
                     vm.uiState.value.savingAllAttachmentsEmailIds
                         .isEmpty(),
                 )
-                assertTrue(tempRoot.listFiles().orEmpty().isEmpty())
             } finally {
-                tempRoot.deleteRecursively()
+                cacheDir.deleteRecursively()
+                emlTempDir.deleteRecursively()
             }
         }
 }

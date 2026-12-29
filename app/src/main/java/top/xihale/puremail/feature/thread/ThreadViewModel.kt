@@ -12,7 +12,6 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -227,7 +226,7 @@ data class ThreadUiState(
     val isLoading: Boolean = true,
     val isPreparingPrint: Boolean = false,
     val isExportingSource: Boolean = false,
-    val savingAllAttachmentsEmailIds: Set<String> = emptySet(),
+    val bulkAttachmentExports: Map<String, BulkAttachmentExportProgress> = emptyMap(),
     val errorMessage: String? = null,
     @StringRes val errorMessageRes: Int? = null,
     val activeSheet: ThreadSheet? = null,
@@ -238,6 +237,7 @@ data class ThreadUiState(
     val latestEmail: EmailSummary? get() = emails.lastOrNull()
     val subject: String get() = latestEmail?.subject?.takeIf { it.isNotBlank() } ?: "(No subject)"
     val isFlagged: Boolean get() = emails.any { it.isFlagged }
+    val savingAllAttachmentsEmailIds: Set<String> get() = bulkAttachmentExports.keys
     val areAllEmailsExpanded: Boolean get() = emails.size > 1 && emails.all { it.id in expandedEmailIds }
     val displayItems: List<ThreadDisplayItem>
         get() =
@@ -257,7 +257,26 @@ class ThreadViewModel(
     val focusedEmailId: String? = null,
     private val ioDispatcher: CoroutineDispatcher = mailRepository.ioDispatcher,
     initiallyActive: Boolean = true,
+    bulkAttachmentExporter: BulkAttachmentExporter? = null,
 ) : ViewModel() {
+    private val resolvedBulkAttachmentExporter: BulkAttachmentExporter =
+        bulkAttachmentExporter
+            ?: BulkAttachmentExporter(
+                scope = mailRepository.applicationScope,
+                mailRepository = mailRepository,
+                attachmentsCacheDirProvider = {
+                    File(System.getProperty("java.io.tmpdir"), "puremail_attachments_cache")
+                },
+                emlTempRootDirProvider = {
+                    File(System.getProperty("java.io.tmpdir"), BulkAttachmentExporter.DIR_EML_BULK_SAVE)
+                },
+                touchAttachmentFile = {},
+                defaultExportToDownloads = { _, _, _ ->
+                    Result.failure(IllegalStateException("No attachment downloads exporter configured"))
+                },
+                ioDispatcher = ioDispatcher,
+            )
+
     private val _uiState =
         MutableStateFlow(
             ThreadUiState(
@@ -271,6 +290,9 @@ class ThreadViewModel(
     private val _events = MutableSharedFlow<ThreadEvent>(extraBufferCapacity = 16)
     val events: SharedFlow<ThreadEvent> = _events.asSharedFlow()
 
+    val bulkAttachmentEvents: SharedFlow<BulkAttachmentExportEvent>
+        get() = resolvedBulkAttachmentExporter.events
+
     val mailboxes: StateFlow<List<Mailbox>> = mailRepository.mailboxes
     val settings: StateFlow<UserSettings> = settingsRepository.settings
     val streamRules: StateFlow<List<StreamRule>> = mailRepository.streamRules
@@ -280,13 +302,31 @@ class ThreadViewModel(
     private var expandAllJob: Job? = null
     private var printJob: Job? = null
     private var exportSourceJob: Job? = null
-    private val saveAllAttachmentsJobs = mutableMapOf<String, Job>()
     private var isPageActive: Boolean = initiallyActive
     private var hasMarkedReadForCurrentVisit: Boolean = false
     private var pendingPermanentDeletedMessage: String = "Deleted forever"
 
     init {
         loadThread()
+        viewModelScope.launch {
+            resolvedBulkAttachmentExporter.activeExports.collect { active ->
+                val emailExports =
+                    buildMap {
+                        active.forEach { (key, progress) ->
+                            if (key is BulkAttachmentExportKey.Email) {
+                                put(key.emailId, progress)
+                            }
+                        }
+                    }
+                _uiState.update { state ->
+                    if (state.bulkAttachmentExports == emailExports) {
+                        state
+                    } else {
+                        state.copy(bulkAttachmentExports = emailExports)
+                    }
+                }
+            }
+        }
     }
 
     /**
@@ -1608,124 +1648,33 @@ class ThreadViewModel(
 
     fun saveAllAttachments(
         emailId: String,
-        tempDirectory: String,
-        exportToDownloads: suspend (sourcePath: String, filename: String, mimeType: String) -> Result<String>,
+        exportToDownloads: AttachmentDownloadsExporter? = null,
     ) {
-        if (saveAllAttachmentsJobs[emailId]?.isActive == true || emailId in _uiState.value.savingAllAttachmentsEmailIds) {
-            return
-        }
         val attachments =
             _uiState.value.bodies[emailId]
                 ?.attachments
                 .orEmpty()
         if (attachments.isEmpty()) return
-
-        _uiState.update { state ->
-            state.copy(savingAllAttachmentsEmailIds = state.savingAllAttachmentsEmailIds + emailId)
+        if (exportToDownloads != null) {
+            resolvedBulkAttachmentExporter.exportEmailAttachments(
+                emailId = emailId,
+                attachments = attachments,
+                exportToDownloads = exportToDownloads,
+            )
+        } else {
+            resolvedBulkAttachmentExporter.exportEmailAttachments(
+                emailId = emailId,
+                attachments = attachments,
+            )
         }
-        val job =
-            viewModelScope.launch {
-                val runDir = File(tempDirectory, "${emailId}_${System.nanoTime()}")
-                val extractedFiles = mutableListOf<File>()
-                try {
-                    val outcome =
-                        runSuspendCatching {
-                            withContext(ioDispatcher) {
-                                runDir.mkdirs()
-                                val extractedResults =
-                                    mailRepository.saveAttachments(
-                                        emailId = emailId,
-                                        indices = attachments.map { it.index },
-                                        directory = runDir.absolutePath,
-                                    )
-                                extractedResults.forEach { res ->
-                                    res.path?.takeIf { it.isNotBlank() }?.let { extractedFiles += File(it) }
-                                }
-                                val resultsByIndex = extractedResults.associateBy { it.index }
-                                var savedCount = 0
-                                var failedCount = 0
-                                for (attachment in attachments) {
-                                    val result = resultsByIndex[attachment.index]
-                                    val extractedPath = result?.path
-                                    if (result == null || extractedPath.isNullOrBlank() || result.error != null) {
-                                        failedCount++
-                                        continue
-                                    }
-                                    val exported =
-                                        try {
-                                            exportToDownloads(
-                                                extractedPath,
-                                                attachment.filename,
-                                                attachment.mimeType,
-                                            )
-                                        } catch (cancelled: CancellationException) {
-                                            throw cancelled
-                                        } catch (err: Throwable) {
-                                            Result.failure(err)
-                                        }
-                                    exported
-                                        .onSuccess {
-                                            savedCount++
-                                        }.onFailure { err ->
-                                            Log.w(
-                                                TAG,
-                                                "Failed to save attachment ${attachment.filename} to Downloads: ${err.message}",
-                                                err,
-                                            )
-                                            failedCount++
-                                        }
-                                }
-                                savedCount to failedCount
-                            }
-                        }
+    }
 
-                    outcome
-                        .onSuccess { (savedCount, failedCount) ->
-                            when {
-                                savedCount > 0 && failedCount == 0 -> {
-                                    _events.tryEmit(
-                                        ThreadEvent.ShowPluralRes(
-                                            resId = R.plurals.attach_saved_all_to_downloads,
-                                            quantity = savedCount,
-                                            formatArgs = listOf(savedCount),
-                                        ),
-                                    )
-                                }
+    fun cancelSaveAllAttachments(emailId: String) {
+        resolvedBulkAttachmentExporter.cancel(BulkAttachmentExportKey.Email(emailId))
+    }
 
-                                savedCount > 0 && failedCount > 0 -> {
-                                    _events.tryEmit(
-                                        ThreadEvent.ShowPluralRes(
-                                            resId = R.plurals.attach_saved_all_partial,
-                                            quantity = savedCount,
-                                            formatArgs = listOf(savedCount, failedCount),
-                                        ),
-                                    )
-                                }
-
-                                else -> {
-                                    _events.tryEmit(
-                                        ThreadEvent.ShowMessageRes(
-                                            resId = R.string.attach_error_save_all_failed,
-                                        ),
-                                    )
-                                }
-                            }
-                        }.onFailure { err ->
-                            Log.w(TAG, "Batch attachment save failed for email $emailId: ${err.message}", err)
-                            emitError(err, R.string.attach_error_save_all_failed)
-                        }
-                } finally {
-                    withContext(NonCancellable + ioDispatcher) {
-                        extractedFiles.forEach { file -> runCatching { file.delete() } }
-                        runCatching { runDir.deleteRecursively() }
-                    }
-                    saveAllAttachmentsJobs.remove(emailId)
-                    _uiState.update { state ->
-                        state.copy(savingAllAttachmentsEmailIds = state.savingAllAttachmentsEmailIds - emailId)
-                    }
-                }
-            }
-        saveAllAttachmentsJobs[emailId] = job
+    fun retrySaveAllAttachments(emailId: String) {
+        resolvedBulkAttachmentExporter.retryFailed(BulkAttachmentExportKey.Email(emailId))
     }
 
     fun printMessage(emailId: String) {
@@ -1868,6 +1817,7 @@ class ThreadViewModel(
             mailboxId: String,
             focusedEmailId: String? = null,
             initiallyActive: Boolean = true,
+            bulkAttachmentExporter: BulkAttachmentExporter? = null,
         ): ViewModelProvider.Factory =
             viewModelFactory {
                 initializer {
@@ -1878,6 +1828,7 @@ class ThreadViewModel(
                         mailboxId = mailboxId,
                         focusedEmailId = focusedEmailId,
                         initiallyActive = initiallyActive,
+                        bulkAttachmentExporter = bulkAttachmentExporter,
                     )
                 }
             }

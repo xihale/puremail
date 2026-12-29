@@ -93,6 +93,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -213,7 +214,6 @@ import top.xihale.puremail.util.ClipboardUtils
 import top.xihale.puremail.util.ExtractedVerificationCode
 import top.xihale.puremail.util.VerificationCodeExtractor
 import top.xihale.puremail.util.runSuspendCatching
-import top.xihale.puremail.util.saveToDownloads
 import java.io.File
 
 /**
@@ -242,6 +242,7 @@ fun ThreadScreen(
     showUndoSnackbar: Boolean = showBackButton,
     isActivePage: Boolean = true,
     onTriageActionCompleted: ((ThreadTriageAction) -> Unit)? = null,
+    bulkAttachmentExporter: BulkAttachmentExporter? = null,
     viewModel: ThreadViewModel =
         viewModel(
             key = if (focusedEmailId != null) "${threadId}_${mailboxId}_$focusedEmailId" else "${threadId}_$mailboxId",
@@ -253,6 +254,12 @@ fun ThreadScreen(
                     mailboxId = mailboxId,
                     focusedEmailId = focusedEmailId,
                     initiallyActive = isActivePage,
+                    bulkAttachmentExporter =
+                        bulkAttachmentExporter
+                            ?: (LocalContext.current.applicationContext as? top.xihale.puremail.PureMailApp)
+                                ?.container
+                                ?.takeIf { it.mailRepository === mailRepository }
+                                ?.bulkAttachmentExporter,
                 ),
         ),
 ) {
@@ -309,6 +316,23 @@ fun ThreadScreen(
 
     LaunchedEffect(viewModel, isActivePage) {
         viewModel.setPageActive(isActivePage)
+    }
+
+    val currentThreadEmailIds by rememberUpdatedState(
+        uiState.emails.mapTo(mutableSetOf()) { it.id },
+    )
+
+    LaunchedEffect(viewModel) {
+        viewModel.bulkAttachmentEvents.collect { event ->
+            val emailKey = event.key as? BulkAttachmentExportKey.Email ?: return@collect
+            if (emailKey.emailId !in currentThreadEmailIds) return@collect
+            showBulkAttachmentExportSnackbar(
+                event = event,
+                resources = resources,
+                snackbarHostState = snackbarHostState,
+                onRetry = { viewModel.retrySaveAllAttachments(emailKey.emailId) },
+            )
+        }
     }
 
     LaunchedEffect(viewModel) {
@@ -1050,23 +1074,9 @@ fun ThreadScreen(
                                                 }
                                             },
                                             onOpenAttachment = { attachment -> onOpenAttachment(email.id, attachment) },
-                                            isSavingAllAttachments = email.id in uiState.savingAllAttachmentsEmailIds,
-                                            onSaveAllAttachments = {
-                                                val appContext = context.applicationContext
-                                                val tempDir = File(appContext.cacheDir, "attachments_bulk_save")
-                                                viewModel.saveAllAttachments(
-                                                    emailId = email.id,
-                                                    tempDirectory = tempDir.absolutePath,
-                                                    exportToDownloads = { sourcePath, filename, mimeType ->
-                                                        saveToDownloads(
-                                                            context = appContext,
-                                                            sourcePath = sourcePath,
-                                                            filename = filename,
-                                                            mimeType = mimeType,
-                                                        ).map { (displayName, _) -> displayName }
-                                                    },
-                                                )
-                                            },
+                                            bulkAttachmentExportProgress = uiState.bulkAttachmentExports[email.id],
+                                            onSaveAllAttachments = { viewModel.saveAllAttachments(email.id) },
+                                            onCancelSaveAllAttachments = { viewModel.cancelSaveAllAttachments(email.id) },
                                             onReply = { onReply(email.id, false) },
                                             onReplyAll = { onReply(email.id, true) },
                                             primaryReplyAction = primaryReplyAction,
@@ -1671,8 +1681,9 @@ internal fun MessageCard(
     onAnswerInvite: (String) -> Unit,
     onAddToCalendar: (ParsedCalendarEvent) -> Unit = {},
     onOpenAttachment: (Attachment) -> Unit,
-    isSavingAllAttachments: Boolean = false,
+    bulkAttachmentExportProgress: BulkAttachmentExportProgress? = null,
     onSaveAllAttachments: () -> Unit = {},
+    onCancelSaveAllAttachments: () -> Unit = {},
     onReply: () -> Unit,
     onReplyAll: () -> Unit,
     onForward: () -> Unit,
@@ -2755,8 +2766,9 @@ internal fun MessageCard(
                                     if (loadedBody.attachments.size >= 2) {
                                         MessageAttachmentsHeader(
                                             attachments = loadedBody.attachments,
-                                            isSavingAll = isSavingAllAttachments,
+                                            exportProgress = bulkAttachmentExportProgress,
                                             onSaveAll = onSaveAllAttachments,
+                                            onCancelSaveAll = onCancelSaveAllAttachments,
                                             horizontalPadding = 16.dp,
                                         )
                                     }
