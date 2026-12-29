@@ -1863,3 +1863,53 @@ val Icons.Outlined.PushPin: ImageVector
         return _outlined_PushPin!!
     }
 private var _outlined_PushPin: ImageVector? = null
+
+val Icons.Outlined.Outbox: ImageVector
+    get() {
+        if (_outlined_Outbox != null) return _outlined_Outbox!!
+        _outlined_Outbox =
+            materialIcon(name = "Outlined.Outbox") {
+                materialPath {
+                    moveTo(11.0f, 14.0f)
+                    horizontalLineToRelative(2.0f)
+                    verticalLineToRelative(-3.0f)
+                    horizontalLineToRelative(3.0f)
+                    lineToRelative(-4.0f, -4.0f)
+                    lineToRelative(-4.0f, 4.0f)
+                    horizontalLineToRelative(3.0f)
+                    close()
+                }
+                materialPath {
+                    moveTo(19.0f, 3.0f)
+                    horizontalLineTo(5.0f)
+                    curveTo(3.9f, 3.0f, 3.0f, 3.9f, 3.0f, 5.0f)
+                    verticalLineToRelative(14.0f)
+                    curveToRelative(0.0f, 1.1f, 0.9f, 2.0f, 2.0f, 2.0f)
+                    horizontalLineToRelative(14.0f)
+                    curveToRelative(1.1f, 0.0f, 2.0f, -0.9f, 2.0f, -2.0f)
+                    verticalLineTo(5.0f)
+                    curveTo(21.0f, 3.9f, 20.1f, 3.0f, 19.0f, 3.0f)
+                    close()
+                    moveTo(19.0f, 19.0f)
+                    horizontalLineTo(5.0f)
+                    verticalLineToRelative(-3.0f)
+                    horizontalLineToRelative(3.02f)
+                    curveToRelative(0.91f, 1.21f, 2.35f, 2.0f, 3.98f, 2.0f)
+                    reflectiveCurveToRelative(3.06f, -0.79f, 3.98f, -2.0f)
+                    horizontalLineTo(19.0f)
+                    verticalLineTo(19.0f)
+                    close()
+                    moveTo(19.0f, 14.0f)
+                    horizontalLineToRelative(-4.18f)
+                    curveToRelative(-0.41f, 1.16f, -1.51f, 2.0f, -2.82f, 2.0f)
+                    reflectiveCurveToRelative(-2.4f, -0.84f, -2.82f, -2.0f)
+                    horizontalLineTo(5.0f)
+                    verticalLineTo(5.0f)
+                    horizontalLineToRelative(14.0f)
+                    verticalLineTo(14.0f)
+                    close()
+                }
+            }
+        return _outlined_Outbox!!
+    }
+private var _outlined_Outbox: ImageVector? = null

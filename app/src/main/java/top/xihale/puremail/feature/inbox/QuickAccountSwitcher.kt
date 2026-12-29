@@ -1,5 +1,6 @@
 package top.xihale.puremail.feature.inbox
 
+import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -162,6 +163,14 @@ internal fun buildAccountSwitcherTargets(
     return targets
 }
 
+@StringRes
+internal fun quickSwitchCrossAccountLabelRes(scope: ThreadScope): Int =
+    if (scope is ThreadScope.Unified) {
+        R.string.drawer_unified_inbox
+    } else {
+        R.string.inbox_cd_all_accounts
+    }
+
 internal fun isAccountTargetSelected(
     target: QuickSwitchTarget,
     currentScope: ThreadScope,
@@ -304,7 +313,7 @@ internal fun QuickSwitchAccountAvatarButton(
 
     val currentAccountLabel =
         when {
-            isUnifiedScope && targets.size > 1 -> stringResource(R.string.drawer_unified_inbox)
+            isUnifiedScope && targets.size > 1 -> stringResource(quickSwitchCrossAccountLabelRes(currentScope))
             activeAccount != null -> activeAccount.displayName.takeIf { it.isNotBlank() } ?: activeAccount.email
             else -> null
         }

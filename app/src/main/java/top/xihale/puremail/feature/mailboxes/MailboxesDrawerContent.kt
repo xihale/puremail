@@ -92,6 +92,7 @@ import top.xihale.puremail.ui.icons.HelpOutline
 import top.xihale.puremail.ui.icons.Inbox
 import top.xihale.puremail.ui.icons.MarkEmailRead
 import top.xihale.puremail.ui.icons.NotificationsOff
+import top.xihale.puremail.ui.icons.Outbox
 import top.xihale.puremail.ui.icons.ReportGmailerrorred
 import top.xihale.puremail.ui.icons.Schedule
 import top.xihale.puremail.ui.icons.StarOutline
@@ -130,6 +131,7 @@ fun MailboxesDrawerContent(
     mutedCount: Int = 0,
     outboxCount: Int = 0,
     failedSendCount: Int = 0,
+    localFallbackDraftsCount: Int = 0,
     onOpenOutbox: (() -> Unit)? = null,
     onCreateMailbox: (suspend (accountId: String, name: String, parentMailboxId: String?) -> Result<Unit>)? = null,
     onRenameMailbox: (suspend (mailboxId: String, newName: String) -> Result<Unit>)? = null,
@@ -142,10 +144,10 @@ fun MailboxesDrawerContent(
                 .sumOf { it.unreadCount }
         }
     val unifiedDraftsCount =
-        remember(mailboxes) {
+        remember(mailboxes, localFallbackDraftsCount) {
             mailboxes
                 .filter { it.role == MailboxRole.DRAFTS }
-                .sumOf { it.totalCount }
+                .sumOf { it.totalCount } + localFallbackDraftsCount
         }
 
     val mailboxesByAccount =
@@ -205,44 +207,46 @@ fun MailboxesDrawerContent(
                     )
                 }
 
-                item(key = "unified_starred", contentType = "unified_smart_scope") {
-                    DrawerRowItem(
-                        label = stringResource(R.string.mailbox_role_flagged),
-                        icon = Icons.Outlined.StarOutline,
-                        selected = selectedScope is ThreadScope.UnifiedStarred,
-                        unreadCount = starredCount,
-                        onClick = { onSelectScope(ThreadScope.UnifiedStarred) },
-                    )
-                }
+                if (accounts.size > 1) {
+                    item(key = "unified_starred", contentType = "unified_smart_scope") {
+                        DrawerRowItem(
+                            label = stringResource(R.string.mailbox_role_flagged),
+                            icon = Icons.Outlined.StarOutline,
+                            selected = selectedScope is ThreadScope.UnifiedStarred,
+                            unreadCount = starredCount,
+                            onClick = { onSelectScope(ThreadScope.UnifiedStarred) },
+                        )
+                    }
 
-                item(key = "unified_sent", contentType = "unified_smart_scope") {
-                    DrawerRowItem(
-                        label = stringResource(R.string.mailbox_role_sent),
-                        icon = Icons.AutoMirrored.Outlined.Send,
-                        selected = selectedScope is ThreadScope.UnifiedSent,
-                        unreadCount = 0,
-                        onClick = { onSelectScope(ThreadScope.UnifiedSent) },
-                    )
-                }
+                    item(key = "unified_sent", contentType = "unified_smart_scope") {
+                        DrawerRowItem(
+                            label = stringResource(R.string.mailbox_role_sent),
+                            icon = Icons.AutoMirrored.Outlined.Send,
+                            selected = selectedScope is ThreadScope.UnifiedSent,
+                            unreadCount = 0,
+                            onClick = { onSelectScope(ThreadScope.UnifiedSent) },
+                        )
+                    }
 
-                item(key = "unified_drafts", contentType = "unified_smart_scope") {
-                    DrawerRowItem(
-                        label = stringResource(R.string.mailbox_role_drafts),
-                        icon = Icons.Outlined.Drafts,
-                        selected = selectedScope is ThreadScope.UnifiedDrafts,
-                        unreadCount = unifiedDraftsCount,
-                        onClick = { onSelectScope(ThreadScope.UnifiedDrafts) },
-                    )
-                }
+                    item(key = "unified_drafts", contentType = "unified_smart_scope") {
+                        DrawerRowItem(
+                            label = stringResource(R.string.mailbox_role_drafts),
+                            icon = Icons.Outlined.Drafts,
+                            selected = selectedScope is ThreadScope.UnifiedDrafts,
+                            unreadCount = unifiedDraftsCount,
+                            onClick = { onSelectScope(ThreadScope.UnifiedDrafts) },
+                        )
+                    }
 
-                item(key = "unified_all_mail", contentType = "unified_smart_scope") {
-                    DrawerRowItem(
-                        label = stringResource(R.string.mailbox_role_all),
-                        icon = Icons.Outlined.Email,
-                        selected = selectedScope is ThreadScope.UnifiedAllMail,
-                        unreadCount = 0,
-                        onClick = { onSelectScope(ThreadScope.UnifiedAllMail) },
-                    )
+                    item(key = "unified_all_mail", contentType = "unified_smart_scope") {
+                        DrawerRowItem(
+                            label = stringResource(R.string.mailbox_role_all),
+                            icon = Icons.Outlined.Email,
+                            selected = selectedScope is ThreadScope.UnifiedAllMail,
+                            unreadCount = 0,
+                            onClick = { onSelectScope(ThreadScope.UnifiedAllMail) },
+                        )
+                    }
                 }
 
                 item(key = "virtual_snoozed", contentType = "virtual_snoozed") {
@@ -269,7 +273,7 @@ fun MailboxesDrawerContent(
                     item(key = "virtual_outbox", contentType = "virtual_outbox") {
                         DrawerRowItem(
                             label = stringResource(R.string.drawer_outbox),
-                            icon = Icons.AutoMirrored.Outlined.Send,
+                            icon = Icons.Outlined.Outbox,
                             selected = false,
                             unreadCount = outboxCount,
                             badgeColorOverride =

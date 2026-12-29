@@ -396,6 +396,8 @@ data class ComposeImageSizeSheetState(
     val selectedPreset: ComposeImageSizePreset,
     val recommendedPreset: ComposeImageSizePreset?,
     val options: List<ComposeImageSizeOption>,
+    val isOverLimitRecovery: Boolean,
+    val isComputing: Boolean = false,
 )
 
 @Immutable
@@ -444,6 +446,7 @@ data class ComposeUiState(
     val stagingAttachments: List<StagingAttachment> = emptyList(),
     val imageSizePreset: ComposeImageSizePreset = ComposeImageSizePreset.ACTUAL,
     val imageSizeSheetState: ComposeImageSizeSheetState? = null,
+    val isApplyingImageSizePreset: Boolean = false,
     val missingAttachmentNames: List<String> = emptyList(),
     val isRetryingAttachments: Boolean = false,
     val inReplyToEmailId: String? = null,
@@ -3778,6 +3781,8 @@ class ComposeViewModel(
                         selectedPreset = selectedPreset,
                         recommendedPreset = currentRecommended,
                         options = initialOptions,
+                        isOverLimitRecovery = isRecovery,
+                        isComputing = initialOptions.any { opt -> opt.isEstimated },
                     ),
             )
         }
@@ -3807,6 +3812,7 @@ class ComposeViewModel(
                                 selectedPreset = if (isRecovery && recommended != null) recommended else sheet.selectedPreset,
                                 recommendedPreset = recommended,
                                 options = exactOptions,
+                                isComputing = false,
                             ),
                     )
                 }
@@ -3829,7 +3835,12 @@ class ComposeViewModel(
         imageSizeApplyJob?.cancel()
 
         val records = collectCompressibleRecords(compressibleAttachments, state.attachmentSizes, pendingSnapshot)
-        _uiState.update { it.copy(imageSizeSheetState = null) }
+        _uiState.update {
+            it.copy(
+                imageSizeSheetState = null,
+                isApplyingImageSizePreset = true,
+            )
+        }
 
         imageSizeApplyJob =
             viewModelScope.launch {
@@ -3876,6 +3887,7 @@ class ComposeViewModel(
 
                 val newTotalBytes = updatedAttachments.sumOf { updatedSizes[it.path] ?: 0L }
                 if (newTotalBytes > MAX_COMPOSE_ATTACHMENT_BYTES) {
+                    _uiState.update { it.copy(isApplyingImageSizePreset = false) }
                     if (pendingOverLimitImages.isNotEmpty()) {
                         evaluateOverLimitRecovery()
                     }
@@ -3893,6 +3905,7 @@ class ComposeViewModel(
                         attachmentSizes = updatedSizes,
                         imageSizePreset = preset,
                         imageSizeSheetState = null,
+                        isApplyingImageSizePreset = false,
                         hasUnsavedChanges = true,
                         draftSaveStatus = clearedDraftSaveStatus(current.draftSaveStatus),
                         error = if (clearLimitError) null else current.error,
@@ -4029,6 +4042,8 @@ class ComposeViewModel(
                                 selectedPreset = recommended,
                                 recommendedPreset = recommended,
                                 options = exactOptions,
+                                isOverLimitRecovery = true,
+                                isComputing = false,
                             ),
                     )
                 }

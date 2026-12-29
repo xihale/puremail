@@ -9,6 +9,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import top.xihale.puremail.R
 import top.xihale.puremail.core.Account
 import top.xihale.puremail.core.Authentication
 import top.xihale.puremail.core.FakeMailCoreGateway
@@ -145,4 +146,22 @@ class AccountSwitcherTest {
             vm.dismissSheet()
             assertNull(vm.uiState.value.activeSheet)
         }
+
+    @Test
+    fun crossAccountScopesUseUnifiedIndicatorAndAccurateTalkBackLabels() {
+        assertTrue(ThreadScope.Unified.isCrossAccount)
+        assertTrue(ThreadScope.UnifiedStarred.isCrossAccount)
+        assertTrue(ThreadScope.UnifiedSent.isCrossAccount)
+        assertTrue(ThreadScope.UnifiedDrafts.isCrossAccount)
+        assertTrue(ThreadScope.UnifiedAllMail.isCrossAccount)
+        assertTrue(ThreadScope.Snoozed.isCrossAccount)
+        assertTrue(ThreadScope.Muted.isCrossAccount)
+        assertFalse(ThreadScope.Mailbox("mb_inbox_1").isCrossAccount)
+
+        assertEquals(R.string.drawer_unified_inbox, quickSwitchCrossAccountLabelRes(ThreadScope.Unified))
+        assertEquals(R.string.inbox_cd_all_accounts, quickSwitchCrossAccountLabelRes(ThreadScope.UnifiedStarred))
+        assertEquals(R.string.inbox_cd_all_accounts, quickSwitchCrossAccountLabelRes(ThreadScope.UnifiedSent))
+        assertEquals(R.string.inbox_cd_all_accounts, quickSwitchCrossAccountLabelRes(ThreadScope.UnifiedDrafts))
+        assertEquals(R.string.inbox_cd_all_accounts, quickSwitchCrossAccountLabelRes(ThreadScope.UnifiedAllMail))
+    }
 }
