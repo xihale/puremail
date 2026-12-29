@@ -923,6 +923,19 @@ func (m *Manager) SyncUserStaggered(
 	m.syncUser(parentCtx, userID, accounts, onWakeup, delayFn)
 }
 
+func watchersMatchDesired(existing map[string]watcherEntry, desired map[string]AccountSpec) bool {
+	if len(existing) != len(desired) {
+		return false
+	}
+	for accID, spec := range desired {
+		entry, ok := existing[accID]
+		if !ok || entry.spec != spec {
+			return false
+		}
+	}
+	return true
+}
+
 func (m *Manager) syncUser(
 	parentCtx context.Context,
 	userID string,
@@ -930,18 +943,32 @@ func (m *Manager) syncUser(
 	onWakeup WakeupHandler,
 	delayFn func() time.Duration,
 ) {
-	desired := make(map[string]AccountSpec, len(accounts))
-	for _, spec := range accounts {
-		if strings.TrimSpace(spec.AccountID) == "" || strings.TrimSpace(spec.Host) == "" {
-			continue
+	var desired map[string]AccountSpec
+	if len(accounts) > 0 {
+		desired = make(map[string]AccountSpec, len(accounts))
+		for _, spec := range accounts {
+			if strings.TrimSpace(spec.AccountID) == "" || strings.TrimSpace(spec.Host) == "" {
+				continue
+			}
+			desired[spec.AccountID] = spec
 		}
-		desired[spec.AccountID] = spec
+	}
+
+	m.mu.RLock()
+	unchanged := watchersMatchDesired(m.watchers[userID], desired)
+	m.mu.RUnlock()
+	if unchanged {
+		return
 	}
 
 	var toCancel []context.CancelFunc
 
 	m.mu.Lock()
 	existing := m.watchers[userID]
+	if watchersMatchDesired(existing, desired) {
+		m.mu.Unlock()
+		return
+	}
 	if len(desired) == 0 {
 		for _, entry := range existing {
 			toCancel = append(toCancel, entry.cancel)
