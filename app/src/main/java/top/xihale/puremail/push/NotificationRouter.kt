@@ -13,6 +13,7 @@ import top.xihale.puremail.core.DigestEnqueueItem
 import top.xihale.puremail.core.DueReminder
 import top.xihale.puremail.core.NewMessage
 import top.xihale.puremail.core.StreamNotificationState
+import top.xihale.puremail.core.StreamRuleIndex
 import top.xihale.puremail.core.StreamStateKey
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SettingsRepository
@@ -128,6 +129,7 @@ class NotificationRouter internal constructor(
                     }
                 val accountsById = accounts.associateBy { it.id }
                 val streamRules = mailRepository.listStreamRules(accountId = null)
+                val streamRuleIndex = StreamRuleIndex.from(streamRules)
 
                 val preloadKeys =
                     pending
@@ -151,6 +153,7 @@ class NotificationRouter internal constructor(
                 }
 
                 val dirtyStreamStates = LinkedHashMap<Pair<String, String>, StreamNotificationState>()
+                val dirtyBurstEmailIds = HashMap<Pair<String, String>, LinkedHashSet<String>>()
                 val pendingCoalescedPosts = LinkedHashMap<Pair<String, String>, PendingCoalescedPost>()
                 val digestItemsToEnqueue = mutableListOf<DigestEnqueueItem>()
                 val acknowledgedIds = mutableListOf<String>()
@@ -179,7 +182,7 @@ class NotificationRouter internal constructor(
                             nowMs = nowMs,
                             currentHour = currentHour,
                             sdkInt = Build.VERSION.SDK_INT,
-                            streamRules = streamRules,
+                            streamRuleIndex = streamRuleIndex,
                         )
 
                     when (decision) {
@@ -215,12 +218,18 @@ class NotificationRouter internal constructor(
                                     subject = subject,
                                     reset = decision.isInitialAlert,
                                 )
-                            val burstEmailIds =
-                                updateBurstEmailIds(
-                                    existing = baseState?.burstEmailIds.orEmpty(),
-                                    emailId = message.email.id,
-                                    reset = decision.isInitialAlert,
-                                )
+                            val burstEmailIdSet =
+                                dirtyBurstEmailIds.getOrPut(stateKey) {
+                                    LinkedHashSet<String>().apply {
+                                        if (!decision.isInitialAlert) {
+                                            baseState?.burstEmailIds?.let(::addAll)
+                                        }
+                                    }
+                                }
+                            if (decision.isInitialAlert) {
+                                burstEmailIdSet.clear()
+                            }
+                            burstEmailIdSet.add(message.email.id)
                             val updatedState =
                                 StreamNotificationState(
                                     accountId = msgAccountId,
@@ -235,7 +244,7 @@ class NotificationRouter internal constructor(
                                     burstCount = decision.burstCount,
                                     summaryNotificationId = decision.summaryNotificationId,
                                     recentSubjects = recentLines,
-                                    burstEmailIds = burstEmailIds,
+                                    burstEmailIds = emptyList(),
                                 )
                             streamStatesByKey[stateKey] = updatedState
                             dirtyStreamStates[stateKey] = updatedState
@@ -292,8 +301,17 @@ class NotificationRouter internal constructor(
                 }
 
                 if (dirtyStreamStates.isNotEmpty() || digestItemsToEnqueue.isNotEmpty()) {
+                    val streamStatesToPersist =
+                        dirtyStreamStates.map { (stateKey, state) ->
+                            val burstSet = dirtyBurstEmailIds[stateKey]
+                            if (burstSet != null) {
+                                state.copy(burstEmailIds = burstSet.toList())
+                            } else {
+                                state
+                            }
+                        }
                     mailRepository.persistNotificationRoutingBatch(
-                        streamStates = dirtyStreamStates.values.toList(),
+                        streamStates = streamStatesToPersist,
                         digestItems = digestItemsToEnqueue,
                     )
                 }
@@ -418,17 +436,6 @@ class NotificationRouter internal constructor(
                 listOf(subject)
             } else {
                 (listOf(subject) + existing).take(MAX_RECENT_SUBJECTS)
-            }
-
-        internal fun updateBurstEmailIds(
-            existing: List<String>,
-            emailId: String,
-            reset: Boolean,
-        ): List<String> =
-            if (reset) {
-                listOf(emailId)
-            } else {
-                (existing + emailId).distinct()
             }
     }
 }
