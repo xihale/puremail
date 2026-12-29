@@ -35,7 +35,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -43,11 +45,11 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextField
-import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -56,12 +58,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
@@ -101,7 +105,17 @@ import top.xihale.puremail.feature.mailboxes.mailboxIconFor
 import top.xihale.puremail.navigation.PureMailWindowHost
 import top.xihale.puremail.shouldSecureWindow
 import top.xihale.puremail.theme.OpenMailboxSpacing
+import top.xihale.puremail.ui.components.StationeryIconButton
+import top.xihale.puremail.ui.components.StationeryInputShape
+import top.xihale.puremail.ui.components.StationeryMinTouchTarget
+import top.xihale.puremail.ui.components.StationeryPaperCard
+import top.xihale.puremail.ui.components.StationeryTileShape
 import top.xihale.puremail.ui.components.iconRes
+import top.xihale.puremail.ui.components.stationeryTextFieldColors
+import top.xihale.puremail.ui.components.thingsOnTodayYellowContainerColor
+import top.xihale.puremail.ui.components.thingsPaperBorder
+import top.xihale.puremail.ui.components.thingsTodayYellowColor
+import top.xihale.puremail.ui.components.thingsTodayYellowContainerColor
 import top.xihale.puremail.util.runSuspendCatching
 import java.time.Instant
 import java.time.ZoneId
@@ -194,13 +208,101 @@ class PureMailWidgetConfigActivity : FragmentActivity() {
     }
 }
 
-private sealed interface SelectedWidgetScope {
+internal sealed interface SelectedWidgetScope {
     data object Unified : SelectedWidgetScope
 
     data class Folder(
         val accountId: String,
         val mailboxId: String,
     ) : SelectedWidgetScope
+}
+
+internal data class InitialWidgetConfigState(
+    val scope: SelectedWidgetScope,
+    val labelText: String,
+    val hasCustomLabel: Boolean,
+    val folderWasRemoved: Boolean,
+)
+
+internal fun resolveInitialWidgetConfigState(
+    existingConfig: WidgetScopeConfig,
+    accounts: List<Account>,
+    mailboxes: List<Mailbox>,
+    unifiedDefaultLabel: String,
+    mailboxDisplayNameResolver: (Mailbox) -> String,
+    scopedTitleFormat: (accountLabel: String, folderLabel: String) -> String,
+): InitialWidgetConfigState {
+    if (existingConfig.scopeType == WidgetScopeType.MAILBOX) {
+        val matchedMailbox =
+            existingConfig.mailboxId
+                ?.takeIf { it.isNotBlank() }
+                ?.let { targetId -> mailboxes.firstOrNull { it.id == targetId && it.selectable } }
+        val matchedAccount =
+            matchedMailbox?.let { mb -> accounts.firstOrNull { it.id == mb.accountId } }
+        if (matchedMailbox != null && matchedAccount != null) {
+            val defaultTitle =
+                PureMailWidgetUpdater.formatDefaultScopeTitle(
+                    account = matchedAccount,
+                    mailbox = matchedMailbox,
+                    mailboxName = mailboxDisplayNameResolver(matchedMailbox),
+                    scopedTitleFormat = scopedTitleFormat,
+                )
+            val existingTitle = existingConfig.customTitle.trim()
+            return if (existingTitle.isNotEmpty()) {
+                InitialWidgetConfigState(
+                    scope = SelectedWidgetScope.Folder(accountId = matchedAccount.id, mailboxId = matchedMailbox.id),
+                    labelText = existingTitle,
+                    hasCustomLabel = existingTitle != defaultTitle,
+                    folderWasRemoved = false,
+                )
+            } else {
+                InitialWidgetConfigState(
+                    scope = SelectedWidgetScope.Folder(accountId = matchedAccount.id, mailboxId = matchedMailbox.id),
+                    labelText = defaultTitle,
+                    hasCustomLabel = false,
+                    folderWasRemoved = false,
+                )
+            }
+        }
+        return InitialWidgetConfigState(
+            scope = SelectedWidgetScope.Unified,
+            labelText = unifiedDefaultLabel,
+            hasCustomLabel = false,
+            folderWasRemoved = true,
+        )
+    }
+
+    val existingTitle = existingConfig.customTitle.trim()
+    return if (existingTitle.isNotEmpty()) {
+        InitialWidgetConfigState(
+            scope = SelectedWidgetScope.Unified,
+            labelText = existingTitle,
+            hasCustomLabel = existingTitle != unifiedDefaultLabel,
+            folderWasRemoved = false,
+        )
+    } else {
+        InitialWidgetConfigState(
+            scope = SelectedWidgetScope.Unified,
+            labelText = unifiedDefaultLabel,
+            hasCustomLabel = false,
+            folderWasRemoved = false,
+        )
+    }
+}
+
+internal suspend fun executeWidgetConfigSave(
+    persist: suspend () -> Unit,
+    onSuccess: () -> Unit,
+    onFailure: (Throwable) -> Unit,
+): Boolean {
+    val result = runSuspendCatching { persist() }
+    return if (result.isSuccess) {
+        onSuccess()
+        true
+    } else {
+        onFailure(result.exceptionOrNull() ?: IllegalStateException("Widget save failed"))
+        false
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -220,12 +322,50 @@ private fun PureMailWidgetConfigScreen(
     val mailboxes by container.mailRepository.mailboxes.collectAsStateWithLifecycle()
     val settings by container.settingsRepository.settings.collectAsStateWithLifecycle()
 
-    var isInitializing by remember { mutableStateOf(true) }
+    var hasInitialized by rememberSaveable(appWidgetId) { mutableStateOf(false) }
+    var selectedScopeTypeName by rememberSaveable(appWidgetId) { mutableStateOf(WidgetScopeType.UNIFIED.name) }
+    var selectedAccountId by rememberSaveable(appWidgetId) { mutableStateOf<String?>(null) }
+    var selectedMailboxId by rememberSaveable(appWidgetId) { mutableStateOf<String?>(null) }
+    var labelText by rememberSaveable(appWidgetId) { mutableStateOf("") }
+    var hasCustomLabel by rememberSaveable(appWidgetId) { mutableStateOf(false) }
+    var showDeletedFolderNotice by rememberSaveable(appWidgetId) { mutableStateOf(false) }
+    var hasSaveError by rememberSaveable(appWidgetId) { mutableStateOf(false) }
+
+    var isInitializing by remember(appWidgetId) {
+        mutableStateOf(!hasInitialized || !container.mailRepository.isBooted.value)
+    }
     var isSaving by remember { mutableStateOf(false) }
-    var selectedScope by remember { mutableStateOf<SelectedWidgetScope>(SelectedWidgetScope.Unified) }
-    var labelText by remember { mutableStateOf("") }
-    var hasCustomLabel by remember { mutableStateOf(false) }
+    var isLoadingPreview by remember { mutableStateOf(false) }
     var previewThreads by remember { mutableStateOf<List<WidgetThreadItem>>(emptyList()) }
+
+    val selectedScope: SelectedWidgetScope =
+        if (selectedScopeTypeName == WidgetScopeType.MAILBOX.name &&
+            !selectedAccountId.isNullOrBlank() &&
+            !selectedMailboxId.isNullOrBlank()
+        ) {
+            SelectedWidgetScope.Folder(
+                accountId = selectedAccountId!!,
+                mailboxId = selectedMailboxId!!,
+            )
+        } else {
+            SelectedWidgetScope.Unified
+        }
+
+    fun updateSelectedScope(scope: SelectedWidgetScope) {
+        when (scope) {
+            SelectedWidgetScope.Unified -> {
+                selectedScopeTypeName = WidgetScopeType.UNIFIED.name
+                selectedAccountId = null
+                selectedMailboxId = null
+            }
+
+            is SelectedWidgetScope.Folder -> {
+                selectedScopeTypeName = WidgetScopeType.MAILBOX.name
+                selectedAccountId = scope.accountId
+                selectedMailboxId = scope.mailboxId
+            }
+        }
+    }
 
     val unifiedDefaultLabel = stringResource(R.string.widget_config_all_inboxes_title)
 
@@ -254,12 +394,16 @@ private fun PureMailWidgetConfigScreen(
             }
         }
 
-    // Boot repository (if needed) and load any existing scope configuration for reconfiguration.
+    // Boot repository (if needed) and hydrate persisted configuration only on first initialization.
     LaunchedEffect(appWidgetId) {
-        withContext(Dispatchers.IO) {
-            if (!container.mailRepository.isBooted.value) {
+        if (!container.mailRepository.isBooted.value) {
+            withContext(Dispatchers.IO) {
                 runSuspendCatching { container.mailRepository.boot(prefetchUi = false) }
             }
+        }
+        if (hasInitialized) {
+            isInitializing = false
+            return@LaunchedEffect
         }
         val existingConfig =
             withContext(Dispatchers.IO) {
@@ -273,55 +417,34 @@ private fun PureMailWidgetConfigScreen(
 
         val currentAccounts = container.mailRepository.accounts.value
         val currentMailboxes = container.mailRepository.mailboxes.value
-        val initialSelection =
-            if (existingConfig.scopeType == WidgetScopeType.MAILBOX && !existingConfig.mailboxId.isNullOrBlank()) {
-                val matchedMailbox = currentMailboxes.firstOrNull { it.id == existingConfig.mailboxId && it.selectable }
-                val matchedAccount = matchedMailbox?.let { mb -> currentAccounts.firstOrNull { it.id == mb.accountId } }
-                if (matchedMailbox != null && matchedAccount != null) {
-                    SelectedWidgetScope.Folder(accountId = matchedAccount.id, mailboxId = matchedMailbox.id)
-                } else {
-                    SelectedWidgetScope.Unified
-                }
-            } else {
-                SelectedWidgetScope.Unified
-            }
-
-        selectedScope = initialSelection
-        val defaultTitle =
-            when (initialSelection) {
-                SelectedWidgetScope.Unified -> {
-                    unifiedDefaultLabel
-                }
-
-                is SelectedWidgetScope.Folder -> {
-                    val account = currentAccounts.first { it.id == initialSelection.accountId }
-                    val mailbox = currentMailboxes.first { it.id == initialSelection.mailboxId }
-                    PureMailWidgetUpdater.formatDefaultScopeTitle(
-                        account = account,
-                        mailbox = mailbox,
-                        mailboxName = mailboxDisplayName(mailbox, resources),
-                        scopedTitleFormat = { acc, folder ->
-                            resources.getString(R.string.widget_scoped_title_format, acc, folder)
-                        },
-                    )
-                }
-            }
-        if (existingConfig.customTitle.isNotBlank()) {
-            labelText = existingConfig.customTitle
-            hasCustomLabel = existingConfig.customTitle != defaultTitle
-        } else {
-            labelText = defaultTitle
-            hasCustomLabel = false
-        }
+        val initialState =
+            resolveInitialWidgetConfigState(
+                existingConfig = existingConfig,
+                accounts = currentAccounts,
+                mailboxes = currentMailboxes,
+                unifiedDefaultLabel = unifiedDefaultLabel,
+                mailboxDisplayNameResolver = { mailbox -> mailboxDisplayName(mailbox, resources) },
+                scopedTitleFormat = { acc, folder ->
+                    resources.getString(R.string.widget_scoped_title_format, acc, folder)
+                },
+            )
+        updateSelectedScope(initialState.scope)
+        labelText = initialState.labelText
+        hasCustomLabel = initialState.hasCustomLabel
+        showDeletedFolderNotice = initialState.folderWasRemoved
+        hasInitialized = true
         isInitializing = false
     }
 
-    // Load live preview threads whenever the selected scope changes.
+    // Load live preview threads whenever the selected scope changes, clearing stale threads immediately.
     LaunchedEffect(isInitializing, selectedScope, accounts, mailboxes, settings.timeFormat) {
         if (isInitializing || accounts.isEmpty()) {
             previewThreads = emptyList()
+            isLoadingPreview = false
             return@LaunchedEffect
         }
+        previewThreads = emptyList()
+        isLoadingPreview = true
         val queryScope =
             when (val scope = selectedScope) {
                 SelectedWidgetScope.Unified -> ThreadScope.Unified
@@ -359,6 +482,7 @@ private fun PureMailWidgetConfigScreen(
                     locale = locale,
                 )
             }
+        isLoadingPreview = false
     }
 
     val mailboxesByAccount =
@@ -389,16 +513,79 @@ private fun PureMailWidgetConfigScreen(
             }
         }
 
+    val isPreviewInboxScope =
+        remember(selectedScope, mailboxes) {
+            when (val scope = selectedScope) {
+                SelectedWidgetScope.Unified -> {
+                    true
+                }
+
+                is SelectedWidgetScope.Folder -> {
+                    mailboxes.firstOrNull { it.id == scope.mailboxId }?.role == MailboxRole.INBOX
+                }
+            }
+        }
+
     val resolvedDefaultLabel = defaultLabelFor(selectedScope)
     val previewTitle = labelText.trim().ifEmpty { resolvedDefaultLabel }
 
     fun selectScope(next: SelectedWidgetScope) {
         val previousDefault = defaultLabelFor(selectedScope)
         val nextDefault = defaultLabelFor(next)
-        selectedScope = next
+        updateSelectedScope(next)
+        hasSaveError = false
         if (!hasCustomLabel || labelText.trim().isEmpty() || labelText.trim() == previousDefault) {
             labelText = nextDefault
             hasCustomLabel = false
+        }
+    }
+
+    fun performSave() {
+        if (isSaving) return
+        isSaving = true
+        hasSaveError = false
+        val trimmed = labelText.trim()
+        val customTitle = if (trimmed == resolvedDefaultLabel) "" else trimmed
+        val config =
+            when (val scope = selectedScope) {
+                SelectedWidgetScope.Unified -> {
+                    WidgetScopeConfig(
+                        scopeType = WidgetScopeType.UNIFIED,
+                        customTitle = customTitle,
+                    )
+                }
+
+                is SelectedWidgetScope.Folder -> {
+                    WidgetScopeConfig(
+                        scopeType = WidgetScopeType.MAILBOX,
+                        accountId = scope.accountId,
+                        mailboxId = scope.mailboxId,
+                        customTitle = customTitle,
+                    )
+                }
+            }
+        coroutineScope.launch {
+            val saved =
+                executeWidgetConfigSave(
+                    persist = {
+                        withContext(Dispatchers.IO) {
+                            val manager = GlanceAppWidgetManager(context.applicationContext)
+                            val glanceId = manager.getGlanceIdBy(appWidgetId)
+                            PureMailWidgetUpdater.saveScopeAndRefreshWidget(
+                                context = context.applicationContext,
+                                glanceId = glanceId,
+                                appWidgetId = appWidgetId,
+                                scopeConfig = config,
+                            )
+                        }
+                    },
+                    onSuccess = {},
+                    onFailure = { hasSaveError = true },
+                )
+            isSaving = false
+            if (saved) {
+                onSaved()
+            }
         }
     }
 
@@ -458,7 +645,7 @@ private fun PureMailWidgetConfigScreen(
                             start = OpenMailboxSpacing.lg,
                             end = OpenMailboxSpacing.lg,
                             top = OpenMailboxSpacing.sm,
-                            bottom = 112.dp,
+                            bottom = if (hasSaveError) 180.dp else 112.dp,
                         ),
                     verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.lg),
                 ) {
@@ -468,7 +655,17 @@ private fun PureMailWidgetConfigScreen(
                             title = previewTitle,
                             unreadCount = previewUnreadCount,
                             threads = previewThreads,
+                            isLoading = isLoadingPreview,
+                            emptyTitle = stringResource(PureMailInboxWidget.emptyTitleResForScope(isPreviewInboxScope)),
                         )
+                    }
+
+                    if (showDeletedFolderNotice) {
+                        item(key = "deleted_folder_notice") {
+                            DeletedFolderNoticeBanner(
+                                onDismiss = { showDeletedFolderNotice = false },
+                            )
+                        }
                     }
 
                     // 2. All Inboxes Option Card
@@ -524,6 +721,7 @@ private fun PureMailWidgetConfigScreen(
                             onValueChange = { updated ->
                                 labelText = updated
                                 hasCustomLabel = updated.trim().isNotEmpty() && updated.trim() != resolvedDefaultLabel
+                                hasSaveError = false
                             },
                         )
                     }
@@ -531,7 +729,7 @@ private fun PureMailWidgetConfigScreen(
 
                 // Bottom Sticky Save Action Area
                 val surfaceColor = MaterialTheme.colorScheme.surface
-                Box(
+                Column(
                     modifier =
                         Modifier
                             .align(Alignment.BottomCenter)
@@ -548,48 +746,16 @@ private fun PureMailWidgetConfigScreen(
                             ).navigationBarsPadding()
                             .imePadding()
                             .padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.md),
+                    verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
                 ) {
+                    if (hasSaveError) {
+                        SaveErrorBanner(
+                            onRetry = ::performSave,
+                            enabled = !isSaving,
+                        )
+                    }
                     Button(
-                        onClick = {
-                            if (isSaving) return@Button
-                            isSaving = true
-                            val trimmed = labelText.trim()
-                            val customTitle = if (trimmed == resolvedDefaultLabel) "" else trimmed
-                            val config =
-                                when (val scope = selectedScope) {
-                                    SelectedWidgetScope.Unified -> {
-                                        WidgetScopeConfig(
-                                            scopeType = WidgetScopeType.UNIFIED,
-                                            customTitle = customTitle,
-                                        )
-                                    }
-
-                                    is SelectedWidgetScope.Folder -> {
-                                        WidgetScopeConfig(
-                                            scopeType = WidgetScopeType.MAILBOX,
-                                            accountId = scope.accountId,
-                                            mailboxId = scope.mailboxId,
-                                            customTitle = customTitle,
-                                        )
-                                    }
-                                }
-                            coroutineScope.launch {
-                                withContext(Dispatchers.IO) {
-                                    runSuspendCatching {
-                                        val manager = GlanceAppWidgetManager(context.applicationContext)
-                                        val glanceId = manager.getGlanceIdBy(appWidgetId)
-                                        PureMailWidgetUpdater.saveScopeAndRefreshWidget(
-                                            context = context.applicationContext,
-                                            glanceId = glanceId,
-                                            appWidgetId = appWidgetId,
-                                            scopeConfig = config,
-                                        )
-                                    }
-                                }
-                                isSaving = false
-                                onSaved()
-                            }
-                        },
+                        onClick = ::performSave,
                         enabled = !isSaving,
                         shape = CircleShape,
                         colors =
@@ -626,17 +792,25 @@ private fun WidgetPreviewCard(
     title: String,
     unreadCount: Int,
     threads: List<WidgetThreadItem>,
+    isLoading: Boolean,
+    emptyTitle: String,
     modifier: Modifier = Modifier,
 ) {
-    Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+    val isLight = MaterialTheme.colorScheme.surface.luminance() >= 0.5f
+    StationeryPaperCard(
+        shape = StationeryTileShape,
         modifier = modifier.fillMaxWidth(),
     ) {
         Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerLowest,
-            shadowElevation = 2.dp,
+            shape = StationeryInputShape,
+            color =
+                if (isLight) {
+                    MaterialTheme.colorScheme.surfaceContainerLowest
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainer
+                },
+            border = thingsPaperBorder(),
+            shadowElevation = if (isLight) 2.dp else 0.dp,
             modifier =
                 Modifier
                     .fillMaxWidth()
@@ -721,20 +895,137 @@ private fun WidgetPreviewCard(
                     }
                 }
 
-                if (threads.isEmpty()) {
-                    Text(
-                        text = stringResource(R.string.widget_empty_title),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(vertical = 8.dp),
-                    )
-                } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        threads.forEach { thread ->
-                            PreviewThreadRow(thread = thread)
+                when {
+                    isLoading -> {
+                        Row(
+                            modifier = Modifier.padding(vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(14.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                            Text(
+                                text = stringResource(R.string.widget_config_preview_loading),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+
+                    threads.isEmpty() -> {
+                        Text(
+                            text = emptyTitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(vertical = 8.dp),
+                        )
+                    }
+
+                    else -> {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            threads.forEach { thread ->
+                                PreviewThreadRow(thread = thread)
+                            }
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DeletedFolderNoticeBanner(
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val containerColor = thingsTodayYellowContainerColor()
+    val contentColor = thingsOnTodayYellowContainerColor()
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = containerColor,
+        contentColor = contentColor,
+        border = BorderStroke(0.5.dp, thingsTodayYellowColor().copy(alpha = 0.35f)),
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Info,
+                contentDescription = null,
+                tint = contentColor,
+                modifier = Modifier.size(18.dp),
+            )
+            Text(
+                text = stringResource(R.string.widget_config_deleted_folder_notice),
+                style = MaterialTheme.typography.bodySmall,
+                color = contentColor,
+                modifier = Modifier.weight(1f),
+            )
+            StationeryIconButton(
+                onClick = onDismiss,
+                imageVector = Icons.Rounded.Close,
+                contentDescription = stringResource(R.string.widget_config_dismiss_notice),
+                iconSize = 18.dp,
+                tint = contentColor,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SaveErrorBanner(
+    onRetry: () -> Unit,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val containerColor = MaterialTheme.colorScheme.errorContainer
+    val contentColor = MaterialTheme.colorScheme.onErrorContainer
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = containerColor,
+        contentColor = contentColor,
+        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f)),
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Warning,
+                contentDescription = null,
+                tint = contentColor,
+                modifier = Modifier.size(18.dp),
+            )
+            Text(
+                text = stringResource(R.string.widget_config_save_error),
+                style = MaterialTheme.typography.bodySmall,
+                color = contentColor,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(
+                onClick = onRetry,
+                enabled = enabled,
+                colors = ButtonDefaults.textButtonColors(contentColor = contentColor),
+            ) {
+                Text(
+                    text = stringResource(R.string.widget_action_retry),
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                )
             }
         }
     }
@@ -814,20 +1105,18 @@ private fun AllInboxesOptionCard(
     selected: Boolean,
     onClick: () -> Unit,
 ) {
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        shadowElevation = 1.dp,
+    StationeryPaperCard(
+        shape = StationeryInputShape,
         border =
             if (selected) {
                 BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
             } else {
-                null
+                thingsPaperBorder()
             },
         modifier =
             Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
+                .clip(StationeryInputShape)
                 .selectable(
                     selected = selected,
                     role = Role.RadioButton,
@@ -896,10 +1185,8 @@ private fun AccountFoldersCard(
     val accountTitle = account.displayName.trim().ifEmpty { account.email.trim() }
     val showEmailSubtitle = account.email.isNotBlank() && !accountTitle.equals(account.email.trim(), ignoreCase = true)
 
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        shadowElevation = 1.dp,
+    StationeryPaperCard(
+        shape = StationeryInputShape,
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(
@@ -977,7 +1264,7 @@ private fun AccountFoldersCard(
                             Modifier
                                 .fillMaxWidth()
                                 .padding(start = indentDp)
-                                .heightIn(min = 44.dp)
+                                .heightIn(min = StationeryMinTouchTarget)
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(rowBg)
                                 .selectable(
@@ -1050,10 +1337,8 @@ private fun WidgetLabelInputCard(
     placeholder: String,
     onValueChange: (String) -> Unit,
 ) {
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        shadowElevation = 1.dp,
+    StationeryPaperCard(
+        shape = StationeryInputShape,
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(
@@ -1065,7 +1350,7 @@ private fun WidgetLabelInputCard(
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            TextField(
+            OutlinedTextField(
                 value = value,
                 onValueChange = onValueChange,
                 singleLine = true,
@@ -1076,15 +1361,8 @@ private fun WidgetLabelInputCard(
                     )
                 },
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
-                shape = RoundedCornerShape(10.dp),
-                colors =
-                    TextFieldDefaults.colors(
-                        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                        focusedIndicatorColor = Color.Transparent,
-                        unfocusedIndicatorColor = Color.Transparent,
-                        disabledIndicatorColor = Color.Transparent,
-                    ),
+                shape = StationeryInputShape,
+                colors = stationeryTextFieldColors(),
                 modifier = Modifier.fillMaxWidth(),
             )
         }
