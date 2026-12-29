@@ -58,9 +58,6 @@ data class SearchUiState(
 ) {
     val scopeToMailboxId: String?
         get() = (scope as? SearchScope.SingleMailbox)?.mailboxId
-
-    val isSearching: Boolean
-        get() = phase == SearchPhase.LOADING_INITIAL || phase == SearchPhase.REFRESHING
 }
 
 @OptIn(FlowPreview::class)
