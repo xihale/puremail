@@ -6734,7 +6734,11 @@ fn list_pinned_threads_uses_unified_pinned_partial_index_with_and_without_catego
                 }
                 None => String::new(),
             };
-            let filter_sql = filter_sql(&ThreadFilter::default(), &mut values);
+            let filter_sql = build_filter_sql(
+                QueryGrouping::Threaded,
+                &ThreadFilter::default(),
+                &mut values,
+            );
             let explain_sql = format!(
                 "EXPLAIN QUERY PLAN
                  SELECT mt.thread_id, mt.mailbox_id, mt.message_count, mt.unread_count, mt.is_flagged,
