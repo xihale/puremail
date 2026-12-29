@@ -24,6 +24,7 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -630,6 +631,7 @@ class ComposeViewModel(
     private val stagingTasks = ConcurrentHashMap<String, ActiveStagingTask>()
     private val inlinePhotoStagingTasks = ConcurrentHashMap<String, ActiveStagingTask>()
     private val stagingSemaphore = Semaphore(MAX_CONCURRENT_STAGING_TASKS)
+    private val imageCompressionSemaphore = Semaphore(MAX_CONCURRENT_IMAGE_COMPRESSION_TASKS)
     private var outboxCommitHandedOffToUndo = false
     private var nextUndoId: Long = 0L
     private var bypassPlaceholderGuardOnceForScheduleFingerprint: String? = null
@@ -647,8 +649,12 @@ class ComposeViewModel(
 
     private class CompressibleImageRecord(
         val originalAttachment: OutgoingAttachment,
-        val originalSizeBytes: Long,
+        @Volatile var originalSizeBytes: Long,
     ) {
+        @Volatile var cachedWidth: Int? = null
+
+        @Volatile var cachedHeight: Int? = null
+
         val variants: ConcurrentHashMap<ComposeImageSizePreset, VariantFile> =
             ConcurrentHashMap<ComposeImageSizePreset, VariantFile>().apply {
                 put(
@@ -4057,11 +4063,14 @@ class ComposeViewModel(
         compressibleAttachments: List<OutgoingAttachment>,
         attachmentSizes: Map<String, Long>,
         pendingImages: List<PendingOverLimitImage>,
+        allowDiskSizeProbe: Boolean = false,
     ): List<CompressibleImageRecord> {
         val result = ArrayList<CompressibleImageRecord>(compressibleAttachments.size + pendingImages.size)
         val seen = HashSet<String>()
         for (att in compressibleAttachments) {
-            val size = attachmentSizes[att.path] ?: resolveAttachmentSize(att.path)
+            val size =
+                attachmentSizes[att.path]
+                    ?: if (allowDiskSizeProbe) resolveAttachmentSize(att.path) else 0L
             val record = registerCompressibleImageRecord(att, size)
             if (seen.add(record.originalAttachment.path)) {
                 result += record
@@ -4100,15 +4109,16 @@ class ComposeViewModel(
                 var imagesTotal = 0L
                 for (record in records) {
                     val cached = record.variants[preset]
-                    if (cached != null && File(cached.attachment.path).isFile) {
+                    if (cached != null) {
                         imagesTotal += cached.sizeBytes
                     } else {
                         allCached = false
                         imagesTotal +=
-                            ComposeImageCompressor.estimateCompressedSizeBytes(
-                                sourceFile = File(record.originalAttachment.path),
+                            ComposeImageCompressor.estimateCompressedSizeBytesInMemory(
                                 originalSizeBytes = record.originalSizeBytes,
                                 preset = preset,
+                                cachedWidth = record.cachedWidth,
+                                cachedHeight = record.cachedHeight,
                             )
                     }
                 }
@@ -4126,24 +4136,36 @@ class ComposeViewModel(
         records: List<CompressibleImageRecord>,
         nonCompressibleBytes: Long,
     ): List<ComposeImageSizeOption> =
-        ComposeImageSizePreset.entries.map { preset ->
-            currentCoroutineContext().ensureActive()
-            val imagesTotal =
-                if (preset == ComposeImageSizePreset.ACTUAL) {
-                    records.sumOf { it.originalSizeBytes }
-                } else {
-                    records.sumOf { record ->
-                        currentCoroutineContext().ensureActive()
-                        getOrCreateVariant(record, preset).sizeBytes
+        coroutineScope {
+            val perPhotoVariants =
+                records
+                    .map { record ->
+                        async(ioDispatcher) {
+                            imageCompressionSemaphore.withPermit {
+                                currentCoroutineContext().ensureActive()
+                                getOrCreateAllCompressedVariants(record)
+                            }
+                        }
+                    }.awaitAll()
+
+            ComposeImageSizePreset.entries.map { preset ->
+                currentCoroutineContext().ensureActive()
+                val imagesTotal =
+                    if (preset == ComposeImageSizePreset.ACTUAL) {
+                        records.sumOf { it.originalSizeBytes }
+                    } else {
+                        perPhotoVariants.sumOf { variants ->
+                            variants[preset]?.sizeBytes ?: 0L
+                        }
                     }
-                }
-            val total = nonCompressibleBytes + imagesTotal
-            ComposeImageSizeOption(
-                preset = preset,
-                totalAttachmentBytes = total,
-                isOverLimit = total > MAX_COMPOSE_ATTACHMENT_BYTES,
-                isEstimated = false,
-            )
+                val total = nonCompressibleBytes + imagesTotal
+                ComposeImageSizeOption(
+                    preset = preset,
+                    totalAttachmentBytes = total,
+                    isOverLimit = total > MAX_COMPOSE_ATTACHMENT_BYTES,
+                    isEstimated = false,
+                )
+            }
         }
 
     private fun findLargestFittingCompressedPreset(options: List<ComposeImageSizeOption>): ComposeImageSizePreset? =
@@ -4152,10 +4174,55 @@ class ComposeViewModel(
             opt != null && !opt.isOverLimit
         }
 
+    private suspend fun getOrCreateAllCompressedVariants(
+        record: CompressibleImageRecord,
+    ): Map<ComposeImageSizePreset, VariantFile> {
+        ensureOriginalSizeResolvedOnIo(record)
+        val resolved = LinkedHashMap<ComposeImageSizePreset, VariantFile>(ComposeImageSizePreset.COMPRESSED_PRESETS.size)
+        val missingPresets = ArrayList<ComposeImageSizePreset>(ComposeImageSizePreset.COMPRESSED_PRESETS.size)
+        for (preset in ComposeImageSizePreset.COMPRESSED_PRESETS) {
+            val cached = record.variants[preset]
+            if (cached != null && File(cached.attachment.path).isFile) {
+                resolved[preset] = cached
+            } else {
+                missingPresets += preset
+            }
+        }
+        if (missingPresets.isEmpty()) {
+            return resolved
+        }
+
+        val stagingRoot =
+            attachmentCacheDir
+                ?: File(System.getProperty("java.io.tmpdir"), ComposeAttachmentStaging.DIR_COMPOSE_STAGING)
+        val destDir = ComposeAttachmentStaging.resizedImagesDir(stagingRoot)
+        val coroutineContext = currentCoroutineContext()
+        val batchResult =
+            ComposeImageCompressor.compressImageAttachmentPresets(
+                sourceFile = File(record.originalAttachment.path),
+                originalFilename = record.originalAttachment.filename,
+                originalMimeType = record.originalAttachment.mimeType,
+                originalSizeBytes = record.originalSizeBytes,
+                presets = missingPresets,
+                destDir = destDir,
+                checkCancelled = { coroutineContext.ensureActive() },
+            )
+        if (batchResult.orientedWidth != null && batchResult.orientedHeight != null) {
+            record.cachedWidth = batchResult.orientedWidth
+            record.cachedHeight = batchResult.orientedHeight
+        }
+        for (preset in missingPresets) {
+            val result = batchResult.results[preset] ?: continue
+            resolved[preset] = registerCompressedVariant(record, preset, result)
+        }
+        return resolved
+    }
+
     private suspend fun getOrCreateVariant(
         record: CompressibleImageRecord,
         preset: ComposeImageSizePreset,
     ): VariantFile {
+        ensureOriginalSizeResolvedOnIo(record)
         if (preset == ComposeImageSizePreset.ACTUAL) {
             return VariantFile(record.originalAttachment, record.originalSizeBytes)
         }
@@ -4168,16 +4235,42 @@ class ComposeViewModel(
                 ?: File(System.getProperty("java.io.tmpdir"), ComposeAttachmentStaging.DIR_COMPOSE_STAGING)
         val destDir = ComposeAttachmentStaging.resizedImagesDir(stagingRoot)
         val coroutineContext = currentCoroutineContext()
-        val result =
-            ComposeImageCompressor.compressImageAttachment(
+        val batchResult =
+            ComposeImageCompressor.compressImageAttachmentPresets(
                 sourceFile = File(record.originalAttachment.path),
                 originalFilename = record.originalAttachment.filename,
                 originalMimeType = record.originalAttachment.mimeType,
                 originalSizeBytes = record.originalSizeBytes,
-                preset = preset,
+                presets = listOf(preset),
                 destDir = destDir,
                 checkCancelled = { coroutineContext.ensureActive() },
             )
+        if (batchResult.orientedWidth != null && batchResult.orientedHeight != null) {
+            record.cachedWidth = batchResult.orientedWidth
+            record.cachedHeight = batchResult.orientedHeight
+        }
+        val result =
+            batchResult.results[preset]
+                ?: return VariantFile(record.originalAttachment, record.originalSizeBytes)
+        return registerCompressedVariant(record, preset, result)
+    }
+
+    private fun ensureOriginalSizeResolvedOnIo(record: CompressibleImageRecord) {
+        if (record.originalSizeBytes <= 0L) {
+            val resolvedSize = resolveAttachmentSize(record.originalAttachment.path)
+            if (resolvedSize > 0L) {
+                record.originalSizeBytes = resolvedSize
+                record.variants[ComposeImageSizePreset.ACTUAL] =
+                    VariantFile(record.originalAttachment, resolvedSize)
+            }
+        }
+    }
+
+    private fun registerCompressedVariant(
+        record: CompressibleImageRecord,
+        preset: ComposeImageSizePreset,
+        result: ComposeImageCompressor.CompressedImageResult,
+    ): VariantFile {
         val variantAttachment =
             OutgoingAttachment(
                 path = result.file.absolutePath,
@@ -6156,6 +6249,7 @@ class ComposeViewModel(
         const val DEFAULT_AUTOSAVE_DEBOUNCE_MS = 1_800L
         internal const val STAGING_PROGRESS_THROTTLE_MS = 100L
         internal const val MAX_CONCURRENT_STAGING_TASKS = 2
+        internal const val MAX_CONCURRENT_IMAGE_COMPRESSION_TASKS = 2
         private val ATTACHMENT_LIMIT_ERROR_RES_IDS =
             setOf(
                 R.string.error_attachments_too_large,
