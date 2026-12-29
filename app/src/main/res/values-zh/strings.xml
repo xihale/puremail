@@ -615,6 +615,13 @@
     <string name="thread_menu_remind_me">稍后提醒</string>
     <string name="thread_menu_print_all">打印全部</string>
     <string name="thread_menu_print">打印</string>
+    <string name="thread_menu_find_in_thread">在会话中查找</string>
+    <string name="thread_menu_find_in_message">在邮件中查找</string>
+    <string name="thread_find_hint">查找邮件内容</string>
+    <string name="thread_find_close">关闭查找</string>
+    <string name="thread_find_clear">清除搜索</string>
+    <string name="thread_find_previous">上一个匹配项</string>
+    <string name="thread_find_next">下一个匹配项</string>
     <string name="thread_menu_export_source">导出邮件源码 (.eml)</string>
     <string name="thread_loading_conversation">正在加载会话…</string>
     <string name="thread_loading_body">正在加载正文…</string>
