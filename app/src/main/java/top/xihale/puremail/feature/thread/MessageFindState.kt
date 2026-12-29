@@ -75,6 +75,13 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.withContext
 import top.xihale.puremail.R
+import top.xihale.puremail.theme.FindHighlightActiveBackgroundDark
+import top.xihale.puremail.theme.FindHighlightActiveBackgroundLight
+import top.xihale.puremail.theme.FindHighlightActiveTextDark
+import top.xihale.puremail.theme.FindHighlightActiveTextLight
+import top.xihale.puremail.theme.FindHighlightInactiveBackgroundDark
+import top.xihale.puremail.theme.FindHighlightInactiveBackgroundLight
+import top.xihale.puremail.ui.components.editorialHairlineColor
 import kotlin.math.roundToInt
 
 internal const val FIND_QUERY_DEBOUNCE_MS = 150L
@@ -104,15 +111,15 @@ fun rememberFindHighlightColors(): FindHighlightColors {
     return remember(isDark) {
         if (isDark) {
             FindHighlightColors(
-                inactiveBackground = Color(0x55FFD54F),
-                activeBackground = Color(0xFFFFB300),
-                activeText = Color(0xFF1C1B1F),
+                inactiveBackground = FindHighlightInactiveBackgroundDark,
+                activeBackground = FindHighlightActiveBackgroundDark,
+                activeText = FindHighlightActiveTextDark,
             )
         } else {
             FindHighlightColors(
-                inactiveBackground = Color(0x88FFE082),
-                activeBackground = Color(0xFFFFB300),
-                activeText = Color(0xFF1C1B1F),
+                inactiveBackground = FindHighlightInactiveBackgroundLight,
+                activeBackground = FindHighlightActiveBackgroundLight,
+                activeText = FindHighlightActiveTextLight,
             )
         }
     }
@@ -982,7 +989,8 @@ fun ThreadFindBar(
                 }
             }
             HorizontalDivider(
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                thickness = 0.5.dp,
+                color = editorialHairlineColor(subtle = true),
             )
         }
     }

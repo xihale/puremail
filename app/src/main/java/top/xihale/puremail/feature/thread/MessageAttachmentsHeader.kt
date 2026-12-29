@@ -33,6 +33,7 @@ import top.xihale.puremail.core.Attachment
 import top.xihale.puremail.feature.inbox.formatFileSize
 import top.xihale.puremail.theme.LocalReduceMotion
 import top.xihale.puremail.theme.OpenMailboxSpacing
+import top.xihale.puremail.ui.components.editorialHairlineColor
 import top.xihale.puremail.ui.icons.Download
 
 @Composable
@@ -61,7 +62,8 @@ internal fun MessageAttachmentsHeader(
                 .padding(horizontal = horizontalPadding),
     ) {
         HorizontalDivider(
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+            thickness = 0.5.dp,
+            color = editorialHairlineColor(subtle = true),
             modifier = Modifier.padding(top = OpenMailboxSpacing.sm),
         )
         Row(
