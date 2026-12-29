@@ -2112,3 +2112,537 @@ func TestRecordDeliveryOutcomeAndDispatchWakeupRLockFastPath(t *testing.T) {
 		}
 	}
 }
+
+func BenchmarkHandleRegisterIdempotent(b *testing.B) {
+	prevLogOut := log.Writer()
+	log.SetOutput(io.Discard)
+	defer log.SetOutput(prevLogOut)
+
+	ctx := b.Context()
+	statePath := filepath.Join(b.TempDir(), "state.enc")
+	encStore, err := store.NewEncryptedStore(statePath, strings.Repeat("88", 32))
+	if err != nil {
+		b.Fatalf("NewEncryptedStore: %v", err)
+	}
+	defer encStore.Close()
+
+	tokens := parseAuthTokens("alice:tok-alice", "")
+	s := newRelayServer(ctx, tokens, encStore, imap.NewManager(fakeWatcher{}), &countingProvider{})
+	defer s.shutdownPersister()
+	s.ipLimiter = nil
+	s.userLimiter = nil
+
+	var saveCalls atomic.Int64
+	s.saveState = func(st store.PersistentState) error {
+		saveCalls.Add(1)
+		return encStore.Save(st)
+	}
+
+	h := s.routes()
+	regBody := []byte(`{"endpoint":"https://ntfy.example/alice-bench","mode":"unified_push","wakeup_key":"` + strings.Repeat("ab", 32) + `"}`)
+
+	// Initial registration warms up the store and registers the device.
+	initReq := httptest.NewRequest(http.MethodPost, "/v1/devices/register", bytes.NewReader(regBody))
+	initReq.Header.Set("Authorization", "Bearer tok-alice")
+	initRec := httptest.NewRecorder()
+	h.ServeHTTP(initRec, initReq)
+	if initRec.Code != http.StatusOK {
+		b.Fatalf("initial register failed: %d (%s)", initRec.Code, initRec.Body.String())
+	}
+
+	beforeSaves := saveCalls.Load()
+	b.ReportAllocs()
+	for b.Loop() {
+		req := httptest.NewRequest(http.MethodPost, "/v1/devices/register", bytes.NewReader(regBody))
+		req.Header.Set("Authorization", "Bearer tok-alice")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			b.Fatalf("idempotent register failed: %d (%s)", rec.Code, rec.Body.String())
+		}
+	}
+	totalSaves := saveCalls.Load() - beforeSaves
+	b.ReportMetric(float64(totalSaves)/float64(b.N), "saves/op")
+}
+
+func TestHandleRegisterIdempotentSkipsPersistAndWriteLock(t *testing.T) {
+	ctx := t.Context()
+
+	var saveCalls atomic.Int32
+	tokens := parseAuthTokens("alice:tok-alice", "")
+	s := newRelayServer(ctx, tokens, nil, imap.NewManager(fakeWatcher{}), &countingProvider{})
+	s.ipLimiter = nil
+	s.userLimiter = nil
+	s.saveState = func(_ store.PersistentState) error {
+		saveCalls.Add(1)
+		return nil
+	}
+	h := s.routes()
+
+	ep := "https://ntfy.example/alice-idempotent"
+	wakeupKey := strings.Repeat("ab", 32)
+	regBody := fmt.Sprintf(`{"endpoint":%q,"mode":"unified_push","wakeup_key":%q}`, ep, wakeupKey)
+
+	// 1. Initial registration persists once.
+	req := httptest.NewRequest(http.MethodPost, "/v1/devices/register", bytes.NewBufferString(regBody))
+	req.Header.Set("Authorization", "Bearer tok-alice")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("initial register: expected 200, got %d (%s)", rec.Code, rec.Body.String())
+	}
+	if got := saveCalls.Load(); got != 1 {
+		t.Fatalf("expected 1 saveState call on initial register, got %d", got)
+	}
+
+	// Set a fresh LastSuccessAt on the registered device.
+	freshSuccessAt := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
+	s.mu.Lock()
+	dev := s.users["alice"].Devices[ep]
+	initialRegAt := dev.RegisteredAt
+	dev.LastSuccessAt = freshSuccessAt
+	s.users["alice"].Devices[ep] = dev
+	s.mu.Unlock()
+
+	// 2. Hold s.mu.RLock() while sending an identical registration.
+	// If handleRegister attempted s.mu.Lock(), this would deadlock.
+	s.mu.RLock()
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		req2 := httptest.NewRequest(http.MethodPost, "/v1/devices/register", bytes.NewBufferString(regBody))
+		req2.Header.Set("Authorization", "Bearer tok-alice")
+		rec2 := httptest.NewRecorder()
+		h.ServeHTTP(rec2, req2)
+		done <- rec2
+	}()
+
+	var respRec *httptest.ResponseRecorder
+	select {
+	case respRec = <-done:
+	case <-time.After(time.Second):
+		s.mu.RUnlock()
+		t.Fatal("idempotent handleRegister blocked on s.mu.Lock() while s.mu.RLock() was held")
+	}
+	s.mu.RUnlock()
+
+	if respRec.Code != http.StatusOK {
+		t.Fatalf("idempotent register: expected 200, got %d (%s)", respRec.Code, respRec.Body.String())
+	}
+	if got := saveCalls.Load(); got != 1 {
+		t.Fatalf("expected 0 additional saveState calls on idempotent register (1 total), got %d", got)
+	}
+
+	var payload struct {
+		Status string             `json:"status"`
+		User   string             `json:"user"`
+		Device store.DeviceRecord `json:"device"`
+	}
+	if err := json.Unmarshal(respRec.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if payload.Status != "registered" || payload.User != "alice" {
+		t.Fatalf("unexpected response metadata: %+v", payload)
+	}
+	if !payload.Device.RegisteredAt.Equal(initialRegAt) {
+		t.Fatalf("expected response RegisteredAt unchanged (%v), got %v", initialRegAt, payload.Device.RegisteredAt)
+	}
+	if !payload.Device.LastSuccessAt.Equal(freshSuccessAt) {
+		t.Fatalf("expected response LastSuccessAt preserved (%v), got %v", freshSuccessAt, payload.Device.LastSuccessAt)
+	}
+
+	s.mu.RLock()
+	stored := s.users["alice"].Devices[ep]
+	s.mu.RUnlock()
+	if !stored.RegisteredAt.Equal(initialRegAt) {
+		t.Fatalf("expected stored RegisteredAt unchanged (%v), got %v", initialRegAt, stored.RegisteredAt)
+	}
+	if !stored.LastSuccessAt.Equal(freshSuccessAt) {
+		t.Fatalf("expected stored LastSuccessAt preserved (%v), got %v", freshSuccessAt, stored.LastSuccessAt)
+	}
+}
+
+func TestHandleRegisterPreservesLastSuccessAtForDeliveryFastPath(t *testing.T) {
+	ctx := t.Context()
+
+	var saveCalls atomic.Int32
+	tokens := parseAuthTokens("alice:tok-alice", "")
+	s := newRelayServer(ctx, tokens, nil, imap.NewManager(fakeWatcher{}), &countingProvider{})
+	s.ipLimiter = nil
+	s.userLimiter = nil
+	s.saveState = func(_ store.PersistentState) error {
+		saveCalls.Add(1)
+		return nil
+	}
+	h := s.routes()
+
+	ep := "https://ntfy.example/alice-delivery-fastpath"
+	key1 := strings.Repeat("11", 32)
+	key2 := strings.Repeat("22", 32)
+
+	// Register initially.
+	req := httptest.NewRequest(http.MethodPost, "/v1/devices/register",
+		bytes.NewBufferString(fmt.Sprintf(`{"endpoint":%q,"mode":"unified_push","wakeup_key":%q}`, ep, key1)))
+	req.Header.Set("Authorization", "Bearer tok-alice")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("initial register: expected 200, got %d", rec.Code)
+	}
+
+	// Mark LastSuccessAt fresh.
+	now := time.Now().UTC().Truncate(time.Second)
+	freshSuccessAt := now.Add(-time.Hour)
+	s.mu.Lock()
+	dev := s.users["alice"].Devices[ep]
+	dev.LastSuccessAt = freshSuccessAt
+	s.users["alice"].Devices[ep] = dev
+	s.mu.Unlock()
+
+	// 1. Idempotent re-registration followed by recordDeliveryOutcome(..., nil) triggers 0 saves.
+	beforeIdempotent := saveCalls.Load()
+	req = httptest.NewRequest(http.MethodPost, "/v1/devices/register",
+		bytes.NewBufferString(fmt.Sprintf(`{"endpoint":%q,"mode":"unified_push","wakeup_key":%q}`, ep, key1)))
+	req.Header.Set("Authorization", "Bearer tok-alice")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("idempotent register: expected 200, got %d", rec.Code)
+	}
+	if pruned, reason := s.recordDeliveryOutcome("alice", ep, now, nil); pruned || reason != "" {
+		t.Fatalf("unexpected prune after idempotent register: pruned=%v reason=%q", pruned, reason)
+	}
+	s.shutdownPersister()
+	if got := saveCalls.Load(); got != beforeIdempotent {
+		t.Fatalf("expected 0 saves across idempotent register + delivery outcome, got %d", got-beforeIdempotent)
+	}
+
+	// 2. WakeupKey update triggers 1 sync save on register, preserves LastSuccessAt,
+	// and subsequent recordDeliveryOutcome(..., nil) triggers 0 async saves.
+	beforeKeyUpdate := saveCalls.Load()
+	req = httptest.NewRequest(http.MethodPost, "/v1/devices/register",
+		bytes.NewBufferString(fmt.Sprintf(`{"endpoint":%q,"mode":"unified_push","wakeup_key":%q}`, ep, key2)))
+	req.Header.Set("Authorization", "Bearer tok-alice")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("wakeup_key update: expected 200, got %d", rec.Code)
+	}
+	if got := saveCalls.Load(); got != beforeKeyUpdate+1 {
+		t.Fatalf("expected 1 sync save on wakeup_key update, got %d", got-beforeKeyUpdate)
+	}
+
+	s.mu.RLock()
+	stored := s.users["alice"].Devices[ep]
+	s.mu.RUnlock()
+	if stored.WakeupKey != key2 {
+		t.Fatalf("expected WakeupKey=%q, got %q", key2, stored.WakeupKey)
+	}
+	if !stored.LastSuccessAt.Equal(freshSuccessAt) {
+		t.Fatalf("expected LastSuccessAt preserved (%v) on wakeup_key update, got %v", freshSuccessAt, stored.LastSuccessAt)
+	}
+
+	// Hold RLock during recordDeliveryOutcome to prove delivery stays on RLock fast path.
+	savesAfterUpdate := saveCalls.Load()
+	s.mu.RLock()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if pruned, reason := s.recordDeliveryOutcome("alice", ep, now, nil); pruned || reason != "" {
+			t.Errorf("unexpected prune after wakeup_key update: pruned=%v reason=%q", pruned, reason)
+		}
+	}()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		s.mu.RUnlock()
+		t.Fatal("recordDeliveryOutcome blocked on s.mu.Lock() after wakeup_key update")
+	}
+	s.mu.RUnlock()
+	s.shutdownPersister()
+
+	if got := saveCalls.Load(); got != savesAfterUpdate {
+		t.Fatalf("expected 0 async saves on wakeup delivery after wakeup_key update, got %d", got-savesAfterUpdate)
+	}
+}
+
+func TestHandleRegisterSlowPathTriggers(t *testing.T) {
+	ctx := t.Context()
+
+	var saveCalls atomic.Int32
+	var failSave atomic.Bool
+	tokens := parseAuthTokens("alice:tok-alice", "")
+	s := newRelayServer(ctx, tokens, nil, imap.NewManager(fakeWatcher{}), &countingProvider{})
+	s.ipLimiter = nil
+	s.userLimiter = nil
+	s.saveState = func(_ store.PersistentState) error {
+		saveCalls.Add(1)
+		if failSave.Load() {
+			return errors.New("simulated persist failure")
+		}
+		return nil
+	}
+	h := s.routes()
+
+	postRegister := func(endpoint, mode, wakeupKey string) *httptest.ResponseRecorder {
+		t.Helper()
+		body := fmt.Sprintf(`{"endpoint":%q,"mode":%q,"wakeup_key":%q}`, endpoint, mode, wakeupKey)
+		req := httptest.NewRequest(http.MethodPost, "/v1/devices/register", bytes.NewBufferString(body))
+		req.Header.Set("Authorization", "Bearer tok-alice")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+
+	ep := "https://ntfy.example/alice-slowpath"
+	key1 := strings.Repeat("aa", 32)
+	key2 := strings.Repeat("bb", 32)
+	now := time.Now().UTC().Truncate(time.Second)
+	freshSuccessAt := now.Add(-time.Hour)
+
+	t.Run("mode_change", func(t *testing.T) {
+		s.mu.Lock()
+		s.users["alice"] = store.UserState{
+			Devices: map[string]store.DeviceRecord{
+				ep: {
+					Endpoint:      ep,
+					Mode:          "unified_push",
+					WakeupKey:     key1,
+					RegisteredAt:  now.Add(-2 * time.Hour),
+					LastSuccessAt: freshSuccessAt,
+				},
+			},
+		}
+		s.mu.Unlock()
+
+		before := saveCalls.Load()
+		rec := postRegister(ep, "custom_mode", key1)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200, got %d (%s)", rec.Code, rec.Body.String())
+		}
+		if saveCalls.Load() != before+1 {
+			t.Fatalf("expected 1 save on mode change, got %d", saveCalls.Load()-before)
+		}
+		s.mu.RLock()
+		got := s.users["alice"].Devices[ep]
+		s.mu.RUnlock()
+		if got.Mode != "custom_mode" || !got.LastSuccessAt.Equal(freshSuccessAt) {
+			t.Fatalf("unexpected device after mode change: %+v", got)
+		}
+	})
+
+	t.Run("wakeup_key_change", func(t *testing.T) {
+		s.mu.Lock()
+		s.users["alice"] = store.UserState{
+			Devices: map[string]store.DeviceRecord{
+				ep: {
+					Endpoint:      ep,
+					Mode:          "unified_push",
+					WakeupKey:     key1,
+					RegisteredAt:  now.Add(-2 * time.Hour),
+					LastSuccessAt: freshSuccessAt,
+				},
+			},
+		}
+		s.mu.Unlock()
+
+		before := saveCalls.Load()
+		rec := postRegister(ep, "unified_push", key2)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200, got %d (%s)", rec.Code, rec.Body.String())
+		}
+		if saveCalls.Load() != before+1 {
+			t.Fatalf("expected 1 save on wakeup_key change, got %d", saveCalls.Load()-before)
+		}
+		s.mu.RLock()
+		got := s.users["alice"].Devices[ep]
+		s.mu.RUnlock()
+		if got.WakeupKey != key2 || !got.LastSuccessAt.Equal(freshSuccessAt) {
+			t.Fatalf("unexpected device after wakeup_key change: %+v", got)
+		}
+	})
+
+	t.Run("stale_last_active_refreshes_registered_at", func(t *testing.T) {
+		staleReg := now.Add(-deviceSuccessRefreshInterval - time.Hour)
+		staleSuccess := now.Add(-deviceSuccessRefreshInterval - 2*time.Hour)
+		s.mu.Lock()
+		s.users["alice"] = store.UserState{
+			Devices: map[string]store.DeviceRecord{
+				ep: {
+					Endpoint:      ep,
+					Mode:          "unified_push",
+					WakeupKey:     key1,
+					RegisteredAt:  staleReg,
+					LastSuccessAt: staleSuccess,
+				},
+			},
+		}
+		s.mu.Unlock()
+
+		before := saveCalls.Load()
+		rec := postRegister(ep, "unified_push", key1)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200, got %d (%s)", rec.Code, rec.Body.String())
+		}
+		if saveCalls.Load() != before+1 {
+			t.Fatalf("expected 1 save on stale lastActive refresh, got %d", saveCalls.Load()-before)
+		}
+		s.mu.RLock()
+		got := s.users["alice"].Devices[ep]
+		s.mu.RUnlock()
+		if !got.RegisteredAt.After(staleReg) {
+			t.Fatalf("expected RegisteredAt to refresh past %v, got %v", staleReg, got.RegisteredAt)
+		}
+		if !got.LastSuccessAt.Equal(staleSuccess) {
+			t.Fatalf("expected LastSuccessAt preserved (%v), got %v", staleSuccess, got.LastSuccessAt)
+		}
+		// Verify device survives pruneStaleDevicesLocked after refresh.
+		s.mu.Lock()
+		pruned := s.pruneStaleDevicesLocked("alice", now.Add(deviceInactiveTTL-time.Hour))
+		s.mu.Unlock()
+		if pruned != 0 {
+			t.Fatalf("expected refreshed device not to be pruned, pruned=%d", pruned)
+		}
+	})
+
+	t.Run("recovering_consecutive_failures", func(t *testing.T) {
+		s.mu.Lock()
+		s.users["alice"] = store.UserState{
+			Devices: map[string]store.DeviceRecord{
+				ep: {
+					Endpoint:            ep,
+					Mode:                "unified_push",
+					WakeupKey:           key1,
+					RegisteredAt:        now.Add(-time.Hour),
+					LastSuccessAt:       freshSuccessAt,
+					ConsecutiveFailures: 3,
+					LastFailureAt:       now.Add(-5 * time.Minute),
+				},
+			},
+		}
+		s.mu.Unlock()
+
+		before := saveCalls.Load()
+		rec := postRegister(ep, "unified_push", key1)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200, got %d (%s)", rec.Code, rec.Body.String())
+		}
+		if saveCalls.Load() != before+1 {
+			t.Fatalf("expected 1 save on recovering device, got %d", saveCalls.Load()-before)
+		}
+		s.mu.RLock()
+		got := s.users["alice"].Devices[ep]
+		s.mu.RUnlock()
+		if got.ConsecutiveFailures != 0 || !got.LastFailureAt.IsZero() {
+			t.Fatalf("expected failure state cleared, got failures=%d lastFailureAt=%v", got.ConsecutiveFailures, got.LastFailureAt)
+		}
+		if !got.LastSuccessAt.Equal(freshSuccessAt) {
+			t.Fatalf("expected LastSuccessAt preserved (%v), got %v", freshSuccessAt, got.LastSuccessAt)
+		}
+	})
+
+	t.Run("recovering_nonzero_last_failure_at_only", func(t *testing.T) {
+		s.mu.Lock()
+		s.users["alice"] = store.UserState{
+			Devices: map[string]store.DeviceRecord{
+				ep: {
+					Endpoint:            ep,
+					Mode:                "unified_push",
+					WakeupKey:           key1,
+					RegisteredAt:        now.Add(-time.Hour),
+					LastSuccessAt:       freshSuccessAt,
+					ConsecutiveFailures: 0,
+					LastFailureAt:       now.Add(-5 * time.Minute),
+				},
+			},
+		}
+		s.mu.Unlock()
+
+		before := saveCalls.Load()
+		rec := postRegister(ep, "unified_push", key1)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200, got %d (%s)", rec.Code, rec.Body.String())
+		}
+		if saveCalls.Load() != before+1 {
+			t.Fatalf("expected 1 save when LastFailureAt is non-zero, got %d", saveCalls.Load()-before)
+		}
+		s.mu.RLock()
+		got := s.users["alice"].Devices[ep]
+		s.mu.RUnlock()
+		if !got.LastFailureAt.IsZero() || !got.LastSuccessAt.Equal(freshSuccessAt) {
+			t.Fatalf("expected LastFailureAt cleared and LastSuccessAt preserved, got %+v", got)
+		}
+	})
+
+	t.Run("expired_sibling_pruned_during_unchanged_register", func(t *testing.T) {
+		expiredEP := "https://ntfy.example/alice-expired-sibling"
+		origRegAt := now.Add(-2 * time.Hour)
+		s.mu.Lock()
+		s.users["alice"] = store.UserState{
+			Devices: map[string]store.DeviceRecord{
+				ep: {
+					Endpoint:      ep,
+					Mode:          "unified_push",
+					WakeupKey:     key1,
+					RegisteredAt:  origRegAt,
+					LastSuccessAt: freshSuccessAt,
+				},
+				expiredEP: {
+					Endpoint:     expiredEP,
+					Mode:         "unified_push",
+					RegisteredAt: now.Add(-deviceInactiveTTL - time.Hour),
+				},
+			},
+		}
+		s.mu.Unlock()
+
+		before := saveCalls.Load()
+		rec := postRegister(ep, "unified_push", key1)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200, got %d (%s)", rec.Code, rec.Body.String())
+		}
+		if saveCalls.Load() != before+1 {
+			t.Fatalf("expected 1 save when expired sibling is pruned, got %d", saveCalls.Load()-before)
+		}
+		s.mu.RLock()
+		_, hasExpired := s.users["alice"].Devices[expiredEP]
+		got := s.users["alice"].Devices[ep]
+		s.mu.RUnlock()
+		if hasExpired {
+			t.Fatal("expected expired sibling device to be pruned")
+		}
+		if !got.RegisteredAt.Equal(origRegAt) || !got.LastSuccessAt.Equal(freshSuccessAt) {
+			t.Fatalf("expected unchanged target device to remain untouched, got %+v", got)
+		}
+	})
+
+	t.Run("rollback_restores_prev_record_on_persist_failure", func(t *testing.T) {
+		orig := store.DeviceRecord{
+			Endpoint:            ep,
+			Mode:                "unified_push",
+			WakeupKey:           key1,
+			RegisteredAt:        now.Add(-2 * time.Hour),
+			LastSuccessAt:       freshSuccessAt,
+			ConsecutiveFailures: 2,
+			LastFailureAt:       now.Add(-10 * time.Minute),
+		}
+		s.mu.Lock()
+		s.users["alice"] = store.UserState{
+			Devices: map[string]store.DeviceRecord{ep: orig},
+		}
+		s.mu.Unlock()
+
+		failSave.Store(true)
+		defer failSave.Store(false)
+
+		rec := postRegister(ep, "unified_push", key2)
+		if rec.Code != http.StatusInternalServerError {
+			t.Fatalf("expected 500 on persist failure, got %d", rec.Code)
+		}
+		s.mu.RLock()
+		got := s.users["alice"].Devices[ep]
+		s.mu.RUnlock()
+		if got != orig {
+			t.Fatalf("expected rollback to restore %+v, got %+v", orig, got)
+		}
+	})
+}
