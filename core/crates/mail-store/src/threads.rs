@@ -133,77 +133,82 @@ fn refresh_thread_upsert_sql(id_list: &str, now_param_idx: usize) -> String {
     )
 }
 
-fn project_surfaced_follow_up_to_inbox(transaction: &Transaction, thread_id: i64) -> Result<()> {
-    let surfaced: Option<(i64, i64)> = transaction
-        .prepare_cached(
-            "SELECT im.id, MAX(r.remind_at)
+fn project_surfaced_follow_ups_to_inbox(
+    transaction: &Transaction,
+    chunk: &[i64],
+    id_list: &str,
+) -> Result<()> {
+    let surfaced: Vec<(i64, i64, i64)> = transaction
+        .prepare(&format!(
+            "SELECT e.thread_id, MIN(im.id), MAX(r.remind_at)
              FROM reminder r
-             JOIN email e ON e.id = r.email_id
+             CROSS JOIN email e ON e.id = r.email_id
              JOIN mailbox im ON im.account_id = e.account_id AND im.role = 'inbox'
-             WHERE e.thread_id = ?1
-               AND r.kind = 'follow_up'
+             WHERE r.kind = 'follow_up'
                AND r.surfaced_at IS NOT NULL
-             GROUP BY im.id
-             LIMIT 1",
-        )
+               AND e.thread_id IN ({id_list})
+             GROUP BY e.thread_id"
+        ))
         .storage()?
-        .query_row([thread_id], |row| Ok((row.get(0)?, row.get(1)?)))
-        .optional()
-        .storage()?;
-    let Some((inbox_id, remind_at)) = surfaced else {
-        return Ok(());
-    };
-    let updated = transaction
-        .prepare_cached(
-            "UPDATE mailbox_thread
-             SET last_received_at = max(last_received_at, ?3),
-                 reminded = 1,
-                 reminder_kind = 'follow_up'
-             WHERE mailbox_id = ?1 AND thread_id = ?2",
-        )
+        .query_map(params_from_iter(chunk), |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })
         .storage()?
-        .execute(params![inbox_id, thread_id, remind_at])
+        .collect::<rusqlite::Result<_>>()
         .storage()?;
-    if updated > 0 {
-        return Ok(());
-    }
-    let insert_sql = format!(
-        "WITH thread_emails AS (
-           SELECT e.thread_id, e.account_id, e.id, e.received_at, e.is_seen, e.is_flagged,
-             e.has_attachment, e.category, e.bypass_signals, e.is_answered,
-             ROW_NUMBER() OVER (ORDER BY e.received_at DESC, e.id DESC) AS rn
-           FROM email e
-           WHERE e.thread_id = ?2
-             AND EXISTS (
-               SELECT 1 FROM email_mailbox xm JOIN mailbox m ON m.id = xm.mailbox_id
-               WHERE xm.email_id = e.id
-                 AND (m.role IS NULL OR m.role NOT IN ('trash', 'junk', 'drafts'))
+    for (thread_id, inbox_id, remind_at) in surfaced {
+        let updated = transaction
+            .prepare_cached(
+                "UPDATE mailbox_thread
+                 SET last_received_at = max(last_received_at, ?3),
+                     reminded = 1,
+                     reminder_kind = 'follow_up'
+                 WHERE mailbox_id = ?1 AND thread_id = ?2",
+            )
+            .storage()?
+            .execute(params![inbox_id, thread_id, remind_at])
+            .storage()?;
+        if updated > 0 {
+            continue;
+        }
+        let insert_sql = format!(
+            "WITH thread_emails AS (
+               SELECT e.thread_id, e.account_id, e.id, e.received_at, e.is_seen, e.is_flagged,
+                 e.has_attachment, e.category, e.bypass_signals, e.is_answered,
+                 ROW_NUMBER() OVER (ORDER BY e.received_at DESC, e.id DESC) AS rn
+               FROM email e
+               WHERE e.thread_id = ?2
+                 AND EXISTS (
+                   SELECT 1 FROM email_mailbox xm JOIN mailbox m ON m.id = xm.mailbox_id
+                   WHERE xm.email_id = e.id
+                     AND (m.role IS NULL OR m.role NOT IN ('trash', 'junk', 'drafts'))
+                 )
              )
-         )
-         INSERT INTO mailbox_thread (mailbox_id, thread_id, account_id, unified, latest_email_id,
-           last_received_at, message_count, unread_count, is_flagged, has_attachment, category,
-           remind_at, reminded, reminder_kind, bypass_signals)
-         SELECT ?1, e.thread_id, e.account_id, 1,
-           MAX(CASE WHEN e.rn = 1 THEN e.id END),
-           max(MAX(e.received_at), ?3),
-           COUNT(*), SUM(1 - e.is_seen), SUM(e.is_flagged) > 0, SUM(e.has_attachment) > 0,
-           {THREAD_CATEGORY},
-           NULL,
-           1,
-           'follow_up',
-           (CASE WHEN SUM((e.bypass_signals & 1) != 0) > 0 THEN 1 ELSE 0 END)
-           | (CASE WHEN SUM((e.bypass_signals & 2) != 0) > 0 THEN 2 ELSE 0 END)
-           | (CASE WHEN SUM((e.bypass_signals & 4) != 0) > 0 THEN 4 ELSE 0 END)
-           | (CASE WHEN SUM((e.bypass_signals & 8) != 0) > 0 THEN 8 ELSE 0 END)
-           | (CASE WHEN SUM(e.is_flagged) > 0 OR SUM(e.is_answered) > 0 THEN 16 ELSE 0 END)
-         FROM thread_emails e
-         GROUP BY e.thread_id"
-    );
-    transaction
-        .prepare_cached(&insert_sql)
-        .storage()?
-        .execute(params![inbox_id, thread_id, remind_at])
-        .storage()?;
+             INSERT INTO mailbox_thread (mailbox_id, thread_id, account_id, unified, latest_email_id,
+               last_received_at, message_count, unread_count, is_flagged, has_attachment, category,
+               remind_at, reminded, reminder_kind, bypass_signals)
+             SELECT ?1, e.thread_id, e.account_id, 1,
+               MAX(CASE WHEN e.rn = 1 THEN e.id END),
+               max(MAX(e.received_at), ?3),
+               COUNT(*), SUM(1 - e.is_seen), SUM(e.is_flagged) > 0, SUM(e.has_attachment) > 0,
+               {THREAD_CATEGORY},
+               NULL,
+               1,
+               'follow_up',
+               (CASE WHEN SUM((e.bypass_signals & 1) != 0) > 0 THEN 1 ELSE 0 END)
+               | (CASE WHEN SUM((e.bypass_signals & 2) != 0) > 0 THEN 2 ELSE 0 END)
+               | (CASE WHEN SUM((e.bypass_signals & 4) != 0) > 0 THEN 4 ELSE 0 END)
+               | (CASE WHEN SUM((e.bypass_signals & 8) != 0) > 0 THEN 8 ELSE 0 END)
+               | (CASE WHEN SUM(e.is_flagged) > 0 OR SUM(e.is_answered) > 0 THEN 16 ELSE 0 END)
+             FROM thread_emails e
+             GROUP BY e.thread_id"
+        );
+        transaction
+            .prepare_cached(&insert_sql)
+            .storage()?
+            .execute(params![inbox_id, thread_id, remind_at])
+            .storage()?;
+    }
     Ok(())
 }
 
@@ -212,6 +217,13 @@ pub(crate) fn refresh_threads(transaction: &Transaction, thread_ids: &HashSet<i6
         return Ok(());
     }
     let now_ms = now_millis();
+    let has_surfaced_follow_up: bool = transaction
+        .prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM reminder WHERE kind = 'follow_up' AND surfaced_at IS NOT NULL)",
+        )
+        .storage()?
+        .query_row([], |row| row.get(0))
+        .storage()?;
     let ids: Vec<i64> = thread_ids.iter().copied().collect();
     for chunk in ids.chunks(THREAD_LOOKUP_CHUNK_SIZE) {
         let id_list = placeholders(chunk.len());
@@ -238,8 +250,8 @@ pub(crate) fn refresh_threads(transaction: &Transaction, thread_ids: &HashSet<i6
             .storage()?
             .execute(params_from_iter(upsert_params))
             .storage()?;
-        for thread_id in chunk {
-            project_surfaced_follow_up_to_inbox(transaction, *thread_id)?;
+        if has_surfaced_follow_up {
+            project_surfaced_follow_ups_to_inbox(transaction, chunk, &id_list)?;
         }
         transaction
             .prepare(&format!(
