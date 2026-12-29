@@ -2112,3 +2112,83 @@ func TestRecordDeliveryOutcomeAndDispatchWakeupRLockFastPath(t *testing.T) {
 		}
 	}
 }
+
+func TestParseIdleWatcherConfig(t *testing.T) {
+	proxyCfg := imap.ProxyConfig{ProxyURL: "socks5h://127.0.0.1:7890"}
+
+	t.Run("defaults_when_unset", func(t *testing.T) {
+		w, err := parseIdleWatcherConfig(proxyCfg, "", "", "")
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if w.IdleRefresh != 0 || w.ShortIdleRefresh != 0 || len(w.ShortIdleHosts) != 0 {
+			t.Fatalf("expected zero overrides, got %+v", w)
+		}
+		if w.Proxy.ProxyURL != proxyCfg.ProxyURL {
+			t.Fatalf("expected ProxyConfig preserved, got %+v", w.Proxy)
+		}
+	})
+
+	t.Run("standard_override_preserves_short_refresh_ceiling", func(t *testing.T) {
+		w, err := parseIdleWatcherConfig(proxyCfg, "15m", "", "")
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if w.IdleRefresh != 15*time.Minute {
+			t.Fatalf("IdleRefresh = %v, want 15m", w.IdleRefresh)
+		}
+		if w.ShortIdleRefresh != 30*time.Second {
+			t.Fatalf("ShortIdleRefresh = %v, want 30s", w.ShortIdleRefresh)
+		}
+	})
+
+	t.Run("standard_override_shorter_than_30s_caps_short_refresh", func(t *testing.T) {
+		w, err := parseIdleWatcherConfig(proxyCfg, "15s", "", "")
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if w.IdleRefresh != 15*time.Second || w.ShortIdleRefresh != 15*time.Second {
+			t.Fatalf("expected both intervals=15s, got default=%v short=%v", w.IdleRefresh, w.ShortIdleRefresh)
+		}
+	})
+
+	t.Run("all_overrides_parsed", func(t *testing.T) {
+		w, err := parseIdleWatcherConfig(proxyCfg, " 12m ", " 20s ", " mail.custom.example, , *.corp.local ")
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if w.IdleRefresh != 12*time.Minute {
+			t.Fatalf("IdleRefresh = %v, want 12m", w.IdleRefresh)
+		}
+		if w.ShortIdleRefresh != 20*time.Second {
+			t.Fatalf("ShortIdleRefresh = %v, want 20s", w.ShortIdleRefresh)
+		}
+		wantHosts := []string{"mail.custom.example", "*.corp.local"}
+		if !slices.Equal(w.ShortIdleHosts, wantHosts) {
+			t.Fatalf("ShortIdleHosts = %v, want %v", w.ShortIdleHosts, wantHosts)
+		}
+	})
+
+	t.Run("rejects_malformed_zero_and_negative_durations", func(t *testing.T) {
+		badCases := []struct {
+			name        string
+			idleRaw     string
+			shortRaw    string
+			wantContain string
+		}{
+			{"malformed_default", "ten-minutes", "", "IMAP_IDLE_REFRESH"},
+			{"zero_default", "0s", "", "IMAP_IDLE_REFRESH"},
+			{"negative_default", "-5m", "", "IMAP_IDLE_REFRESH"},
+			{"malformed_short", "", "bad", "IMAP_SHORT_IDLE_REFRESH"},
+			{"zero_short", "", "0s", "IMAP_SHORT_IDLE_REFRESH"},
+			{"negative_short", "", "-10s", "IMAP_SHORT_IDLE_REFRESH"},
+		}
+		for _, tc := range badCases {
+			if _, err := parseIdleWatcherConfig(proxyCfg, tc.idleRaw, tc.shortRaw, ""); err == nil {
+				t.Errorf("%s: expected error, got nil", tc.name)
+			} else if !strings.Contains(err.Error(), tc.wantContain) {
+				t.Errorf("%s: error %q missing %q", tc.name, err.Error(), tc.wantContain)
+			}
+		}
+	})
+}
