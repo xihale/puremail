@@ -1335,3 +1335,99 @@ fn migration_0049_splits_email_body_meta_and_preserves_all_fields() {
     drop(store);
     std::fs::remove_dir_all(&directory).ok();
 }
+
+#[test]
+fn migration_0053_rebuilds_unified_pinned_index_with_leading_equality_columns() {
+    let directory = std::env::temp_dir().join(format!("mail-store-mig53-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let path = directory.join("mail.db");
+    let _ = std::fs::remove_file(&path);
+    {
+        let connection = Connection::open(&path).unwrap();
+        migrate_with(&connection, &MIGRATIONS[..52]).unwrap();
+
+        let pre_version: i64 = connection
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(pre_version, 52);
+
+        let mut pre_stmt = connection
+            .prepare(
+                "SELECT name FROM pragma_index_info('mailbox_thread_unified_pinned_idx') ORDER BY seqno ASC",
+            )
+            .unwrap();
+        let pre_cols: Vec<String> = pre_stmt
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect();
+        assert_eq!(pre_cols, vec!["pinned_at"]);
+
+        connection
+            .execute_batch(
+                r#"INSERT INTO account (id, email, display_name, username, imap_host, imap_port, imap_security, smtp_host, smtp_port, smtp_security, color, created_at)
+                     VALUES ('a', 'a@x.org', 'A', 'a', 'h', 993, 'tls', 'h', 465, 'tls', 0, 0);
+                   INSERT INTO mailbox (id, account_id, remote_name, name, role)
+                     VALUES (1, 'a', 'INBOX', 'INBOX', 'inbox');
+                   INSERT INTO thread (id, account_id, root) VALUES (1, 'a', 't1');
+                   INSERT INTO email (id, account_id, thread_id, message_id, subject, from_json, to_json, cc_json, reply_to_json, received_at, category)
+                     VALUES (10, 'a', 1, 'm1@x', 'Pinned thread', '[]', '[]', '[]', '[]', 1000, 0);
+                   INSERT INTO email_mailbox (mailbox_id, email_id, uid, is_pinned)
+                     VALUES (1, 10, 100, 1);
+                   INSERT INTO mailbox_thread (mailbox_id, thread_id, account_id, unified, latest_email_id, last_received_at, message_count, unread_count, is_flagged, is_pinned, pinned_at, has_attachment, category)
+                     VALUES (1, 1, 'a', 1, 10, 1000, 1, 0, 0, 1, 5000, 0, 0);"#,
+            )
+            .unwrap();
+    }
+
+    let store = Store::open(&path).unwrap();
+    {
+        let conn = store.read();
+        let version: i64 = conn
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap();
+        assert!(version >= 53, "expected user_version >= 53, got {version}");
+
+        let mut idx_stmt = conn
+            .prepare(
+                "SELECT name FROM pragma_index_info('mailbox_thread_unified_pinned_idx') ORDER BY seqno ASC",
+            )
+            .unwrap();
+        let idx_cols: Vec<String> = idx_stmt
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect();
+        assert_eq!(idx_cols, vec!["unified", "is_pinned", "pinned_at"]);
+
+        let idx_sql: String = conn
+            .query_row(
+                "SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'mailbox_thread_unified_pinned_idx'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(
+            idx_sql.contains("pinned_at DESC"),
+            "expected descending pinned_at in index SQL, got: {idx_sql}"
+        );
+        assert!(
+            idx_sql.contains("WHERE unified = 1 AND is_pinned = 1 AND remind_at IS NULL"),
+            "expected exact partial predicate in index SQL, got: {idx_sql}"
+        );
+    }
+
+    let pinned = store
+        .list_pinned_threads(
+            mail_model::ThreadScope::Unified,
+            &mail_model::ThreadFilter::default(),
+            Some(mail_model::Category::Primary),
+        )
+        .unwrap();
+    assert_eq!(pinned.len(), 1);
+    assert_eq!(pinned[0].thread_id, 1);
+    assert_eq!(pinned[0].pinned_at, Some(5000));
+
+    drop(store);
+    std::fs::remove_dir_all(&directory).ok();
+}

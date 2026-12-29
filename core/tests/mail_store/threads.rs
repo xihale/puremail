@@ -6611,3 +6611,220 @@ fn refresh_threads_chunks_over_500_threads_preserving_per_thread_aggregates_and_
 
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn list_pinned_threads_uses_unified_pinned_partial_index_with_and_without_category() {
+    let (store, dir, inbox, _) = setup();
+    let db_path = dir.join("mail.db");
+
+    // Seed unpinned Primary and Promotions threads plus pinned threads in both categories.
+    store
+        .write(|tx| {
+            let mut ins_thread = tx
+                .prepare("INSERT INTO thread (account_id, root) VALUES ('alice', ?1)")
+                .storage()?;
+            let mut ins_email = tx
+                .prepare(
+                    "INSERT INTO email (account_id, thread_id, message_id, subject, from_json, to_json, cc_json, reply_to_json, received_at, is_seen, is_flagged, category)
+                     VALUES ('alice', ?1, ?2, ?3, '[]', '[]', '[]', '[]', ?4, 1, 0, ?5)",
+                )
+                .storage()?;
+            let mut ins_em = tx
+                .prepare(
+                    "INSERT INTO email_mailbox (mailbox_id, email_id, uid, is_seen, is_flagged, is_pinned)
+                     VALUES (?1, ?2, ?3, 1, 0, ?4)",
+                )
+                .storage()?;
+            let mut ins_mt = tx
+                .prepare(
+                    "INSERT INTO mailbox_thread (mailbox_id, thread_id, account_id, unified, latest_email_id,
+                       last_received_at, message_count, unread_count, is_flagged, is_pinned, pinned_at,
+                       has_attachment, category, remind_at, reminded, bypass_signals)
+                     VALUES (?1, ?2, 'alice', 1, ?3, ?4, 1, 0, 0, ?5, ?6, 0, ?7, NULL, 0, 0)",
+                )
+                .storage()?;
+
+            let mut uid = 1_i64;
+            for i in 0..400_i64 {
+                let category = if i < 300 {
+                    Category::Primary.code()
+                } else {
+                    Category::Promotions.code()
+                };
+                ins_thread
+                    .execute([format!("<unpinned-root-{i}@x>")])
+                    .storage()?;
+                let tid = tx.last_insert_rowid();
+                let ts = 1_700_000_000_000 + i * 1_000;
+                ins_email
+                    .execute(params![
+                        tid,
+                        format!("<unpinned-msg-{i}@x>"),
+                        format!("Unpinned {i}"),
+                        ts,
+                        category
+                    ])
+                    .storage()?;
+                let eid = tx.last_insert_rowid();
+                ins_em.execute(params![inbox, eid, uid, 0]).storage()?;
+                ins_mt
+                    .execute(params![inbox, tid, eid, ts, 0, Option::<i64>::None, category])
+                    .storage()?;
+                uid += 1;
+            }
+
+            // Seed 3 pinned threads: 2 Primary and 1 Promotions.
+            for (idx, (category, pinned_at)) in [
+                (Category::Primary.code(), 1_700_001_000_000_i64),
+                (Category::Promotions.code(), 1_700_002_000_000_i64),
+                (Category::Primary.code(), 1_700_003_000_000_i64),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                ins_thread
+                    .execute([format!("<pinned-root-{idx}@x>")])
+                    .storage()?;
+                let tid = tx.last_insert_rowid();
+                ins_email
+                    .execute(params![
+                        tid,
+                        format!("<pinned-msg-{idx}@x>"),
+                        format!("Pinned {idx}"),
+                        pinned_at,
+                        category
+                    ])
+                    .storage()?;
+                let eid = tx.last_insert_rowid();
+                ins_em.execute(params![inbox, eid, uid, 1]).storage()?;
+                ins_mt
+                    .execute(params![
+                        inbox,
+                        tid,
+                        eid,
+                        pinned_at,
+                        1,
+                        Some(pinned_at),
+                        category
+                    ])
+                    .storage()?;
+                uid += 1;
+            }
+            Ok(())
+        })
+        .unwrap();
+
+    let assert_uses_unified_pinned_index = |store: &Store, phase: &str| {
+        let conn = store.read();
+        let (scope_filter, _) = scope_predicate(ThreadScope::Unified);
+        for category in [None, Some(Category::Primary)] {
+            let mut values: Vec<Box<dyn ToSql>> = Vec::new();
+            let category_sql = match category {
+                Some(cat) => {
+                    let index = values.len() + 1;
+                    values.push(Box::new(cat.code()));
+                    format!("\n           AND mt.category = ?{index}")
+                }
+                None => String::new(),
+            };
+            let filter_sql = filter_sql(&ThreadFilter::default(), &mut values);
+            let explain_sql = format!(
+                "EXPLAIN QUERY PLAN
+                 SELECT mt.thread_id, mt.mailbox_id, mt.message_count, mt.unread_count, mt.is_flagged,
+                   mt.is_pinned, mt.pinned_at, mt.has_attachment, mt.last_received_at, mt.category,
+                   mt.remind_at, mt.reminded, mt.reminder_kind, mt.bypass_signals, {SCOPED_EMAIL_COLUMNS}
+                 FROM mailbox_thread mt
+                 JOIN email e ON e.id = mt.latest_email_id
+                 LEFT JOIN email_mailbox em ON em.mailbox_id = mt.mailbox_id AND em.email_id = e.id
+                 WHERE {scope_filter}
+                   AND mt.unified = 1
+                   AND mt.is_pinned = 1
+                   AND {filter_sql}{category_sql}
+                 ORDER BY mt.pinned_at DESC, mt.rowid DESC"
+            );
+            let details: Vec<String> = conn
+                .prepare(&explain_sql)
+                .unwrap()
+                .query_map(params_from_iter(values.iter()), |row| {
+                    row.get::<_, String>(3)
+                })
+                .unwrap()
+                .map(|r| r.unwrap())
+                .collect();
+            assert!(
+                details
+                    .iter()
+                    .any(|line| line.contains("mailbox_thread_unified_pinned_idx")),
+                "expected mailbox_thread_unified_pinned_idx ({phase}, category={category:?}), got: {details:?}"
+            );
+        }
+    };
+
+    // Before ANALYZE.
+    assert_uses_unified_pinned_index(&store, "before ANALYZE");
+
+    // Verify functional results before ANALYZE.
+    let all_pinned = store
+        .list_pinned_threads(ThreadScope::Unified, &ThreadFilter::default(), None)
+        .unwrap();
+    assert_eq!(all_pinned.len(), 3);
+    assert_eq!(
+        all_pinned
+            .iter()
+            .map(|t| t.pinned_at.unwrap())
+            .collect::<Vec<_>>(),
+        vec![1_700_003_000_000, 1_700_002_000_000, 1_700_001_000_000]
+    );
+    let primary_pinned = store
+        .list_pinned_threads(
+            ThreadScope::Unified,
+            &ThreadFilter::default(),
+            Some(Category::Primary),
+        )
+        .unwrap();
+    assert_eq!(primary_pinned.len(), 2);
+    assert_eq!(
+        primary_pinned
+            .iter()
+            .map(|t| t.pinned_at.unwrap())
+            .collect::<Vec<_>>(),
+        vec![1_700_003_000_000, 1_700_001_000_000]
+    );
+    assert!(
+        store
+            .list_pinned_threads(ThreadScope::Snoozed, &ThreadFilter::default(), None)
+            .unwrap()
+            .is_empty()
+    );
+
+    // Run ANALYZE and reopen the store so reader connections load the fresh sqlite_stat1 stats.
+    store
+        .write(|tx| {
+            tx.execute_batch("ANALYZE").storage()?;
+            Ok(())
+        })
+        .unwrap();
+    drop(store);
+
+    let reopened = Store::open(&db_path).unwrap();
+    assert_uses_unified_pinned_index(&reopened, "after ANALYZE");
+
+    let primary_pinned_after = reopened
+        .list_pinned_threads(
+            ThreadScope::Unified,
+            &ThreadFilter::default(),
+            Some(Category::Primary),
+        )
+        .unwrap();
+    assert_eq!(primary_pinned_after.len(), 2);
+    assert_eq!(
+        primary_pinned_after
+            .iter()
+            .map(|t| t.pinned_at.unwrap())
+            .collect::<Vec<_>>(),
+        vec![1_700_003_000_000, 1_700_001_000_000]
+    );
+
+    drop(reopened);
+    let _ = std::fs::remove_dir_all(dir);
+}
