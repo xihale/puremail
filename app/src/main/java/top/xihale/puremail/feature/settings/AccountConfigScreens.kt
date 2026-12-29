@@ -107,6 +107,7 @@ import top.xihale.puremail.ui.components.StationeryIconBadgeShape
 import top.xihale.puremail.ui.components.StationeryInputShape
 import top.xihale.puremail.ui.components.StationeryMinTouchTarget
 import top.xihale.puremail.ui.components.StationeryPaperCard
+import top.xihale.puremail.ui.components.StationerySegmentedRadioGroup
 import top.xihale.puremail.ui.components.StationeryTextField
 import top.xihale.puremail.ui.components.StationeryTileShape
 import top.xihale.puremail.ui.components.rememberSyncedTextFieldState
@@ -762,67 +763,23 @@ internal fun SignaturePlacementSegmentedControl(
     selectedPlacement: SignaturePlacement,
     onSelectPlacement: (SignaturePlacement) -> Unit,
 ) {
-    Surface(
-        shape = CircleShape,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Row(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .padding(4.dp)
-                    .selectableGroup(),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
+    StationerySegmentedRadioGroup(
+        options =
             listOf(
-                SignaturePlacement.ABOVE_QUOTE to stringResource(R.string.account_signature_above_quote),
-                SignaturePlacement.BELOW_QUOTE to stringResource(R.string.account_signature_below_quote),
-            ).forEach { (placement, label) ->
-                val isSelected = selectedPlacement == placement
-                Surface(
-                    shape = CircleShape,
-                    color =
-                        if (isSelected) {
-                            thingsSegmentedActivePillContainerColor()
-                        } else {
-                            Color.Transparent
-                        },
-                    shadowElevation = if (isSelected) 1.dp else 0.dp,
-                    modifier =
-                        Modifier
-                            .weight(1f)
-                            .heightIn(min = StationeryMinTouchTarget)
-                            .selectable(
-                                selected = isSelected,
-                                role = Role.RadioButton,
-                                onClick = { onSelectPlacement(placement) },
-                            ),
-                ) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                    ) {
-                        Text(
-                            text = label,
-                            style =
-                                MaterialTheme.typography.labelLarge.copy(
-                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                                ),
-                            color =
-                                if (isSelected) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-            }
-        }
-    }
+                SignaturePlacement.ABOVE_QUOTE,
+                SignaturePlacement.BELOW_QUOTE,
+            ),
+        selected = selectedPlacement,
+        optionLabel = { placement ->
+            stringResource(
+                when (placement) {
+                    SignaturePlacement.ABOVE_QUOTE -> R.string.account_signature_above_quote
+                    SignaturePlacement.BELOW_QUOTE -> R.string.account_signature_below_quote
+                },
+            )
+        },
+        onSelect = onSelectPlacement,
+    )
 }
 
 @Composable

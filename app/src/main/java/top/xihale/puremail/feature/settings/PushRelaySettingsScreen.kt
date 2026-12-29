@@ -14,11 +14,13 @@ import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextObfuscationMode
@@ -84,10 +86,12 @@ import top.xihale.puremail.ui.components.SectionCard
 import top.xihale.puremail.ui.components.SectionHeader
 import top.xihale.puremail.ui.components.SectionItem
 import top.xihale.puremail.ui.components.SectionSwitchItem
+import top.xihale.puremail.ui.components.SemanticRadioRow
 import top.xihale.puremail.ui.components.SemanticToggleRow
 import top.xihale.puremail.ui.components.SettingsSubpageTopBar
 import top.xihale.puremail.ui.components.StationeryDialog
 import top.xihale.puremail.ui.components.StationeryInputShape
+import top.xihale.puremail.ui.components.StationeryMinTouchTarget
 import top.xihale.puremail.ui.components.StationeryTextField
 import top.xihale.puremail.ui.components.rememberOnResumeState
 import top.xihale.puremail.ui.components.stationeryTextFieldColors
@@ -1053,7 +1057,7 @@ fun PushRelaySettingsScreen(
                                 modifier =
                                     Modifier
                                         .fillMaxWidth()
-                                        .height(44.dp),
+                                        .heightIn(min = StationeryMinTouchTarget),
                             ) {
                                 if (isTesting) {
                                     CircularProgressIndicator(
@@ -1075,6 +1079,7 @@ fun PushRelaySettingsScreen(
             SectionHeader(stringResource(R.string.settings_push_relay_section_transport))
             SectionCard(
                 itemCount = if (mode == PushTransportMode.UNIFIED_PUSH) 3 else 2,
+                modifier = Modifier.selectableGroup(),
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             ) { index ->
                 when (index) {
@@ -1101,19 +1106,18 @@ fun PushRelaySettingsScreen(
                                     R.string.settings_push_relay_mode_webhook_desc
                                 },
                             )
-                        Row(
-                            modifier =
-                                Modifier
-                                    .fillMaxWidth()
-                                    .clickable { mode = optionMode }
-                                    .padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.md),
-                            verticalAlignment = Alignment.CenterVertically,
+                        SemanticRadioRow(
+                            selected = mode == optionMode,
+                            onClick = { mode = optionMode },
+                            leadingRadio = true,
+                            modifier = Modifier.fillMaxWidth(),
+                            contentPadding =
+                                PaddingValues(
+                                    horizontal = OpenMailboxSpacing.lg,
+                                    vertical = OpenMailboxSpacing.md,
+                                ),
+                            horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
                         ) {
-                            RadioButton(
-                                selected = mode == optionMode,
-                                onClick = { mode = optionMode },
-                            )
-                            Spacer(modifier = Modifier.width(OpenMailboxSpacing.sm))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(text = label, style = MaterialTheme.typography.bodyLarge)
                                 Text(

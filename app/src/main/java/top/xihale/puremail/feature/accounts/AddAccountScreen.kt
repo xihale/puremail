@@ -98,6 +98,7 @@ import top.xihale.puremail.ui.components.StationeryInputShape
 import top.xihale.puremail.ui.components.StationeryMinTouchTarget
 import top.xihale.puremail.ui.components.StationeryModalBottomSheet
 import top.xihale.puremail.ui.components.StationeryPrimaryButton
+import top.xihale.puremail.ui.components.StationerySegmentedRadioGroup
 import top.xihale.puremail.ui.components.StationeryTileShape
 import top.xihale.puremail.ui.components.iconRes
 import top.xihale.puremail.ui.components.rememberSyncedTextFieldState
@@ -854,8 +855,9 @@ internal fun EditorialCredentialsStep(
                     Row(
                         modifier =
                             Modifier
+                                .heightIn(min = StationeryMinTouchTarget)
                                 .clip(MaterialTheme.shapes.extraSmall)
-                                .clickable(onClick = onOpenGuide)
+                                .clickable(role = Role.Button, onClick = onOpenGuide)
                                 .padding(horizontal = 4.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -1363,7 +1365,7 @@ internal fun EditorialCredentialsStep(
                     TextButton(
                         onClick = { callbacks.onSetShowManualServerFields(true) },
                         shape = PrimaryActionShape,
-                        modifier = Modifier.height(42.dp),
+                        modifier = Modifier.heightIn(min = StationeryMinTouchTarget),
                     ) {
                         Text(
                             text = stringResource(R.string.account_use_app_password),
@@ -1377,7 +1379,7 @@ internal fun EditorialCredentialsStep(
                     TextButton(
                         onClick = { callbacks.onSetShowManualServerFields(true) },
                         shape = PrimaryActionShape,
-                        modifier = Modifier.height(42.dp),
+                        modifier = Modifier.heightIn(min = StationeryMinTouchTarget),
                     ) {
                         Text(
                             text = stringResource(R.string.account_use_manual_setup),
@@ -1392,7 +1394,7 @@ internal fun EditorialCredentialsStep(
                         onClick = callbacks.onConnectManual,
                         enabled = !state.isBusy,
                         shape = PrimaryActionShape,
-                        modifier = Modifier.height(42.dp),
+                        modifier = Modifier.heightIn(min = StationeryMinTouchTarget),
                     ) {
                         Text(
                             text = stringResource(R.string.account_connect_button),
@@ -1411,7 +1413,7 @@ internal fun EditorialCredentialsStep(
                         onClick = callbacks.onStartOAuthSignIn,
                         enabled = !state.isBusy,
                         shape = PrimaryActionShape,
-                        modifier = Modifier.height(42.dp),
+                        modifier = Modifier.heightIn(min = StationeryMinTouchTarget),
                     ) {
                         Text(
                             text = stringResource(R.string.account_use_google_oauth_instead),
@@ -1429,7 +1431,7 @@ internal fun EditorialCredentialsStep(
                     TextButton(
                         onClick = { callbacks.onSetShowManualServerFields(false) },
                         shape = PrimaryActionShape,
-                        modifier = Modifier.height(42.dp),
+                        modifier = Modifier.heightIn(min = StationeryMinTouchTarget),
                     ) {
                         Text(
                             text = stringResource(R.string.account_back_to_google_oauth),
@@ -1447,7 +1449,7 @@ internal fun EditorialCredentialsStep(
                     TextButton(
                         onClick = { callbacks.onSetShowManualServerFields(false) },
                         shape = PrimaryActionShape,
-                        modifier = Modifier.height(42.dp),
+                        modifier = Modifier.heightIn(min = StationeryMinTouchTarget),
                     ) {
                         Text(
                             text = stringResource(R.string.account_hide_manual_setup),
@@ -1792,12 +1794,10 @@ private fun ProviderHelpBottomSheet(
 }
 
 @Composable
-private fun SecuritySelectorRow(
+internal fun SecuritySelectorRow(
     selected: Security,
     onSelect: (Security) -> Unit,
 ) {
-    val thumbColor = thingsSegmentedActivePillContainerColor()
-
     Row(
         modifier =
             Modifier
@@ -1812,45 +1812,22 @@ private fun SecuritySelectorRow(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
 
-        Row(
-            modifier =
-                Modifier
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.surfaceContainer)
-                    .padding(3.dp),
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            listOf(
-                Security.TLS to R.string.account_security_tls,
-                Security.START_TLS to R.string.account_security_starttls,
-            ).forEach { (security, labelRes) ->
-                val isSelected = selected == security
-                Surface(
-                    shape = CircleShape,
-                    color = if (isSelected) thumbColor else Color.Transparent,
-                    shadowElevation = if (isSelected) thingsPaperShadowElevation() else 0.dp,
-                    modifier =
-                        Modifier
-                            .clip(CircleShape)
-                            .clickable { onSelect(security) },
-                ) {
-                    Text(
-                        text = stringResource(labelRes),
-                        style =
-                            MaterialTheme.typography.labelMedium.copy(
-                                fontSize = 12.sp,
-                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                            ),
-                        color =
-                            if (isSelected) {
-                                MaterialTheme.colorScheme.onSurface
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 6.dp),
-                    )
-                }
-            }
-        }
+        StationerySegmentedRadioGroup(
+            options = listOf(Security.TLS, Security.START_TLS),
+            selected = selected,
+            optionLabel = { security ->
+                stringResource(
+                    when (security) {
+                        Security.TLS -> R.string.account_security_tls
+                        Security.START_TLS -> R.string.account_security_starttls
+                    },
+                )
+            },
+            onSelect = onSelect,
+            equalWidth = false,
+            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+            selectedContentColor = MaterialTheme.colorScheme.onSurface,
+            labelStyle = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp),
+        )
     }
 }
