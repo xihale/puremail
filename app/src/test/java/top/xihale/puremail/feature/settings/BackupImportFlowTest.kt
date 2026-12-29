@@ -130,7 +130,6 @@ class BackupImportFlowTest {
                 updatedCount = 0,
                 skippedCount = 0,
                 settingsRestored = true,
-                oauthAccountsNeedingReauth = listOf("Alice@Example.com", "bob@example.com"),
                 oauthHints =
                     listOf(
                         OAuthAccountHint(email = "Alice@Example.com", displayName = "Alice", authentication = Authentication.GOOGLE),
@@ -167,7 +166,6 @@ class BackupImportFlowTest {
                 updatedCount = 0,
                 skippedCount = 0,
                 settingsRestored = true,
-                oauthAccountsNeedingReauth = listOf("one@example.com", "two@example.com"),
                 oauthHints =
                     listOf(
                         OAuthAccountHint(email = "one@example.com", displayName = "One", authentication = Authentication.GOOGLE),

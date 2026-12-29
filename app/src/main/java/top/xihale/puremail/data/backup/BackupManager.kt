@@ -172,21 +172,6 @@ class BackupManager(
     }
 
     /**
-     * Decrypts an `.ombak` archive and returns a summary without modifying local state.
-     */
-    suspend fun previewBackup(
-        inputStream: InputStream,
-        passphrase: String,
-    ): BackupPreview {
-        val chars = passphrase.toCharArray()
-        try {
-            return previewBackup(inputStream, chars)
-        } finally {
-            Arrays.fill(chars, '\u0000')
-        }
-    }
-
-    /**
      * Decrypts and parses an `.ombak` archive so callers can both preview and import it without
      * running PBKDF2 key derivation twice.
      */
@@ -214,37 +199,19 @@ class BackupManager(
      * Builds a [BackupPreview] from an already-decrypted [archive].
      */
     fun buildPreview(archive: BackupArchive): BackupPreview {
-        val oauthAccounts =
-            archive.accounts
-                .filter { it.authentication != Authentication.PASSWORD }
-                .map { OAuthAccountHint(it.email, it.authentication, it.displayName) }
-        val passwordCount = archive.accounts.size - oauthAccounts.size
+        val oauthAccountCount = archive.accounts.count { it.authentication != Authentication.PASSWORD }
         val includesCredentials =
             archive.accounts.any {
                 !it.password.isNullOrEmpty() || !it.smtpPassword.isNullOrEmpty()
             }
 
         return BackupPreview(
-            schemaVersion = archive.schemaVersion,
             exportedAtEpochMs = archive.exportedAtEpochMs,
             accountCount = archive.accounts.size,
-            passwordAccountCount = passwordCount,
-            oauthAccountCount = oauthAccounts.size,
+            oauthAccountCount = oauthAccountCount,
             includesCredentials = includesCredentials,
-            includesSettings = true,
-            accountEmails = archive.accounts.map { it.email },
-            oauthAccounts = oauthAccounts,
         )
     }
-
-    /**
-     * Decrypts an `.ombak` archive and returns a summary without modifying local state.
-     * Zeroizes [passphrase] after key derivation.
-     */
-    suspend fun previewBackup(
-        inputStream: InputStream,
-        passphrase: CharArray,
-    ): BackupPreview = buildPreview(readArchive(inputStream, passphrase))
 
     /**
      * Restores settings and accounts from an `.ombak` archive using [conflictPolicy].
@@ -322,7 +289,6 @@ class BackupManager(
         var importedCount = 0
         var updatedCount = 0
         var skippedCount = 0
-        val oauthNeedingReauth = mutableListOf<String>()
         val oauthHints = mutableListOf<OAuthAccountHint>()
         val errors = mutableListOf<BackupRestoreError>()
         val newPasswordAccounts = mutableListOf<Account>()
@@ -338,7 +304,6 @@ class BackupManager(
             }
             if (outcome.updated) updatedCount++
             if (outcome.skipped) skippedCount++
-            outcome.oauthReauthEmail?.let { oauthNeedingReauth += it }
             outcome.oauthHint?.let { oauthHints += it }
             outcome.error?.let { errors += it }
         }
@@ -366,7 +331,6 @@ class BackupManager(
             updatedCount = updatedCount,
             skippedCount = skippedCount,
             settingsRestored = true,
-            oauthAccountsNeedingReauth = oauthNeedingReauth,
             oauthHints = oauthHints,
             errors = errors,
         )
@@ -424,7 +388,6 @@ class BackupManager(
             } else {
                 return AccountImportOutcome(
                     emailKey = emailKey,
-                    oauthReauthEmail = accBackup.email,
                     oauthHint =
                         OAuthAccountHint(
                             email = accBackup.email,
@@ -546,7 +509,6 @@ class BackupManager(
         val importedAccount: Account? = null,
         val updated: Boolean = false,
         val skipped: Boolean = false,
-        val oauthReauthEmail: String? = null,
         val oauthHint: OAuthAccountHint? = null,
         val error: BackupRestoreError? = null,
     )

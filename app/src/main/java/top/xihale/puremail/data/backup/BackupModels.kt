@@ -160,15 +160,10 @@ data class OAuthAccountHint(
  * Summary shown to the user before confirming a restore.
  */
 data class BackupPreview(
-    val schemaVersion: Int,
     val exportedAtEpochMs: Long,
     val accountCount: Int,
-    val passwordAccountCount: Int,
     val oauthAccountCount: Int,
     val includesCredentials: Boolean,
-    val includesSettings: Boolean = true,
-    val accountEmails: List<String>,
-    val oauthAccounts: List<OAuthAccountHint>,
 )
 
 /**
@@ -188,7 +183,6 @@ data class BackupImportResult(
     val updatedCount: Int = 0,
     val skippedCount: Int,
     val settingsRestored: Boolean = true,
-    val oauthAccountsNeedingReauth: List<String>,
     val oauthHints: List<OAuthAccountHint> = emptyList(),
     val errors: List<BackupRestoreError> = emptyList(),
 )
