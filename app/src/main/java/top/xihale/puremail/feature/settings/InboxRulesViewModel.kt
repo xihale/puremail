@@ -25,6 +25,7 @@ import top.xihale.puremail.core.InboxRuleMatchMode
 import top.xihale.puremail.core.InboxRuleRunResult
 import top.xihale.puremail.core.InboxRuleUndoEntry
 import top.xihale.puremail.core.Mailbox
+import top.xihale.puremail.core.MailboxRole
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.util.UserFacingError
 import top.xihale.puremail.util.UserFacingErrorMapper
@@ -72,6 +73,7 @@ enum class InboxRuleValidationError {
     NO_VALID_CONDITIONS,
     NO_ACTIONS,
     MISSING_MOVE_FOLDER,
+    MOVE_REQUIRES_ACCOUNT,
 }
 
 data class InboxRuleDraft(
@@ -101,16 +103,54 @@ data class InboxRuleDraft(
             if (deleteToTrashEnabled) add(InboxRuleAction.DeleteToTrash)
         }
 
-    fun validate(availableMailboxIds: Set<String>? = null): InboxRuleValidationError? {
+    fun withAccountId(newAccountId: String?): InboxRuleDraft {
+        val normalizedCurrent = accountId?.trim()?.takeIf { it.isNotEmpty() }
+        val normalizedNew = newAccountId?.trim()?.takeIf { it.isNotEmpty() }
+        return if (normalizedCurrent != normalizedNew) {
+            copy(
+                accountId = normalizedNew,
+                moveToFolderId = null,
+            )
+        } else {
+            copy(accountId = normalizedNew)
+        }
+    }
+
+    fun resolveAccountForSave(accounts: List<Account>): InboxRuleDraft {
+        val normalizedAccountId = accountId?.trim()?.takeIf { it.isNotEmpty() }
+        return if (moveToFolderEnabled && normalizedAccountId == null && accounts.size == 1) {
+            copy(accountId = accounts.single().id)
+        } else {
+            this
+        }
+    }
+
+    fun validate(
+        mailboxesById: Map<String, Mailbox>? = null,
+        accountCount: Int = 1,
+        singleAccountId: String? = null,
+    ): InboxRuleValidationError? {
         if (name.trim().isEmpty()) return InboxRuleValidationError.EMPTY_NAME
         val validConditions = conditions.mapNotNull { it.toModelOrNull() }
         if (validConditions.isEmpty() || validConditions.size != conditions.size) {
             return InboxRuleValidationError.NO_VALID_CONDITIONS
         }
         if (moveToFolderEnabled) {
+            val scopedAccountId =
+                accountId?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: if (accountCount <= 1) singleAccountId?.trim()?.takeIf { it.isNotEmpty() } else null
+            if (scopedAccountId == null && accountCount > 1) {
+                return InboxRuleValidationError.MOVE_REQUIRES_ACCOUNT
+            }
             val folderId = moveToFolderId?.trim().orEmpty()
-            if (folderId.isEmpty() || (availableMailboxIds != null && folderId !in availableMailboxIds)) {
+            if (folderId.isEmpty()) {
                 return InboxRuleValidationError.MISSING_MOVE_FOLDER
+            }
+            if (mailboxesById != null) {
+                val mailbox = mailboxesById[folderId]
+                if (mailbox == null || !mailbox.isValidMoveTargetFor(scopedAccountId)) {
+                    return InboxRuleValidationError.MISSING_MOVE_FOLDER
+                }
             }
         }
         if (toActions().isEmpty()) return InboxRuleValidationError.NO_ACTIONS
@@ -245,13 +285,32 @@ data class InboxRuleDraft(
     }
 }
 
-fun InboxRule.missingTargetFolderId(availableMailboxIds: Set<String>): String? =
-    actions
-        .filterIsInstance<InboxRuleAction.MoveToFolder>()
-        .firstOrNull { it.mailboxId !in availableMailboxIds }
-        ?.mailboxId
+fun Mailbox.isValidMoveTargetFor(accountId: String?): Boolean =
+    selectable &&
+        role != MailboxRole.INBOX &&
+        (accountId == null || this.accountId == accountId)
 
-fun InboxRule.hasMissingTargetFolder(availableMailboxIds: Set<String>): Boolean = missingTargetFolderId(availableMailboxIds) != null
+fun InboxRule.missingTargetFolderId(
+    mailboxesById: Map<String, Mailbox>,
+    accountCount: Int = 1,
+): String? {
+    val scopedAccountId = accountId?.trim()?.takeIf { it.isNotEmpty() }
+    return actions
+        .filterIsInstance<InboxRuleAction.MoveToFolder>()
+        .firstOrNull { action ->
+            if (scopedAccountId == null && accountCount > 1) {
+                true
+            } else {
+                val mailbox = mailboxesById[action.mailboxId]
+                mailbox == null || !mailbox.isValidMoveTargetFor(scopedAccountId)
+            }
+        }?.mailboxId
+}
+
+fun InboxRule.hasMissingTargetFolder(
+    mailboxesById: Map<String, Mailbox>,
+    accountCount: Int = 1,
+): Boolean = missingTargetFolderId(mailboxesById, accountCount) != null
 
 data class InboxRulesUiState(
     val rules: List<InboxRule> = emptyList(),
@@ -260,8 +319,8 @@ data class InboxRulesUiState(
     val isRunning: Boolean = false,
     val isSaving: Boolean = false,
 ) {
-    val availableMailboxIds: Set<String>
-        get() = mailboxes.mapTo(mutableSetOf()) { it.id }
+    val mailboxesById: Map<String, Mailbox>
+        get() = mailboxes.associateBy { it.id }
 
     val hasEnabledRules: Boolean
         get() = rules.any { it.enabled }
@@ -370,7 +429,14 @@ class InboxRulesViewModel(
         existingRuleId: String?,
         draft: InboxRuleDraft,
     ): Result<Pair<InboxRule, InboxRuleRunResult?>> {
-        val validationError = draft.validate(uiState.value.availableMailboxIds)
+        val currentState = uiState.value
+        val resolvedDraft = draft.resolveAccountForSave(currentState.accounts)
+        val validationError =
+            resolvedDraft.validate(
+                mailboxesById = currentState.mailboxesById,
+                accountCount = currentState.accounts.size,
+                singleAccountId = currentState.accounts.singleOrNull()?.id,
+            )
         if (validationError != null) {
             return Result.failure(IllegalArgumentException(validationError.name))
         }
@@ -378,7 +444,7 @@ class InboxRulesViewModel(
         return try {
             val saved =
                 runSuspendCatching {
-                    val input = draft.toInput()
+                    val input = resolvedDraft.toInput()
                     if (existingRuleId == null) {
                         mailRepository.createInboxRule(input)
                     } else {
@@ -412,7 +478,14 @@ class InboxRulesViewModel(
         existingRuleId: String,
         draft: InboxRuleDraft,
     ): Result<Pair<InboxRule, InboxRuleRunResult>> {
-        val validationError = draft.validate(uiState.value.availableMailboxIds)
+        val currentState = uiState.value
+        val resolvedDraft = draft.resolveAccountForSave(currentState.accounts)
+        val validationError =
+            resolvedDraft.validate(
+                mailboxesById = currentState.mailboxesById,
+                accountCount = currentState.accounts.size,
+                singleAccountId = currentState.accounts.singleOrNull()?.id,
+            )
         if (validationError != null) {
             return Result.failure(IllegalArgumentException(validationError.name))
         }
@@ -420,7 +493,7 @@ class InboxRulesViewModel(
         return try {
             val saved =
                 runSuspendCatching {
-                    mailRepository.updateInboxRule(existingRuleId, draft.toInput())
+                    mailRepository.updateInboxRule(existingRuleId, resolvedDraft.toInput())
                 }.getOrElse { error ->
                     emitError(error, fallbackRes = R.string.inbox_rules_save_failed)
                     return Result.failure(error)

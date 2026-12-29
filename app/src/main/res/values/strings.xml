@@ -1767,6 +1767,9 @@
     <string name="inbox_rules_editor_value_placeholder">Enter value</string>
     <string name="inbox_rules_editor_actions_section">Actions</string>
     <string name="inbox_rules_editor_choose_folder">Choose folder</string>
+    <string name="inbox_rules_editor_select_account_first">Select an account first</string>
+    <string name="inbox_rules_editor_move_requires_account">Move to folder requires a specific account. Select an account above first.</string>
+    <string name="inbox_rules_editor_reselect_folder_prompt">Choose a destination folder for the selected account.</string>
     <string name="inbox_rules_editor_no_folders">No custom folders available</string>
     <string name="inbox_rules_editor_options_section">Options</string>
     <string name="inbox_rules_editor_stop_processing">Stop processing more rules</string>
@@ -1786,6 +1789,7 @@
     <string name="inbox_rules_editor_validation_conditions">Add at least one valid condition.</string>
     <string name="inbox_rules_editor_validation_actions">Select at least one action.</string>
     <string name="inbox_rules_editor_validation_folder">Choose a destination folder for Move to folder.</string>
+    <string name="inbox_rules_editor_validation_account_required">Choose a specific account to use Move to folder.</string>
     <string name="inbox_rules_load_failed">Failed to load inbox rules</string>
     <string name="inbox_rules_save_failed">Failed to save rule</string>
     <string name="inbox_rules_toggle_failed">Failed to update rule</string>

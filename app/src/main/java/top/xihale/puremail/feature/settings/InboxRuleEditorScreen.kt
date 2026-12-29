@@ -64,8 +64,8 @@ import top.xihale.puremail.R
 import top.xihale.puremail.core.InboxRuleMatchMode
 import top.xihale.puremail.core.InboxRuleRunResult
 import top.xihale.puremail.core.Mailbox
-import top.xihale.puremail.core.MailboxRole
 import top.xihale.puremail.data.MailRepository
+import top.xihale.puremail.feature.mailboxes.mailboxHierarchicalDisplayName
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.AdaptiveCenteredBox
 import top.xihale.puremail.ui.components.AdaptiveFormMaxWidth
@@ -175,6 +175,12 @@ fun InboxRuleEditorScreen(
         }
     }
 
+    val mailboxesById = remember(state.mailboxes) { state.mailboxes.associateBy { it.id } }
+    val effectiveAccountId =
+        draft.accountId?.trim()?.takeIf { it.isNotEmpty() }
+            ?: state.accounts.singleOrNull()?.id
+    val requiresSpecificAccountForMove = state.accounts.size > 1 && effectiveAccountId == null
+
     LaunchedEffect(viewModel, snackbarHostState) {
         viewModel.errors.collect { error ->
             snackbarHostState.currentSnackbarData?.dismiss()
@@ -184,18 +190,23 @@ fun InboxRuleEditorScreen(
             )
         }
     }
-
     val selectableFolders: List<Mailbox> =
-        remember(state.mailboxes, draft.accountId) {
-            state.mailboxes.filter { mailbox ->
-                mailbox.selectable &&
-                    mailbox.role != MailboxRole.INBOX &&
-                    (draft.accountId == null || mailbox.accountId == draft.accountId)
+        remember(state.mailboxes, effectiveAccountId, requiresSpecificAccountForMove) {
+            if (requiresSpecificAccountForMove) {
+                emptyList()
+            } else {
+                state.mailboxes.filter { mailbox ->
+                    mailbox.isValidMoveTargetFor(effectiveAccountId)
+                }
             }
         }
     val accountsById = remember(state.accounts) { state.accounts.associateBy { it.id } }
-    val selectedFolder = remember(state.mailboxes, draft.moveToFolderId) { state.mailboxes.find { it.id == draft.moveToFolderId } }
-    val hasBrokenSelectedFolder = draft.moveToFolderEnabled && draft.moveToFolderId != null && selectedFolder == null
+    val selectedFolder = remember(selectableFolders, draft.moveToFolderId) { selectableFolders.find { it.id == draft.moveToFolderId } }
+    val hasBrokenSelectedFolder =
+        draft.moveToFolderEnabled &&
+            !requiresSpecificAccountForMove &&
+            draft.moveToFolderId != null &&
+            selectedFolder == null
 
     if (showDeleteConfirm && ruleId != null) {
         ConfirmDialog(
@@ -271,7 +282,13 @@ fun InboxRuleEditorScreen(
                     TextButton(
                         enabled = !isBusy,
                         onClick = {
-                            val err = draft.validate(state.availableMailboxIds)
+                            val resolvedDraft = draft.resolveAccountForSave(state.accounts)
+                            val err =
+                                resolvedDraft.validate(
+                                    mailboxesById = mailboxesById,
+                                    accountCount = state.accounts.size,
+                                    singleAccountId = state.accounts.singleOrNull()?.id,
+                                )
                             if (err != null) {
                                 validationError = err
                                 return@TextButton
@@ -279,7 +296,7 @@ fun InboxRuleEditorScreen(
                             validationError = null
                             scope.launch {
                                 viewModel
-                                    .saveRule(existingRuleId = ruleId, draft = draft)
+                                    .saveRule(existingRuleId = ruleId, draft = resolvedDraft)
                                     .onSuccess { (_, runResult) ->
                                         if (runResult != null) {
                                             emitRunResult(runResult)
@@ -333,6 +350,7 @@ fun InboxRuleEditorScreen(
                                     InboxRuleValidationError.NO_VALID_CONDITIONS -> R.string.inbox_rules_editor_validation_conditions
                                     InboxRuleValidationError.NO_ACTIONS -> R.string.inbox_rules_editor_validation_actions
                                     InboxRuleValidationError.MISSING_MOVE_FOLDER -> R.string.inbox_rules_editor_validation_folder
+                                    InboxRuleValidationError.MOVE_REQUIRES_ACCOUNT -> R.string.inbox_rules_editor_validation_account_required
                                 },
                             ),
                     )
@@ -378,7 +396,10 @@ fun InboxRuleEditorScreen(
                                 text = { Text(stringResource(R.string.inbox_rules_editor_all_accounts)) },
                                 onClick = {
                                     accountMenuExpanded = false
-                                    draft = draft.copy(accountId = null)
+                                    draft = draft.withAccountId(null)
+                                    if (validationError == InboxRuleValidationError.MISSING_MOVE_FOLDER) {
+                                        validationError = null
+                                    }
                                 },
                             )
                             for (account in state.accounts) {
@@ -386,7 +407,12 @@ fun InboxRuleEditorScreen(
                                     text = { Text(account.email) },
                                     onClick = {
                                         accountMenuExpanded = false
-                                        draft = draft.copy(accountId = account.id)
+                                        draft = draft.withAccountId(account.id)
+                                        if (validationError == InboxRuleValidationError.MOVE_REQUIRES_ACCOUNT ||
+                                            validationError == InboxRuleValidationError.MISSING_MOVE_FOLDER
+                                        ) {
+                                            validationError = null
+                                        }
                                     },
                                 )
                             }
@@ -470,19 +496,25 @@ fun InboxRuleEditorScreen(
 
                 // Actions section
                 EditorSectionCard(title = stringResource(R.string.inbox_rules_editor_actions_section)) {
+                    val selectedFolderLabel =
+                        selectedFolder?.let { folder ->
+                            mailboxHierarchicalDisplayName(folder, mailboxesById)
+                        }
                     ActionToggleRow(
                         label =
-                            selectedFolder?.let { folder ->
-                                stringResource(R.string.inbox_rules_action_move_to, folder.name)
+                            selectedFolderLabel?.let { folderLabel ->
+                                stringResource(R.string.inbox_rules_action_move_to, folderLabel)
                             } ?: stringResource(R.string.inbox_rules_editor_choose_folder),
                         checked = draft.moveToFolderEnabled,
                         onCheckedChange = { enabled ->
+                            val preservedFolderId =
+                                draft.moveToFolderId?.takeIf { id -> selectableFolders.any { it.id == id } }
                             draft =
                                 draft.copy(
                                     moveToFolderEnabled = enabled,
                                     moveToFolderId =
                                         if (enabled) {
-                                            draft.moveToFolderId ?: selectableFolders.firstOrNull()?.id
+                                            preservedFolderId ?: selectableFolders.firstOrNull()?.id
                                         } else {
                                             draft.moveToFolderId
                                         },
@@ -490,7 +522,8 @@ fun InboxRuleEditorScreen(
                                     deleteToTrashEnabled = if (enabled) false else draft.deleteToTrashEnabled,
                                 )
                             if (validationError == InboxRuleValidationError.NO_ACTIONS ||
-                                validationError == InboxRuleValidationError.MISSING_MOVE_FOLDER
+                                validationError == InboxRuleValidationError.MISSING_MOVE_FOLDER ||
+                                validationError == InboxRuleValidationError.MOVE_REQUIRES_ACCOUNT
                             ) {
                                 validationError = null
                             }
@@ -498,26 +531,31 @@ fun InboxRuleEditorScreen(
                     )
 
                     if (draft.moveToFolderEnabled) {
-                        if (hasBrokenSelectedFolder) {
-                            InboxRuleMissingFolderWarningBanner(
-                                message = stringResource(R.string.inbox_rules_missing_folder_warning),
-                            )
+                        val moveWarningText =
+                            when {
+                                requiresSpecificAccountForMove -> stringResource(R.string.inbox_rules_editor_move_requires_account)
+                                hasBrokenSelectedFolder -> stringResource(R.string.inbox_rules_missing_folder_warning)
+                                selectedFolder == null -> stringResource(R.string.inbox_rules_editor_reselect_folder_prompt)
+                                else -> null
+                            }
+                        if (moveWarningText != null) {
+                            InboxRuleMissingFolderWarningBanner(message = moveWarningText)
                         }
 
                         var folderMenuExpanded by remember { mutableStateOf(false) }
                         Box(modifier = Modifier.fillMaxWidth().padding(start = 12.dp)) {
                             OutlinedButton(
-                                enabled = selectableFolders.isNotEmpty(),
+                                enabled = !requiresSpecificAccountForMove && selectableFolders.isNotEmpty(),
                                 onClick = { folderMenuExpanded = true },
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
                                 Text(
                                     text =
-                                        selectedFolder?.name
-                                            ?: if (selectableFolders.isEmpty()) {
-                                                stringResource(R.string.inbox_rules_editor_no_folders)
-                                            } else {
-                                                stringResource(R.string.inbox_rules_editor_choose_folder)
+                                        selectedFolderLabel
+                                            ?: when {
+                                                requiresSpecificAccountForMove -> stringResource(R.string.inbox_rules_editor_select_account_first)
+                                                selectableFolders.isEmpty() -> stringResource(R.string.inbox_rules_editor_no_folders)
+                                                else -> stringResource(R.string.inbox_rules_editor_choose_folder)
                                             },
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -530,18 +568,15 @@ fun InboxRuleEditorScreen(
                                 onDismissRequest = { folderMenuExpanded = false },
                             ) {
                                 for (folder in selectableFolders) {
-                                    val suffix =
-                                        if (state.accounts.size > 1 && draft.accountId == null) {
-                                            accountsById[folder.accountId]?.email?.let { " ($it)" }.orEmpty()
-                                        } else {
-                                            ""
-                                        }
+                                    val folderLabel = mailboxHierarchicalDisplayName(folder, mailboxesById)
                                     DropdownMenuItem(
-                                        text = { Text("${folder.name}$suffix") },
+                                        text = { Text(folderLabel) },
                                         onClick = {
                                             folderMenuExpanded = false
                                             draft = draft.copy(moveToFolderId = folder.id)
-                                            if (validationError == InboxRuleValidationError.MISSING_MOVE_FOLDER) {
+                                            if (validationError == InboxRuleValidationError.MISSING_MOVE_FOLDER ||
+                                                validationError == InboxRuleValidationError.MOVE_REQUIRES_ACCOUNT
+                                            ) {
                                                 validationError = null
                                             }
                                         },
@@ -633,7 +668,13 @@ fun InboxRuleEditorScreen(
                             enabled = !isBusy,
                             onClick = {
                                 if (hasUnsavedChanges) {
-                                    val err = draft.validate(state.availableMailboxIds)
+                                    val resolvedDraft = draft.resolveAccountForSave(state.accounts)
+                                    val err =
+                                        resolvedDraft.validate(
+                                            mailboxesById = mailboxesById,
+                                            accountCount = state.accounts.size,
+                                            singleAccountId = state.accounts.singleOrNull()?.id,
+                                        )
                                     if (err != null) {
                                         validationError = err
                                         return@OutlinedButton
@@ -641,7 +682,7 @@ fun InboxRuleEditorScreen(
                                     validationError = null
                                     scope.launch {
                                         viewModel
-                                            .saveAndRunRule(existingRuleId = ruleId, draft = draft)
+                                            .saveAndRunRule(existingRuleId = ruleId, draft = resolvedDraft)
                                             .onSuccess { (savedRule, result) ->
                                                 val cleanDraft = InboxRuleDraft.fromRule(savedRule)
                                                 draft = cleanDraft

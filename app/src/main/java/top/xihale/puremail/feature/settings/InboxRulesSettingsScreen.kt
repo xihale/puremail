@@ -69,6 +69,7 @@ import top.xihale.puremail.core.InboxRuleMatchMode
 import top.xihale.puremail.core.InboxRuleRunResult
 import top.xihale.puremail.core.Mailbox
 import top.xihale.puremail.data.MailRepository
+import top.xihale.puremail.feature.mailboxes.mailboxHierarchicalDisplayName
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.AdaptiveCenteredBox
 import top.xihale.puremail.ui.components.AdaptiveFormMaxWidth
@@ -129,7 +130,6 @@ fun InboxRulesSettingsScreen(
     }
 
     val mailboxesById = remember(state.mailboxes) { state.mailboxes.associateBy { it.id } }
-    val availableMailboxIds = remember(mailboxesById) { mailboxesById.keys }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -272,7 +272,11 @@ fun InboxRulesSettingsScreen(
                         key = { _, rule -> rule.id },
                     ) { index, rule ->
                         val isDragging = draggingRuleId == rule.id
-                        val hasMissingFolder = rule.hasMissingTargetFolder(availableMailboxIds)
+                        val hasMissingFolder =
+                            rule.hasMissingTargetFolder(
+                                mailboxesById = mailboxesById,
+                                accountCount = state.accounts.size,
+                            )
                         val conditionSummary = formatRuleConditionsSummary(rule, resources)
                         val actionSummary = formatRuleActionsSummary(rule, mailboxesById, resources)
 
@@ -517,8 +521,9 @@ internal fun formatRuleActionsSummary(
             for (action in rule.actions) {
                 when (action) {
                     is InboxRuleAction.MoveToFolder -> {
-                        val folderName = mailboxesById[action.mailboxId]?.name
-                        if (folderName != null) {
+                        val mailbox = mailboxesById[action.mailboxId]
+                        if (mailbox != null) {
+                            val folderName = mailboxHierarchicalDisplayName(mailbox, mailboxesById, resources)
                             add(resources.getString(R.string.inbox_rules_action_move_to, folderName))
                         } else {
                             add(resources.getString(R.string.inbox_rules_action_move_to_missing))

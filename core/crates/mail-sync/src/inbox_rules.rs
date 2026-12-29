@@ -707,7 +707,7 @@ mod tests {
     #[test]
     fn missing_target_folder_is_skipped_safely_and_run_existing_supports_undo() {
         let (store, dir) = test_store();
-        let (inbox, _receipts, _archive, trash) = setup_account_with_mailboxes(&store);
+        let (inbox, receipts, _archive, trash) = setup_account_with_mailboxes(&store);
 
         let missing_folder_rule = store
             .create_inbox_rule(
@@ -721,11 +721,25 @@ mod tests {
                         value: "Alert".into(),
                     }],
                     actions: vec![
-                        InboxRuleAction::MoveToFolder { mailbox_id: 999999 },
+                        InboxRuleAction::MoveToFolder {
+                            mailbox_id: receipts,
+                        },
                         InboxRuleAction::MarkAsRead,
                     ],
                 },
                 1_000,
+            )
+            .unwrap();
+
+        // Simulate the target folder being deleted on the server after the rule was saved.
+        store
+            .replace_mailboxes(
+                "acc1",
+                &[
+                    remote_mailbox("INBOX", Some(MailboxRole::Inbox)),
+                    remote_mailbox("Archive", Some(MailboxRole::Archive)),
+                    remote_mailbox("Trash", Some(MailboxRole::Trash)),
+                ],
             )
             .unwrap();
 
