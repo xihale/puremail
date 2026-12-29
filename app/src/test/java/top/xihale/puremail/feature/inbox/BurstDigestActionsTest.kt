@@ -601,4 +601,44 @@ class BurstDigestActionsTest {
 
             collectJob.cancel()
         }
+
+    @Test
+    fun `archiveBundle in unthreaded mode archives only member latest emails and preserves siblings`() =
+        runTest(testDispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settings = InMemorySettingsRepository()
+            settings.setConversationView(false)
+            val undo = UndoManager(backgroundScope)
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, undo, backgroundScope, testDispatcher)
+            repo.boot()
+            advanceUntilIdle()
+
+            // Thread 201 in mailbox "1" has emails 101 and 102; pass only the unthreaded row for 102.
+            val row102 =
+                gateway
+                    .listThreads(
+                        scope =
+                            top.xihale.puremail.core.ThreadScope
+                                .Mailbox("1"),
+                        groupByThread = false,
+                    ).threads
+                    .first { it.latest.id == "102" }
+
+            val outcome =
+                BurstDigestActions.archiveBundle(
+                    mailRepository = repo,
+                    memberThreads = listOf(row102),
+                    archiveUndoMessage = "Archived",
+                    showBackButton = true,
+                    onConfirmHaptic = {},
+                    onBack = {},
+                    onClearThreads = {},
+                    conversationView = false,
+                )
+            advanceUntilIdle()
+
+            assertTrue(outcome is BurstDigestActionOutcome.Success)
+            val remainingInInbox = gateway.threadEmails("201", contextMailboxId = "1").map { it.id }
+            assertEquals(listOf("101"), remainingInInbox)
+        }
 }

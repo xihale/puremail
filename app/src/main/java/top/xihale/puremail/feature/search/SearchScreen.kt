@@ -529,6 +529,7 @@ fun SearchScreen(
                                         onClick = {
                                             focusManager.clearFocus()
                                             viewModel.recordRecentQuery(uiState.query)
+                                            val focusSingleMessage = !settings.conversationView
                                             val queue =
                                                 ThreadNavQueue.fromItems(
                                                     items =
@@ -536,10 +537,12 @@ fun SearchScreen(
                                                             ThreadQueueItem(
                                                                 threadId = it.email.threadId,
                                                                 mailboxId = it.mailboxId,
+                                                                focusedEmailId = if (focusSingleMessage) it.email.id else null,
                                                             )
                                                         },
                                                     selectedThreadId = hit.email.threadId,
                                                     selectedMailboxId = hit.mailboxId,
+                                                    selectedFocusedEmailId = if (focusSingleMessage) hit.email.id else null,
                                                 )
                                             onOpenThread(hit.email.threadId, hit.mailboxId, queue)
                                         },

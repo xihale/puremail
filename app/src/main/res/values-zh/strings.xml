@@ -932,9 +932,13 @@
     <string name="settings_reading_confirm_send_subtitle">发送邮件前询问确认</string>
     <string name="confirm_action_delete_title">要删除会话吗？</string>
     <string name="confirm_action_delete_message">要将此会话移至废纸篓吗？</string>
+    <string name="confirm_action_delete_message_title">要删除邮件吗？</string>
+    <string name="confirm_action_delete_message_body">要将此邮件移至废纸篓吗？</string>
     <string name="confirm_action_delete_button">删除</string>
     <string name="confirm_action_archive_title">要归档会话吗？</string>
     <string name="confirm_action_archive_message">要将此会话移出收件箱吗？</string>
+    <string name="confirm_action_archive_message_title">要归档邮件吗？</string>
+    <string name="confirm_action_archive_message_body">要将此邮件移出收件箱吗？</string>
     <string name="confirm_action_archive_button">归档</string>
     <string name="confirm_action_send_title">要发送邮件吗？</string>
     <string name="confirm_action_send_message">确定要立即发送这封邮件吗？</string>
@@ -1662,6 +1666,18 @@
     </plurals>
     <plurals name="confirm_action_archive_count_message">
         <item quantity="other">要将所选的 %1$d 个会话移出收件箱吗？</item>
+    </plurals>
+    <plurals name="confirm_action_delete_messages_count_title">
+        <item quantity="other">要删除 %1$d 封邮件吗？</item>
+    </plurals>
+    <plurals name="confirm_action_delete_messages_count_message">
+        <item quantity="other">要将所选的 %1$d 封邮件移至废纸篓吗？</item>
+    </plurals>
+    <plurals name="confirm_action_archive_messages_count_title">
+        <item quantity="other">要归档 %1$d 封邮件吗？</item>
+    </plurals>
+    <plurals name="confirm_action_archive_messages_count_message">
+        <item quantity="other">要将所选的 %1$d 封邮件移出收件箱吗？</item>
     </plurals>
     <plurals name="settings_reading_trusted_image_senders_count">
         <item quantity="other">%1$d 位受信任发件人</item>

@@ -271,6 +271,7 @@ sealed interface AppLaunchAction {
     data class OpenThread(
         val threadId: String,
         val mailboxId: String,
+        val emailId: String? = null,
     ) : AppLaunchAction
 
     data class OpenDigest(
@@ -490,9 +491,20 @@ fun PureMailNavHost(
             }
 
             is AppLaunchAction.OpenThread -> {
+                val focusedEmailId =
+                    if (settingsRepository.settings.value.conversationView) {
+                        null
+                    } else {
+                        action.emailId?.takeIf { it.isNotBlank() }
+                    }
                 openDetailRoute(
                     controller = controller,
-                    detailRoute = Route.Thread(threadId = action.threadId, mailboxId = action.mailboxId),
+                    detailRoute =
+                        Route.Thread(
+                            threadId = action.threadId,
+                            mailboxId = action.mailboxId,
+                            focusedEmailId = focusedEmailId,
+                        ),
                     isTwoPane = currentIsTwoPane,
                 )
             }
@@ -1016,7 +1028,15 @@ fun PureMailRouteContent(
                     onBack = onNavigateBack,
                     onOpenThread = { threadId, mailboxId, queue ->
                         val queueId = RouteLaunchState.registerThreadQueue(queue)
-                        onOpenThreadFromSearch(Route.Thread(threadId = threadId, mailboxId = mailboxId, queueId = queueId))
+                        val focusedEmailId = queue.items.getOrNull(queue.initialIndex)?.focusedEmailId
+                        onOpenThreadFromSearch(
+                            Route.Thread(
+                                threadId = threadId,
+                                mailboxId = mailboxId,
+                                queueId = queueId,
+                                focusedEmailId = focusedEmailId,
+                            ),
+                        )
                     },
                 )
             }
@@ -1129,7 +1149,15 @@ fun PureMailRouteContent(
                     initialMemberThreadIds = route.memberThreadIds,
                     onOpenThread = { threadId, mailboxId, queue ->
                         val queueId = RouteLaunchState.registerThreadQueue(queue)
-                        onNavigate(Route.Thread(threadId = threadId, mailboxId = mailboxId, queueId = queueId))
+                        val focusedEmailId = queue.items.getOrNull(queue.initialIndex)?.focusedEmailId
+                        onNavigate(
+                            Route.Thread(
+                                threadId = threadId,
+                                mailboxId = mailboxId,
+                                queueId = queueId,
+                                focusedEmailId = focusedEmailId,
+                            ),
+                        )
                     },
                     onBack = onNavigateBack,
                     onBundleDissolved = onNavigateBack,

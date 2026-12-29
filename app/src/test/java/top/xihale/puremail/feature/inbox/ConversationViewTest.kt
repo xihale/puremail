@@ -9,8 +9,12 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import top.xihale.puremail.core.Destination
 import top.xihale.puremail.core.FakeMailCoreGateway
 import top.xihale.puremail.core.InboxListItem
+import top.xihale.puremail.core.Keyword
+import top.xihale.puremail.core.MailboxRole
+import top.xihale.puremail.core.ThreadScope
 import top.xihale.puremail.data.InMemorySecretStore
 import top.xihale.puremail.data.InMemorySettingsRepository
 import top.xihale.puremail.data.MailRepository
@@ -229,5 +233,105 @@ class ConversationViewTest {
 
             val remainingInInbox = gateway.threadEmails("201", contextMailboxId = "1")
             assertEquals(listOf("101"), remainingInInbox.map { it.id })
+        }
+
+    @Test
+    fun threadViewModelFocusedModePinStateIgnoresPinnedSiblingAndUpdatesOnExpand() =
+        runTest {
+            val (gateway, settings, repo) = createEnv(backgroundScope)
+            settings.setConversationView(false)
+            repo.boot()
+
+            // Pin sibling 101 only; focused message 102 remains unpinned.
+            gateway.setKeywords(emailIds = listOf("101"), add = listOf(Keyword.PINNED))
+
+            val vm =
+                ThreadViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    threadId = "201",
+                    mailboxId = "1",
+                    focusedEmailId = "102",
+                )
+            advanceUntilIdle()
+
+            assertFalse(vm.uiState.value.isPinned)
+
+            // Toggling pin pins only focused email 102.
+            vm.togglePin()
+            advanceUntilIdle()
+            assertTrue(vm.uiState.value.isPinned)
+            val pinnedAfterPin =
+                gateway.listPinnedThreads(scope = ThreadScope.Mailbox("1"), groupByThread = false).map { it.latest.id }.toSet()
+            assertTrue("101" in pinnedAfterPin)
+            assertTrue("102" in pinnedAfterPin)
+
+            // Toggling pin off unpins only 102 and leaves sibling 101 pinned.
+            vm.togglePin()
+            advanceUntilIdle()
+            assertFalse(vm.uiState.value.isPinned)
+            val pinnedAfterUnpin =
+                gateway.listPinnedThreads(scope = ThreadScope.Mailbox("1"), groupByThread = false).map { it.latest.id }.toSet()
+            assertTrue("101" in pinnedAfterUnpin)
+            assertFalse("102" in pinnedAfterUnpin)
+
+            // Expanding full conversation refreshes pin state to reflect thread-wide pin (sibling 101 is pinned).
+            vm.expandFullConversation()
+            advanceUntilIdle()
+            assertTrue(vm.uiState.value.isFullConversationExpanded)
+            assertTrue(vm.uiState.value.isPinned)
+        }
+
+    @Test
+    fun threadViewModelConfirmNotSpamAlsoUnblockMovesOnlyFocusedMessageAndUndoRestoresBoth() =
+        runTest {
+            val (gateway, settings, repo) = createEnv(backgroundScope)
+            settings.setConversationView(false)
+            repo.boot()
+
+            val junkMailbox = gateway.listMailboxes().first { it.role == MailboxRole.JUNK }
+            gateway.moveThread(mailboxId = "1", threadId = "201", destination = Destination.Junk, holdMs = 0)
+            val emailsInJunk = gateway.threadEmails("201", contextMailboxId = junkMailbox.id)
+            assertEquals(setOf("101", "102"), emailsInJunk.map { it.id }.toSet())
+
+            val email101 = emailsInJunk.first { it.id == "101" }
+            val senderEmail = email101.from.first().email
+            gateway.blockSender(accountId = email101.accountId, senderEmail = senderEmail)
+            repo.refreshStreamRules()
+            advanceUntilIdle()
+
+            val vm =
+                ThreadViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    threadId = "201",
+                    mailboxId = junkMailbox.id,
+                    focusedEmailId = "101",
+                )
+            advanceUntilIdle()
+
+            assertTrue(vm.isSenderBlocked(email101.accountId, senderEmail))
+            vm.requestNotSpam()
+            advanceUntilIdle()
+            assertEquals(
+                senderEmail.lowercase(),
+                vm.uiState.value.pendingNotSpamUnblockTarget
+                    ?.senderEmail,
+            )
+
+            vm.confirmNotSpam(undoMessage = "Moved to Inbox and unblocked", alsoUnblock = true)
+            advanceUntilIdle()
+
+            // Only focused email 101 moved out of Junk; sibling 102 remains in Junk.
+            assertEquals(listOf("102"), gateway.threadEmails("201", contextMailboxId = junkMailbox.id).map { it.id })
+            assertEquals(listOf("101"), gateway.threadEmails("201", contextMailboxId = "1").map { it.id })
+            assertFalse(vm.isSenderBlocked(email101.accountId, senderEmail))
+
+            // Undo restores both the moved message back to Junk and the sender block rule.
+            repo.undoManager.undo()
+            advanceUntilIdle()
+            assertEquals(setOf("101", "102"), gateway.threadEmails("201", contextMailboxId = junkMailbox.id).map { it.id }.toSet())
+            assertTrue(gateway.threadEmails("201", contextMailboxId = "1").isEmpty())
+            assertTrue(vm.isSenderBlocked(email101.accountId, senderEmail))
         }
 }

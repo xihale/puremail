@@ -118,16 +118,40 @@ object PureMailWidgetIntents {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         }
 
+    internal fun buildOpenThreadUriString(
+        mailboxId: String,
+        threadId: String,
+        focusedEmailId: String? = null,
+        encode: (String) -> String = Uri::encode,
+    ): String {
+        val normalizedEmailId = focusedEmailId?.takeIf { it.isNotBlank() }
+        return if (normalizedEmailId != null) {
+            "puremail-widget://thread/${encode(mailboxId)}/${encode(threadId)}/${encode(normalizedEmailId)}"
+        } else {
+            "puremail-widget://thread/${encode(mailboxId)}/${encode(threadId)}"
+        }
+    }
+
     fun openThreadIntent(
         context: Context,
         threadId: String,
         mailboxId: String,
+        focusedEmailId: String? = null,
     ): Intent =
         Intent(NotificationHelper.ACTION_OPEN_THREAD, null, context, MainActivity::class.java).apply {
+            val normalizedEmailId = focusedEmailId?.takeIf { it.isNotBlank() }
             // Distinct data URI prevents PendingIntent collapse across rows in the same widget.
-            data = "puremail-widget://thread/${Uri.encode(mailboxId)}/${Uri.encode(threadId)}".toUri()
+            data =
+                buildOpenThreadUriString(
+                    mailboxId = mailboxId,
+                    threadId = threadId,
+                    focusedEmailId = normalizedEmailId,
+                ).toUri()
             putExtra(NotificationHelper.EXTRA_THREAD_ID, threadId)
             putExtra(NotificationHelper.EXTRA_MAILBOX_ID, mailboxId)
+            if (normalizedEmailId != null) {
+                putExtra(NotificationHelper.EXTRA_EMAIL_ID, normalizedEmailId)
+            }
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         }
 
@@ -170,5 +194,6 @@ object PureMailWidgetIntents {
         context: Context,
         threadId: String,
         mailboxId: String,
-    ): Action = actionStartActivity(openThreadIntent(context, threadId, mailboxId))
+        focusedEmailId: String? = null,
+    ): Action = actionStartActivity(openThreadIntent(context, threadId, mailboxId, focusedEmailId))
 }

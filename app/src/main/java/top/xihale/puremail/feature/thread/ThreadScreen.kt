@@ -1317,14 +1317,25 @@ fun ThreadScreen(
 
     pendingActionConfirmation?.let { pendingAction ->
         val isDelete = pendingAction == PendingThreadActionConfirmation.DELETE
+        val useMessageCopy = uiState.focusedEmailId != null && !uiState.isFullConversationExpanded
         ConfirmDialog(
             title =
                 stringResource(
-                    if (isDelete) R.string.confirm_action_delete_title else R.string.confirm_action_archive_title,
+                    when {
+                        isDelete && useMessageCopy -> R.string.confirm_action_delete_message_title
+                        isDelete -> R.string.confirm_action_delete_title
+                        useMessageCopy -> R.string.confirm_action_archive_message_title
+                        else -> R.string.confirm_action_archive_title
+                    },
                 ),
             message =
                 stringResource(
-                    if (isDelete) R.string.confirm_action_delete_message else R.string.confirm_action_archive_message,
+                    when {
+                        isDelete && useMessageCopy -> R.string.confirm_action_delete_message_body
+                        isDelete -> R.string.confirm_action_delete_message
+                        useMessageCopy -> R.string.confirm_action_archive_message_body
+                        else -> R.string.confirm_action_archive_message
+                    },
                 ),
             confirmLabel =
                 stringResource(
