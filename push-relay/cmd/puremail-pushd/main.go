@@ -618,24 +618,50 @@ func (s *relayServer) handleRegister(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	rec := store.DeviceRecord{
-		Endpoint:     endpoint,
-		Mode:         mode,
-		WakeupKey:    wakeupKey,
-		RegisteredAt: time.Now().UTC(),
-	}
+	now := time.Now().UTC()
 
+	s.mu.RLock()
+	if u, ok := s.users[userID]; ok {
+		if prevRec, existed := u.Devices[endpoint]; existed &&
+			!deviceNeedsRegisterWrite(prevRec, mode, wakeupKey, now) &&
+			!hasPrunableDevice(u.Devices, now) {
+			s.mu.RUnlock()
+			writeJSON(w, http.StatusOK, map[string]any{
+				"status": "registered",
+				"user":   userID,
+				"device": prevRec,
+			})
+			return
+		}
+	}
+	s.mu.RUnlock()
+
+	var respRec store.DeviceRecord
 	maxDevicesReached := false
 	if !s.mutateAndPersist(w, userID, "register", func(bool) (bool, func()) {
-		s.pruneStaleDevicesLocked(userID, rec.RegisteredAt)
+		pruned := s.pruneStaleDevicesLocked(userID, now)
 		u := s.ensureUserLocked(userID)
 		prevRec, existed := u.Devices[endpoint]
+		if existed && !deviceNeedsRegisterWrite(prevRec, mode, wakeupKey, now) {
+			respRec = prevRec
+			return pruned > 0, nil
+		}
 		if !existed && len(u.Devices) >= maxDevicesPerUser {
 			maxDevicesReached = true
 			return false, nil
 		}
+		rec := store.DeviceRecord{
+			Endpoint:     endpoint,
+			Mode:         mode,
+			WakeupKey:    wakeupKey,
+			RegisteredAt: now,
+		}
+		if existed {
+			rec.LastSuccessAt = prevRec.LastSuccessAt
+		}
 		u.Devices[endpoint] = rec
 		s.users[userID] = u
+		respRec = rec
 		return true, func() {
 			cur := s.ensureUserLocked(userID)
 			if existed {
@@ -656,7 +682,7 @@ func (s *relayServer) handleRegister(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status": "registered",
 		"user":   userID,
-		"device": rec,
+		"device": respRec,
 	})
 }
 
@@ -963,6 +989,35 @@ func redactEndpointURL(raw string) string {
 	return u.Scheme + "://" + u.Host + "/" + trimmedPath[:2] + "…" + trimmedPath[len(trimmedPath)-2:]
 }
 
+func deviceLastActive(d store.DeviceRecord) time.Time {
+	lastActive := d.RegisteredAt
+	if d.LastSuccessAt.After(lastActive) {
+		lastActive = d.LastSuccessAt
+	}
+	return lastActive
+}
+
+func hasPrunableDevice(devices map[string]store.DeviceRecord, now time.Time) bool {
+	for _, d := range devices {
+		lastActive := deviceLastActive(d)
+		if !lastActive.IsZero() && now.Sub(lastActive) >= deviceInactiveTTL {
+			return true
+		}
+	}
+	return false
+}
+
+func deviceNeedsRegisterWrite(prev store.DeviceRecord, mode, wakeupKey string, now time.Time) bool {
+	if prev.Mode != mode ||
+		prev.WakeupKey != wakeupKey ||
+		prev.ConsecutiveFailures > 0 ||
+		!prev.LastFailureAt.IsZero() {
+		return true
+	}
+	lastActive := deviceLastActive(prev)
+	return lastActive.IsZero() || now.Sub(lastActive) >= deviceSuccessRefreshInterval
+}
+
 func (s *relayServer) pruneStaleDevicesLocked(userID string, now time.Time) int {
 	u, ok := s.users[userID]
 	if !ok || len(u.Devices) == 0 {
@@ -970,10 +1025,7 @@ func (s *relayServer) pruneStaleDevicesLocked(userID string, now time.Time) int 
 	}
 	pruned := 0
 	for ep, d := range u.Devices {
-		lastActive := d.RegisteredAt
-		if d.LastSuccessAt.After(lastActive) {
-			lastActive = d.LastSuccessAt
-		}
+		lastActive := deviceLastActive(d)
 		if !lastActive.IsZero() && now.Sub(lastActive) >= deviceInactiveTTL {
 			delete(u.Devices, ep)
 			pruned++
