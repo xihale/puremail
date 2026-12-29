@@ -6,8 +6,9 @@ import android.graphics.Matrix
 import android.media.ExifInterface
 import androidx.core.graphics.scale
 import java.io.ByteArrayInputStream
-import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.io.InputStream
 import java.util.Base64
 import java.util.Locale
@@ -23,7 +24,10 @@ import kotlin.math.roundToInt
 internal object ComposeInlineImageProcessor {
     const val MAX_INLINE_IMAGE_DIMENSION_PX = 1600
     const val MAX_INLINE_IMAGE_BYTES = 1_500_000L
+    private const val MAX_ONE_SHOT_SPOOL_BYTES = 50L * 1024L * 1024L
+    private const val SPOOL_RESULT_OVERSIZED = -1L
     private const val STREAM_COPY_BUFFER_BYTES = 16 * 1024
+    private val ADAPTIVE_JPEG_QUALITIES = intArrayOf(85, 70, 55)
 
     data class ProcessedInlineImage(
         val file: File,
@@ -100,18 +104,111 @@ internal object ComposeInlineImageProcessor {
         val cleanName = sanitizeAttachmentFilename(originalFilename)
         val normalizedMime = normalizeImageMimeType(originalMimeType, cleanName)
 
-        // Pass 1: Read EXIF orientation from a fresh stream before decoding any pixels.
+        val firstStream = openStream() ?: return StreamStageResult.Unreadable
+        val secondStream =
+            try {
+                openStream()
+            } catch (t: Throwable) {
+                runCatching { firstStream.close() }
+                throw t
+            }
+
+        if (secondStream == null) {
+            // One-shot content provider: spool firstStream once to a temp file in destDir,
+            // process via reopenable FileInputStream passes, and always delete the temp file.
+            val spoolFile = File(destDir, "spool-${UUID.randomUUID()}.tmp")
+            return try {
+                val spooledBytes =
+                    spoolStreamToTempFile(
+                        source = firstStream,
+                        spoolFile = spoolFile,
+                        maxBytes = MAX_ONE_SHOT_SPOOL_BYTES,
+                        checkCancelled = checkCancelled,
+                    )
+                when {
+                    spooledBytes == SPOOL_RESULT_OVERSIZED -> {
+                        StreamStageResult.Oversized
+                    }
+
+                    spooledBytes <= 0L -> {
+                        StreamStageResult.Unreadable
+                    }
+
+                    else -> {
+                        val reopenable: () -> InputStream? = {
+                            runCatching { FileInputStream(spoolFile) }.getOrNull()
+                        }
+                        val orientation =
+                            readExifOrientationFromFactory(reopenable)
+                                ?: return StreamStageResult.Unreadable
+                        checkCancelled()
+                        val bounds =
+                            probeImageBounds(reopenable)
+                                ?: return StreamStageResult.Unreadable
+                        checkCancelled()
+                        stageFromProbedStream(
+                            openStream = reopenable,
+                            orientation = orientation,
+                            bounds = bounds,
+                            cleanName = cleanName,
+                            normalizedMime = normalizedMime,
+                            destDir = destDir,
+                            declaredSizeBytes = declaredSizeBytes ?: spooledBytes,
+                            contentId = contentId,
+                            onDestFileCreated = onDestFileCreated,
+                            checkCancelled = checkCancelled,
+                        )
+                    }
+                }
+            } finally {
+                runCatching { spoolFile.delete() }
+            }
+        }
+
+        // Reopenable stream: use firstStream for EXIF orientation and secondStream for bounds probe.
         val orientation =
-            readExifOrientationFromFactory(openStream)
-                ?: return StreamStageResult.Unreadable
+            try {
+                firstStream.use(::readExifOrientation)
+            } catch (t: Throwable) {
+                runCatching { secondStream.close() }
+                throw t
+            }
         checkCancelled()
 
-        // Pass 2: Probe image bounds without allocating pixel memory.
         val bounds =
-            probeImageBounds(openStream)
-                ?: return StreamStageResult.Unreadable
+            try {
+                secondStream.use(::probeImageBoundsFromStream)
+            } catch (t: Throwable) {
+                throw t
+            }
         checkCancelled()
 
+        return stageFromProbedStream(
+            openStream = openStream,
+            orientation = orientation,
+            bounds = bounds,
+            cleanName = cleanName,
+            normalizedMime = normalizedMime,
+            destDir = destDir,
+            declaredSizeBytes = declaredSizeBytes,
+            contentId = contentId,
+            onDestFileCreated = onDestFileCreated,
+            checkCancelled = checkCancelled,
+        )
+    }
+
+    private fun stageFromProbedStream(
+        openStream: () -> InputStream?,
+        orientation: Int,
+        bounds: BitmapFactory.Options,
+        cleanName: String,
+        normalizedMime: String,
+        destDir: File,
+        declaredSizeBytes: Long?,
+        contentId: String,
+        onDestFileCreated: ((File) -> Unit)?,
+        checkCancelled: () -> Unit,
+    ): StreamStageResult {
         val origWidth = bounds.outWidth
         val origHeight = bounds.outHeight
         val needsOrientationTransform = isExifTransformNeeded(orientation)
@@ -130,7 +227,10 @@ internal object ComposeInlineImageProcessor {
             )
         }
 
-        val needsDimensionScale = max(origWidth, origHeight) > MAX_INLINE_IMAGE_DIMENSION_PX
+        val swapsAxes = orientationSwapsDimensions(orientation)
+        val orientedOrigWidth = if (swapsAxes) origHeight else origWidth
+        val orientedOrigHeight = if (swapsAxes) origWidth else origHeight
+        val needsDimensionScale = max(orientedOrigWidth, orientedOrigHeight) > MAX_INLINE_IMAGE_DIMENSION_PX
         val declaredExceedsLimit = declaredSizeBytes != null && declaredSizeBytes > MAX_INLINE_IMAGE_BYTES
 
         // Fast path: upright image within dimension and byte limits -> direct fixed-buffer stream copy.
@@ -160,9 +260,9 @@ internal object ComposeInlineImageProcessor {
             }
         }
 
-        // Pass 3: Subsampled decode, EXIF transform, dimension scale, and JPEG compression.
+        // Pass 3: Subsampled decode, combined EXIF + scale Matrix transform, and direct file JPEG compression.
         var sampleSize = 1
-        while (max(origWidth / sampleSize, origHeight / sampleSize) > MAX_INLINE_IMAGE_DIMENSION_PX * 2) {
+        while (max(orientedOrigWidth / sampleSize, orientedOrigHeight / sampleSize) > MAX_INLINE_IMAGE_DIMENSION_PX * 2) {
             sampleSize *= 2
         }
         val decodeOpts =
@@ -193,42 +293,47 @@ internal object ComposeInlineImageProcessor {
             }
         }
 
+        val jpegFilename = replaceExtensionWithJpg(cleanName)
+        var destFile: File? = null
         try {
             checkCancelled()
-            bitmap = applyExifOrientation(bitmap, orientation)
-            checkCancelled()
-
-            val longestEdge = max(bitmap.width, bitmap.height)
-            if (longestEdge > MAX_INLINE_IMAGE_DIMENSION_PX) {
-                val ratio = MAX_INLINE_IMAGE_DIMENSION_PX.toFloat() / longestEdge.toFloat()
-                val targetW = (bitmap.width * ratio).roundToInt().coerceAtLeast(1)
-                val targetH = (bitmap.height * ratio).roundToInt().coerceAtLeast(1)
-                val scaled = bitmap.scale(targetW, targetH)
-                if (scaled !== bitmap) {
+            val combinedMatrix =
+                buildCombinedTransformMatrix(
+                    srcWidth = bitmap.width,
+                    srcHeight = bitmap.height,
+                    orientation = orientation,
+                    maxDimensionPx = MAX_INLINE_IMAGE_DIMENSION_PX,
+                )
+            if (combinedMatrix != null) {
+                val transformed = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, combinedMatrix, true)
+                if (transformed !== bitmap) {
                     bitmap.recycle()
-                    bitmap = scaled
+                    bitmap = transformed
                 }
             }
+            checkCancelled()
 
-            val jpegFilename = replaceExtensionWithJpg(cleanName)
-            val qualities = intArrayOf(85, 75, 65, 55)
-            for (quality in qualities) {
+            val targetFile = File(destDir, "${UUID.randomUUID()}-$jpegFilename")
+            destFile = targetFile
+            onDestFileCreated?.invoke(targetFile)
+
+            for (quality in ADAPTIVE_JPEG_QUALITIES) {
                 checkCancelled()
-                val compressed = compressBitmap(bitmap, Bitmap.CompressFormat.JPEG, quality)
-                if (compressed.size.toLong() <= MAX_INLINE_IMAGE_BYTES) {
-                    return writeEncodedBytesToDest(
-                        bytes = compressed,
-                        filename = jpegFilename,
-                        mimeType = "image/jpeg",
-                        destDir = destDir,
-                        contentId = contentId,
-                        onDestFileCreated = onDestFileCreated,
-                        checkCancelled = checkCancelled,
+                val writtenBytes = compressBitmapToFile(bitmap, targetFile, quality)
+                if (writtenBytes != null && writtenBytes <= MAX_INLINE_IMAGE_BYTES) {
+                    return StreamStageResult.Success(
+                        ProcessedInlineImage(
+                            file = targetFile,
+                            filename = jpegFilename,
+                            mimeType = "image/jpeg",
+                            sizeBytes = writtenBytes,
+                            contentId = contentId,
+                        ),
                     )
                 }
             }
 
-            // Final fallback: halve dimensions and compress at quality 60.
+            // Final fallback: halve dimensions and compress directly to file at quality 60.
             checkCancelled()
             val halfW = (bitmap.width / 2).coerceAtLeast(1)
             val halfH = (bitmap.height / 2).coerceAtLeast(1)
@@ -237,20 +342,25 @@ internal object ComposeInlineImageProcessor {
                 bitmap.recycle()
                 bitmap = smaller
             }
-            val finalBytes = compressBitmap(bitmap, Bitmap.CompressFormat.JPEG, 60)
-            return if (finalBytes.size.toLong() <= MAX_INLINE_IMAGE_BYTES) {
-                writeEncodedBytesToDest(
-                    bytes = finalBytes,
-                    filename = jpegFilename,
-                    mimeType = "image/jpeg",
-                    destDir = destDir,
-                    contentId = contentId,
-                    onDestFileCreated = onDestFileCreated,
-                    checkCancelled = checkCancelled,
+            checkCancelled()
+            val finalBytes = compressBitmapToFile(bitmap, targetFile, 60)
+            return if (finalBytes != null && finalBytes <= MAX_INLINE_IMAGE_BYTES) {
+                StreamStageResult.Success(
+                    ProcessedInlineImage(
+                        file = targetFile,
+                        filename = jpegFilename,
+                        mimeType = "image/jpeg",
+                        sizeBytes = finalBytes,
+                        contentId = contentId,
+                    ),
                 )
             } else {
+                runCatching { targetFile.delete() }
                 StreamStageResult.Oversized
             }
+        } catch (t: Throwable) {
+            destFile?.let { file -> runCatching { file.delete() } }
+            throw t
         } finally {
             if (!bitmap.isRecycled) {
                 bitmap.recycle()
@@ -332,6 +442,36 @@ internal object ComposeInlineImageProcessor {
         orientation != ExifInterface.ORIENTATION_NORMAL &&
             orientation != ExifInterface.ORIENTATION_UNDEFINED
 
+    internal fun orientationSwapsDimensions(orientation: Int): Boolean =
+        orientation == ExifInterface.ORIENTATION_ROTATE_90 ||
+            orientation == ExifInterface.ORIENTATION_ROTATE_270 ||
+            orientation == ExifInterface.ORIENTATION_TRANSPOSE ||
+            orientation == ExifInterface.ORIENTATION_TRANSVERSE
+
+    internal fun buildCombinedTransformMatrix(
+        srcWidth: Int,
+        srcHeight: Int,
+        orientation: Int,
+        maxDimensionPx: Int = MAX_INLINE_IMAGE_DIMENSION_PX,
+    ): Matrix? {
+        val swapsAxes = orientationSwapsDimensions(orientation)
+        val orientedWidth = if (swapsAxes) srcHeight else srcWidth
+        val orientedHeight = if (swapsAxes) srcWidth else srcHeight
+        val longestEdge = max(orientedWidth, orientedHeight)
+        val exifMatrix = buildExifTransformMatrix(orientation)
+        if (longestEdge <= maxDimensionPx || orientedWidth <= 0 || orientedHeight <= 0) {
+            return exifMatrix
+        }
+        val ratio = maxDimensionPx.toFloat() / longestEdge.toFloat()
+        val targetW = (orientedWidth * ratio).roundToInt().coerceAtLeast(1)
+        val targetH = (orientedHeight * ratio).roundToInt().coerceAtLeast(1)
+        val scaleX = targetW.toFloat() / orientedWidth.toFloat()
+        val scaleY = targetH.toFloat() / orientedHeight.toFloat()
+        return (exifMatrix ?: Matrix()).apply {
+            postScale(scaleX, scaleY)
+        }
+    }
+
     internal fun buildExifTransformMatrix(orientation: Int): Matrix? =
         when (orientation) {
             ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> {
@@ -400,16 +540,43 @@ internal object ComposeInlineImageProcessor {
 
     private fun probeImageBounds(openStream: () -> InputStream?): BitmapFactory.Options? {
         val stream = openStream() ?: return null
+        return stream.use(::probeImageBoundsFromStream)
+    }
+
+    private fun probeImageBoundsFromStream(inputStream: InputStream): BitmapFactory.Options {
         val bounds =
             BitmapFactory.Options().apply {
                 inJustDecodeBounds = true
             }
         runCatching {
-            stream.use { input ->
-                BitmapFactory.decodeStream(input, null, bounds)
-            }
+            BitmapFactory.decodeStream(inputStream, null, bounds)
         }
         return bounds
+    }
+
+    private fun spoolStreamToTempFile(
+        source: InputStream,
+        spoolFile: File,
+        maxBytes: Long,
+        checkCancelled: () -> Unit,
+    ): Long {
+        var totalBytes = 0L
+        source.use { input ->
+            FileOutputStream(spoolFile).use { output ->
+                val buffer = ByteArray(STREAM_COPY_BUFFER_BYTES)
+                while (true) {
+                    checkCancelled()
+                    val read = input.read(buffer)
+                    if (read <= 0) break
+                    totalBytes += read
+                    if (totalBytes > maxBytes) {
+                        return SPOOL_RESULT_OVERSIZED
+                    }
+                    output.write(buffer, 0, read)
+                }
+            }
+        }
+        return totalBytes
     }
 
     private fun copyStreamDirectlyIfWithinLimit(
@@ -467,44 +634,18 @@ internal object ComposeInlineImageProcessor {
         )
     }
 
-    private fun writeEncodedBytesToDest(
-        bytes: ByteArray,
-        filename: String,
-        mimeType: String,
-        destDir: File,
-        contentId: String,
-        onDestFileCreated: ((File) -> Unit)?,
-        checkCancelled: () -> Unit,
-    ): StreamStageResult {
-        checkCancelled()
-        val uniqueName = "${UUID.randomUUID()}-$filename"
-        val destFile = File(destDir, uniqueName)
-        onDestFileCreated?.invoke(destFile)
-        try {
-            destFile.writeBytes(bytes)
-        } catch (t: Throwable) {
-            runCatching { destFile.delete() }
-            throw t
-        }
-        return StreamStageResult.Success(
-            ProcessedInlineImage(
-                file = destFile,
-                filename = filename,
-                mimeType = mimeType,
-                sizeBytes = bytes.size.toLong(),
-                contentId = contentId,
-            ),
-        )
-    }
-
-    private fun compressBitmap(
+    private fun compressBitmapToFile(
         bitmap: Bitmap,
-        format: Bitmap.CompressFormat,
+        destFile: File,
         quality: Int,
-    ): ByteArray {
-        val stream = ByteArrayOutputStream()
-        bitmap.compress(format, quality, stream)
-        return stream.toByteArray()
+    ): Long? {
+        val compressed =
+            FileOutputStream(destFile).use { output ->
+                bitmap.compress(Bitmap.CompressFormat.JPEG, quality, output)
+            }
+        if (!compressed) return null
+        val length = destFile.length()
+        return length.takeIf { it > 0L }
     }
 
     private fun normalizeImageMimeType(

@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.media.ExifInterface
+import android.os.Build
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -332,6 +333,204 @@ class ComposeInlineImageProcessorTest {
                 )
             assertEquals(ComposeInlineImageProcessor.StreamStageResult.Unreadable, outcome)
             assertFalse(destDir.listFiles().orEmpty().isNotEmpty())
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `processAndStageStream rotates EXIF 180 oversized photo upright and downscales in single transform`() {
+        val tempDir = createTempDirectory("inline-exif-180").toFile()
+        try {
+            val destDir = File(tempDir, "staged")
+            val source180 =
+                writeJpegWithExifOrientation(
+                    dir = tempDir,
+                    name = "upside-down-180.jpg",
+                    width = 2400,
+                    height = 1200,
+                    orientation = ExifInterface.ORIENTATION_ROTATE_180,
+                )
+
+            val staged =
+                ComposeInlineImageProcessor.processAndStageStream(
+                    openStream = { FileInputStream(source180) },
+                    originalFilename = "upside-down-180.jpg",
+                    originalMimeType = "image/jpeg",
+                    destDir = destDir,
+                    declaredSizeBytes = source180.length(),
+                )
+
+            assertNotNull(staged)
+            val decoded = BitmapFactory.decodeFile(staged!!.file.absolutePath)
+            assertNotNull(decoded)
+            try {
+                assertEquals(1600, decoded.width)
+                assertEquals(800, decoded.height)
+                // After 180-degree rotation, original BR (YELLOW) is at TL and TL (RED) is at BR
+                val tl = decoded.getPixel(40, 40)
+                val br = decoded.getPixel(decoded.width - 40, decoded.height - 40)
+                assertTrue("Expected top-left to be yellow-ish after 180 rotation", Color.red(tl) > 180 && Color.green(tl) > 180 && Color.blue(tl) < 80)
+                assertTrue("Expected bottom-right to be red-ish after 180 rotation", Color.red(br) > 180 && Color.green(br) < 80 && Color.blue(br) < 80)
+            } finally {
+                decoded.recycle()
+            }
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `processAndStageStream preserves small PNG, WebP, and JPEG pass-through and downscales oversized ones to JPEG`() {
+        val tempDir = createTempDirectory("inline-formats").toFile()
+        try {
+            val destDir = File(tempDir, "staged")
+
+            fun writeImage(
+                name: String,
+                width: Int,
+                height: Int,
+                format: Bitmap.CompressFormat,
+            ): File {
+                val file = File(tempDir, name)
+                val bmp = createQuadrantBitmap(width = width, height = height)
+                try {
+                    file.outputStream().use { out ->
+                        assertTrue(bmp.compress(format, 90, out))
+                    }
+                } finally {
+                    bmp.recycle()
+                }
+                return file
+            }
+
+            @Suppress("DEPRECATION")
+            val webpFormat =
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    Bitmap.CompressFormat.WEBP_LOSSY
+                } else {
+                    Bitmap.CompressFormat.WEBP
+                }
+
+            // Small images: pass-through preserving exact bytes, filename, and MIME type
+            val smallCases =
+                listOf(
+                    Triple(writeImage("small.png", 120, 80, Bitmap.CompressFormat.PNG), "small.png", "image/png"),
+                    Triple(writeImage("small.webp", 120, 80, webpFormat), "small.webp", "image/webp"),
+                    Triple(writeImage("small.jpg", 120, 80, Bitmap.CompressFormat.JPEG), "small.jpg", "image/jpeg"),
+                )
+            for ((file, expectedName, expectedMime) in smallCases) {
+                val originalBytes = file.readBytes()
+                val staged =
+                    ComposeInlineImageProcessor.processAndStageStream(
+                        openStream = { FileInputStream(file) },
+                        originalFilename = expectedName,
+                        originalMimeType = expectedMime,
+                        destDir = destDir,
+                        declaredSizeBytes = file.length(),
+                    )
+                assertNotNull("Expected pass-through for $expectedName", staged)
+                assertEquals(expectedName, staged!!.filename)
+                assertEquals(expectedMime, staged.mimeType)
+                assertArrayEquals(originalBytes, staged.file.readBytes())
+            }
+
+            // Oversized images (> 1600px): downscaled and encoded as JPEG with .jpg extension
+            val largeCases =
+                listOf(
+                    Triple(writeImage("large.png", 2000, 1000, Bitmap.CompressFormat.PNG), "large.png", "image/png"),
+                    Triple(writeImage("large.webp", 2000, 1000, webpFormat), "large.webp", "image/webp"),
+                    Triple(writeImage("large.jpeg", 2000, 1000, Bitmap.CompressFormat.JPEG), "large.jpeg", "image/jpeg"),
+                )
+            for ((file, name, mime) in largeCases) {
+                val staged =
+                    ComposeInlineImageProcessor.processAndStageStream(
+                        openStream = { FileInputStream(file) },
+                        originalFilename = name,
+                        originalMimeType = mime,
+                        destDir = destDir,
+                        declaredSizeBytes = file.length(),
+                    )
+                assertNotNull("Expected downscaled JPEG for $name", staged)
+                assertEquals("large.jpg", staged!!.filename)
+                assertEquals("image/jpeg", staged.mimeType)
+                assertTrue(staged.sizeBytes <= ComposeInlineImageProcessor.MAX_INLINE_IMAGE_BYTES)
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(staged.file.absolutePath, bounds)
+                assertEquals(1600, bounds.outWidth)
+                assertEquals(800, bounds.outHeight)
+            }
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `processAndStageStream falls back to temp spool file for non-reopenable stream and deletes temp file`() {
+        val tempDir = createTempDirectory("inline-oneshot").toFile()
+        try {
+            val destDir = File(tempDir, "staged")
+            val source =
+                writeJpegWithExifOrientation(
+                    dir = tempDir,
+                    name = "oneshot.jpg",
+                    width = 2000,
+                    height = 1000,
+                    orientation = ExifInterface.ORIENTATION_ROTATE_90,
+                )
+
+            val openCount = AtomicInteger(0)
+            val staged =
+                ComposeInlineImageProcessor.processAndStageStream(
+                    openStream = {
+                        if (openCount.incrementAndGet() == 1) FileInputStream(source) else null
+                    },
+                    originalFilename = "oneshot.jpg",
+                    originalMimeType = "image/jpeg",
+                    destDir = destDir,
+                    declaredSizeBytes = null,
+                )
+
+            assertNotNull("One-shot stream should succeed via spool fallback", staged)
+            assertEquals(2, openCount.get())
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(staged!!.file.absolutePath, bounds)
+            assertEquals(800, bounds.outWidth)
+            assertEquals(1600, bounds.outHeight)
+
+            // Verify only the final staged file exists and no temporary spool file leaked
+            val remainingFiles = destDir.listFiles().orEmpty()
+            assertEquals(1, remainingFiles.size)
+            assertEquals(staged.file.name, remainingFiles.first().name)
+            assertFalse(remainingFiles.any { it.name.endsWith(".tmp") })
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `processAndStageStreamResult enforces MAX_INLINE_IMAGE_BYTES and deletes partial file on rejection`() {
+        val tempDir = createTempDirectory("inline-byte-cap").toFile()
+        try {
+            val destDir = File(tempDir, "staged")
+            // Non-image stream exceeding MAX_INLINE_IMAGE_BYTES (hits direct-copy cap path)
+            val oversizedBytes = ByteArray(ComposeInlineImageProcessor.MAX_INLINE_IMAGE_BYTES.toInt() + 64 * 1024) { 0x42 }
+            val sourceFile = File(tempDir, "huge.gif").apply { writeBytes(oversizedBytes) }
+
+            val outcome =
+                ComposeInlineImageProcessor.processAndStageStreamResult(
+                    openStream = { FileInputStream(sourceFile) },
+                    originalFilename = "huge.gif",
+                    originalMimeType = "image/gif",
+                    destDir = destDir,
+                    declaredSizeBytes = sourceFile.length(),
+                )
+
+            assertEquals(ComposeInlineImageProcessor.StreamStageResult.Oversized, outcome)
+            assertTrue(
+                "Rejected oversized staged file must be deleted from disk",
+                destDir.listFiles().orEmpty().isEmpty(),
+            )
         } finally {
             tempDir.deleteRecursively()
         }
