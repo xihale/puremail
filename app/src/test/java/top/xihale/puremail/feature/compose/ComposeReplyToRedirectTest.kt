@@ -22,6 +22,7 @@ import top.xihale.puremail.data.InMemorySecretStore
 import top.xihale.puremail.data.InMemorySettingsRepository
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.UndoManager
+import top.xihale.puremail.feature.thread.ReplyToMismatchLevel
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ComposeReplyToRedirectTest {
@@ -91,6 +92,9 @@ class ComposeReplyToRedirectTest {
             assertNotNull(notice)
             assertEquals(listOf("urgent-payouts@external-mail.net"), notice!!.replyToAddresses.map { it.email })
             assertEquals(listOf("billing@acme-corp.com"), notice.originalFromAddresses.map { it.email })
+            assertEquals(ReplyToMismatchLevel.CROSS_DOMAIN, notice.mismatchLevel)
+            assertEquals("urgent-payouts@external-mail.net", notice.primaryMismatchedAddress?.email)
+            assertEquals(0, notice.additionalMismatchCount)
 
             vm.switchReplyRecipientsToOriginalFrom()
             advanceUntilIdle()
@@ -155,5 +159,130 @@ class ComposeReplyToRedirectTest {
                 vm.uiState.value.to
                     .map { it.email },
             )
+        }
+
+    @Test
+    fun `reply to message with same-domain replyTo carries same-domain severity and switches to From`() =
+        runTest(testDispatcher) {
+            val baseGateway = FakeMailCoreGateway(seedSampleData = true)
+            val sameDomainEmail =
+                EmailSummary(
+                    id = "email-same-domain-1",
+                    accountId = "acc-1",
+                    threadId = "thread-same-domain-1",
+                    subject = "Your receipt",
+                    from = listOf(Address(name = "Acme Receipts", email = "noreply@acme-corp.com")),
+                    to = listOf(Address(email = "alex@puremail.app")),
+                    replyTo = listOf(Address(name = "Acme Support", email = "support@acme-corp.com")),
+                    receivedAt = 1_700_000_000_000.0,
+                )
+            val gateway =
+                object : MailCoreGateway by baseGateway {
+                    override suspend fun threadEmails(
+                        threadId: String,
+                        contextMailboxId: String?,
+                    ): List<EmailSummary> =
+                        if (threadId == "thread-same-domain-1") {
+                            listOf(sameDomainEmail)
+                        } else {
+                            baseGateway.threadEmails(threadId, contextMailboxId)
+                        }
+                }
+            val settings = InMemorySettingsRepository()
+            val repo =
+                MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+            repo.boot()
+            advanceUntilIdle()
+
+            val vm =
+                ComposeViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    initialParams =
+                        ComposeInitialParams(
+                            mode = ComposeMode.REPLY,
+                            replyToEmailId = sameDomainEmail.id,
+                            threadId = sameDomainEmail.threadId,
+                            mailboxId = "mb-inbox-1",
+                        ),
+                    savedStateHandle = SavedStateHandle(),
+                )
+            advanceUntilIdle()
+
+            val notice = vm.uiState.value.replyToRedirectNotice
+            assertNotNull(notice)
+            assertEquals(ReplyToMismatchLevel.SAME_DOMAIN, notice!!.mismatchLevel)
+            assertEquals("support@acme-corp.com", notice.primaryMismatchedAddress?.email)
+            assertEquals(0, notice.additionalMismatchCount)
+
+            vm.switchReplyRecipientsToOriginalFrom()
+            advanceUntilIdle()
+
+            assertEquals(
+                listOf("noreply@acme-corp.com"),
+                vm.uiState.value.to
+                    .map { it.email },
+            )
+            assertNull(vm.uiState.value.replyToRedirectNotice)
+        }
+
+    @Test
+    fun `reply to message with multi-address replyTo selects external mismatched address first`() =
+        runTest(testDispatcher) {
+            val baseGateway = FakeMailCoreGateway(seedSampleData = true)
+            val multiReplyToEmail =
+                EmailSummary(
+                    id = "email-multi-replyto-1",
+                    accountId = "acc-1",
+                    threadId = "thread-multi-replyto-1",
+                    subject = "Action required: Confirm billing",
+                    from = listOf(Address(name = "Billing Support", email = "billing@acme-corp.com")),
+                    to = listOf(Address(email = "alex@puremail.app")),
+                    replyTo =
+                        listOf(
+                            Address(email = "billing@acme-corp.com"),
+                            Address(email = "support@acme-corp.com"),
+                            Address(email = "urgent-payouts@external-mail.net"),
+                        ),
+                    receivedAt = 1_700_000_000_000.0,
+                )
+            val gateway =
+                object : MailCoreGateway by baseGateway {
+                    override suspend fun threadEmails(
+                        threadId: String,
+                        contextMailboxId: String?,
+                    ): List<EmailSummary> =
+                        if (threadId == "thread-multi-replyto-1") {
+                            listOf(multiReplyToEmail)
+                        } else {
+                            baseGateway.threadEmails(threadId, contextMailboxId)
+                        }
+                }
+            val settings = InMemorySettingsRepository()
+            val repo =
+                MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+            repo.boot()
+            advanceUntilIdle()
+
+            val vm =
+                ComposeViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    initialParams =
+                        ComposeInitialParams(
+                            mode = ComposeMode.REPLY,
+                            replyToEmailId = multiReplyToEmail.id,
+                            threadId = multiReplyToEmail.threadId,
+                            mailboxId = "mb-inbox-1",
+                        ),
+                    savedStateHandle = SavedStateHandle(),
+                )
+            advanceUntilIdle()
+
+            val notice = vm.uiState.value.replyToRedirectNotice
+            assertNotNull(notice)
+            assertEquals(ReplyToMismatchLevel.CROSS_DOMAIN, notice!!.mismatchLevel)
+            assertEquals("urgent-payouts@external-mail.net", notice.primaryMismatchedAddress?.email)
+            assertEquals(1, notice.additionalMismatchCount)
         }
 }
