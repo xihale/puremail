@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::atomic::Ordering;
 
 use mail_model::{
-    Address, Attachment, BypassSignals, Category, Error, FetchedMessage, Flags, Keyword,
+    Address, Attachment, BodyPart, BypassSignals, Category, Error, FetchedMessage, Flags, Keyword,
     NewMessage, ParsedSearchQuery, RenderedBody, Result, SearchHit, StreamKey, ThreadRef,
     Unsubscribe, now_millis,
 };
@@ -800,6 +800,140 @@ impl Store {
             .optional()
             .storage()?
             .ok_or(Error::NotFound)
+    }
+
+    pub fn fetch_location_with_size_and_bodystructure(
+        &self,
+        email_id: i64,
+    ) -> Result<(String, u32, u64, Option<Vec<BodyPart>>)> {
+        let connection = self.read();
+        connection
+            .query_row(
+                "SELECT m.remote_name, em.uid, e.size, eb.parts_json
+                 FROM email_mailbox em
+                 JOIN mailbox m ON m.id = em.mailbox_id
+                 JOIN email e ON e.id = em.email_id
+                 LEFT JOIN email_bodystructure eb ON eb.email_id = em.email_id
+                 WHERE em.email_id = ?1 AND em.uid IS NOT NULL
+                 ORDER BY CASE m.role WHEN 'inbox' THEN 0 ELSE 1 END LIMIT 1",
+                [email_id],
+                |row| {
+                    let size: i64 = row.get(2)?;
+                    let parts_json: Option<String> = row.get(3)?;
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        u64::try_from(size).unwrap_or(0),
+                        body_parts_from_json(parts_json),
+                    ))
+                },
+            )
+            .optional()
+            .storage()?
+            .ok_or(Error::NotFound)
+    }
+
+    pub fn bodystructure(&self, email_id: i64) -> Result<Option<Vec<BodyPart>>> {
+        let connection = self.read();
+        let parts_json: Option<String> = connection
+            .prepare_cached("SELECT parts_json FROM email_bodystructure WHERE email_id = ?1")
+            .storage()?
+            .query_row([email_id], |row| row.get(0))
+            .optional()
+            .storage()?;
+        Ok(body_parts_from_json(parts_json))
+    }
+
+    pub fn save_bodystructure(&self, email_id: i64, parts: &[BodyPart]) -> Result<()> {
+        if parts.is_empty() {
+            return Ok(());
+        }
+        let json = serde_json::to_string(parts).map_err(|err| Error::Storage(err.to_string()))?;
+        self.write(|transaction| {
+            transaction
+                .prepare_cached(
+                    "INSERT INTO email_bodystructure (email_id, parts_json)
+                     SELECT id, ?2 FROM email WHERE id = ?1
+                     ON CONFLICT(email_id) DO UPDATE SET parts_json = excluded.parts_json",
+                )
+                .storage()?
+                .execute(params![email_id, json])
+                .storage()?;
+            Ok(())
+        })
+    }
+
+    pub fn save_bodystructures_for_uids(
+        &self,
+        mailbox_id: i64,
+        entries: &[(u32, Vec<BodyPart>)],
+    ) -> Result<()> {
+        if entries.is_empty() {
+            return Ok(());
+        }
+        let mut serialized = Vec::with_capacity(entries.len());
+        for (uid, parts) in entries {
+            if parts.is_empty() {
+                continue;
+            }
+            let json =
+                serde_json::to_string(parts).map_err(|err| Error::Storage(err.to_string()))?;
+            serialized.push((*uid, json));
+        }
+        if serialized.is_empty() {
+            return Ok(());
+        }
+        self.write(|transaction| {
+            let mut lookup = transaction
+                .prepare_cached(
+                    "SELECT email_id FROM email_mailbox WHERE mailbox_id = ?1 AND uid = ?2",
+                )
+                .storage()?;
+            let mut upsert = transaction
+                .prepare_cached(
+                    "INSERT INTO email_bodystructure (email_id, parts_json)
+                     SELECT id, ?2 FROM email WHERE id = ?1
+                     ON CONFLICT(email_id) DO UPDATE SET parts_json = excluded.parts_json",
+                )
+                .storage()?;
+            for (uid, json) in &serialized {
+                if let Some(email_id) = lookup
+                    .query_row(params![mailbox_id, uid], |row| row.get::<_, i64>(0))
+                    .optional()
+                    .storage()?
+                {
+                    upsert.execute(params![email_id, json]).storage()?;
+                }
+            }
+            Ok(())
+        })
+    }
+
+    pub fn delete_bodystructure(&self, email_id: i64) -> Result<()> {
+        self.write(|transaction| {
+            transaction
+                .prepare_cached("DELETE FROM email_bodystructure WHERE email_id = ?1")
+                .storage()?
+                .execute([email_id])
+                .storage()?;
+            Ok(())
+        })
+    }
+
+    pub fn clear_mailbox_bodystructures(&self, mailbox_id: i64) -> Result<()> {
+        self.write(|transaction| {
+            transaction
+                .prepare_cached(
+                    "DELETE FROM email_bodystructure
+                     WHERE email_id IN (
+                       SELECT email_id FROM email_mailbox WHERE mailbox_id = ?1
+                     )",
+                )
+                .storage()?
+                .execute([mailbox_id])
+                .storage()?;
+            Ok(())
+        })
     }
 
     pub fn locations(&self, email_ids: &[i64]) -> Result<Vec<MessageLocation>> {
@@ -1666,7 +1800,24 @@ impl WriteTx<'_> {
     }
 }
 
+fn body_parts_from_json(raw: Option<String>) -> Option<Vec<BodyPart>> {
+    let json = raw?;
+    serde_json::from_str::<Vec<BodyPart>>(&json)
+        .ok()
+        .filter(|parts| !parts.is_empty())
+}
+
 fn clear_mailbox_tx(transaction: &Transaction, mailbox_id: i64) -> Result<()> {
+    transaction
+        .prepare_cached(
+            "DELETE FROM email_bodystructure
+             WHERE email_id IN (
+               SELECT email_id FROM email_mailbox WHERE mailbox_id = ?1
+             )",
+        )
+        .storage()?
+        .execute([mailbox_id])
+        .storage()?;
     let email_ids: Vec<i64> = transaction
         .prepare_cached("DELETE FROM email_mailbox WHERE mailbox_id = ?1 RETURNING email_id")
         .storage()?

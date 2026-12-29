@@ -80,6 +80,7 @@ fn refresh_thread_upsert_sql(id_list: &str, now_param_idx: usize) -> String {
     format!(
         "WITH thread_messages AS (
            SELECT em.mailbox_id, e.thread_id, e.account_id, COALESCE(m.role = 'inbox', 0) AS unified,
+             m.role AS mailbox_role,
              e.id, e.received_at, em.is_seen, em.is_flagged, em.is_pinned, t.is_muted, e.has_attachment, e.category,
              e.bypass_signals, em.is_answered, r.remind_at, r.surfaced_at, r.kind AS reminder_kind,
              ROW_NUMBER() OVER (PARTITION BY em.mailbox_id, e.thread_id ORDER BY e.received_at DESC, e.id DESC) AS rn
@@ -90,10 +91,10 @@ fn refresh_thread_upsert_sql(id_list: &str, now_param_idx: usize) -> String {
            LEFT JOIN reminder r ON r.email_id = e.id
            WHERE e.thread_id IN ({id_list})
          )
-         INSERT INTO mailbox_thread (mailbox_id, thread_id, account_id, unified, latest_email_id,
+         INSERT INTO mailbox_thread (mailbox_id, thread_id, account_id, unified, mailbox_role, latest_email_id,
            last_received_at, message_count, unread_count, is_flagged, is_pinned, pinned_at,
            is_muted, has_attachment, category, remind_at, reminded, reminder_kind, bypass_signals)
-         SELECT e.mailbox_id, e.thread_id, e.account_id, e.unified,
+         SELECT e.mailbox_id, e.thread_id, e.account_id, e.unified, e.mailbox_role,
            MAX(CASE WHEN e.rn = 1 THEN e.id END),
            max(MAX(e.received_at), COALESCE(MAX(CASE WHEN e.surfaced_at IS NOT NULL THEN e.remind_at END), 0)),
            COUNT(*), SUM(1 - e.is_seen), SUM(e.is_flagged) > 0, SUM(e.is_pinned) > 0,
@@ -116,6 +117,7 @@ fn refresh_thread_upsert_sql(id_list: &str, now_param_idx: usize) -> String {
          GROUP BY e.mailbox_id, e.thread_id
          ON CONFLICT (mailbox_id, thread_id) DO UPDATE SET
            unified = excluded.unified,
+           mailbox_role = excluded.mailbox_role,
            latest_email_id = excluded.latest_email_id,
            last_received_at = excluded.last_received_at,
            message_count = excluded.message_count,
@@ -188,10 +190,10 @@ fn project_surfaced_follow_ups_to_inbox(
                      AND (m.role IS NULL OR m.role NOT IN ('trash', 'junk', 'drafts'))
                  )
              )
-             INSERT INTO mailbox_thread (mailbox_id, thread_id, account_id, unified, latest_email_id,
+             INSERT INTO mailbox_thread (mailbox_id, thread_id, account_id, unified, mailbox_role, latest_email_id,
                last_received_at, message_count, unread_count, is_flagged, is_muted, has_attachment, category,
                remind_at, reminded, reminder_kind, bypass_signals)
-             SELECT ?1, e.thread_id, e.account_id, 1,
+             SELECT ?1, e.thread_id, e.account_id, 1, 'inbox',
                MAX(CASE WHEN e.rn = 1 THEN e.id END),
                max(MAX(e.received_at), ?3),
                COUNT(*), SUM(1 - e.is_seen), SUM(e.is_flagged) > 0, MAX(e.is_muted) > 0, SUM(e.has_attachment) > 0,
@@ -348,6 +350,27 @@ fn with_filtered_statement<T>(
 fn scope_requires_mailbox_join(scope: ThreadScope) -> bool {
     matches!(
         scope,
+        ThreadScope::UnifiedStarred | ThreadScope::UnifiedAllMail | ThreadScope::Muted
+    )
+}
+
+/// Unthreaded scope predicates reference `m.role` for these scopes, so the mailbox
+/// cross join is required for them even though the threaded `mailbox_role`
+/// denormalization removed the join for Sent/Drafts.
+fn unthreaded_scope_requires_mailbox_join(scope: ThreadScope) -> bool {
+    matches!(
+        scope,
+        ThreadScope::UnifiedStarred
+            | ThreadScope::UnifiedSent
+            | ThreadScope::UnifiedDrafts
+            | ThreadScope::UnifiedAllMail
+            | ThreadScope::Muted
+    )
+}
+
+fn scope_disables_burst_bundling(scope: ThreadScope) -> bool {
+    matches!(
+        scope,
         ThreadScope::UnifiedStarred
             | ThreadScope::UnifiedSent
             | ThreadScope::UnifiedDrafts
@@ -367,11 +390,11 @@ fn scope_predicate(scope: ThreadScope) -> (&'static str, i64) {
             0,
         ),
         ThreadScope::UnifiedSent => (
-            "m.role = 'sent' AND mt.rowid = (SELECT mt2.rowid FROM mailbox_thread mt2 JOIN mailbox m2 ON m2.id = mt2.mailbox_id WHERE mt2.thread_id = mt.thread_id AND m2.role = 'sent' ORDER BY mt2.last_received_at DESC, mt2.rowid DESC LIMIT 1)",
+            "mt.mailbox_role = 'sent' AND mt.rowid = (SELECT mt2.rowid FROM mailbox_thread mt2 WHERE mt2.thread_id = mt.thread_id AND mt2.mailbox_role = 'sent' ORDER BY mt2.last_received_at DESC, mt2.rowid DESC LIMIT 1)",
             0,
         ),
         ThreadScope::UnifiedDrafts => (
-            "m.role = 'drafts' AND mt.rowid = (SELECT mt2.rowid FROM mailbox_thread mt2 JOIN mailbox m2 ON m2.id = mt2.mailbox_id WHERE mt2.thread_id = mt.thread_id AND m2.role = 'drafts' ORDER BY mt2.last_received_at DESC, mt2.rowid DESC LIMIT 1)",
+            "mt.mailbox_role = 'drafts' AND mt.rowid = (SELECT mt2.rowid FROM mailbox_thread mt2 WHERE mt2.thread_id = mt.thread_id AND mt2.mailbox_role = 'drafts' ORDER BY mt2.last_received_at DESC, mt2.rowid DESC LIMIT 1)",
             0,
         ),
         ThreadScope::UnifiedAllMail => (
@@ -650,7 +673,7 @@ fn build_unthreaded_list_query(
     } else {
         ""
     };
-    let mailbox_join_sql = if scope_requires_mailbox_join(scope) {
+    let mailbox_join_sql = if unthreaded_scope_requires_mailbox_join(scope) {
         "\n         CROSS JOIN mailbox m ON m.id = em.mailbox_id"
     } else {
         ""
@@ -1384,7 +1407,7 @@ impl Store {
             entries.iter_mut().map(|e| &mut e.thread),
         )?;
 
-        if !group_by_thread || scope_requires_mailbox_join(scope) {
+        if !group_by_thread || scope_disables_burst_bundling(scope) {
             let raw_thread_count = entries.len() as u32;
             let next_cursor = has_more
                 .then(|| entries.last().map(|entry| format_cursor(entry.cursor_pos)))

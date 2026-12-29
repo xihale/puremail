@@ -7,6 +7,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.media.ExifInterface
 import androidx.core.graphics.createBitmap
+import kotlinx.coroutines.CancellationException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -16,6 +17,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.io.path.createTempDirectory
 
 @RunWith(RobolectricTestRunner::class)
@@ -252,5 +254,144 @@ class ComposeImageCompressorTest {
         } finally {
             tempDir.deleteRecursively()
         }
+    }
+
+    @Test
+    fun `compressImageAttachmentPresets decodes once across Large Medium Small with matching dimensions and EXIF uprightness`() {
+        val tempDir = createTempDirectory("compressor-single-pass").toFile()
+        val decodeCount = AtomicInteger(0)
+        val probeCount = AtomicInteger(0)
+        ComposeImageCompressor.onFullDecodeObserver = { decodeCount.incrementAndGet() }
+        ComposeImageCompressor.onHeaderProbeObserver = { probeCount.incrementAndGet() }
+        try {
+            val destDir = File(tempDir, "resized")
+            val portrait90 =
+                writeJpegWithExif(
+                    dir = tempDir,
+                    name = "portrait_single_pass.jpg",
+                    width = 2400,
+                    height = 1200,
+                    orientation = ExifInterface.ORIENTATION_ROTATE_90,
+                    quality = 100,
+                )
+            val originalSize = portrait90.length()
+
+            val batch =
+                ComposeImageCompressor.compressImageAttachmentPresets(
+                    sourceFile = portrait90,
+                    originalFilename = "portrait_single_pass.jpg",
+                    originalMimeType = "image/jpeg",
+                    originalSizeBytes = originalSize,
+                    presets = ComposeImageSizePreset.COMPRESSED_PRESETS,
+                    destDir = destDir,
+                )
+
+            assertEquals("Single-pass should perform exactly 1 full decode", 1, decodeCount.get())
+            assertEquals("Single-pass should perform exactly 1 header probe", 1, probeCount.get())
+            assertEquals(1200, batch.orientedWidth)
+            assertEquals(2400, batch.orientedHeight)
+
+            val large = batch.results[ComposeImageSizePreset.LARGE]!!
+            val medium = batch.results[ComposeImageSizePreset.MEDIUM]!!
+            val small = batch.results[ComposeImageSizePreset.SMALL]!!
+
+            assertTrue(large.wasReencoded)
+            assertTrue(medium.wasReencoded)
+            assertTrue(small.wasReencoded)
+            assertEquals("portrait_single_pass.jpg", large.filename)
+            assertEquals("image/jpeg", large.mimeType)
+            assertTrue(large.sizeBytes < originalSize)
+            assertTrue(medium.sizeBytes < large.sizeBytes)
+            assertTrue(small.sizeBytes < medium.sizeBytes)
+
+            val largeBounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(large.file.absolutePath, largeBounds)
+            assertEquals(1024, largeBounds.outWidth)
+            assertEquals(2048, largeBounds.outHeight)
+
+            val medBounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(medium.file.absolutePath, medBounds)
+            assertEquals(640, medBounds.outWidth)
+            assertEquals(1280, medBounds.outHeight)
+
+            val smallBounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(small.file.absolutePath, smallBounds)
+            assertEquals(400, smallBounds.outWidth)
+            assertEquals(800, smallBounds.outHeight)
+        } finally {
+            ComposeImageCompressor.onFullDecodeObserver = null
+            ComposeImageCompressor.onHeaderProbeObserver = null
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `compressImageAttachmentPresets cleans up all temporary files when cancelled mid-pass`() {
+        val tempDir = createTempDirectory("compressor-cancel-cleanup").toFile()
+        try {
+            val destDir = File(tempDir, "resized")
+            val source = writePng(tempDir, "cancel_test.png", width = 2400, height = 1200)
+            var checkCalls = 0
+            var cancelled = false
+            try {
+                ComposeImageCompressor.compressImageAttachmentPresets(
+                    sourceFile = source,
+                    originalFilename = "cancel_test.png",
+                    originalMimeType = "image/png",
+                    originalSizeBytes = source.length(),
+                    presets = ComposeImageSizePreset.COMPRESSED_PRESETS,
+                    destDir = destDir,
+                    checkCancelled = {
+                        checkCalls++
+                        // Cancel after LARGE has been written, during MEDIUM processing
+                        if (checkCalls >= 7) {
+                            throw CancellationException("Cancelled mid-pass")
+                        }
+                    },
+                )
+            } catch (_: CancellationException) {
+                cancelled = true
+            }
+            assertTrue("Expected CancellationException to be thrown", cancelled)
+            assertTrue(
+                "All temp files from cancelled pass should be deleted",
+                destDir.listFiles().orEmpty().isEmpty(),
+            )
+            assertTrue("Original source file must remain untouched", source.exists())
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `estimateCompressedSizeBytesInMemory returns monotonic estimates with and without cached dimensions`() {
+        val original = 5_000_000L
+        assertEquals(
+            original,
+            ComposeImageCompressor.estimateCompressedSizeBytesInMemory(original, ComposeImageSizePreset.ACTUAL),
+        )
+        val estLarge = ComposeImageCompressor.estimateCompressedSizeBytesInMemory(original, ComposeImageSizePreset.LARGE)
+        val estMed = ComposeImageCompressor.estimateCompressedSizeBytesInMemory(original, ComposeImageSizePreset.MEDIUM)
+        val estSmall = ComposeImageCompressor.estimateCompressedSizeBytesInMemory(original, ComposeImageSizePreset.SMALL)
+        assertTrue(estLarge in 1L until original)
+        assertTrue(estMed in 1L until estLarge)
+        assertTrue(estSmall in 1L until estMed)
+
+        val cachedLarge =
+            ComposeImageCompressor.estimateCompressedSizeBytesInMemory(
+                originalSizeBytes = original,
+                preset = ComposeImageSizePreset.LARGE,
+                cachedWidth = 4000,
+                cachedHeight = 3000,
+            )
+        val cachedSmall =
+            ComposeImageCompressor.estimateCompressedSizeBytesInMemory(
+                originalSizeBytes = original,
+                preset = ComposeImageSizePreset.SMALL,
+                cachedWidth = 4000,
+                cachedHeight = 3000,
+            )
+        assertTrue(cachedLarge in 1L until original)
+        assertTrue(cachedSmall in 1L until cachedLarge)
     }
 }

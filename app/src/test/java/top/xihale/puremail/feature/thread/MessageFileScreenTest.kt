@@ -402,9 +402,15 @@ class MessageFileScreenTest {
         composeRule.onNodeWithContentDescription("Close find").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Print").assertDoesNotExist()
 
-        // Enter query with 2 case-insensitive matches
+        // Enter query with 2 case-insensitive matches (advance past 150 ms debounce)
         composeRule.onNode(hasSetTextAction()).performTextInput("receipt")
-        composeRule.waitForIdle()
+        composeRule.mainClock.advanceTimeBy(FIND_QUERY_DEBOUNCE_MS + 50L)
+        composeRule.waitUntil(timeoutMillis = 3_000L) {
+            runCatching {
+                composeRule.onNodeWithText("1/2").assertIsDisplayed()
+                true
+            }.getOrDefault(false)
+        }
         composeRule.onNodeWithText("1/2").assertIsDisplayed()
 
         // Step forward and wrap around
@@ -421,15 +427,21 @@ class MessageFileScreenTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText("2/2").assertIsDisplayed()
 
-        // Clear query resets counter
+        // Clear query resets counter immediately (no debounce wait)
         composeRule.onNodeWithContentDescription("Clear search").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("2/2").assertDoesNotExist()
         composeRule.onNodeWithText("Find in message").assertIsDisplayed()
 
-        // Zero-match query displays 0/0
+        // Zero-match query displays 0/0 after debounce
         composeRule.onNode(hasSetTextAction()).performTextInput("nonexistent")
-        composeRule.waitForIdle()
+        composeRule.mainClock.advanceTimeBy(FIND_QUERY_DEBOUNCE_MS + 50L)
+        composeRule.waitUntil(timeoutMillis = 3_000L) {
+            runCatching {
+                composeRule.onNodeWithText("0/0").assertIsDisplayed()
+                true
+            }.getOrDefault(false)
+        }
         composeRule.onNodeWithText("0/0").assertIsDisplayed()
 
         // Closing find bar restores TopAppBar

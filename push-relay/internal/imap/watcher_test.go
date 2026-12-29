@@ -5,10 +5,19 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"errors"
 	"fmt"
+	"io"
 	"math"
+	"math/big"
 	"net"
+	"net/netip"
 	"slices"
 	"strings"
 	"sync"
@@ -2115,5 +2124,335 @@ func TestIdleRefreshSteadyStateReduction(t *testing.T) {
 	if beforeStdCmds/afterStdCmds < 10 {
 		t.Fatalf("expected major command reduction for standard host: before=%d cmds, after=%d cmds",
 			beforeStdCmds, afterStdCmds)
+	}
+}
+
+func TestRunSessionStartTLSMidHandshakeCancellation(t *testing.T) {
+	tunnelEstablished := make(chan struct{})
+	serverClosed := make(chan struct{})
+
+	proxyAddr, _ := startMockSOCKS5Proxy(t, nil, "", func(conn net.Conn, _ string) {
+		close(tunnelEstablished)
+		defer close(serverClosed)
+		// Stall indefinitely before sending IMAP greeting / STARTTLS response.
+		_, _ = io.Copy(io.Discard, conn)
+	})
+
+	resolver := newMockDNSResolver(t, map[string][]netip.Addr{
+		"starttls.stall.example": {netip.MustParseAddr("93.184.216.34")},
+	})
+
+	w := IDLEWatcher{
+		Proxy: ProxyConfig{
+			ProxyURL: "socks5h://" + proxyAddr,
+			Resolver: resolver,
+		},
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	go func() {
+		<-tunnelEstablished
+		time.Sleep(15 * time.Millisecond)
+		cancel()
+	}()
+
+	start := time.Now()
+	connected, err := w.runSession(
+		ctx,
+		AccountSpec{
+			AccountID: "acc-starttls-cancel",
+			Host:      "starttls.stall.example",
+			Port:      143,
+			TLSMode:   "starttls",
+			Username:  "alice",
+			Password:  "secret",
+		},
+		"INBOX",
+		143,
+		time.Minute,
+		time.Minute,
+		&mailboxState{},
+		nil,
+	)
+	elapsed := time.Since(start)
+	if connected {
+		t.Fatal("expected connected=false on canceled STARTTLS handshake")
+	}
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled from STARTTLS handshake, got %v", err)
+	}
+	if elapsed >= 100*time.Millisecond {
+		t.Fatalf("expected STARTTLS cancellation in <100ms, took %v", elapsed)
+	}
+
+	select {
+	case <-serverClosed:
+	case <-time.After(500 * time.Millisecond):
+		t.Fatal("expected underlying STARTTLS socket to close promptly on cancellation")
+	}
+}
+
+func generateSelfSignedCert(tb testing.TB, host string) (tls.Certificate, *x509.CertPool) {
+	tb.Helper()
+	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		tb.Fatalf("generate key: %v", err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		Subject:      pkix.Name{CommonName: host},
+		DNSNames:     []string{host},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(time.Hour),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &priv.PublicKey, priv)
+	if err != nil {
+		tb.Fatalf("create cert: %v", err)
+	}
+	cert, err := x509.ParseCertificate(der)
+	if err != nil {
+		tb.Fatalf("parse cert: %v", err)
+	}
+	pool := x509.NewCertPool()
+	pool.AddCert(cert)
+	return tls.Certificate{
+		Certificate: [][]byte{der},
+		PrivateKey:  priv,
+	}, pool
+}
+
+func TestWatchProxiedBlackholedPrimaryConnectsWithoutBackoff(t *testing.T) {
+	const imapHost = "imap.failover.example"
+	blackV4 := netip.MustParseAddr("93.184.216.1")
+	healthyV6 := netip.MustParseAddr("2606:4700:4700::1111")
+
+	serverCert, rootPool := generateSelfSignedCert(t, imapHost)
+	resolver := newMockDNSResolver(t, map[string][]netip.Addr{
+		imapHost: {blackV4, healthyV6},
+	})
+
+	var (
+		gotSNI        atomic.Value
+		idleEntered   = make(chan struct{})
+		idleOnce      sync.Once
+		sessionStarts atomic.Int32
+	)
+
+	proxyAddr, stats := startMockSOCKS5Proxy(t, map[string]bool{blackV4.String(): true}, "", func(conn net.Conn, _ string) {
+		sessionStarts.Add(1)
+		tlsConn := tls.Server(conn, &tls.Config{
+			Certificates: []tls.Certificate{serverCert},
+			MinVersion:   tls.VersionTLS12,
+		})
+		if err := tlsConn.Handshake(); err != nil {
+			return
+		}
+		gotSNI.Store(tlsConn.ConnectionState().ServerName)
+
+		rw := bufio.NewReadWriter(bufio.NewReader(tlsConn), bufio.NewWriter(tlsConn))
+		_, _ = rw.WriteString("* OK [CAPABILITY IMAP4rev1 IDLE] ready\r\n")
+		_ = rw.Flush()
+
+		for {
+			line, err := rw.ReadString('\n')
+			if err != nil {
+				return
+			}
+			fields := strings.Fields(line)
+			if len(fields) < 2 {
+				continue
+			}
+			tag := fields[0]
+			cmd := strings.ToUpper(fields[1])
+			switch cmd {
+			case "LOGIN":
+				_, _ = rw.WriteString(tag + " OK [CAPABILITY IMAP4rev1 IDLE] logged in\r\n")
+			case "EXAMINE", "SELECT":
+				_, _ = rw.WriteString("* 1 EXISTS\r\n* OK [UIDNEXT 10] ok\r\n" + tag + " OK [READ-ONLY] examined\r\n")
+			case "CAPABILITY":
+				_, _ = rw.WriteString("* CAPABILITY IMAP4rev1 IDLE\r\n" + tag + " OK cap\r\n")
+			case "IDLE":
+				_, _ = rw.WriteString("+ idling\r\n")
+				_ = rw.Flush()
+				idleOnce.Do(func() { close(idleEntered) })
+				// Wait for DONE or connection close.
+				for {
+					doneLine, err := rw.ReadString('\n')
+					if err != nil {
+						return
+					}
+					if strings.EqualFold(strings.TrimSpace(doneLine), "DONE") {
+						_, _ = rw.WriteString(tag + " OK idle done\r\n")
+						_ = rw.Flush()
+						break
+					}
+				}
+				continue
+			default:
+				_, _ = rw.WriteString(tag + " OK ok\r\n")
+			}
+			_ = rw.Flush()
+		}
+	})
+
+	w := IDLEWatcher{
+		InitialBackoff: 10 * time.Second,
+		MaxBackoff:     10 * time.Second,
+		Proxy: ProxyConfig{
+			ProxyURL: "socks5h://" + proxyAddr,
+			Resolver: resolver,
+		},
+		tlsRootCAs: rootPool,
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	watchDone := make(chan error, 1)
+	start := time.Now()
+	go func() {
+		watchDone <- w.Watch(ctx, AccountSpec{
+			AccountID: "acc-failover",
+			Host:      imapHost,
+			Port:      993,
+			TLSMode:   "tls",
+			Username:  "alice",
+			Password:  "secret",
+		}, nil)
+	}()
+
+	select {
+	case <-idleEntered:
+	case <-time.After(2 * time.Second):
+		cancel()
+		t.Fatal("timed out waiting for IDLEWatcher.Watch to connect and enter IDLE")
+	}
+	connectElapsed := time.Since(start)
+	cancel()
+
+	select {
+	case err := <-watchDone:
+		if err != nil {
+			t.Fatalf("Watch returned error: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Watch did not exit promptly after context cancel")
+	}
+
+	if connectElapsed >= time.Second {
+		t.Fatalf("expected failover + TLS + IDLE in <1s without backoff, took %v", connectElapsed)
+	}
+	if sni, _ := gotSNI.Load().(string); sni != imapHost {
+		t.Fatalf("TLS ServerName = %q, want %q", sni, imapHost)
+	}
+	if got := sessionStarts.Load(); got != 1 {
+		t.Fatalf("expected exactly 1 IMAP session without reconnect backoff, got %d", got)
+	}
+	attempts := stats.snapshotAttempts()
+	if len(attempts) < 2 || attempts[0] != blackV4.String() || attempts[1] != healthyV6.String() {
+		t.Fatalf("unexpected proxy failover attempts: got %v, want [%s %s]", attempts, blackV4, healthyV6)
+	}
+}
+
+func TestManagerSyncUserUnchangedRLockFastPath(t *testing.T) {
+	ctx := t.Context()
+
+	tw := &trackingWatcher{}
+	mgr := NewManager(tw)
+
+	specs := []AccountSpec{
+		{AccountID: "acc-1", Host: "imap1.example.com", Port: 993, TLSMode: "tls", Username: "u1", Password: "p1", Mailbox: "INBOX"},
+		{AccountID: "acc-2", Host: "imap2.example.com", Port: 993, TLSMode: "tls", Username: "u2", Password: "p2", Mailbox: "INBOX"},
+	}
+
+	mgr.SyncUser(ctx, "alice", specs, nil)
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && tw.active.Load() != 2 {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if got := tw.starts.Load(); got != 2 {
+		t.Fatalf("expected 2 initial starts, got %d", got)
+	}
+
+	// Hold mgr.mu.RLock() while calling SyncUser with identical specs.
+	// If syncUser attempted mgr.mu.Lock(), this would deadlock.
+	mgr.mu.RLock()
+	done := make(chan struct{}, 1)
+	go func() {
+		mgr.SyncUser(ctx, "alice", specs, nil)
+		done <- struct{}{}
+	}()
+
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		mgr.mu.RUnlock()
+		t.Fatal("unchanged Manager.SyncUser blocked on m.mu.Lock() while m.mu.RLock() was held")
+	}
+	mgr.mu.RUnlock()
+
+	if got := tw.starts.Load(); got != 2 {
+		t.Fatalf("expected no watcher restarts on unchanged sync (starts=2), got %d", got)
+	}
+	if got := mgr.ActiveCount("alice"); got != 2 {
+		t.Fatalf("expected 2 active watchers, got %d", got)
+	}
+
+	// Empty sync for unknown user must also stay on RLock fast path without creating an entry.
+	mgr.mu.RLock()
+	emptyDone := make(chan struct{}, 1)
+	go func() {
+		mgr.SyncUser(ctx, "bob", nil, nil)
+		emptyDone <- struct{}{}
+	}()
+	select {
+	case <-emptyDone:
+	case <-time.After(time.Second):
+		mgr.mu.RUnlock()
+		t.Fatal("empty Manager.SyncUser for unknown user blocked on m.mu.Lock() while m.mu.RLock() was held")
+	}
+	_, bobExists := mgr.watchers["bob"]
+	mgr.mu.RUnlock()
+	if bobExists {
+		t.Fatal("empty Manager.SyncUser for unknown user must not create a watchers map entry")
+	}
+
+	// Real change still restarts only the modified account.
+	updated := []AccountSpec{
+		specs[0],
+		{AccountID: "acc-2", Host: "imap2.example.com", Port: 993, TLSMode: "tls", Username: "u2", Password: "p2-new", Mailbox: "INBOX"},
+	}
+	mgr.SyncUser(ctx, "alice", updated, nil)
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && (tw.starts.Load() != 3 || tw.active.Load() != 2) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if got := tw.starts.Load(); got != 3 {
+		t.Fatalf("expected modified account to restart (starts=3), got %d", got)
+	}
+}
+
+func BenchmarkManagerSyncUserIdempotent(b *testing.B) {
+	ctx := b.Context()
+	tw := &trackingWatcher{}
+	mgr := NewManager(tw)
+
+	specs := []AccountSpec{
+		{AccountID: "acc-1", Host: "imap1.example.com", Port: 993, TLSMode: "tls", Username: "u1", Password: "p1", Mailbox: "INBOX"},
+		{AccountID: "acc-2", Host: "imap2.example.com", Port: 993, TLSMode: "tls", Username: "u2", Password: "p2", Mailbox: "INBOX"},
+		{AccountID: "acc-3", Host: "imap3.example.com", Port: 993, TLSMode: "tls", Username: "u3", Password: "p3", Mailbox: "INBOX"},
+		{AccountID: "acc-4", Host: "imap4.example.com", Port: 993, TLSMode: "tls", Username: "u4", Password: "p4", Mailbox: "INBOX"},
+	}
+
+	mgr.SyncUser(ctx, "alice", specs, nil)
+	defer mgr.StopAll()
+
+	b.ReportAllocs()
+	for b.Loop() {
+		mgr.SyncUser(ctx, "alice", specs, nil)
 	}
 }

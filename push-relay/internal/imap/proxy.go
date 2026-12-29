@@ -131,43 +131,80 @@ func (c ProxyConfig) DialContext(ctx context.Context, targetAddr string) (net.Co
 	// malicious DNS record pointing to a private/loopback/metadata IP cannot bypass
 	// SSRF protection via remote proxy resolution. The caller preserves the original
 	// hostname in tls.Config.ServerName for TLS SNI and certificate verification.
-	connectHost := host
-	if !netutil.AllowPrivateTargets() {
-		ips, resErr := netutil.ResolveAndValidateHost(dialCtx, c.Resolver, host, true)
-		if resErr != nil {
-			return nil, true, fmt.Errorf("blocked target address %q: %w", targetAddr, resErr)
+	if netutil.AllowPrivateTargets() {
+		conn, err := dialThroughProxy(dialCtx, u, proxyAddr, host, portStr, uint16(portNum))
+		if err != nil {
+			return nil, true, err
 		}
-		connectHost = ips[0].String()
+		return conn, true, nil
 	}
-	connectAddr := net.JoinHostPort(connectHost, portStr)
 
-	conn, err := imapNetDialer.DialContext(dialCtx, "tcp", proxyAddr)
+	ips, resErr := netutil.ResolveAndValidateHost(dialCtx, c.Resolver, host, true)
+	if resErr != nil {
+		return nil, true, fmt.Errorf("blocked target address %q: %w", targetAddr, resErr)
+	}
+
+	conn, err := netutil.DialStaggered(dialCtx, ips, true, 0, func(attemptCtx context.Context, ip netip.Addr) (net.Conn, error) {
+		return dialThroughProxy(attemptCtx, u, proxyAddr, ip.String(), portStr, uint16(portNum))
+	})
 	if err != nil {
-		return nil, true, fmt.Errorf("dial proxy %s: %w", proxyAddr, err)
+		return nil, true, err
+	}
+	return conn, true, nil
+}
+
+// dialThroughProxy opens a TCP connection to proxyAddr and runs the SOCKS5 or
+// HTTP CONNECT handshake, strictly bounded by ctx's deadline and cancellation.
+func dialThroughProxy(
+	ctx context.Context,
+	u *url.URL,
+	proxyAddr string,
+	connectHost string,
+	portStr string,
+	portNum uint16,
+) (net.Conn, error) {
+	rawConn, err := imapNetDialer.DialContext(ctx, "tcp", proxyAddr)
+	if err != nil {
+		return nil, fmt.Errorf("dial proxy %s: %w", proxyAddr, err)
 	}
 
-	_ = conn.SetDeadline(time.Now().Add(dialTimeout))
+	stopCancel := context.AfterFunc(ctx, func() {
+		_ = rawConn.SetDeadline(time.Now())
+		_ = rawConn.Close()
+	})
+
+	conn := rawConn
+	connectAddr := net.JoinHostPort(connectHost, portStr)
 	var hsErr error
 	switch strings.ToLower(u.Scheme) {
 	case "socks5", "socks5h":
-		hsErr = socks5Connect(conn, u.User, connectHost, uint16(portNum))
+		hsErr = socks5Connect(rawConn, u.User, connectHost, portNum)
 	case "http":
 		var tunConn net.Conn
-		tunConn, hsErr = httpConnect(conn, u.User, connectAddr)
+		tunConn, hsErr = httpConnect(rawConn, u.User, connectAddr)
 		if hsErr == nil && tunConn != nil {
 			conn = tunConn
 		}
 	default:
 		hsErr = fmt.Errorf("unsupported proxy scheme %q", u.Scheme)
 	}
-	if hsErr != nil {
-		if conn != nil {
-			_ = conn.Close()
+
+	if !stopCancel() {
+		_ = rawConn.Close()
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, ctxErr
 		}
-		return nil, true, hsErr
+		if hsErr != nil {
+			return nil, hsErr
+		}
+		return nil, context.Canceled
+	}
+	if hsErr != nil {
+		_ = rawConn.Close()
+		return nil, hsErr
 	}
 	_ = conn.SetDeadline(time.Time{})
-	return conn, true, nil
+	return conn, nil
 }
 
 // socks5Connect performs an RFC 1928 SOCKS5 CONNECT handshake using ATYP=0x03 (domain name)

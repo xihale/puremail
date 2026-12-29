@@ -7552,6 +7552,535 @@ fn unthreaded_pinned_and_filtered_queries_operate_per_message() {
 }
 
 #[test]
+fn unified_sent_and_drafts_use_partial_role_indexes_without_temp_btree() {
+    let (store, _directory) = test_support::store();
+    for account_id in ["alice", "bob"] {
+        store
+            .insert_account(&test_support::account(account_id))
+            .unwrap();
+        let mb = |name: &str, role: Option<MailboxRole>| RemoteMailbox {
+            remote_name: name.into(),
+            name: name.into(),
+            depth: 0,
+            role,
+            selectable: true,
+        };
+        store
+            .replace_mailboxes(
+                account_id,
+                &[
+                    mb("INBOX", Some(MailboxRole::Inbox)),
+                    mb("Sent", Some(MailboxRole::Sent)),
+                    mb("Drafts", Some(MailboxRole::Drafts)),
+                    mb("Trash", Some(MailboxRole::Trash)),
+                ],
+            )
+            .unwrap();
+    }
+
+    let alice_inbox = store
+        .mailbox_by_role("alice", MailboxRole::Inbox)
+        .unwrap()
+        .unwrap()
+        .id;
+    let alice_sent = store
+        .mailbox_by_role("alice", MailboxRole::Sent)
+        .unwrap()
+        .unwrap()
+        .id;
+    let alice_drafts = store
+        .mailbox_by_role("alice", MailboxRole::Drafts)
+        .unwrap()
+        .unwrap()
+        .id;
+    let bob_sent = store
+        .mailbox_by_role("bob", MailboxRole::Sent)
+        .unwrap()
+        .unwrap()
+        .id;
+    let bob_drafts = store
+        .mailbox_by_role("bob", MailboxRole::Drafts)
+        .unwrap()
+        .unwrap()
+        .id;
+
+    let inbox_msgs: Vec<_> = (1..=120u32)
+        .map(|i| message(i, &format!("inbox-{i}@x"), &[], i64::from(i) * 1_000, true))
+        .collect();
+    store
+        .insert_messages("alice", alice_inbox, &inbox_msgs)
+        .unwrap();
+
+    let alice_sent_msgs: Vec<_> = (1..=40u32)
+        .map(|i| {
+            message(
+                i,
+                &format!("alice-sent-{i}@x"),
+                &[],
+                i64::from(i) * 2_000,
+                true,
+            )
+        })
+        .collect();
+    let bob_sent_msgs: Vec<_> = (1..=40u32)
+        .map(|i| {
+            message(
+                i,
+                &format!("bob-sent-{i}@x"),
+                &[],
+                i64::from(i) * 2_000 + 500,
+                true,
+            )
+        })
+        .collect();
+    store
+        .insert_messages("alice", alice_sent, &alice_sent_msgs)
+        .unwrap();
+    store
+        .insert_messages("bob", bob_sent, &bob_sent_msgs)
+        .unwrap();
+
+    let alice_draft_msgs: Vec<_> = (1..=20u32)
+        .map(|i| {
+            message(
+                i,
+                &format!("alice-draft-{i}@x"),
+                &[],
+                i64::from(i) * 3_000,
+                true,
+            )
+        })
+        .collect();
+    let bob_draft_msgs: Vec<_> = (1..=20u32)
+        .map(|i| {
+            message(
+                i,
+                &format!("bob-draft-{i}@x"),
+                &[],
+                i64::from(i) * 3_000 + 500,
+                true,
+            )
+        })
+        .collect();
+    store
+        .insert_messages("alice", alice_drafts, &alice_draft_msgs)
+        .unwrap();
+    store
+        .insert_messages("bob", bob_drafts, &bob_draft_msgs)
+        .unwrap();
+
+    let uses_index = |plan: &[String], index_name: &str| {
+        let regular = format!("USING INDEX {index_name}");
+        let covering = format!("USING COVERING INDEX {index_name}");
+        plan.iter()
+            .any(|detail| detail.contains(&regular) || detail.contains(&covering))
+    };
+
+    let all = ThreadFilter::default();
+    let cases = [
+        (
+            "UnifiedSent",
+            ThreadScope::UnifiedSent,
+            "mailbox_thread_sent_by_date",
+            "mailbox_thread_sent_by_thread",
+        ),
+        (
+            "UnifiedDrafts",
+            ThreadScope::UnifiedDrafts,
+            "mailbox_thread_drafts_by_date",
+            "mailbox_thread_drafts_by_thread",
+        ),
+    ];
+
+    for cursor in [None, Some("50000:500")] {
+        for (label, scope, expected_date_idx, expected_thread_idx) in cases {
+            let plan = explain_query_plan(&store, scope, &all, None, cursor, 25);
+            assert!(
+                uses_index(&plan, expected_date_idx),
+                "{label} (cursor={cursor:?}) expected {expected_date_idx}, got: {plan:?}"
+            );
+            assert!(
+                uses_index(&plan, expected_thread_idx),
+                "{label} (cursor={cursor:?}) expected {expected_thread_idx}, got: {plan:?}"
+            );
+            assert!(
+                !plan.iter().any(|line| line.contains("USE TEMP B-TREE")),
+                "{label} (cursor={cursor:?}) must not use temp B-tree: {plan:?}"
+            );
+            assert!(
+                !plan.iter().any(|line| line.contains("mailbox_by_role")),
+                "{label} (cursor={cursor:?}) must not join mailbox_by_role: {plan:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn unified_sent_and_drafts_pagination_dedup_burst_exclusion_and_role_trigger() {
+    let (store, _directory) = test_support::store();
+    for account_id in ["alice", "bob"] {
+        store
+            .insert_account(&test_support::account(account_id))
+            .unwrap();
+    }
+
+    let mb = |name: &str, role: Option<MailboxRole>| RemoteMailbox {
+        remote_name: name.into(),
+        name: name.into(),
+        depth: 0,
+        role,
+        selectable: true,
+    };
+
+    // Alice has two Sent mailboxes and two Drafts mailboxes to verify multi-mailbox deduplication,
+    // plus a custom folder whose role will change dynamically via replace_mailboxes.
+    store
+        .replace_mailboxes(
+            "alice",
+            &[
+                mb("INBOX", Some(MailboxRole::Inbox)),
+                mb("Sent", Some(MailboxRole::Sent)),
+                mb("Sent Items", Some(MailboxRole::Sent)),
+                mb("Drafts", Some(MailboxRole::Drafts)),
+                mb("Saved Drafts", Some(MailboxRole::Drafts)),
+                mb("Custom", None),
+            ],
+        )
+        .unwrap();
+    store
+        .replace_mailboxes(
+            "bob",
+            &[
+                mb("INBOX", Some(MailboxRole::Inbox)),
+                mb("Sent", Some(MailboxRole::Sent)),
+                mb("Drafts", Some(MailboxRole::Drafts)),
+            ],
+        )
+        .unwrap();
+
+    let all_mailboxes = store.list_mailboxes(None).unwrap();
+    let find_mb = |account_id: &str, remote_name: &str| {
+        all_mailboxes
+            .iter()
+            .find(|m| m.account_id == account_id && m.remote_name == remote_name)
+            .unwrap()
+            .id
+    };
+    let alice_sent_1 = find_mb("alice", "Sent");
+    let alice_sent_2 = find_mb("alice", "Sent Items");
+    let alice_drafts_1 = find_mb("alice", "Drafts");
+    let alice_drafts_2 = find_mb("alice", "Saved Drafts");
+    let alice_custom = find_mb("alice", "Custom");
+    let bob_sent = find_mb("bob", "Sent");
+    let bob_drafts = find_mb("bob", "Drafts");
+
+    // Insert threads including ties on last_received_at and multi-mailbox duplicates.
+    store
+        .insert_messages(
+            "alice",
+            alice_sent_1,
+            &[
+                message(1, "shared-sent@x", &[], 2_000, true),
+                message(2, "alice-sent-tie@x", &[], 4_000, true),
+            ],
+        )
+        .unwrap();
+    // Same thread in second Sent mailbox with newer reply -> deduplicated to single thread at 5_000.
+    store
+        .insert_messages(
+            "alice",
+            alice_sent_2,
+            &[message(
+                3,
+                "shared-sent-reply@x",
+                &["shared-sent@x"],
+                5_000,
+                true,
+            )],
+        )
+        .unwrap();
+    store
+        .insert_messages(
+            "bob",
+            bob_sent,
+            &[
+                message(4, "bob-sent-tie@x", &[], 4_000, true),
+                message(5, "bob-sent-old@x", &[], 1_000, true),
+            ],
+        )
+        .unwrap();
+
+    store
+        .insert_messages(
+            "alice",
+            alice_drafts_1,
+            &[message(10, "shared-draft@x", &[], 2_000, true)],
+        )
+        .unwrap();
+    store
+        .insert_messages(
+            "alice",
+            alice_drafts_2,
+            &[message(
+                11,
+                "shared-draft-v2@x",
+                &["shared-draft@x"],
+                6_000,
+                true,
+            )],
+        )
+        .unwrap();
+    store
+        .insert_messages(
+            "bob",
+            bob_drafts,
+            &[
+                message(12, "bob-draft-mid@x", &[], 4_000, true),
+                message(13, "bob-draft-old@x", &[], 1_500, true),
+            ],
+        )
+        .unwrap();
+
+    // 1. Multi-mailbox deduplication + cursor pagination (page size 1) on UnifiedSent.
+    let mut paged_sent = Vec::new();
+    let mut cursor = None;
+    loop {
+        let page = store
+            .list_threads(
+                ThreadScope::UnifiedSent,
+                &ThreadFilter::default(),
+                None,
+                cursor.as_deref(),
+                1,
+            )
+            .unwrap();
+        paged_sent.extend(
+            page.threads
+                .into_iter()
+                .map(|t| (t.account_id, t.latest.subject.unwrap())),
+        );
+        match page.next_cursor {
+            Some(next) => cursor = Some(next),
+            None => break,
+        }
+    }
+    assert_eq!(paged_sent.len(), 4);
+    assert_eq!(paged_sent[0], ("alice".into(), "Subject 3".into()));
+    assert_eq!(paged_sent[3], ("bob".into(), "Subject 5".into()));
+    let tie_subjects: std::collections::HashSet<_> =
+        paged_sent[1..3].iter().map(|(_, s)| s.as_str()).collect();
+    assert_eq!(
+        tie_subjects,
+        std::collections::HashSet::from(["Subject 2", "Subject 4"])
+    );
+
+    // 2. Multi-mailbox deduplication + cursor pagination (page size 1) on UnifiedDrafts.
+    let mut paged_drafts = Vec::new();
+    let mut cursor = None;
+    loop {
+        let page = store
+            .list_threads(
+                ThreadScope::UnifiedDrafts,
+                &ThreadFilter::default(),
+                None,
+                cursor.as_deref(),
+                1,
+            )
+            .unwrap();
+        paged_drafts.extend(page.threads.into_iter().map(|t| t.latest.subject.unwrap()));
+        match page.next_cursor {
+            Some(next) => cursor = Some(next),
+            None => break,
+        }
+    }
+    assert_eq!(paged_drafts, ["Subject 11", "Subject 12", "Subject 13"]);
+
+    // 3. Account filtering.
+    let alice_only = ThreadFilter {
+        account_ids: vec!["alice".into()],
+        ..ThreadFilter::default()
+    };
+    let alice_sent_page = store
+        .list_threads(ThreadScope::UnifiedSent, &alice_only, None, None, 20)
+        .unwrap();
+    assert_eq!(
+        alice_sent_page
+            .threads
+            .iter()
+            .map(|t| t.latest.subject.as_deref().unwrap())
+            .collect::<Vec<_>>(),
+        ["Subject 3", "Subject 2"]
+    );
+    let alice_drafts_page = store
+        .list_threads(ThreadScope::UnifiedDrafts, &alice_only, None, None, 20)
+        .unwrap();
+    assert_eq!(
+        alice_drafts_page
+            .threads
+            .iter()
+            .map(|t| t.latest.subject.as_deref().unwrap())
+            .collect::<Vec<_>>(),
+        ["Subject 11"]
+    );
+
+    // 4. Burst-bundle exclusion in list_inbox_items for UnifiedSent and UnifiedDrafts.
+    let burst_sent = vec![
+        automated_message(
+            201,
+            "sent-burst-1@x",
+            ("CI Bot", "ci@example.org"),
+            "Sent Build 1",
+            20_000,
+            Some("ci.example.org"),
+            true,
+        ),
+        automated_message(
+            202,
+            "sent-burst-2@x",
+            ("CI Bot", "ci@example.org"),
+            "Sent Build 2",
+            21_000,
+            Some("ci.example.org"),
+            true,
+        ),
+        automated_message(
+            203,
+            "sent-burst-3@x",
+            ("CI Bot", "ci@example.org"),
+            "Sent Build 3",
+            22_000,
+            Some("ci.example.org"),
+            true,
+        ),
+    ];
+    store
+        .insert_messages("alice", alice_sent_1, &burst_sent)
+        .unwrap();
+    let burst_drafts = vec![
+        automated_message(
+            301,
+            "draft-burst-1@x",
+            ("CI Bot", "ci@example.org"),
+            "Draft Build 1",
+            30_000,
+            Some("ci.example.org"),
+            true,
+        ),
+        automated_message(
+            302,
+            "draft-burst-2@x",
+            ("CI Bot", "ci@example.org"),
+            "Draft Build 2",
+            31_000,
+            Some("ci.example.org"),
+            true,
+        ),
+        automated_message(
+            303,
+            "draft-burst-3@x",
+            ("CI Bot", "ci@example.org"),
+            "Draft Build 3",
+            32_000,
+            Some("ci.example.org"),
+            true,
+        ),
+    ];
+    store
+        .insert_messages("alice", alice_drafts_1, &burst_drafts)
+        .unwrap();
+
+    for scope in [ThreadScope::UnifiedSent, ThreadScope::UnifiedDrafts] {
+        let items = store
+            .list_inbox_items(
+                scope,
+                &ThreadFilter::default(),
+                None,
+                None,
+                30,
+                &mail_model::BurstBundleConfig::default(),
+            )
+            .unwrap();
+        assert!(
+            items
+                .items
+                .iter()
+                .all(|item| matches!(item, mail_model::InboxListItem::SingleThread { .. })),
+            "expected no burst bundles in {scope:?}"
+        );
+    }
+
+    // 5. mailbox.role update trigger syncs mailbox_thread.mailbox_role.
+    store
+        .insert_messages(
+            "alice",
+            alice_custom,
+            &[message(400, "custom-role-sync@x", &[], 50_000, true)],
+        )
+        .unwrap();
+    let has_subject = |scope: ThreadScope, target: &str| {
+        store
+            .list_threads(scope, &ThreadFilter::default(), None, None, 50)
+            .unwrap()
+            .threads
+            .iter()
+            .any(|t| t.latest.subject.as_deref() == Some(target))
+    };
+    assert!(!has_subject(ThreadScope::UnifiedSent, "Subject 400"));
+    assert!(!has_subject(ThreadScope::UnifiedDrafts, "Subject 400"));
+
+    // Promote Custom -> Sent via replace_mailboxes.
+    store
+        .replace_mailboxes(
+            "alice",
+            &[
+                mb("INBOX", Some(MailboxRole::Inbox)),
+                mb("Sent", Some(MailboxRole::Sent)),
+                mb("Sent Items", Some(MailboxRole::Sent)),
+                mb("Drafts", Some(MailboxRole::Drafts)),
+                mb("Saved Drafts", Some(MailboxRole::Drafts)),
+                mb("Custom", Some(MailboxRole::Sent)),
+            ],
+        )
+        .unwrap();
+    assert!(has_subject(ThreadScope::UnifiedSent, "Subject 400"));
+    assert!(!has_subject(ThreadScope::UnifiedDrafts, "Subject 400"));
+
+    // Reclassify Custom -> Drafts via replace_mailboxes.
+    store
+        .replace_mailboxes(
+            "alice",
+            &[
+                mb("INBOX", Some(MailboxRole::Inbox)),
+                mb("Sent", Some(MailboxRole::Sent)),
+                mb("Sent Items", Some(MailboxRole::Sent)),
+                mb("Drafts", Some(MailboxRole::Drafts)),
+                mb("Saved Drafts", Some(MailboxRole::Drafts)),
+                mb("Custom", Some(MailboxRole::Drafts)),
+            ],
+        )
+        .unwrap();
+    assert!(!has_subject(ThreadScope::UnifiedSent, "Subject 400"));
+    assert!(has_subject(ThreadScope::UnifiedDrafts, "Subject 400"));
+
+    // Clear Custom role back to None.
+    store
+        .replace_mailboxes(
+            "alice",
+            &[
+                mb("INBOX", Some(MailboxRole::Inbox)),
+                mb("Sent", Some(MailboxRole::Sent)),
+                mb("Sent Items", Some(MailboxRole::Sent)),
+                mb("Drafts", Some(MailboxRole::Drafts)),
+                mb("Saved Drafts", Some(MailboxRole::Drafts)),
+                mb("Custom", None),
+            ],
+        )
+        .unwrap();
+    assert!(!has_subject(ThreadScope::UnifiedSent, "Subject 400"));
+    assert!(!has_subject(ThreadScope::UnifiedDrafts, "Subject 400"));
+}
+
+#[test]
 fn unthreaded_email_mailbox_denormalized_columns_stay_consistent_across_mutations() {
     let (store, _directory, inbox, _trash) = setup();
     store

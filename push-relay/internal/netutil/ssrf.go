@@ -312,55 +312,35 @@ type dialResult struct {
 	err  error
 }
 
-// DialContext resolves addr, rejects any non-public IP (unless AllowPrivateTargets() is true),
-// and dials the validated IP directly using staggered Happy Eyeballs failover when multiple
-// addresses are returned.
-func (d SafeDialer) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
-	dialer := d.Dialer
-	if dialer == nil {
-		dialer = defaultNetDialer
+// DialStaggered dials candidate IPs using RFC 8305-style IP-family interleaving,
+// a staggered fallback delay, bounded concurrency, and cleanup of losing connections.
+// When fallbackDelay <= 0, defaultFallbackDelay (300ms) is used.
+func DialStaggered(
+	ctx context.Context,
+	ips []netip.Addr,
+	preferIPv4 bool,
+	fallbackDelay time.Duration,
+	dialFn func(ctx context.Context, ip netip.Addr) (net.Conn, error),
+) (net.Conn, error) {
+	if dialFn == nil {
+		return nil, errors.New("dial function is nil")
 	}
-
-	host, port, err := net.SplitHostPort(addr)
-	if err != nil {
-		return nil, fmt.Errorf("invalid address %q: %w", addr, err)
+	candidates := interleaveIPFamilies(ips, preferIPv4)
+	if len(candidates) == 0 {
+		return nil, errors.New("no usable addresses")
 	}
-
-	if AllowPrivateTargets() {
-		if d.PreferIPv4 {
-			if conn, err := dialer.DialContext(ctx, "tcp4", addr); err == nil {
-				return conn, nil
-			}
-		}
-		return dialer.DialContext(ctx, network, addr)
-	}
-
-	ordered, err := ResolveAndValidateHost(ctx, d.Resolver, host, d.PreferIPv4)
-	if err != nil {
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-
-	candidates := interleaveIPFamilies(ordered, d.PreferIPv4)
-	if len(candidates) == 0 {
-		return nil, fmt.Errorf("dial %s: no usable addresses", addr)
-	}
 	if len(candidates) == 1 {
-		return dialCandidate(ctx, dialer, d.dialFn, candidates[0], port)
+		return dialFn(ctx, candidates[0])
 	}
 
-	fallbackDelay := dialer.FallbackDelay
 	if fallbackDelay <= 0 {
 		fallbackDelay = defaultFallbackDelay
 	}
 
-	var dialCtx context.Context
-	var cancel context.CancelFunc
-	if dialer.Timeout > 0 {
-		dialCtx, cancel = context.WithTimeout(ctx, dialer.Timeout)
-	} else {
-		dialCtx, cancel = context.WithCancel(ctx)
-	}
-
+	attemptCtx, cancel := context.WithCancel(ctx)
 	results := make(chan dialResult)
 	done := make(chan struct{})
 	var wg sync.WaitGroup
@@ -383,8 +363,8 @@ func (d SafeDialer) DialContext(ctx context.Context, network, addr string) (net.
 		nextIdx++
 		inFlight++
 		wg.Go(func() {
-			conn, err := dialCandidate(dialCtx, dialer, d.dialFn, ip, port)
-			if err == nil {
+			conn, err := dialFn(attemptCtx, ip)
+			if err == nil && conn != nil {
 				select {
 				case results <- dialResult{conn: conn}:
 					return
@@ -392,6 +372,9 @@ func (d SafeDialer) DialContext(ctx context.Context, network, addr string) (net.
 					_ = conn.Close()
 					return
 				}
+			}
+			if err == nil {
+				err = errors.New("dial returned nil connection")
 			}
 			select {
 			case results <- dialResult{err: err}:
@@ -441,13 +424,62 @@ func (d SafeDialer) DialContext(ctx context.Context, network, addr string) (net.
 				launchNext()
 				resetTimer()
 			}
-		case <-dialCtx.Done():
-			return nil, fmt.Errorf("dial %s: %w", addr, dialCtx.Err())
+		case <-attemptCtx.Done():
+			return nil, attemptCtx.Err()
 		}
 	}
 
 	if lastErr == nil {
-		lastErr = fmt.Errorf("dial %s: no usable addresses", addr)
+		lastErr = errors.New("no usable addresses")
 	}
 	return nil, lastErr
+}
+
+// DialContext resolves addr, rejects any non-public IP (unless AllowPrivateTargets() is true),
+// and dials the validated IP directly using staggered Happy Eyeballs failover when multiple
+// addresses are returned.
+func (d SafeDialer) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	dialer := d.Dialer
+	if dialer == nil {
+		dialer = defaultNetDialer
+	}
+
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil, fmt.Errorf("invalid address %q: %w", addr, err)
+	}
+
+	if AllowPrivateTargets() {
+		if d.PreferIPv4 {
+			if conn, err := dialer.DialContext(ctx, "tcp4", addr); err == nil {
+				return conn, nil
+			}
+		}
+		return dialer.DialContext(ctx, network, addr)
+	}
+
+	ordered, err := ResolveAndValidateHost(ctx, d.Resolver, host, d.PreferIPv4)
+	if err != nil {
+		return nil, err
+	}
+
+	var dialCtx context.Context
+	var cancel context.CancelFunc
+	if dialer.Timeout > 0 {
+		dialCtx, cancel = context.WithTimeout(ctx, dialer.Timeout)
+	} else {
+		dialCtx, cancel = context.WithCancel(ctx)
+	}
+	defer cancel()
+
+	conn, err := DialStaggered(dialCtx, ordered, d.PreferIPv4, dialer.FallbackDelay, func(attemptCtx context.Context, ip netip.Addr) (net.Conn, error) {
+		return dialCandidate(attemptCtx, dialer, d.dialFn, ip, port)
+	})
+	if err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return nil, fmt.Errorf("dial %s: %w", addr, err)
+		}
+		return nil, err
+	}
+	return conn, nil
 }
