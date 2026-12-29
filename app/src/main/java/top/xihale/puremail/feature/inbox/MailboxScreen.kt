@@ -744,9 +744,32 @@ fun MailboxScreen(
                             label = "mailbox_top_bar",
                         ) { selecting ->
                             if (selecting) {
+                                val anyUnmutedInSelection =
+                                    remember(uiState.pinnedThreads, uiState.threads, uiState.selectedThreadKeys) {
+                                        uiState.allVisibleThreads.any { it.key in uiState.selectedThreadKeys && !it.isMuted }
+                                    }
                                 SelectionTopBar(
                                     selectedCount = uiState.selectedThreadKeys.size,
+                                    anyUnmuted = anyUnmutedInSelection,
                                     onClearSelection = viewModel::clearSelection,
+                                    onToggleMute = {
+                                        haptics.segmentTick()
+                                        viewModel.batchToggleMute { shouldMute, count ->
+                                            if (shouldMute) {
+                                                if (count == 1) {
+                                                    resources.getString(R.string.inbox_undo_muted)
+                                                } else {
+                                                    resources.getQuantityString(R.plurals.inbox_undo_muted_count, count, count)
+                                                }
+                                            } else {
+                                                if (count == 1) {
+                                                    resources.getString(R.string.inbox_undo_unmuted)
+                                                } else {
+                                                    resources.getQuantityString(R.plurals.inbox_undo_unmuted_count, count, count)
+                                                }
+                                            }
+                                        }
+                                    },
                                     onSelectAll = {
                                         haptics.segmentTick()
                                         viewModel.selectAll()
@@ -809,7 +832,10 @@ fun MailboxScreen(
                                             }
 
                                             is ThreadScope.Muted -> {
-                                                stringResource(R.string.drawer_muted)
+                                                stringResource(
+                                                    R.string.inbox_search_mailbox,
+                                                    stringResource(R.string.drawer_muted),
+                                                )
                                             }
 
                                             is ThreadScope.Mailbox -> {
@@ -1575,6 +1601,14 @@ fun MailboxScreen(
                                                                                 else -> resources.getQuantityString(R.plurals.inbox_undo_unpinned_count, count, count)
                                                                             }
                                                                         },
+                                                                        muteUndoMessage = { muted, count ->
+                                                                            when {
+                                                                                muted && count == 1 -> resources.getString(R.string.inbox_undo_muted)
+                                                                                muted -> resources.getQuantityString(R.plurals.inbox_undo_muted_count, count, count)
+                                                                                count == 1 -> resources.getString(R.string.inbox_undo_unmuted)
+                                                                                else -> resources.getQuantityString(R.plurals.inbox_undo_unmuted_count, count, count)
+                                                                            }
+                                                                        },
                                                                     )
                                                                 }
                                                                 val isPermanentDelete =
@@ -1986,39 +2020,6 @@ fun MailboxScreen(
                                             ),
                                     )
                                 }
-                                IconButton(
-                                    onClick = {
-                                        haptics.segmentTick()
-                                        viewModel.batchToggleMute { shouldMute, count ->
-                                            if (shouldMute) {
-                                                if (count == 1) {
-                                                    resources.getString(R.string.inbox_undo_muted)
-                                                } else {
-                                                    resources.getQuantityString(R.plurals.inbox_undo_muted_count, count, count)
-                                                }
-                                            } else {
-                                                if (count == 1) {
-                                                    resources.getString(R.string.inbox_undo_unmuted)
-                                                } else {
-                                                    resources.getQuantityString(R.plurals.inbox_undo_unmuted_count, count, count)
-                                                }
-                                            }
-                                        }
-                                    },
-                                ) {
-                                    Icon(
-                                        imageVector =
-                                            if (anyUnmuted) {
-                                                Icons.Rounded.NotificationsOff
-                                            } else {
-                                                Icons.Rounded.NotificationsActive
-                                            },
-                                        contentDescription =
-                                            stringResource(
-                                                if (anyUnmuted) R.string.thread_action_mute else R.string.thread_action_unmute,
-                                            ),
-                                    )
-                                }
                                 Box {
                                     IconButton(
                                         onClick = {
@@ -2035,6 +2036,53 @@ fun MailboxScreen(
                                         expanded = overflowExpanded,
                                         onDismissRequest = { overflowExpanded = false },
                                     ) {
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    stringResource(
+                                                        if (anyUnmuted) R.string.inbox_action_mute else R.string.inbox_action_unmute,
+                                                    ),
+                                                )
+                                            },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector =
+                                                        if (anyUnmuted) {
+                                                            Icons.Rounded.NotificationsOff
+                                                        } else {
+                                                            Icons.Rounded.NotificationsActive
+                                                        },
+                                                    contentDescription = null,
+                                                )
+                                            },
+                                            onClick = {
+                                                overflowExpanded = false
+                                                haptics.segmentTick()
+                                                viewModel.batchToggleMute { shouldMute, count ->
+                                                    if (shouldMute) {
+                                                        if (count == 1) {
+                                                            resources.getString(R.string.inbox_undo_muted)
+                                                        } else {
+                                                            resources.getQuantityString(
+                                                                R.plurals.inbox_undo_muted_count,
+                                                                count,
+                                                                count,
+                                                            )
+                                                        }
+                                                    } else {
+                                                        if (count == 1) {
+                                                            resources.getString(R.string.inbox_undo_unmuted)
+                                                        } else {
+                                                            resources.getQuantityString(
+                                                                R.plurals.inbox_undo_unmuted_count,
+                                                                count,
+                                                                count,
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                        )
                                         DropdownMenuItem(
                                             text = { Text(stringResource(R.string.inbox_action_toggle_flag)) },
                                             leadingIcon = {
@@ -2956,7 +3004,9 @@ private fun DockedMailboxSearchBar(
 @Composable
 private fun SelectionTopBar(
     selectedCount: Int,
+    anyUnmuted: Boolean,
     onClearSelection: () -> Unit,
+    onToggleMute: () -> Unit,
     onSelectAll: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -2974,6 +3024,20 @@ private fun SelectionTopBar(
             }
         },
         actions = {
+            IconButton(onClick = onToggleMute) {
+                Icon(
+                    imageVector =
+                        if (anyUnmuted) {
+                            Icons.Rounded.NotificationsOff
+                        } else {
+                            Icons.Rounded.NotificationsActive
+                        },
+                    contentDescription =
+                        stringResource(
+                            if (anyUnmuted) R.string.inbox_action_mute else R.string.inbox_action_unmute,
+                        ),
+                )
+            }
             IconButton(onClick = onSelectAll) {
                 Icon(Icons.Outlined.SelectAll, contentDescription = stringResource(R.string.inbox_cd_select_all))
             }

@@ -11,9 +11,6 @@ const MAILBOX_BASE_COLUMNS: &str = "m.id, m.account_id, m.remote_name, m.name, m
        MAX(m.unread_count - COALESCE(( \
          SELECT SUM(mt.unread_count) FROM mailbox_thread mt \
          WHERE mt.mailbox_id = m.id AND mt.remind_at IS NOT NULL \
-       ), 0) - COALESCE(( \
-         SELECT SUM(mt.unread_count) FROM mailbox_thread mt \
-         WHERE mt.mailbox_id = m.id AND mt.is_muted = 1 AND mt.remind_at IS NULL \
        ), 0), 0) \
      ELSE m.unread_count END, m.remote_unfetched_unread, m.sync_in_background, m.notify_new_mail";
 
@@ -22,9 +19,6 @@ const MAILBOX_COLUMNS: &str = "m.id, m.account_id, m.remote_name, m.name, m.dept
        MAX(m.unread_count - COALESCE(( \
          SELECT SUM(mt.unread_count) FROM mailbox_thread mt \
          WHERE mt.mailbox_id = m.id AND mt.remind_at IS NOT NULL \
-       ), 0) - COALESCE(( \
-         SELECT SUM(mt.unread_count) FROM mailbox_thread mt \
-         WHERE mt.mailbox_id = m.id AND mt.is_muted = 1 AND mt.remind_at IS NULL \
        ), 0), 0) \
      ELSE m.unread_count END, m.remote_unfetched_unread, m.sync_in_background, m.notify_new_mail, \
      (SELECT p.id FROM mailbox p WHERE p.account_id = m.account_id AND p.depth + 1 = m.depth \

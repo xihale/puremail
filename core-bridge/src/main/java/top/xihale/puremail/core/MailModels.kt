@@ -255,7 +255,6 @@ data class ThreadSummary(
     val isPinned: Boolean = false,
     val pinnedAt: Double? = null,
     val isMuted: Boolean = false,
-    val mutedAt: Double? = null,
     val hasAttachment: Boolean,
     val attachments: List<ThreadAttachmentPreview> = emptyList(),
     val lastReceivedAt: Double,
@@ -328,12 +327,6 @@ data class NewMessage(
     val bypassSignals: BypassSignals = email.bypassSignals,
     val signals: SendingSignals = SendingSignals(),
     val isMuted: Boolean = false,
-)
-
-data class MuteRelocation(
-    val fromMailboxId: String,
-    val emailIds: List<String>,
-    val targetMailboxId: String?,
 )
 
 data class DigestItem(

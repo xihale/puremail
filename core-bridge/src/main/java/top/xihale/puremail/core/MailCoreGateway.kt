@@ -157,22 +157,27 @@ interface MailCoreGateway {
 
     suspend fun mutedThreadCount(): Int = 0
 
-    suspend fun isThreadMuted(threadId: String): Boolean = false
-
-    suspend fun setThreadsMuted(
-        threadIds: List<String>,
-        muted: Boolean,
-    ) {}
-
-    suspend fun muteThreads(
-        threadIds: List<String>,
-        holdMs: Int = 5_000,
-    ): List<MuteRelocation> = emptyList()
+    suspend fun threadIsMuted(threadId: String): Boolean = false
 
     suspend fun setAccountAliases(
         accountId: String,
         aliases: List<String>,
-    ) {}
+    ) = Unit
+
+    suspend fun muteThread(
+        mailboxId: String,
+        threadId: String,
+        holdMs: Int = 0,
+    ): ThreadRelocation = ThreadRelocation(mailboxId = mailboxId, emailIds = emptyList(), targetMailboxId = null)
+
+    suspend fun muteThreads(
+        threads: List<ThreadKey>,
+        holdMs: Int = 0,
+    ): List<ThreadRelocation> = emptyList()
+
+    suspend fun unmuteThread(threadId: String) = Unit
+
+    suspend fun unmuteThreads(threadIds: List<String>) = Unit
 
     suspend fun getBurstBundle(
         accountId: String,

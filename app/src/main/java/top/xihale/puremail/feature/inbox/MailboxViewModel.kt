@@ -1715,44 +1715,6 @@ class MailboxViewModel(
         }
     }
 
-    fun toggleBundleMute(
-        bundle: InboxListItem.BurstBundle,
-        undoMessage: ((Boolean, Int) -> String)? = null,
-    ) {
-        if (bundle.threads.isEmpty()) return
-        val shouldMute = bundle.threads.any { !it.isMuted }
-        val threadIds = bundle.threads.map { it.threadId }.distinct()
-        val resolvedUndoMessage =
-            undoMessage?.invoke(shouldMute, threadIds.size) ?: when {
-                shouldMute && threadIds.size == 1 -> "Conversation muted"
-                shouldMute -> "Muted ${threadIds.size}"
-                threadIds.size == 1 -> "Conversation unmuted"
-                else -> "Unmuted ${threadIds.size}"
-            }
-        viewModelScope.launch {
-            runSuspendCatching {
-                if (shouldMute) {
-                    mailRepository.muteThreadsWithUndo(
-                        threadIds = threadIds,
-                        undoMessage = resolvedUndoMessage,
-                    )
-                } else {
-                    mailRepository.unmuteThreadsWithUndo(
-                        threadIds = threadIds,
-                        undoMessage = resolvedUndoMessage,
-                    )
-                }
-            }.onSuccess {
-                if (shouldMute || _uiState.value.scope is ThreadScope.Muted) {
-                    removeThreadsLocally(bundle.threads.mapTo(HashSet()) { it.key })
-                }
-                requestSoftReload()
-            }.onFailure { err ->
-                reportError(err, if (shouldMute) R.string.thread_error_mute else R.string.thread_error_unmute)
-            }
-        }
-    }
-
     fun archiveBundle(
         bundle: InboxListItem.BurstBundle,
         undoMessage: String = "${bundle.threadCount} archived",
@@ -2024,36 +1986,6 @@ class MailboxViewModel(
 
             SwipeAction.NONE -> {
                 Unit
-            }
-        }
-    }
-
-    fun toggleMute(
-        thread: ThreadSummary,
-        mutedUndoMessage: String = "Conversation muted",
-        unmutedUndoMessage: String = "Conversation unmuted",
-    ) {
-        val shouldMute = !thread.isMuted
-        viewModelScope.launch {
-            runSuspendCatching {
-                if (shouldMute) {
-                    mailRepository.muteThreadWithUndo(
-                        threadId = thread.threadId,
-                        undoMessage = mutedUndoMessage,
-                    )
-                } else {
-                    mailRepository.unmuteThreadsWithUndo(
-                        threadIds = listOf(thread.threadId),
-                        undoMessage = unmutedUndoMessage,
-                    )
-                }
-            }.onSuccess {
-                if (shouldMute || _uiState.value.scope is ThreadScope.Muted) {
-                    removeThreadsLocally(setOf(thread.key))
-                }
-                requestSoftReload()
-            }.onFailure { err ->
-                reportError(err, if (shouldMute) R.string.thread_error_mute else R.string.thread_error_unmute)
             }
         }
     }
@@ -2835,37 +2767,109 @@ class MailboxViewModel(
         }
     }
 
+    fun toggleMute(
+        thread: ThreadSummary,
+        mutedUndoMessage: String = "Conversation muted",
+        unmutedUndoMessage: String = "Conversation unmuted",
+    ) {
+        val shouldMute = !thread.isMuted
+        viewModelScope.launch {
+            runSuspendCatching {
+                if (shouldMute) {
+                    mailRepository.muteThread(
+                        mailboxId = thread.mailboxId,
+                        threadId = thread.threadId,
+                        undoMessage = mutedUndoMessage,
+                    )
+                } else {
+                    mailRepository.unmuteThread(thread.threadId)
+                }
+            }.onSuccess {
+                val scope = _uiState.value.scope
+                if (shouldMute && isInboxScope(scope)) {
+                    removeThreadsLocally(setOf(thread.key))
+                } else if (!shouldMute && scope is ThreadScope.Muted) {
+                    removeThreadsLocally(setOf(thread.key))
+                } else {
+                    updateThreadsLocally(setOf(thread.key)) { it.copy(isMuted = shouldMute) }
+                }
+                requestSoftReload()
+            }.onFailure { err ->
+                reportError(err, if (shouldMute) R.string.thread_error_mute else R.string.thread_error_unmute)
+            }
+        }
+    }
+
+    fun toggleBundleMute(
+        bundle: InboxListItem.BurstBundle,
+        undoMessage: ((Boolean, Int) -> String)? = null,
+    ) {
+        val targets = bundle.threads
+        if (targets.isEmpty()) return
+        val shouldMute = targets.any { !it.isMuted }
+        val resolvedUndoMessage =
+            undoMessage?.invoke(shouldMute, targets.size) ?: when {
+                shouldMute && targets.size == 1 -> "Conversation muted"
+                shouldMute -> "${targets.size} muted"
+                targets.size == 1 -> "Conversation unmuted"
+                else -> "${targets.size} unmuted"
+            }
+        val threadIds = targets.map { it.threadId }.distinct()
+        val targetKeys = targets.mapTo(HashSet()) { it.key }
+        viewModelScope.launch {
+            runSuspendCatching {
+                if (shouldMute) {
+                    mailRepository.muteThreads(threads = targets, undoMessage = resolvedUndoMessage)
+                } else {
+                    mailRepository.unmuteThreads(threadIds = threadIds)
+                }
+            }.onSuccess {
+                val scope = _uiState.value.scope
+                if (shouldMute && isInboxScope(scope)) {
+                    removeThreadsLocally(targetKeys)
+                } else if (!shouldMute && scope is ThreadScope.Muted) {
+                    removeThreadsLocally(targetKeys)
+                } else {
+                    updateThreadsLocally(targetKeys) { it.copy(isMuted = shouldMute) }
+                }
+                requestSoftReload()
+            }.onFailure { err ->
+                reportError(err, if (shouldMute) R.string.thread_error_mute else R.string.thread_error_unmute)
+            }
+        }
+    }
+
     fun batchToggleMute(
         undoMessage: ((Boolean, Int) -> String)? = null,
     ) {
         val selected = selectedThreads()
         if (selected.isEmpty()) return
         val shouldMute = selected.any { !it.isMuted }
-        val threadIds = selected.map { it.threadId }.distinct()
         val resolvedUndoMessage =
-            undoMessage?.invoke(shouldMute, threadIds.size) ?: when {
-                shouldMute && threadIds.size == 1 -> "Conversation muted"
-                shouldMute -> "Muted ${threadIds.size}"
-                threadIds.size == 1 -> "Conversation unmuted"
-                else -> "Unmuted ${threadIds.size}"
+            undoMessage?.invoke(shouldMute, selected.size) ?: when {
+                shouldMute && selected.size == 1 -> "Conversation muted"
+                shouldMute -> "${selected.size} muted"
+                selected.size == 1 -> "Conversation unmuted"
+                else -> "${selected.size} unmuted"
             }
+        val threadIds = selected.map { it.threadId }.distinct()
+        val selectedKeys = selected.mapTo(HashSet()) { it.key }
         clearSelection()
         viewModelScope.launch {
             runSuspendCatching {
                 if (shouldMute) {
-                    mailRepository.muteThreadsWithUndo(
-                        threadIds = threadIds,
-                        undoMessage = resolvedUndoMessage,
-                    )
+                    mailRepository.muteThreads(threads = selected, undoMessage = resolvedUndoMessage)
                 } else {
-                    mailRepository.unmuteThreadsWithUndo(
-                        threadIds = threadIds,
-                        undoMessage = resolvedUndoMessage,
-                    )
+                    mailRepository.unmuteThreads(threadIds = threadIds)
                 }
             }.onSuccess {
-                if (shouldMute || _uiState.value.scope is ThreadScope.Muted) {
-                    removeThreadsLocally(selected.mapTo(HashSet()) { it.key })
+                val scope = _uiState.value.scope
+                if (shouldMute && isInboxScope(scope)) {
+                    removeThreadsLocally(selectedKeys)
+                } else if (!shouldMute && scope is ThreadScope.Muted) {
+                    removeThreadsLocally(selectedKeys)
+                } else {
+                    updateThreadsLocally(selectedKeys) { it.copy(isMuted = shouldMute) }
                 }
                 requestSoftReload()
             }.onFailure { err ->

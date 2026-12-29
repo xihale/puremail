@@ -430,7 +430,6 @@ pub struct ThreadSummary {
     pub is_pinned: bool,
     pub pinned_at: Option<i64>,
     pub is_muted: bool,
-    pub muted_at: Option<i64>,
     pub has_attachment: bool,
     pub attachments: Vec<ThreadAttachmentPreview>,
     pub last_received_at: i64,

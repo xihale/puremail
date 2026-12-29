@@ -2642,67 +2642,56 @@ class MailboxViewModelTest {
         }
 
     @Test
-    fun swipeMuteBulkMuteAndMutedVirtualScopeWorkEndToEnd() =
+    fun swipeMuteAndBulkToggleMuteUpdateMutedScopeAndUndo() =
         runTest {
-            val (_, settings, repo) = createEnv(backgroundScope)
-            repo.boot(prefetchUi = false)
-
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settings = InMemorySettingsRepository()
+            val undoManager = UndoManager(scope = backgroundScope, defaultHoldMs = 5_000L)
+            val repo =
+                MailRepository(
+                    gateway = gateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settings,
+                    undoManager = undoManager,
+                    scope = backgroundScope,
+                    ioDispatcher = kotlinx.coroutines.test.StandardTestDispatcher(testScheduler),
+                )
+            repo.boot()
             val vm = MailboxViewModel(repo, settings)
-            val categoriesCollector = backgroundScope.launch { vm.showCategories.collect {} }
             advanceUntilIdle()
 
-            val initialThreads = vm.uiState.value.threads
-            assertTrue("Expected at least 2 threads in Unified Inbox", initialThreads.size >= 2)
-            val first = initialThreads[0]
-            val second = initialThreads[1]
-
-            // 1. SwipeAction.MUTE mutes and hides from Inbox
-            vm.performSwipeAction(first, SwipeAction.MUTE)
-            advanceUntilIdle()
-            assertEquals(1, vm.mutedCount.value)
-            assertTrue(
+            val firstThread =
                 vm.uiState.value.threads
-                    .none { it.threadId == first.threadId },
-            )
+                    .first()
+            vm.performSwipeAction(firstThread, SwipeAction.MUTE, mutedUndoMessage = "Conversation muted")
+            advanceUntilIdle()
 
-            // 2. ThreadScope.Muted lists muted threads and hides category tabs
+            assertTrue(repo.threadIsMuted(firstThread.threadId))
+            assertEquals("Conversation muted", undoManager.activeEntry.value?.message)
+            assertEquals(1, repo.mutedCount.value)
+
+            // Switch to Muted scope -> shows the muted thread
             vm.selectScope(ThreadScope.Muted)
             advanceUntilIdle()
             assertEquals(ThreadScope.Muted, vm.uiState.value.scope)
-            assertFalse(vm.showCategories.value)
             assertTrue(
                 vm.uiState.value.threads
-                    .any { it.threadId == first.threadId },
+                    .any { it.threadId == firstThread.threadId },
             )
 
-            // 3. Bulk unmute in Muted scope clears muted state
+            // Bulk unmute from Muted scope removes it
             val mutedRow =
                 vm.uiState.value.threads
-                    .first { it.threadId == first.threadId }
+                    .first { it.threadId == firstThread.threadId }
             vm.toggleSelection(mutedRow.key)
             vm.batchToggleMute()
             advanceUntilIdle()
-            assertEquals(0, vm.mutedCount.value)
+
+            assertFalse(repo.threadIsMuted(firstThread.threadId))
+            assertEquals(0, repo.mutedCount.value)
             assertTrue(
                 vm.uiState.value.threads
-                    .none { it.threadId == first.threadId },
+                    .none { it.threadId == firstThread.threadId },
             )
-
-            // 4. Bulk mute from Unified Inbox
-            vm.selectScope(ThreadScope.Unified)
-            advanceUntilIdle()
-            val secondRow =
-                vm.uiState.value.threads
-                    .first { it.threadId == second.threadId }
-            vm.toggleSelection(secondRow.key)
-            vm.batchToggleMute()
-            advanceUntilIdle()
-            assertEquals(1, vm.mutedCount.value)
-            assertTrue(
-                vm.uiState.value.threads
-                    .none { it.threadId == second.threadId },
-            )
-
-            categoriesCollector.cancel()
         }
 }

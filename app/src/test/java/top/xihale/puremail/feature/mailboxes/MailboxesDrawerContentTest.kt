@@ -127,6 +127,7 @@ class MailboxesDrawerContentTest {
                             onOpenSettings = {},
                             starredCount = 11,
                             snoozedCount = 2,
+                            mutedCount = 4,
                             outboxCount = 1,
                             onOpenOutbox = { outboxOpened = true },
                         )
@@ -145,6 +146,7 @@ class MailboxesDrawerContentTest {
                 "Drafts",
                 "All Mail",
                 "Snoozed",
+                "Muted",
                 "Outbox",
             )
         val topPositions =
@@ -160,9 +162,10 @@ class MailboxesDrawerContentTest {
             )
         }
 
-        // Cross-account counts: Unified Inbox unread = 4+3 = 7, Starred = 11, Drafts = 2+5 = 7, Snoozed = 2, Outbox = 1.
+        // Cross-account counts: Unified Inbox unread = 4+3 = 7, Starred = 11, Drafts = 2+5 = 7, Snoozed = 2, Muted = 4, Outbox = 1.
         composeRule.onNodeWithText("11").assertIsDisplayed()
         composeRule.onNodeWithText("2").assertIsDisplayed()
+        composeRule.onNodeWithText("4").assertIsDisplayed()
         composeRule.onNodeWithText("1").assertIsDisplayed()
 
         composeRule.onNodeWithText("Starred").assertHasClickAction().performSemanticsAction(SemanticsActions.OnClick)
@@ -170,6 +173,7 @@ class MailboxesDrawerContentTest {
         composeRule.onNodeWithText("Drafts").assertHasClickAction().performSemanticsAction(SemanticsActions.OnClick)
         composeRule.onNodeWithText("All Mail").assertHasClickAction().performSemanticsAction(SemanticsActions.OnClick)
         composeRule.onNodeWithText("Snoozed").assertHasClickAction().performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.onNodeWithText("Muted").assertHasClickAction().performSemanticsAction(SemanticsActions.OnClick)
         composeRule.onNodeWithText("Unified Inbox").assertHasClickAction().performSemanticsAction(SemanticsActions.OnClick)
         composeRule.onNodeWithText("Outbox").assertHasClickAction().performSemanticsAction(SemanticsActions.OnClick)
         composeRule.waitForIdle()
@@ -181,6 +185,7 @@ class MailboxesDrawerContentTest {
                 ThreadScope.UnifiedDrafts,
                 ThreadScope.UnifiedAllMail,
                 ThreadScope.Snoozed,
+                ThreadScope.Muted,
                 ThreadScope.Unified,
             ),
             selectedScopes,

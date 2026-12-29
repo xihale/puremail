@@ -48,7 +48,6 @@ import uniffi.mail_ffi.InstantStreamRule as FfiInstantStreamRule
 import uniffi.mail_ffi.Keyword as FfiKeyword
 import uniffi.mail_ffi.Mailbox as FfiMailbox
 import uniffi.mail_ffi.MailboxRole as FfiMailboxRole
-import uniffi.mail_ffi.MuteRelocation as FfiMuteRelocation
 import uniffi.mail_ffi.NewMessage as FfiNewMessage
 import uniffi.mail_ffi.OutboxMessage as FfiOutboxMessage
 import uniffi.mail_ffi.OutboxStatus as FfiOutboxStatus
@@ -336,6 +335,37 @@ class NativeMailCoreGateway private constructor(
         }
 
     override suspend fun starredThreadCount(): Int = withIo { core.starredThreadCount().toInt() }
+
+    override suspend fun mutedThreadCount(): Int = withIo { core.mutedThreadCount().toInt() }
+
+    override suspend fun threadIsMuted(threadId: String): Boolean = withIo { core.threadIsMuted(threadId) }
+
+    override suspend fun setAccountAliases(
+        accountId: String,
+        aliases: List<String>,
+    ) = withIo { core.setAccountAliases(accountId, aliases) }
+
+    override suspend fun muteThread(
+        mailboxId: String,
+        threadId: String,
+        holdMs: Int,
+    ): ThreadRelocation = withIo { core.muteThread(mailboxId, threadId, holdMs.toUInt()).toDomain() }
+
+    override suspend fun muteThreads(
+        threads: List<ThreadKey>,
+        holdMs: Int,
+    ): List<ThreadRelocation> =
+        withIo {
+            core
+                .muteThreads(
+                    threads.map { FfiThreadKey(it.mailboxId, it.threadId) },
+                    holdMs.toUInt(),
+                ).map { it.toDomain() }
+        }
+
+    override suspend fun unmuteThread(threadId: String) = withIo { core.unmuteThread(threadId) }
+
+    override suspend fun unmuteThreads(threadIds: List<String>) = withIo { core.unmuteThreads(threadIds) }
 
     override suspend fun getBurstBundle(
         accountId: String,
@@ -744,28 +774,6 @@ class NativeMailCoreGateway private constructor(
 
     override suspend fun undoInboxRuleRun(entries: List<InboxRuleUndoEntry>): Int = withIo { core.undoInboxRuleRun(entries.map { it.toFfi() }).toInt() }
 
-    override suspend fun mutedThreadCount(): Int = withIo { core.mutedThreadCount().toInt() }
-
-    override suspend fun isThreadMuted(threadId: String): Boolean = withIo { core.isThreadMuted(threadId) }
-
-    override suspend fun setThreadsMuted(
-        threadIds: List<String>,
-        muted: Boolean,
-    ) = withIo { core.setThreadsMuted(threadIds, muted) }
-
-    override suspend fun muteThreads(
-        threadIds: List<String>,
-        holdMs: Int,
-    ): List<MuteRelocation> =
-        withIo {
-            core.muteThreads(threadIds, holdMs.coerceAtLeast(0).toUInt()).map { it.toDomain() }
-        }
-
-    override suspend fun setAccountAliases(
-        accountId: String,
-        aliases: List<String>,
-    ) = withIo { core.setAccountAliases(accountId, aliases) }
-
     private suspend fun <T> withIo(block: suspend () -> T): T =
         withContext(ioDispatcher) {
             try {
@@ -1172,7 +1180,6 @@ private fun FfiThreadSummary.toDomain(): ThreadSummary =
         isPinned = isPinned,
         pinnedAt = pinnedAt,
         isMuted = isMuted,
-        mutedAt = mutedAt,
         hasAttachment = hasAttachment,
         attachments =
             attachments.map { preview ->
@@ -1505,13 +1512,6 @@ private fun ThreadKey.toFfi(): FfiThreadKey =
 private fun FfiThreadRelocation.toDomain(): ThreadRelocation =
     ThreadRelocation(
         mailboxId = mailboxId,
-        emailIds = emailIds,
-        targetMailboxId = targetMailboxId,
-    )
-
-private fun FfiMuteRelocation.toDomain(): MuteRelocation =
-    MuteRelocation(
-        fromMailboxId = fromMailboxId,
         emailIds = emailIds,
         targetMailboxId = targetMailboxId,
     )

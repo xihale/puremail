@@ -16,7 +16,7 @@ const STREAM_STATE_LOOKUP_CHUNK: usize = 400;
 const DELIVERED_DIGEST_RETENTION_MS: i64 = 30 * 24 * 60 * 60 * 1_000;
 
 const PENDING_NOTIFICATIONS_FROM_CLAUSE: &str = "nq.mailbox_id, COALESCE(e.category, nq.category),
-   COALESCE(e.signals, 0), t.is_muted
+   COALESCE(e.signals, 0), COALESCE(t.is_muted, 0)
  FROM notification_queue nq
  JOIN email e ON e.id = nq.email_id
  JOIN thread t ON t.id = e.thread_id
@@ -394,7 +394,7 @@ impl Store {
                 let mut statement = transaction
                     .prepare_cached(&format!(
                         "SELECT {EMAIL_COLUMNS}, dq.mailbox_id, COALESCE(e.category, dq.category),
-                                COALESCE(e.signals, 0), t.is_muted,
+                                COALESCE(e.signals, 0), COALESCE(t.is_muted, 0),
                                 dq.stream_key, dq.enqueued_at, dq.scheduled_for
                          FROM digest_queue dq
                          JOIN email e ON e.id = dq.email_id

@@ -248,7 +248,8 @@ object NotificationPolicy {
             )
         }
 
-        // 1c. Per-thread mute guard: suppress notifications silently for explicitly muted threads.
+        // 1c. Muted thread guard: suppress alerts silently for replies on muted threads
+        // that did not trigger direct-address unmute during inbox sync.
         if (message.isMuted) {
             return NotificationDecision.SuppressSilent(
                 streamKey = streamKey,

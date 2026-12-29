@@ -75,16 +75,18 @@ sealed interface ThreadEvent {
         val action: ThreadTriageAction,
     ) : ThreadEvent
 
-    data class ThreadUnmuted(
-        val canMoveToInbox: Boolean,
-    ) : ThreadEvent
-
     data class OpenUrl(
         val url: String,
     ) : ThreadEvent
 
     data class ShowMessage(
         val message: String,
+    ) : ThreadEvent
+
+    data class ShowUnmutedMoveToInbox(
+        val message: String,
+        val actionLabel: String,
+        val movedMessage: String,
     ) : ThreadEvent
 
     data class ShowMessageRes(
@@ -405,7 +407,7 @@ class ThreadViewModel(
                             val mutedDeferred =
                                 async {
                                     runSuspendCatching {
-                                        mailRepository.isThreadMuted(threadId)
+                                        mailRepository.threadIsMuted(threadId)
                                     }.getOrDefault(false)
                                 }
                             val allEmails = emailsDeferred.await()
@@ -786,20 +788,104 @@ class ThreadViewModel(
 
     fun refreshPinState() {
         viewModelScope.launch {
-            val pinned =
+            val (pinned, muted) =
                 withContext(ioDispatcher) {
-                    runSuspendCatching {
-                        mailRepository.gateway
-                            .threadSummariesByIds(
-                                threadIds = listOf(threadId),
-                                accountId = null,
-                                preferredMailboxId = mailboxId,
-                            ).firstOrNull()
-                            ?.isPinned == true
-                    }.getOrNull()
+                    val pinnedValue =
+                        runSuspendCatching {
+                            mailRepository.gateway
+                                .threadSummariesByIds(
+                                    threadIds = listOf(threadId),
+                                    accountId = null,
+                                    preferredMailboxId = mailboxId,
+                                ).firstOrNull()
+                                ?.isPinned == true
+                        }.getOrNull()
+                    val mutedValue =
+                        runSuspendCatching {
+                            mailRepository.threadIsMuted(threadId)
+                        }.getOrNull()
+                    pinnedValue to mutedValue
                 }
-            if (pinned != null) {
-                _uiState.update { it.copy(isPinned = pinned) }
+            _uiState.update { state ->
+                state.copy(
+                    isPinned = pinned ?: state.isPinned,
+                    isMuted = muted ?: state.isMuted,
+                )
+            }
+        }
+    }
+
+    fun mute(undoMessage: String = "Conversation muted") {
+        viewModelScope.launch {
+            runSuspendCatching {
+                mailRepository.muteThread(
+                    mailboxId = mailboxId,
+                    threadId = threadId,
+                    undoMessage = undoMessage,
+                )
+            }.onSuccess {
+                _uiState.update { it.copy(isMuted = true) }
+                _events.tryEmit(ThreadEvent.ActionCompleted(ThreadTriageAction.MUTE))
+            }.onFailure { err ->
+                emitError(err, R.string.thread_error_mute)
+            }
+        }
+    }
+
+    fun unmute(
+        unmutedMessage: String = "Conversation unmuted",
+        moveToInboxLabel: String = "Move to Inbox",
+        movedToInboxMessage: String = "Moved to Inbox",
+    ) {
+        viewModelScope.launch {
+            runSuspendCatching {
+                mailRepository.unmuteThread(threadId)
+            }.onSuccess {
+                _uiState.update { it.copy(isMuted = false) }
+                val currentMailbox = mailboxes.value.firstOrNull { it.id == mailboxId }
+                val accountId = currentMailbox?.accountId ?: _uiState.value.latestEmail?.accountId
+                val hasInboxTarget =
+                    currentMailbox?.role != MailboxRole.INBOX &&
+                        accountId != null &&
+                        mailboxes.value.any { it.accountId == accountId && it.role == MailboxRole.INBOX }
+                if (hasInboxTarget) {
+                    _events.tryEmit(
+                        ThreadEvent.ShowUnmutedMoveToInbox(
+                            message = unmutedMessage,
+                            actionLabel = moveToInboxLabel,
+                            movedMessage = movedToInboxMessage,
+                        ),
+                    )
+                } else {
+                    _events.tryEmit(ThreadEvent.ShowMessage(unmutedMessage))
+                }
+            }.onFailure { err ->
+                emitError(err, R.string.thread_error_unmute)
+            }
+        }
+    }
+
+    fun moveToInbox(movedMessage: String = "Moved to Inbox") {
+        val accountId =
+            mailboxes.value.firstOrNull { it.id == mailboxId }?.accountId
+                ?: _uiState.value.latestEmail?.accountId
+                ?: return
+        val inboxMailbox =
+            mailboxes.value.firstOrNull { it.accountId == accountId && it.role == MailboxRole.INBOX }
+                ?: return
+        viewModelScope.launch {
+            runSuspendCatching {
+                mailRepository.moveThreadWithUndo(
+                    mailboxId = mailboxId,
+                    threadId = threadId,
+                    destination = Destination.Mailbox(inboxMailbox.id),
+                    undoMessage = movedMessage,
+                )
+            }.onSuccess {
+                _uiState.update { it.copy(isMuted = false) }
+                _events.tryEmit(ThreadEvent.ActionCompleted(ThreadTriageAction.MOVE))
+            }.onFailure { err ->
+                emitError(err, R.string.thread_error_move)
             }
         }
     }
@@ -833,58 +919,6 @@ class ThreadViewModel(
             }.onFailure { err ->
                 _uiState.update { it.copy(isPinned = previous) }
                 emitError(err, R.string.thread_error_update_pin)
-            }
-        }
-    }
-
-    fun mute(undoMessage: String = "Conversation muted") {
-        val previous = _uiState.value.isMuted
-        _uiState.update { it.copy(isMuted = true) }
-        viewModelScope.launch {
-            runSuspendCatching {
-                mailRepository.muteThreadWithUndo(
-                    threadId = threadId,
-                    undoMessage = undoMessage,
-                )
-            }.onSuccess {
-                _events.tryEmit(ThreadEvent.ActionCompleted(ThreadTriageAction.MUTE))
-            }.onFailure { err ->
-                _uiState.update { it.copy(isMuted = previous) }
-                emitError(err, R.string.thread_error_mute)
-            }
-        }
-    }
-
-    fun unmute() {
-        val previous = _uiState.value.isMuted
-        _uiState.update { it.copy(isMuted = false) }
-        viewModelScope.launch {
-            runSuspendCatching {
-                mailRepository.unmuteThread(threadId)
-            }.onSuccess {
-                val currentRole = mailboxes.value.firstOrNull { it.id == mailboxId }?.role
-                _events.tryEmit(ThreadEvent.ThreadUnmuted(canMoveToInbox = currentRole != MailboxRole.INBOX))
-            }.onFailure { err ->
-                _uiState.update { it.copy(isMuted = previous) }
-                emitError(err, R.string.thread_error_unmute)
-            }
-        }
-    }
-
-    fun moveToInbox(undoMessage: String = "Moved to Inbox") {
-        viewModelScope.launch {
-            runSuspendCatching {
-                mailRepository.moveThreadWithUndo(
-                    mailboxId = mailboxId,
-                    threadId = threadId,
-                    destination = Destination.Inbox,
-                    undoMessage = undoMessage,
-                )
-            }.onSuccess {
-                _uiState.update { it.copy(isMuted = false) }
-                _events.tryEmit(ThreadEvent.ActionCompleted(ThreadTriageAction.MOVE))
-            }.onFailure { err ->
-                emitError(err, R.string.thread_error_move)
             }
         }
     }

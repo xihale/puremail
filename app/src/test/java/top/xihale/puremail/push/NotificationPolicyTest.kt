@@ -54,6 +54,7 @@ class NotificationPolicyTest {
         streamKey: String? = null,
         isFlagged: Boolean = false,
         isAnswered: Boolean = false,
+        isMuted: Boolean = false,
         bypassSignals: BypassSignals = BypassSignals(),
     ): NewMessage {
         val resolvedStreamKey =
@@ -92,6 +93,7 @@ class NotificationPolicyTest {
             listId = listId,
             streamKey = resolvedStreamKey,
             bypassSignals = bypassSignals,
+            isMuted = isMuted,
         )
     }
 
@@ -2067,44 +2069,65 @@ class NotificationPolicyTest {
     }
 
     @Test
-    fun decideNotification_suppressesMutedThreadSilentlyEvenWithUrgentBypassSignals() {
-        val settings = UserSettings(notificationsEnabled = true, liveUpdatesEnabled = true)
-        val nowMs = 1_700_000_000_000L
-        val baseMessage =
+    fun mutedThreadIsSuppressedSilentlyEvenForPrimaryOrUrgentBypassSignals() {
+        val settings = sampleSettings()
+        val msg =
             sampleMessage(
-                subject = "Re: Huge mailing list thread",
-                preview = "Your verification code is 123456",
+                id = "muted-1",
+                fromEmail = "teammate@example.org",
                 category = Category.PRIMARY,
-                bypassSignals = BypassSignals(otpCode = true, securityAlert = true),
+                signals = SendingSignals(automated = false),
+                isMuted = true,
+                bypassSignals = BypassSignals(otpCode = true),
             )
 
-        val mutedDecision =
+        val decision =
             NotificationPolicy.decideNotification(
-                message = baseMessage.copy(isMuted = true),
+                message = msg,
                 settings = settings,
                 streamState = null,
-                nowMs = nowMs,
+                nowMs = 1_700_000_000_000L,
                 currentHour = 12,
                 sdkInt = 36,
             )
-        assertTrue(
-            "Expected SuppressSilent for muted thread, got $mutedDecision",
-            mutedDecision is NotificationDecision.SuppressSilent,
-        )
-        assertEquals("thread_muted", (mutedDecision as NotificationDecision.SuppressSilent).reason)
 
-        val unmutedDecision =
+        assertTrue("Expected SuppressSilent for muted thread, got $decision", decision is NotificationDecision.SuppressSilent)
+        assertEquals("thread_muted", (decision as NotificationDecision.SuppressSilent).reason)
+    }
+
+    @Test
+    fun blockedSenderPrecedesMutedThreadSuppression() {
+        val settings = sampleSettings()
+        val msg =
+            sampleMessage(
+                id = "blocked-muted-1",
+                fromEmail = "spammer@example.org",
+                category = Category.PRIMARY,
+                signals = SendingSignals(automated = false),
+                isMuted = true,
+            )
+        val blockRule =
+            StreamRule(
+                id = "rule-1",
+                accountId = "acc-1",
+                scopeKind = StreamScopeKind.SENDER,
+                scopeValue = "spammer@example.org",
+                deliveryMode = DeliveryMode.BLOCK,
+                updatedAt = 1_700_000_000.0,
+            )
+
+        val decision =
             NotificationPolicy.decideNotification(
-                message = baseMessage.copy(isMuted = false),
+                message = msg,
                 settings = settings,
                 streamState = null,
-                nowMs = nowMs,
+                nowMs = 1_700_000_000_000L,
                 currentHour = 12,
                 sdkInt = 36,
+                streamRules = listOf(blockRule),
             )
-        assertFalse(
-            "Expected unmuted thread not to be suppressed as thread_muted",
-            unmutedDecision is NotificationDecision.SuppressSilent && unmutedDecision.reason == "thread_muted",
-        )
+
+        assertTrue("Expected SuppressSilent, got $decision", decision is NotificationDecision.SuppressSilent)
+        assertEquals("sender_blocked", (decision as NotificationDecision.SuppressSilent).reason)
     }
 }

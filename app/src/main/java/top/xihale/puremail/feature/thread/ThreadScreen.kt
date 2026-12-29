@@ -327,25 +327,6 @@ fun ThreadScreen(
                     }
                 }
 
-                is ThreadEvent.ThreadUnmuted -> {
-                    val result =
-                        snackbarHostState.showSnackbar(
-                            message = resources.getString(R.string.thread_unmuted_snackbar),
-                            actionLabel =
-                                if (event.canMoveToInbox) {
-                                    resources.getString(R.string.thread_action_move_to_inbox)
-                                } else {
-                                    null
-                                },
-                            duration = SnackbarDuration.Short,
-                        )
-                    if (result == SnackbarResult.ActionPerformed && event.canMoveToInbox) {
-                        viewModel.moveToInbox(
-                            resources.getString(R.string.thread_moved_to_inbox_undo),
-                        )
-                    }
-                }
-
                 is ThreadEvent.OpenUrl -> {
                     runCatching {
                         val intent =
@@ -357,6 +338,18 @@ fun ThreadScreen(
 
                 is ThreadEvent.ShowMessage -> {
                     snackbarHostState.showSnackbar(event.message)
+                }
+
+                is ThreadEvent.ShowUnmutedMoveToInbox -> {
+                    val result =
+                        snackbarHostState.showSnackbar(
+                            message = event.message,
+                            actionLabel = event.actionLabel,
+                            duration = SnackbarDuration.Short,
+                        )
+                    if (result == SnackbarResult.ActionPerformed) {
+                        viewModel.moveToInbox(event.movedMessage)
+                    }
                 }
 
                 is ThreadEvent.ShowMessageRes -> {
@@ -601,7 +594,11 @@ fun ThreadScreen(
                                     onClick = {
                                         overflowExpanded = false
                                         if (uiState.isMuted) {
-                                            viewModel.unmute()
+                                            viewModel.unmute(
+                                                unmutedMessage = resources.getString(R.string.thread_unmuted_snackbar),
+                                                moveToInboxLabel = resources.getString(R.string.thread_action_move_to_inbox),
+                                                movedToInboxMessage = resources.getString(R.string.thread_moved_to_inbox),
+                                            )
                                         } else {
                                             viewModel.mute(
                                                 undoMessage = resources.getString(R.string.inbox_undo_muted),
@@ -835,7 +832,8 @@ fun ThreadScreen(
                                     item is ThreadDisplayItem.Message && item.email.id == targetEmailId
                                 }
                             if (displayIndex > 0) {
-                                val headerCount = 1 + if (isInJunkMailbox) 1 else 0
+                                val headerCount =
+                                    1 + (if (uiState.isMuted) 1 else 0) + (if (isInJunkMailbox) 1 else 0)
                                 val targetIndex = headerCount + displayIndex
                                 hasAutoScrolled = true
                                 if (reduceMotion) {
@@ -896,9 +894,15 @@ fun ThreadScreen(
                             }
 
                             if (uiState.isMuted) {
-                                item(key = "muted_status_strip", contentType = "muted_status_strip") {
-                                    MutedStatusStrip(
-                                        onUnmute = viewModel::unmute,
+                                item(key = "muted_banner", contentType = "muted_banner") {
+                                    MutedThreadBanner(
+                                        onUnmute = {
+                                            viewModel.unmute(
+                                                unmutedMessage = resources.getString(R.string.thread_unmuted_snackbar),
+                                                moveToInboxLabel = resources.getString(R.string.thread_action_move_to_inbox),
+                                                movedToInboxMessage = resources.getString(R.string.thread_moved_to_inbox),
+                                            )
+                                        },
                                         modifier = Modifier.padding(horizontal = 16.dp),
                                     )
                                 }
@@ -3426,7 +3430,7 @@ private fun DeliveryCadenceSheet(
 }
 
 @Composable
-internal fun MutedStatusStrip(
+internal fun MutedThreadBanner(
     onUnmute: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -3444,9 +3448,8 @@ internal fun MutedStatusStrip(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                    .padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Icon(
                 imageVector = Icons.Rounded.NotificationsOff,
@@ -3454,19 +3457,21 @@ internal fun MutedStatusStrip(
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(16.dp),
             )
+            Spacer(modifier = Modifier.width(8.dp))
             Text(
-                text = stringResource(R.string.thread_muted_status_strip),
+                text = stringResource(R.string.thread_muted_banner_text),
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
+            Spacer(modifier = Modifier.width(8.dp))
             StationeryPillButton(
                 onClick = onUnmute,
-                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
                 contentColor = MaterialTheme.colorScheme.primary,
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
             ) {
                 Text(
                     text = stringResource(R.string.thread_action_unmute),

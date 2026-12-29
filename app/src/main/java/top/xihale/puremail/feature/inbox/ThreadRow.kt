@@ -823,7 +823,7 @@ internal fun swipeActionContentDescription(
         }
 
         SwipeAction.MUTE -> {
-            stringResource(R.string.thread_action_mute)
+            stringResource(R.string.inbox_swipe_mute)
         }
 
         SwipeAction.NONE -> {
