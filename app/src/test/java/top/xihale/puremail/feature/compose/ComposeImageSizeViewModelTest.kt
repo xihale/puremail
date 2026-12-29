@@ -135,7 +135,6 @@ class ComposeImageSizeViewModelTest {
                 assertNotNull(sheet)
                 assertEquals(1, sheet!!.photoCount)
                 assertEquals(4, sheet.options.size)
-                assertFalse(sheet.isComputing)
 
                 // Switch to LARGE
                 vm.selectImageSizePreset(ComposeImageSizePreset.LARGE)
@@ -235,8 +234,7 @@ class ComposeImageSizeViewModelTest {
                 assertTrue("Pending photo file must not be deleted", photo2.exists())
                 val sheet = vm.uiState.value.imageSizeSheetState
                 assertNotNull("Recovery sheet should open automatically", sheet)
-                assertTrue(sheet!!.isOverLimitRecovery)
-                assertEquals(2, sheet.photoCount)
+                assertEquals(2, sheet!!.photoCount)
                 assertEquals(ComposeImageSizePreset.LARGE, sheet.recommendedPreset)
                 assertEquals(ComposeImageSizePreset.LARGE, sheet.selectedPreset)
                 assertTrue(sheet.options.first { it.preset == ComposeImageSizePreset.ACTUAL }.isOverLimit)
@@ -403,8 +401,7 @@ class ComposeImageSizeViewModelTest {
 
                 val immediateSheet = vm.uiState.value.imageSizeSheetState
                 assertNotNull("Sheet state should be emitted immediately on main thread", immediateSheet)
-                assertTrue("Initial sheet should report isComputing = true", immediateSheet!!.isComputing)
-                assertFalse(immediateSheet.options.first { it.preset == ComposeImageSizePreset.ACTUAL }.isEstimated)
+                assertFalse(immediateSheet!!.options.first { it.preset == ComposeImageSizePreset.ACTUAL }.isEstimated)
                 assertTrue(immediateSheet.options.first { it.preset == ComposeImageSizePreset.LARGE }.isEstimated)
                 assertTrue(immediateSheet.options.first { it.preset == ComposeImageSizePreset.MEDIUM }.isEstimated)
                 assertTrue(immediateSheet.options.first { it.preset == ComposeImageSizePreset.SMALL }.isEstimated)
@@ -417,16 +414,14 @@ class ComposeImageSizeViewModelTest {
 
                 val exactSheet = vm.uiState.value.imageSizeSheetState
                 assertNotNull(exactSheet)
-                assertFalse("Sheet should finish computing", exactSheet!!.isComputing)
-                assertTrue(exactSheet.options.none { it.isEstimated })
+                assertTrue(exactSheet!!.options.none { it.isEstimated })
 
                 // Reopening the sheet should reuse cached variants with zero additional decodes
                 vm.dismissImageSizeSheet()
                 vm.openImageSizeSheet()
                 val reopenedImmediate = vm.uiState.value.imageSizeSheetState
                 assertNotNull(reopenedImmediate)
-                assertFalse("Reopened sheet with cached variants should not show computing", reopenedImmediate!!.isComputing)
-                assertTrue(reopenedImmediate.options.none { it.isEstimated })
+                assertTrue(reopenedImmediate!!.options.none { it.isEstimated })
 
                 advanceUntilIdle()
                 assertEquals("Reopening sheet should perform 0 additional full decodes", 3, decodeCount.get())

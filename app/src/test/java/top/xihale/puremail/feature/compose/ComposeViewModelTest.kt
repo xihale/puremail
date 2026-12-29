@@ -5598,51 +5598,6 @@ class ComposeViewModelTest {
         }
 
     @Test
-    fun `manual signature edit is preserved across selectAccount and selectFromIdentity`() =
-        runTest(testDispatcher) {
-            val gateway = FakeMailCoreGateway(seedSampleData = true)
-            val primaryIdentity =
-                AccountIdentity(
-                    id = AccountIdentity.primaryId("acc-1"),
-                    name = "Alex Rivera",
-                    email = "alex@openmailbox.dev",
-                    signature = "Primary Sig",
-                    isPrimary = true,
-                )
-            val aliasIdentity =
-                AccountIdentity(
-                    id = "alias-press",
-                    name = "Press Desk",
-                    email = "press@openmailbox.dev",
-                    signature = "Press Sig",
-                    isPrimary = false,
-                )
-            val settings =
-                InMemorySettingsRepository(
-                    UserSettings(
-                        identities = mapOf("acc-1" to listOf(primaryIdentity, aliasIdentity)),
-                    ),
-                )
-            val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
-            repo.boot()
-            advanceUntilIdle()
-
-            val vm = ComposeViewModel(repo, settings, ComposeInitialParams(mode = ComposeMode.NEW), SavedStateHandle())
-            advanceUntilIdle()
-            assertEquals("Primary Sig", vm.uiState.value.signature)
-
-            vm.updateSignature("Custom Hand-Crafted Sig")
-            assertTrue(vm.uiState.value.signatureEditedManually)
-            assertEquals("Custom Hand-Crafted Sig", vm.uiState.value.signature)
-
-            vm.selectFromIdentity(Address("Press Desk", "press@openmailbox.dev"))
-            assertEquals("Custom Hand-Crafted Sig", vm.uiState.value.signature)
-
-            vm.selectAccount("acc-1")
-            assertEquals("Custom Hand-Crafted Sig", vm.uiState.value.signature)
-        }
-
-    @Test
     fun `computeFingerprint includes replyTo and signature metadata and triggers autosave resave`() =
         runTest(testDispatcher) {
             val gateway = FakeMailCoreGateway(seedSampleData = true)
@@ -5656,10 +5611,20 @@ class ComposeViewModelTest {
                     signaturePlacement = SignaturePlacement.ABOVE_QUOTE,
                     isPrimary = true,
                 )
+            val aliasIdentity =
+                AccountIdentity(
+                    id = "alias-press",
+                    name = "Press Desk",
+                    email = "press@openmailbox.dev",
+                    replyTo = "reply2@openmailbox.dev",
+                    signature = "Brand New Signature",
+                    signaturePlacement = SignaturePlacement.ABOVE_QUOTE,
+                    isPrimary = false,
+                )
             val settings =
                 InMemorySettingsRepository(
                     UserSettings(
-                        identities = mapOf("acc-1" to listOf(primaryIdentity)),
+                        identities = mapOf("acc-1" to listOf(primaryIdentity, aliasIdentity)),
                     ),
                 )
             val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
@@ -5691,8 +5656,8 @@ class ComposeViewModelTest {
             val savesAfterInitial = gateway.savedDrafts.size
             assertTrue(savesAfterInitial >= 1)
 
-            // Edit only signature -> autosave must detect the fingerprint change and resave.
-            vm.updateSignature("Brand New Signature")
+            // Switch From identity -> autosave must detect the signature/replyTo fingerprint change and resave.
+            vm.selectFromIdentity(Address("Press Desk", "press@openmailbox.dev"))
             assertTrue(vm.uiState.value.hasUnsavedChanges)
             advanceTimeBy(600L)
             advanceUntilIdle()
