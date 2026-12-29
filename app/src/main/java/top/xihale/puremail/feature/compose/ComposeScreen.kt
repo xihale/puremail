@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.content.res.Resources
 import android.net.Uri
 import android.provider.ContactsContract
 import androidx.activity.compose.BackHandler
@@ -649,7 +650,7 @@ fun ComposeScreen(
     if (state.pendingSendConfirmation) {
         ConfirmDialog(
             title = stringResource(R.string.confirm_action_send_title),
-            message = stringResource(R.string.confirm_action_send_message),
+            message = formatSendConfirmationMessage(state = state, resources = resources),
             confirmLabel = stringResource(R.string.confirm_action_send_button),
             icon = Icons.AutoMirrored.Rounded.Send,
             isDestructive = false,
@@ -3438,5 +3439,59 @@ internal fun FormatToggleButton(
                 content()
             }
         }
+    }
+}
+
+private const val MAX_SEND_CONFIRM_TO_RECIPIENTS = 2
+
+internal fun formatSendConfirmationMessage(
+    state: ComposeUiState,
+    resources: Resources,
+): String {
+    val lines = mutableListOf<String>()
+    if (state.to.isNotEmpty()) {
+        val visibleRecipients = state.to.take(MAX_SEND_CONFIRM_TO_RECIPIENTS).joinToString(", ") { it.email }
+        val remainingCount = state.to.size - MAX_SEND_CONFIRM_TO_RECIPIENTS
+        val toSummary =
+            if (remainingCount > 0) {
+                resources.getString(
+                    R.string.confirm_action_send_recipients_more,
+                    visibleRecipients,
+                    remainingCount,
+                )
+            } else {
+                visibleRecipients
+            }
+        lines += resources.getString(R.string.confirm_action_send_to, toSummary)
+    }
+    if (state.cc.isNotEmpty()) {
+        lines +=
+            resources.getQuantityString(
+                R.plurals.confirm_action_send_cc_count,
+                state.cc.size,
+                state.cc.size,
+            )
+    }
+    if (state.bcc.isNotEmpty()) {
+        lines +=
+            resources.getQuantityString(
+                R.plurals.confirm_action_send_bcc_count,
+                state.bcc.size,
+                state.bcc.size,
+            )
+    }
+    val resolvedSubject = state.subject.trim().ifEmpty { resources.getString(R.string.no_subject) }
+    lines += resources.getString(R.string.confirm_action_send_subject, resolvedSubject)
+    val attachmentCount = state.regularAttachments.size
+    if (attachmentCount > 0) {
+        lines +=
+            resources.getQuantityString(
+                R.plurals.confirm_action_send_attachments_count,
+                attachmentCount,
+                attachmentCount,
+            )
+    }
+    return lines.joinToString("\n").ifBlank {
+        resources.getString(R.string.confirm_action_send_message)
     }
 }

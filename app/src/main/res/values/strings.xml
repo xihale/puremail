@@ -930,17 +930,21 @@
     <string name="settings_reading_confirm_delete_title">Confirm before deleting</string>
     <string name="settings_reading_confirm_delete_subtitle">Ask before moving messages to Trash</string>
     <string name="settings_reading_confirm_archive_title">Confirm before archiving</string>
-    <string name="settings_reading_confirm_archive_subtitle">Ask before moving messages out of the inbox</string>
+    <string name="settings_reading_confirm_archive_subtitle">Ask before moving messages to Archive</string>
     <string name="settings_reading_confirm_send_title">Confirm before sending</string>
     <string name="settings_reading_confirm_send_subtitle">Ask before sending an email</string>
+    <string name="settings_reading_confirm_send_subtitle_with_undo">Ask before sending (Undo send is also active for %1$s)</string>
     <string name="confirm_action_delete_title">Delete conversation?</string>
     <string name="confirm_action_delete_message">Move this conversation to Trash?</string>
     <string name="confirm_action_delete_button">Delete</string>
     <string name="confirm_action_archive_title">Archive conversation?</string>
-    <string name="confirm_action_archive_message">Move this conversation out of the inbox?</string>
+    <string name="confirm_action_archive_message">Move this conversation to Archive?</string>
     <string name="confirm_action_archive_button">Archive</string>
     <string name="confirm_action_send_title">Send message?</string>
     <string name="confirm_action_send_message">Send this message now?</string>
+    <string name="confirm_action_send_to">To: %1$s</string>
+    <string name="confirm_action_send_recipients_more">%1$s +%2$d more</string>
+    <string name="confirm_action_send_subject">Subject: %1$s</string>
     <string name="confirm_action_send_button">Send</string>
     <string name="settings_notifications_quiet_start_dialog">Quiet hours start</string>
     <string name="settings_notifications_quiet_end_dialog">Quiet hours end</string>
@@ -1716,8 +1720,20 @@
         <item quantity="other">Archive %1$d conversations?</item>
     </plurals>
     <plurals name="confirm_action_archive_count_message">
-        <item quantity="one">Move %1$d selected conversation out of the inbox?</item>
-        <item quantity="other">Move %1$d selected conversations out of the inbox?</item>
+        <item quantity="one">Move %1$d conversation to Archive?</item>
+        <item quantity="other">Move %1$d conversations to Archive?</item>
+    </plurals>
+    <plurals name="confirm_action_send_cc_count">
+        <item quantity="one">Cc: %1$d recipient</item>
+        <item quantity="other">Cc: %1$d recipients</item>
+    </plurals>
+    <plurals name="confirm_action_send_bcc_count">
+        <item quantity="one">Bcc: %1$d recipient</item>
+        <item quantity="other">Bcc: %1$d recipients</item>
+    </plurals>
+    <plurals name="confirm_action_send_attachments_count">
+        <item quantity="one">Attachments: %1$d file</item>
+        <item quantity="other">Attachments: %1$d files</item>
     </plurals>
     <plurals name="storage_item_attachments_subtitle">
         <item quantity="one">%1$s · %2$d file</item>

@@ -94,6 +94,7 @@ import top.xihale.puremail.theme.LocalIs24HourClock
 import top.xihale.puremail.theme.LocalReduceMotion
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.theme.segmentedItemShape
+import top.xihale.puremail.ui.components.ConfirmDialog
 import top.xihale.puremail.ui.components.EmptyState
 import top.xihale.puremail.ui.components.ErrorState
 import top.xihale.puremail.ui.components.PureMailSnackbarHost
@@ -275,6 +276,7 @@ fun BurstDigestScreen(
     val hasStreamControls = uiState.hasStreamControls
     var showOverflowMenu by remember { mutableStateOf(false) }
     var showCadenceSheet by remember { mutableStateOf(false) }
+    var pendingArchiveConfirmation by remember { mutableStateOf(false) }
 
     UndoSnackbarEffect(
         activeUndoFlow = viewModel.activeUndo,
@@ -387,10 +389,14 @@ fun BurstDigestScreen(
 
     val onArchiveBundle: () -> Unit = {
         if (memberThreads.isNotEmpty()) {
-            viewModel.archiveBundle(
-                undoMessage = archiveUndoMessage,
-                showBackButton = showBackButton,
-            )
+            if (settings.confirmBeforeArchiving) {
+                pendingArchiveConfirmation = true
+            } else {
+                viewModel.archiveBundle(
+                    undoMessage = archiveUndoMessage,
+                    showBackButton = showBackButton,
+                )
+            }
         }
     }
 
@@ -613,6 +619,25 @@ fun BurstDigestScreen(
                 }
             }
         }
+    }
+
+    if (pendingArchiveConfirmation && memberThreads.isNotEmpty()) {
+        val count = memberThreads.size
+        ConfirmDialog(
+            title = pluralStringResource(R.plurals.confirm_action_archive_count_title, count, count),
+            message = pluralStringResource(R.plurals.confirm_action_archive_count_message, count, count),
+            confirmLabel = stringResource(R.string.confirm_action_archive_button),
+            icon = Icons.Outlined.Archive,
+            isDestructive = false,
+            onConfirm = {
+                pendingArchiveConfirmation = false
+                viewModel.archiveBundle(
+                    undoMessage = archiveUndoMessage,
+                    showBackButton = showBackButton,
+                )
+            },
+            onDismiss = { pendingArchiveConfirmation = false },
+        )
     }
 
     if (showCadenceSheet && hasStreamControls) {

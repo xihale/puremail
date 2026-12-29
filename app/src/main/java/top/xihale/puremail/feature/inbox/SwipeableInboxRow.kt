@@ -39,6 +39,7 @@ internal fun SwipeableInboxRow(
     backgroundContent: @Composable RowScope.(SwipeToDismissBoxState) -> Unit,
     modifier: Modifier = Modifier,
     isPermanentDelete: Boolean = false,
+    requiresConfirmation: (SwipeAction) -> Boolean = { false },
     content: @Composable RowScope.(customActionsModifier: Modifier) -> Unit,
 ) {
     val coroutineScope = rememberCoroutineScope()
@@ -46,6 +47,7 @@ internal fun SwipeableInboxRow(
     val currentHaptics by rememberUpdatedState(haptics)
     val currentSwipeLeftAction by rememberUpdatedState(swipeLeftAction)
     val currentSwipeRightAction by rememberUpdatedState(swipeRightAction)
+    val currentRequiresConfirmation by rememberUpdatedState(requiresConfirmation)
     val dismissState =
         rememberSwipeToDismissBoxState(
             positionalThreshold = { totalDistance -> totalDistance * 0.40f },
@@ -77,10 +79,12 @@ internal fun SwipeableInboxRow(
 
     val triggerSwipeAction: (SwipeAction) -> Unit = { action ->
         if (action != SwipeAction.NONE) {
-            if (action == SwipeAction.DELETE || action == SwipeAction.REPORT_SPAM) {
-                currentHaptics.reject()
-            } else {
-                currentHaptics.confirm()
+            if (!currentRequiresConfirmation(action)) {
+                if (action == SwipeAction.DELETE || action == SwipeAction.REPORT_SPAM) {
+                    currentHaptics.reject()
+                } else {
+                    currentHaptics.confirm()
+                }
             }
             currentOnSwipeAction(action)
         }

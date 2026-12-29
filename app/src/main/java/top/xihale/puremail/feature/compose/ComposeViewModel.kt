@@ -4918,7 +4918,11 @@ class ComposeViewModel(
         _uiState.update { it.copy(pendingForgottenAttachmentAction = null) }
         when (pending) {
             PendingForgottenAttachmentAction.SEND -> {
-                send(ignoreForgottenAttachment = true)
+                sendInternal(
+                    ignoreUnresolvedPlaceholders = false,
+                    ignoreForgottenAttachment = true,
+                    ignoreSendConfirmation = true,
+                )
             }
 
             PendingForgottenAttachmentAction.SCHEDULE_SEND -> {
@@ -5090,6 +5094,7 @@ class ComposeViewModel(
                 sendInternal(
                     ignoreUnresolvedPlaceholders = true,
                     ignoreForgottenAttachment = false,
+                    ignoreSendConfirmation = true,
                 )
             }
 
