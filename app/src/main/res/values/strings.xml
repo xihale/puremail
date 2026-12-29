@@ -870,6 +870,13 @@
     <string name="settings_reading_contact_pictures_subtitle">Show sender avatars when available</string>
     <string name="settings_reading_categories_title">Inbox categories</string>
     <string name="settings_reading_categories_subtitle">Primary, Transactions, Updates, Promotions</string>
+    <string name="settings_reading_conversation_view_title">Conversation view</string>
+    <string name="settings_reading_conversation_view_subtitle">Group related replies into threads</string>
+    <string name="thread_view_full_conversation">View full conversation</string>
+    <plurals name="thread_hidden_sibling_messages">
+        <item quantity="one">%1$d other message in this conversation</item>
+        <item quantity="other">%1$d other messages in this conversation</item>
+    </plurals>
     <string name="settings_reading_section_swipe">Swipe gestures</string>
     <string name="settings_reading_swipe_left">Swipe left</string>
     <string name="settings_reading_swipe_right">Swipe right</string>

@@ -207,6 +207,7 @@ data class UserSettings(
     val notificationCategories: Set<Category> = setOf(Category.PRIMARY, Category.TRANSACTIONS),
     val silentNotificationCategories: Set<Category> = setOf(Category.UPDATES, Category.PROMOTIONS),
     val categoriesEnabled: Boolean = true,
+    val conversationView: Boolean = true,
     val pinnedSectionCollapsed: Boolean = false,
     val collapsedIds: Set<String> = emptySet(),
     val accountOrder: List<String> = emptyList(),
@@ -580,6 +581,8 @@ interface SettingsRepository {
     }
 
     suspend fun setCategoriesEnabled(enabled: Boolean) = update { it.copy(categoriesEnabled = enabled) }
+
+    suspend fun setConversationView(enabled: Boolean) = update { it.copy(conversationView = enabled) }
 
     suspend fun setPinnedSectionCollapsed(collapsed: Boolean) = update { it.copy(pinnedSectionCollapsed = collapsed) }
 

@@ -208,7 +208,13 @@ sealed interface DetailPaneTarget {
     data class Thread(
         val threadId: String,
         val mailboxId: String,
-    ) : DetailPaneTarget
+        val focusedEmailId: String? = null,
+    ) : DetailPaneTarget {
+        fun matches(thread: ThreadSummary): Boolean =
+            thread.threadId == threadId &&
+                thread.mailboxId == mailboxId &&
+                (focusedEmailId == null || thread.latest.id == focusedEmailId)
+    }
 
     data class Burst(
         val accountId: String,
@@ -247,10 +253,7 @@ internal fun reconcileTwoPaneDetailTarget(
     }
     return when (activeTarget) {
         is DetailPaneTarget.Thread -> {
-            val stillPresent =
-                threads.any {
-                    it.threadId == activeTarget.threadId && it.mailboxId == activeTarget.mailboxId
-                }
+            val stillPresent = threads.any { activeTarget.matches(it) }
             if (stillPresent) {
                 TwoPaneReconciliationAction.Keep
             } else {
@@ -261,6 +264,7 @@ internal fun reconcileTwoPaneDetailTarget(
                             ThreadQueueItem(
                                 threadId = activeTarget.threadId,
                                 mailboxId = activeTarget.mailboxId,
+                                focusedEmailId = activeTarget.focusedEmailId,
                             ),
                         lastKnownIndex = lastKnownIndex,
                         behavior = autoAdvanceBehavior,
@@ -395,6 +399,7 @@ fun MailboxScreen(
                     DetailPaneTarget.Thread(
                         threadId = removedItem.threadId,
                         mailboxId = removedItem.mailboxId,
+                        focusedEmailId = removedItem.focusedEmailId,
                     )
                 val reconcile = latestOnReconcileDetailThread
                 if (reconcile != null) {
@@ -424,10 +429,7 @@ fun MailboxScreen(
         val visibleThreads = uiState.allVisibleThreads
         when (activeDetailTarget) {
             is DetailPaneTarget.Thread -> {
-                val idx =
-                    visibleThreads.indexOfFirst {
-                        it.threadId == activeDetailTarget.threadId && it.mailboxId == activeDetailTarget.mailboxId
-                    }
+                val idx = visibleThreads.indexOfFirst { activeDetailTarget.matches(it) }
                 if (idx >= 0) {
                     wasActiveDetailPresentInList = true
                     lastSelectedThreadIndex = idx
@@ -550,6 +552,7 @@ fun MailboxScreen(
             val previousTarget = lastAutoAdvancedFromTarget
             if (isTwoPane && previousTarget != null) {
                 lastAutoAdvancedFromTarget = null
+                val includeFocusedEmail = !latestSettings.conversationView || previousTarget.focusedEmailId != null
                 val queue =
                     ThreadNavQueue.fromItems(
                         items =
@@ -557,10 +560,12 @@ fun MailboxScreen(
                                 ThreadQueueItem(
                                     threadId = it.threadId,
                                     mailboxId = it.mailboxId,
+                                    focusedEmailId = if (includeFocusedEmail) it.latest.id else null,
                                 )
                             },
                         selectedThreadId = previousTarget.threadId,
                         selectedMailboxId = previousTarget.mailboxId,
+                        selectedFocusedEmailId = previousTarget.focusedEmailId,
                     )
                 onOpenThread(previousTarget.threadId, previousTarget.mailboxId, queue)
             }
@@ -1037,8 +1042,7 @@ fun MailboxScreen(
                                                     val isActiveDetail =
                                                         isTwoPane && !isSelectionMode &&
                                                             activeThread != null &&
-                                                            thread.threadId == activeThread.threadId &&
-                                                            thread.mailboxId == activeThread.mailboxId
+                                                            activeThread.matches(thread)
                                                     val dotColor =
                                                         if (showAccountDot) {
                                                             accountColorById[thread.accountId]
@@ -1050,6 +1054,7 @@ fun MailboxScreen(
                                                             thread.key,
                                                             thread.threadId,
                                                             thread.mailboxId,
+                                                            thread.latest.id,
                                                             isSelectionMode,
                                                         ) {
                                                             {
@@ -1057,6 +1062,7 @@ fun MailboxScreen(
                                                                     viewModel.toggleSelection(thread.key)
                                                                 } else {
                                                                     lastAutoAdvancedFromTarget = null
+                                                                    val unthreaded = !latestSettings.conversationView
                                                                     val queue =
                                                                         ThreadNavQueue.fromItems(
                                                                             items =
@@ -1064,10 +1070,12 @@ fun MailboxScreen(
                                                                                     ThreadQueueItem(
                                                                                         threadId = it.threadId,
                                                                                         mailboxId = it.mailboxId,
+                                                                                        focusedEmailId = if (unthreaded) it.latest.id else null,
                                                                                     )
                                                                                 },
                                                                             selectedThreadId = thread.threadId,
                                                                             selectedMailboxId = thread.mailboxId,
+                                                                            selectedFocusedEmailId = if (unthreaded) thread.latest.id else null,
                                                                         )
                                                                     onOpenThread(thread.threadId, thread.mailboxId, queue)
                                                                 }
@@ -1198,6 +1206,7 @@ fun MailboxScreen(
                                                                     mailboxId = thread.mailboxId,
                                                                     mailboxesSnapshot = mailboxes,
                                                                 ),
+                                                            showMessageCountBadge = settings.conversationView,
                                                         )
                                                     }
                                                 }
@@ -1246,8 +1255,7 @@ fun MailboxScreen(
                                                     val isActiveDetail =
                                                         isTwoPane && !isSelectionMode &&
                                                             activeThread != null &&
-                                                            thread.threadId == activeThread.threadId &&
-                                                            thread.mailboxId == activeThread.mailboxId
+                                                            activeThread.matches(thread)
                                                     val dotColor =
                                                         if (showAccountDot) {
                                                             accountColorById[thread.accountId]
@@ -1277,6 +1285,7 @@ fun MailboxScreen(
                                                                     )
                                                                 } else {
                                                                     lastAutoAdvancedFromTarget = null
+                                                                    val unthreaded = !latestSettings.conversationView
                                                                     val queue =
                                                                         ThreadNavQueue.fromItems(
                                                                             items =
@@ -1284,10 +1293,12 @@ fun MailboxScreen(
                                                                                     ThreadQueueItem(
                                                                                         threadId = it.threadId,
                                                                                         mailboxId = it.mailboxId,
+                                                                                        focusedEmailId = if (unthreaded) it.latest.id else null,
                                                                                     )
                                                                                 },
                                                                             selectedThreadId = thread.threadId,
                                                                             selectedMailboxId = thread.mailboxId,
+                                                                            selectedFocusedEmailId = if (unthreaded) thread.latest.id else null,
                                                                         )
                                                                     onOpenThread(thread.threadId, thread.mailboxId, queue)
                                                                 }
@@ -1448,6 +1459,7 @@ fun MailboxScreen(
                                                                     mailboxId = thread.mailboxId,
                                                                     mailboxesSnapshot = mailboxes,
                                                                 ),
+                                                            showMessageCountBadge = settings.conversationView,
                                                         )
                                                     }
                                                 }
@@ -2327,9 +2339,7 @@ fun MailboxScreen(
                 haptics.confirm()
                 val activeThread = activeDetailTarget as? DetailPaneTarget.Thread
                 if (activeThread != null &&
-                    pending.threads.any {
-                        it.threadId == activeThread.threadId && it.mailboxId == activeThread.mailboxId
-                    }
+                    pending.threads.any { activeThread.matches(it) }
                 ) {
                     lastAutoAdvancedFromTarget = null
                     onClearDetail()

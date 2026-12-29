@@ -303,6 +303,10 @@ class SettingsViewModel(
         viewModelScope.launch { settingsRepository.setCategoriesEnabled(enabled) }
     }
 
+    fun setConversationView(enabled: Boolean) {
+        viewModelScope.launch { settingsRepository.setConversationView(enabled) }
+    }
+
     fun setSwipeLeft(action: SwipeAction) {
         viewModelScope.launch { settingsRepository.setSwipeLeft(action) }
     }

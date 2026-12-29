@@ -1059,6 +1059,7 @@ class MailboxBurstBundleTest {
                         cursor: String?,
                         limit: Int,
                         config: BurstBundleConfig,
+                        groupByThread: Boolean,
                     ): InboxListPage {
                         listInboxItemsCalls.incrementAndGet()
                         return delegate.listInboxItems(scope, filter, category, cursor, limit, config)

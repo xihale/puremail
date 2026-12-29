@@ -11,6 +11,7 @@ data class ThreadPageCacheKey(
     val filter: ThreadFilter,
     val category: Category?,
     val burstConfigFingerprint: String = "",
+    val groupByThread: Boolean = true,
 )
 
 data class MemoryCacheStats(
