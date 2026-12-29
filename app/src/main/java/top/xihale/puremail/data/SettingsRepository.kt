@@ -58,6 +58,13 @@ enum class TimeFormatPreference {
 }
 
 @Serializable
+enum class InboxDensity {
+    COMFORTABLE,
+    DEFAULT,
+    COMPACT,
+}
+
+@Serializable
 enum class BodyPrefetchPolicy {
     WIFI_ONLY,
     ALWAYS,
@@ -163,6 +170,8 @@ data class UserSettings(
     val pureDark: Boolean = false,
     val language: String = "system",
     val timeFormat: TimeFormatPreference = TimeFormatPreference.SYSTEM,
+    val inboxDensity: InboxDensity = InboxDensity.DEFAULT,
+    val previewLines: Int = SettingsRepository.DEFAULT_PREVIEW_LINES,
     val hapticsEnabled: Boolean = true,
     val reduceMotion: Boolean = false,
     val loadRemoteImages: Boolean = false,
@@ -326,6 +335,10 @@ interface SettingsRepository {
     suspend fun setLanguage(language: String) = update { it.copy(language = language) }
 
     suspend fun setTimeFormat(format: TimeFormatPreference) = update { it.copy(timeFormat = format) }
+
+    suspend fun setInboxDensity(density: InboxDensity) = update { it.copy(inboxDensity = density) }
+
+    suspend fun setPreviewLines(lines: Int) = update { it.copy(previewLines = clampPreviewLines(lines)) }
 
     suspend fun setHapticsEnabled(enabled: Boolean) = update { it.copy(hapticsEnabled = enabled) }
 
@@ -725,9 +738,31 @@ interface SettingsRepository {
     suspend fun resetAll() = update { UserSettings() }
 
     companion object {
+        const val MIN_PREVIEW_LINES: Int = 0
+        const val MAX_PREVIEW_LINES: Int = 3
+        const val DEFAULT_PREVIEW_LINES: Int = 2
         const val MAX_RECENT_SEARCH_QUERIES: Int = 12
         const val MAX_UNBUNDLED_STREAMS: Int = 64
         const val DEFAULT_UNBUNDLE_TTL_MS: Long = 24L * 60L * 60L * 1000L
+
+        internal val settingsJson: Json =
+            Json {
+                ignoreUnknownKeys = true
+                encodeDefaults = false
+            }
+
+        fun clampPreviewLines(lines: Int): Int = lines.coerceIn(MIN_PREVIEW_LINES, MAX_PREVIEW_LINES)
+
+        fun decodeUserSettings(raw: String?): UserSettings {
+            if (raw.isNullOrBlank()) return UserSettings()
+            val parsed = runCatching { settingsJson.decodeFromString<UserSettings>(raw) }.getOrDefault(UserSettings())
+            val clampedPreviewLines = clampPreviewLines(parsed.previewLines)
+            return if (clampedPreviewLines == parsed.previewLines) {
+                parsed
+            } else {
+                parsed.copy(previewLines = clampedPreviewLines)
+            }
+        }
 
         fun normalizeAllowedRemoteImageSender(raw: String): String? {
             val normalized = raw.trim().lowercase(Locale.ROOT)
@@ -762,11 +797,7 @@ class DataStoreSettingsRepository(
 ) : SettingsRepository {
     private val dataStore = context.applicationContext.settingsDataStore
 
-    private val json =
-        Json {
-            ignoreUnknownKeys = true
-            encodeDefaults = false
-        }
+    private val json = SettingsRepository.settingsJson
 
     private val _settings = MutableStateFlow(UserSettings())
     override val settings: StateFlow<UserSettings> = _settings.asStateFlow()
@@ -788,28 +819,35 @@ class DataStoreSettingsRepository(
     override suspend fun update(transform: (UserSettings) -> UserSettings) {
         dataStore.edit { prefs ->
             val current = decode(prefs[SETTINGS_JSON_KEY])
-            val next = sanitizeUnbundledStreams(transform(current))
+            val next = sanitizeSettings(transform(current))
             if (next != current) {
                 prefs[SETTINGS_JSON_KEY] = json.encodeToString(next)
             }
         }
     }
 
-    private fun decode(raw: String?): UserSettings {
-        if (raw.isNullOrBlank()) return UserSettings()
-        val parsed = runCatching { json.decodeFromString<UserSettings>(raw) }.getOrDefault(UserSettings())
-        return sanitizeUnbundledStreams(parsed)
-    }
+    private fun decode(raw: String?): UserSettings = sanitizeSettings(SettingsRepository.decodeUserSettings(raw))
 
-    private fun sanitizeUnbundledStreams(settings: UserSettings): UserSettings {
-        if (settings.unbundledStreams.isEmpty()) return settings
+    private fun sanitizeSettings(settings: UserSettings): UserSettings {
+        val clampedPreviewLines = SettingsRepository.clampPreviewLines(settings.previewLines)
         val pruned =
-            SettingsRepository.pruneUnbundledStreams(
-                records = settings.unbundledStreams,
-                nowMs = clock(),
-                maxEntries = SettingsRepository.MAX_UNBUNDLED_STREAMS,
+            if (settings.unbundledStreams.isEmpty()) {
+                settings.unbundledStreams
+            } else {
+                SettingsRepository.pruneUnbundledStreams(
+                    records = settings.unbundledStreams,
+                    nowMs = clock(),
+                    maxEntries = SettingsRepository.MAX_UNBUNDLED_STREAMS,
+                )
+            }
+        return if (clampedPreviewLines == settings.previewLines && pruned == settings.unbundledStreams) {
+            settings
+        } else {
+            settings.copy(
+                previewLines = clampedPreviewLines,
+                unbundledStreams = pruned,
             )
-        return if (pruned == settings.unbundledStreams) settings else settings.copy(unbundledStreams = pruned)
+        }
     }
 
     companion object {
@@ -824,6 +862,7 @@ class InMemorySettingsRepository(
     private val _settings =
         MutableStateFlow(
             initial.copy(
+                previewLines = SettingsRepository.clampPreviewLines(initial.previewLines),
                 unbundledStreams =
                     SettingsRepository.pruneUnbundledStreams(
                         records = initial.unbundledStreams,
@@ -841,13 +880,21 @@ class InMemorySettingsRepository(
     override suspend fun update(transform: (UserSettings) -> UserSettings) {
         _settings.update { current ->
             val next = transform(current)
+            val clampedPreviewLines = SettingsRepository.clampPreviewLines(next.previewLines)
             val pruned =
                 SettingsRepository.pruneUnbundledStreams(
                     records = next.unbundledStreams,
                     nowMs = clock(),
                     maxEntries = SettingsRepository.MAX_UNBUNDLED_STREAMS,
                 )
-            if (pruned == next.unbundledStreams) next else next.copy(unbundledStreams = pruned)
+            if (clampedPreviewLines == next.previewLines && pruned == next.unbundledStreams) {
+                next
+            } else {
+                next.copy(
+                    previewLines = clampedPreviewLines,
+                    unbundledStreams = pruned,
+                )
+            }
         }
     }
 }

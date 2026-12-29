@@ -22,15 +22,18 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -70,6 +73,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -85,6 +89,7 @@ import top.xihale.puremail.core.DeliveryMode
 import top.xihale.puremail.core.StreamRule
 import top.xihale.puremail.core.StreamScopeKind
 import top.xihale.puremail.data.AutoAdvanceBehavior
+import top.xihale.puremail.data.InboxDensity
 import top.xihale.puremail.data.MailDeliveryMode
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.NotificationTriageAction
@@ -127,9 +132,12 @@ import top.xihale.puremail.ui.components.syncIntervalDisplayLabel
 import top.xihale.puremail.ui.components.thingsPaperBorder
 import top.xihale.puremail.ui.components.thingsPaperShadowElevation
 import top.xihale.puremail.ui.components.thingsSheetItemContainerColor
+import top.xihale.puremail.ui.components.thingsTodayYellowColor
 import top.xihale.puremail.ui.haptics.rememberPureMailHaptics
 import top.xihale.puremail.ui.icons.AlternateEmail
 import top.xihale.puremail.ui.icons.Archive
+import top.xihale.puremail.ui.icons.Article
+import top.xihale.puremail.ui.icons.AttachFile
 import top.xihale.puremail.ui.icons.Bedtime
 import top.xihale.puremail.ui.icons.BrightnessAuto
 import top.xihale.puremail.ui.icons.CloudSync
@@ -149,6 +157,7 @@ import top.xihale.puremail.ui.icons.NotificationsOff
 import top.xihale.puremail.ui.icons.Palette
 import top.xihale.puremail.ui.icons.Quickreply
 import top.xihale.puremail.ui.icons.Schedule
+import top.xihale.puremail.ui.icons.StarOutline
 import top.xihale.puremail.ui.icons.SwipeLeft
 import top.xihale.puremail.ui.icons.SwipeRight
 import top.xihale.puremail.ui.icons.Tune
@@ -162,7 +171,7 @@ import top.xihale.puremail.widget.PureMailWidgetUpdater
  * Appearance settings: Theme mode (System / Light / Dark), Dynamic Color (Android 12+),
  * Pure Dark OLED mode, and Time Format.
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun AppearanceSettingsScreen(
     mailRepository: MailRepository,
@@ -184,6 +193,8 @@ fun AppearanceSettingsScreen(
     var currentLanguage by remember(context) {
         mutableStateOf(PureMailLocaleManager.getCurrentLanguage(context))
     }
+    var pickingInboxDensity by remember { mutableStateOf(false) }
+    var pickingPreviewLines by remember { mutableStateOf(false) }
 
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
 
@@ -263,6 +274,114 @@ fun AppearanceSettingsScreen(
                 }
             }
 
+            SectionHeader(stringResource(R.string.settings_appearance_section_inbox_list))
+            InboxListPreviewCard(
+                density = settings.inboxDensity,
+                previewLines = settings.previewLines,
+            )
+            Spacer(modifier = Modifier.height(OpenMailboxSpacing.sm))
+            SectionCard(
+                itemCount = 2,
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            ) { index ->
+                when (index) {
+                    0 -> {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            SectionItem(
+                                title = stringResource(R.string.settings_appearance_list_density_title),
+                                subtitle = settings.inboxDensity.displayLabel(),
+                                icon = Icons.Rounded.Tune,
+                                onClick = { pickingInboxDensity = true },
+                                trailing = {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                },
+                            )
+                            FlowRow(
+                                modifier =
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .padding(
+                                            start = 52.dp,
+                                            end = OpenMailboxSpacing.lg,
+                                            bottom = OpenMailboxSpacing.sm,
+                                        ),
+                                horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+                                verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.xs),
+                            ) {
+                                INBOX_DENSITY_CHIP_ORDER.forEach { option ->
+                                    FilterChip(
+                                        selected = settings.inboxDensity == option,
+                                        onClick = {
+                                            if (settings.inboxDensity != option) {
+                                                haptics.segmentTick()
+                                                viewModel.setInboxDensity(option)
+                                            }
+                                        },
+                                        label = { Text(option.displayLabel()) },
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    else -> {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            SectionItem(
+                                title = stringResource(R.string.settings_appearance_preview_lines_title),
+                                subtitle = previewLinesLabel(settings.previewLines),
+                                icon = Icons.AutoMirrored.Outlined.Article,
+                                onClick = { pickingPreviewLines = true },
+                                trailing = {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                },
+                            )
+                            FlowRow(
+                                modifier =
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .padding(
+                                            start = 52.dp,
+                                            end = OpenMailboxSpacing.lg,
+                                            bottom = OpenMailboxSpacing.sm,
+                                        ),
+                                horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+                                verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.xs),
+                            ) {
+                                PREVIEW_LINE_OPTIONS.forEach { lines ->
+                                    val clamped = SettingsRepository.clampPreviewLines(settings.previewLines)
+                                    FilterChip(
+                                        selected = clamped == lines,
+                                        onClick = {
+                                            if (clamped != lines) {
+                                                haptics.segmentTick()
+                                                viewModel.setPreviewLines(lines)
+                                            }
+                                        },
+                                        label = {
+                                            Text(
+                                                if (lines == 0) {
+                                                    stringResource(R.string.settings_appearance_preview_lines_off)
+                                                } else {
+                                                    lines.toString()
+                                                },
+                                            )
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             SectionHeader(stringResource(R.string.settings_appearance_section_time_format))
             val formats =
                 listOf(
@@ -332,6 +451,349 @@ fun AppearanceSettingsScreen(
             }
 
             Spacer(modifier = Modifier.height(OpenMailboxSpacing.xxl))
+        }
+    }
+
+    if (pickingInboxDensity) {
+        SingleChoicePickerDialog(
+            title = stringResource(R.string.settings_appearance_list_density_dialog),
+            options = InboxDensity.entries,
+            selected = settings.inboxDensity,
+            optionLabel = { density -> density.displayLabel() },
+            onSelect = { density ->
+                viewModel.setInboxDensity(density)
+                pickingInboxDensity = false
+            },
+            onDismiss = { pickingInboxDensity = false },
+        )
+    }
+
+    if (pickingPreviewLines) {
+        val currentLines = SettingsRepository.clampPreviewLines(settings.previewLines)
+        SingleChoicePickerDialog(
+            title = stringResource(R.string.settings_appearance_preview_lines_dialog),
+            options = PREVIEW_LINE_OPTIONS,
+            selected = currentLines,
+            optionLabel = { lines -> previewLinesLabel(lines) },
+            onSelect = { lines ->
+                viewModel.setPreviewLines(lines)
+                pickingPreviewLines = false
+            },
+            onDismiss = { pickingPreviewLines = false },
+            optionTextStyle = MaterialTheme.typography.bodyLarge.copy(fontFeatureSettings = "tnum"),
+        )
+    }
+}
+
+private val INBOX_DENSITY_CHIP_ORDER =
+    listOf(
+        InboxDensity.COMPACT,
+        InboxDensity.DEFAULT,
+        InboxDensity.COMFORTABLE,
+    )
+
+private val PREVIEW_LINE_OPTIONS = listOf(0, 1, 2, 3)
+
+@Composable
+private fun InboxDensity.displayLabel(): String =
+    when (this) {
+        InboxDensity.COMFORTABLE -> stringResource(R.string.settings_appearance_density_comfortable)
+        InboxDensity.DEFAULT -> stringResource(R.string.settings_appearance_density_default)
+        InboxDensity.COMPACT -> stringResource(R.string.settings_appearance_density_compact)
+    }
+
+@Composable
+private fun previewLinesLabel(lines: Int): String {
+    val clamped = SettingsRepository.clampPreviewLines(lines)
+    return if (clamped == 0) {
+        stringResource(R.string.settings_appearance_preview_lines_off)
+    } else {
+        pluralStringResource(R.plurals.settings_appearance_preview_lines_count, clamped, clamped)
+    }
+}
+
+@Composable
+private fun InboxListPreviewCard(
+    density: InboxDensity,
+    previewLines: Int,
+    modifier: Modifier = Modifier,
+) {
+    val clampedLines = SettingsRepository.clampPreviewLines(previewLines)
+    val avatarSize = if (density == InboxDensity.COMPACT) 32.dp else 40.dp
+    val verticalPadding =
+        when (density) {
+            InboxDensity.COMFORTABLE -> OpenMailboxSpacing.lg
+            InboxDensity.DEFAULT -> OpenMailboxSpacing.md
+            InboxDensity.COMPACT -> OpenMailboxSpacing.sm
+        }
+    val showAttachmentChip = density != InboxDensity.COMPACT
+
+    SectionCard(
+        itemCount = 2,
+        modifier = modifier,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) { index ->
+        when (index) {
+            0 -> {
+                InboxPreviewSampleRow(
+                    initials = "AL",
+                    sender = stringResource(R.string.settings_appearance_preview_sender_1),
+                    subject = stringResource(R.string.settings_appearance_preview_subject_1),
+                    snippet = stringResource(R.string.settings_appearance_preview_snippet_1),
+                    timestamp = "10:42",
+                    isUnread = true,
+                    isStarred = false,
+                    messageCount = 3,
+                    attachmentLabel = stringResource(R.string.settings_appearance_preview_attachment_1),
+                    showAttachmentChip = showAttachmentChip,
+                    avatarSize = avatarSize,
+                    verticalPadding = verticalPadding,
+                    previewLines = clampedLines,
+                )
+            }
+
+            else -> {
+                InboxPreviewSampleRow(
+                    initials = "MK",
+                    sender = stringResource(R.string.settings_appearance_preview_sender_2),
+                    subject = stringResource(R.string.settings_appearance_preview_subject_2),
+                    snippet = stringResource(R.string.settings_appearance_preview_snippet_2),
+                    timestamp = "09:15",
+                    isUnread = false,
+                    isStarred = true,
+                    messageCount = 1,
+                    attachmentLabel = null,
+                    showAttachmentChip = false,
+                    avatarSize = avatarSize,
+                    verticalPadding = verticalPadding,
+                    previewLines = clampedLines,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun InboxPreviewSampleRow(
+    initials: String,
+    sender: String,
+    subject: String,
+    snippet: String,
+    timestamp: String,
+    isUnread: Boolean,
+    isStarred: Boolean,
+    messageCount: Int,
+    attachmentLabel: String?,
+    showAttachmentChip: Boolean,
+    avatarSize: androidx.compose.ui.unit.Dp,
+    verticalPadding: androidx.compose.ui.unit.Dp,
+    previewLines: Int,
+) {
+    val hasAttachment = attachmentLabel != null
+    Row(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = OpenMailboxSpacing.lg, vertical = verticalPadding),
+        verticalAlignment = Alignment.Top,
+    ) {
+        Box(
+            modifier =
+                Modifier
+                    .size(avatarSize)
+                    .clip(CircleShape)
+                    .background(
+                        if (isUnread) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerHigh
+                        },
+                    ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = initials,
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                color =
+                    if (isUnread) {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+            )
+        }
+        Spacer(modifier = Modifier.width(OpenMailboxSpacing.md))
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+            ) {
+                if (isUnread) {
+                    Box(
+                        modifier =
+                            Modifier
+                                .size(8.dp)
+                                .background(MaterialTheme.colorScheme.primary, CircleShape),
+                    )
+                }
+                Text(
+                    text = sender,
+                    style =
+                        if (isUnread) {
+                            MaterialTheme.typography.titleMedium.copy(
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        } else {
+                            MaterialTheme.typography.bodyLarge.copy(
+                                fontSize = 14.5.sp,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        },
+                    color =
+                        if (isUnread) {
+                            MaterialTheme.colorScheme.onSurface
+                        } else {
+                            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.76f)
+                        },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                if (messageCount > 1) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    ) {
+                        Text(
+                            text = messageCount.toString(),
+                            style =
+                                MaterialTheme.typography.labelSmall.copy(
+                                    fontFeatureSettings = "tnum",
+                                ),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                        )
+                    }
+                }
+                if (hasAttachment && !showAttachmentChip) {
+                    Icon(
+                        imageVector = Icons.Outlined.AttachFile,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
+                Text(
+                    text = timestamp,
+                    style =
+                        MaterialTheme.typography.labelMedium.copy(
+                            fontSize = 12.sp,
+                            fontWeight = if (isUnread) FontWeight.Bold else FontWeight.Normal,
+                            fontFeatureSettings = "tnum",
+                        ),
+                    color =
+                        if (isUnread) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.80f)
+                        },
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = subject,
+                        style =
+                            if (isUnread) {
+                                MaterialTheme.typography.titleSmall.copy(
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            } else {
+                                MaterialTheme.typography.bodyMedium.copy(
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.Normal,
+                                )
+                            },
+                        color =
+                            if (isUnread) {
+                                MaterialTheme.colorScheme.onSurface
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (previewLines > 0) {
+                        Text(
+                            text = snippet,
+                            style =
+                                MaterialTheme.typography.bodyMedium.copy(
+                                    fontSize = 13.sp,
+                                    lineHeight = 17.sp,
+                                ),
+                            color =
+                                if (isUnread) {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.68f)
+                                },
+                            maxLines = previewLines,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (attachmentLabel != null && showAttachmentChip) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            modifier = Modifier.padding(top = 4.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.AttachFile,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(13.dp),
+                                )
+                                Text(
+                                    text = attachmentLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+                Icon(
+                    imageVector = if (isStarred) Icons.Filled.Star else Icons.Outlined.StarOutline,
+                    contentDescription = null,
+                    tint =
+                        if (isStarred) {
+                            thingsTodayYellowColor()
+                        } else {
+                            MaterialTheme.colorScheme.outline
+                        },
+                    modifier = Modifier.size(18.dp),
+                )
+            }
         }
     }
 }

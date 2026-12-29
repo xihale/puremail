@@ -1105,6 +1105,8 @@ fun MailboxScreen(
                                                             onOpenAttachment = onOpenAttachment,
                                                             onShowAttachments = onPinnedRowShowAttachments,
                                                             onCopyVerificationCode = onCopyVerificationCode,
+                                                            density = settings.inboxDensity,
+                                                            previewLines = settings.previewLines,
                                                             isPermanentDelete =
                                                                 viewModel.willDeletePermanently(
                                                                     mailboxId = thread.mailboxId,
@@ -1315,6 +1317,8 @@ fun MailboxScreen(
                                                             onShowAttachments = onRowShowAttachments,
                                                             onCopyVerificationCode = onCopyVerificationCode,
                                                             modifier = itemModifier,
+                                                            density = settings.inboxDensity,
+                                                            previewLines = settings.previewLines,
                                                             isPermanentDelete =
                                                                 viewModel.willDeletePermanently(
                                                                     mailboxId = thread.mailboxId,
@@ -1436,6 +1440,7 @@ fun MailboxScreen(
                                                                     fadeOutSpec = null,
                                                                 )
                                                             },
+                                                        density = settings.inboxDensity,
                                                         isPermanentDelete =
                                                             viewModel.permanentDeleteReasonForThreads(
                                                                 threads = item.threads,

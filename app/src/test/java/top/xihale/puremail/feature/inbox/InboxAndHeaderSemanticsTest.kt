@@ -11,6 +11,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -21,8 +22,11 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isHeading
@@ -50,7 +54,9 @@ import top.xihale.puremail.core.EmailSummary
 import top.xihale.puremail.core.InboxListItem
 import top.xihale.puremail.core.Security
 import top.xihale.puremail.core.ServerEndpoint
+import top.xihale.puremail.core.ThreadAttachmentPreview
 import top.xihale.puremail.core.ThreadSummary
+import top.xihale.puremail.data.InboxDensity
 import top.xihale.puremail.data.SwipeAction
 import top.xihale.puremail.data.TimeFormatPreference
 import top.xihale.puremail.feature.mailboxes.AccountSectionHeader
@@ -479,5 +485,125 @@ class InboxAndHeaderSemanticsTest {
             .assert(hasClickAction().not())
             .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.StateDescription))
         assertEquals(1, toggleCount)
+    }
+
+    @Test
+    fun threadRow_omitsPreviewWhenZeroLines_hidesAttachmentChipsInCompactMode_andPreservesStarTouchTarget() {
+        val previewSnippet = "Your verification code is 482910 for PureMail sign-in."
+        val attachment =
+            ThreadAttachmentPreview(
+                emailId = "email-1",
+                index = 0,
+                filename = "roadmap-q4.pdf",
+                mimeType = "application/pdf",
+                size = 2048.0,
+            )
+        val baseThread = sampleThread(unreadCount = 1, isFlagged = false)
+        val threadWithCodeAndAttachment =
+            baseThread.copy(
+                latest = baseThread.latest.copy(preview = previewSnippet),
+                hasAttachment = true,
+                attachments = listOf(attachment),
+            )
+
+        var density by mutableStateOf(InboxDensity.DEFAULT)
+        var previewLines by mutableIntStateOf(2)
+
+        composeRule.setContent {
+            MaterialTheme {
+                ThreadRow(
+                    thread = threadWithCodeAndAttachment,
+                    isSelected = false,
+                    isSelectionMode = false,
+                    accountDotColor = null,
+                    showContactPicture = false,
+                    timeFormat = TimeFormatPreference.H24,
+                    swipeLeftAction = SwipeAction.ARCHIVE,
+                    swipeRightAction = SwipeAction.MARK_READ,
+                    hapticsEnabled = false,
+                    onClick = {},
+                    onLongClick = {},
+                    onToggleFlag = {},
+                    onSwipeAction = {},
+                    density = density,
+                    previewLines = previewLines,
+                    onOpenAttachment = { _, _ -> },
+                    onCopyVerificationCode = {},
+                )
+            }
+        }
+
+        val attachmentBadgeDesc = resString(R.string.inbox_attachment_badge)
+
+        // Default mode shows preview, attachment chip, and verification code chip.
+        composeRule.onNodeWithText(previewSnippet, useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("roadmap-q4", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("482910", useUnmergedTree = true).assertIsDisplayed()
+
+        // 0 preview lines omits the snippet text completely.
+        previewLines = 0
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(previewSnippet, useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithText("482910", useUnmergedTree = true).assertIsDisplayed()
+
+        // Compact mode hides attachment chips, shows compact paperclip indicator,
+        // keeps verification code chip visible, and preserves >= 48dp star touch target.
+        density = InboxDensity.COMPACT
+        previewLines = 1
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(previewSnippet, useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("roadmap-q4", useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithContentDescription(attachmentBadgeDesc, useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("482910", useUnmergedTree = true).assertIsDisplayed()
+        composeRule
+            .onNode(isToggleable())
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+    }
+
+    @Test
+    fun burstBundleRow_rendersAcrossInboxDensities() {
+        var density by mutableStateOf(InboxDensity.COMFORTABLE)
+
+        composeRule.setContent {
+            MaterialTheme {
+                BurstBundleRow(
+                    bundle = sampleBurstBundle(unreadCount = 2),
+                    isSelected = false,
+                    isSelectionMode = false,
+                    accountDotColor = null,
+                    timeFormat = TimeFormatPreference.H24,
+                    swipeLeftAction = SwipeAction.ARCHIVE,
+                    swipeRightAction = SwipeAction.MARK_READ,
+                    hapticsEnabled = false,
+                    onClick = {},
+                    onLongClick = {},
+                    onSwipeAction = {},
+                    density = density,
+                )
+            }
+        }
+
+        val comfortableHeight =
+            composeRule
+                .onNode(hasText("GitHub", substring = true) and hasClickAction())
+                .fetchSemanticsNode()
+                .boundsInRoot
+                .height
+
+        density = InboxDensity.COMPACT
+        composeRule.waitForIdle()
+
+        val compactHeight =
+            composeRule
+                .onNode(hasText("GitHub", substring = true) and hasClickAction())
+                .fetchSemanticsNode()
+                .boundsInRoot
+                .height
+
+        assertTrue(
+            "Expected Comfortable BurstBundleRow ($comfortableHeight) to be taller than Compact ($compactHeight)",
+            comfortableHeight > compactHeight,
+        )
     }
 }

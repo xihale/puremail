@@ -28,6 +28,7 @@ import top.xihale.puremail.core.SyncStatus
 import top.xihale.puremail.data.AccountIdentity
 import top.xihale.puremail.data.AutoAdvanceBehavior
 import top.xihale.puremail.data.BodyPrefetchPolicy
+import top.xihale.puremail.data.InboxDensity
 import top.xihale.puremail.data.MailDeliveryMode
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.NotificationTriageAction
@@ -251,6 +252,14 @@ class SettingsViewModel(
 
     fun setTimeFormat(format: TimeFormatPreference) {
         viewModelScope.launch { settingsRepository.setTimeFormat(format) }
+    }
+
+    fun setInboxDensity(density: InboxDensity) {
+        viewModelScope.launch { settingsRepository.setInboxDensity(density) }
+    }
+
+    fun setPreviewLines(lines: Int) {
+        viewModelScope.launch { settingsRepository.setPreviewLines(lines) }
     }
 
     // --- Reading & Actions ---
