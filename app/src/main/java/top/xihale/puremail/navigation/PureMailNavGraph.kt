@@ -67,6 +67,7 @@ import top.xihale.puremail.feature.settings.AppearanceSettingsScreen
 import top.xihale.puremail.feature.settings.BackupImportDialogs
 import top.xihale.puremail.feature.settings.BackupSettingsScreen
 import top.xihale.puremail.feature.settings.BlockedSendersScreen
+import top.xihale.puremail.feature.settings.ComposeSettingsScreen
 import top.xihale.puremail.feature.settings.HelpDiagnosticsScreen
 import top.xihale.puremail.feature.settings.IdentitySettingsScreen
 import top.xihale.puremail.feature.settings.InboxRuleEditorScreen
@@ -227,6 +228,9 @@ sealed interface Route {
 
     @Serializable
     data object SettingsReading : Route
+
+    @Serializable
+    data object SettingsCompose : Route
 
     @Serializable
     data object SettingsNotifications : Route
@@ -1210,6 +1214,7 @@ fun PureMailRouteContent(
                     onOpenAccounts = { onNavigate(Route.SettingsAccounts) },
                     onOpenAppearance = { onNavigate(Route.SettingsAppearance) },
                     onOpenReading = { onNavigate(Route.SettingsReading) },
+                    onOpenCompose = { onNavigate(Route.SettingsCompose) },
                     onOpenNotifications = { onNavigate(Route.SettingsNotifications) },
                     onOpenPushRelay = { onNavigate(Route.SettingsPushRelay) },
                     onOpenAccessibility = { onNavigate(Route.SettingsAccessibility) },
@@ -1349,6 +1354,17 @@ fun PureMailRouteContent(
                     mailRepository = mailRepository,
                     settingsRepository = settingsRepository,
                     onNavigateBack = onNavigateBack,
+                    viewModel = settingsViewModel,
+                )
+            }
+
+            Route.SettingsCompose -> {
+                val settingsViewModel = rememberActivitySettingsViewModel(mailRepository, settingsRepository, settingsViewModelOwner)
+                ComposeSettingsScreen(
+                    mailRepository = mailRepository,
+                    settingsRepository = settingsRepository,
+                    onNavigateBack = onNavigateBack,
+                    onOpenTemplates = { onNavigate(Route.SettingsTemplates) },
                     viewModel = settingsViewModel,
                 )
             }

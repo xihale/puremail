@@ -49,12 +49,15 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.flow.StateFlow
 import top.xihale.puremail.R
 import top.xihale.puremail.core.ThreadSummary
+import top.xihale.puremail.data.InboxDensity
+import top.xihale.puremail.data.SettingsRepository
 import top.xihale.puremail.data.SwipeAction
 import top.xihale.puremail.data.TimeFormatPreference
 import top.xihale.puremail.theme.LocalIs24HourClock
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.StationeryMinTouchTarget
 import top.xihale.puremail.ui.components.StationeryPaperCard
+import top.xihale.puremail.ui.components.resolveInboxListDensityMetrics
 import top.xihale.puremail.ui.haptics.rememberPureMailHaptics
 import top.xihale.puremail.ui.icons.Alarm
 import top.xihale.puremail.ui.icons.FilterList
@@ -199,10 +202,13 @@ internal fun SnoozedThreadCard(
     onUnsnooze: () -> Unit,
     onSwipeAction: (SwipeAction) -> Unit,
     modifier: Modifier = Modifier,
+    density: InboxDensity = InboxDensity.DEFAULT,
+    previewLines: Int = SettingsRepository.DEFAULT_PREVIEW_LINES,
     isActiveDetail: Boolean = false,
     isPermanentDelete: Boolean = false,
 ) {
     val haptics = rememberPureMailHaptics(enabled = hapticsEnabled)
+    val densityMetrics = resolveInboxListDensityMetrics(density = density, previewLines = previewLines)
 
     val unknownSender = stringResource(R.string.inbox_unknown_sender)
     val todayLabel = stringResource(R.string.snoozed_today)
@@ -295,7 +301,10 @@ internal fun SnoozedThreadCard(
                 modifier =
                     Modifier
                         .fillMaxWidth()
-                        .padding(OpenMailboxSpacing.lg),
+                        .padding(
+                            horizontal = OpenMailboxSpacing.lg,
+                            vertical = densityMetrics.verticalPadding,
+                        ),
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -374,18 +383,18 @@ internal fun SnoozedThreadCard(
                     overflow = TextOverflow.Ellipsis,
                 )
 
-                if (computed.preview.isNotBlank()) {
+                if (densityMetrics.showPreview && computed.preview.isNotBlank()) {
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
                         text = computed.preview,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
+                        maxLines = densityMetrics.previewLines,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
 
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(if (density == InboxDensity.COMPACT) 8.dp else 12.dp))
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),

@@ -738,6 +738,7 @@
     <string name="settings_theme_dark">深色</string>
     <string name="settings_theme_pure_dark">纯黑深色</string>
     <string name="settings_appearance_dynamic_suffix">%1$s · 动态取色</string>
+    <string name="settings_appearance_hub_subtitle">%1$s · 列表密度、分类与头像</string>
     <string name="settings_notifications_off">已关闭</string>
     <string name="settings_notifications_on_push">已开启 · 后台推送运行中</string>
     <string name="settings_notifications_on_periodic_interval">已开启 · 每 %1$d 分钟</string>
@@ -748,8 +749,10 @@
     <string name="settings_accounts_empty_subtitle">添加你的第一个邮箱账号</string>
     <string name="settings_section_preferences">偏好设置</string>
     <string name="settings_appearance_title">外观</string>
-    <string name="settings_reading_title">阅读与操作</string>
-    <string name="settings_reading_subtitle">远程图片、收件箱分类、滑动手势</string>
+    <string name="settings_reading_title">阅读与滑动</string>
+    <string name="settings_reading_subtitle">远程图片、滑动手势、自动前进与确认</string>
+    <string name="settings_compose_title">撰写与发送</string>
+    <string name="settings_compose_subtitle">默认回复、撤销发送、联系人与模板</string>
     <string name="settings_notifications_title">通知</string>
     <string name="settings_section_system">系统</string>
     <string name="settings_security_title">安全与隐私</string>
@@ -852,12 +855,10 @@
     <string name="settings_appearance_pure_dark_subtitle">深色模式下纯黑背景</string>
     <string name="settings_appearance_section_inbox_list">收件箱列表</string>
     <string name="settings_appearance_list_density_title">列表密度</string>
-    <string name="settings_appearance_list_density_dialog">列表密度</string>
     <string name="settings_appearance_density_comfortable">宽松</string>
     <string name="settings_appearance_density_default">默认</string>
     <string name="settings_appearance_density_compact">紧凑</string>
     <string name="settings_appearance_preview_lines_title">预览行数</string>
-    <string name="settings_appearance_preview_lines_dialog">预览行数</string>
     <string name="settings_appearance_preview_lines_off">关闭</string>
     <string name="settings_appearance_preview_sender_1">林晓</string>
     <string name="settings_appearance_preview_subject_1">Q4 路线图评审</string>
@@ -872,7 +873,7 @@
     <string name="settings_time_format_24h">24 小时制（14:30）</string>
     <string name="settings_reading_swipe_left_dialog">左滑操作</string>
     <string name="settings_reading_swipe_right_dialog">右滑操作</string>
-    <string name="settings_reading_section_privacy_layout">邮件隐私与布局</string>
+    <string name="settings_reading_section_privacy">邮件隐私</string>
     <string name="settings_reading_remote_images_title">加载远程图片</string>
     <string name="settings_reading_remote_images_subtitle">自动加载邮件中的外部图片</string>
     <string name="settings_reading_trusted_image_senders_title">受信任的图片发件人</string>

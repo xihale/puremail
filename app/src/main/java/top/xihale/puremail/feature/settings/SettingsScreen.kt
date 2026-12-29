@@ -10,6 +10,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lock
@@ -47,7 +48,6 @@ import top.xihale.puremail.ui.components.horizontalCutoutPadding
 import top.xihale.puremail.ui.icons.AccessibilityNew
 import top.xihale.puremail.ui.icons.Backup
 import top.xihale.puremail.ui.icons.CloudSync
-import top.xihale.puremail.ui.icons.Description
 import top.xihale.puremail.ui.icons.HelpOutline
 import top.xihale.puremail.ui.icons.MarkEmailRead
 import top.xihale.puremail.ui.icons.Palette
@@ -72,6 +72,7 @@ fun SettingsScreen(
     onOpenAccessibility: () -> Unit,
     onOpenAbout: () -> Unit,
     modifier: Modifier = Modifier,
+    onOpenCompose: () -> Unit = {},
     onOpenBackup: () -> Unit = {},
     onOpenSecurity: () -> Unit = {},
     onOpenStorage: () -> Unit = {},
@@ -85,7 +86,6 @@ fun SettingsScreen(
         ),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    val templates by mailRepository.templates.collectAsStateWithLifecycle()
     val inboxRules by mailRepository.inboxRules.collectAsStateWithLifecycle()
     LaunchedEffect(mailRepository) {
         runSuspendCatching { mailRepository.refreshInboxRules() }
@@ -110,12 +110,14 @@ fun SettingsScreen(
                 }
             }
         }
-    val appearanceSubtitle =
+    val themeSummary =
         if (state.settings.dynamicColor) {
             stringResource(R.string.settings_appearance_dynamic_suffix, themeLabel)
         } else {
             themeLabel
         }
+    val appearanceSubtitle =
+        stringResource(R.string.settings_appearance_hub_subtitle, themeSummary)
     val notificationsSubtitle =
         when {
             !state.settings.notificationsEnabled -> {
@@ -187,59 +189,44 @@ fun SettingsScreen(
             ) {
                 SectionHeader(stringResource(R.string.settings_section_mail))
                 SectionCard(
-                    itemCount = 2,
+                    itemCount = 1,
                     containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                ) { index ->
-                    when (index) {
-                        0 -> {
-                            SectionItem(
-                                title = stringResource(R.string.settings_accounts_title),
-                                subtitle =
-                                    if (state.accounts.isEmpty()) {
-                                        stringResource(R.string.settings_accounts_empty_subtitle)
-                                    } else {
-                                        state.accounts.joinToString(", ") { it.email }
-                                    },
-                                icon = Icons.Rounded.AccountCircle,
-                                showIconBadge = true,
-                                badgeText =
-                                    if (authIssuesCount > 0) {
-                                        pluralStringResource(R.plurals.settings_accounts_reconnect_badge, authIssuesCount, authIssuesCount)
-                                    } else {
-                                        state.accounts.size.toString()
-                                    },
-                                badgeContainerColor =
-                                    if (authIssuesCount > 0) {
-                                        MaterialTheme.colorScheme.errorContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.secondaryContainer
-                                    },
-                                badgeContentColor =
-                                    if (authIssuesCount > 0) {
-                                        MaterialTheme.colorScheme.onErrorContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.onSecondaryContainer
-                                    },
-                                onClick = onOpenAccounts,
-                            )
-                        }
-
-                        else -> {
-                            SectionItem(
-                                title = stringResource(R.string.settings_templates_title),
-                                subtitle = stringResource(R.string.settings_templates_subtitle),
-                                icon = Icons.Rounded.Description,
-                                showIconBadge = true,
-                                badgeText = if (templates.isNotEmpty()) templates.size.toString() else null,
-                                onClick = onOpenTemplates,
-                            )
-                        }
-                    }
+                ) {
+                    SectionItem(
+                        title = stringResource(R.string.settings_accounts_title),
+                        subtitle =
+                            if (state.accounts.isEmpty()) {
+                                stringResource(R.string.settings_accounts_empty_subtitle)
+                            } else {
+                                state.accounts.joinToString(", ") { it.email }
+                            },
+                        icon = Icons.Rounded.AccountCircle,
+                        showIconBadge = true,
+                        badgeText =
+                            if (authIssuesCount > 0) {
+                                pluralStringResource(R.plurals.settings_accounts_reconnect_badge, authIssuesCount, authIssuesCount)
+                            } else {
+                                state.accounts.size.toString()
+                            },
+                        badgeContainerColor =
+                            if (authIssuesCount > 0) {
+                                MaterialTheme.colorScheme.errorContainer
+                            } else {
+                                MaterialTheme.colorScheme.secondaryContainer
+                            },
+                        badgeContentColor =
+                            if (authIssuesCount > 0) {
+                                MaterialTheme.colorScheme.onErrorContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSecondaryContainer
+                            },
+                        onClick = onOpenAccounts,
+                    )
                 }
 
                 SectionHeader(stringResource(R.string.settings_section_preferences))
                 SectionCard(
-                    itemCount = 5,
+                    itemCount = 6,
                     containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                 ) { index ->
                     when (index) {
@@ -265,6 +252,16 @@ fun SettingsScreen(
 
                         2 -> {
                             SectionItem(
+                                title = stringResource(R.string.settings_compose_title),
+                                subtitle = stringResource(R.string.settings_compose_subtitle),
+                                icon = Icons.AutoMirrored.Rounded.Send,
+                                showIconBadge = true,
+                                onClick = onOpenCompose,
+                            )
+                        }
+
+                        3 -> {
+                            SectionItem(
                                 title = stringResource(R.string.settings_inbox_rules_title),
                                 subtitle = stringResource(R.string.settings_inbox_rules_subtitle),
                                 icon = Icons.Rounded.Tune,
@@ -274,7 +271,7 @@ fun SettingsScreen(
                             )
                         }
 
-                        3 -> {
+                        4 -> {
                             SectionItem(
                                 title = stringResource(R.string.settings_notifications_title),
                                 subtitle = notificationsSubtitle,

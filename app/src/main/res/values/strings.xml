@@ -738,6 +738,7 @@
     <string name="settings_theme_dark">Dark</string>
     <string name="settings_theme_pure_dark">Pure Dark</string>
     <string name="settings_appearance_dynamic_suffix">%1$s · Dynamic Color</string>
+    <string name="settings_appearance_hub_subtitle">%1$s · Density, categories &amp; avatars</string>
     <string name="settings_notifications_off">Off</string>
     <string name="settings_notifications_on_push">On · Background push active</string>
     <string name="settings_notifications_on_periodic_interval">On · Every %1$d min</string>
@@ -748,8 +749,10 @@
     <string name="settings_accounts_empty_subtitle">Add your first email account</string>
     <string name="settings_section_preferences">Preferences</string>
     <string name="settings_appearance_title">Appearance</string>
-    <string name="settings_reading_title">Reading &amp; Actions</string>
-    <string name="settings_reading_subtitle">Remote images, categories, swipe gestures</string>
+    <string name="settings_reading_title">Reading &amp; Swipes</string>
+    <string name="settings_reading_subtitle">Remote images, swipes, auto-advance &amp; confirmations</string>
+    <string name="settings_compose_title">Compose &amp; Sending</string>
+    <string name="settings_compose_subtitle">Default reply, undo send, contacts &amp; templates</string>
     <string name="settings_notifications_title">Notifications</string>
     <string name="settings_section_system">System</string>
     <string name="settings_security_title">Security &amp; Privacy</string>
@@ -852,12 +855,10 @@
     <string name="settings_appearance_pure_dark_subtitle">Pure black in dark mode</string>
     <string name="settings_appearance_section_inbox_list">Inbox list</string>
     <string name="settings_appearance_list_density_title">List density</string>
-    <string name="settings_appearance_list_density_dialog">List density</string>
     <string name="settings_appearance_density_comfortable">Comfortable</string>
     <string name="settings_appearance_density_default">Default</string>
     <string name="settings_appearance_density_compact">Compact</string>
     <string name="settings_appearance_preview_lines_title">Preview lines</string>
-    <string name="settings_appearance_preview_lines_dialog">Preview lines</string>
     <string name="settings_appearance_preview_lines_off">Off</string>
     <string name="settings_appearance_preview_sender_1">Alex Lin</string>
     <string name="settings_appearance_preview_subject_1">Q4 roadmap review</string>
@@ -872,7 +873,7 @@
     <string name="settings_time_format_24h">24-hour (14:30)</string>
     <string name="settings_reading_swipe_left_dialog">Swipe left action</string>
     <string name="settings_reading_swipe_right_dialog">Swipe right action</string>
-    <string name="settings_reading_section_privacy_layout">Message privacy &amp; layout</string>
+    <string name="settings_reading_section_privacy">Message privacy</string>
     <string name="settings_reading_remote_images_title">Load remote images</string>
     <string name="settings_reading_remote_images_subtitle">Automatically load external images in messages</string>
     <string name="settings_reading_trusted_image_senders_title">Trusted image senders</string>
