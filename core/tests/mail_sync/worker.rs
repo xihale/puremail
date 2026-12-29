@@ -45,6 +45,7 @@ fn a_summary_shows_the_preview_the_server_made() {
         preview: Some("Lunch\r\n at noon?".into()),
         has_attachment: Some(false),
         has_calendar: None,
+        body_parts: None,
     });
     assert_eq!(message.headers.preview.as_deref(), Some("Lunch at noon?"));
     assert_eq!(message.headers.subject.as_deref(), Some("Hi"));
@@ -415,6 +416,7 @@ impl MailboxSyncClient for FakeImap {
                 preview: Some("preview".into()),
                 has_attachment: Some(false),
                 has_calendar: None,
+                body_parts: None,
             })
             .collect())
     }
@@ -795,6 +797,7 @@ async fn e2e_search_unseen_failure_surfaces_gap_then_clears_on_recovery() {
         preview: Some("recent".into()),
         has_attachment: Some(false),
         has_calendar: None,
+        body_parts: None,
     });
     store.insert_messages("alice", inbox.id, &[seed]).unwrap();
 
@@ -1316,6 +1319,7 @@ struct MockImapStats {
     raw_fetches: usize,
 }
 
+#[derive(Clone)]
 struct MockImapMessage {
     raw: Vec<u8>,
     bodystructure_reply: String,
@@ -1630,6 +1634,7 @@ fn seed_email_for_attachment_test(
         preview: None,
         has_attachment: Some(true),
         has_calendar: None,
+        body_parts: None,
     });
     store.insert_messages("alice", inbox.id, &[seed]).unwrap();
     let email_id = store
@@ -2190,6 +2195,9 @@ Content-Transfer-Encoding: 8bit\r\n\r\n"
     let seq_elapsed = seq_start.elapsed();
     let seq_stats = seq_client.finish().await;
 
+    // Clear persisted BODYSTRUCTURE so the batched comparison starts cold like seq_client.
+    store.delete_bodystructure(email_id).unwrap();
+
     let mut batch_messages = std::collections::HashMap::new();
     batch_messages.insert(
         uid,
@@ -2427,6 +2435,7 @@ Content-Type: multipart/mixed; boundary=\"e\"\r\n\r\n\
     assert_eq!(max_size_client.raw_calls, 0);
 
     // 2. Auth error propagates out of save_attachments_with.
+    store.delete_bodystructure(email_id).unwrap();
     let dir_auth = temp_attachment_dir("batch-auth");
     let mut auth_client = StubAttachmentClient {
         bs_result: Some(Err(Error::Auth)),
@@ -2923,6 +2932,7 @@ async fn non_inbox_skipped_status_runs_search_unseen_only_when_local_total_less_
         preview: Some("recent".into()),
         has_attachment: Some(false),
         has_calendar: None,
+        body_parts: None,
     });
     store.insert_messages("alice", sent.id, &[seed]).unwrap();
 
@@ -2986,6 +2996,7 @@ async fn locate_on_server_groups_by_mailbox_batches_searches_and_preserves_dupli
             preview: None,
             has_attachment: Some(false),
             has_calendar: None,
+            body_parts: None,
         });
         store.insert_messages("alice", mailbox_id, &[msg]).unwrap();
     };
@@ -3140,6 +3151,7 @@ async fn locate_on_server_handles_edge_cases_and_throttles_via_bg_blocking() {
         preview: None,
         has_attachment: Some(false),
         has_calendar: None,
+        body_parts: None,
     });
     let msg_without_mid = fetched_message(FetchedSummary {
         uid: 1002,
@@ -3151,6 +3163,7 @@ async fn locate_on_server_handles_edge_cases_and_throttles_via_bg_blocking() {
         preview: None,
         has_attachment: Some(false),
         has_calendar: None,
+        body_parts: None,
     });
     store
         .insert_messages("alice", inbox.id, &[msg_with_mid, msg_without_mid])
@@ -3335,6 +3348,7 @@ async fn benchmark_locate_on_server_100_unresolved_across_5_mailboxes() {
                 preview: None,
                 has_attachment: Some(false),
                 has_calendar: None,
+                body_parts: None,
             }));
             uids_by_mailbox
                 .entry(mb.remote_name.clone())
@@ -3447,6 +3461,7 @@ fn seed_cached_mailbox_with_older_uids(
             preview: None,
             has_attachment: Some(false),
             has_calendar: None,
+            body_parts: None,
         }));
     }
     // Optional unfetched older messages on the server (so server_total > local_uids.len()).
@@ -3491,6 +3506,7 @@ fn seed_cached_mailbox_with_older_uids(
             preview: None,
             has_attachment: Some(false),
             has_calendar: None,
+            body_parts: None,
         }));
     }
     store
@@ -4319,6 +4335,7 @@ async fn remote_search_yields_to_fetch_body_and_drain_operations_between_folders
         preview: Some("cached".into()),
         has_attachment: Some(false),
         has_calendar: None,
+        body_parts: None,
     });
     store
         .insert_messages("alice", inbox.id, &[cached_msg])
@@ -4963,6 +4980,7 @@ fn emit_pending_saved_drafts_offloads_to_bg_blocking_and_preserves_order() {
             preview: None,
             has_attachment: Some(false),
             has_calendar: None,
+            body_parts: None,
         });
         store.insert_messages("alice", drafts.id, &[msg]).unwrap();
     }
@@ -5691,6 +5709,7 @@ fn ingest_fetched_summaries_ignores_deleted_uids_and_tracks_duplicates() {
         preview: None,
         has_attachment: Some(false),
         has_calendar: None,
+        body_parts: None,
     };
 
     let (messages, rejected) = ingest_fetched_summaries(
@@ -6467,4 +6486,458 @@ fn auto_route_muted_threads_archives_or_unmutes_on_direct_address_and_handles_no
         )
         .unwrap();
     assert!(inbox2_threads.threads.is_empty());
+}
+
+#[test]
+fn ingest_fetched_summaries_persists_bodystructure_only_for_eligible_messages() {
+    let (store, _events, inbox, _) = setup_fake_sync();
+    let parts = vec![
+        BodyPart {
+            section: "1".into(),
+            transfer_encoding: "7bit".into(),
+            mime_type: "text/plain".into(),
+            charset: Some("utf-8".into()),
+            disposition: None,
+            filename: None,
+            content_id: None,
+            octets: 20,
+            is_attachment: false,
+        },
+        BodyPart {
+            section: "2".into(),
+            transfer_encoding: "base64".into(),
+            mime_type: "application/pdf".into(),
+            charset: None,
+            disposition: Some("attachment".into()),
+            filename: Some("doc.pdf".into()),
+            content_id: None,
+            octets: 200_000,
+            is_attachment: true,
+        },
+    ];
+    let text_only_part = vec![BodyPart {
+        section: "1".into(),
+        transfer_encoding: "7bit".into(),
+        mime_type: "text/plain".into(),
+        charset: Some("utf-8".into()),
+        disposition: None,
+        filename: None,
+        content_id: None,
+        octets: 20,
+        is_attachment: false,
+    }];
+
+    let summaries = vec![
+        // Small text email (<= 128 KB, no attachments) -> must NOT persist.
+        FetchedSummary {
+            uid: 701,
+            flags: mail_model::Flags::default(),
+            internal_date: Some(1_700_000_001_000),
+            size: 16 * 1024,
+            header: b"Message-ID: <small@example.com>\r\nSubject: Small\r\n\r\n".to_vec(),
+            text: Vec::new(),
+            preview: None,
+            has_attachment: Some(false),
+            has_calendar: Some(false),
+            body_parts: Some(text_only_part.clone()),
+        },
+        // Large email (> 128 KB) -> MUST persist.
+        FetchedSummary {
+            uid: 702,
+            flags: mail_model::Flags::default(),
+            internal_date: Some(1_700_000_002_000),
+            size: (SELECTIVE_BODY_FETCH_THRESHOLD_BYTES as u32) + 1024,
+            header: b"Message-ID: <large@example.com>\r\nSubject: Large\r\n\r\n".to_vec(),
+            text: Vec::new(),
+            preview: None,
+            has_attachment: Some(false),
+            has_calendar: Some(false),
+            body_parts: Some(text_only_part.clone()),
+        },
+        // Unknown size (0) -> MUST persist.
+        FetchedSummary {
+            uid: 703,
+            flags: mail_model::Flags::default(),
+            internal_date: Some(1_700_000_003_000),
+            size: 0,
+            header: b"Message-ID: <zero@example.com>\r\nSubject: Zero\r\n\r\n".to_vec(),
+            text: Vec::new(),
+            preview: None,
+            has_attachment: Some(false),
+            has_calendar: Some(false),
+            body_parts: Some(text_only_part.clone()),
+        },
+        // Small email WITH attachment -> MUST persist.
+        FetchedSummary {
+            uid: 704,
+            flags: mail_model::Flags::default(),
+            internal_date: Some(1_700_000_004_000),
+            size: 32 * 1024,
+            header: b"Message-ID: <att@example.com>\r\nSubject: Att\r\n\r\n".to_vec(),
+            text: Vec::new(),
+            preview: None,
+            has_attachment: Some(true),
+            has_calendar: Some(false),
+            body_parts: Some(parts.clone()),
+        },
+    ];
+
+    ingest_fetched_summaries(&store, "alice", inbox.id, summaries).unwrap();
+    let uid_map = store
+        .email_id_map_for_uids(inbox.id, &[701, 702, 703, 704])
+        .unwrap();
+
+    assert_eq!(store.bodystructure(uid_map[&701]).unwrap(), None);
+    assert_eq!(
+        store.bodystructure(uid_map[&702]).unwrap(),
+        Some(text_only_part.clone())
+    );
+    assert_eq!(
+        store.bodystructure(uid_map[&703]).unwrap(),
+        Some(text_only_part)
+    );
+    assert_eq!(store.bodystructure(uid_map[&704]).unwrap(), Some(parts));
+}
+
+#[tokio::test]
+async fn persisted_bodystructure_skips_imap_round_trip_on_worker_direct_and_restart_opens() {
+    struct StatelessDirectClient {
+        messages: Arc<std::collections::HashMap<u32, MockImapMessage>>,
+        stats: Arc<tokio::sync::Mutex<MockImapStats>>,
+        session: Option<proto_imap::StreamImapSession<tokio::io::DuplexStream>>,
+        servers: Vec<tokio::task::JoinHandle<()>>,
+    }
+
+    impl StatelessDirectClient {
+        async fn ensure_session(
+            &mut self,
+        ) -> &mut proto_imap::StreamImapSession<tokio::io::DuplexStream> {
+            if self.session.is_none() {
+                let (session, handle) =
+                    spawn_mock_imap_connection(self.messages.clone(), self.stats.clone()).await;
+                self.session = Some(session);
+                self.servers.push(handle);
+            }
+            self.session.as_mut().unwrap()
+        }
+
+        async fn finish(mut self) -> MockImapStats {
+            self.session = None;
+            for handle in self.servers {
+                handle.await.unwrap();
+            }
+            let mut guard = self.stats.lock().await;
+            std::mem::take(&mut *guard)
+        }
+    }
+
+    impl BodyFetchClient for StatelessDirectClient {
+        async fn fetch_body_structure_with_timeout(
+            &mut self,
+            _remote_name: &str,
+            uid: u32,
+            timeout: Duration,
+        ) -> Result<Option<Vec<BodyPart>>> {
+            self.ensure_session()
+                .await
+                .fetch_body_structure_with_timeout(uid, timeout)
+                .await
+        }
+
+        async fn fetch_sections_with_timeout(
+            &mut self,
+            _remote_name: &str,
+            uid: u32,
+            sections: &[&str],
+            timeout: Duration,
+        ) -> Result<HashMap<String, Result<Vec<u8>>>> {
+            self.ensure_session()
+                .await
+                .fetch_sections_with_timeout(uid, sections, timeout)
+                .await
+        }
+
+        async fn fetch_raw_with_timeout(
+            &mut self,
+            _remote_name: &str,
+            uid: u32,
+            timeout: Duration,
+        ) -> Result<Vec<u8>> {
+            self.ensure_session()
+                .await
+                .fetch_raw_with_timeout(uid, timeout)
+                .await
+        }
+    }
+
+    let (store, events, inbox, _) = setup_fake_sync();
+    let header_worker = b"From: a@example.com\r\nTo: alice@example.com\r\nSubject: Worker Large\r\nMessage-ID: <worker-large@example.com>\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=\"mix\"\r\n\r\n";
+    let header_direct = b"From: a@example.com\r\nTo: alice@example.com\r\nSubject: Direct Large\r\nMessage-ID: <direct-large@example.com>\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=\"mix\"\r\n\r\n";
+    let plain_body = "Hello persisted bodystructure!";
+    let pdf_bytes = vec![b'P'; 160 * 1024];
+
+    let synced_parts = vec![
+        BodyPart {
+            section: "1".into(),
+            transfer_encoding: "7bit".into(),
+            mime_type: "text/plain".into(),
+            charset: Some("utf-8".into()),
+            disposition: None,
+            filename: None,
+            content_id: None,
+            octets: plain_body.len() as u32,
+            is_attachment: false,
+        },
+        BodyPart {
+            section: "2".into(),
+            transfer_encoding: "8bit".into(),
+            mime_type: "application/pdf".into(),
+            charset: None,
+            disposition: Some("attachment".into()),
+            filename: Some("report.pdf".into()),
+            content_id: None,
+            octets: pdf_bytes.len() as u32,
+            is_attachment: true,
+        },
+    ];
+
+    let total_size = (header_worker.len() + plain_body.len() + pdf_bytes.len()) as u32;
+    ingest_fetched_summaries(
+        &store,
+        "alice",
+        inbox.id,
+        vec![
+            FetchedSummary {
+                uid: 801,
+                flags: mail_model::Flags::default(),
+                internal_date: Some(1_700_000_010_000),
+                size: total_size,
+                header: header_worker.to_vec(),
+                text: Vec::new(),
+                preview: None,
+                has_attachment: Some(true),
+                has_calendar: Some(false),
+                body_parts: Some(synced_parts.clone()),
+            },
+            FetchedSummary {
+                uid: 802,
+                flags: mail_model::Flags::default(),
+                internal_date: Some(1_700_000_020_000),
+                size: total_size,
+                header: header_direct.to_vec(),
+                text: Vec::new(),
+                preview: None,
+                has_attachment: Some(true),
+                has_calendar: Some(false),
+                body_parts: Some(synced_parts),
+            },
+        ],
+    )
+    .unwrap();
+    let uid_map = store.email_id_map_for_uids(inbox.id, &[801, 802]).unwrap();
+    let worker_email_id = uid_map[&801];
+    let direct_email_id = uid_map[&802];
+
+    let mut messages = std::collections::HashMap::new();
+    messages.insert(
+        801,
+        MockImapMessage {
+            raw: Vec::new(),
+            bodystructure_reply: String::new(),
+            sections: std::collections::HashMap::from([
+                ("HEADER".to_owned(), header_worker.to_vec()),
+                ("1".to_owned(), plain_body.as_bytes().to_vec()),
+                ("2".to_owned(), pdf_bytes.clone()),
+            ]),
+        },
+    );
+    messages.insert(
+        802,
+        MockImapMessage {
+            raw: Vec::new(),
+            bodystructure_reply: String::new(),
+            sections: std::collections::HashMap::from([
+                ("HEADER".to_owned(), header_direct.to_vec()),
+                ("1".to_owned(), plain_body.as_bytes().to_vec()),
+                ("2".to_owned(), pdf_bytes.clone()),
+            ]),
+        },
+    );
+
+    // 1. Worker path (fresh client, empty in-memory cache) -> 0 BODYSTRUCTURE, 1 section fetch.
+    let mut worker_client = spawn_mock_imap_server(messages.clone()).await;
+    let rendered = fetch_body_with(
+        &mut worker_client,
+        &store,
+        &events,
+        worker_email_id,
+        SELECTIVE_BODY_FETCH_THRESHOLD_BYTES,
+    )
+    .await
+    .unwrap();
+    assert_eq!(rendered.text, plain_body);
+    assert_eq!(rendered.attachments.len(), 1);
+    let worker_stats = worker_client.finish().await;
+    assert_eq!(worker_stats.bodystructure_fetches, 0);
+    assert_eq!(worker_stats.section_fetches, 1);
+    assert_eq!(worker_stats.raw_fetches, 0);
+
+    // 2. Direct path (stateless DirectBodyFetchClient equivalent, no in-memory cache) -> 0 BODYSTRUCTURE, 1 section fetch.
+    let mut direct_client = StatelessDirectClient {
+        messages: Arc::new(messages.clone()),
+        stats: Arc::new(tokio::sync::Mutex::new(MockImapStats::default())),
+        session: None,
+        servers: Vec::new(),
+    };
+    let direct_rendered = fetch_body_with(
+        &mut direct_client,
+        &store,
+        &events,
+        direct_email_id,
+        SELECTIVE_BODY_FETCH_THRESHOLD_BYTES,
+    )
+    .await
+    .unwrap();
+    assert_eq!(direct_rendered.text, plain_body);
+    let direct_stats = direct_client.finish().await;
+    assert_eq!(direct_stats.bodystructure_fetches, 0);
+    assert_eq!(direct_stats.section_fetches, 1);
+    assert_eq!(direct_stats.raw_fetches, 0);
+
+    // 3. Re-created client (simulating app restart / attachment download after busy-worker open)
+    //    downloads attachment with 0 BODYSTRUCTURE fetches.
+    let mut restarted_client = spawn_mock_imap_server(messages).await;
+    let dir = temp_attachment_dir("persisted-after-direct-open");
+    let saved_path = save_attachment_with(&mut restarted_client, &store, direct_email_id, 0, &dir)
+        .await
+        .unwrap();
+    let restart_stats = restarted_client.finish().await;
+    assert_eq!(std::fs::read(&saved_path).unwrap(), pdf_bytes);
+    assert_eq!(restart_stats.bodystructure_fetches, 0);
+    assert_eq!(restart_stats.section_fetches, 1);
+    assert_eq!(restart_stats.raw_fetches, 0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn premigration_miss_persists_bodystructure_and_stale_persisted_clears_on_fallback() {
+    let (store, events, inbox, _) = setup_fake_sync();
+    let header = b"From: a@example.com\r\nTo: alice@example.com\r\nSubject: Premig\r\nMessage-ID: <premig@example.com>\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=\"mix\"\r\n\r\n";
+    let plain_body = "Pre-migration body";
+    let pdf_bytes = vec![b'Q'; 160 * 1024];
+    let total_size = (header.len() + plain_body.len() + pdf_bytes.len()) as u32;
+
+    // 1. Pre-migration email: no email_bodystructure row initially.
+    let premig_id = seed_uncached_email_with_size(&store, &inbox, 901, header, total_size);
+    assert_eq!(store.bodystructure(premig_id).unwrap(), None);
+
+    let bs = format!(
+        "((\"TEXT\" \"PLAIN\" (\"CHARSET\" \"UTF-8\") NIL NIL \"7BIT\" {} 1 NIL NIL NIL NIL)\
+        (\"APPLICATION\" \"PDF\" (\"NAME\" \"old.pdf\") NIL NIL \"8BIT\" {} NIL (\"ATTACHMENT\" (\"FILENAME\" \"old.pdf\")) NIL NIL) \
+        \"MIXED\" (\"BOUNDARY\" \"mix\") NIL NIL NIL)",
+        plain_body.len(),
+        pdf_bytes.len(),
+    );
+
+    let mut messages = std::collections::HashMap::new();
+    messages.insert(
+        901,
+        MockImapMessage {
+            raw: Vec::new(),
+            bodystructure_reply: bs,
+            sections: std::collections::HashMap::from([
+                ("HEADER".to_owned(), header.to_vec()),
+                ("1".to_owned(), plain_body.as_bytes().to_vec()),
+                ("2".to_owned(), pdf_bytes.clone()),
+            ]),
+        },
+    );
+
+    // First open fetches BODYSTRUCTURE once and persists it to SQLite.
+    let mut first_client = spawn_mock_imap_server(messages.clone()).await;
+    let body = fetch_body_with(
+        &mut first_client,
+        &store,
+        &events,
+        premig_id,
+        SELECTIVE_BODY_FETCH_THRESHOLD_BYTES,
+    )
+    .await
+    .unwrap();
+    assert_eq!(body.text, plain_body);
+    let first_stats = first_client.finish().await;
+    assert_eq!(first_stats.bodystructure_fetches, 1);
+    assert_eq!(first_stats.section_fetches, 1);
+    assert!(store.bodystructure(premig_id).unwrap().is_some());
+
+    // Fresh client (simulating restart) downloads attachment with 0 BODYSTRUCTURE fetches.
+    let mut second_client = spawn_mock_imap_server(messages).await;
+    let dir = temp_attachment_dir("premig-attachment-reuse");
+    let saved_path = save_attachment_with(&mut second_client, &store, premig_id, 0, &dir)
+        .await
+        .unwrap();
+    let second_stats = second_client.finish().await;
+    assert_eq!(std::fs::read(&saved_path).unwrap(), pdf_bytes);
+    assert_eq!(second_stats.bodystructure_fetches, 0);
+    assert_eq!(second_stats.section_fetches, 1);
+    let _ = std::fs::remove_dir_all(&dir);
+
+    // 2. Stale persisted BODYSTRUCTURE that fails to match server sections falls back to raw
+    //    and clears the stale row from SQLite.
+    let stale_raw = b"From: a@example.com\r\nTo: alice@example.com\r\nSubject: Stale\r\nMessage-ID: <stale@example.com>\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nRaw fallback text";
+    let stale_id = seed_uncached_email_with_size(&store, &inbox, 902, stale_raw, 256 * 1024);
+    store
+        .save_bodystructure(
+            stale_id,
+            &[BodyPart {
+                section: "9.9".into(), // Does not exist on server
+                transfer_encoding: "7bit".into(),
+                mime_type: "text/plain".into(),
+                charset: Some("utf-8".into()),
+                disposition: None,
+                filename: None,
+                content_id: None,
+                octets: 20,
+                is_attachment: false,
+            }],
+        )
+        .unwrap();
+    assert!(store.bodystructure(stale_id).unwrap().is_some());
+
+    let mut stale_messages = std::collections::HashMap::new();
+    stale_messages.insert(
+        902,
+        MockImapMessage {
+            raw: stale_raw.to_vec(),
+            bodystructure_reply: String::new(),
+            sections: std::collections::HashMap::from([(
+                "HEADER".to_owned(),
+                b"From: a@example.com\r\nSubject: Stale\r\n\r\n".to_vec(),
+            )]),
+        },
+    );
+    let mut stale_client = spawn_mock_imap_server(stale_messages).await;
+    let stale_body = fetch_body_with(
+        &mut stale_client,
+        &store,
+        &events,
+        stale_id,
+        SELECTIVE_BODY_FETCH_THRESHOLD_BYTES,
+    )
+    .await
+    .unwrap();
+    assert_eq!(stale_body.text, "Raw fallback text");
+    let stale_stats = stale_client.finish().await;
+    assert_eq!(stale_stats.bodystructure_fetches, 0);
+    assert_eq!(stale_stats.section_fetches, 1);
+    assert_eq!(stale_stats.raw_fetches, 1);
+    assert_eq!(
+        store.bodystructure(stale_id).unwrap(),
+        None,
+        "stale persisted BODYSTRUCTURE must be cleared after triggering raw fallback"
+    );
+
+    // 3. UIDVALIDITY reset clears email_bodystructure rows for that mailbox.
+    reset_mailbox_uidvalidity(&store, "alice", inbox.id, Some(999)).unwrap();
+    assert_eq!(store.bodystructure(premig_id).unwrap(), None);
 }

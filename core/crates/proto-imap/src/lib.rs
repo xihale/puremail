@@ -101,6 +101,7 @@ pub struct FetchedSummary {
     pub preview: Option<String>,
     pub has_attachment: Option<bool>,
     pub has_calendar: Option<bool>,
+    pub body_parts: Option<Vec<BodyPart>>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -109,18 +110,7 @@ pub struct FlagUpdate {
     pub flags: Flags,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BodyPart {
-    pub section: String,
-    pub transfer_encoding: String,
-    pub mime_type: String,
-    pub charset: Option<String>,
-    pub disposition: Option<String>,
-    pub filename: Option<String>,
-    pub content_id: Option<String>,
-    pub octets: u32,
-    pub is_attachment: bool,
-}
+pub use mail_model::BodyPart;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct SelectedMailbox {
@@ -1061,6 +1051,7 @@ impl ImapConnection {
                     preview: None,
                     has_attachment: fetch.bodystructure().map(body_structure_has_attachment),
                     has_calendar: fetch.bodystructure().map(body_structure_has_calendar),
+                    body_parts: fetch.bodystructure().and_then(body_structure_parts),
                 })
             })
             .collect();
@@ -2341,6 +2332,7 @@ fn add_to_summaries(
             preview: None,
             has_attachment: None,
             has_calendar: None,
+            body_parts: None,
         });
         index
     });
@@ -2363,6 +2355,7 @@ fn add_to_summaries(
             AttributeValue::BodyStructure(structure) => {
                 summary.has_attachment = Some(body_structure_has_attachment(structure));
                 summary.has_calendar = Some(body_structure_has_calendar(structure));
+                summary.body_parts = body_structure_parts(structure);
             }
             AttributeValue::BodySection {
                 section: Some(SectionPath::Full(MessageSection::Header)),
@@ -3350,6 +3343,7 @@ mod regression_tests {
             preview: None,
             has_attachment: None,
             has_calendar: None,
+            body_parts: None,
         }];
         fetch_whole_texts_on_session(&mut session, &mut poisoned, &mut summaries, 10)
             .await
@@ -3910,5 +3904,117 @@ mod regression_tests {
             inbox_selects, 2,
             "expected one INBOX SELECT during delete and one after failed SELECT: {commands:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn standard_and_preview_summary_fetches_extract_body_parts() {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+        let bodystructure = concat!(
+            "((\"TEXT\" \"PLAIN\" (\"CHARSET\" \"UTF-8\") NIL NIL \"7BIT\" 12 1 NIL NIL NIL NIL)",
+            "(\"APPLICATION\" \"PDF\" (\"NAME\" \"report.pdf\") NIL NIL \"BASE64\" 4096 NIL ",
+            "(\"ATTACHMENT\" (\"FILENAME\" \"report.pdf\")) NIL NIL) ",
+            "\"MIXED\" (\"BOUNDARY\" \"mix\") NIL NIL NIL)"
+        );
+
+        // 1. PREVIEW summary fetch populates body_parts alongside has_attachment/has_calendar.
+        let (client_stream, server_stream) = tokio::io::duplex(64 * 1024);
+        let bs_preview = bodystructure.to_owned();
+        let preview_server = tokio::spawn(async move {
+            let (read_half, mut write_half) = tokio::io::split(server_stream);
+            let mut reader = BufReader::new(read_half);
+            write_half.write_all(b"* OK ready\r\n").await.unwrap();
+            let mut line = String::new();
+            while reader.read_line(&mut line).await.unwrap() > 0 {
+                let trimmed = line.trim().to_owned();
+                let tag = trimmed.split_whitespace().next().unwrap_or("A0").to_owned();
+                if trimmed.contains("UID FETCH") {
+                    let header = b"Subject: Quarterly Report\r\n\r\n";
+                    let response = format!(
+                        "* 1 FETCH (UID 42 FLAGS (\\Seen) RFC822.SIZE 262144 BODYSTRUCTURE {bs_preview} \
+                         BODY[HEADER.FIELDS (MESSAGE-ID IN-REPLY-TO REFERENCES SUBJECT FROM TO CC REPLY-TO DATE CONTENT-TYPE LIST-ID LIST-UNSUBSCRIBE LIST-UNSUBSCRIBE-POST X-MAILER AUTHENTICATION-RESULTS ARC-AUTHENTICATION-RESULTS RECEIVED PRECEDENCE AUTO-SUBMITTED X-AUTORESPONSE-SUPPRESS X-ORIG-SENDER RETURN-PATH SENDER X-SENDER)] {{{}}}\r\n{} PREVIEW \"Attached report\")\r\n{tag} OK done\r\n",
+                        header.len(),
+                        std::str::from_utf8(header).unwrap(),
+                    );
+                    write_half.write_all(response.as_bytes()).await.unwrap();
+                } else {
+                    write_half
+                        .write_all(format!("{tag} OK done\r\n").as_bytes())
+                        .await
+                        .unwrap();
+                }
+                line.clear();
+            }
+        });
+
+        let client = async_imap::Client::new(client_stream);
+        let mut session = client.login("user", "pass").await.unwrap();
+        let preview_summaries = fetch_summaries_with_preview(&mut session, &[42], true)
+            .await
+            .unwrap();
+        drop(session);
+        preview_server.await.unwrap();
+
+        assert_eq!(preview_summaries.len(), 1);
+        let preview_summary = &preview_summaries[0];
+        assert_eq!(preview_summary.uid, 42);
+        assert_eq!(preview_summary.has_attachment, Some(true));
+        let preview_parts = preview_summary
+            .body_parts
+            .as_ref()
+            .expect("PREVIEW summary fetch must populate body_parts");
+        assert_eq!(preview_parts.len(), 2);
+        assert_eq!(preview_parts[0].section, "1");
+        assert_eq!(preview_parts[0].mime_type, "text/plain");
+        assert!(!preview_parts[0].is_attachment);
+        assert_eq!(preview_parts[1].section, "2");
+        assert_eq!(preview_parts[1].mime_type, "application/pdf");
+        assert_eq!(preview_parts[1].filename.as_deref(), Some("report.pdf"));
+        assert!(preview_parts[1].is_attachment);
+
+        // 2. Standard UID FETCH response also populates body_parts via fetch.bodystructure().
+        let (client_stream2, server_stream2) = tokio::io::duplex(64 * 1024);
+        let bs_standard = bodystructure.to_owned();
+        let std_server = tokio::spawn(async move {
+            let (read_half, mut write_half) = tokio::io::split(server_stream2);
+            let mut reader = BufReader::new(read_half);
+            write_half.write_all(b"* OK ready\r\n").await.unwrap();
+            let mut line = String::new();
+            while reader.read_line(&mut line).await.unwrap() > 0 {
+                let trimmed = line.trim().to_owned();
+                let tag = trimmed.split_whitespace().next().unwrap_or("A0").to_owned();
+                if trimmed.contains("UID FETCH") {
+                    let response = format!(
+                        "* 1 FETCH (UID 43 FLAGS () RFC822.SIZE 262144 BODYSTRUCTURE {bs_standard})\r\n{tag} OK done\r\n"
+                    );
+                    write_half.write_all(response.as_bytes()).await.unwrap();
+                } else {
+                    write_half
+                        .write_all(format!("{tag} OK done\r\n").as_bytes())
+                        .await
+                        .unwrap();
+                }
+                line.clear();
+            }
+        });
+
+        let client2 = async_imap::Client::new(client_stream2);
+        let mut session2 = client2.login("user", "pass").await.unwrap();
+        let fetches: Vec<Fetch> = session2
+            .uid_fetch("43", "(UID FLAGS RFC822.SIZE BODYSTRUCTURE)")
+            .await
+            .unwrap()
+            .try_collect()
+            .await
+            .unwrap();
+        drop(session2);
+        std_server.await.unwrap();
+
+        assert_eq!(fetches.len(), 1);
+        let std_parts = fetches[0]
+            .bodystructure()
+            .and_then(body_structure_parts)
+            .expect("standard summary fetch must extract body_parts");
+        assert_eq!(std_parts, *preview_parts);
     }
 }

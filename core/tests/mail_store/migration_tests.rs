@@ -1624,3 +1624,117 @@ fn migration_0057_backfills_mailbox_role_and_syncs_role_updates() {
     drop(store);
     std::fs::remove_dir_all(&directory).ok();
 }
+
+#[test]
+fn migration_0058_creates_email_bodystructure_with_cascade_and_lookup() {
+    let directory = std::env::temp_dir().join(format!(
+        "mail-store-mig58-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&directory).unwrap();
+    let path = directory.join("mail.db");
+
+    {
+        let connection = Connection::open(&path).unwrap();
+        migrate_with(&connection, &MIGRATIONS[..57]).unwrap();
+        connection
+            .execute_batch(
+                r#"INSERT INTO account (id, email, display_name, username, imap_host, imap_port, imap_security, smtp_host, smtp_port, smtp_security, color, created_at)
+                     VALUES ('a', 'a@x.org', 'A', 'a', 'h', 993, 'tls', 'h', 465, 'tls', 0, 0);
+                   INSERT INTO mailbox (id, account_id, remote_name, name, role)
+                     VALUES (1, 'a', 'INBOX', 'INBOX', 'inbox'), (2, 'a', 'Archive', 'Archive', 'archive');
+                   INSERT INTO thread (id, account_id, root) VALUES (1, 'a', 't1'), (2, 'a', 't2');
+                   INSERT INTO email (id, account_id, thread_id, subject, from_json, to_json, cc_json, reply_to_json, received_at, size)
+                     VALUES
+                       (100, 'a', 1, 'Large email', '[]', '[]', '[]', '[]', 2000, 262144),
+                       (101, 'a', 2, 'Shared email', '[]', '[]', '[]', '[]', 3000, 196608);
+                   INSERT INTO email_mailbox (mailbox_id, email_id, uid)
+                     VALUES (1, 100, 10), (1, 101, 11), (2, 101, 21);"#,
+            )
+            .unwrap();
+    }
+
+    let store = Store::open(&path).unwrap();
+    {
+        let conn = store.read();
+        let version: i64 = conn
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap();
+        assert!(version >= 58, "expected user_version >= 58, got {version}");
+    }
+
+    // Pre-migration emails have no persisted bodystructure row.
+    let (remote, uid, size, parts) = store
+        .fetch_location_with_size_and_bodystructure(100)
+        .unwrap();
+    assert_eq!(remote, "INBOX");
+    assert_eq!(uid, 10);
+    assert_eq!(size, 262_144);
+    assert_eq!(parts, None);
+
+    let sample_parts = vec![
+        mail_model::BodyPart {
+            section: "1".into(),
+            transfer_encoding: "7bit".into(),
+            mime_type: "text/plain".into(),
+            charset: Some("utf-8".into()),
+            disposition: None,
+            filename: None,
+            content_id: None,
+            octets: 24,
+            is_attachment: false,
+        },
+        mail_model::BodyPart {
+            section: "2".into(),
+            transfer_encoding: "base64".into(),
+            mime_type: "application/pdf".into(),
+            charset: None,
+            disposition: Some("attachment".into()),
+            filename: Some("invoice.pdf".into()),
+            content_id: None,
+            octets: 200_000,
+            is_attachment: true,
+        },
+    ];
+
+    // Batch persist by UID and read back alongside location and size.
+    store
+        .save_bodystructures_for_uids(1, &[(10, sample_parts.clone()), (11, sample_parts.clone())])
+        .unwrap();
+    let (_, _, _, loaded) = store
+        .fetch_location_with_size_and_bodystructure(100)
+        .unwrap();
+    assert_eq!(loaded.as_ref(), Some(&sample_parts));
+    assert_eq!(
+        store.bodystructure(101).unwrap(),
+        Some(sample_parts.clone())
+    );
+
+    // Deleting a single bodystructure clears only that email.
+    store.delete_bodystructure(100).unwrap();
+    assert_eq!(store.bodystructure(100).unwrap(), None);
+    assert_eq!(
+        store.bodystructure(101).unwrap(),
+        Some(sample_parts.clone())
+    );
+
+    // Re-save for 100 and verify ON DELETE CASCADE cleans up email_bodystructure when email is removed.
+    store.save_bodystructure(100, &sample_parts).unwrap();
+    assert_eq!(
+        store.bodystructure(100).unwrap(),
+        Some(sample_parts.clone())
+    );
+    store.remove_uids(1, &[10]).unwrap();
+    assert_eq!(store.bodystructure(100).unwrap(), None);
+
+    // clear_mailbox_bodystructures clears rows even for emails still linked to another mailbox.
+    store.clear_mailbox_bodystructures(1).unwrap();
+    assert_eq!(store.bodystructure(101).unwrap(), None);
+
+    drop(store);
+    std::fs::remove_dir_all(&directory).ok();
+}
