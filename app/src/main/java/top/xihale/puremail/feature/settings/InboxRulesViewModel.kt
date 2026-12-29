@@ -1,16 +1,21 @@
 package top.xihale.puremail.feature.settings
 
+import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import top.xihale.puremail.R
 import top.xihale.puremail.core.Account
 import top.xihale.puremail.core.InboxRule
 import top.xihale.puremail.core.InboxRuleAction
@@ -21,6 +26,8 @@ import top.xihale.puremail.core.InboxRuleRunResult
 import top.xihale.puremail.core.InboxRuleUndoEntry
 import top.xihale.puremail.core.Mailbox
 import top.xihale.puremail.data.MailRepository
+import top.xihale.puremail.util.UserFacingError
+import top.xihale.puremail.util.UserFacingErrorMapper
 import top.xihale.puremail.util.runSuspendCatching
 
 enum class InboxRuleConditionType {
@@ -265,6 +272,10 @@ class InboxRulesViewModel(
 ) : ViewModel() {
     private val isRunning = MutableStateFlow(false)
     private val isSaving = MutableStateFlow(false)
+    private val _errors = MutableSharedFlow<UserFacingError>(extraBufferCapacity = 8)
+    val errors: SharedFlow<UserFacingError> = _errors.asSharedFlow()
+    private val _reorderFailedEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
+    val reorderFailedEvents: SharedFlow<Unit> = _reorderFailedEvents.asSharedFlow()
 
     val uiState: StateFlow<InboxRulesUiState> =
         combine(
@@ -296,9 +307,24 @@ class InboxRulesViewModel(
         refresh()
     }
 
+    private fun emitError(
+        error: Throwable,
+        @StringRes fallbackRes: Int,
+    ) {
+        _errors.tryEmit(
+            UserFacingErrorMapper.map(
+                error = error,
+                fallbackRes = fallbackRes,
+            ),
+        )
+    }
+
     fun refresh() {
         viewModelScope.launch {
             runSuspendCatching { mailRepository.refreshInboxRules() }
+                .onFailure { error ->
+                    emitError(error, fallbackRes = R.string.inbox_rules_load_failed)
+                }
         }
     }
 
@@ -309,6 +335,8 @@ class InboxRulesViewModel(
         viewModelScope.launch {
             runSuspendCatching {
                 mailRepository.setInboxRuleEnabled(ruleId, enabled)
+            }.onFailure { error ->
+                emitError(error, fallbackRes = R.string.inbox_rules_toggle_failed)
             }
         }
     }
@@ -331,6 +359,9 @@ class InboxRulesViewModel(
         viewModelScope.launch {
             runSuspendCatching {
                 mailRepository.reorderInboxRules(orderedIds)
+            }.onFailure { error ->
+                _reorderFailedEvents.tryEmit(Unit)
+                emitError(error, fallbackRes = R.string.inbox_rules_reorder_failed)
             }
         }
     }
@@ -345,36 +376,85 @@ class InboxRulesViewModel(
         }
         isSaving.value = true
         return try {
-            runSuspendCatching {
-                val input = draft.toInput()
-                val saved =
+            val saved =
+                runSuspendCatching {
+                    val input = draft.toInput()
                     if (existingRuleId == null) {
                         mailRepository.createInboxRule(input)
                     } else {
                         mailRepository.updateInboxRule(existingRuleId, input)
                     }
-                val runResult =
-                    if (existingRuleId == null && draft.runOnExistingWhenSaved) {
+                }.getOrElse { error ->
+                    emitError(error, fallbackRes = R.string.inbox_rules_save_failed)
+                    return Result.failure(error)
+                }
+            val runResult =
+                if (existingRuleId == null && draft.runOnExistingWhenSaved) {
+                    isSaving.value = false
+                    isRunning.value = true
+                    runSuspendCatching {
                         mailRepository.runInboxRule(saved.id)
-                    } else {
-                        null
+                    }.getOrElse { error ->
+                        emitError(error, fallbackRes = R.string.inbox_rules_run_failed)
+                        return Result.failure(error)
                     }
-                saved to runResult
-            }
+                } else {
+                    null
+                }
+            Result.success(saved to runResult)
         } finally {
             isSaving.value = false
+            isRunning.value = false
+        }
+    }
+
+    suspend fun saveAndRunRule(
+        existingRuleId: String,
+        draft: InboxRuleDraft,
+    ): Result<Pair<InboxRule, InboxRuleRunResult>> {
+        val validationError = draft.validate(uiState.value.availableMailboxIds)
+        if (validationError != null) {
+            return Result.failure(IllegalArgumentException(validationError.name))
+        }
+        isSaving.value = true
+        return try {
+            val saved =
+                runSuspendCatching {
+                    mailRepository.updateInboxRule(existingRuleId, draft.toInput())
+                }.getOrElse { error ->
+                    emitError(error, fallbackRes = R.string.inbox_rules_save_failed)
+                    return Result.failure(error)
+                }
+            isSaving.value = false
+            isRunning.value = true
+            val runResult =
+                runSuspendCatching {
+                    mailRepository.runInboxRule(saved.id)
+                }.getOrElse { error ->
+                    emitError(error, fallbackRes = R.string.inbox_rules_run_failed)
+                    return Result.failure(error)
+                }
+            Result.success(saved to runResult)
+        } finally {
+            isSaving.value = false
+            isRunning.value = false
         }
     }
 
     suspend fun deleteRule(ruleId: String): Result<Boolean> =
         runSuspendCatching {
             mailRepository.deleteInboxRule(ruleId)
+        }.onFailure { error ->
+            emitError(error, fallbackRes = R.string.inbox_rules_delete_failed)
         }
 
     suspend fun runRule(ruleId: String): Result<InboxRuleRunResult> {
         isRunning.value = true
         return try {
             runSuspendCatching { mailRepository.runInboxRule(ruleId) }
+                .onFailure { error ->
+                    emitError(error, fallbackRes = R.string.inbox_rules_run_failed)
+                }
         } finally {
             isRunning.value = false
         }
@@ -384,6 +464,9 @@ class InboxRulesViewModel(
         isRunning.value = true
         return try {
             runSuspendCatching { mailRepository.runAllInboxRules() }
+                .onFailure { error ->
+                    emitError(error, fallbackRes = R.string.inbox_rules_run_failed)
+                }
         } finally {
             isRunning.value = false
         }
@@ -392,6 +475,8 @@ class InboxRulesViewModel(
     suspend fun undoRuleRun(entries: List<InboxRuleUndoEntry>): Result<Int> =
         runSuspendCatching {
             mailRepository.undoInboxRuleRun(entries)
+        }.onFailure { error ->
+            emitError(error, fallbackRes = R.string.inbox_rules_undo_failed)
         }
 
     companion object {

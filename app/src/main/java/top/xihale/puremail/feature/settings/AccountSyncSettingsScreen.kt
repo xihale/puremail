@@ -28,6 +28,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -54,6 +55,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -62,9 +64,13 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import top.xihale.puremail.R
 import top.xihale.puremail.core.Mailbox
 import top.xihale.puremail.core.MailboxRole
+import top.xihale.puremail.core.SyncStatus
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SettingsRepository
+import top.xihale.puremail.feature.mailboxes.mailboxDisplayName
 import top.xihale.puremail.theme.OpenMailboxSpacing
+import top.xihale.puremail.ui.components.ConfirmDialog
+import top.xihale.puremail.ui.components.ExpressiveLoadingIndicator
 import top.xihale.puremail.ui.components.SectionCard
 import top.xihale.puremail.ui.components.SectionHeader
 import top.xihale.puremail.ui.components.StationeryIconBadgeShape
@@ -82,6 +88,40 @@ import top.xihale.puremail.ui.icons.NotificationsOff
 import top.xihale.puremail.ui.icons.Schedule
 
 internal val SYNC_PERIOD_PRESETS: List<Int> = listOf(1, 7, 14, 30, 90, 180, 365, 0)
+private const val MAX_CUSTOM_FOLDER_INDENT_DEPTH = 3
+
+internal fun sortCustomFoldersForTree(customFolders: List<Mailbox>): List<Mailbox> {
+    if (customFolders.size <= 1) return customFolders
+    val customById = customFolders.associateBy { it.id }
+    val childrenByParent =
+        customFolders.groupBy { mb ->
+            mb.parentId?.takeIf { it in customById }
+        }
+    val ordered = ArrayList<Mailbox>(customFolders.size)
+    val visited = HashSet<String>(customFolders.size)
+
+    fun visit(parentId: String?) {
+        val children =
+            childrenByParent[parentId]
+                .orEmpty()
+                .sortedBy { it.name.lowercase() }
+        for (child in children) {
+            if (visited.add(child.id)) {
+                ordered += child
+                visit(child.id)
+            }
+        }
+    }
+
+    visit(null)
+    // Append any remaining folders in case of unexpected parent cycles.
+    customFolders
+        .filter { it.id !in visited }
+        .sortedBy { it.name.lowercase() }
+        .forEach { ordered += it }
+
+    return ordered
+}
 
 @Composable
 internal fun formatSyncPeriodLabel(days: Int): String =
@@ -135,9 +175,13 @@ fun AccountSyncSettingsScreen(
             }
         }
     val inboxMailbox = remember(accountMailboxes) { accountMailboxes.firstOrNull { it.role == MailboxRole.INBOX } }
-    val customFolders = remember(accountMailboxes) { accountMailboxes.filter { it.role == null } }
+    val customFolders =
+        remember(accountMailboxes) {
+            sortCustomFoldersForTree(accountMailboxes.filter { it.role == null })
+        }
 
     var showSyncPeriodSheet by remember { mutableStateOf(false) }
+    var showAllMailConfirm by remember { mutableStateOf(false) }
 
     val snackbarHostState = remember { SnackbarHostState() }
     SettingsFeedbackHost(
@@ -150,9 +194,26 @@ fun AccountSyncSettingsScreen(
         SyncPeriodBottomSheet(
             selectedDays = account.syncWindowDays,
             onSelect = { days ->
-                viewModel.setAccountSyncWindow(account.id, days)
+                if (days == 0) {
+                    showAllMailConfirm = true
+                } else {
+                    viewModel.setAccountSyncWindow(account.id, days)
+                }
             },
             onDismiss = { showSyncPeriodSheet = false },
+        )
+    }
+
+    if (showAllMailConfirm && account != null) {
+        ConfirmDialog(
+            title = stringResource(R.string.account_sync_all_confirm_title),
+            message = stringResource(R.string.account_sync_all_confirm_message),
+            confirmLabel = stringResource(R.string.account_sync_all_confirm_action),
+            onConfirm = {
+                showAllMailConfirm = false
+                viewModel.setAccountSyncWindow(account.id, 0)
+            },
+            onDismiss = { showAllMailConfirm = false },
         )
     }
 
@@ -214,7 +275,45 @@ fun AccountSyncSettingsScreen(
                     .navigationBarsPadding()
                     .padding(bottom = OpenMailboxSpacing.xxl),
         ) {
-            if (account == null) return@Column
+            if (account == null) {
+                Spacer(modifier = Modifier.height(OpenMailboxSpacing.lg))
+                SectionCard(
+                    itemCount = 1,
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                ) {
+                    Column(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(OpenMailboxSpacing.xl),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.account_sync_account_unavailable_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            textAlign = TextAlign.Center,
+                        )
+                        Text(
+                            text = stringResource(R.string.account_sync_account_unavailable_message),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                        )
+                        FilledTonalButton(
+                            onClick = onNavigateBack,
+                            shape = CircleShape,
+                        ) {
+                            Text(text = stringResource(R.string.account_sync_account_unavailable_action))
+                        }
+                    }
+                }
+                return@Column
+            }
+
+            val isAccountSyncing = state.syncStates[account.id] is SyncStatus.Syncing
+            val isAccountSilenced = account.id in state.settings.silencedAccountIds
 
             SectionHeader(stringResource(R.string.account_sync_history_section))
             SectionCard(
@@ -223,9 +322,21 @@ fun AccountSyncSettingsScreen(
             ) {
                 SyncPeriodRow(
                     syncWindowDays = account.syncWindowDays,
+                    isSyncing = isAccountSyncing,
                     onClick = { showSyncPeriodSheet = true },
                 )
             }
+            Text(
+                text = stringResource(R.string.account_sync_period_retention_note),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier =
+                    Modifier.padding(
+                        start = 24.dp,
+                        end = OpenMailboxSpacing.lg,
+                        top = OpenMailboxSpacing.sm,
+                    ),
+            )
 
             SectionHeader(stringResource(R.string.account_sync_folders_section))
             Text(
@@ -257,7 +368,10 @@ fun AccountSyncSettingsScreen(
                     if (index < displayedFolders.size) {
                         val mailbox = displayedFolders[index]
                         if (mailbox.role == MailboxRole.INBOX) {
-                            InboxLockedFolderRow(mailbox = mailbox)
+                            InboxLockedFolderRow(
+                                mailbox = mailbox,
+                                isAccountSilenced = isAccountSilenced,
+                            )
                         } else {
                             CustomFolderSyncRow(
                                 mailbox = mailbox,
@@ -296,8 +410,10 @@ fun AccountSyncSettingsScreen(
 @Composable
 private fun SyncPeriodRow(
     syncWindowDays: Int,
+    isSyncing: Boolean,
     onClick: () -> Unit,
 ) {
+    val summaryText = formatSyncPeriodSummary(syncWindowDays)
     Row(
         modifier =
             Modifier
@@ -331,13 +447,33 @@ private fun SyncPeriodRow(
                 overflow = TextOverflow.Ellipsis,
             )
             Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = formatSyncPeriodSummary(syncWindowDays),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            if (isSyncing) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.account_sync_period_syncing, summaryText),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    ExpressiveLoadingIndicator(
+                        size = 14.dp,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            } else {
+                Text(
+                    text = summaryText,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
         Spacer(modifier = Modifier.width(OpenMailboxSpacing.sm))
         Icon(
@@ -349,8 +485,17 @@ private fun SyncPeriodRow(
 }
 
 @Composable
-private fun InboxLockedFolderRow(mailbox: Mailbox) {
+private fun InboxLockedFolderRow(
+    mailbox: Mailbox,
+    isAccountSilenced: Boolean,
+) {
     val lockedDescription = stringResource(R.string.account_sync_folder_inbox_locked)
+    val inboxStatusText =
+        if (isAccountSilenced) {
+            stringResource(R.string.account_sync_folder_inbox_status_muted)
+        } else {
+            stringResource(R.string.account_sync_folder_inbox_status)
+        }
     Row(
         modifier =
             Modifier
@@ -376,7 +521,7 @@ private fun InboxLockedFolderRow(mailbox: Mailbox) {
         Spacer(modifier = Modifier.width(14.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = mailbox.name,
+                text = mailboxDisplayName(mailbox),
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
@@ -384,7 +529,7 @@ private fun InboxLockedFolderRow(mailbox: Mailbox) {
             )
             Spacer(modifier = Modifier.height(2.dp))
             Text(
-                text = stringResource(R.string.account_sync_folder_inbox_status),
+                text = inboxStatusText,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
@@ -422,6 +567,7 @@ internal fun CustomFolderSyncRow(
             stringResource(R.string.account_sync_folder_alerts_disabled_cd, mailbox.name)
         }
     val syncContentDescription = stringResource(R.string.account_sync_folder_toggle_sync_cd, mailbox.name)
+    val effectiveDepth = mailbox.depth.coerceIn(0, MAX_CUSTOM_FOLDER_INDENT_DEPTH)
 
     Row(
         modifier =
@@ -430,6 +576,18 @@ internal fun CustomFolderSyncRow(
                 .padding(horizontal = OpenMailboxSpacing.lg, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (effectiveDepth > 0) {
+            Spacer(modifier = Modifier.width(((effectiveDepth - 1) * 16 + 4).dp))
+            Box(
+                modifier =
+                    Modifier
+                        .width(2.dp)
+                        .height(36.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+        }
         Box(
             modifier =
                 Modifier
@@ -501,7 +659,7 @@ internal fun CustomFolderSyncRow(
                 )
             }
         }
-        Spacer(modifier = Modifier.width(OpenMailboxSpacing.sm))
+        Spacer(modifier = Modifier.width(OpenMailboxSpacing.xs))
         Switch(
             checked = syncOn,
             onCheckedChange = onToggleSync,
@@ -525,16 +683,17 @@ internal fun SyncPeriodBottomSheet(
                     .navigationBarsPadding()
                     .padding(horizontal = OpenMailboxSpacing.lg)
                     .padding(bottom = OpenMailboxSpacing.xl),
-            verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
         ) {
             StationerySheetTitle(
                 title = stringResource(R.string.account_sync_period_title),
-                modifier = Modifier.padding(bottom = OpenMailboxSpacing.xs),
+                modifier = Modifier.padding(bottom = OpenMailboxSpacing.sm),
             )
             Column(
                 modifier =
                     Modifier
                         .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState())
                         .selectableGroup(),
                 verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
             ) {
