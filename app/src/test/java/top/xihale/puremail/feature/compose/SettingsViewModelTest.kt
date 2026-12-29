@@ -6,6 +6,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
@@ -705,6 +706,109 @@ class SettingsViewModelTest {
             vm.clearConnectionDiagnostics()
             advanceUntilIdle()
             assertNull(vm.uiState.value.connectionDiagnostics)
+
+            collectJob.cancel()
+        }
+
+    @Test
+    fun `reconnectWithPassword updates credentials, clears authRequiredAccountIds, and invokes onSuccess`() =
+        runTest(testDispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val secrets = InMemorySecretStore()
+            val settings = InMemorySettingsRepository()
+            val repo =
+                MailRepository(
+                    gateway = gateway,
+                    secretStore = secrets,
+                    settingsRepository = settings,
+                    undoManager = UndoManager(backgroundScope),
+                    scope = backgroundScope,
+                )
+            repo.boot()
+            runCurrent()
+
+            val passwordAccount = repo.accounts.value.first { it.id == "acc-1" }
+            assertTrue(passwordAccount.id in repo.authRequiredAccountIds.value)
+
+            val vm = SettingsViewModel(repo, settings)
+            val collectJob = backgroundScope.launch { vm.uiState.collect {} }
+            advanceUntilIdle()
+            assertTrue(passwordAccount.id in vm.uiState.value.authRequiredAccountIds)
+
+            // Blank password is a no-op
+            var onSuccessCount = 0
+            vm.reconnectWithPassword(passwordAccount, "   ") { onSuccessCount++ }
+            advanceUntilIdle()
+            assertEquals(0, onSuccessCount)
+            assertTrue(passwordAccount.id in repo.authRequiredAccountIds.value)
+            assertNull(secrets.getAccountSecret(passwordAccount.id))
+
+            // Valid password verifies, saves secret, clears authRequiredAccountIds, and invokes onSuccess
+            vm.reconnectWithPassword(passwordAccount, "updated-app-password") { onSuccessCount++ }
+            advanceUntilIdle()
+
+            assertEquals(1, onSuccessCount)
+            assertFalse(vm.uiState.value.isBusy)
+            assertFalse(passwordAccount.id in repo.authRequiredAccountIds.value)
+            assertFalse(passwordAccount.id in vm.uiState.value.authRequiredAccountIds)
+            assertEquals("updated-app-password", secrets.getAccountSecret(passwordAccount.id))
+            assertEquals(R.string.settings_status_account_reconnected, vm.uiState.value.statusMessageRes)
+            assertNull(vm.uiState.value.error)
+            assertNull(vm.uiState.value.errorRes)
+            val refreshed = repo.accounts.value.first { it.id == passwordAccount.id }
+            assertEquals(passwordAccount.imap, refreshed.imap)
+            assertEquals(passwordAccount.smtp, refreshed.smtp)
+            assertEquals(passwordAccount.username, refreshed.username)
+            assertEquals(passwordAccount.smtpUsername, refreshed.smtpUsername)
+
+            collectJob.cancel()
+        }
+
+    @Test
+    fun `reconnectWithPassword preserves authRequiredAccountIds and maps error on failed verification`() =
+        runTest(testDispatcher) {
+            val baseGateway = FakeMailCoreGateway(seedSampleData = true)
+            val failingGateway =
+                object : MailCoreGateway by baseGateway {
+                    override suspend fun updateServers(
+                        accountId: String,
+                        servers: ServerConfig,
+                        secret: String?,
+                        smtpSecret: String?,
+                    ): Unit = throw MailCoreException.Auth()
+                }
+            val secrets = InMemorySecretStore()
+            val settings = InMemorySettingsRepository()
+            val repo =
+                MailRepository(
+                    gateway = failingGateway,
+                    secretStore = secrets,
+                    settingsRepository = settings,
+                    undoManager = UndoManager(backgroundScope),
+                    scope = backgroundScope,
+                )
+            repo.boot()
+            runCurrent()
+
+            val passwordAccount = repo.accounts.value.first { it.id == "acc-1" }
+            assertTrue(passwordAccount.id in repo.authRequiredAccountIds.value)
+
+            val vm = SettingsViewModel(repo, settings)
+            val collectJob = backgroundScope.launch { vm.uiState.collect {} }
+            advanceUntilIdle()
+
+            var onSuccessCalled = false
+            vm.reconnectWithPassword(passwordAccount, "wrong-password") { onSuccessCalled = true }
+            advanceUntilIdle()
+
+            assertFalse(onSuccessCalled)
+            assertFalse(vm.uiState.value.isBusy)
+            assertTrue(passwordAccount.id in repo.authRequiredAccountIds.value)
+            assertTrue(passwordAccount.id in vm.uiState.value.authRequiredAccountIds)
+            assertNull(secrets.getAccountSecret(passwordAccount.id))
+            assertEquals(R.string.error_auth, vm.uiState.value.errorRes)
+            assertNull(vm.uiState.value.error)
+            assertNull(vm.uiState.value.statusMessageRes)
 
             collectJob.cancel()
         }
