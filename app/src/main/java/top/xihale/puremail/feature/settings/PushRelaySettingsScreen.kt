@@ -7,6 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -26,7 +27,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -39,7 +39,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
@@ -58,6 +57,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -83,6 +83,8 @@ import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.SectionCard
 import top.xihale.puremail.ui.components.SectionHeader
 import top.xihale.puremail.ui.components.SectionItem
+import top.xihale.puremail.ui.components.SectionSwitchItem
+import top.xihale.puremail.ui.components.SemanticToggleRow
 import top.xihale.puremail.ui.components.SettingsSubpageTopBar
 import top.xihale.puremail.ui.components.StationeryDialog
 import top.xihale.puremail.ui.components.StationeryInputShape
@@ -923,21 +925,17 @@ fun PushRelaySettingsScreen(
             ) { index ->
                 when (index) {
                     0 -> {
-                        SectionItem(
+                        SectionSwitchItem(
                             title = stringResource(R.string.settings_push_relay_enable_title),
                             subtitle = stringResource(R.string.settings_push_relay_enable_subtitle),
                             icon = Icons.Rounded.CloudSync,
-                            trailing = {
-                                Switch(
-                                    checked = enabled,
-                                    onCheckedChange = { target ->
-                                        if (target && !enabled) {
-                                            showEnableConsentDialog = true
-                                        } else {
-                                            enabled = false
-                                        }
-                                    },
-                                )
+                            checked = enabled,
+                            onCheckedChange = { target ->
+                                if (target && !enabled) {
+                                    showEnableConsentDialog = true
+                                } else {
+                                    enabled = false
+                                }
                             },
                         )
                     }
@@ -1182,16 +1180,11 @@ fun PushRelaySettingsScreen(
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             ) { index ->
                 if (index == 0) {
-                    SectionItem(
+                    SectionSwitchItem(
                         title = stringResource(R.string.settings_push_relay_auto_sync_new_title),
                         subtitle = stringResource(R.string.settings_push_relay_auto_sync_new_subtitle),
-                        onClick = { autoSyncNewAccounts = !autoSyncNewAccounts },
-                        trailing = {
-                            Switch(
-                                checked = autoSyncNewAccounts,
-                                onCheckedChange = { autoSyncNewAccounts = it },
-                            )
-                        },
+                        checked = autoSyncNewAccounts,
+                        onCheckedChange = { autoSyncNewAccounts = it },
                     )
                 } else if (accounts.isEmpty()) {
                     SectionItem(
@@ -1207,33 +1200,22 @@ fun PushRelaySettingsScreen(
                         } else {
                             account.email
                         }
-                    Row(
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .clickable(enabled = isPasswordAuth) {
-                                    optedInAccountIds =
-                                        if (isChecked) {
-                                            optedInAccountIds - account.id
-                                        } else {
-                                            optedInAccountIds + account.id
-                                        }
-                                }.padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.md),
-                        verticalAlignment = Alignment.CenterVertically,
+                    SemanticToggleRow(
+                        checked = isChecked,
+                        onCheckedChange = { checked ->
+                            optedInAccountIds =
+                                if (checked) {
+                                    optedInAccountIds + account.id
+                                } else {
+                                    optedInAccountIds - account.id
+                                }
+                        },
+                        role = Role.Checkbox,
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = isPasswordAuth,
+                        contentPadding = PaddingValues(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.md),
+                        horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
                     ) {
-                        Checkbox(
-                            checked = isChecked,
-                            enabled = isPasswordAuth,
-                            onCheckedChange = { checked ->
-                                optedInAccountIds =
-                                    if (checked) {
-                                        optedInAccountIds + account.id
-                                    } else {
-                                        optedInAccountIds - account.id
-                                    }
-                            },
-                        )
-                        Spacer(modifier = Modifier.width(OpenMailboxSpacing.sm))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = account.displayName.ifBlank { account.email },
