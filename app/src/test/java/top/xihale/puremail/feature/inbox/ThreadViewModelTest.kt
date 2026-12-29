@@ -38,6 +38,7 @@ import top.xihale.puremail.data.InMemorySecretStore
 import top.xihale.puremail.data.InMemorySettingsRepository
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.UndoManager
+import top.xihale.puremail.feature.thread.ThreadDisplayItem
 import top.xihale.puremail.feature.thread.ThreadEvent
 import top.xihale.puremail.feature.thread.ThreadTriageAction
 import top.xihale.puremail.feature.thread.ThreadViewModel
@@ -77,19 +78,14 @@ class ThreadViewModelTest {
             val state = vm.uiState.value
             assertFalse(state.isLoading)
             assertEquals(2, state.emails.size)
-            // Only the latest message is expanded by default to avoid spawning unbounded WebViews.
-            assertEquals(setOf("102"), state.expandedEmailIds)
+            // Unread message "101" and latest message "102" are both expanded by default.
+            assertEquals(setOf("101", "102"), state.expandedEmailIds)
+            assertNotNull(state.bodies["101"])
+            assertNotNull(state.bodyMeta["101"])
             assertNotNull(state.bodies["102"])
             assertNotNull(state.bodyMeta["102"])
-
-            // Expanding an older message on demand loads its body and precomputed metadata.
-            vm.toggleExpand("101")
-            advanceUntilIdle()
-            assertTrue("101" in vm.uiState.value.expandedEmailIds)
-            assertNotNull(vm.uiState.value.bodies["101"])
-            assertNotNull(vm.uiState.value.bodyMeta["101"])
             assertTrue(
-                vm.uiState.value.bodies["101"]!!
+                state.bodies["101"]!!
                     .hasRemoteContent,
             )
 
@@ -98,6 +94,8 @@ class ThreadViewModelTest {
 
             vm.toggleExpand("101")
             assertFalse("101" in vm.uiState.value.expandedEmailIds)
+            vm.toggleExpand("101")
+            assertTrue("101" in vm.uiState.value.expandedEmailIds)
         }
 
     @Test
@@ -1128,8 +1126,10 @@ class ThreadViewModelTest {
         runTest {
             val (settings, repo) = createRepo(backgroundScope)
             repo.boot()
+            // Mark older message "101" as read so it starts collapsed and unloaded.
+            repo.setKeywords(listOf("101"), add = listOf(Keyword.SEEN))
 
-            // Thread 201 has two messages: "101" (older, collapsed/unloaded) and "102" (latest, loaded)
+            // Thread 201 has two messages: "101" (older, read/collapsed/unloaded) and "102" (latest, loaded)
             val vm = ThreadViewModel(repo, settings, threadId = "201", mailboxId = "1")
             advanceUntilIdle()
 
@@ -1262,6 +1262,8 @@ class ThreadViewModelTest {
                     scope = backgroundScope,
                 )
             repo.boot(prefetchUi = false)
+            // Mark older message "101" as read so it starts collapsed and is only fetched on printThread().
+            delegate.setKeywords(listOf("101"), add = listOf(Keyword.SEEN))
 
             val vm = ThreadViewModel(repo, settings, threadId = "201", mailboxId = "1")
             advanceUntilIdle()
@@ -1532,5 +1534,349 @@ class ThreadViewModelTest {
             } finally {
                 exportDir.deleteRecursively()
             }
+        }
+
+    @Test
+    fun loadThreadExpandsUnreadPlusLatestFoldsMiddleReadRunAndTargetsFirstUnread() =
+        runTest {
+            val delegate = FakeMailCoreGateway(seedSampleData = true)
+            // 7 messages: 0..4 read, 5..6 unread
+            val syntheticEmails =
+                (0..6).map { idx ->
+                    EmailSummary(
+                        id = "m-$idx",
+                        accountId = "acc-1",
+                        threadId = "t-long-unread",
+                        subject = "Q4 Release Readiness",
+                        from = listOf(Address(name = "Sender $idx", email = "sender$idx@example.com")),
+                        to = listOf(Address(email = "me@example.com")),
+                        receivedAt = 1_765_850_000_000.0 + idx * 1000.0,
+                        preview = "Message $idx",
+                        isSeen = idx < 5,
+                    )
+                }
+            val seenMarkedIds = mutableListOf<String>()
+            val gateway =
+                object : MailCoreGateway by delegate {
+                    override suspend fun threadEmails(
+                        threadId: String,
+                        contextMailboxId: String?,
+                    ): List<EmailSummary> = if (threadId == "t-long-unread") syntheticEmails else delegate.threadEmails(threadId, contextMailboxId)
+
+                    override suspend fun body(emailId: String): RenderedBody =
+                        if (emailId.startsWith("m-")) {
+                            RenderedBody(html = "<p>Body $emailId</p>", text = "Body $emailId")
+                        } else {
+                            delegate.body(emailId)
+                        }
+
+                    override suspend fun setKeywords(
+                        emailIds: List<String>,
+                        add: List<Keyword>,
+                        remove: List<Keyword>,
+                    ) {
+                        if (Keyword.SEEN in add) seenMarkedIds.addAll(emailIds)
+                        delegate.setKeywords(emailIds, add, remove)
+                    }
+                }
+            val settings = InMemorySettingsRepository()
+            val repo =
+                MailRepository(
+                    gateway = gateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settings,
+                    undoManager = UndoManager(scope = backgroundScope),
+                    scope = backgroundScope,
+                )
+            repo.boot(prefetchUi = false)
+
+            val vm = ThreadViewModel(repo, settings, threadId = "t-long-unread", mailboxId = "1")
+            advanceUntilIdle()
+
+            val state = vm.uiState.value
+            assertEquals(setOf("m-5", "m-6"), state.expandedEmailIds)
+            assertEquals("m-5", state.initialScrollTargetEmailId)
+            assertEquals(listOf("m-5", "m-6"), seenMarkedIds)
+
+            // Display items: m-0, folded(m-1..m-4), m-5, m-6
+            val displayItems = state.displayItems
+            assertEquals(4, displayItems.size)
+            assertEquals("m-0", (displayItems[0] as ThreadDisplayItem.Message).email.id)
+            val folded = displayItems[1] as ThreadDisplayItem.FoldedMessages
+            assertEquals(listOf("m-1", "m-2", "m-3", "m-4"), folded.emails.map { it.id })
+            assertEquals("m-5", (displayItems[2] as ThreadDisplayItem.Message).email.id)
+            assertEquals("m-6", (displayItems[3] as ThreadDisplayItem.Message).email.id)
+
+            // Tapping the folded strip reveals hidden messages without changing read or expanded state.
+            seenMarkedIds.clear()
+            vm.unfoldMiddleMessages()
+            val unfoldedState = vm.uiState.value
+            assertEquals(7, unfoldedState.displayItems.size)
+            assertTrue(unfoldedState.displayItems.all { it is ThreadDisplayItem.Message })
+            assertEquals(setOf("m-5", "m-6"), unfoldedState.expandedEmailIds)
+            assertTrue(seenMarkedIds.isEmpty())
+        }
+
+    @Test
+    fun loadThreadCapsAutoExpandedUnreadMarksOnlyExpandedSeenAndToggleExpandMarksRead() =
+        runTest {
+            val delegate = FakeMailCoreGateway(seedSampleData = true)
+            // 8 unread messages: exceeds MAX_AUTO_EXPANDED_UNREAD (5)
+            val syntheticEmails =
+                (1..8).map { idx ->
+                    EmailSummary(
+                        id = "u-$idx",
+                        accountId = "acc-1",
+                        threadId = "t-many-unread",
+                        subject = "Active incident",
+                        from = listOf(Address(name = "Sender $idx", email = "sender$idx@example.com")),
+                        to = listOf(Address(email = "me@example.com")),
+                        receivedAt = 1_765_850_000_000.0 + idx * 1000.0,
+                        preview = "Unread $idx",
+                        isSeen = false,
+                    )
+                }
+            val seenMarkedBatches = mutableListOf<List<String>>()
+            val gateway =
+                object : MailCoreGateway by delegate {
+                    override suspend fun threadEmails(
+                        threadId: String,
+                        contextMailboxId: String?,
+                    ): List<EmailSummary> = if (threadId == "t-many-unread") syntheticEmails else delegate.threadEmails(threadId, contextMailboxId)
+
+                    override suspend fun body(emailId: String): RenderedBody =
+                        if (emailId.startsWith("u-")) {
+                            RenderedBody(html = "<p>Body $emailId</p>", text = "Body $emailId")
+                        } else {
+                            delegate.body(emailId)
+                        }
+
+                    override suspend fun setKeywords(
+                        emailIds: List<String>,
+                        add: List<Keyword>,
+                        remove: List<Keyword>,
+                    ) {
+                        if (Keyword.SEEN in add) seenMarkedBatches.add(emailIds)
+                        delegate.setKeywords(emailIds, add, remove)
+                    }
+                }
+            val settings = InMemorySettingsRepository()
+            val repo =
+                MailRepository(
+                    gateway = gateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settings,
+                    undoManager = UndoManager(scope = backgroundScope),
+                    scope = backgroundScope,
+                )
+            repo.boot(prefetchUi = false)
+
+            val vm = ThreadViewModel(repo, settings, threadId = "t-many-unread", mailboxId = "1")
+            advanceUntilIdle()
+
+            val state = vm.uiState.value
+            // Auto-expanded unread count is capped at 5 (first 4 unread + latest u-8).
+            assertEquals(ThreadViewModel.MAX_AUTO_EXPANDED_UNREAD, state.expandedEmailIds.size)
+            assertEquals(setOf("u-1", "u-2", "u-3", "u-4", "u-8"), state.expandedEmailIds)
+            assertEquals("u-1", state.initialScrollTargetEmailId)
+
+            // Only expanded emails were marked SEEN; collapsed unread emails u-5, u-6, u-7 remain unread.
+            assertEquals(listOf(listOf("u-1", "u-2", "u-3", "u-4", "u-8")), seenMarkedBatches)
+            val emailsById = state.emails.associateBy { it.id }
+            assertTrue(emailsById.getValue("u-1").isSeen)
+            assertTrue(emailsById.getValue("u-8").isSeen)
+            assertFalse(emailsById.getValue("u-5").isSeen)
+            assertFalse(emailsById.getValue("u-6").isSeen)
+            assertFalse(emailsById.getValue("u-7").isSeen)
+            assertNull(state.bodies["u-5"])
+
+            // Expanding a collapsed unread email marks it as read and loads its body.
+            vm.toggleExpand("u-5")
+            advanceUntilIdle()
+
+            val afterExpand = vm.uiState.value
+            assertTrue("u-5" in afterExpand.expandedEmailIds)
+            assertTrue(afterExpand.emails.first { it.id == "u-5" }.isSeen)
+            assertNotNull(afterExpand.bodies["u-5"])
+            assertEquals(listOf("u-5"), seenMarkedBatches.last())
+            // u-6 and u-7 remain unread.
+            assertFalse(afterExpand.emails.first { it.id == "u-6" }.isSeen)
+            assertFalse(afterExpand.emails.first { it.id == "u-7" }.isSeen)
+        }
+
+    @Test
+    fun allReadThreadTargetsLatestFoldsThreeOrMoreAndSkipsFoldUnderThreshold() =
+        runTest {
+            val delegate = FakeMailCoreGateway(seedSampleData = true)
+
+            fun makeReadEmails(
+                threadId: String,
+                count: Int,
+            ) = (1..count).map { idx ->
+                EmailSummary(
+                    id = "$threadId-$idx",
+                    accountId = "acc-1",
+                    threadId = threadId,
+                    subject = "All read $threadId",
+                    from = listOf(Address(name = "Sender $idx", email = "sender$idx@example.com")),
+                    to = listOf(Address(email = "me@example.com")),
+                    receivedAt = 1_765_850_000_000.0 + idx * 1000.0,
+                    preview = "Read $idx",
+                    isSeen = true,
+                )
+            }
+            val threads =
+                mapOf(
+                    "t-single" to makeReadEmails("t-single", 1),
+                    "t-four" to makeReadEmails("t-four", 4),
+                    "t-five" to makeReadEmails("t-five", 5),
+                )
+            val gateway =
+                object : MailCoreGateway by delegate {
+                    override suspend fun threadEmails(
+                        threadId: String,
+                        contextMailboxId: String?,
+                    ): List<EmailSummary> = threads[threadId] ?: delegate.threadEmails(threadId, contextMailboxId)
+
+                    override suspend fun body(emailId: String): RenderedBody =
+                        if (emailId.startsWith("t-")) {
+                            RenderedBody(html = "<p>Body $emailId</p>", text = "Body $emailId")
+                        } else {
+                            delegate.body(emailId)
+                        }
+                }
+            val settings = InMemorySettingsRepository()
+            val repo =
+                MailRepository(
+                    gateway = gateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settings,
+                    undoManager = UndoManager(scope = backgroundScope),
+                    scope = backgroundScope,
+                )
+            repo.boot(prefetchUi = false)
+
+            // Single-message thread: no auto-scroll target, no folding, not all-expanded toggleable.
+            val singleVm = ThreadViewModel(repo, settings, threadId = "t-single", mailboxId = "1")
+            advanceUntilIdle()
+            assertNull(singleVm.uiState.value.initialScrollTargetEmailId)
+            assertEquals(1, singleVm.uiState.value.displayItems.size)
+            assertFalse(singleVm.uiState.value.areAllEmailsExpanded)
+
+            // 4-message all-read thread: only 2 middle messages (< 3), so no folding; targets latest.
+            val fourVm = ThreadViewModel(repo, settings, threadId = "t-four", mailboxId = "1")
+            advanceUntilIdle()
+            assertEquals("t-four-4", fourVm.uiState.value.initialScrollTargetEmailId)
+            assertEquals(4, fourVm.uiState.value.displayItems.size)
+            assertTrue(
+                fourVm.uiState.value.displayItems
+                    .all { it is ThreadDisplayItem.Message },
+            )
+
+            // 5-message all-read thread: 3 middle messages (>= 3), folded into 1 strip; targets latest.
+            val fiveVm = ThreadViewModel(repo, settings, threadId = "t-five", mailboxId = "1")
+            advanceUntilIdle()
+            assertEquals("t-five-5", fiveVm.uiState.value.initialScrollTargetEmailId)
+            assertEquals(3, fiveVm.uiState.value.displayItems.size)
+            val folded = fiveVm.uiState.value.displayItems[1] as ThreadDisplayItem.FoldedMessages
+            assertEquals(3, folded.count)
+        }
+
+    @Test
+    fun expandAllUnfoldsLoadsBodiesWithBoundedParallelismAndCollapseAllResetsToLatest() =
+        runTest {
+            val delegate = FakeMailCoreGateway(seedSampleData = true)
+            val testDispatcher = StandardTestDispatcher(testScheduler)
+            val syntheticEmails =
+                (1..7).map { idx ->
+                    EmailSummary(
+                        id = "ea-$idx",
+                        accountId = "acc-1",
+                        threadId = "t-expand-all",
+                        subject = "Expand all thread",
+                        from = listOf(Address(name = "Sender $idx", email = "sender$idx@example.com")),
+                        to = listOf(Address(email = "me@example.com")),
+                        receivedAt = 1_765_850_000_000.0 + idx * 1000.0,
+                        preview = "Preview $idx",
+                        isSeen = true,
+                    )
+                }
+            val inFlight = AtomicInteger(0)
+            val maxObservedConcurrency = AtomicInteger(0)
+            val gateway =
+                object : MailCoreGateway by delegate {
+                    override suspend fun threadEmails(
+                        threadId: String,
+                        contextMailboxId: String?,
+                    ): List<EmailSummary> = if (threadId == "t-expand-all") syntheticEmails else delegate.threadEmails(threadId, contextMailboxId)
+
+                    override suspend fun body(emailId: String): RenderedBody {
+                        if (emailId.startsWith("ea-")) {
+                            val current = inFlight.incrementAndGet()
+                            maxObservedConcurrency.accumulateAndGet(current, ::maxOf)
+                            try {
+                                delay(100)
+                                return RenderedBody(html = "<p>Body $emailId</p>", text = "Body $emailId")
+                            } finally {
+                                inFlight.decrementAndGet()
+                            }
+                        }
+                        return delegate.body(emailId)
+                    }
+                }
+            val settings = InMemorySettingsRepository()
+            val repo =
+                MailRepository(
+                    gateway = gateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settings,
+                    undoManager = UndoManager(scope = backgroundScope),
+                    scope = backgroundScope,
+                    ioDispatcher = testDispatcher,
+                )
+            repo.boot(prefetchUi = false)
+
+            val vm =
+                ThreadViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    threadId = "t-expand-all",
+                    mailboxId = "1",
+                    ioDispatcher = testDispatcher,
+                )
+            advanceUntilIdle()
+
+            // Initial state: latest expanded, 5 middle messages folded.
+            assertEquals(setOf("ea-7"), vm.uiState.value.expandedEmailIds)
+            assertFalse(vm.uiState.value.areAllEmailsExpanded)
+            assertEquals(3, vm.uiState.value.displayItems.size)
+            maxObservedConcurrency.set(0)
+
+            // Expand all unfolds middle strip and loads remaining 6 bodies with bounded concurrency.
+            vm.expandAll()
+            advanceUntilIdle()
+
+            val expandedState = vm.uiState.value
+            assertTrue(expandedState.areAllEmailsExpanded)
+            assertEquals((1..7).map { "ea-$it" }.toSet(), expandedState.expandedEmailIds)
+            assertEquals(7, expandedState.displayItems.size)
+            assertTrue(expandedState.displayItems.all { it is ThreadDisplayItem.Message })
+            assertEquals(7, expandedState.bodies.size)
+            assertTrue(
+                "Expected parallel body loading, max concurrency was ${maxObservedConcurrency.get()}",
+                maxObservedConcurrency.get() > 1,
+            )
+            assertTrue(
+                "Expected bounded parallelism <= ${ThreadViewModel.PRINT_BODY_LOAD_PARALLELISM}, was ${maxObservedConcurrency.get()}",
+                maxObservedConcurrency.get() <= ThreadViewModel.PRINT_BODY_LOAD_PARALLELISM,
+            )
+
+            // Collapse all collapses back to latest only and restores middle folding.
+            vm.collapseAll()
+            val collapsedState = vm.uiState.value
+            assertFalse(collapsedState.areAllEmailsExpanded)
+            assertEquals(setOf("ea-7"), collapsedState.expandedEmailIds)
+            assertEquals(3, collapsedState.displayItems.size)
+            assertTrue(collapsedState.displayItems[1] is ThreadDisplayItem.FoldedMessages)
         }
 }

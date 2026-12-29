@@ -1568,7 +1568,7 @@ class FakeMailCoreGateway(
         remindAt: Double,
         kind: ReminderKind,
     ) {
-        setReminderWithKind(emailId, remindAt, ReminderKind.SNOOZE)
+        setReminderWithKind(emailId, remindAt, kind)
     }
 
     fun setFollowUpReminderForTest(

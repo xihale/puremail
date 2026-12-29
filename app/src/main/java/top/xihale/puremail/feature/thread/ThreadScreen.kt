@@ -91,6 +91,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -100,7 +101,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
@@ -141,6 +144,7 @@ import top.xihale.puremail.feature.inbox.primarySenderLabel
 import top.xihale.puremail.feature.remind.RemindSheet
 import top.xihale.puremail.feature.remind.RemindSheetMode
 import top.xihale.puremail.theme.LocalIs24HourClock
+import top.xihale.puremail.theme.LocalReduceMotion
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.AccountAvatar
 import top.xihale.puremail.ui.components.AdaptiveCenteredBox
@@ -177,6 +181,7 @@ import top.xihale.puremail.ui.icons.ContentCopy
 import top.xihale.puremail.ui.icons.DeleteOutline
 import top.xihale.puremail.ui.icons.Download
 import top.xihale.puremail.ui.icons.DriveFileMove
+import top.xihale.puremail.ui.icons.ExpandLess
 import top.xihale.puremail.ui.icons.ExpandMore
 import top.xihale.puremail.ui.icons.FilterList
 import top.xihale.puremail.ui.icons.Forward
@@ -553,6 +558,41 @@ fun ThreadScreen(
                                     },
                                 )
                             }
+                            if (uiState.emails.size > 1) {
+                                val allExpanded = uiState.areAllEmailsExpanded
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            stringResource(
+                                                if (allExpanded) {
+                                                    R.string.thread_menu_collapse_all
+                                                } else {
+                                                    R.string.thread_menu_expand_all
+                                                },
+                                            ),
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector =
+                                                if (allExpanded) {
+                                                    Icons.Outlined.ExpandLess
+                                                } else {
+                                                    Icons.Outlined.ExpandMore
+                                                },
+                                            contentDescription = null,
+                                        )
+                                    },
+                                    onClick = {
+                                        overflowExpanded = false
+                                        if (allExpanded) {
+                                            viewModel.collapseAll()
+                                        } else {
+                                            viewModel.expandAll()
+                                        }
+                                    },
+                                )
+                            }
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.thread_menu_print_all)) },
                                 leadingIcon = { Icon(Icons.Outlined.Print, contentDescription = null) },
@@ -627,6 +667,50 @@ fun ThreadScreen(
                         maxWidth = AdaptiveReaderMaxWidth,
                     ) {
                         val listState = rememberLazyListState()
+                        val displayItems = uiState.displayItems
+                        val reduceMotion = LocalReduceMotion.current || settings.reduceMotion
+                        var hasAutoScrolled by remember(threadId, mailboxId) { mutableStateOf(false) }
+                        var userStartedScrolling by remember(threadId, mailboxId) { mutableStateOf(false) }
+
+                        LaunchedEffect(listState) {
+                            snapshotFlow { listState.isScrollInProgress }
+                                .collect { inProgress ->
+                                    if (inProgress && !hasAutoScrolled) {
+                                        userStartedScrolling = true
+                                    }
+                                }
+                        }
+
+                        LaunchedEffect(uiState.isLoading, uiState.initialScrollTargetEmailId, displayItems) {
+                            if (hasAutoScrolled || uiState.isLoading) return@LaunchedEffect
+                            val targetEmailId = uiState.initialScrollTargetEmailId ?: return@LaunchedEffect
+                            if (
+                                userStartedScrolling ||
+                                listState.isScrollInProgress ||
+                                listState.firstVisibleItemIndex > 0 ||
+                                listState.firstVisibleItemScrollOffset > 0
+                            ) {
+                                hasAutoScrolled = true
+                                return@LaunchedEffect
+                            }
+                            val displayIndex =
+                                displayItems.indexOfFirst { item ->
+                                    item is ThreadDisplayItem.Message && item.email.id == targetEmailId
+                                }
+                            if (displayIndex > 0) {
+                                val headerCount = 1 + if (isInJunkMailbox) 1 else 0
+                                val targetIndex = headerCount + displayIndex
+                                hasAutoScrolled = true
+                                if (reduceMotion) {
+                                    listState.scrollToItem(targetIndex)
+                                } else {
+                                    listState.animateScrollToItem(targetIndex)
+                                }
+                            } else if (displayIndex == 0) {
+                                hasAutoScrolled = true
+                            }
+                        }
+
                         LazyColumn(
                             state = listState,
                             contentPadding =
@@ -666,129 +750,146 @@ fun ThreadScreen(
                             }
 
                             items(
-                                items = uiState.emails,
-                                key = { it.id },
-                                contentType = { "message" },
-                            ) { email ->
-                                val isExpanded = email.id in uiState.expandedEmailIds
-                                val body = uiState.bodies[email.id]
-                                val bodyMeta = uiState.bodyMeta[email.id]
-                                val isBodyLoading = email.id in uiState.loadingBodyIds
-                                val bodyError = uiState.bodyErrors[email.id]
-                                val normalizedSenderEmail =
-                                    SettingsRepository.normalizeAllowedRemoteImageSender(primarySenderEmail(email.from))
-                                val allowRemoteImages =
-                                    settings.loadRemoteImages ||
-                                        email.id in uiState.remoteImagesAllowedIds ||
-                                        (normalizedSenderEmail != null && normalizedSenderEmail in settings.allowedRemoteImageSenders)
-                                val msgSenderEmail =
-                                    remember(email.from) { primarySenderEmail(email.from) }
-                                val isMsgSenderBlocked =
-                                    remember(streamRules, email.accountId, msgSenderEmail) {
-                                        viewModel.isSenderBlocked(email.accountId, msgSenderEmail)
+                                items = displayItems,
+                                key = { it.key },
+                                contentType = { item ->
+                                    when (item) {
+                                        is ThreadDisplayItem.Message -> "message"
+                                        is ThreadDisplayItem.FoldedMessages -> "folded_messages"
                                     }
-                                val canBlockMsgSender =
-                                    remember(msgSenderEmail) {
-                                        msgSenderEmail.isNotBlank() && !viewModel.isOwnAccountEmail(msgSenderEmail)
+                                },
+                            ) { item ->
+                                when (item) {
+                                    is ThreadDisplayItem.FoldedMessages -> {
+                                        FoldedMessagesStrip(
+                                            count = item.count,
+                                            onUnfold = viewModel::unfoldMiddleMessages,
+                                        )
                                     }
 
-                                MessageCard(
-                                    email = email,
-                                    threadSubject = displaySubject,
-                                    body = body,
-                                    bodyMeta = bodyMeta,
-                                    isExpanded = isExpanded,
-                                    canCollapse = uiState.emails.size > 1,
-                                    isBodyLoading = isBodyLoading,
-                                    bodyError = bodyError,
-                                    allowRemoteImages = allowRemoteImages,
-                                    isUnsubscribing = uiState.unsubscribingEmailId == email.id,
-                                    isUnsubscribed = email.id in uiState.unsubscribedEmailIds,
-                                    isInJunkMailbox = isInJunkMailbox,
-                                    isSenderBlocked = isMsgSenderBlocked,
-                                    canBlockSender = canBlockMsgSender,
-                                    inviteAnswer = settings.inviteAnswers[email.id],
-                                    sendingInviteAnswer = uiState.sendingInviteAnswers[email.id],
-                                    showContactPicture = settings.contactPictures,
-                                    timeFormat = settings.timeFormat,
-                                    hapticsEnabled = settings.hapticsEnabled,
-                                    isParentScrollingProvider = { listState.isScrollInProgress },
-                                    onToggleExpand = { viewModel.toggleExpand(email.id) },
-                                    onOpenCategory = viewModel::openCategorySheet,
-                                    onOpenDeliveryCadence = viewModel::openDeliveryCadenceSheet,
-                                    onAllowRemoteImages = { viewModel.allowRemoteImages(email.id) },
-                                    onAlwaysAllowRemoteImagesFromSender =
-                                        normalizedSenderEmail?.let { sender ->
-                                            { viewModel.alwaysAllowRemoteImagesFromSender(sender) }
-                                        },
-                                    onUnsubscribe = { viewModel.unsubscribe(email.id) },
-                                    onReportSpam = {
-                                        viewModel.reportMessageSpam(
-                                            emailId = email.id,
-                                            undoMessage = resources.getString(R.string.inbox_undo_reported_spam),
-                                        )
-                                    },
-                                    onMarkNotSpam = {
-                                        viewModel.requestNotSpam(
-                                            resources.getString(R.string.inbox_undo_marked_not_spam),
-                                        )
-                                    },
-                                    onBlockSender = {
-                                        viewModel.openBlockSenderSheet(email.accountId, msgSenderEmail)
-                                    },
-                                    onUnblockSender = {
-                                        viewModel.unblockSender(
-                                            accountId = email.accountId,
-                                            senderEmail = msgSenderEmail,
-                                            undoMessage =
-                                                resources.getString(
-                                                    R.string.spam_undo_unblocked_sender,
-                                                    msgSenderEmail,
-                                                ),
-                                        )
-                                    },
-                                    onCreateRule =
-                                        onCreateRule?.let { createRule ->
-                                            {
-                                                createRule(
-                                                    email.accountId,
-                                                    msgSenderEmail.ifBlank { null },
-                                                    email.subject?.takeIf { it.isNotBlank() } ?: uiState.subject,
-                                                    email.hasAttachment,
-                                                )
+                                    is ThreadDisplayItem.Message -> {
+                                        val email = item.email
+                                        val isExpanded = email.id in uiState.expandedEmailIds
+                                        val body = uiState.bodies[email.id]
+                                        val bodyMeta = uiState.bodyMeta[email.id]
+                                        val isBodyLoading = email.id in uiState.loadingBodyIds
+                                        val bodyError = uiState.bodyErrors[email.id]
+                                        val normalizedSenderEmail =
+                                            SettingsRepository.normalizeAllowedRemoteImageSender(primarySenderEmail(email.from))
+                                        val allowRemoteImages =
+                                            settings.loadRemoteImages ||
+                                                email.id in uiState.remoteImagesAllowedIds ||
+                                                (normalizedSenderEmail != null && normalizedSenderEmail in settings.allowedRemoteImageSenders)
+                                        val msgSenderEmail =
+                                            remember(email.from) { primarySenderEmail(email.from) }
+                                        val isMsgSenderBlocked =
+                                            remember(streamRules, email.accountId, msgSenderEmail) {
+                                                viewModel.isSenderBlocked(email.accountId, msgSenderEmail)
                                             }
-                                        },
-                                    onAnswerInvite = { answer -> viewModel.answerCalendarInvite(email.id, answer) },
-                                    onAddToCalendar = { event ->
-                                        try {
-                                            context.startActivity(createCalendarInsertIntent(event))
-                                        } catch (_: ActivityNotFoundException) {
-                                            coroutineScope.launch {
-                                                snackbarHostState.showSnackbar(
-                                                    resources.getString(R.string.thread_invite_no_calendar_app),
-                                                )
+                                        val canBlockMsgSender =
+                                            remember(msgSenderEmail) {
+                                                msgSenderEmail.isNotBlank() && !viewModel.isOwnAccountEmail(msgSenderEmail)
                                             }
-                                        }
-                                    },
-                                    onOpenAttachment = { attachment -> onOpenAttachment(email.id, attachment) },
-                                    onReply = { onReply(email.id, false) },
-                                    onReplyAll = { onReply(email.id, true) },
-                                    onForward = { onForward(email.id) },
-                                    isPreparingPrint = uiState.isPreparingPrint,
-                                    isExportingSource = uiState.isExportingSource,
-                                    onPrint = { viewModel.printMessage(email.id) },
-                                    onExportSource = {
-                                        val dir = File(context.cacheDir, "eml")
-                                        viewModel.exportSource(dir.absolutePath, emailId = email.id)
-                                    },
-                                    onEditDraft =
-                                        if (email.isDraft && onEditDraft != null) {
-                                            { onEditDraft(email.id, email.accountId) }
-                                        } else {
-                                            null
-                                        },
-                                    onRetryBody = { viewModel.retryBody(email.id) },
-                                )
+
+                                        MessageCard(
+                                            email = email,
+                                            threadSubject = displaySubject,
+                                            body = body,
+                                            bodyMeta = bodyMeta,
+                                            isExpanded = isExpanded,
+                                            canCollapse = uiState.emails.size > 1,
+                                            isBodyLoading = isBodyLoading,
+                                            bodyError = bodyError,
+                                            allowRemoteImages = allowRemoteImages,
+                                            isUnsubscribing = uiState.unsubscribingEmailId == email.id,
+                                            isUnsubscribed = email.id in uiState.unsubscribedEmailIds,
+                                            isInJunkMailbox = isInJunkMailbox,
+                                            isSenderBlocked = isMsgSenderBlocked,
+                                            canBlockSender = canBlockMsgSender,
+                                            inviteAnswer = settings.inviteAnswers[email.id],
+                                            sendingInviteAnswer = uiState.sendingInviteAnswers[email.id],
+                                            showContactPicture = settings.contactPictures,
+                                            timeFormat = settings.timeFormat,
+                                            hapticsEnabled = settings.hapticsEnabled,
+                                            isParentScrollingProvider = { listState.isScrollInProgress },
+                                            onToggleExpand = { viewModel.toggleExpand(email.id) },
+                                            onOpenCategory = viewModel::openCategorySheet,
+                                            onOpenDeliveryCadence = viewModel::openDeliveryCadenceSheet,
+                                            onAllowRemoteImages = { viewModel.allowRemoteImages(email.id) },
+                                            onAlwaysAllowRemoteImagesFromSender =
+                                                normalizedSenderEmail?.let { sender ->
+                                                    { viewModel.alwaysAllowRemoteImagesFromSender(sender) }
+                                                },
+                                            onUnsubscribe = { viewModel.unsubscribe(email.id) },
+                                            onReportSpam = {
+                                                viewModel.reportMessageSpam(
+                                                    emailId = email.id,
+                                                    undoMessage = resources.getString(R.string.inbox_undo_reported_spam),
+                                                )
+                                            },
+                                            onMarkNotSpam = {
+                                                viewModel.requestNotSpam(
+                                                    resources.getString(R.string.inbox_undo_marked_not_spam),
+                                                )
+                                            },
+                                            onBlockSender = {
+                                                viewModel.openBlockSenderSheet(email.accountId, msgSenderEmail)
+                                            },
+                                            onUnblockSender = {
+                                                viewModel.unblockSender(
+                                                    accountId = email.accountId,
+                                                    senderEmail = msgSenderEmail,
+                                                    undoMessage =
+                                                        resources.getString(
+                                                            R.string.spam_undo_unblocked_sender,
+                                                            msgSenderEmail,
+                                                        ),
+                                                )
+                                            },
+                                            onCreateRule =
+                                                onCreateRule?.let { createRule ->
+                                                    {
+                                                        createRule(
+                                                            email.accountId,
+                                                            msgSenderEmail.ifBlank { null },
+                                                            email.subject?.takeIf { it.isNotBlank() } ?: uiState.subject,
+                                                            email.hasAttachment,
+                                                        )
+                                                    }
+                                                },
+                                            onAnswerInvite = { answer -> viewModel.answerCalendarInvite(email.id, answer) },
+                                            onAddToCalendar = { event ->
+                                                try {
+                                                    context.startActivity(createCalendarInsertIntent(event))
+                                                } catch (_: ActivityNotFoundException) {
+                                                    coroutineScope.launch {
+                                                        snackbarHostState.showSnackbar(
+                                                            resources.getString(R.string.thread_invite_no_calendar_app),
+                                                        )
+                                                    }
+                                                }
+                                            },
+                                            onOpenAttachment = { attachment -> onOpenAttachment(email.id, attachment) },
+                                            onReply = { onReply(email.id, false) },
+                                            onReplyAll = { onReply(email.id, true) },
+                                            onForward = { onForward(email.id) },
+                                            isPreparingPrint = uiState.isPreparingPrint,
+                                            isExportingSource = uiState.isExportingSource,
+                                            onPrint = { viewModel.printMessage(email.id) },
+                                            onExportSource = {
+                                                val dir = File(context.cacheDir, "eml")
+                                                viewModel.exportSource(dir.absolutePath, emailId = email.id)
+                                            },
+                                            onEditDraft =
+                                                if (email.isDraft && onEditDraft != null) {
+                                                    { onEditDraft(email.id, email.accountId) }
+                                                } else {
+                                                    null
+                                                },
+                                            onRetryBody = { viewModel.retryBody(email.id) },
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -1154,6 +1255,48 @@ internal fun ThreadSubjectHeader(
 }
 
 @Composable
+private fun FoldedMessagesStrip(
+    count: Int,
+    onUnfold: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val label = pluralStringResource(R.plurals.thread_folded_earlier_messages, count, count)
+    Box(
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .padding(horizontal = OpenMailboxSpacing.md, vertical = OpenMailboxSpacing.xs),
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            onClick = onUnfold,
+            shape = CircleShape,
+            color = thingsSheetItemContainerColor(),
+            border = thingsPaperBorder(),
+            shadowElevation = thingsPaperShadowElevation(),
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Icon(
+                    imageVector = Icons.Outlined.ExpandMore,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
 internal fun MessageCard(
     email: EmailSummary,
     threadSubject: String,
@@ -1291,9 +1434,24 @@ internal fun MessageCard(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.xs),
                             ) {
+                                if (!email.isSeen) {
+                                    val unreadDescription = stringResource(R.string.thread_cd_unread_message)
+                                    Box(
+                                        modifier =
+                                            Modifier
+                                                .size(8.dp)
+                                                .background(MaterialTheme.colorScheme.primary, CircleShape)
+                                                .semantics { contentDescription = unreadDescription },
+                                    )
+                                }
                                 Text(
                                     text = senderName,
-                                    style = MaterialTheme.typography.titleSmall,
+                                    style =
+                                        if (!email.isSeen) {
+                                            MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                                        } else {
+                                            MaterialTheme.typography.titleSmall
+                                        },
                                     color = MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -1308,11 +1466,24 @@ internal fun MessageCard(
                                     )
                                 }
                             }
-                            Text(
-                                text = shortTimestamp,
-                                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.xs),
+                            ) {
+                                if (email.hasAttachment) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.AttachFile,
+                                        contentDescription = stringResource(R.string.thread_cd_has_attachment),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(15.dp),
+                                    )
+                                }
+                                Text(
+                                    text = shortTimestamp,
+                                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
                         Text(
                             text = cleanPreviewSnippet(email.preview),

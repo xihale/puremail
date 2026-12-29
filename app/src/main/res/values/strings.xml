@@ -1796,4 +1796,12 @@
     <string name="account_sync_folder_toggle_alerts_cd">Toggle new-mail alerts for %1$s</string>
     <string name="account_sync_folder_alerts_disabled_cd">Enable background sync to turn on alerts for %1$s</string>
     <string name="account_sync_error_update_failed">Failed to update sync settings</string>
+    <string name="thread_menu_expand_all">Expand all</string>
+    <string name="thread_menu_collapse_all">Collapse all</string>
+    <string name="thread_cd_unread_message">Unread message</string>
+    <string name="thread_cd_has_attachment">Has attachment</string>
+    <plurals name="thread_folded_earlier_messages">
+        <item quantity="one">%1$d earlier message</item>
+        <item quantity="other">%1$d earlier messages</item>
+    </plurals>
 </resources>
