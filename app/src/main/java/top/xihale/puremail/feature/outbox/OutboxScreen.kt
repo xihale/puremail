@@ -82,6 +82,7 @@ import top.xihale.puremail.ui.components.thingsPaperShadowElevation
 import top.xihale.puremail.ui.haptics.rememberPureMailHaptics
 import top.xihale.puremail.ui.icons.DeleteOutline
 import top.xihale.puremail.ui.icons.ErrorOutline
+import top.xihale.puremail.ui.icons.Key
 import top.xihale.puremail.ui.icons.Schedule
 import top.xihale.puremail.util.UserFacingErrorMapper
 
@@ -96,6 +97,7 @@ fun OutboxScreen(
     onOpenCompose: (accountId: String?) -> Unit,
     onEditDraft: (opId: String, draft: Draft) -> Unit,
     modifier: Modifier = Modifier,
+    onReconnectAccount: (accountId: String) -> Unit = {},
     viewModel: OutboxViewModel =
         viewModel(
             factory = OutboxViewModel.factory(mailRepository, settingsRepository),
@@ -339,6 +341,10 @@ fun OutboxScreen(
                                     haptics.confirm()
                                     viewModel.retry(message.id)
                                 },
+                                onReconnect = {
+                                    haptics.confirm()
+                                    onReconnectAccount(message.accountId)
+                                },
                                 onEdit = {
                                     haptics.segmentTick()
                                     val attachmentDir = ComposeAttachmentStaging.outboxEditDir(context).absolutePath
@@ -393,6 +399,10 @@ fun OutboxScreen(
                                 onRetry = {
                                     haptics.confirm()
                                     viewModel.retry(message.id)
+                                },
+                                onReconnect = {
+                                    haptics.confirm()
+                                    onReconnectAccount(message.accountId)
                                 },
                                 onEdit = {
                                     haptics.segmentTick()
@@ -461,6 +471,7 @@ internal fun OutboxMessageCard(
     onEdit: () -> Unit,
     onCancel: () -> Unit,
     modifier: Modifier = Modifier,
+    onReconnect: () -> Unit = {},
 ) {
     val isScheduled = message.status == OutboxStatus.SCHEDULED
     val isFailed = message.status == OutboxStatus.FAILED
@@ -607,11 +618,17 @@ internal fun OutboxMessageCard(
                 }
             }
 
-            if (isFailed) {
-                val mappedError =
+            val mappedError =
+                if (isFailed) {
                     remember(message.lastError) {
                         UserFacingErrorMapper.mapOutboxError(message.lastError)
                     }
+                } else {
+                    null
+                }
+            val isAuthFailure = mappedError?.messageRes == R.string.error_auth
+
+            if (mappedError != null) {
                 Surface(
                     color = MaterialTheme.colorScheme.errorContainer,
                     shape = StationeryIconBadgeShape,
@@ -651,21 +668,40 @@ internal fun OutboxMessageCard(
                 }
 
                 if (isFailed) {
-                    StationeryPillButton(
-                        onClick = onRetry,
-                        enabled = actionsEnabled,
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Refresh,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = stringResource(R.string.outbox_action_retry),
-                            style = MaterialTheme.typography.labelLarge,
-                        )
+                    if (isAuthFailure) {
+                        StationeryPillButton(
+                            onClick = onReconnect,
+                            enabled = actionsEnabled,
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Key,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(R.string.outbox_action_reconnect),
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                        }
+                    } else {
+                        StationeryPillButton(
+                            onClick = onRetry,
+                            enabled = actionsEnabled,
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(R.string.outbox_action_retry),
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                        }
                     }
                 }
 

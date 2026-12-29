@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.content.res.Resources
 import android.net.Uri
 import android.provider.ContactsContract
 import androidx.activity.compose.BackHandler
@@ -649,7 +650,7 @@ fun ComposeScreen(
     if (state.pendingSendConfirmation) {
         ConfirmDialog(
             title = stringResource(R.string.confirm_action_send_title),
-            message = stringResource(R.string.confirm_action_send_message),
+            message = formatSendConfirmationMessage(state = state, resources = resources),
             confirmLabel = stringResource(R.string.confirm_action_send_button),
             icon = Icons.AutoMirrored.Rounded.Send,
             isDestructive = false,
@@ -947,6 +948,26 @@ fun ComposeScreen(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
+                        } else if (state.isApplyingImageSizePreset) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(12.dp),
+                                    strokeWidth = 1.75.dp,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    trackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.20f),
+                                    strokeCap = StrokeCap.Round,
+                                )
+                                Text(
+                                    text = stringResource(R.string.compose_status_resizing_photos),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         } else if (state.draftSaveStatus != DraftSaveStatus.IDLE) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -981,7 +1002,7 @@ fun ComposeScreen(
                 actions = {
                     ComposeTopBarActions(
                         discardEnabled = !state.isSending && !state.isLoading && state.hasContentOrDraft,
-                        sendControlsEnabled = !state.isSubmitting && !state.isLoading && !state.isStagingAttachments,
+                        sendControlsEnabled = !state.isSubmitting && !state.isLoading && !state.isProcessingAttachments,
                         isSending = state.isSending,
                         hasFollowUpReminder = state.followUpAtMillis != null,
                         onDiscard = { showDiscardDialog = true },
@@ -1581,6 +1602,7 @@ fun ComposeScreen(
                         onCancelStagingAttachment = viewModel::cancelStagingAttachment,
                         imageSizePreset = state.imageSizePreset,
                         showImageSizePill = state.hasCompressibleImageAttachments,
+                        isApplyingImageSizePreset = state.isApplyingImageSizePreset,
                         onOpenImageSizePicker = viewModel::openImageSizeSheet,
                         modifier =
                             Modifier
@@ -1774,60 +1796,57 @@ internal fun RecipientChipRow(
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             recipients.forEach { address ->
-                Box(
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                     modifier = Modifier.heightIn(min = StationeryMinTouchTarget),
-                    contentAlignment = Alignment.Center,
                 ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.secondaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
+                        Box(
+                            modifier =
+                                Modifier
+                                    .sizeIn(
+                                        minWidth = StationeryMinTouchTarget,
+                                        minHeight = StationeryMinTouchTarget,
+                                    ).clickable(role = Role.Button) { onInspect(address) }
+                                    .padding(start = 12.dp, end = 8.dp, top = 5.dp, bottom = 5.dp),
+                            contentAlignment = Alignment.CenterStart,
                         ) {
-                            Box(
-                                modifier =
-                                    Modifier
-                                        .clickable(role = Role.Button) { onInspect(address) }
-                                        .padding(start = 12.dp, end = 8.dp, top = 5.dp, bottom = 5.dp),
-                                contentAlignment = Alignment.CenterStart,
-                            ) {
-                                Text(
-                                    text = address.name?.takeIf { it.isNotBlank() } ?: address.email,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.widthIn(max = 180.dp),
-                                )
-                            }
-                            Box(
-                                modifier =
-                                    Modifier
-                                        .width(1.dp)
-                                        .height(14.dp)
-                                        .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)),
+                            Text(
+                                text = address.name?.takeIf { it.isNotBlank() } ?: address.email,
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.widthIn(max = 180.dp),
                             )
-                            Spacer(modifier = Modifier.width(StationeryMinTouchTarget))
                         }
-                    }
-                    Box(
-                        modifier =
-                            Modifier
-                                .align(Alignment.CenterEnd)
-                                .sizeIn(
-                                    minWidth = StationeryMinTouchTarget,
-                                    minHeight = StationeryMinTouchTarget,
-                                ).clip(CircleShape)
-                                .clickable(role = Role.Button) { onRemove(address.email) },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = stringResource(R.string.compose_remove_recipient, address.email),
-                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                            modifier = Modifier.size(14.dp),
+                        Box(
+                            modifier =
+                                Modifier
+                                    .width(1.dp)
+                                    .height(14.dp)
+                                    .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)),
                         )
+                        Box(
+                            modifier =
+                                Modifier
+                                    .sizeIn(
+                                        minWidth = StationeryMinTouchTarget,
+                                        minHeight = StationeryMinTouchTarget,
+                                    ).clip(CircleShape)
+                                    .clickable(role = Role.Button) { onRemove(address.email) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = stringResource(R.string.compose_remove_recipient, address.email),
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.size(14.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -2572,92 +2591,89 @@ internal fun ComposeAttachmentChip(
             stringResource(R.string.compose_remove_attachment)
         }
 
-    Box(
+    Surface(
+        shape = StationeryIconBadgeShape,
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
         modifier = modifier.heightIn(min = StationeryMinTouchTarget),
-        contentAlignment = Alignment.Center,
     ) {
-        Surface(
-            shape = StationeryIconBadgeShape,
-            color = MaterialTheme.colorScheme.secondaryContainer,
-            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             Row(
+                modifier =
+                    Modifier
+                        .sizeIn(
+                            minWidth = StationeryMinTouchTarget,
+                            minHeight = StationeryMinTouchTarget,
+                        ).clickable(role = Role.Button, onClick = onInspect)
+                        .padding(start = 10.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Row(
-                    modifier =
-                        Modifier
-                            .clickable(role = Role.Button, onClick = onInspect)
-                            .padding(start = 10.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        modifier = Modifier.size(15.dp),
-                    )
-                    Text(
-                        text = display.title,
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.widthIn(max = 156.dp),
-                    )
-                    if (display.typeTag != null) {
-                        Surface(
-                            shape = MaterialTheme.shapes.extraSmall,
-                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.65f),
-                        ) {
-                            Text(
-                                text = display.typeTag,
-                                style =
-                                    MaterialTheme.typography.labelSmall.copy(
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        letterSpacing = 0.4.sp,
-                                    ),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
-                            )
-                        }
-                    }
-                    if (formattedSize != null) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    modifier = Modifier.size(15.dp),
+                )
+                Text(
+                    text = display.title,
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(max = 156.dp),
+                )
+                if (display.typeTag != null) {
+                    Surface(
+                        shape = MaterialTheme.shapes.extraSmall,
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.65f),
+                    ) {
                         Text(
-                            text = formattedSize,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.78f),
-                            maxLines = 1,
+                            text = display.typeTag,
+                            style =
+                                MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    letterSpacing = 0.4.sp,
+                                ),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
                         )
                     }
                 }
-                Box(
-                    modifier =
-                        Modifier
-                            .width(1.dp)
-                            .height(16.dp)
-                            .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)),
-                )
-                Spacer(modifier = Modifier.width(StationeryMinTouchTarget))
+                if (formattedSize != null) {
+                    Text(
+                        text = formattedSize,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.78f),
+                        maxLines = 1,
+                    )
+                }
             }
-        }
-        Box(
-            modifier =
-                Modifier
-                    .align(Alignment.CenterEnd)
-                    .sizeIn(
-                        minWidth = StationeryMinTouchTarget,
-                        minHeight = StationeryMinTouchTarget,
-                    ).clip(StationeryIconBadgeShape)
-                    .clickable(role = Role.Button, onClick = onRemove),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Close,
-                contentDescription = removeContentDescription,
-                tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                modifier = Modifier.size(15.dp),
+            Box(
+                modifier =
+                    Modifier
+                        .width(1.dp)
+                        .height(16.dp)
+                        .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)),
             )
+            Box(
+                modifier =
+                    Modifier
+                        .sizeIn(
+                            minWidth = StationeryMinTouchTarget,
+                            minHeight = StationeryMinTouchTarget,
+                        ).clip(StationeryIconBadgeShape)
+                        .clickable(role = Role.Button, onClick = onRemove),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = removeContentDescription,
+                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.size(15.dp),
+                )
+            }
         }
     }
 }
@@ -2704,6 +2720,7 @@ internal fun ComposeAttachmentSection(
     modifier: Modifier = Modifier,
     imageSizePreset: ComposeImageSizePreset = ComposeImageSizePreset.ACTUAL,
     showImageSizePill: Boolean = false,
+    isApplyingImageSizePreset: Boolean = false,
     onOpenImageSizePicker: () -> Unit = {},
 ) {
     val stagingProgressBytes by stagingProgressBytesFlow.collectAsStateWithLifecycle()
@@ -2769,17 +2786,40 @@ internal fun ComposeAttachmentSection(
                 val presetLabel = composeImageSizePresetLabel(imageSizePreset)
                 Surface(
                     onClick = onOpenImageSizePicker,
+                    enabled = !isApplyingImageSizePreset,
                     shape = CircleShape,
                     color = MaterialTheme.colorScheme.surfaceContainer,
                     contentColor = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
                 ) {
-                    Text(
-                        text = stringResource(R.string.compose_image_size_pill, presetLabel),
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.compose_image_size_pill, presetLabel),
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                        )
+                        if (isApplyingImageSizePreset) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(14.dp),
+                                strokeWidth = 1.75.dp,
+                                color = MaterialTheme.colorScheme.primary,
+                                trackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.20f),
+                                strokeCap = StrokeCap.Round,
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.ExpandMore,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -3438,5 +3478,59 @@ internal fun FormatToggleButton(
                 content()
             }
         }
+    }
+}
+
+private const val MAX_SEND_CONFIRM_TO_RECIPIENTS = 2
+
+internal fun formatSendConfirmationMessage(
+    state: ComposeUiState,
+    resources: Resources,
+): String {
+    val lines = mutableListOf<String>()
+    if (state.to.isNotEmpty()) {
+        val visibleRecipients = state.to.take(MAX_SEND_CONFIRM_TO_RECIPIENTS).joinToString(", ") { it.email }
+        val remainingCount = state.to.size - MAX_SEND_CONFIRM_TO_RECIPIENTS
+        val toSummary =
+            if (remainingCount > 0) {
+                resources.getString(
+                    R.string.confirm_action_send_recipients_more,
+                    visibleRecipients,
+                    remainingCount,
+                )
+            } else {
+                visibleRecipients
+            }
+        lines += resources.getString(R.string.confirm_action_send_to, toSummary)
+    }
+    if (state.cc.isNotEmpty()) {
+        lines +=
+            resources.getQuantityString(
+                R.plurals.confirm_action_send_cc_count,
+                state.cc.size,
+                state.cc.size,
+            )
+    }
+    if (state.bcc.isNotEmpty()) {
+        lines +=
+            resources.getQuantityString(
+                R.plurals.confirm_action_send_bcc_count,
+                state.bcc.size,
+                state.bcc.size,
+            )
+    }
+    val resolvedSubject = state.subject.trim().ifEmpty { resources.getString(R.string.no_subject) }
+    lines += resources.getString(R.string.confirm_action_send_subject, resolvedSubject)
+    val attachmentCount = state.regularAttachments.size
+    if (attachmentCount > 0) {
+        lines +=
+            resources.getQuantityString(
+                R.plurals.confirm_action_send_attachments_count,
+                attachmentCount,
+                attachmentCount,
+            )
+    }
+    return lines.joinToString("\n").ifBlank {
+        resources.getString(R.string.confirm_action_send_message)
     }
 }

@@ -72,7 +72,9 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import top.xihale.puremail.R
+import top.xihale.puremail.core.MailboxRole
 import top.xihale.puremail.core.SearchHit
+import top.xihale.puremail.data.InboxDensity
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SettingsRepository
 import top.xihale.puremail.data.TimeFormatPreference
@@ -100,6 +102,7 @@ import top.xihale.puremail.ui.components.StationeryDialogDismissButton
 import top.xihale.puremail.ui.components.StationeryInputShape
 import top.xihale.puremail.ui.components.StationeryModalBottomSheet
 import top.xihale.puremail.ui.components.rememberSyncedTextFieldState
+import top.xihale.puremail.ui.components.resolveInboxListDensityMetrics
 import top.xihale.puremail.ui.components.stationeryTextFieldColors
 import top.xihale.puremail.ui.components.thingsPaperBorder
 import top.xihale.puremail.ui.components.thingsPaperShadowElevation
@@ -126,10 +129,10 @@ fun SearchScreen(
     onBack: () -> Unit,
     onOpenThread: (threadId: String, mailboxId: String, queue: ThreadNavQueue) -> Unit,
     modifier: Modifier = Modifier,
-    initialMailboxId: String? = null,
+    initialScope: SearchScope = SearchScope.AllMail,
     viewModel: SearchViewModel =
         viewModel(
-            factory = SearchViewModel.factory(mailRepository, settingsRepository, initialMailboxId),
+            factory = SearchViewModel.factory(mailRepository, settingsRepository, initialScope),
         ),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -147,9 +150,36 @@ fun SearchScreen(
         remember(accounts) {
             accounts.associate { it.id to accountColorFromArgb(it.color) }
         }
-    val initialMailboxName =
-        remember(initialMailboxId, mailboxes) {
-            initialMailboxId?.let { id -> mailboxes.firstOrNull { it.id == id }?.name }
+    val initialScopeLabel =
+        when (initialScope) {
+            SearchScope.AllMail -> {
+                null
+            }
+
+            is SearchScope.SingleMailbox -> {
+                remember(initialScope.mailboxId, mailboxes) {
+                    mailboxes.firstOrNull { it.id == initialScope.mailboxId }?.name
+                }
+            }
+
+            is SearchScope.UnifiedRole -> {
+                stringResource(
+                    when (initialScope.role) {
+                        MailboxRole.INBOX -> R.string.mailbox_role_inbox
+                        MailboxRole.DRAFTS -> R.string.mailbox_role_drafts
+                        MailboxRole.SENT -> R.string.mailbox_role_sent
+                        MailboxRole.ARCHIVE -> R.string.mailbox_role_archive
+                        MailboxRole.TRASH -> R.string.mailbox_role_trash
+                        MailboxRole.JUNK -> R.string.mailbox_role_junk
+                        MailboxRole.FLAGGED -> R.string.mailbox_role_flagged
+                        MailboxRole.ALL -> R.string.mailbox_role_all
+                    },
+                )
+            }
+
+            SearchScope.UnifiedStarred -> {
+                stringResource(R.string.mailbox_role_flagged)
+            }
         }
 
     LaunchedEffect(Unit) {
@@ -276,11 +306,11 @@ fun SearchScreen(
                     Spacer(modifier = Modifier.height(OpenMailboxSpacing.sm))
 
                     SearchFilterChipsRow(
-                        initialMailboxId = initialMailboxId,
-                        initialMailboxName = initialMailboxName,
-                        scopeToMailboxId = uiState.scopeToMailboxId,
+                        initialScope = initialScope,
+                        initialScopeLabel = initialScopeLabel,
+                        activeScope = uiState.scope,
                         filters = uiState.filters,
-                        onSelectScope = viewModel::setMailboxScope,
+                        onSelectScope = viewModel::setSearchScope,
                         onToggleHasAttachment = viewModel::toggleHasAttachment,
                         onClickFrom = { showFromDialog = true },
                         onToggleUnread = viewModel::toggleUnread,
@@ -526,9 +556,12 @@ fun SearchScreen(
                                         accountDotColor = dotColor,
                                         showContactPicture = settings.contactPictures,
                                         timeFormat = settings.timeFormat,
+                                        density = settings.inboxDensity,
+                                        previewLines = settings.previewLines,
                                         onClick = {
                                             focusManager.clearFocus()
                                             viewModel.recordRecentQuery(uiState.query)
+                                            val focusSingleMessage = !settings.conversationView
                                             val queue =
                                                 ThreadNavQueue.fromItems(
                                                     items =
@@ -536,10 +569,12 @@ fun SearchScreen(
                                                             ThreadQueueItem(
                                                                 threadId = it.email.threadId,
                                                                 mailboxId = it.mailboxId,
+                                                                focusedEmailId = if (focusSingleMessage) it.email.id else null,
                                                             )
                                                         },
                                                     selectedThreadId = hit.email.threadId,
                                                     selectedMailboxId = hit.mailboxId,
+                                                    selectedFocusedEmailId = if (focusSingleMessage) hit.email.id else null,
                                                 )
                                             onOpenThread(hit.email.threadId, hit.mailboxId, queue)
                                         },
@@ -573,11 +608,11 @@ fun SearchScreen(
 
 @Composable
 private fun SearchFilterChipsRow(
-    initialMailboxId: String?,
-    initialMailboxName: String?,
-    scopeToMailboxId: String?,
+    initialScope: SearchScope,
+    initialScopeLabel: String?,
+    activeScope: SearchScope,
     filters: ParsedSearchFilters,
-    onSelectScope: (String?) -> Unit,
+    onSelectScope: (SearchScope) -> Unit,
     onToggleHasAttachment: () -> Unit,
     onClickFrom: () -> Unit,
     onToggleUnread: () -> Unit,
@@ -612,20 +647,20 @@ private fun SearchFilterChipsRow(
     ) {
         item(key = "chip_all_mail") {
             FilterChip(
-                selected = scopeToMailboxId == null,
-                onClick = { onSelectScope(null) },
+                selected = activeScope == SearchScope.AllMail,
+                onClick = { onSelectScope(SearchScope.AllMail) },
                 label = { Text(stringResource(R.string.search_scope_all_mail)) },
                 shape = CircleShape,
                 border = null,
                 colors = chipColors,
             )
         }
-        if (initialMailboxId != null && initialMailboxName != null) {
+        if (initialScope != SearchScope.AllMail && initialScopeLabel != null) {
             item(key = "chip_scoped_mailbox") {
                 FilterChip(
-                    selected = scopeToMailboxId == initialMailboxId,
-                    onClick = { onSelectScope(initialMailboxId) },
-                    label = { Text(initialMailboxName) },
+                    selected = activeScope == initialScope,
+                    onClick = { onSelectScope(initialScope) },
+                    label = { Text(initialScopeLabel) },
                     shape = CircleShape,
                     border = null,
                     colors = chipColors,
@@ -967,7 +1002,7 @@ private fun DateFilterBottomSheet(
 }
 
 @Composable
-private fun SearchHitRow(
+internal fun SearchHitRow(
     hit: SearchHit,
     highlightTerms: List<String>,
     accountDotColor: androidx.compose.ui.graphics.Color?,
@@ -975,9 +1010,12 @@ private fun SearchHitRow(
     timeFormat: TimeFormatPreference,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    density: InboxDensity = InboxDensity.DEFAULT,
+    previewLines: Int = SettingsRepository.DEFAULT_PREVIEW_LINES,
 ) {
     val email = hit.email
     val isUnread = !email.isSeen
+    val densityMetrics = resolveInboxListDensityMetrics(density = density, previewLines = previewLines)
     val unknownLabel = stringResource(R.string.inbox_unknown_sender)
     val yesterdayLabel = stringResource(R.string.inbox_yesterday)
     val is24HourSystem = LocalIs24HourClock.current
@@ -1024,13 +1062,13 @@ private fun SearchHitRow(
                 Modifier
                     .fillMaxWidth()
                     .clickable(onClick = onClick)
-                    .padding(OpenMailboxSpacing.lg),
+                    .padding(horizontal = OpenMailboxSpacing.lg, vertical = densityMetrics.verticalPadding),
             verticalAlignment = Alignment.Top,
         ) {
             AccountAvatar(
                 name = senderName,
                 email = senderEmail,
-                size = 40.dp,
+                size = densityMetrics.avatarSize,
                 accountDotColor = accountDotColor,
                 showContactPicture = showContactPicture,
             )
@@ -1116,15 +1154,16 @@ private fun SearchHitRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (highlightedPreview != null || email.hasAttachment) {
+                val visiblePreview = highlightedPreview?.takeIf { densityMetrics.showPreview }
+                if (visiblePreview != null || email.hasAttachment) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.xs),
                     ) {
-                        if (highlightedPreview != null) {
+                        if (visiblePreview != null) {
                             Text(
-                                text = highlightedPreview,
+                                text = visiblePreview,
                                 style =
                                     MaterialTheme.typography.bodyMedium.copy(
                                         fontSize = 13.5.sp,
@@ -1137,7 +1176,7 @@ private fun SearchHitRow(
                                     } else {
                                         MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
                                     },
-                                maxLines = 1,
+                                maxLines = densityMetrics.previewLines,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f),
                             )

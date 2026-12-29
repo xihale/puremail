@@ -21,6 +21,7 @@ import top.xihale.puremail.core.FakeMailCoreGateway
 import top.xihale.puremail.core.Keyword
 import top.xihale.puremail.core.MailCoreException
 import top.xihale.puremail.core.MailCoreGateway
+import top.xihale.puremail.core.MailboxRole
 import top.xihale.puremail.core.RemoteSearchResult
 import top.xihale.puremail.core.SearchHit
 import top.xihale.puremail.data.InMemorySecretStore
@@ -29,6 +30,7 @@ import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.UndoManager
 import top.xihale.puremail.feature.search.SearchDatePreset
 import top.xihale.puremail.feature.search.SearchPhase
+import top.xihale.puremail.feature.search.SearchScope
 import top.xihale.puremail.feature.search.SearchViewModel
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -894,5 +896,225 @@ class SearchViewModelTest {
             val activeQueryVm = SearchViewModel(repo, settings)
             activeQueryVm.onQueryChange("flight")
             assertFalse(activeQueryVm.consumeInitialFocusRequest())
+        }
+
+    @Test
+    fun unifiedRoleScopePassesAllMatchingMailboxIdsForLocalAndRemoteSearchAndClearsOnAllMail() =
+        runTest {
+            val delegate = FakeMailCoreGateway(seedSampleData = true)
+            val localCalls = mutableListOf<Pair<String, List<String>>>()
+            val remoteCalls = mutableListOf<Pair<String, List<String>>>()
+            val recordingGateway =
+                object : MailCoreGateway by delegate {
+                    override suspend fun search(
+                        query: String,
+                        limit: Int,
+                        mailboxIds: List<String>,
+                    ): List<SearchHit> {
+                        localCalls += query to mailboxIds
+                        return delegate.search(query, limit, mailboxIds)
+                    }
+
+                    override suspend fun searchRemote(
+                        query: String,
+                        limit: Int,
+                        mailboxIds: List<String>,
+                    ): RemoteSearchResult {
+                        remoteCalls += query to mailboxIds
+                        return delegate.searchRemote(query, limit, mailboxIds)
+                    }
+                }
+            val settings = InMemorySettingsRepository()
+            val repo =
+                MailRepository(
+                    gateway = recordingGateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settings,
+                    undoManager = UndoManager(scope = backgroundScope),
+                    scope = backgroundScope,
+                )
+            repo.boot()
+
+            val expectedSentIds =
+                repo.mailboxes.value
+                    .filter { it.role == MailboxRole.SENT }
+                    .map { it.id }
+            assertTrue("Expected seeded SENT mailboxes across accounts", expectedSentIds.isNotEmpty())
+
+            val sentVm =
+                SearchViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    initialScope = SearchScope.UnifiedRole(MailboxRole.SENT),
+                )
+            sentVm.submitQuery("report")
+            advanceUntilIdle()
+            assertEquals("report" to expectedSentIds, localCalls.last())
+
+            sentVm.searchOnServer()
+            advanceUntilIdle()
+            assertEquals("report" to expectedSentIds, remoteCalls.last())
+
+            // Switching to AllMail clears the role mailbox filter.
+            sentVm.setSearchScope(SearchScope.AllMail)
+            advanceUntilIdle()
+            assertEquals(SearchScope.AllMail, sentVm.uiState.value.scope)
+            assertEquals("report" to emptyList<String>(), localCalls.last())
+
+            val expectedDraftsIds =
+                repo.mailboxes.value
+                    .filter { it.role == MailboxRole.DRAFTS }
+                    .map { it.id }
+            assertTrue("Expected seeded DRAFTS mailboxes", expectedDraftsIds.isNotEmpty())
+
+            val draftsVm =
+                SearchViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    initialScope = SearchScope.UnifiedRole(MailboxRole.DRAFTS),
+                )
+            draftsVm.submitQuery("draft")
+            advanceUntilIdle()
+            assertEquals("draft" to expectedDraftsIds, localCalls.last())
+
+            draftsVm.searchOnServer()
+            advanceUntilIdle()
+            assertEquals("draft" to expectedDraftsIds, remoteCalls.last())
+        }
+
+    @Test
+    fun unifiedRoleScopeWithNoMatchingMailboxesDoesNotFallbackToUnscopedSearch() =
+        runTest {
+            val delegate = FakeMailCoreGateway(seedSampleData = false)
+            var localCallCount = 0
+            var remoteCallCount = 0
+            val recordingGateway =
+                object : MailCoreGateway by delegate {
+                    override suspend fun search(
+                        query: String,
+                        limit: Int,
+                        mailboxIds: List<String>,
+                    ): List<SearchHit> {
+                        localCallCount += 1
+                        return delegate.search(query, limit, mailboxIds)
+                    }
+
+                    override suspend fun searchRemote(
+                        query: String,
+                        limit: Int,
+                        mailboxIds: List<String>,
+                    ): RemoteSearchResult {
+                        remoteCallCount += 1
+                        return delegate.searchRemote(query, limit, mailboxIds)
+                    }
+                }
+            val settings = InMemorySettingsRepository()
+            val repo =
+                MailRepository(
+                    gateway = recordingGateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settings,
+                    undoManager = UndoManager(scope = backgroundScope),
+                    scope = backgroundScope,
+                )
+            repo.boot()
+
+            val vm =
+                SearchViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    initialScope = SearchScope.UnifiedRole(MailboxRole.DRAFTS),
+                )
+            vm.submitQuery("invoice")
+            advanceUntilIdle()
+            assertEquals(0, localCallCount)
+            assertEquals(SearchPhase.EMPTY, vm.uiState.value.phase)
+            assertTrue(
+                vm.uiState.value.results
+                    .isEmpty(),
+            )
+
+            vm.searchOnServer()
+            advanceUntilIdle()
+            assertEquals(0, remoteCallCount)
+            assertTrue(vm.uiState.value.remoteSearchDone)
+        }
+
+    @Test
+    fun unifiedStarredScopeAppliesIsStarredToLocalAndRemoteQueriesWithoutDuplicatingTokens() =
+        runTest {
+            val delegate = FakeMailCoreGateway(seedSampleData = true)
+            val localCalls = mutableListOf<Pair<String, List<String>>>()
+            val remoteCalls = mutableListOf<Pair<String, List<String>>>()
+            val recordingGateway =
+                object : MailCoreGateway by delegate {
+                    override suspend fun search(
+                        query: String,
+                        limit: Int,
+                        mailboxIds: List<String>,
+                    ): List<SearchHit> {
+                        localCalls += query to mailboxIds
+                        return delegate.search(query, limit, mailboxIds)
+                    }
+
+                    override suspend fun searchRemote(
+                        query: String,
+                        limit: Int,
+                        mailboxIds: List<String>,
+                    ): RemoteSearchResult {
+                        remoteCalls += query to mailboxIds
+                        return delegate.searchRemote(query, limit, mailboxIds)
+                    }
+                }
+            val settings = InMemorySettingsRepository()
+            val repo =
+                MailRepository(
+                    gateway = recordingGateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settings,
+                    undoManager = UndoManager(scope = backgroundScope),
+                    scope = backgroundScope,
+                )
+            repo.boot()
+
+            val vm =
+                SearchViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    initialScope = SearchScope.UnifiedStarred,
+                )
+
+            vm.submitQuery("Cerulean")
+            advanceUntilIdle()
+            assertEquals("Cerulean", vm.uiState.value.query)
+            assertEquals("Cerulean is:starred" to emptyList<String>(), localCalls.last())
+            assertTrue(
+                vm.uiState.value.results
+                    .all { it.email.isFlagged },
+            )
+
+            vm.searchOnServer()
+            advanceUntilIdle()
+            assertEquals("Cerulean is:starred" to emptyList<String>(), remoteCalls.last())
+
+            // Toggling another filter chip must not inject is:starred into the visible query.
+            vm.toggleHasAttachment()
+            advanceUntilIdle()
+            assertEquals("Cerulean has:attachment", vm.uiState.value.query)
+            assertEquals("Cerulean has:attachment is:starred" to emptyList<String>(), localCalls.last())
+
+            // Explicit is:starred in user query is not duplicated.
+            vm.submitQuery("Cerulean is:starred")
+            advanceUntilIdle()
+            assertEquals("Cerulean is:starred" to emptyList<String>(), localCalls.last())
+
+            // Switching to AllMail drops the implicit is:starred filter.
+            vm.submitQuery("flight")
+            advanceUntilIdle()
+            assertEquals("flight is:starred" to emptyList<String>(), localCalls.last())
+
+            vm.setSearchScope(SearchScope.AllMail)
+            advanceUntilIdle()
+            assertEquals("flight" to emptyList<String>(), localCalls.last())
         }
 }

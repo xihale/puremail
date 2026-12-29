@@ -2,6 +2,7 @@ package top.xihale.puremail.ui.components
 
 import android.content.Context
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material.icons.Icons
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -18,6 +19,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsOff
@@ -26,11 +28,13 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isHeading
+import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -40,14 +44,24 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import top.xihale.puremail.R
+import top.xihale.puremail.core.Address
 import top.xihale.puremail.core.Mailbox
+import top.xihale.puremail.core.Security
+import top.xihale.puremail.feature.accounts.SecuritySelectorRow
 import top.xihale.puremail.feature.compose.FormatToggleButton
+import top.xihale.puremail.feature.onboarding.BackgroundOptionCard
 import top.xihale.puremail.feature.settings.CustomFolderSyncRow
 import top.xihale.puremail.feature.settings.EditorSectionCard
 import top.xihale.puremail.feature.settings.InboxRuleMissingFolderWarningBanner
 import top.xihale.puremail.feature.settings.InboxRuleValidationErrorBanner
 import top.xihale.puremail.feature.settings.SignatureFormatButton
+import top.xihale.puremail.feature.thread.ReplyToMismatchLevel
+import top.xihale.puremail.feature.thread.ReplyToMismatchSummary
+import top.xihale.puremail.feature.thread.SenderSecurityWarningStrip
+import top.xihale.puremail.feature.thread.ThreadFindBar
+import top.xihale.puremail.ui.icons.CloudSync
 import top.xihale.puremail.ui.icons.FormatBold
+import top.xihale.puremail.ui.icons.Sync
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w411dp-h891dp-xxhdpi")
@@ -383,5 +397,232 @@ class AccessibilityPrimitivesSemanticsTest {
         composeRule
             .onNodeWithText("Archive")
             .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Heading))
+    }
+
+    @Test
+    fun semanticRadioRow_mergesLabelAndDescriptionIntoSingleFocusStop_andRespectsDisabled() {
+        var selectedOption by mutableStateOf("unified")
+        var disabledClicks = 0
+
+        composeRule.setContent {
+            MaterialTheme {
+                Column(modifier = Modifier.selectableGroup()) {
+                    SemanticRadioRow(
+                        selected = selectedOption == "unified",
+                        onClick = { selectedOption = "unified" },
+                        leadingRadio = true,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("UnifiedPush")
+                            Text("Instant push via distributor")
+                        }
+                    }
+                    SemanticRadioRow(
+                        selected = selectedOption == "webhook",
+                        onClick = { selectedOption = "webhook" },
+                        leadingRadio = false,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Webhook poll")
+                            Text("Direct relay polling")
+                        }
+                    }
+                    SemanticRadioRow(
+                        selected = false,
+                        onClick = { disabledClicks++ },
+                        enabled = false,
+                    ) {
+                        Text("Disabled mode")
+                    }
+                }
+            }
+        }
+
+        composeRule.onAllNodes(hasClickAction()).assertCountEquals(3)
+        composeRule.onAllNodes(isSelectable()).assertCountEquals(3)
+
+        composeRule
+            .onNode(hasText("UnifiedPush", substring = true) and hasText("Instant push via distributor", substring = true))
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
+            .assertIsSelected()
+
+        composeRule
+            .onNode(hasText("Webhook poll", substring = true) and hasText("Direct relay polling", substring = true))
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
+            .assertIsNotSelected()
+            .performClick()
+
+        assertEquals("webhook", selectedOption)
+        composeRule
+            .onNode(hasText("Webhook poll", substring = true))
+            .assertIsSelected()
+        composeRule
+            .onNode(hasText("UnifiedPush", substring = true))
+            .assertIsNotSelected()
+
+        composeRule
+            .onNodeWithText("Disabled mode")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
+            .assertIsNotEnabled()
+            .performClick()
+        assertEquals(0, disabledClicks)
+    }
+
+    @Test
+    fun stationerySegmentedRadioGroup_andSecuritySelectorRow_exposeRadioButtonSemantics() {
+        var selectedSecurity by mutableStateOf(Security.TLS)
+
+        composeRule.setContent {
+            MaterialTheme {
+                SecuritySelectorRow(
+                    selected = selectedSecurity,
+                    onSelect = { selectedSecurity = it },
+                )
+            }
+        }
+
+        val tlsLabel = resString(R.string.account_security_tls)
+        val startTlsLabel = resString(R.string.account_security_starttls)
+
+        composeRule.onAllNodes(isSelectable()).assertCountEquals(2)
+        composeRule
+            .onNodeWithText(tlsLabel)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
+            .assertIsSelected()
+        composeRule
+            .onNodeWithText(startTlsLabel)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
+            .assertIsNotSelected()
+            .performClick()
+
+        assertEquals(Security.START_TLS, selectedSecurity)
+        composeRule.onNodeWithText(startTlsLabel).assertIsSelected()
+        composeRule.onNodeWithText(tlsLabel).assertIsNotSelected()
+    }
+
+    @Test
+    fun backgroundOptionCard_exposesSingleRadioStopAndSeparateSecondaryAction() {
+        var selected by mutableStateOf("push")
+        var configureClicks = 0
+
+        composeRule.setContent {
+            MaterialTheme {
+                Column(modifier = Modifier.selectableGroup()) {
+                    BackgroundOptionCard(
+                        selected = selected == "push",
+                        icon = Icons.Rounded.CloudSync,
+                        title = "UnifiedPush Relay",
+                        badge = "Recommended",
+                        description = "Instant push notifications",
+                        statusLabel = "Connected",
+                        statusPositive = true,
+                        actionLabel = "Configure",
+                        onActionClick = { configureClicks++ },
+                        onClick = { selected = "push" },
+                    )
+                    BackgroundOptionCard(
+                        selected = selected == "poll",
+                        icon = Icons.Rounded.Sync,
+                        title = "Auto refresh",
+                        badge = null,
+                        description = "Periodic background sync",
+                        statusLabel = "Battery friendly",
+                        statusPositive = true,
+                        actionLabel = null,
+                        onActionClick = null,
+                        onClick = { selected = "poll" },
+                    )
+                }
+            }
+        }
+
+        // Two radio rows + one secondary button = 3 non-nested click stops
+        composeRule.onAllNodes(isSelectable()).assertCountEquals(2)
+        composeRule.onAllNodes(hasClickAction()).assertCountEquals(3)
+
+        composeRule
+            .onNode(hasText("UnifiedPush Relay", substring = true))
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
+            .assertIsSelected()
+        composeRule
+            .onNode(hasText("Auto refresh", substring = true))
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
+            .assertIsNotSelected()
+            .performClick()
+
+        assertEquals("poll", selected)
+        composeRule.onNode(hasText("Auto refresh", substring = true)).assertIsSelected()
+
+        composeRule.onNodeWithText("Configure").performClick()
+        assertEquals(1, configureClicks)
+    }
+
+    @Test
+    fun senderSecurityWarningStrip_exposesPoliteLiveRegionAndSingleClickTarget() {
+        var toggleClicks = 0
+        var expanded by mutableStateOf(false)
+
+        composeRule.setContent {
+            MaterialTheme {
+                SenderSecurityWarningStrip(
+                    from = listOf(Address("Bank", "alerts@bank.example")),
+                    replyToMismatch =
+                        ReplyToMismatchSummary(
+                            level = ReplyToMismatchLevel.CROSS_DOMAIN,
+                            primaryAddress = Address("Other", "phish@other.example"),
+                            additionalMismatchCount = 0,
+                        ),
+                    authFailed = true,
+                    detailsExpanded = expanded,
+                    onToggleDetails = {
+                        toggleClicks++
+                        expanded = !expanded
+                    },
+                )
+            }
+        }
+
+        // Single click target (no duplicate click handler on outer Surface)
+        composeRule.onAllNodes(hasClickAction()).assertCountEquals(1)
+
+        val expectedMessage =
+            ApplicationProvider
+                .getApplicationContext<Context>()
+                .getString(R.string.thread_security_warning_both, "phish@other.example", "alerts@bank.example")
+        composeRule
+            .onNodeWithText(expectedMessage)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+
+        val viewDetailsLabel = resString(R.string.thread_security_view_details)
+        composeRule
+            .onNodeWithText(viewDetailsLabel)
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+
+        assertEquals(1, toggleClicks)
+    }
+
+    @Test
+    fun threadFindBar_matchCounter_exposesPoliteLiveRegion() {
+        composeRule.setContent {
+            MaterialTheme {
+                ThreadFindBar(
+                    query = "invoice",
+                    counterLabel = "2/5",
+                    hasMatches = true,
+                    isZeroMatches = false,
+                    onQueryChange = {},
+                    onClearQuery = {},
+                    onPrevious = {},
+                    onNext = {},
+                    onClose = {},
+                )
+            }
+        }
+
+        composeRule
+            .onNodeWithText("2/5")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
     }
 }

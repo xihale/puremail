@@ -258,6 +258,8 @@
     <string name="compose_image_size_desc_small">最高 800 px</string>
     <string name="compose_image_size_desc_recommended">%1$s · 推荐</string>
     <string name="compose_image_size_over_limit">超过 25 MB 限制</string>
+    <string name="compose_image_size_calculating">正在计算精确大小…</string>
+    <string name="compose_status_resizing_photos">正在调整照片尺寸…</string>
     <string name="compose_format_bold">粗体</string>
     <string name="compose_format_italic">斜体</string>
     <string name="compose_format_underline">下划线</string>
@@ -492,6 +494,7 @@
     <string name="inbox_cd_remove_filter">移除“%1$s”筛选条件</string>
     <string name="inbox_cd_account_switcher">切换账户</string>
     <string name="inbox_cd_account_switcher_current">%1$s，切换账户</string>
+    <string name="inbox_cd_all_accounts">所有账号</string>
     <string name="account_switcher_title">切换账户</string>
     <string name="inbox_cd_cancel_selection">取消选择</string>
     <string name="inbox_cd_select_all">全选</string>
@@ -744,6 +747,7 @@
     <string name="settings_theme_dark">深色</string>
     <string name="settings_theme_pure_dark">纯黑深色</string>
     <string name="settings_appearance_dynamic_suffix">%1$s · 动态取色</string>
+    <string name="settings_appearance_hub_subtitle">%1$s · 列表密度、分类与头像</string>
     <string name="settings_notifications_off">已关闭</string>
     <string name="settings_notifications_on_push">已开启 · 后台推送运行中</string>
     <string name="settings_notifications_on_periodic_interval">已开启 · 每 %1$d 分钟</string>
@@ -754,8 +758,10 @@
     <string name="settings_accounts_empty_subtitle">添加你的第一个邮箱账号</string>
     <string name="settings_section_preferences">偏好设置</string>
     <string name="settings_appearance_title">外观</string>
-    <string name="settings_reading_title">阅读与操作</string>
-    <string name="settings_reading_subtitle">远程图片、收件箱分类、滑动手势</string>
+    <string name="settings_reading_title">阅读与滑动</string>
+    <string name="settings_reading_subtitle">远程图片、滑动手势、自动前进与确认</string>
+    <string name="settings_compose_title">撰写与发送</string>
+    <string name="settings_compose_subtitle">默认回复、撤销发送、联系人与模板</string>
     <string name="settings_notifications_title">通知</string>
     <string name="settings_section_system">系统</string>
     <string name="settings_security_title">安全与隐私</string>
@@ -858,12 +864,10 @@
     <string name="settings_appearance_pure_dark_subtitle">深色模式下纯黑背景</string>
     <string name="settings_appearance_section_inbox_list">收件箱列表</string>
     <string name="settings_appearance_list_density_title">列表密度</string>
-    <string name="settings_appearance_list_density_dialog">列表密度</string>
     <string name="settings_appearance_density_comfortable">宽松</string>
     <string name="settings_appearance_density_default">默认</string>
     <string name="settings_appearance_density_compact">紧凑</string>
     <string name="settings_appearance_preview_lines_title">预览行数</string>
-    <string name="settings_appearance_preview_lines_dialog">预览行数</string>
     <string name="settings_appearance_preview_lines_off">关闭</string>
     <string name="settings_appearance_preview_sender_1">林晓</string>
     <string name="settings_appearance_preview_subject_1">Q4 路线图评审</string>
@@ -878,7 +882,7 @@
     <string name="settings_time_format_24h">24 小时制（14:30）</string>
     <string name="settings_reading_swipe_left_dialog">左滑操作</string>
     <string name="settings_reading_swipe_right_dialog">右滑操作</string>
-    <string name="settings_reading_section_privacy_layout">邮件隐私与布局</string>
+    <string name="settings_reading_section_privacy">邮件隐私</string>
     <string name="settings_reading_remote_images_title">加载远程图片</string>
     <string name="settings_reading_remote_images_subtitle">自动加载邮件中的外部图片</string>
     <string name="settings_reading_trusted_image_senders_title">受信任的图片发件人</string>
@@ -933,17 +937,25 @@
     <string name="settings_reading_confirm_delete_title">删除前确认</string>
     <string name="settings_reading_confirm_delete_subtitle">将邮件移至废纸篓前询问确认</string>
     <string name="settings_reading_confirm_archive_title">归档前确认</string>
-    <string name="settings_reading_confirm_archive_subtitle">将邮件移出收件箱前询问确认</string>
+    <string name="settings_reading_confirm_archive_subtitle">将邮件移至归档前询问确认</string>
     <string name="settings_reading_confirm_send_title">发送前确认</string>
     <string name="settings_reading_confirm_send_subtitle">发送邮件前询问确认</string>
+    <string name="settings_reading_confirm_send_subtitle_with_undo">发送邮件前询问确认（同时已开启 %1$s 撤销发送）</string>
     <string name="confirm_action_delete_title">要删除会话吗？</string>
     <string name="confirm_action_delete_message">要将此会话移至废纸篓吗？</string>
+    <string name="confirm_action_delete_message_title">要删除邮件吗？</string>
+    <string name="confirm_action_delete_message_body">要将此邮件移至废纸篓吗？</string>
     <string name="confirm_action_delete_button">删除</string>
     <string name="confirm_action_archive_title">要归档会话吗？</string>
-    <string name="confirm_action_archive_message">要将此会话移出收件箱吗？</string>
+    <string name="confirm_action_archive_message">要将此会话移至归档吗？</string>
+    <string name="confirm_action_archive_message_title">要归档邮件吗？</string>
+    <string name="confirm_action_archive_message_body">要将此邮件移至归档吗？</string>
     <string name="confirm_action_archive_button">归档</string>
     <string name="confirm_action_send_title">要发送邮件吗？</string>
     <string name="confirm_action_send_message">确定要立即发送这封邮件吗？</string>
+    <string name="confirm_action_send_to">收件人：%1$s</string>
+    <string name="confirm_action_send_recipients_more">%1$s 等另外 %2$d 人</string>
+    <string name="confirm_action_send_subject">主题：%1$s</string>
     <string name="confirm_action_send_button">发送</string>
     <string name="settings_notifications_quiet_start_dialog">免打扰开始时间</string>
     <string name="settings_notifications_quiet_end_dialog">免打扰结束时间</string>
@@ -1078,6 +1090,8 @@
     <string name="account_reconnect_dialog_title">重新连接账号</string>
     <string name="account_reconnect_dialog_subtitle">请输入更新后的密码或应用专用密码，以验证 IMAP 与 SMTP 并恢复同步。</string>
     <string name="account_reconnect_password_label">新密码</string>
+    <string name="account_reconnect_smtp_password_label">SMTP 密码（可选）</string>
+    <string name="account_reconnect_smtp_password_hint">留空则保留当前 SMTP 密码。</string>
     <string name="account_reconnect_server_settings">服务器设置</string>
     <string name="account_section_profile">基本信息</string>
     <string name="account_auth_label">认证方式：%1$s</string>
@@ -1513,6 +1527,7 @@
     <string name="outbox_unknown_recipient">未知收件人</string>
     <string name="outbox_no_subject">（无主题）</string>
     <string name="outbox_action_reschedule">更改时间</string>
+    <string name="outbox_action_reconnect">重新连接</string>
     <string name="outbox_action_retry">重试</string>
     <string name="outbox_action_edit">编辑</string>
     <string name="outbox_action_cancel">取消</string>
@@ -1563,6 +1578,15 @@
     </plurals>
     <plurals name="compose_image_size_sheet_subtitle">
         <item quantity="other">应用于此草稿中的 %1$d 张照片</item>
+    </plurals>
+    <plurals name="compose_image_size_recovery_title">
+        <item quantity="other">照片超过 25 MB 限制</item>
+    </plurals>
+    <plurals name="compose_image_size_recovery_subtitle">
+        <item quantity="other">选择更小的尺寸以添加附件，或关闭以跳过。</item>
+    </plurals>
+    <plurals name="compose_image_size_skip_photo">
+        <item quantity="other">跳过照片</item>
     </plurals>
     <plurals name="compose_attachments_staging_only_summary">
         <item quantity="other">%1$d 个添加中 · %2$s / 25 MB</item>
@@ -1667,7 +1691,28 @@
         <item quantity="other">要归档 %1$d 个会话吗？</item>
     </plurals>
     <plurals name="confirm_action_archive_count_message">
-        <item quantity="other">要将所选的 %1$d 个会话移出收件箱吗？</item>
+        <item quantity="other">要将这 %1$d 个会话移至归档吗？</item>
+    </plurals>
+    <plurals name="confirm_action_send_cc_count">
+        <item quantity="other">抄送：%1$d 位收件人</item>
+    </plurals>
+    <plurals name="confirm_action_send_bcc_count">
+        <item quantity="other">密送：%1$d 位收件人</item>
+    </plurals>
+    <plurals name="confirm_action_send_attachments_count">
+        <item quantity="other">附件：%1$d 个文件</item>
+    </plurals>
+    <plurals name="confirm_action_delete_messages_count_title">
+        <item quantity="other">要删除 %1$d 封邮件吗？</item>
+    </plurals>
+    <plurals name="confirm_action_delete_messages_count_message">
+        <item quantity="other">要将所选的 %1$d 封邮件移至废纸篓吗？</item>
+    </plurals>
+    <plurals name="confirm_action_archive_messages_count_title">
+        <item quantity="other">要归档 %1$d 封邮件吗？</item>
+    </plurals>
+    <plurals name="confirm_action_archive_messages_count_message">
+        <item quantity="other">要将这 %1$d 封邮件移至归档吗？</item>
     </plurals>
     <plurals name="settings_reading_trusted_image_senders_count">
         <item quantity="other">%1$d 位受信任发件人</item>

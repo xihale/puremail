@@ -35,6 +35,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -66,6 +67,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -130,6 +132,7 @@ import top.xihale.puremail.ui.components.SyncIntervalSlider
 import top.xihale.puremail.ui.components.displayLabel
 import top.xihale.puremail.ui.components.formatStreamScopeValue
 import top.xihale.puremail.ui.components.rememberOnResumeState
+import top.xihale.puremail.ui.components.resolveInboxListDensityMetrics
 import top.xihale.puremail.ui.components.syncIntervalDisplayLabel
 import top.xihale.puremail.ui.components.thingsPaperBorder
 import top.xihale.puremail.ui.components.thingsPaperShadowElevation
@@ -147,6 +150,7 @@ import top.xihale.puremail.ui.icons.Contacts
 import top.xihale.puremail.ui.icons.Contrast
 import top.xihale.puremail.ui.icons.DarkMode
 import top.xihale.puremail.ui.icons.DeleteOutline
+import top.xihale.puremail.ui.icons.Description
 import top.xihale.puremail.ui.icons.ExpandLess
 import top.xihale.puremail.ui.icons.ExpandMore
 import top.xihale.puremail.ui.icons.Forum
@@ -166,10 +170,12 @@ import top.xihale.puremail.ui.icons.SwipeLeft
 import top.xihale.puremail.ui.icons.SwipeRight
 import top.xihale.puremail.ui.icons.Tune
 import top.xihale.puremail.util.AppLanguage
+import top.xihale.puremail.util.LocalizedDateFormatters
 import top.xihale.puremail.util.PureMailLocaleManager
 import top.xihale.puremail.util.isContactsPermissionPermanentlyDenied
 import top.xihale.puremail.util.openAppDetailsSettings
 import top.xihale.puremail.widget.PureMailWidgetUpdater
+import java.time.LocalTime
 
 /**
  * Appearance settings: Theme mode (System / Light / Dark), Dynamic Color (Android 12+),
@@ -197,8 +203,6 @@ fun AppearanceSettingsScreen(
     var currentLanguage by remember(context) {
         mutableStateOf(PureMailLocaleManager.getCurrentLanguage(context))
     }
-    var pickingInboxDensity by remember { mutableStateOf(false) }
-    var pickingPreviewLines by remember { mutableStateOf(false) }
 
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
 
@@ -282,6 +286,9 @@ fun AppearanceSettingsScreen(
             InboxListPreviewCard(
                 density = settings.inboxDensity,
                 previewLines = settings.previewLines,
+                conversationView = settings.conversationView,
+                contactPictures = settings.contactPictures,
+                timeFormat = settings.timeFormat,
             )
             Spacer(modifier = Modifier.height(OpenMailboxSpacing.sm))
             SectionCard(
@@ -290,41 +297,63 @@ fun AppearanceSettingsScreen(
             ) { index ->
                 when (index) {
                     0 -> {
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            SectionItem(
-                                title = stringResource(R.string.settings_appearance_list_density_title),
-                                subtitle = settings.inboxDensity.displayLabel(),
-                                icon = Icons.Rounded.Tune,
-                                onClick = { pickingInboxDensity = true },
-                                trailing = {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                },
-                            )
+                        Column(
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(
+                                        horizontal = OpenMailboxSpacing.lg,
+                                        vertical = OpenMailboxSpacing.md,
+                                    ),
+                            verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Tune,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                                Text(
+                                    text = stringResource(R.string.settings_appearance_list_density_title),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
                             FlowRow(
                                 modifier =
                                     Modifier
                                         .fillMaxWidth()
-                                        .padding(
-                                            start = 52.dp,
-                                            end = OpenMailboxSpacing.lg,
-                                            bottom = OpenMailboxSpacing.sm,
-                                        ),
+                                        .padding(start = 32.dp)
+                                        .selectableGroup(),
                                 horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
                                 verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.xs),
                             ) {
                                 INBOX_DENSITY_CHIP_ORDER.forEach { option ->
+                                    val selected = settings.inboxDensity == option
                                     FilterChip(
-                                        selected = settings.inboxDensity == option,
+                                        selected = selected,
                                         onClick = {
-                                            if (settings.inboxDensity != option) {
+                                            if (!selected) {
                                                 haptics.segmentTick()
                                                 viewModel.setInboxDensity(option)
                                             }
                                         },
+                                        leadingIcon =
+                                            if (selected) {
+                                                {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Check,
+                                                        contentDescription = null,
+                                                        modifier = Modifier.size(16.dp),
+                                                    )
+                                                }
+                                            } else {
+                                                null
+                                            },
                                         label = { Text(option.displayLabel()) },
                                     )
                                 }
@@ -333,42 +362,65 @@ fun AppearanceSettingsScreen(
                     }
 
                     else -> {
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            SectionItem(
-                                title = stringResource(R.string.settings_appearance_preview_lines_title),
-                                subtitle = previewLinesLabel(settings.previewLines),
-                                icon = Icons.AutoMirrored.Outlined.Article,
-                                onClick = { pickingPreviewLines = true },
-                                trailing = {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                },
-                            )
+                        val clampedPreviewLines = SettingsRepository.clampPreviewLines(settings.previewLines)
+                        Column(
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(
+                                        horizontal = OpenMailboxSpacing.lg,
+                                        vertical = OpenMailboxSpacing.md,
+                                    ),
+                            verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Outlined.Article,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                                Text(
+                                    text = stringResource(R.string.settings_appearance_preview_lines_title),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
                             FlowRow(
                                 modifier =
                                     Modifier
                                         .fillMaxWidth()
-                                        .padding(
-                                            start = 52.dp,
-                                            end = OpenMailboxSpacing.lg,
-                                            bottom = OpenMailboxSpacing.sm,
-                                        ),
+                                        .padding(start = 32.dp)
+                                        .selectableGroup(),
                                 horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
                                 verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.xs),
                             ) {
                                 PREVIEW_LINE_OPTIONS.forEach { lines ->
-                                    val clamped = SettingsRepository.clampPreviewLines(settings.previewLines)
+                                    val selected = clampedPreviewLines == lines
+                                    val accessibilityLabel = previewLinesLabel(lines)
                                     FilterChip(
-                                        selected = clamped == lines,
+                                        selected = selected,
                                         onClick = {
-                                            if (clamped != lines) {
+                                            if (!selected) {
                                                 haptics.segmentTick()
                                                 viewModel.setPreviewLines(lines)
                                             }
                                         },
+                                        leadingIcon =
+                                            if (selected) {
+                                                {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Check,
+                                                        contentDescription = null,
+                                                        modifier = Modifier.size(16.dp),
+                                                    )
+                                                }
+                                            } else {
+                                                null
+                                            },
                                         label = {
                                             Text(
                                                 if (lines == 0) {
@@ -378,10 +430,51 @@ fun AppearanceSettingsScreen(
                                                 },
                                             )
                                         },
+                                        modifier =
+                                            Modifier.semantics {
+                                                contentDescription = accessibilityLabel
+                                            },
                                     )
                                 }
                             }
                         }
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(OpenMailboxSpacing.sm))
+            SectionCard(
+                itemCount = 3,
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            ) { index ->
+                when (index) {
+                    0 -> {
+                        SectionSwitchItem(
+                            title = stringResource(R.string.settings_reading_categories_title),
+                            subtitle = stringResource(R.string.settings_reading_categories_subtitle),
+                            icon = Icons.Rounded.Inbox,
+                            checked = settings.categoriesEnabled,
+                            onCheckedChange = viewModel::setCategoriesEnabled,
+                        )
+                    }
+
+                    1 -> {
+                        SectionSwitchItem(
+                            title = stringResource(R.string.settings_reading_conversation_view_title),
+                            subtitle = stringResource(R.string.settings_reading_conversation_view_subtitle),
+                            icon = Icons.Rounded.Forum,
+                            checked = settings.conversationView,
+                            onCheckedChange = viewModel::setConversationView,
+                        )
+                    }
+
+                    else -> {
+                        SectionSwitchItem(
+                            title = stringResource(R.string.settings_reading_contact_pictures_title),
+                            subtitle = stringResource(R.string.settings_reading_contact_pictures_subtitle),
+                            icon = Icons.Rounded.Person,
+                            checked = settings.contactPictures,
+                            onCheckedChange = viewModel::setContactPictures,
+                        )
                     }
                 }
             }
@@ -457,36 +550,6 @@ fun AppearanceSettingsScreen(
             Spacer(modifier = Modifier.height(OpenMailboxSpacing.xxl))
         }
     }
-
-    if (pickingInboxDensity) {
-        SingleChoicePickerDialog(
-            title = stringResource(R.string.settings_appearance_list_density_dialog),
-            options = InboxDensity.entries,
-            selected = settings.inboxDensity,
-            optionLabel = { density -> density.displayLabel() },
-            onSelect = { density ->
-                viewModel.setInboxDensity(density)
-                pickingInboxDensity = false
-            },
-            onDismiss = { pickingInboxDensity = false },
-        )
-    }
-
-    if (pickingPreviewLines) {
-        val currentLines = SettingsRepository.clampPreviewLines(settings.previewLines)
-        SingleChoicePickerDialog(
-            title = stringResource(R.string.settings_appearance_preview_lines_dialog),
-            options = PREVIEW_LINE_OPTIONS,
-            selected = currentLines,
-            optionLabel = { lines -> previewLinesLabel(lines) },
-            onSelect = { lines ->
-                viewModel.setPreviewLines(lines)
-                pickingPreviewLines = false
-            },
-            onDismiss = { pickingPreviewLines = false },
-            optionTextStyle = MaterialTheme.typography.bodyLarge.copy(fontFeatureSettings = "tnum"),
-        )
-    }
 }
 
 private val INBOX_DENSITY_CHIP_ORDER =
@@ -517,20 +580,34 @@ private fun previewLinesLabel(lines: Int): String {
 }
 
 @Composable
-private fun InboxListPreviewCard(
+internal fun InboxListPreviewCard(
     density: InboxDensity,
     previewLines: Int,
+    conversationView: Boolean = true,
+    contactPictures: Boolean = true,
+    timeFormat: TimeFormatPreference = TimeFormatPreference.SYSTEM,
     modifier: Modifier = Modifier,
 ) {
-    val clampedLines = SettingsRepository.clampPreviewLines(previewLines)
-    val avatarSize = if (density == InboxDensity.COMPACT) 32.dp else 40.dp
-    val verticalPadding =
-        when (density) {
-            InboxDensity.COMFORTABLE -> OpenMailboxSpacing.lg
-            InboxDensity.DEFAULT -> OpenMailboxSpacing.md
-            InboxDensity.COMPACT -> OpenMailboxSpacing.sm
+    val metrics = resolveInboxListDensityMetrics(density = density, previewLines = previewLines)
+    val is24HourSystem = LocalIs24HourClock.current
+    val locale = LocalLocale.current.platformLocale
+    val use24h = resolveUse24HourClock(timeFormat = timeFormat, is24HourSystem = is24HourSystem)
+    val timestamp1 =
+        remember(use24h, locale) {
+            LocalizedDateFormatters.formatTime(
+                temporal = LocalTime.of(10, 42),
+                use24h = use24h,
+                locale = locale,
+            )
         }
-    val showAttachmentChip = density != InboxDensity.COMPACT
+    val timestamp2 =
+        remember(use24h, locale) {
+            LocalizedDateFormatters.formatTime(
+                temporal = LocalTime.of(9, 15),
+                use24h = use24h,
+                locale = locale,
+            )
+        }
 
     SectionCard(
         itemCount = 2,
@@ -544,15 +621,16 @@ private fun InboxListPreviewCard(
                     sender = stringResource(R.string.settings_appearance_preview_sender_1),
                     subject = stringResource(R.string.settings_appearance_preview_subject_1),
                     snippet = stringResource(R.string.settings_appearance_preview_snippet_1),
-                    timestamp = "10:42",
+                    timestamp = timestamp1,
                     isUnread = true,
                     isStarred = false,
-                    messageCount = 3,
+                    messageCount = if (conversationView) 3 else 1,
+                    showContactPicture = contactPictures,
                     attachmentLabel = stringResource(R.string.settings_appearance_preview_attachment_1),
-                    showAttachmentChip = showAttachmentChip,
-                    avatarSize = avatarSize,
-                    verticalPadding = verticalPadding,
-                    previewLines = clampedLines,
+                    showAttachmentChip = metrics.showAttachmentChips,
+                    avatarSize = metrics.avatarSize,
+                    verticalPadding = metrics.verticalPadding,
+                    previewLines = metrics.previewLines,
                 )
             }
 
@@ -562,15 +640,16 @@ private fun InboxListPreviewCard(
                     sender = stringResource(R.string.settings_appearance_preview_sender_2),
                     subject = stringResource(R.string.settings_appearance_preview_subject_2),
                     snippet = stringResource(R.string.settings_appearance_preview_snippet_2),
-                    timestamp = "09:15",
+                    timestamp = timestamp2,
                     isUnread = false,
                     isStarred = true,
                     messageCount = 1,
+                    showContactPicture = contactPictures,
                     attachmentLabel = null,
                     showAttachmentChip = false,
-                    avatarSize = avatarSize,
-                    verticalPadding = verticalPadding,
-                    previewLines = clampedLines,
+                    avatarSize = metrics.avatarSize,
+                    verticalPadding = metrics.verticalPadding,
+                    previewLines = metrics.previewLines,
                 )
             }
         }
@@ -587,6 +666,7 @@ private fun InboxPreviewSampleRow(
     isUnread: Boolean,
     isStarred: Boolean,
     messageCount: Int,
+    showContactPicture: Boolean,
     attachmentLabel: String?,
     showAttachmentChip: Boolean,
     avatarSize: androidx.compose.ui.unit.Dp,
@@ -601,32 +681,34 @@ private fun InboxPreviewSampleRow(
                 .padding(horizontal = OpenMailboxSpacing.lg, vertical = verticalPadding),
         verticalAlignment = Alignment.Top,
     ) {
-        Box(
-            modifier =
-                Modifier
-                    .size(avatarSize)
-                    .clip(CircleShape)
-                    .background(
+        if (showContactPicture) {
+            Box(
+                modifier =
+                    Modifier
+                        .size(avatarSize)
+                        .clip(CircleShape)
+                        .background(
+                            if (isUnread) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerHigh
+                            },
+                        ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = initials,
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color =
                         if (isUnread) {
-                            MaterialTheme.colorScheme.primaryContainer
+                            MaterialTheme.colorScheme.onPrimaryContainer
                         } else {
-                            MaterialTheme.colorScheme.surfaceContainerHigh
+                            MaterialTheme.colorScheme.onSurfaceVariant
                         },
-                    ),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = initials,
-                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                color =
-                    if (isUnread) {
-                        MaterialTheme.colorScheme.onPrimaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-            )
+                )
+            }
+            Spacer(modifier = Modifier.width(OpenMailboxSpacing.md))
         }
-        Spacer(modifier = Modifier.width(OpenMailboxSpacing.md))
         Column(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -803,8 +885,8 @@ private fun InboxPreviewSampleRow(
 }
 
 /**
- * Reading & Actions settings: remote images, contact pictures, inbox categories,
- * and configurable left/right swipe actions.
+ * Reading & Swipes settings: remote image privacy, trusted senders, left/right swipe actions,
+ * auto-advance behavior, and delete/archive confirmations.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -820,50 +902,9 @@ fun ReadingSettingsScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val settings = state.settings
-    val context = LocalContext.current
-    var hasContactsPermission by remember(context) {
-        mutableStateOf(
-            ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.READ_CONTACTS,
-            ) == PackageManager.PERMISSION_GRANTED,
-        )
-    }
-    var permissionCheckVersion by remember { mutableIntStateOf(0) }
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
-        hasContactsPermission =
-            ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.READ_CONTACTS,
-            ) == PackageManager.PERMISSION_GRANTED
-        permissionCheckVersion++
-    }
-    val contactsPermissionLauncher =
-        rememberLauncherForActivityResult(
-            contract = ActivityResultContracts.RequestPermission(),
-        ) { granted ->
-            viewModel.setContactsPermissionRequested(true)
-            hasContactsPermission = granted
-            permissionCheckVersion++
-        }
-    val isContactsPermanentlyDenied =
-        remember(
-            context,
-            hasContactsPermission,
-            settings.contactsPermissionRequested,
-            permissionCheckVersion,
-        ) {
-            isContactsPermissionPermanentlyDenied(
-                context = context,
-                hasPermission = hasContactsPermission,
-                permissionRequested = settings.contactsPermissionRequested,
-            )
-        }
     var pickingSwipeLeft by remember { mutableStateOf(false) }
     var pickingSwipeRight by remember { mutableStateOf(false) }
     var pickingAutoAdvance by remember { mutableStateOf(false) }
-    var pickingDefaultReplyAction by remember { mutableStateOf(false) }
-    var pickingUndoSendDelay by remember { mutableStateOf(false) }
     var managingTrustedImageSenders by remember { mutableStateOf(false) }
 
     if (pickingSwipeLeft) {
@@ -898,28 +939,6 @@ fun ReadingSettingsScreen(
                 pickingAutoAdvance = false
             },
             onDismiss = { pickingAutoAdvance = false },
-        )
-    }
-
-    if (pickingDefaultReplyAction) {
-        DefaultReplyActionPickerDialog(
-            selected = settings.defaultReplyAction,
-            onSelect = { action ->
-                viewModel.setDefaultReplyAction(action)
-                pickingDefaultReplyAction = false
-            },
-            onDismiss = { pickingDefaultReplyAction = false },
-        )
-    }
-
-    if (pickingUndoSendDelay) {
-        UndoSendDelayPickerDialog(
-            selectedSeconds = settings.undoSendDelaySeconds,
-            onSelect = { seconds ->
-                viewModel.setUndoSendDelaySeconds(seconds)
-                pickingUndoSendDelay = false
-            },
-            onDismiss = { pickingUndoSendDelay = false },
         )
     }
 
@@ -966,9 +985,9 @@ fun ReadingSettingsScreen(
                     .padding(innerPadding)
                     .verticalScroll(rememberScrollState()),
         ) {
-            SectionHeader(stringResource(R.string.settings_reading_section_privacy_layout))
+            SectionHeader(stringResource(R.string.settings_reading_section_privacy))
             SectionCard(
-                itemCount = 5,
+                itemCount = 2,
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             ) { index ->
                 when (index) {
@@ -982,7 +1001,7 @@ fun ReadingSettingsScreen(
                         )
                     }
 
-                    1 -> {
+                    else -> {
                         val trustedCount = settings.allowedRemoteImageSenders.size
                         SectionItem(
                             title = stringResource(R.string.settings_reading_trusted_image_senders_title),
@@ -998,36 +1017,6 @@ fun ReadingSettingsScreen(
                                 },
                             icon = Icons.Rounded.AlternateEmail,
                             onClick = { managingTrustedImageSenders = true },
-                        )
-                    }
-
-                    2 -> {
-                        SectionSwitchItem(
-                            title = stringResource(R.string.settings_reading_contact_pictures_title),
-                            subtitle = stringResource(R.string.settings_reading_contact_pictures_subtitle),
-                            icon = Icons.Rounded.Person,
-                            checked = settings.contactPictures,
-                            onCheckedChange = viewModel::setContactPictures,
-                        )
-                    }
-
-                    3 -> {
-                        SectionSwitchItem(
-                            title = stringResource(R.string.settings_reading_categories_title),
-                            subtitle = stringResource(R.string.settings_reading_categories_subtitle),
-                            icon = Icons.Rounded.Inbox,
-                            checked = settings.categoriesEnabled,
-                            onCheckedChange = viewModel::setCategoriesEnabled,
-                        )
-                    }
-
-                    else -> {
-                        SectionSwitchItem(
-                            title = stringResource(R.string.settings_reading_conversation_view_title),
-                            subtitle = stringResource(R.string.settings_reading_conversation_view_subtitle),
-                            icon = Icons.Rounded.Forum,
-                            checked = settings.conversationView,
-                            onCheckedChange = viewModel::setConversationView,
                         )
                     }
                 }
@@ -1072,9 +1061,157 @@ fun ReadingSettingsScreen(
                 )
             }
 
+            SectionHeader(stringResource(R.string.settings_reading_section_confirmations))
+            SectionCard(
+                itemCount = 2,
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            ) { index ->
+                when (index) {
+                    0 -> {
+                        SectionSwitchItem(
+                            title = stringResource(R.string.settings_reading_confirm_delete_title),
+                            subtitle = stringResource(R.string.settings_reading_confirm_delete_subtitle),
+                            icon = Icons.Outlined.DeleteOutline,
+                            checked = settings.confirmBeforeDeleting,
+                            onCheckedChange = viewModel::setConfirmBeforeDeleting,
+                        )
+                    }
+
+                    else -> {
+                        SectionSwitchItem(
+                            title = stringResource(R.string.settings_reading_confirm_archive_title),
+                            subtitle = stringResource(R.string.settings_reading_confirm_archive_subtitle),
+                            icon = Icons.Outlined.Archive,
+                            checked = settings.confirmBeforeArchiving,
+                            onCheckedChange = viewModel::setConfirmBeforeArchiving,
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(OpenMailboxSpacing.xxl))
+        }
+    }
+}
+
+/**
+ * Compose & Sending settings: default reply action, undo send delay, device contacts in compose,
+ * templates shortcut, and send confirmation.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ComposeSettingsScreen(
+    mailRepository: MailRepository,
+    settingsRepository: SettingsRepository,
+    onNavigateBack: () -> Unit,
+    modifier: Modifier = Modifier,
+    onOpenTemplates: () -> Unit = {},
+    viewModel: SettingsViewModel =
+        viewModel(
+            factory = SettingsViewModel.factory(mailRepository, settingsRepository),
+        ),
+) {
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val settings = state.settings
+    val templates by mailRepository.templates.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    var hasContactsPermission by remember(context) {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.READ_CONTACTS,
+            ) == PackageManager.PERMISSION_GRANTED,
+        )
+    }
+    var permissionCheckVersion by remember { mutableIntStateOf(0) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        hasContactsPermission =
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.READ_CONTACTS,
+            ) == PackageManager.PERMISSION_GRANTED
+        permissionCheckVersion++
+    }
+    val contactsPermissionLauncher =
+        rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.RequestPermission(),
+        ) { granted ->
+            viewModel.setContactsPermissionRequested(true)
+            hasContactsPermission = granted
+            permissionCheckVersion++
+        }
+    val isContactsPermanentlyDenied =
+        remember(
+            context,
+            hasContactsPermission,
+            settings.contactsPermissionRequested,
+            permissionCheckVersion,
+        ) {
+            isContactsPermissionPermanentlyDenied(
+                context = context,
+                hasPermission = hasContactsPermission,
+                permissionRequested = settings.contactsPermissionRequested,
+            )
+        }
+    var pickingDefaultReplyAction by remember { mutableStateOf(false) }
+    var pickingUndoSendDelay by remember { mutableStateOf(false) }
+
+    if (pickingDefaultReplyAction) {
+        DefaultReplyActionPickerDialog(
+            selected = settings.defaultReplyAction,
+            onSelect = { action ->
+                viewModel.setDefaultReplyAction(action)
+                pickingDefaultReplyAction = false
+            },
+            onDismiss = { pickingDefaultReplyAction = false },
+        )
+    }
+
+    if (pickingUndoSendDelay) {
+        UndoSendDelayPickerDialog(
+            selectedSeconds = settings.undoSendDelaySeconds,
+            onSelect = { seconds ->
+                viewModel.setUndoSendDelaySeconds(seconds)
+                pickingUndoSendDelay = false
+            },
+            onDismiss = { pickingUndoSendDelay = false },
+        )
+    }
+
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    SettingsFeedbackHost(
+        state = state,
+        snackbarHostState = snackbarHostState,
+        onClearFeedback = viewModel::clearStatusAndError,
+    )
+
+    Scaffold(
+        modifier =
+            modifier
+                .fillMaxSize()
+                .nestedScroll(scrollBehavior.nestedScrollConnection),
+        containerColor = MaterialTheme.colorScheme.surface,
+        snackbarHost = { PureMailSnackbarHost(snackbarHostState) },
+        topBar = {
+            SettingsSubpageTopBar(
+                title = stringResource(R.string.settings_compose_title),
+                onNavigateBack = onNavigateBack,
+                scrollBehavior = scrollBehavior,
+            )
+        },
+    ) { innerPadding ->
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .verticalScroll(rememberScrollState()),
+        ) {
             SectionHeader(stringResource(R.string.settings_reading_section_sending))
             SectionCard(
-                itemCount = 3,
+                itemCount = 4,
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             ) { index ->
                 when (index) {
@@ -1101,7 +1238,7 @@ fun ReadingSettingsScreen(
                         )
                     }
 
-                    else -> {
+                    2 -> {
                         val contactsToggleChecked = settings.deviceContactsSuggestionsEnabled && hasContactsPermission
                         val contactsSubtitle =
                             when {
@@ -1144,45 +1281,46 @@ fun ReadingSettingsScreen(
                             },
                         )
                     }
+
+                    else -> {
+                        SectionItem(
+                            title = stringResource(R.string.settings_templates_title),
+                            subtitle = stringResource(R.string.settings_templates_subtitle),
+                            icon = Icons.Rounded.Description,
+                            badgeText = if (templates.isNotEmpty()) templates.size.toString() else null,
+                            onClick = onOpenTemplates,
+                        )
+                    }
                 }
             }
 
             SectionHeader(stringResource(R.string.settings_reading_section_confirmations))
             SectionCard(
-                itemCount = 3,
+                itemCount = 1,
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-            ) { index ->
-                when (index) {
-                    0 -> {
-                        SectionSwitchItem(
-                            title = stringResource(R.string.settings_reading_confirm_delete_title),
-                            subtitle = stringResource(R.string.settings_reading_confirm_delete_subtitle),
-                            icon = Icons.Outlined.DeleteOutline,
-                            checked = settings.confirmBeforeDeleting,
-                            onCheckedChange = viewModel::setConfirmBeforeDeleting,
+            ) {
+                val sendConfirmSubtitle =
+                    if (settings.undoSendDelaySeconds > 0) {
+                        val undoDelayLabel =
+                            pluralStringResource(
+                                R.plurals.settings_undo_send_seconds,
+                                settings.undoSendDelaySeconds,
+                                settings.undoSendDelaySeconds,
+                            )
+                        stringResource(
+                            R.string.settings_reading_confirm_send_subtitle_with_undo,
+                            undoDelayLabel,
                         )
+                    } else {
+                        stringResource(R.string.settings_reading_confirm_send_subtitle)
                     }
-
-                    1 -> {
-                        SectionSwitchItem(
-                            title = stringResource(R.string.settings_reading_confirm_archive_title),
-                            subtitle = stringResource(R.string.settings_reading_confirm_archive_subtitle),
-                            icon = Icons.Outlined.Archive,
-                            checked = settings.confirmBeforeArchiving,
-                            onCheckedChange = viewModel::setConfirmBeforeArchiving,
-                        )
-                    }
-
-                    else -> {
-                        SectionSwitchItem(
-                            title = stringResource(R.string.settings_reading_confirm_send_title),
-                            subtitle = stringResource(R.string.settings_reading_confirm_send_subtitle),
-                            icon = Icons.AutoMirrored.Rounded.Send,
-                            checked = settings.confirmBeforeSending,
-                            onCheckedChange = viewModel::setConfirmBeforeSending,
-                        )
-                    }
-                }
+                SectionSwitchItem(
+                    title = stringResource(R.string.settings_reading_confirm_send_title),
+                    subtitle = sendConfirmSubtitle,
+                    icon = Icons.AutoMirrored.Rounded.Send,
+                    checked = settings.confirmBeforeSending,
+                    onCheckedChange = viewModel::setConfirmBeforeSending,
+                )
             }
 
             Spacer(modifier = Modifier.height(OpenMailboxSpacing.xxl))

@@ -215,13 +215,22 @@ class BurstDigestViewModel(
     fun markAllRead(undoMessage: String) {
         val targets = _uiState.value.memberThreads.filter { it.unreadCount > 0 }
         if (targets.isEmpty()) return
+        val conversationView = settingsRepository.settings.value.conversationView
         viewModelScope.launch {
             runSuspendCatching {
-                mailRepository.setThreadsKeywordsWithUndo(
-                    threads = targets,
-                    add = listOf(Keyword.SEEN),
-                    undoMessage = undoMessage,
-                )
+                if (conversationView) {
+                    mailRepository.setThreadsKeywordsWithUndo(
+                        threads = targets,
+                        add = listOf(Keyword.SEEN),
+                        undoMessage = undoMessage,
+                    )
+                } else {
+                    mailRepository.setEmailsKeywordsWithUndo(
+                        emailIds = targets.map { it.latest.id }.distinct(),
+                        add = listOf(Keyword.SEEN),
+                        undoMessage = undoMessage,
+                    )
+                }
             }.onSuccess {
                 _events.tryEmit(BurstDigestEvent.HapticConfirm)
             }.onFailure { err ->
@@ -251,6 +260,7 @@ class BurstDigestViewModel(
                     onConfirmHaptic = { _events.tryEmit(BurstDigestEvent.HapticConfirm) },
                     onBack = { _events.tryEmit(BurstDigestEvent.Dismiss) },
                     onClearThreads = {},
+                    conversationView = settingsRepository.settings.value.conversationView,
                 )
             if (outcome is BurstDigestActionOutcome.Failure) {
                 _events.tryEmit(

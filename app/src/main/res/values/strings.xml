@@ -258,6 +258,8 @@
     <string name="compose_image_size_desc_small">Up to 800 px</string>
     <string name="compose_image_size_desc_recommended">%1$s · Recommended</string>
     <string name="compose_image_size_over_limit">Over 25 MB limit</string>
+    <string name="compose_image_size_calculating">Calculating exact sizes…</string>
+    <string name="compose_status_resizing_photos">Resizing photos…</string>
     <string name="compose_format_bold">Bold</string>
     <string name="compose_format_italic">Italic</string>
     <string name="compose_format_underline">Underline</string>
@@ -492,6 +494,7 @@
     <string name="inbox_cd_remove_filter">Remove %1$s filter</string>
     <string name="inbox_cd_account_switcher">Switch account</string>
     <string name="inbox_cd_account_switcher_current">%1$s, switch account</string>
+    <string name="inbox_cd_all_accounts">All accounts</string>
     <string name="account_switcher_title">Switch account</string>
     <string name="inbox_cd_cancel_selection">Cancel selection</string>
     <string name="inbox_cd_select_all">Select all</string>
@@ -744,6 +747,7 @@
     <string name="settings_theme_dark">Dark</string>
     <string name="settings_theme_pure_dark">Pure Dark</string>
     <string name="settings_appearance_dynamic_suffix">%1$s · Dynamic Color</string>
+    <string name="settings_appearance_hub_subtitle">%1$s · Density, categories &amp; avatars</string>
     <string name="settings_notifications_off">Off</string>
     <string name="settings_notifications_on_push">On · Background push active</string>
     <string name="settings_notifications_on_periodic_interval">On · Every %1$d min</string>
@@ -754,8 +758,10 @@
     <string name="settings_accounts_empty_subtitle">Add your first email account</string>
     <string name="settings_section_preferences">Preferences</string>
     <string name="settings_appearance_title">Appearance</string>
-    <string name="settings_reading_title">Reading &amp; Actions</string>
-    <string name="settings_reading_subtitle">Remote images, categories, swipe gestures</string>
+    <string name="settings_reading_title">Reading &amp; Swipes</string>
+    <string name="settings_reading_subtitle">Remote images, swipes, auto-advance &amp; confirmations</string>
+    <string name="settings_compose_title">Compose &amp; Sending</string>
+    <string name="settings_compose_subtitle">Default reply, undo send, contacts &amp; templates</string>
     <string name="settings_notifications_title">Notifications</string>
     <string name="settings_section_system">System</string>
     <string name="settings_security_title">Security &amp; Privacy</string>
@@ -858,12 +864,10 @@
     <string name="settings_appearance_pure_dark_subtitle">Pure black in dark mode</string>
     <string name="settings_appearance_section_inbox_list">Inbox list</string>
     <string name="settings_appearance_list_density_title">List density</string>
-    <string name="settings_appearance_list_density_dialog">List density</string>
     <string name="settings_appearance_density_comfortable">Comfortable</string>
     <string name="settings_appearance_density_default">Default</string>
     <string name="settings_appearance_density_compact">Compact</string>
     <string name="settings_appearance_preview_lines_title">Preview lines</string>
-    <string name="settings_appearance_preview_lines_dialog">Preview lines</string>
     <string name="settings_appearance_preview_lines_off">Off</string>
     <string name="settings_appearance_preview_sender_1">Alex Lin</string>
     <string name="settings_appearance_preview_subject_1">Q4 roadmap review</string>
@@ -878,7 +882,7 @@
     <string name="settings_time_format_24h">24-hour (14:30)</string>
     <string name="settings_reading_swipe_left_dialog">Swipe left action</string>
     <string name="settings_reading_swipe_right_dialog">Swipe right action</string>
-    <string name="settings_reading_section_privacy_layout">Message privacy &amp; layout</string>
+    <string name="settings_reading_section_privacy">Message privacy</string>
     <string name="settings_reading_remote_images_title">Load remote images</string>
     <string name="settings_reading_remote_images_subtitle">Automatically load external images in messages</string>
     <string name="settings_reading_trusted_image_senders_title">Trusted image senders</string>
@@ -934,17 +938,25 @@
     <string name="settings_reading_confirm_delete_title">Confirm before deleting</string>
     <string name="settings_reading_confirm_delete_subtitle">Ask before moving messages to Trash</string>
     <string name="settings_reading_confirm_archive_title">Confirm before archiving</string>
-    <string name="settings_reading_confirm_archive_subtitle">Ask before moving messages out of the inbox</string>
+    <string name="settings_reading_confirm_archive_subtitle">Ask before moving messages to Archive</string>
     <string name="settings_reading_confirm_send_title">Confirm before sending</string>
     <string name="settings_reading_confirm_send_subtitle">Ask before sending an email</string>
+    <string name="settings_reading_confirm_send_subtitle_with_undo">Ask before sending (Undo send is also active for %1$s)</string>
     <string name="confirm_action_delete_title">Delete conversation?</string>
     <string name="confirm_action_delete_message">Move this conversation to Trash?</string>
+    <string name="confirm_action_delete_message_title">Delete message?</string>
+    <string name="confirm_action_delete_message_body">Move this message to Trash?</string>
     <string name="confirm_action_delete_button">Delete</string>
     <string name="confirm_action_archive_title">Archive conversation?</string>
-    <string name="confirm_action_archive_message">Move this conversation out of the inbox?</string>
+    <string name="confirm_action_archive_message">Move this conversation to Archive?</string>
+    <string name="confirm_action_archive_message_title">Archive message?</string>
+    <string name="confirm_action_archive_message_body">Move this message to Archive?</string>
     <string name="confirm_action_archive_button">Archive</string>
     <string name="confirm_action_send_title">Send message?</string>
     <string name="confirm_action_send_message">Send this message now?</string>
+    <string name="confirm_action_send_to">To: %1$s</string>
+    <string name="confirm_action_send_recipients_more">%1$s +%2$d more</string>
+    <string name="confirm_action_send_subject">Subject: %1$s</string>
     <string name="confirm_action_send_button">Send</string>
     <string name="settings_notifications_quiet_start_dialog">Quiet hours start</string>
     <string name="settings_notifications_quiet_end_dialog">Quiet hours end</string>
@@ -1079,6 +1091,8 @@
     <string name="account_reconnect_dialog_title">Reconnect account</string>
     <string name="account_reconnect_dialog_subtitle">Enter your updated password or app password to verify IMAP and SMTP and resume syncing.</string>
     <string name="account_reconnect_password_label">New password</string>
+    <string name="account_reconnect_smtp_password_label">SMTP password (optional)</string>
+    <string name="account_reconnect_smtp_password_hint">Leave blank to keep your current SMTP password.</string>
     <string name="account_reconnect_server_settings">Server settings</string>
     <string name="account_section_profile">Profile</string>
     <string name="account_auth_label">Auth: %1$s</string>
@@ -1514,6 +1528,7 @@
     <string name="outbox_unknown_recipient">Unknown recipient</string>
     <string name="outbox_no_subject">(No subject)</string>
     <string name="outbox_action_reschedule">Reschedule</string>
+    <string name="outbox_action_reconnect">Reconnect</string>
     <string name="outbox_action_retry">Retry</string>
     <string name="outbox_action_edit">Edit</string>
     <string name="outbox_action_cancel">Cancel</string>
@@ -1575,6 +1590,18 @@
     <plurals name="compose_image_size_sheet_subtitle">
         <item quantity="one">Applies to %1$d photo in this draft</item>
         <item quantity="other">Applies to %1$d photos in this draft</item>
+    </plurals>
+    <plurals name="compose_image_size_recovery_title">
+        <item quantity="one">Photo exceeds 25 MB limit</item>
+        <item quantity="other">Photos exceed 25 MB limit</item>
+    </plurals>
+    <plurals name="compose_image_size_recovery_subtitle">
+        <item quantity="one">Choose a smaller size to attach, or dismiss to skip this photo.</item>
+        <item quantity="other">Choose a smaller size to attach, or dismiss to skip these photos.</item>
+    </plurals>
+    <plurals name="compose_image_size_skip_photo">
+        <item quantity="one">Skip photo</item>
+        <item quantity="other">Skip photos</item>
     </plurals>
     <plurals name="compose_attachments_staging_only_summary">
         <item quantity="one">%1$d attaching · %2$s / 25 MB</item>
@@ -1717,8 +1744,36 @@
         <item quantity="other">Archive %1$d conversations?</item>
     </plurals>
     <plurals name="confirm_action_archive_count_message">
-        <item quantity="one">Move %1$d selected conversation out of the inbox?</item>
-        <item quantity="other">Move %1$d selected conversations out of the inbox?</item>
+        <item quantity="one">Move %1$d conversation to Archive?</item>
+        <item quantity="other">Move %1$d conversations to Archive?</item>
+    </plurals>
+    <plurals name="confirm_action_send_cc_count">
+        <item quantity="one">Cc: %1$d recipient</item>
+        <item quantity="other">Cc: %1$d recipients</item>
+    </plurals>
+    <plurals name="confirm_action_send_bcc_count">
+        <item quantity="one">Bcc: %1$d recipient</item>
+        <item quantity="other">Bcc: %1$d recipients</item>
+    </plurals>
+    <plurals name="confirm_action_send_attachments_count">
+        <item quantity="one">Attachments: %1$d file</item>
+        <item quantity="other">Attachments: %1$d files</item>
+    </plurals>
+    <plurals name="confirm_action_delete_messages_count_title">
+        <item quantity="one">Delete %1$d message?</item>
+        <item quantity="other">Delete %1$d messages?</item>
+    </plurals>
+    <plurals name="confirm_action_delete_messages_count_message">
+        <item quantity="one">Move %1$d selected message to Trash?</item>
+        <item quantity="other">Move %1$d selected messages to Trash?</item>
+    </plurals>
+    <plurals name="confirm_action_archive_messages_count_title">
+        <item quantity="one">Archive %1$d message?</item>
+        <item quantity="other">Archive %1$d messages?</item>
+    </plurals>
+    <plurals name="confirm_action_archive_messages_count_message">
+        <item quantity="one">Move %1$d message to Archive?</item>
+        <item quantity="other">Move %1$d messages to Archive?</item>
     </plurals>
     <plurals name="storage_item_attachments_subtitle">
         <item quantity="one">%1$s · %2$d file</item>

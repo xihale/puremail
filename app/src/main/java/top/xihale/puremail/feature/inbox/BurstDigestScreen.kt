@@ -85,6 +85,7 @@ import top.xihale.puremail.core.StreamRule
 import top.xihale.puremail.core.StreamScopeKind
 import top.xihale.puremail.core.ThreadSummary
 import top.xihale.puremail.core.resolveEffectiveRule
+import top.xihale.puremail.data.InboxDensity
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SettingsRepository
 import top.xihale.puremail.data.TimeFormatPreference
@@ -94,6 +95,7 @@ import top.xihale.puremail.theme.LocalIs24HourClock
 import top.xihale.puremail.theme.LocalReduceMotion
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.theme.segmentedItemShape
+import top.xihale.puremail.ui.components.ConfirmDialog
 import top.xihale.puremail.ui.components.EmptyState
 import top.xihale.puremail.ui.components.ErrorState
 import top.xihale.puremail.ui.components.PureMailSnackbarHost
@@ -103,6 +105,7 @@ import top.xihale.puremail.ui.components.StationeryInputShape
 import top.xihale.puremail.ui.components.StationeryModalBottomSheet
 import top.xihale.puremail.ui.components.StationeryTileShape
 import top.xihale.puremail.ui.components.UndoSnackbarEffect
+import top.xihale.puremail.ui.components.resolveInboxListDensityMetrics
 import top.xihale.puremail.ui.components.thingsPaperBorder
 import top.xihale.puremail.ui.components.thingsPaperShadowElevation
 import top.xihale.puremail.ui.components.thingsSheetItemContainerColor
@@ -275,6 +278,7 @@ fun BurstDigestScreen(
     val hasStreamControls = uiState.hasStreamControls
     var showOverflowMenu by remember { mutableStateOf(false) }
     var showCadenceSheet by remember { mutableStateOf(false) }
+    var pendingArchiveConfirmation by remember { mutableStateOf(false) }
 
     UndoSnackbarEffect(
         activeUndoFlow = viewModel.activeUndo,
@@ -284,9 +288,16 @@ fun BurstDigestScreen(
         enabled = shouldShowDigestUndoSnackbar(showBackButton),
     )
 
+    val focusSingleMessage = !settings.conversationView
     val queueItems =
-        remember(memberThreads) {
-            memberThreads.map { ThreadQueueItem(threadId = it.threadId, mailboxId = it.mailboxId) }
+        remember(memberThreads, focusSingleMessage) {
+            memberThreads.map {
+                ThreadQueueItem(
+                    threadId = it.threadId,
+                    mailboxId = it.mailboxId,
+                    focusedEmailId = if (focusSingleMessage) it.latest.id else null,
+                )
+            }
         }
     val retryLabel = stringResource(R.string.error_action_retry)
 
@@ -387,10 +398,14 @@ fun BurstDigestScreen(
 
     val onArchiveBundle: () -> Unit = {
         if (memberThreads.isNotEmpty()) {
-            viewModel.archiveBundle(
-                undoMessage = archiveUndoMessage,
-                showBackButton = showBackButton,
-            )
+            if (settings.confirmBeforeArchiving) {
+                pendingArchiveConfirmation = true
+            } else {
+                viewModel.archiveBundle(
+                    undoMessage = archiveUndoMessage,
+                    showBackButton = showBackButton,
+                )
+            }
         }
     }
 
@@ -607,12 +622,46 @@ fun BurstDigestScreen(
                             memberThreads = memberThreads,
                             queueItems = queueItems,
                             timeFormat = settings.timeFormat,
+                            density = settings.inboxDensity,
+                            previewLines = settings.previewLines,
                             onOpenThread = onOpenThread,
+                            focusSingleMessage = focusSingleMessage,
                         )
                     }
                 }
             }
         }
+    }
+
+    if (pendingArchiveConfirmation && memberThreads.isNotEmpty()) {
+        val count = memberThreads.size
+        val titleRes =
+            if (settings.conversationView) {
+                R.plurals.confirm_action_archive_count_title
+            } else {
+                R.plurals.confirm_action_archive_messages_count_title
+            }
+        val messageRes =
+            if (settings.conversationView) {
+                R.plurals.confirm_action_archive_count_message
+            } else {
+                R.plurals.confirm_action_archive_messages_count_message
+            }
+        ConfirmDialog(
+            title = pluralStringResource(titleRes, count, count),
+            message = pluralStringResource(messageRes, count, count),
+            confirmLabel = stringResource(R.string.confirm_action_archive_button),
+            icon = Icons.Outlined.Archive,
+            isDestructive = false,
+            onConfirm = {
+                pendingArchiveConfirmation = false
+                viewModel.archiveBundle(
+                    undoMessage = archiveUndoMessage,
+                    showBackButton = showBackButton,
+                )
+            },
+            onDismiss = { pendingArchiveConfirmation = false },
+        )
     }
 
     if (showCadenceSheet && hasStreamControls) {
@@ -661,14 +710,38 @@ internal object BurstDigestActions {
         onConfirmHaptic: () -> Unit,
         onBack: () -> Unit,
         onClearThreads: () -> Unit,
+        conversationView: Boolean = true,
     ): BurstDigestActionOutcome {
         if (memberThreads.isEmpty()) return BurstDigestActionOutcome.Success(confirmed = false)
         return runSuspendCatching {
-            mailRepository.moveThreadsWithUndo(
-                threads = memberThreads,
-                destination = Destination.Archive,
-                undoMessage = archiveUndoMessage,
-            )
+            if (conversationView) {
+                mailRepository.moveThreadsWithUndo(
+                    threads = memberThreads,
+                    destination = Destination.Archive,
+                    undoMessage = archiveUndoMessage,
+                )
+            } else {
+                val byMailbox =
+                    memberThreads.groupBy(
+                        keySelector = { it.mailboxId },
+                        valueTransform = { it.latest.id },
+                    )
+                if (byMailbox.size == 1) {
+                    val (fromMailboxId, emailIds) = byMailbox.entries.first()
+                    mailRepository.moveEmailsWithUndo(
+                        emailIds = emailIds.distinct(),
+                        fromMailboxId = fromMailboxId,
+                        destination = Destination.Archive,
+                        undoMessage = archiveUndoMessage,
+                    )
+                } else {
+                    mailRepository.moveEmailGroupsWithUndo(
+                        emailIdsByMailbox = byMailbox.mapValues { (_, ids) -> ids.distinct() },
+                        destination = Destination.Archive,
+                        undoMessage = archiveUndoMessage,
+                    )
+                }
+            }
         }.fold(
             onSuccess = {
                 onConfirmHaptic()
@@ -771,20 +844,25 @@ internal fun LazyListScope.burstDigestThreadItems(
     queueItems: List<ThreadQueueItem>,
     timeFormat: TimeFormatPreference,
     onOpenThread: (threadId: String, mailboxId: String, queue: ThreadNavQueue) -> Unit,
+    focusSingleMessage: Boolean = false,
+    density: InboxDensity = InboxDensity.DEFAULT,
+    previewLines: Int = SettingsRepository.DEFAULT_PREVIEW_LINES,
 ) {
     itemsIndexed(
         items = memberThreads,
         key = { _, thread -> "digest_thread_${thread.key}" },
         contentType = { _, _ -> "digest_thread" },
     ) { index, thread ->
+        val selectedFocusedEmailId = if (focusSingleMessage) thread.latest.id else null
         val onRowClick =
-            remember(thread.threadId, thread.mailboxId, queueItems, onOpenThread) {
+            remember(thread.threadId, thread.mailboxId, selectedFocusedEmailId, queueItems, onOpenThread) {
                 {
                     val queue =
                         ThreadNavQueue.fromItems(
                             items = queueItems,
                             selectedThreadId = thread.threadId,
                             selectedMailboxId = thread.mailboxId,
+                            selectedFocusedEmailId = selectedFocusedEmailId,
                         )
                     onOpenThread(thread.threadId, thread.mailboxId, queue)
                 }
@@ -802,6 +880,8 @@ internal fun LazyListScope.burstDigestThreadItems(
             DigestThreadRow(
                 thread = thread,
                 timeFormat = timeFormat,
+                density = density,
+                previewLines = previewLines,
                 onClick = onRowClick,
             )
         }
@@ -914,12 +994,15 @@ private fun DigestSkeletonRow(
 }
 
 @Composable
-private fun DigestThreadRow(
+internal fun DigestThreadRow(
     thread: ThreadSummary,
     timeFormat: TimeFormatPreference,
     onClick: () -> Unit,
+    density: InboxDensity = InboxDensity.DEFAULT,
+    previewLines: Int = SettingsRepository.DEFAULT_PREVIEW_LINES,
 ) {
     val isUnread = thread.unreadCount > 0
+    val densityMetrics = resolveInboxListDensityMetrics(density = density, previewLines = previewLines)
     val yesterdayLabel = stringResource(R.string.inbox_yesterday)
     val is24HourSystem = LocalIs24HourClock.current
     val timestamp =
@@ -943,11 +1026,11 @@ private fun DigestThreadRow(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .defaultMinSize(minHeight = 64.dp)
+                .defaultMinSize(minHeight = densityMetrics.minRowHeight)
                 .clickable(onClick = onClick)
                 .padding(
                     horizontal = OpenMailboxSpacing.lg,
-                    vertical = OpenMailboxSpacing.md,
+                    vertical = densityMetrics.verticalPadding,
                 ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -979,12 +1062,12 @@ private fun DigestThreadRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (preview.isNotBlank()) {
+            if (densityMetrics.showPreview && preview.isNotBlank()) {
                 Text(
                     text = preview,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
+                    maxLines = densityMetrics.previewLines,
                     overflow = TextOverflow.Ellipsis,
                 )
             }

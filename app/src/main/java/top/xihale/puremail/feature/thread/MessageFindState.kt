@@ -55,9 +55,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -82,6 +80,7 @@ import top.xihale.puremail.theme.FindHighlightActiveTextLight
 import top.xihale.puremail.theme.FindHighlightInactiveBackgroundDark
 import top.xihale.puremail.theme.FindHighlightInactiveBackgroundLight
 import top.xihale.puremail.ui.components.editorialHairlineColor
+import top.xihale.puremail.ui.components.politeLiveRegion
 import kotlin.math.roundToInt
 
 internal const val FIND_QUERY_DEBOUNCE_MS = 150L
@@ -961,8 +960,8 @@ fun ThreadFindBar(
                         modifier =
                             Modifier
                                 .padding(horizontal = 6.dp)
+                                .politeLiveRegion()
                                 .semantics {
-                                    liveRegion = LiveRegionMode.Polite
                                     contentDescription = resolvedCounterDescription
                                 },
                     )

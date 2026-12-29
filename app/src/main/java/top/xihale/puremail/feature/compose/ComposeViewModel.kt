@@ -396,6 +396,8 @@ data class ComposeImageSizeSheetState(
     val selectedPreset: ComposeImageSizePreset,
     val recommendedPreset: ComposeImageSizePreset?,
     val options: List<ComposeImageSizeOption>,
+    val isOverLimitRecovery: Boolean,
+    val isComputing: Boolean = false,
 )
 
 @Immutable
@@ -444,6 +446,7 @@ data class ComposeUiState(
     val stagingAttachments: List<StagingAttachment> = emptyList(),
     val imageSizePreset: ComposeImageSizePreset = ComposeImageSizePreset.ACTUAL,
     val imageSizeSheetState: ComposeImageSizeSheetState? = null,
+    val isApplyingImageSizePreset: Boolean = false,
     val missingAttachmentNames: List<String> = emptyList(),
     val isRetryingAttachments: Boolean = false,
     val inReplyToEmailId: String? = null,
@@ -502,6 +505,10 @@ data class ComposeUiState(
         get() = activeTextBlock.value
     val isStagingAttachments: Boolean
         get() = stagingAttachments.isNotEmpty() || hasPendingInlineImages
+    val isEvaluatingOverLimitRecovery: Boolean
+        get() = imageSizeSheetState?.isOverLimitRecovery == true
+    val isProcessingAttachments: Boolean
+        get() = isStagingAttachments || isApplyingImageSizePreset || isEvaluatingOverLimitRecovery
     val isAttachmentsOverLimit: Boolean
         get() = totalAttachmentBytes > MAX_COMPOSE_ATTACHMENT_BYTES
     val isAutosaveBlockedByMissingAttachments: Boolean
@@ -3774,6 +3781,8 @@ class ComposeViewModel(
                         selectedPreset = selectedPreset,
                         recommendedPreset = currentRecommended,
                         options = initialOptions,
+                        isOverLimitRecovery = isRecovery,
+                        isComputing = initialOptions.any { opt -> opt.isEstimated },
                     ),
             )
         }
@@ -3803,6 +3812,7 @@ class ComposeViewModel(
                                 selectedPreset = if (isRecovery && recommended != null) recommended else sheet.selectedPreset,
                                 recommendedPreset = recommended,
                                 options = exactOptions,
+                                isComputing = false,
                             ),
                     )
                 }
@@ -3825,7 +3835,12 @@ class ComposeViewModel(
         imageSizeApplyJob?.cancel()
 
         val records = collectCompressibleRecords(compressibleAttachments, state.attachmentSizes, pendingSnapshot)
-        _uiState.update { it.copy(imageSizeSheetState = null) }
+        _uiState.update {
+            it.copy(
+                imageSizeSheetState = null,
+                isApplyingImageSizePreset = true,
+            )
+        }
 
         imageSizeApplyJob =
             viewModelScope.launch {
@@ -3872,6 +3887,7 @@ class ComposeViewModel(
 
                 val newTotalBytes = updatedAttachments.sumOf { updatedSizes[it.path] ?: 0L }
                 if (newTotalBytes > MAX_COMPOSE_ATTACHMENT_BYTES) {
+                    _uiState.update { it.copy(isApplyingImageSizePreset = false) }
                     if (pendingOverLimitImages.isNotEmpty()) {
                         evaluateOverLimitRecovery()
                     }
@@ -3889,6 +3905,7 @@ class ComposeViewModel(
                         attachmentSizes = updatedSizes,
                         imageSizePreset = preset,
                         imageSizeSheetState = null,
+                        isApplyingImageSizePreset = false,
                         hasUnsavedChanges = true,
                         draftSaveStatus = clearedDraftSaveStatus(current.draftSaveStatus),
                         error = if (clearLimitError) null else current.error,
@@ -3932,19 +3949,41 @@ class ComposeViewModel(
     }
 
     private fun evaluateOverLimitRecovery() {
+        val state = _uiState.value
+        val compressibleAttachments =
+            state.regularAttachments.filter {
+                ComposeImageCompressor.isCompressibleImageAttachment(it.filename, it.mimeType)
+            }
+        val pendingSnapshot = pendingOverLimitImages.values.toList()
+        if (pendingSnapshot.isEmpty()) return
+
+        val records = collectCompressibleRecords(compressibleAttachments, state.attachmentSizes, pendingSnapshot)
+        val nonCompressibleBytes = computeNonCompressibleBytes(state)
+        val initialOptions =
+            buildInitialImageSizeOptions(
+                records = records,
+                nonCompressibleBytes = nonCompressibleBytes,
+            )
+        val initialRecommended = findLargestFittingCompressedPreset(initialOptions)
+        val initialSelected = initialRecommended ?: ComposeImageSizePreset.SMALL
+
+        _uiState.update { current ->
+            current.copy(
+                imageSizeSheetState =
+                    ComposeImageSizeSheetState(
+                        photoCount = records.size,
+                        selectedPreset = initialSelected,
+                        recommendedPreset = initialRecommended,
+                        options = initialOptions,
+                        isOverLimitRecovery = true,
+                        isComputing = true,
+                    ),
+            )
+        }
+
         imageSizeComputationJob?.cancel()
         imageSizeComputationJob =
             viewModelScope.launch {
-                val state = _uiState.value
-                val compressibleAttachments =
-                    state.regularAttachments.filter {
-                        ComposeImageCompressor.isCompressibleImageAttachment(it.filename, it.mimeType)
-                    }
-                val pendingSnapshot = pendingOverLimitImages.values.toList()
-                if (pendingSnapshot.isEmpty()) return@launch
-
-                val records = collectCompressibleRecords(compressibleAttachments, state.attachmentSizes, pendingSnapshot)
-                val nonCompressibleBytes = computeNonCompressibleBytes(state)
                 val exactOptions =
                     withContext(ioDispatcher) {
                         computeExactImageSizeOptions(
@@ -3995,13 +4034,16 @@ class ComposeViewModel(
                 }
 
                 _uiState.update { current ->
+                    val sheet = current.imageSizeSheetState ?: return@update current
                     current.copy(
                         imageSizeSheetState =
-                            ComposeImageSizeSheetState(
+                            sheet.copy(
                                 photoCount = records.size,
                                 selectedPreset = recommended,
                                 recommendedPreset = recommended,
                                 options = exactOptions,
+                                isOverLimitRecovery = true,
+                                isComputing = false,
                             ),
                     )
                 }
@@ -4483,7 +4525,7 @@ class ComposeViewModel(
         if (!isInitialized ||
             current.status !is ComposeStatus.Editing ||
             current.isAutosaveBlockedByMissingAttachments ||
-            current.isStagingAttachments
+            current.isProcessingAttachments
         ) {
             return
         }
@@ -4669,7 +4711,7 @@ class ComposeViewModel(
                     )
                     val state = _uiState.value
                     if (!isInitialized || state.status !is ComposeStatus.Editing) break
-                    if (state.isAutosaveBlockedByMissingAttachments || state.isStagingAttachments) break
+                    if (state.isAutosaveBlockedByMissingAttachments || state.isProcessingAttachments) break
                     val accountId = state.selectedAccountId ?: break
                     if (state.error != null) break
                     if (state.isAttachmentsOverLimit) break
@@ -4815,7 +4857,13 @@ class ComposeViewModel(
      * Returns the validated account ID if ready, or `null` after populating the inline error state.
      */
     private fun validateReadyToSend(): String? {
-        if (_uiState.value.isSubmitting || _uiState.value.isLoading || _uiState.value.isStagingAttachments) return null
+        if (_uiState.value.isSubmitting ||
+            _uiState.value.isLoading ||
+            _uiState.value.isProcessingAttachments ||
+            pendingOverLimitImages.isNotEmpty()
+        ) {
+            return null
+        }
         if (!commitPendingInputs()) return null
         val state = _uiState.value
         val accountId = state.selectedAccountId
@@ -4859,7 +4907,7 @@ class ComposeViewModel(
 
     private fun shouldPromptForgottenAttachment(state: ComposeUiState): Boolean =
         state.attachments.isEmpty() &&
-            !state.isStagingAttachments &&
+            !state.isProcessingAttachments &&
             hasForgottenAttachmentCue(state.subject, state.body)
 
     /**
@@ -4918,7 +4966,11 @@ class ComposeViewModel(
         _uiState.update { it.copy(pendingForgottenAttachmentAction = null) }
         when (pending) {
             PendingForgottenAttachmentAction.SEND -> {
-                send(ignoreForgottenAttachment = true)
+                sendInternal(
+                    ignoreUnresolvedPlaceholders = false,
+                    ignoreForgottenAttachment = true,
+                    ignoreSendConfirmation = true,
+                )
             }
 
             PendingForgottenAttachmentAction.SCHEDULE_SEND -> {
@@ -5090,6 +5142,7 @@ class ComposeViewModel(
                 sendInternal(
                     ignoreUnresolvedPlaceholders = true,
                     ignoreForgottenAttachment = false,
+                    ignoreSendConfirmation = true,
                 )
             }
 
@@ -5145,7 +5198,7 @@ class ComposeViewModel(
         ignoreForgottenAttachment: Boolean,
         ignoreSendConfirmation: Boolean = false,
     ) {
-        if (_uiState.value.isStagingAttachments) return
+        if (_uiState.value.isProcessingAttachments || pendingOverLimitImages.isNotEmpty()) return
         autosaveJob?.cancel()
         val accountId = validateReadyToSend() ?: return
         val followUpAtMillis = _uiState.value.followUpAtMillis
@@ -5340,7 +5393,7 @@ class ComposeViewModel(
         scheduledAtMillis: Long,
         ignoreUnresolvedPlaceholders: Boolean,
     ) {
-        if (_uiState.value.isStagingAttachments) return
+        if (_uiState.value.isProcessingAttachments || pendingOverLimitImages.isNotEmpty()) return
         autosaveJob?.cancel()
         val accountId = validateReadyToSend() ?: return
         if (scheduledAtMillis <= System.currentTimeMillis()) {
@@ -5468,8 +5521,14 @@ class ComposeViewModel(
         )
 
     fun saveDraft() {
+        if (_uiState.value.isSubmitting ||
+            _uiState.value.isLoading ||
+            _uiState.value.isProcessingAttachments ||
+            pendingOverLimitImages.isNotEmpty()
+        ) {
+            return
+        }
         autosaveJob?.cancel()
-        if (_uiState.value.isSubmitting || _uiState.value.isLoading) return
         if (!commitPendingInputs()) return
         val state = _uiState.value
         val accountId = state.selectedAccountId

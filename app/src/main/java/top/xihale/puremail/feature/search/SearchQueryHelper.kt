@@ -17,6 +17,7 @@ data class ParsedSearchFilters(
     val to: String? = null,
     val hasAttachment: Boolean = false,
     val isUnread: Boolean = false,
+    val isStarred: Boolean = false,
     val afterDate: String? = null,
     val beforeDate: String? = null,
     val freeTerms: List<String> = emptyList(),
@@ -34,6 +35,7 @@ object SearchQueryHelper {
         var to: String? = null
         var hasAttachment = false
         var isUnread = false
+        var isStarred = false
         var afterDate: String? = null
         var beforeDate: String? = null
         val freeTerms = mutableListOf<String>()
@@ -68,6 +70,7 @@ object SearchQueryHelper {
                                 continue
                             }
                             if (value.equals("starred", true) || value.equals("flagged", true)) {
+                                isStarred = true
                                 continue
                             }
                         }
@@ -99,6 +102,7 @@ object SearchQueryHelper {
             to = to,
             hasAttachment = hasAttachment,
             isUnread = isUnread,
+            isStarred = isStarred,
             afterDate = afterDate,
             beforeDate = beforeDate,
             freeTerms = freeTerms.toList(),

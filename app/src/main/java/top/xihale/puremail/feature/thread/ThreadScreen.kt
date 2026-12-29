@@ -35,10 +35,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -164,6 +166,7 @@ import top.xihale.puremail.ui.components.ExpressiveLoadingIndicator
 import top.xihale.puremail.ui.components.FullScreenExpressiveLoading
 import top.xihale.puremail.ui.components.PermanentDeleteConfirmationDialog
 import top.xihale.puremail.ui.components.PureMailSnackbarHost
+import top.xihale.puremail.ui.components.SemanticRadioRow
 import top.xihale.puremail.ui.components.SemanticToggleRow
 import top.xihale.puremail.ui.components.StationeryDialog
 import top.xihale.puremail.ui.components.StationeryIconBadgeShape
@@ -1422,14 +1425,25 @@ fun ThreadScreen(
 
     pendingActionConfirmation?.let { pendingAction ->
         val isDelete = pendingAction == PendingThreadActionConfirmation.DELETE
+        val useMessageCopy = uiState.focusedEmailId != null && !uiState.isFullConversationExpanded
         ConfirmDialog(
             title =
                 stringResource(
-                    if (isDelete) R.string.confirm_action_delete_title else R.string.confirm_action_archive_title,
+                    when {
+                        isDelete && useMessageCopy -> R.string.confirm_action_delete_message_title
+                        isDelete -> R.string.confirm_action_delete_title
+                        useMessageCopy -> R.string.confirm_action_archive_message_title
+                        else -> R.string.confirm_action_archive_title
+                    },
                 ),
             message =
                 stringResource(
-                    if (isDelete) R.string.confirm_action_delete_message else R.string.confirm_action_archive_message,
+                    when {
+                        isDelete && useMessageCopy -> R.string.confirm_action_delete_message_body
+                        isDelete -> R.string.confirm_action_delete_message
+                        useMessageCopy -> R.string.confirm_action_archive_message_body
+                        else -> R.string.confirm_action_archive_message
+                    },
                 ),
             confirmLabel =
                 stringResource(
@@ -2080,37 +2094,43 @@ internal fun MessageCard(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        Box(
                             modifier =
                                 Modifier
+                                    .heightIn(min = StationeryMinTouchTarget)
+                                    .widthIn(min = StationeryMinTouchTarget)
                                     .clip(MaterialTheme.shapes.extraSmall)
-                                    .clickable { showRecipients = !showRecipients }
-                                    .padding(vertical = 1.dp),
+                                    .clickable(role = Role.Button) { showRecipients = !showRecipients }
+                                    .padding(top = 2.dp),
+                            contentAlignment = Alignment.TopStart,
                         ) {
-                            val meLabel = stringResource(R.string.thread_recipient_me)
-                            Text(
-                                text =
-                                    stringResource(
-                                        R.string.thread_to_recipients,
-                                        recipientsSummary(email.to, meLabel = meLabel),
-                                    ),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false),
-                            )
-                            Icon(
-                                imageVector = Icons.Outlined.ExpandMore,
-                                contentDescription = stringResource(R.string.thread_cd_toggle_recipients),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier =
-                                    Modifier
-                                        .size(16.dp)
-                                        .graphicsLayer { rotationZ = recipientsChevronRotation.value },
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                val meLabel = stringResource(R.string.thread_recipient_me)
+                                Text(
+                                    text =
+                                        stringResource(
+                                            R.string.thread_to_recipients,
+                                            recipientsSummary(email.to, meLabel = meLabel),
+                                        ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false),
+                                )
+                                Icon(
+                                    imageVector = Icons.Outlined.ExpandMore,
+                                    contentDescription = stringResource(R.string.thread_cd_toggle_recipients),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier =
+                                        Modifier
+                                            .size(16.dp)
+                                            .graphicsLayer { rotationZ = recipientsChevronRotation.value },
+                                )
+                            }
                         }
                     }
                     if (email.isDraft && onEditDraft != null) {
@@ -2513,17 +2533,24 @@ internal fun MessageCard(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f),
                             )
-                            Text(
-                                text = stringResource(R.string.thread_load_remote_images),
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = MaterialTheme.colorScheme.primary,
-                                maxLines = 1,
+                            Box(
                                 modifier =
                                     Modifier
-                                        .clip(CircleShape)
-                                        .clickable(onClick = onAllowRemoteImages)
+                                        .sizeIn(
+                                            minWidth = StationeryMinTouchTarget,
+                                            minHeight = StationeryMinTouchTarget,
+                                        ).clip(CircleShape)
+                                        .clickable(role = Role.Button, onClick = onAllowRemoteImages)
                                         .padding(horizontal = 10.dp, vertical = 8.dp),
-                            )
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.thread_load_remote_images),
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                )
+                            }
                             if (hasMoreActions) {
                                 Box {
                                     StationeryIconButton(
@@ -2624,25 +2651,35 @@ internal fun MessageCard(
                                 modifier = Modifier.weight(1f),
                             )
                             if (!isUnsubscribed) {
-                                Text(
-                                    text =
-                                        stringResource(
-                                            if (isUnsubscribing) R.string.thread_working else R.string.thread_unsubscribe,
-                                        ),
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color =
-                                        if (isUnsubscribing) {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        } else {
-                                            MaterialTheme.colorScheme.primary
-                                        },
-                                    maxLines = 1,
+                                Box(
                                     modifier =
                                         Modifier
-                                            .clip(CircleShape)
-                                            .clickable(enabled = !isUnsubscribing, onClick = onUnsubscribe)
-                                            .padding(horizontal = 10.dp, vertical = 8.dp),
-                                )
+                                            .sizeIn(
+                                                minWidth = StationeryMinTouchTarget,
+                                                minHeight = StationeryMinTouchTarget,
+                                            ).clip(CircleShape)
+                                            .clickable(
+                                                enabled = !isUnsubscribing,
+                                                role = Role.Button,
+                                                onClick = onUnsubscribe,
+                                            ).padding(horizontal = 10.dp, vertical = 8.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text =
+                                            stringResource(
+                                                if (isUnsubscribing) R.string.thread_working else R.string.thread_unsubscribe,
+                                            ),
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color =
+                                            if (isUnsubscribing) {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            } else {
+                                                MaterialTheme.colorScheme.primary
+                                            },
+                                        maxLines = 1,
+                                    )
+                                }
                             }
                         }
                     }
@@ -3423,11 +3460,13 @@ private fun DeliveryCadenceSheet(
             }
 
             // 4 elevated paper option cards
-            Column(verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm)) {
+            Column(
+                modifier = Modifier.selectableGroup(),
+                verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+            ) {
                 modeOptions.forEach { (mode, titleRes, descRes) ->
                     val isSelected = selectedMode == mode
                     Surface(
-                        onClick = { selectedMode = mode },
                         shape = StationeryInputShape,
                         color = thingsSheetItemContainerColor(),
                         border =
@@ -3439,12 +3478,12 @@ private fun DeliveryCadenceSheet(
                         shadowElevation = thingsPaperShadowElevation(),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Row(
-                            modifier =
-                                Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                        SemanticRadioRow(
+                            selected = isSelected,
+                            onClick = { selectedMode = mode },
+                            leadingRadio = false,
+                            modifier = Modifier.fillMaxWidth(),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             Column(
@@ -3483,10 +3522,6 @@ private fun DeliveryCadenceSheet(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
-                            RadioButton(
-                                selected = isSelected,
-                                onClick = { selectedMode = mode },
-                            )
                         }
                     }
                 }
