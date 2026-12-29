@@ -22,6 +22,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.foundation.verticalScroll
@@ -65,6 +66,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -95,6 +97,7 @@ import top.xihale.puremail.ui.components.StationeryDialogDismissButton
 import top.xihale.puremail.ui.components.StationeryMinTouchTarget
 import top.xihale.puremail.ui.components.StationeryTextField
 import top.xihale.puremail.ui.components.displayLabel
+import top.xihale.puremail.ui.components.politeLiveRegion
 import top.xihale.puremail.ui.icons.Badge
 import top.xihale.puremail.ui.icons.DeleteOutline
 import top.xihale.puremail.ui.icons.Dns
@@ -281,7 +284,7 @@ fun AccountDetailSettingsScreen(
     }
     var showRemoveDialog by remember { mutableStateOf(false) }
     var showNotificationChannelsDialog by remember { mutableStateOf(false) }
-    var showReconnectPasswordDialog by remember { mutableStateOf(false) }
+    var showReconnectPasswordDialog by rememberSaveable(accountId) { mutableStateOf(false) }
 
     LaunchedEffect(state.pendingReauthRequest) {
         val req = state.pendingReauthRequest ?: return@LaunchedEffect
@@ -331,8 +334,12 @@ fun AccountDetailSettingsScreen(
             isBusy = state.isBusy,
             errorText = state.errorRes?.let { stringResource(it) } ?: state.error,
             onClearError = viewModel::clearStatusAndError,
-            onConfirm = { password ->
-                viewModel.reconnectWithPassword(account, password) {
+            onConfirm = { password, smtpPassword ->
+                viewModel.reconnectWithPassword(
+                    account = account,
+                    password = password,
+                    smtpPassword = smtpPassword,
+                ) {
                     showReconnectPasswordDialog = false
                 }
             },
@@ -849,12 +856,24 @@ internal fun ReconnectPasswordDialog(
     isBusy: Boolean,
     errorText: String?,
     onClearError: () -> Unit,
-    onConfirm: (String) -> Unit,
+    onConfirm: (password: String, smtpPassword: String?) -> Unit,
     onOpenServers: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val hasSeparateSmtpCredentials = account.smtpUsername != null
     var password by rememberSaveable(account.id) { mutableStateOf("") }
     var passwordVisible by rememberSaveable(account.id) { mutableStateOf(false) }
+    var smtpPassword by rememberSaveable(account.id) { mutableStateOf("") }
+    var smtpPasswordVisible by rememberSaveable(account.id) { mutableStateOf(false) }
+
+    val submitReconnect = {
+        if (!isBusy && password.isNotBlank()) {
+            onConfirm(
+                password,
+                smtpPassword.takeIf { hasSeparateSmtpCredentials && it.isNotBlank() },
+            )
+        }
+    }
 
     StationeryDialog(
         onDismissRequest = {
@@ -874,7 +893,10 @@ internal fun ReconnectPasswordDialog(
             }
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
+            ) {
                 Text(
                     text = stringResource(R.string.account_reconnect_dialog_subtitle),
                     style = MaterialTheme.typography.bodyMedium,
@@ -892,7 +914,18 @@ internal fun ReconnectPasswordDialog(
                     singleLine = true,
                     enabled = !isBusy,
                     isError = errorText != null,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    keyboardOptions =
+                        KeyboardOptions(
+                            keyboardType = KeyboardType.Password,
+                            autoCorrectEnabled = false,
+                            imeAction = if (hasSeparateSmtpCredentials) ImeAction.Next else ImeAction.Done,
+                        ),
+                    keyboardActions =
+                        if (hasSeparateSmtpCredentials) {
+                            KeyboardActions.Default
+                        } else {
+                            KeyboardActions(onDone = { submitReconnect() })
+                        },
                     obfuscationMode =
                         if (passwordVisible) {
                             TextObfuscationMode.Visible
@@ -900,7 +933,10 @@ internal fun ReconnectPasswordDialog(
                             TextObfuscationMode.Hidden
                         },
                     trailingIcon = {
-                        IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                        IconButton(
+                            onClick = { passwordVisible = !passwordVisible },
+                            enabled = !isBusy,
+                        ) {
                             Icon(
                                 imageVector =
                                     if (passwordVisible) {
@@ -921,11 +957,67 @@ internal fun ReconnectPasswordDialog(
                     },
                     modifier = Modifier.fillMaxWidth(),
                 )
+                if (hasSeparateSmtpCredentials) {
+                    StationeryTextField(
+                        value = smtpPassword,
+                        onValueChange = { updated ->
+                            smtpPassword = updated
+                            if (errorText != null) {
+                                onClearError()
+                            }
+                        },
+                        label = { Text(stringResource(R.string.account_reconnect_smtp_password_label)) },
+                        supportingText = { Text(stringResource(R.string.account_reconnect_smtp_password_hint)) },
+                        singleLine = true,
+                        enabled = !isBusy,
+                        isError = errorText != null,
+                        keyboardOptions =
+                            KeyboardOptions(
+                                keyboardType = KeyboardType.Password,
+                                autoCorrectEnabled = false,
+                                imeAction = ImeAction.Done,
+                            ),
+                        keyboardActions = KeyboardActions(onDone = { submitReconnect() }),
+                        obfuscationMode =
+                            if (smtpPasswordVisible) {
+                                TextObfuscationMode.Visible
+                            } else {
+                                TextObfuscationMode.Hidden
+                            },
+                        trailingIcon = {
+                            IconButton(
+                                onClick = { smtpPasswordVisible = !smtpPasswordVisible },
+                                enabled = !isBusy,
+                            ) {
+                                Icon(
+                                    imageVector =
+                                        if (smtpPasswordVisible) {
+                                            Icons.Rounded.VisibilityOff
+                                        } else {
+                                            Icons.Rounded.Visibility
+                                        },
+                                    contentDescription =
+                                        stringResource(
+                                            if (smtpPasswordVisible) {
+                                                R.string.account_hide_password_cd
+                                            } else {
+                                                R.string.account_show_password_cd
+                                            },
+                                        ),
+                                )
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
                 if (!errorText.isNullOrBlank()) {
                     Surface(
                         shape = MaterialTheme.shapes.medium,
                         color = MaterialTheme.colorScheme.errorContainer,
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .politeLiveRegion(mergeDescendants = true),
                     ) {
                         Row(
                             modifier = Modifier.padding(OpenMailboxSpacing.sm),
@@ -972,7 +1064,7 @@ internal fun ReconnectPasswordDialog(
         },
         confirmButton = {
             StationeryDialogConfirmButton(
-                onClick = { onConfirm(password) },
+                onClick = submitReconnect,
                 enabled = !isBusy && password.isNotBlank(),
             ) {
                 if (isBusy) {

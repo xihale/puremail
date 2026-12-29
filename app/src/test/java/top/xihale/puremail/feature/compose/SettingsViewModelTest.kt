@@ -848,4 +848,72 @@ class SettingsViewModelTest {
 
             collectJob.cancel()
         }
+
+    @Test
+    fun `reconnectWithPassword forwards non-blank smtpSecret and passes null when blank`() =
+        runTest(testDispatcher) {
+            val baseGateway = FakeMailCoreGateway(seedSampleData = true)
+            val recordedSmtpSecrets = mutableListOf<String?>()
+            val recordingGateway =
+                object : MailCoreGateway by baseGateway {
+                    override suspend fun updateServers(
+                        accountId: String,
+                        servers: ServerConfig,
+                        secret: String?,
+                        smtpSecret: String?,
+                    ) {
+                        recordedSmtpSecrets += smtpSecret
+                        baseGateway.updateServers(accountId, servers, secret, smtpSecret)
+                    }
+                }
+            val secrets = InMemorySecretStore()
+            val settings = InMemorySettingsRepository()
+            val repo =
+                MailRepository(
+                    gateway = recordingGateway,
+                    secretStore = secrets,
+                    settingsRepository = settings,
+                    undoManager = UndoManager(backgroundScope),
+                    scope = backgroundScope,
+                )
+            repo.boot()
+            runCurrent()
+
+            val passwordAccount =
+                repo.accounts.value
+                    .first { it.id == "acc-1" }
+                    .copy(smtpUsername = "smtp-user@openmailbox.dev")
+            val vm = SettingsViewModel(repo, settings)
+            val collectJob = backgroundScope.launch { vm.uiState.collect {} }
+            advanceUntilIdle()
+
+            // Blank SMTP password passes null smtpSecret
+            var successCount = 0
+            vm.reconnectWithPassword(
+                account = passwordAccount,
+                password = "imap-password-1",
+                smtpPassword = "   ",
+            ) { successCount++ }
+            advanceUntilIdle()
+
+            assertEquals(1, successCount)
+            assertEquals(listOf<String?>(null), recordedSmtpSecrets)
+            assertEquals("imap-password-1", secrets.getAccountSecret(passwordAccount.id))
+            assertNull(secrets.getSmtpSecret(passwordAccount.id))
+
+            // Non-blank SMTP password forwards smtpSecret and persists it
+            vm.reconnectWithPassword(
+                account = passwordAccount,
+                password = "imap-password-2",
+                smtpPassword = "smtp-password-2",
+            ) { successCount++ }
+            advanceUntilIdle()
+
+            assertEquals(2, successCount)
+            assertEquals(listOf(null, "smtp-password-2"), recordedSmtpSecrets)
+            assertEquals("imap-password-2", secrets.getAccountSecret(passwordAccount.id))
+            assertEquals("smtp-password-2", secrets.getSmtpSecret(passwordAccount.id))
+
+            collectJob.cancel()
+        }
 }
