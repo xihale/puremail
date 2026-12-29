@@ -1,5 +1,6 @@
 package top.xihale.puremail.feature.thread
 
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -18,6 +19,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.StrokeCap
@@ -39,8 +41,9 @@ import top.xihale.puremail.ui.icons.Download
 @Composable
 internal fun MessageAttachmentsHeader(
     attachments: List<Attachment>,
-    isSavingAll: Boolean,
+    exportProgress: BulkAttachmentExportProgress?,
     onSaveAll: () -> Unit,
+    onCancelSaveAll: () -> Unit,
     modifier: Modifier = Modifier,
     horizontalPadding: Dp = 0.dp,
 ) {
@@ -53,7 +56,20 @@ internal fun MessageAttachmentsHeader(
             attachments.size,
             formatFileSize(totalSize),
         )
-    val savingDescription = stringResource(R.string.attach_saving_to_downloads)
+    val savingDescription =
+        if (exportProgress != null) {
+            if (exportProgress.isCancelling) {
+                stringResource(R.string.attach_saving_all_cancelling)
+            } else {
+                stringResource(
+                    R.string.attach_saving_all_progress,
+                    exportProgress.completedCount,
+                    exportProgress.totalCount,
+                )
+            }
+        } else {
+            stringResource(R.string.attach_saving_to_downloads)
+        }
 
     Column(
         modifier =
@@ -82,54 +98,71 @@ internal fun MessageAttachmentsHeader(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-            TextButton(
-                enabled = !isSavingAll,
-                onClick = onSaveAll,
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                colors =
-                    ButtonDefaults.textButtonColors(
-                        contentColor = MaterialTheme.colorScheme.primary,
-                    ),
-            ) {
-                if (isSavingAll) {
-                    if (reduceMotion) {
-                        CircularProgressIndicator(
-                            progress = { 0.65f },
-                            modifier =
-                                Modifier
-                                    .size(16.dp)
-                                    .semantics { contentDescription = savingDescription },
-                            strokeWidth = 2.dp,
-                            strokeCap = StrokeCap.Round,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    } else {
-                        CircularProgressIndicator(
-                            modifier =
-                                Modifier
-                                    .size(16.dp)
-                                    .semantics { contentDescription = savingDescription },
-                            strokeWidth = 2.dp,
-                            strokeCap = StrokeCap.Round,
-                            color = MaterialTheme.colorScheme.primary,
+            if (exportProgress != null) {
+                val targetFraction = exportProgress.fraction
+                val displayedFraction by animateFloatAsState(
+                    targetValue = targetFraction,
+                    label = "bulk_attachment_progress",
+                )
+                val progressValue = if (reduceMotion) targetFraction else displayedFraction
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    CircularProgressIndicator(
+                        progress = { progressValue },
+                        modifier =
+                            Modifier
+                                .size(16.dp)
+                                .semantics { contentDescription = savingDescription },
+                        strokeWidth = 2.dp,
+                        strokeCap = StrokeCap.Round,
+                        color = MaterialTheme.colorScheme.primary,
+                        trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    )
+                    Text(
+                        text = savingDescription,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                    )
+                    TextButton(
+                        enabled = !exportProgress.isCancelling,
+                        onClick = onCancelSaveAll,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        colors =
+                            ButtonDefaults.textButtonColors(
+                                contentColor = MaterialTheme.colorScheme.primary,
+                            ),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.attach_cancel_save_all),
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1,
                         )
                     }
-                } else {
+                }
+            } else {
+                TextButton(
+                    onClick = onSaveAll,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                    colors =
+                        ButtonDefaults.textButtonColors(
+                            contentColor = MaterialTheme.colorScheme.primary,
+                        ),
+                ) {
                     Icon(
                         imageVector = Icons.Outlined.Download,
                         contentDescription = null,
                         modifier = Modifier.size(18.dp),
                     )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(R.string.attach_save_all),
+                        style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1,
+                    )
                 }
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text =
-                        stringResource(
-                            if (isSavingAll) R.string.attach_saving_all else R.string.attach_save_all,
-                        ),
-                    style = MaterialTheme.typography.labelLarge,
-                    maxLines = 1,
-                )
             }
         }
     }

@@ -84,6 +84,7 @@ import top.xihale.puremail.feature.settings.StorageSettingsScreen
 import top.xihale.puremail.feature.settings.TemplatesSettingsScreen
 import top.xihale.puremail.feature.settings.rememberBackupImportController
 import top.xihale.puremail.feature.settings.showInboxRuleRunResultSnackbar
+import top.xihale.puremail.feature.thread.BulkAttachmentExporter
 import top.xihale.puremail.feature.thread.MessageFileScreen
 import top.xihale.puremail.feature.thread.ThreadNavQueue
 import top.xihale.puremail.feature.thread.ThreadPagerScreen
@@ -324,6 +325,7 @@ fun PureMailNavHost(
     onSetupGuideCompleted: () -> Unit,
     modifier: Modifier = Modifier,
     diagnosticLogStore: DiagnosticLogStore? = null,
+    bulkAttachmentExporter: BulkAttachmentExporter? = null,
 ) {
     val context = LocalContext.current
     val resolvedDiagnosticLogStore =
@@ -331,6 +333,14 @@ fun PureMailNavHost(
             diagnosticLogStore
                 ?: (context.applicationContext as? top.xihale.puremail.PureMailApp)?.container?.diagnosticLogStore
                 ?: DiagnosticLogStore()
+        }
+    val resolvedBulkAttachmentExporter =
+        remember(bulkAttachmentExporter, mailRepository, context) {
+            bulkAttachmentExporter
+                ?: (context.applicationContext as? top.xihale.puremail.PureMailApp)
+                    ?.container
+                    ?.takeIf { it.mailRepository === mailRepository }
+                    ?.bulkAttachmentExporter
         }
     val reduceMotion = LocalReduceMotion.current
     val settingsViewModelOwner = LocalViewModelStoreOwner.current
@@ -624,6 +634,7 @@ fun PureMailNavHost(
                 onResetToRoot = resetToRoot,
                 settingsViewModelOwner = settingsViewModelOwner,
                 diagnosticLogStore = resolvedDiagnosticLogStore,
+                bulkAttachmentExporter = resolvedBulkAttachmentExporter,
                 isInTwoPaneDetail = isInTwoPaneDetail,
                 twoPaneDetailPane = twoPaneDetailPane,
                 activeDetailTarget = activeDetailTarget,
@@ -752,6 +763,7 @@ fun PureMailRouteContent(
     modifier: Modifier = Modifier,
     settingsViewModelOwner: ViewModelStoreOwner? = null,
     diagnosticLogStore: DiagnosticLogStore? = null,
+    bulkAttachmentExporter: BulkAttachmentExporter? = null,
     isInTwoPaneDetail: Boolean = false,
     twoPaneDetailPane: (@Composable () -> Unit)? = null,
     activeDetailTarget: DetailPaneTarget? = null,
@@ -1137,6 +1149,7 @@ fun PureMailRouteContent(
                         } else {
                             null
                         },
+                    bulkAttachmentExporter = bulkAttachmentExporter,
                 )
             }
 
@@ -1182,6 +1195,7 @@ fun PureMailRouteContent(
                     mailRepository = mailRepository,
                     filePath = route.filePath,
                     settings = settings,
+                    bulkAttachmentExporter = bulkAttachmentExporter,
                     onBack = onNavigateBack,
                     onOpenAttachment = { emlPath, attachment ->
                         onNavigate(

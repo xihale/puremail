@@ -236,20 +236,39 @@ object UserFacingErrorMapper {
      * Rust store/sync worker to localized guidance without exposing backend text.
      */
     fun mapOutboxError(rawError: String?): UserFacingError {
+        if (!rawError.isNullOrBlank() &&
+            rawError.trim().lowercase(Locale.ROOT).contains("send interrupted")
+        ) {
+            return UserFacingError(
+                messageRes = R.string.outbox_error_send_interrupted,
+                diagnosticDetail = sanitizeDiagnostic(rawError),
+            )
+        }
+        return mapRawError(
+            rawError = rawError,
+            fallbackRes = R.string.outbox_error_send_failed,
+        )
+    }
+
+    /**
+     * Maps raw backend/FFI error strings (such as per-attachment extraction errors)
+     * to localized [UserFacingError] instances without exposing backend text or
+     * internal error prefixes.
+     */
+    fun mapRawError(
+        rawError: String?,
+        @StringRes fallbackRes: Int = R.string.error_unknown,
+    ): UserFacingError {
         val diagnostic = sanitizeDiagnostic(rawError)
         if (rawError.isNullOrBlank()) {
             return UserFacingError(
-                messageRes = R.string.outbox_error_send_failed,
+                messageRes = fallbackRes,
                 diagnosticDetail = null,
             )
         }
         val normalized = rawError.trim().lowercase(Locale.ROOT)
         val messageRes =
             when {
-                normalized.contains("send interrupted") -> {
-                    R.string.outbox_error_send_interrupted
-                }
-
                 normalized.startsWith("network:") -> {
                     R.string.error_network
                 }
@@ -334,7 +353,7 @@ object UserFacingErrorMapper {
                 }
 
                 else -> {
-                    R.string.outbox_error_send_failed
+                    fallbackRes
                 }
             }
         return UserFacingError(

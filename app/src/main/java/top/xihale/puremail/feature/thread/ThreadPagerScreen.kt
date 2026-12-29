@@ -51,6 +51,7 @@ fun ThreadPagerScreen(
     onCreateRule: ((accountId: String, senderEmail: String?, subject: String, hasAttachment: Boolean) -> Unit)? = null,
     isTwoPaneDetail: Boolean = false,
     onTwoPaneTriageCompleted: ((ThreadQueueItem, ThreadTriageAction) -> Unit)? = null,
+    bulkAttachmentExporter: BulkAttachmentExporter? = null,
 ) {
     val settings by settingsRepository.settings.collectAsStateWithLifecycle()
     val pagerUiState by pagerViewModel.uiState.collectAsStateWithLifecycle()
@@ -221,6 +222,7 @@ fun ThreadPagerScreen(
                 showUndoSnackbar = false,
                 isActivePage = isActivePage,
                 onTriageActionCompleted = { action -> handleTriageAction(item, action) },
+                bulkAttachmentExporter = bulkAttachmentExporter,
             )
         }
 

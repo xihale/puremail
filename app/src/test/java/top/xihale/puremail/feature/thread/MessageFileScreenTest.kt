@@ -12,6 +12,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -579,18 +580,20 @@ class MessageFileScreenTest {
                 body = RenderedBody(text = "Partial extraction test.", attachments = attachments),
             )
 
-        var batchCallCount = 0
+        val batchIndices = mutableListOf<List<Int>>()
         var capturedRunDir: File? = null
         val createdTempFiles = mutableListOf<File>()
         val exportedFilenames = mutableListOf<String>()
+        var failExtract = true
+        var failExport = true
 
         val repo =
             createRepository(
                 onSaveAttachmentsFromFile = { _, indices, directory ->
-                    batchCallCount++
+                    batchIndices += indices
                     capturedRunDir = File(directory)
                     indices.map { idx ->
-                        if (idx == 1) {
+                        if (idx == 1 && failExtract) {
                             SavedAttachmentResult(index = idx, path = null, error = "not found")
                         } else {
                             val file = File(directory, "partial-$idx/${attachments[idx].filename}")
@@ -612,7 +615,7 @@ class MessageFileScreenTest {
                     onOpenAttachment = { _, _ -> },
                     exportToDownloads = { _, _, filename, _ ->
                         exportedFilenames += filename
-                        if (filename == "export-fail.txt") {
+                        if (filename == "export-fail.txt" && failExport) {
                             Result.failure<String>(IOException("Disk full"))
                         } else {
                             Result.success(filename)
@@ -626,20 +629,32 @@ class MessageFileScreenTest {
         composeRule.onNodeWithText("Save all").performScrollTo().performClick()
         composeRule.waitUntil(timeoutMillis = 5_000) {
             composeRule
-                .onAllNodes(hasText("Saved 1 attachment to Downloads (2 failed)"))
+                .onAllNodes(hasText("Saved 1 attachment (2 failed: missing.bin", substring = true))
                 .fetchSemanticsNodes()
                 .isNotEmpty()
         }
-        composeRule.onNodeWithText("Saved 1 attachment to Downloads (2 failed)").assertIsDisplayed()
+        composeRule.onNodeWithText("Saved 1 attachment (2 failed: missing.bin", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Retry").assertIsDisplayed()
 
-        composeRule.mainClock.advanceTimeBy(5_000)
+        // Retry should re-export ONLY failed indices [1, 2].
+        failExtract = false
+        failExport = false
+        composeRule.onNodeWithText("Retry").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule
+                .onAllNodes(hasText("Saved 2 attachments to Downloads"))
+                .fetchSemanticsNodes()
+                .isNotEmpty()
+        }
+        composeRule.onNodeWithText("Saved 2 attachments to Downloads").assertIsDisplayed()
+
         composeRule.waitUntil(timeoutMillis = 5_000) {
             capturedRunDir?.exists() == false
         }
         composeRule.waitForIdle()
 
-        assertEquals(1, batchCallCount)
-        assertEquals(listOf("ok.pdf", "export-fail.txt"), exportedFilenames)
+        assertEquals(listOf(listOf(0, 1, 2), listOf(1, 2)), batchIndices)
+        assertEquals(listOf("ok.pdf", "export-fail.txt", "missing.bin", "export-fail.txt"), exportedFilenames)
         assertTrue(createdTempFiles.all { !it.exists() })
         assertFalse(capturedRunDir!!.exists())
     }
@@ -685,18 +700,118 @@ class MessageFileScreenTest {
         composeRule.onNodeWithText("Save all").performScrollTo().performClick()
         composeRule.waitUntil(timeoutMillis = 5_000) {
             composeRule
-                .onAllNodes(hasText("Failed to save attachments to Downloads"))
+                .onAllNodes(hasText("Failed to save 2 attachments (a.pdf", substring = true))
                 .fetchSemanticsNodes()
                 .isNotEmpty()
         }
-        composeRule.onNodeWithText("Failed to save attachments to Downloads").assertIsDisplayed()
+        composeRule.onNodeWithText("Failed to save 2 attachments (a.pdf", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Retry").assertIsDisplayed()
 
-        composeRule.mainClock.advanceTimeBy(5_000)
         composeRule.waitUntil(timeoutMillis = 5_000) {
             capturedRunDir?.exists() == false
         }
         composeRule.waitForIdle()
 
         assertFalse(capturedRunDir!!.exists())
+    }
+
+    @Test
+    fun saveAllAttachments_survivesScreenDisposalAndReflectsLiveProgressOnReentry() {
+        val attachments =
+            listOf(
+                Attachment(index = 0, filename = "first.pdf", mimeType = "application/pdf", size = 1024.0),
+                Attachment(index = 1, filename = "second.pdf", mimeType = "application/pdf", size = 2048.0),
+            )
+        val saved =
+            SavedMessage(
+                subject = "Resilient Package",
+                from = listOf(Address(name = "Elena Vance", email = "elena@acme.io")),
+                to = listOf(Address(name = "Alex Chen", email = "alex@acme.io")),
+                cc = emptyList(),
+                date = 1_792_143_720_000L,
+                body = RenderedBody(text = "Survives rotation.", attachments = attachments),
+            )
+        val gate = CompletableDeferred<Unit>()
+        val exportedFilenames = mutableListOf<String>()
+        val repo =
+            createRepository(
+                onSaveAttachmentsFromFile = { _, indices, directory ->
+                    gate.await()
+                    val dir = File(directory).apply { mkdirs() }
+                    indices.map { idx ->
+                        val file = File(dir, attachments[idx].filename).apply { writeText("data-$idx") }
+                        SavedAttachmentResult(index = idx, path = file.absolutePath)
+                    }
+                },
+            ) { saved }
+
+        val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val cacheDir =
+            kotlin.io.path
+                .createTempDirectory("puremail-eml-survive-cache")
+                .toFile()
+        val tempRoot =
+            kotlin.io.path
+                .createTempDirectory("puremail-eml-survive-tmp")
+                .toFile()
+        val sharedExporter =
+            BulkAttachmentExporter(
+                scope = appScope,
+                mailRepository = repo,
+                attachmentsCacheDirProvider = { cacheDir },
+                emlTempRootDirProvider = { tempRoot },
+                touchAttachmentFile = {},
+                defaultExportToDownloads = { _, filename, _ -> Result.success(filename) },
+            )
+
+        var showScreen by mutableStateOf(true)
+        try {
+            composeRule.setContent {
+                PureMailTheme {
+                    if (showScreen) {
+                        MessageFileScreen(
+                            mailRepository = repo,
+                            filePath = "/tmp/resilient.eml",
+                            onBack = {},
+                            onOpenAttachment = { _, _ -> },
+                            bulkAttachmentExporter = sharedExporter,
+                            exportToDownloads = { _, _, filename, _ ->
+                                exportedFilenames += filename
+                                Result.success(filename)
+                            },
+                        )
+                    }
+                }
+            }
+
+            composeRule.waitForIdle()
+            composeRule.onNodeWithText("Save all").performScrollTo().performClick()
+            composeRule.waitUntil(timeoutMillis = 5_000) {
+                sharedExporter.activeExports.value.containsKey(BulkAttachmentExportKey.EmlFile("/tmp/resilient.eml"))
+            }
+
+            // Dispose screen (simulating rotation or navigating back).
+            composeRule.runOnUiThread { showScreen = false }
+            composeRule.waitForIdle()
+
+            // Re-enter screen while job is still running: progress must still be visible.
+            composeRule.runOnUiThread { showScreen = true }
+            composeRule.waitForIdle()
+            composeRule.onNodeWithText("Saving 0 / 2").assertIsDisplayed()
+            composeRule.onNodeWithText("Cancel").assertIsDisplayed()
+
+            // Release gate and verify completion snackbar appears without cancellation.
+            gate.complete(Unit)
+            composeRule.waitUntil(timeoutMillis = 5_000) {
+                composeRule
+                    .onAllNodes(hasText("Saved 2 attachments to Downloads"))
+                    .fetchSemanticsNodes()
+                    .isNotEmpty()
+            }
+            assertEquals(listOf("first.pdf", "second.pdf"), exportedFilenames)
+        } finally {
+            cacheDir.deleteRecursively()
+            tempRoot.deleteRecursively()
+        }
     }
 }

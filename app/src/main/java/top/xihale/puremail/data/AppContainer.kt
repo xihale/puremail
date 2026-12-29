@@ -67,6 +67,7 @@ import top.xihale.puremail.core.ThreadSummary
 import top.xihale.puremail.core.UnsubscribeOutcome
 import top.xihale.puremail.data.cache.CacheManager
 import top.xihale.puremail.data.diagnostics.DiagnosticLogStore
+import top.xihale.puremail.feature.thread.BulkAttachmentExporter
 import top.xihale.puremail.push.NotificationHelper
 import top.xihale.puremail.push.NotificationRouter
 import top.xihale.puremail.push.SyncScheduler
@@ -87,6 +88,7 @@ interface AppContainer {
     val accountAvatarRepository: AccountAvatarRepository
     val mailRepository: MailRepository
     val cacheManager: CacheManager
+    val bulkAttachmentExporter: BulkAttachmentExporter
     val notificationHelper: NotificationHelper
     val notificationRouter: NotificationRouter
     val syncScheduler: SyncScheduler
@@ -229,6 +231,15 @@ class DefaultAppContainer(
             mailRepository = mailRepository,
             settingsRepository = settingsRepository,
             accountAvatarRepository = accountAvatarRepository,
+        )
+    }
+
+    override val bulkAttachmentExporter: BulkAttachmentExporter by lazy {
+        BulkAttachmentExporter(
+            context = appContext,
+            scope = applicationScope,
+            mailRepository = mailRepository,
+            cacheManager = cacheManager,
         )
     }
 
