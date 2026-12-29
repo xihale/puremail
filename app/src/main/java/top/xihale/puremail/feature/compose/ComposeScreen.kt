@@ -1621,49 +1621,60 @@ internal fun RecipientChipRow(
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             recipients.forEach { address ->
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.secondaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                Box(
+                    modifier = Modifier.heightIn(min = StationeryMinTouchTarget),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                     ) {
-                        Box(
-                            modifier =
-                                Modifier
-                                    .clickable(role = Role.Button) { onInspect(address) }
-                                    .padding(start = 12.dp, end = 8.dp, top = 5.dp, bottom = 5.dp),
-                            contentAlignment = Alignment.CenterStart,
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(
-                                text = address.name?.takeIf { it.isNotBlank() } ?: address.email,
-                                style = MaterialTheme.typography.labelMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.widthIn(max = 180.dp),
+                            Box(
+                                modifier =
+                                    Modifier
+                                        .clickable(role = Role.Button) { onInspect(address) }
+                                        .padding(start = 12.dp, end = 8.dp, top = 5.dp, bottom = 5.dp),
+                                contentAlignment = Alignment.CenterStart,
+                            ) {
+                                Text(
+                                    text = address.name?.takeIf { it.isNotBlank() } ?: address.email,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.widthIn(max = 180.dp),
+                                )
+                            }
+                            Box(
+                                modifier =
+                                    Modifier
+                                        .width(1.dp)
+                                        .height(14.dp)
+                                        .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)),
                             )
+                            Spacer(modifier = Modifier.width(StationeryMinTouchTarget))
                         }
-                        Box(
-                            modifier =
-                                Modifier
-                                    .width(1.dp)
-                                    .height(14.dp)
-                                    .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)),
+                    }
+                    Box(
+                        modifier =
+                            Modifier
+                                .align(Alignment.CenterEnd)
+                                .sizeIn(
+                                    minWidth = StationeryMinTouchTarget,
+                                    minHeight = StationeryMinTouchTarget,
+                                ).clip(CircleShape)
+                                .clickable(role = Role.Button) { onRemove(address.email) },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = stringResource(R.string.compose_remove_recipient, address.email),
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.size(14.dp),
                         )
-                        Box(
-                            modifier =
-                                Modifier
-                                    .clickable(role = Role.Button) { onRemove(address.email) }
-                                    .padding(start = 6.dp, end = 10.dp, top = 5.dp, bottom = 5.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = stringResource(R.string.compose_remove_recipient, address.email),
-                                modifier = Modifier.size(14.dp),
-                            )
-                        }
                     }
                 }
             }
@@ -1870,63 +1881,71 @@ internal fun ComposeTopBarActions(
 }
 
 @Composable
-private fun ComposeFollowUpChip(
+internal fun ComposeFollowUpChip(
     formattedTime: String,
     onClick: () -> Unit,
     onRemove: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Surface(
-        onClick = onClick,
-        shape = CircleShape,
-        color = MaterialTheme.colorScheme.secondaryContainer,
-        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-        modifier = modifier,
+    Box(
+        modifier = modifier.heightIn(min = StationeryMinTouchTarget),
+        contentAlignment = Alignment.Center,
     ) {
-        Row(
-            modifier =
-                Modifier.padding(
-                    start = 12.dp,
-                    end = 4.dp,
-                    top = 4.dp,
-                    bottom = 4.dp,
-                ),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        Surface(
+            onClick = onClick,
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.secondaryContainer,
+            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
         ) {
-            Icon(
-                imageVector = Icons.Outlined.Alarm,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                modifier = Modifier.size(16.dp),
-            )
-            Text(
-                text = stringResource(R.string.compose_follow_up_chip, formattedTime),
-                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false),
-            )
-            Box(
+            Row(
                 modifier =
-                    Modifier
-                        .size(28.dp)
-                        .clip(CircleShape)
-                        .clickable(
-                            role = Role.Button,
-                            onClickLabel = stringResource(R.string.compose_follow_up_remove),
-                            onClick = onRemove,
-                        ),
-                contentAlignment = Alignment.Center,
+                    Modifier.padding(
+                        start = 12.dp,
+                        end = 4.dp,
+                        top = 6.dp,
+                        bottom = 6.dp,
+                    ),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Close,
-                    contentDescription = stringResource(R.string.compose_follow_up_remove),
+                    imageVector = Icons.Outlined.Alarm,
+                    contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSecondaryContainer,
                     modifier = Modifier.size(16.dp),
                 )
+                Text(
+                    text = stringResource(R.string.compose_follow_up_chip, formattedTime),
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                Spacer(modifier = Modifier.width(StationeryMinTouchTarget - 4.dp))
             }
+        }
+        Box(
+            modifier =
+                Modifier
+                    .align(Alignment.CenterEnd)
+                    .sizeIn(
+                        minWidth = StationeryMinTouchTarget,
+                        minHeight = StationeryMinTouchTarget,
+                    ).clip(CircleShape)
+                    .clickable(
+                        role = Role.Button,
+                        onClickLabel = stringResource(R.string.compose_follow_up_remove),
+                        onClick = onRemove,
+                    ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Close,
+                contentDescription = stringResource(R.string.compose_follow_up_remove),
+                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                modifier = Modifier.size(16.dp),
+            )
         }
     }
 }
@@ -2114,8 +2133,8 @@ internal fun ComposeQuotedTextCard(
                 Modifier.padding(
                     start = 12.dp,
                     end = if (showQuoted) 4.dp else 12.dp,
-                    top = if (showQuoted) 4.dp else 12.dp,
-                    bottom = 12.dp,
+                    top = 4.dp,
+                    bottom = if (showQuoted) 12.dp else 4.dp,
                 ),
         ) {
             Row(
@@ -2129,7 +2148,10 @@ internal fun ComposeQuotedTextCard(
                     modifier =
                         Modifier
                             .weight(1f)
-                            .clip(StationeryIconBadgeShape)
+                            .sizeIn(
+                                minWidth = StationeryMinTouchTarget,
+                                minHeight = StationeryMinTouchTarget,
+                            ).clip(StationeryIconBadgeShape)
                             .clickable(role = Role.Button, onClick = onToggleShowQuoted)
                             .padding(vertical = 2.dp),
                 ) {
@@ -2397,82 +2419,92 @@ internal fun ComposeAttachmentChip(
             stringResource(R.string.compose_remove_attachment)
         }
 
-    Surface(
-        shape = StationeryIconBadgeShape,
-        color = MaterialTheme.colorScheme.secondaryContainer,
-        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-        modifier = modifier,
+    Box(
+        modifier = modifier.heightIn(min = StationeryMinTouchTarget),
+        contentAlignment = Alignment.Center,
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
+        Surface(
+            shape = StationeryIconBadgeShape,
+            color = MaterialTheme.colorScheme.secondaryContainer,
+            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
         ) {
             Row(
-                modifier =
-                    Modifier
-                        .clickable(role = Role.Button, onClick = onInspect)
-                        .padding(start = 10.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    modifier = Modifier.size(15.dp),
-                )
-                Text(
-                    text = display.title,
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.widthIn(max = 156.dp),
-                )
-                if (display.typeTag != null) {
-                    Surface(
-                        shape = MaterialTheme.shapes.extraSmall,
-                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.65f),
-                    ) {
+                Row(
+                    modifier =
+                        Modifier
+                            .clickable(role = Role.Button, onClick = onInspect)
+                            .padding(start = 10.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        modifier = Modifier.size(15.dp),
+                    )
+                    Text(
+                        text = display.title,
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.widthIn(max = 156.dp),
+                    )
+                    if (display.typeTag != null) {
+                        Surface(
+                            shape = MaterialTheme.shapes.extraSmall,
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.65f),
+                        ) {
+                            Text(
+                                text = display.typeTag,
+                                style =
+                                    MaterialTheme.typography.labelSmall.copy(
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        letterSpacing = 0.4.sp,
+                                    ),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
+                            )
+                        }
+                    }
+                    if (formattedSize != null) {
                         Text(
-                            text = display.typeTag,
-                            style =
-                                MaterialTheme.typography.labelSmall.copy(
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    letterSpacing = 0.4.sp,
-                                ),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
+                            text = formattedSize,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.78f),
+                            maxLines = 1,
                         )
                     }
                 }
-                if (formattedSize != null) {
-                    Text(
-                        text = formattedSize,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.78f),
-                        maxLines = 1,
-                    )
-                }
-            }
-            Box(
-                modifier =
-                    Modifier
-                        .width(1.dp)
-                        .height(16.dp)
-                        .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)),
-            )
-            Box(
-                modifier =
-                    Modifier
-                        .clickable(role = Role.Button, onClick = onRemove)
-                        .padding(start = 6.dp, end = 10.dp, top = 6.dp, bottom = 6.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Close,
-                    contentDescription = removeContentDescription,
-                    modifier = Modifier.size(15.dp),
+                Box(
+                    modifier =
+                        Modifier
+                            .width(1.dp)
+                            .height(16.dp)
+                            .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)),
                 )
+                Spacer(modifier = Modifier.width(StationeryMinTouchTarget))
             }
+        }
+        Box(
+            modifier =
+                Modifier
+                    .align(Alignment.CenterEnd)
+                    .sizeIn(
+                        minWidth = StationeryMinTouchTarget,
+                        minHeight = StationeryMinTouchTarget,
+                    ).clip(StationeryIconBadgeShape)
+                    .clickable(role = Role.Button, onClick = onRemove),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Close,
+                contentDescription = removeContentDescription,
+                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                modifier = Modifier.size(15.dp),
+            )
         }
     }
 }

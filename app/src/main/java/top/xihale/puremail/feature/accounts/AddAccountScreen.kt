@@ -102,6 +102,7 @@ import top.xihale.puremail.ui.components.iconRes
 import top.xihale.puremail.ui.components.rememberSyncedTextFieldState
 import top.xihale.puremail.ui.components.thingsPaperBorder
 import top.xihale.puremail.ui.components.thingsPaperShadowElevation
+import top.xihale.puremail.ui.components.thingsSegmentedActivePillContainerColor
 import top.xihale.puremail.ui.components.thingsSheetItemContainerColor
 import top.xihale.puremail.ui.components.toKeyboardActionHandler
 import top.xihale.puremail.ui.icons.AutoFixHigh
@@ -1799,13 +1800,7 @@ private fun SecuritySelectorRow(
     selected: Security,
     onSelect: (Security) -> Unit,
 ) {
-    val isLight = MaterialTheme.colorScheme.surface.luminance() >= 0.5f
-    val thumbColor =
-        if (isLight) {
-            MaterialTheme.colorScheme.surfaceContainerLowest
-        } else {
-            MaterialTheme.colorScheme.surfaceContainerHighest
-        }
+    val thumbColor = thingsSegmentedActivePillContainerColor()
 
     Row(
         modifier =

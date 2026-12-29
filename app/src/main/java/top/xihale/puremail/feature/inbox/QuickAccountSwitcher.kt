@@ -82,6 +82,7 @@ import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.AccountAvatar
 import top.xihale.puremail.ui.components.StationeryFeaturedTileShape
 import top.xihale.puremail.ui.components.StationeryInputShape
+import top.xihale.puremail.ui.components.thingsFloatingOverlayContainerColor
 import top.xihale.puremail.ui.components.thingsPaperBorder
 import top.xihale.puremail.ui.haptics.PureMailHaptics
 import top.xihale.puremail.ui.icons.AllInbox
@@ -700,12 +701,7 @@ internal fun QuickAccountSwitcherOverlay(
             // Use a non-blocking Box instead of Material3 Surface because Surface installs a
             // pointerInput(Unit) {} modifier that swallows touches on the avatar while the
             // card slides upward during its exit animation.
-            val cardColor =
-                if (isLight) {
-                    MaterialTheme.colorScheme.surfaceContainerLowest
-                } else {
-                    MaterialTheme.colorScheme.surfaceContainerHigh
-                }
+            val cardColor = thingsFloatingOverlayContainerColor()
             val cardBorder = thingsPaperBorder()
             Box(
                 modifier =

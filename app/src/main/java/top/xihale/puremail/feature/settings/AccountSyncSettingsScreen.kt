@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -66,6 +67,7 @@ import top.xihale.puremail.ui.components.SectionCard
 import top.xihale.puremail.ui.components.SectionHeader
 import top.xihale.puremail.ui.components.StationeryIconBadgeShape
 import top.xihale.puremail.ui.components.StationeryInputShape
+import top.xihale.puremail.ui.components.StationeryMinTouchTarget
 import top.xihale.puremail.ui.components.StationeryModalBottomSheet
 import top.xihale.puremail.ui.components.StationerySheetTitle
 import top.xihale.puremail.ui.components.thingsPaperBorder
@@ -397,7 +399,7 @@ private fun InboxLockedFolderRow(mailbox: Mailbox) {
 }
 
 @Composable
-private fun CustomFolderSyncRow(
+internal fun CustomFolderSyncRow(
     mailbox: Mailbox,
     onToggleSync: (Boolean) -> Unit,
     onToggleAlerts: (Boolean) -> Unit,
@@ -475,18 +477,27 @@ private fun CustomFolderSyncRow(
             onClick = { onToggleAlerts(!alertsOn) },
             enabled = syncOn,
             modifier =
-                Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(bellContainerColor)
-                    .alpha(if (syncOn) 1f else 0.45f),
+                Modifier.sizeIn(
+                    minWidth = StationeryMinTouchTarget,
+                    minHeight = StationeryMinTouchTarget,
+                ),
         ) {
-            Icon(
-                imageVector = if (alertsOn) Icons.Rounded.Notifications else Icons.Rounded.NotificationsOff,
-                contentDescription = bellContentDescription,
-                tint = bellIconTint,
-                modifier = Modifier.size(20.dp),
-            )
+            Box(
+                modifier =
+                    Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(bellContainerColor)
+                        .alpha(if (syncOn) 1f else 0.45f),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = if (alertsOn) Icons.Rounded.Notifications else Icons.Rounded.NotificationsOff,
+                    contentDescription = bellContentDescription,
+                    tint = bellIconTint,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
         }
         Spacer(modifier = Modifier.width(OpenMailboxSpacing.sm))
         Switch(

@@ -14,10 +14,21 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -28,6 +39,9 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -41,16 +55,22 @@ import top.xihale.puremail.core.Address
 import top.xihale.puremail.core.Authentication
 import top.xihale.puremail.core.Category
 import top.xihale.puremail.core.EmailSummary
+import top.xihale.puremail.core.InboxRule
+import top.xihale.puremail.core.Mailbox
 import top.xihale.puremail.core.OutboxMessage
 import top.xihale.puremail.core.OutboxStatus
+import top.xihale.puremail.core.OutgoingAttachment
 import top.xihale.puremail.core.RenderedBody
 import top.xihale.puremail.core.Security
 import top.xihale.puremail.core.ServerEndpoint
 import top.xihale.puremail.core.ThreadAttachmentPreview
 import top.xihale.puremail.core.ThreadSummary
+import top.xihale.puremail.data.SignaturePlacement
 import top.xihale.puremail.data.SwipeAction
 import top.xihale.puremail.data.ThemePreference
 import top.xihale.puremail.data.TimeFormatPreference
+import top.xihale.puremail.feature.compose.ComposeAttachmentChip
+import top.xihale.puremail.feature.compose.ComposeFollowUpChip
 import top.xihale.puremail.feature.compose.ComposeInlineErrorBanner
 import top.xihale.puremail.feature.compose.ComposeLocalDraftRecoveryBanner
 import top.xihale.puremail.feature.compose.ComposeQuotedTextCard
@@ -61,13 +81,20 @@ import top.xihale.puremail.feature.inbox.ThreadRow
 import top.xihale.puremail.feature.mailboxes.AggregateSyncState
 import top.xihale.puremail.feature.mailboxes.SyncStatusPill
 import top.xihale.puremail.feature.outbox.OutboxMessageCard
+import top.xihale.puremail.feature.settings.ActionToggleRow
+import top.xihale.puremail.feature.settings.CustomFolderSyncRow
+import top.xihale.puremail.feature.settings.EditorSectionCard
+import top.xihale.puremail.feature.settings.InboxRuleCard
 import top.xihale.puremail.feature.settings.PerAccountNotificationCard
+import top.xihale.puremail.feature.settings.SignatureFormatButton
+import top.xihale.puremail.feature.settings.SignaturePlacementSegmentedControl
 import top.xihale.puremail.feature.thread.MessageCard
 import top.xihale.puremail.feature.thread.NotSpamUnblockDialog
 import top.xihale.puremail.feature.thread.SpamWarningBanner
 import top.xihale.puremail.feature.thread.ThreadSubjectHeader
 import top.xihale.puremail.theme.PureMailTheme
 import top.xihale.puremail.ui.icons.ExpandMore
+import top.xihale.puremail.ui.icons.FormatBold
 import top.xihale.puremail.ui.icons.Schedule
 import top.xihale.puremail.ui.icons.Sync
 
@@ -943,5 +970,272 @@ class StationeryTouchTargetsAndTokensTest {
             "Expected non-clickable chip height < 48.dp, got ${staticBounds.height}",
             staticBounds.height < 48.dp,
         )
+    }
+
+    @Test
+    fun stationerySurfaceTokens_borderlessInLightAndDistinctInPureDark() {
+        var lightBorder: androidx.compose.foundation.BorderStroke? = null
+        var lightNestedInput = Color.Unspecified
+        var lightActivePill = Color.Unspecified
+        var lightLowest = Color.Unspecified
+
+        var pureDarkBorder: androidx.compose.foundation.BorderStroke? = null
+        var pureDarkBackground = Color.Unspecified
+        var pureDarkCard = Color.Unspecified
+        var pureDarkNestedInput = Color.Unspecified
+        var pureDarkTrack = Color.Unspecified
+        var pureDarkActivePill = Color.Unspecified
+
+        composeRule.setContent {
+            WithFontScale(fontScale = 1.0f, themePreference = ThemePreference.LIGHT, pureDark = false) {
+                lightBorder = thingsPaperBorder()
+                lightNestedInput = thingsNestedInputContainerColor()
+                lightActivePill = thingsSegmentedActivePillContainerColor()
+                lightLowest = MaterialTheme.colorScheme.surfaceContainerLowest
+            }
+            WithFontScale(fontScale = 1.0f, themePreference = ThemePreference.DARK, pureDark = true) {
+                pureDarkBorder = thingsPaperBorder()
+                pureDarkBackground = MaterialTheme.colorScheme.background
+                pureDarkCard = MaterialTheme.colorScheme.surfaceContainerLow
+                pureDarkNestedInput = thingsNestedInputContainerColor()
+                pureDarkTrack = MaterialTheme.colorScheme.surfaceContainerHigh
+                pureDarkActivePill = thingsSegmentedActivePillContainerColor()
+            }
+        }
+
+        assertNull("Light mode cards must not draw a border", lightBorder)
+        assertEquals(lightLowest, lightNestedInput)
+        assertEquals(lightLowest, lightActivePill)
+
+        assertNotNull("Pure Dark cards must draw a 0.5dp hairline border", pureDarkBorder)
+        assertEquals(0.5.dp, pureDarkBorder?.width)
+        assertEquals(Color(0xFF000000), pureDarkBackground)
+        assertEquals(Color(0xFF111214), pureDarkCard)
+        assertNotEquals("Nested input must stay distinct from Pure Dark card", pureDarkCard, pureDarkNestedInput)
+        assertNotEquals("Nested input must not collapse to pure black", Color(0xFF000000), pureDarkNestedInput)
+        assertNotEquals("Active segmented pill must stay distinct from track", pureDarkTrack, pureDarkActivePill)
+        assertNotEquals("Active segmented pill must not collapse to pure black", Color(0xFF000000), pureDarkActivePill)
+    }
+
+    @Test
+    fun actionToggleRow_togglesOnLabelTapAndExposesCheckboxSemantics() {
+        composeRule.setContent {
+            WithFontScale(fontScale = 1.0f, themePreference = ThemePreference.DARK, pureDark = true) {
+                var checked by remember { mutableStateOf(false) }
+                EditorSectionCard(title = "Actions") {
+                    ActionToggleRow(
+                        label = "Mark as read",
+                        checked = checked,
+                        onCheckedChange = { checked = it },
+                    )
+                }
+            }
+        }
+
+        val rowNode = composeRule.onNodeWithText("Mark as read")
+        rowNode
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Checkbox))
+            .assertIsOff()
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+            .assertIsOn()
+    }
+
+    @Test
+    fun settingsTargets_dragHandleAlertBellAndSignatureControls_meet48dpAtStandardFontScale() {
+        assertSettingsControlsTouchTargets(fontScale = 1.0f)
+    }
+
+    @Test
+    fun settingsTargets_dragHandleAlertBellAndSignatureControls_meet48dpAtLargeFontScale() {
+        assertSettingsControlsTouchTargets(fontScale = 1.3f)
+    }
+
+    private fun assertSettingsControlsTouchTargets(fontScale: Float) {
+        var alertClicks = 0
+        var formatClicks = 0
+        var selectedPlacement = SignaturePlacement.ABOVE_QUOTE
+
+        val sampleRule =
+            InboxRule(
+                id = "rule-1",
+                name = "Receipts with PDFs",
+                enabled = true,
+            )
+        val sampleMailbox =
+            Mailbox(
+                id = "mb-finance",
+                accountId = "acc-1",
+                name = "Finance",
+                depth = 0,
+                syncInBackground = true,
+                notifyNewMail = true,
+            )
+
+        composeRule.setContent {
+            WithFontScale(fontScale = fontScale, themePreference = ThemePreference.DARK, pureDark = true) {
+                var placement by remember { mutableStateOf(SignaturePlacement.ABOVE_QUOTE) }
+                Column(
+                    modifier =
+                        Modifier
+                            .width(360.dp)
+                            .verticalScroll(rememberScrollState()),
+                ) {
+                    InboxRuleCard(
+                        rule = sampleRule,
+                        conditionSummary = "Match all: From contains billing@stripe.com",
+                        actionSummary = "Move to Finance · Mark as read",
+                        hasMissingFolder = false,
+                        isDragging = false,
+                        dragOffsetY = 0f,
+                        accessibilityActions = emptyList(),
+                        onClick = {},
+                        onToggleEnabled = {},
+                        onDragStart = {},
+                        onDragDelta = {},
+                        onDragEnd = {},
+                    )
+                    CustomFolderSyncRow(
+                        mailbox = sampleMailbox,
+                        onToggleSync = {},
+                        onToggleAlerts = { alertClicks++ },
+                    )
+                    SignatureFormatButton(
+                        icon = Icons.Rounded.FormatBold,
+                        contentDescription = resString(R.string.compose_format_bold),
+                        active = false,
+                        onClick = { formatClicks++ },
+                    )
+                    SignaturePlacementSegmentedControl(
+                        selectedPlacement = placement,
+                        onSelectPlacement = {
+                            placement = it
+                            selectedPlacement = it
+                        },
+                    )
+                }
+            }
+        }
+
+        val dragHandle = composeRule.onNodeWithContentDescription(resString(R.string.inbox_rules_reorder_handle))
+        dragHandle.assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
+
+        val alertBell =
+            composeRule.onNodeWithContentDescription(
+                RuntimeEnvironment.getApplication().getString(
+                    R.string.account_sync_folder_toggle_alerts_cd,
+                    sampleMailbox.name,
+                ),
+            )
+        alertBell.assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp).performClick()
+        assertEquals(1, alertClicks)
+
+        val boldButton = composeRule.onNodeWithContentDescription(resString(R.string.compose_format_bold))
+        boldButton.assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp).performClick()
+        assertEquals(1, formatClicks)
+
+        val aboveSegment = composeRule.onNodeWithText(resString(R.string.account_signature_above_quote))
+        val belowSegment = composeRule.onNodeWithText(resString(R.string.account_signature_below_quote))
+        aboveSegment.assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
+        belowSegment.assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp).performClick()
+        assertEquals(SignaturePlacement.BELOW_QUOTE, selectedPlacement)
+    }
+
+    @Test
+    fun composeChipAndReminderTargets_meet48dpAtStandardFontScale() {
+        assertComposeChipAndReminderTouchTargets(fontScale = 1.0f)
+    }
+
+    @Test
+    fun composeChipAndReminderTargets_meet48dpAtLargeFontScale() {
+        assertComposeChipAndReminderTouchTargets(fontScale = 1.3f)
+    }
+
+    private fun assertComposeChipAndReminderTouchTargets(fontScale: Float) {
+        var removedRecipient: String? = null
+        var removedReminder = 0
+        var toggledQuoted = 0
+        var removedAttachment = 0
+
+        val recipient = Address("Maya", "maya@studio.co")
+        val attachment =
+            OutgoingAttachment(
+                path = "/tmp/Q4_Report.pdf",
+                filename = "Q4_Report.pdf",
+                mimeType = "application/pdf",
+            )
+
+        composeRule.setContent {
+            WithFontScale(fontScale = fontScale, themePreference = ThemePreference.DARK, pureDark = true) {
+                val quotedState = rememberTextFieldState("On Mon, Maya wrote:\n> Notes")
+                var showQuoted by remember { mutableStateOf(false) }
+                Column(
+                    modifier =
+                        Modifier
+                            .width(360.dp)
+                            .verticalScroll(rememberScrollState()),
+                ) {
+                    RecipientChipRow(
+                        label = resString(R.string.compose_field_to),
+                        recipients = listOf(recipient),
+                        input = "",
+                        onInputChange = {},
+                        onCommit = {},
+                        onRemove = { removedRecipient = it },
+                    )
+                    ComposeFollowUpChip(
+                        formattedTime = "Tomorrow 09:00",
+                        onClick = {},
+                        onRemove = { removedReminder++ },
+                    )
+                    ComposeQuotedTextCard(
+                        quotedFieldState = quotedState,
+                        showQuoted = showQuoted,
+                        onToggleShowQuoted = {
+                            toggledQuoted++
+                            showQuoted = !showQuoted
+                        },
+                        onRemoveQuoted = {},
+                    )
+                    ComposeAttachmentChip(
+                        attachment = attachment,
+                        sizeBytes = 2048L,
+                        onInspect = {},
+                        onRemove = { removedAttachment++ },
+                    )
+                }
+            }
+        }
+
+        val removeRecipientNode =
+            composeRule.onNodeWithContentDescription(
+                RuntimeEnvironment.getApplication().getString(
+                    R.string.compose_remove_recipient,
+                    recipient.email,
+                ),
+            )
+        removeRecipientNode.assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp).performClick()
+        assertEquals(recipient.email, removedRecipient)
+
+        val removeReminderNode = composeRule.onNodeWithContentDescription(resString(R.string.compose_follow_up_remove))
+        removeReminderNode.assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp).performClick()
+        assertEquals(1, removedReminder)
+
+        val showQuotedNode = composeRule.onNodeWithText(resString(R.string.compose_show_quoted))
+        showQuotedNode.assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp).performClick()
+        assertEquals(1, toggledQuoted)
+
+        val hideQuotedNode = composeRule.onNodeWithText(resString(R.string.compose_hide_quoted))
+        hideQuotedNode.assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
+
+        val removeAttachmentNode =
+            composeRule.onNodeWithContentDescription(
+                RuntimeEnvironment.getApplication().getString(
+                    R.string.compose_remove_attachment_named,
+                    attachment.filename,
+                ),
+            )
+        removeAttachmentNode.assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp).performClick()
+        assertEquals(1, removedAttachment)
     }
 }

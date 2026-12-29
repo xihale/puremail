@@ -13,8 +13,10 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActionScope
@@ -30,6 +32,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonColors
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
@@ -144,6 +147,34 @@ fun StationeryPaperCard(
 ) {
     Surface(
         modifier = modifier,
+        shape = shape,
+        color = containerColor,
+        border = border,
+        shadowElevation = shadowElevation,
+        content = content,
+    )
+}
+
+/**
+ * Clickable overload of [StationeryPaperCard] enforcing `surfaceContainerLow`,
+ * [thingsPaperBorder], and [thingsPaperShadowElevation] with optional elevation override
+ * for active drag states per `DESIGN.md` §4.
+ */
+@Composable
+fun StationeryPaperCard(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    shape: Shape = StationeryInputShape,
+    containerColor: Color = MaterialTheme.colorScheme.surfaceContainerLow,
+    border: BorderStroke? = thingsPaperBorder(),
+    shadowElevation: Dp = thingsPaperShadowElevation(),
+    content: @Composable () -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        modifier = modifier,
+        enabled = enabled,
         shape = shape,
         color = containerColor,
         border = border,
@@ -338,6 +369,47 @@ fun thingsDialogContainerColor(): Color =
         MaterialTheme.colorScheme.surfaceContainerLowest
     } else {
         MaterialTheme.colorScheme.surfaceContainerLow
+    }
+
+/**
+ * Theme-aware container color for nested input surfaces inside an elevated paper card:
+ * - Light mode: crisp `#FFFFFF` (`surfaceContainerLowest`).
+ * - Dark / Pure Dark mode: `surfaceContainer` (`#2C323D` / `#191B1E`) so nested inputs remain
+ *   visibly elevated above `surfaceContainerLow` (`#242932` / `#111214`) cards.
+ */
+@Composable
+fun thingsNestedInputContainerColor(): Color =
+    if (isLightSurface()) {
+        MaterialTheme.colorScheme.surfaceContainerLowest
+    } else {
+        MaterialTheme.colorScheme.surfaceContainer
+    }
+
+/**
+ * Theme-aware container color for the active pill inside a segmented control track:
+ * - Light mode: crisp `#FFFFFF` (`surfaceContainerLowest`).
+ * - Dark / Pure Dark mode: `surfaceContainerHighest` (`#333A46` / `#2A2D32`) so the selected
+ *   pill stands out clearly above `surfaceContainerHigh` tracks.
+ */
+@Composable
+fun thingsSegmentedActivePillContainerColor(): Color =
+    if (isLightSurface()) {
+        MaterialTheme.colorScheme.surfaceContainerLowest
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerHighest
+    }
+
+/**
+ * Theme-aware container color for floating overlay surfaces anchored above the screen canvas:
+ * - Light mode: crisp `#FFFFFF` (`surfaceContainerLowest`).
+ * - Dark / Pure Dark mode: `surfaceContainerHigh` (`#2C323D` / `#212428`).
+ */
+@Composable
+fun thingsFloatingOverlayContainerColor(): Color =
+    if (isLightSurface()) {
+        MaterialTheme.colorScheme.surfaceContainerLowest
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerHigh
     }
 
 @Composable
@@ -883,6 +955,53 @@ fun StationeryCompactChipHitTarget(
             color = containerColor,
             contentColor = contentColor,
             content = content,
+        )
+    }
+}
+
+/**
+ * Accessible full-row checkbox toggle guaranteeing at least [StationeryMinTouchTarget] (`48.dp`)
+ * height and exposing [Role.Checkbox] semantics across the entire row so tapping either the
+ * checkbox or its label toggles state per `DESIGN.md` §8.
+ */
+@Composable
+fun StationeryCheckboxRow(
+    label: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    Row(
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .heightIn(min = StationeryMinTouchTarget)
+                .clip(StationeryIconBadgeShape)
+                .toggleable(
+                    value = checked,
+                    enabled = enabled,
+                    role = Role.Checkbox,
+                    onValueChange = onCheckedChange,
+                ).padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Checkbox(
+            checked = checked,
+            onCheckedChange = null,
+            enabled = enabled,
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            color =
+                if (enabled) {
+                    MaterialTheme.colorScheme.onSurface
+                } else {
+                    MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+                },
+            modifier = Modifier.weight(1f),
         )
     }
 }
