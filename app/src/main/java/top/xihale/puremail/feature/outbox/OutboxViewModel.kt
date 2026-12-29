@@ -72,26 +72,17 @@ class OutboxViewModel(
         if (targets.isEmpty()) return
 
         viewModelScope.launch {
-            targets.forEach { setBusy(it, true) }
-            var firstError: Throwable? = null
-            for (opId in targets) {
-                runSuspendCatching { mailRepository.retryOutboxMessage(opId) }
-                    .onFailure { err ->
-                        if (firstError == null) firstError = err
-                        Log.w(
-                            TAG,
-                            "Outbox retryAll failed for $opId: ${UserFacingErrorMapper.sanitizeDiagnostic(err.message)}",
-                        )
+            setBusy(targets, true)
+            try {
+                runSuspendCatching { mailRepository.retryOutboxMessages(targets) }
+                    .onSuccess {
+                        _snackbarEvents.tryEmit(OutboxSnackbarEvent(R.string.outbox_snackbar_retrying_all))
+                    }.onFailure { err ->
+                        reportActionFailure("retryAll", err)
                     }
-                setBusy(opId, false)
+            } finally {
+                setBusy(targets, false)
             }
-            val failedRes =
-                firstError?.let { err ->
-                    UserFacingErrorMapper.map(err, fallbackRes = R.string.outbox_snackbar_action_failed).messageRes
-                }
-            _snackbarEvents.tryEmit(
-                OutboxSnackbarEvent(failedRes ?: R.string.outbox_snackbar_retrying_all),
-            )
         }
     }
 
@@ -180,6 +171,16 @@ class OutboxViewModel(
     ) {
         _busyOpIds.update { current ->
             if (busy) current + opId else current - opId
+        }
+    }
+
+    private fun setBusy(
+        opIds: Collection<String>,
+        busy: Boolean,
+    ) {
+        if (opIds.isEmpty()) return
+        _busyOpIds.update { current ->
+            if (busy) current + opIds else current - opIds.toSet()
         }
     }
 

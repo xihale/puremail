@@ -817,6 +817,8 @@ external fun uniffi_mail_ffi_checksum_method_mailcore_resolve_stale_stream_summa
 ): Int
 external fun uniffi_mail_ffi_checksum_method_mailcore_retry_outbox_message(
 ): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_retry_outbox_messages(
+): Int
 external fun uniffi_mail_ffi_checksum_method_mailcore_run_all_inbox_rules(
 ): Int
 external fun uniffi_mail_ffi_checksum_method_mailcore_run_inbox_rule(
@@ -1097,6 +1099,8 @@ external fun uniffi_mail_ffi_fn_method_mailcore_reschedule_outbox_message(`ptr`:
 external fun uniffi_mail_ffi_fn_method_mailcore_resolve_stale_stream_summary_ids(`ptr`: Long,`handledEmailIds`: RustBuffer.ByValue,
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_retry_outbox_message(`ptr`: Long,`opId`: RustBuffer.ByValue,
+): Long
+external fun uniffi_mail_ffi_fn_method_mailcore_retry_outbox_messages(`ptr`: Long,`opIds`: RustBuffer.ByValue,
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_run_all_inbox_rules(`ptr`: Long,
 ): Long
@@ -1543,6 +1547,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_retry_outbox_message() != 3551) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_mail_ffi_checksum_method_mailcore_retry_outbox_messages() != 1026) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_run_all_inbox_rules() != 26651) {
@@ -2695,6 +2702,8 @@ public interface MailCoreInterface {
     suspend fun `resolveStaleStreamSummaryIds`(`handledEmailIds`: List<kotlin.String>): List<kotlin.Int>
     
     suspend fun `retryOutboxMessage`(`opId`: kotlin.String)
+    
+    suspend fun `retryOutboxMessages`(`opIds`: List<kotlin.String>)
     
     suspend fun `runAllInboxRules`(): InboxRuleRunResult
     
@@ -4421,6 +4430,28 @@ open class MailCore: Disposable, AutoCloseable, MailCoreInterface
             UniffiLib.uniffi_mail_ffi_fn_method_mailcore_retry_outbox_message(
                 uniffiHandle,
                 FfiConverterString.lower(`opId`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_mail_ffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_mail_ffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_mail_ffi_rust_future_free_void(future) },
+        // lift function
+        { Unit },
+        
+        // Error FFI converter
+        CoreException.ErrorHandler,
+    )
+    }
+
+    
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `retryOutboxMessages`(`opIds`: List<kotlin.String>) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_mail_ffi_fn_method_mailcore_retry_outbox_messages(
+                uniffiHandle,
+                FfiConverterSequenceString.lower(`opIds`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_mail_ffi_rust_future_poll_void(future, callback, continuation) },

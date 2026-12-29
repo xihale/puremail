@@ -2925,6 +2925,304 @@ fn outbox_retry_resets_failed_attempts_and_error() {
 }
 
 #[test]
+fn outbox_retry_batch_multi_account_emits_single_event_and_preserves_scheduled() {
+    let fixture = Fixture::with_accounts(&["alice", "bob"]);
+    let make_draft = |account_id: &str, subject: &str| Draft {
+        account_id: account_id.into(),
+        to: vec![Address {
+            name: None,
+            email: "carol@example.org".into(),
+        }],
+        cc: Vec::new(),
+        bcc: Vec::new(),
+        subject: subject.into(),
+        body_text: "Body".into(),
+        body_html: None,
+        in_reply_to_email_id: None,
+        draft_email_id: None,
+        attachments: Vec::new(),
+        from: None,
+        reply_to: None,
+        calendar: None,
+        follow_up_at: None,
+    };
+
+    let mut failed_ids = Vec::new();
+    for (account_id, subject) in [
+        ("alice", "Alice failed 1"),
+        ("alice", "Alice failed 2"),
+        ("bob", "Bob failed 1"),
+    ] {
+        fixture
+            .engine
+            .send(make_draft(account_id, subject))
+            .unwrap();
+    }
+    for item in fixture.engine.list_outbox(None).unwrap() {
+        fixture
+            .engine
+            .store
+            .postpone_operation(item.id, 3, now_millis() + 60_000, "temp")
+            .unwrap();
+        fixture
+            .engine
+            .store
+            .fail_operation(item.id, "550 rejected")
+            .unwrap();
+        failed_ids.push(item.id);
+    }
+
+    let future_ts = now_millis() + 3_600_000;
+    let scheduled_id = fixture
+        .engine
+        .schedule_send(make_draft("alice", "Alice scheduled"), future_ts)
+        .unwrap();
+
+    let events = fixture.capture_events();
+    let emit_before = fixture.engine.events.outbox_changed_emit_count();
+
+    // Empty batch is a no-op with zero events.
+    fixture.engine.retry_outbox_messages(&[]).unwrap();
+    assert_eq!(
+        fixture.engine.events.outbox_changed_emit_count() - emit_before,
+        0
+    );
+
+    fixture.engine.retry_outbox_messages(&failed_ids).unwrap();
+    assert_eq!(
+        fixture.engine.events.outbox_changed_emit_count() - emit_before,
+        1
+    );
+
+    wait_for(|| !events.lock().unwrap().is_empty());
+    let outbox_events: Vec<CoreEvent> = events
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|event| matches!(event, CoreEvent::OutboxChanged { .. }))
+        .cloned()
+        .collect();
+    assert_eq!(outbox_events.len(), 1);
+    assert!(matches!(
+        &outbox_events[0],
+        CoreEvent::OutboxChanged {
+            account_id: None,
+            failed_count: 0,
+            ..
+        }
+    ));
+
+    let outbox = fixture.engine.list_outbox(None).unwrap();
+    assert_eq!(outbox.len(), 4);
+    for op_id in &failed_ids {
+        let entry = outbox.iter().find(|item| item.id == *op_id).unwrap();
+        assert_eq!(entry.status, OutboxStatus::Queued);
+        assert_eq!(entry.attempts, 0);
+        assert_eq!(entry.last_error, None);
+    }
+    let scheduled = outbox.iter().find(|item| item.id == scheduled_id).unwrap();
+    assert_eq!(scheduled.status, OutboxStatus::Scheduled);
+    assert_eq!(scheduled.scheduled_at, Some(future_ts));
+    assert_eq!(fixture.engine.store.failed_send_count(None).unwrap(), 0);
+}
+
+#[test]
+fn outbox_retry_batch_skips_ineligible_rows_and_errors_only_when_none_transition() {
+    let fixture = Fixture::new(&[("INBOX", MailboxRole::Inbox)]);
+    let make_draft = |subject: &str| Draft {
+        account_id: "alice".into(),
+        to: vec![Address {
+            name: None,
+            email: "bob@example.org".into(),
+        }],
+        cc: Vec::new(),
+        bcc: Vec::new(),
+        subject: subject.into(),
+        body_text: "Body".into(),
+        body_html: None,
+        in_reply_to_email_id: None,
+        draft_email_id: None,
+        attachments: Vec::new(),
+        from: None,
+        reply_to: None,
+        calendar: None,
+        follow_up_at: None,
+    };
+
+    fixture.engine.send(make_draft("Eligible")).unwrap();
+    fixture.engine.send(make_draft("In flight")).unwrap();
+    fixture.engine.send(make_draft("Paused")).unwrap();
+    let initial_outbox = fixture.engine.list_outbox(None).unwrap();
+    let eligible_id = initial_outbox
+        .iter()
+        .find(|item| item.subject == "Eligible")
+        .unwrap()
+        .id;
+    let in_flight_id = initial_outbox
+        .iter()
+        .find(|item| item.subject == "In flight")
+        .unwrap()
+        .id;
+    let paused_id = initial_outbox
+        .iter()
+        .find(|item| item.subject == "Paused")
+        .unwrap()
+        .id;
+
+    fixture
+        .engine
+        .store
+        .fail_operation(eligible_id, "550 rejected")
+        .unwrap();
+
+    fixture.engine.store.begin_operation(in_flight_id).unwrap();
+
+    let attach_dir = std::env::temp_dir().join(format!("outbox-batch-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&attach_dir).unwrap();
+    let _ = fixture
+        .engine
+        .edit_outbox_message(paused_id, &attach_dir)
+        .unwrap();
+
+    let events = fixture.capture_events();
+    let emit_before = fixture.engine.events.outbox_changed_emit_count();
+
+    // Mixed batch: transitions the eligible row and ignores in_flight, edit_paused, and missing IDs.
+    fixture
+        .engine
+        .retry_outbox_messages(&[999_999, in_flight_id, paused_id, eligible_id])
+        .unwrap();
+    assert_eq!(
+        fixture.engine.events.outbox_changed_emit_count() - emit_before,
+        1
+    );
+
+    wait_for(|| !events.lock().unwrap().is_empty());
+    let outbox_events: Vec<CoreEvent> = events
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|event| matches!(event, CoreEvent::OutboxChanged { .. }))
+        .cloned()
+        .collect();
+    assert_eq!(outbox_events.len(), 1);
+    assert!(matches!(
+        &outbox_events[0],
+        CoreEvent::OutboxChanged {
+            account_id: Some(account_id),
+            failed_count: 0,
+            ..
+        } if account_id == "alice"
+    ));
+
+    let outbox = fixture.engine.list_outbox(None).unwrap();
+    let eligible = outbox.iter().find(|item| item.id == eligible_id).unwrap();
+    assert_eq!(eligible.status, OutboxStatus::Queued);
+    assert_eq!(eligible.last_error, None);
+
+    // Zero-transition batches return an error and emit no additional events.
+    let emit_after = fixture.engine.events.outbox_changed_emit_count();
+    assert!(matches!(
+        fixture.engine.retry_outbox_messages(&[in_flight_id]),
+        Err(Error::InvalidInput(ref msg)) if msg == "send is currently in progress"
+    ));
+    assert!(matches!(
+        fixture.engine.retry_outbox_messages(&[paused_id]),
+        Err(Error::InvalidInput(ref msg)) if msg == "message is currently being edited"
+    ));
+    assert!(matches!(
+        fixture.engine.retry_outbox_messages(&[999_999]),
+        Err(Error::NotFound)
+    ));
+    assert_eq!(
+        fixture.engine.events.outbox_changed_emit_count(),
+        emit_after
+    );
+
+    std::fs::remove_dir_all(&attach_dir).ok();
+}
+
+#[test]
+fn outbox_retry_batch_reduces_events_and_latency_for_twenty_failed_entries() {
+    const COUNT: usize = 20;
+    let seed_failed = |fixture: &Fixture| -> Vec<i64> {
+        for idx in 0..COUNT {
+            fixture
+                .engine
+                .send(Draft {
+                    account_id: "alice".into(),
+                    to: vec![Address {
+                        name: None,
+                        email: "bob@example.org".into(),
+                    }],
+                    cc: Vec::new(),
+                    bcc: Vec::new(),
+                    subject: format!("Failed message #{idx}"),
+                    body_text: "Body text for outbox retry benchmark".into(),
+                    body_html: None,
+                    in_reply_to_email_id: None,
+                    draft_email_id: None,
+                    attachments: Vec::new(),
+                    from: None,
+                    reply_to: None,
+                    calendar: None,
+                    follow_up_at: None,
+                })
+                .unwrap();
+        }
+        let ids: Vec<i64> = fixture
+            .engine
+            .list_outbox(None)
+            .unwrap()
+            .into_iter()
+            .map(|item| item.id)
+            .collect();
+        for &op_id in &ids {
+            fixture
+                .engine
+                .store
+                .fail_operation(op_id, "550 temporary failure")
+                .unwrap();
+        }
+        ids
+    };
+
+    let seq_fixture = Fixture::new(&[("INBOX", MailboxRole::Inbox)]);
+    let seq_ids = seed_failed(&seq_fixture);
+    let seq_emit_before = seq_fixture.engine.events.outbox_changed_emit_count();
+    let seq_start = std::time::Instant::now();
+    for &op_id in &seq_ids {
+        seq_fixture.engine.retry_outbox_message(op_id).unwrap();
+        let _ = seq_fixture.engine.list_outbox(None).unwrap();
+    }
+    let seq_elapsed = seq_start.elapsed();
+    let seq_outbox_events = seq_fixture.engine.events.outbox_changed_emit_count() - seq_emit_before;
+
+    let batch_fixture = Fixture::new(&[("INBOX", MailboxRole::Inbox)]);
+    let batch_ids = seed_failed(&batch_fixture);
+    let batch_emit_before = batch_fixture.engine.events.outbox_changed_emit_count();
+    let batch_start = std::time::Instant::now();
+    batch_fixture
+        .engine
+        .retry_outbox_messages(&batch_ids)
+        .unwrap();
+    let _ = batch_fixture.engine.list_outbox(None).unwrap();
+    let batch_elapsed = batch_start.elapsed();
+    let batch_outbox_events =
+        batch_fixture.engine.events.outbox_changed_emit_count() - batch_emit_before;
+
+    eprintln!(
+        "outbox retry N={COUNT}: sequential={seq_elapsed:?} (events={seq_outbox_events}, list_outbox={COUNT}), batch={batch_elapsed:?} (events={batch_outbox_events}, list_outbox=1)"
+    );
+    assert_eq!(seq_outbox_events, COUNT as u64);
+    assert_eq!(batch_outbox_events, 1);
+    assert_eq!(
+        batch_fixture.engine.store.failed_send_count(None).unwrap(),
+        0
+    );
+}
+
+#[test]
 fn outbox_blocks_cancel_and_edit_while_in_flight() {
     let fixture = Fixture::new(&[("INBOX", MailboxRole::Inbox)]);
     fixture

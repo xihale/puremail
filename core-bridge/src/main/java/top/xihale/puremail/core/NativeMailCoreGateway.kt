@@ -677,6 +677,8 @@ class NativeMailCoreGateway private constructor(
 
     override suspend fun retryOutboxMessage(opId: String) = withIo { core.retryOutboxMessage(opId) }
 
+    override suspend fun retryOutboxMessages(opIds: List<String>) = withIo { core.retryOutboxMessages(opIds) }
+
     override suspend fun cancelOutboxMessage(opId: String) = withIo { core.cancelOutboxMessage(opId) }
 
     override suspend fun editOutboxMessage(

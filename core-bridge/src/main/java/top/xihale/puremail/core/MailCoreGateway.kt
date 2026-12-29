@@ -421,6 +421,8 @@ interface MailCoreGateway {
 
     suspend fun retryOutboxMessage(opId: String) = Unit
 
+    suspend fun retryOutboxMessages(opIds: List<String>) = Unit
+
     suspend fun cancelOutboxMessage(opId: String) = Unit
 
     suspend fun editOutboxMessage(

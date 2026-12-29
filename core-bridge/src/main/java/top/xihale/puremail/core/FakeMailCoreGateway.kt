@@ -2434,6 +2434,47 @@ class FakeMailCoreGateway(
         )
     }
 
+    override suspend fun retryOutboxMessages(opIds: List<String>) {
+        if (opIds.isEmpty()) return
+        val targetIds = opIds.toSet()
+        val affectedAccounts = linkedSetOf<String>()
+        for (idx in outboxEntries.indices) {
+            val entry = outboxEntries[idx]
+            if (entry.message.id !in targetIds || entry.message.inFlight || entry.editPaused) {
+                continue
+            }
+            outboxEntries[idx] =
+                entry.copy(
+                    message =
+                        entry.message.copy(
+                            status = OutboxStatus.QUEUED,
+                            attempts = 0,
+                            lastError = null,
+                        ),
+                )
+            affectedAccounts += entry.message.accountId
+        }
+        if (affectedAccounts.isEmpty()) {
+            for (opId in opIds) {
+                val entry = outboxEntries.firstOrNull { it.message.id == opId } ?: throw MailCoreException.NotFound()
+                if (entry.message.inFlight) {
+                    throw MailCoreException.InvalidInput("send is currently in progress")
+                }
+                if (entry.editPaused) {
+                    throw MailCoreException.InvalidInput("message is currently being edited")
+                }
+            }
+            throw MailCoreException.InvalidInput("send is currently in progress")
+        }
+        val failedCount = outboxEntries.count { it.message.status == OutboxStatus.FAILED }
+        _events.tryEmit(
+            CoreEvent.OutboxChanged(
+                accountId = affectedAccounts.singleOrNull(),
+                failedCount = failedCount,
+            ),
+        )
+    }
+
     override suspend fun cancelOutboxMessage(opId: String) {
         val idx = outboxEntries.indexOfFirst { it.message.id == opId }
         if (idx < 0) throw MailCoreException.NotFound()
