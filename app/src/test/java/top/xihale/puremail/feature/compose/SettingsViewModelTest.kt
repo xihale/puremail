@@ -714,6 +714,39 @@ class SettingsViewModelTest {
         }
 
     @Test
+    fun `action confirmation toggles persist through SettingsViewModel`() =
+        runTest(testDispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settings = InMemorySettingsRepository()
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+            repo.boot()
+            advanceUntilIdle()
+
+            val vm = SettingsViewModel(repo, settings)
+            assertFalse(settings.settings.value.confirmBeforeDeleting)
+            assertFalse(settings.settings.value.confirmBeforeArchiving)
+            assertFalse(settings.settings.value.confirmBeforeSending)
+
+            vm.setConfirmBeforeDeleting(true)
+            vm.setConfirmBeforeArchiving(true)
+            vm.setConfirmBeforeSending(true)
+            advanceUntilIdle()
+
+            assertTrue(settings.settings.value.confirmBeforeDeleting)
+            assertTrue(settings.settings.value.confirmBeforeArchiving)
+            assertTrue(settings.settings.value.confirmBeforeSending)
+
+            vm.setConfirmBeforeDeleting(false)
+            vm.setConfirmBeforeArchiving(false)
+            vm.setConfirmBeforeSending(false)
+            advanceUntilIdle()
+
+            assertFalse(settings.settings.value.confirmBeforeDeleting)
+            assertFalse(settings.settings.value.confirmBeforeArchiving)
+            assertFalse(settings.settings.value.confirmBeforeSending)
+        }
+
+    @Test
     fun `reconnectWithPassword updates credentials, clears authRequiredAccountIds, and invokes onSuccess`() =
         runTest(testDispatcher) {
             val gateway = FakeMailCoreGateway(seedSampleData = true)

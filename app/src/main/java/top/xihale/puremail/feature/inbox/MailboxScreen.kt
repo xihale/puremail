@@ -140,6 +140,7 @@ import top.xihale.puremail.data.FilterCriteria
 import top.xihale.puremail.data.LocalFallbackDraft
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SettingsRepository
+import top.xihale.puremail.data.SwipeAction
 import top.xihale.puremail.feature.filters.DateRangePreset
 import top.xihale.puremail.feature.filters.FiltersSheet
 import top.xihale.puremail.feature.filters.inferDatePreset
@@ -160,6 +161,7 @@ import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.theme.accountColorFromArgb
 import top.xihale.puremail.ui.components.AccountAvatar
 import top.xihale.puremail.ui.components.CategoryButtonGroup
+import top.xihale.puremail.ui.components.ConfirmDialog
 import top.xihale.puremail.ui.components.EmptyState
 import top.xihale.puremail.ui.components.ErrorState
 import top.xihale.puremail.ui.components.ExpressiveLoadingIndicator
@@ -373,6 +375,7 @@ fun MailboxScreen(
     var lastSelectedThreadIndex by remember(activeDetailTarget) { mutableIntStateOf(-1) }
     var lastAutoAdvancedFromTarget by remember { mutableStateOf<DetailPaneTarget.Thread?>(null) }
     var attachmentSheetThread by remember { mutableStateOf<ThreadSummary?>(null) }
+    var pendingActionConfirmation by remember { mutableStateOf<PendingMailboxActionConfirmation?>(null) }
     val latestThreads by rememberUpdatedState(uiState.allVisibleThreads)
     val latestSettings by rememberUpdatedState(settings)
     val latestOnReconcileDetailThread by rememberUpdatedState(onReconcileDetailThread)
@@ -1087,18 +1090,56 @@ fun MailboxScreen(
                                                             notSpamUndoMsg,
                                                             pinnedUndoMsg,
                                                             unpinnedUndoMsg,
+                                                            settings.confirmBeforeArchiving,
+                                                            settings.confirmBeforeDeleting,
+                                                            mailboxes,
                                                         ) {
-                                                            { action: top.xihale.puremail.data.SwipeAction ->
-                                                                viewModel.performSwipeAction(
-                                                                    thread = thread,
-                                                                    action = action,
-                                                                    archiveUndoMessage = archiveUndoMsg,
-                                                                    deleteUndoMessage = deleteUndoMsg,
-                                                                    reportSpamUndoMessage = reportSpamUndoMsg,
-                                                                    notSpamUndoMessage = notSpamUndoMsg,
-                                                                    pinnedUndoMessage = pinnedUndoMsg,
-                                                                    unpinnedUndoMessage = unpinnedUndoMsg,
-                                                                )
+                                                            { action: SwipeAction ->
+                                                                val execute = {
+                                                                    viewModel.performSwipeAction(
+                                                                        thread = thread,
+                                                                        action = action,
+                                                                        archiveUndoMessage = archiveUndoMsg,
+                                                                        deleteUndoMessage = deleteUndoMsg,
+                                                                        reportSpamUndoMessage = reportSpamUndoMsg,
+                                                                        notSpamUndoMessage = notSpamUndoMsg,
+                                                                        pinnedUndoMessage = pinnedUndoMsg,
+                                                                        unpinnedUndoMessage = unpinnedUndoMsg,
+                                                                    )
+                                                                }
+                                                                val isPermanentDelete =
+                                                                    action == SwipeAction.DELETE &&
+                                                                        viewModel.willDeletePermanently(
+                                                                            mailboxId = thread.mailboxId,
+                                                                            mailboxesSnapshot = mailboxes,
+                                                                        )
+                                                                when {
+                                                                    action == SwipeAction.ARCHIVE && settings.confirmBeforeArchiving -> {
+                                                                        pendingActionConfirmation =
+                                                                            PendingMailboxActionConfirmation(
+                                                                                isDelete = false,
+                                                                                count = 1,
+                                                                                usePluralCountCopy = false,
+                                                                                onConfirm = execute,
+                                                                            )
+                                                                    }
+
+                                                                    action == SwipeAction.DELETE &&
+                                                                        settings.confirmBeforeDeleting &&
+                                                                        !isPermanentDelete -> {
+                                                                        pendingActionConfirmation =
+                                                                            PendingMailboxActionConfirmation(
+                                                                                isDelete = true,
+                                                                                count = 1,
+                                                                                usePluralCountCopy = false,
+                                                                                onConfirm = execute,
+                                                                            )
+                                                                    }
+
+                                                                    else -> {
+                                                                        execute()
+                                                                    }
+                                                                }
                                                             }
                                                         }
                                                     val onPinnedRowShowAttachments =
@@ -1269,18 +1310,56 @@ fun MailboxScreen(
                                                             notSpamUndoMsg,
                                                             pinnedUndoMsg,
                                                             unpinnedUndoMsg,
+                                                            settings.confirmBeforeArchiving,
+                                                            settings.confirmBeforeDeleting,
+                                                            mailboxes,
                                                         ) {
-                                                            { action: top.xihale.puremail.data.SwipeAction ->
-                                                                viewModel.performSwipeAction(
-                                                                    thread = thread,
-                                                                    action = action,
-                                                                    archiveUndoMessage = archiveUndoMsg,
-                                                                    deleteUndoMessage = deleteUndoMsg,
-                                                                    reportSpamUndoMessage = reportSpamUndoMsg,
-                                                                    notSpamUndoMessage = notSpamUndoMsg,
-                                                                    pinnedUndoMessage = pinnedUndoMsg,
-                                                                    unpinnedUndoMessage = unpinnedUndoMsg,
-                                                                )
+                                                            { action: SwipeAction ->
+                                                                val execute = {
+                                                                    viewModel.performSwipeAction(
+                                                                        thread = thread,
+                                                                        action = action,
+                                                                        archiveUndoMessage = archiveUndoMsg,
+                                                                        deleteUndoMessage = deleteUndoMsg,
+                                                                        reportSpamUndoMessage = reportSpamUndoMsg,
+                                                                        notSpamUndoMessage = notSpamUndoMsg,
+                                                                        pinnedUndoMessage = pinnedUndoMsg,
+                                                                        unpinnedUndoMessage = unpinnedUndoMsg,
+                                                                    )
+                                                                }
+                                                                val isPermanentDelete =
+                                                                    action == SwipeAction.DELETE &&
+                                                                        viewModel.willDeletePermanently(
+                                                                            mailboxId = thread.mailboxId,
+                                                                            mailboxesSnapshot = mailboxes,
+                                                                        )
+                                                                when {
+                                                                    action == SwipeAction.ARCHIVE && settings.confirmBeforeArchiving -> {
+                                                                        pendingActionConfirmation =
+                                                                            PendingMailboxActionConfirmation(
+                                                                                isDelete = false,
+                                                                                count = 1,
+                                                                                usePluralCountCopy = false,
+                                                                                onConfirm = execute,
+                                                                            )
+                                                                    }
+
+                                                                    action == SwipeAction.DELETE &&
+                                                                        settings.confirmBeforeDeleting &&
+                                                                        !isPermanentDelete -> {
+                                                                        pendingActionConfirmation =
+                                                                            PendingMailboxActionConfirmation(
+                                                                                isDelete = true,
+                                                                                count = 1,
+                                                                                usePluralCountCopy = false,
+                                                                                onConfirm = execute,
+                                                                            )
+                                                                    }
+
+                                                                    else -> {
+                                                                        execute()
+                                                                    }
+                                                                }
                                                             }
                                                         }
                                                     val itemModifier =
@@ -1406,60 +1485,101 @@ fun MailboxScreen(
                                                             { viewModel.toggleBundleSelection(item) }
                                                         }
                                                     val onBundleSwipe =
-                                                        remember(item, resources) {
-                                                            { action: top.xihale.puremail.data.SwipeAction ->
-                                                                viewModel.performBundleSwipeAction(
-                                                                    bundle = item,
-                                                                    action = action,
-                                                                    archiveUndoMessage =
-                                                                        resources.getQuantityString(
-                                                                            R.plurals.inbox_undo_archived_count,
-                                                                            item.threadCount,
-                                                                            item.threadCount,
-                                                                        ),
-                                                                    deleteUndoMessage =
-                                                                        resources.getQuantityString(
-                                                                            R.plurals.inbox_undo_moved_to_trash_count,
-                                                                            item.threadCount,
-                                                                            item.threadCount,
-                                                                        ),
-                                                                    reportSpamUndoMessage =
-                                                                        resources.getQuantityString(
-                                                                            R.plurals.inbox_undo_reported_spam_count,
-                                                                            item.threadCount,
-                                                                            item.threadCount,
-                                                                        ),
-                                                                    notSpamUndoMessage =
-                                                                        resources.getQuantityString(
-                                                                            R.plurals.inbox_undo_marked_not_spam_count,
-                                                                            item.threadCount,
-                                                                            item.threadCount,
-                                                                        ),
-                                                                    markReadUndoMessage = { markRead, count ->
-                                                                        when {
-                                                                            markRead && count == 1 -> resources.getString(R.string.inbox_undo_marked_read)
-                                                                            markRead -> resources.getString(R.string.inbox_undo_marked_read_count, count)
-                                                                            count == 1 -> resources.getString(R.string.inbox_undo_marked_unread)
-                                                                            else -> resources.getString(R.string.inbox_undo_marked_unread_count, count)
-                                                                        }
-                                                                    },
-                                                                    flagUndoMessage = { flagged, count ->
-                                                                        when {
-                                                                            flagged && count == 1 -> resources.getString(R.string.inbox_undo_flagged)
-                                                                            flagged -> resources.getString(R.string.inbox_undo_flagged_count, count)
-                                                                            count == 1 -> resources.getString(R.string.inbox_undo_unflagged)
-                                                                            else -> resources.getString(R.string.inbox_undo_unflagged_count, count)
-                                                                        }
-                                                                    },
-                                                                    pinUndoMessage = { pinned, count ->
-                                                                        when {
-                                                                            pinned && count == 1 -> resources.getString(R.string.inbox_undo_pinned)
-                                                                            pinned -> resources.getQuantityString(R.plurals.inbox_undo_pinned_count, count, count)
-                                                                            count == 1 -> resources.getString(R.string.inbox_undo_unpinned)
-                                                                            else -> resources.getQuantityString(R.plurals.inbox_undo_unpinned_count, count, count)
-                                                                        }
-                                                                    },
-                                                                )
+                                                        remember(
+                                                            item,
+                                                            resources,
+                                                            settings.confirmBeforeArchiving,
+                                                            settings.confirmBeforeDeleting,
+                                                            mailboxes,
+                                                        ) {
+                                                            { action: SwipeAction ->
+                                                                val execute = {
+                                                                    viewModel.performBundleSwipeAction(
+                                                                        bundle = item,
+                                                                        action = action,
+                                                                        archiveUndoMessage =
+                                                                            resources.getQuantityString(
+                                                                                R.plurals.inbox_undo_archived_count,
+                                                                                item.threadCount,
+                                                                                item.threadCount,
+                                                                            ),
+                                                                        deleteUndoMessage =
+                                                                            resources.getQuantityString(
+                                                                                R.plurals.inbox_undo_moved_to_trash_count,
+                                                                                item.threadCount,
+                                                                                item.threadCount,
+                                                                            ),
+                                                                        reportSpamUndoMessage =
+                                                                            resources.getQuantityString(
+                                                                                R.plurals.inbox_undo_reported_spam_count,
+                                                                                item.threadCount,
+                                                                                item.threadCount,
+                                                                            ),
+                                                                        notSpamUndoMessage =
+                                                                            resources.getQuantityString(
+                                                                                R.plurals.inbox_undo_marked_not_spam_count,
+                                                                                item.threadCount,
+                                                                                item.threadCount,
+                                                                            ),
+                                                                        markReadUndoMessage = { markRead, count ->
+                                                                            when {
+                                                                                markRead && count == 1 -> resources.getString(R.string.inbox_undo_marked_read)
+                                                                                markRead -> resources.getString(R.string.inbox_undo_marked_read_count, count)
+                                                                                count == 1 -> resources.getString(R.string.inbox_undo_marked_unread)
+                                                                                else -> resources.getString(R.string.inbox_undo_marked_unread_count, count)
+                                                                            }
+                                                                        },
+                                                                        flagUndoMessage = { flagged, count ->
+                                                                            when {
+                                                                                flagged && count == 1 -> resources.getString(R.string.inbox_undo_flagged)
+                                                                                flagged -> resources.getString(R.string.inbox_undo_flagged_count, count)
+                                                                                count == 1 -> resources.getString(R.string.inbox_undo_unflagged)
+                                                                                else -> resources.getString(R.string.inbox_undo_unflagged_count, count)
+                                                                            }
+                                                                        },
+                                                                        pinUndoMessage = { pinned, count ->
+                                                                            when {
+                                                                                pinned && count == 1 -> resources.getString(R.string.inbox_undo_pinned)
+                                                                                pinned -> resources.getQuantityString(R.plurals.inbox_undo_pinned_count, count, count)
+                                                                                count == 1 -> resources.getString(R.string.inbox_undo_unpinned)
+                                                                                else -> resources.getQuantityString(R.plurals.inbox_undo_unpinned_count, count, count)
+                                                                            }
+                                                                        },
+                                                                    )
+                                                                }
+                                                                val isPermanentDelete =
+                                                                    action == SwipeAction.DELETE &&
+                                                                        viewModel.permanentDeleteReasonForThreads(
+                                                                            threads = item.threads,
+                                                                            mailboxesSnapshot = mailboxes,
+                                                                        ) != null
+                                                                when {
+                                                                    action == SwipeAction.ARCHIVE && settings.confirmBeforeArchiving -> {
+                                                                        pendingActionConfirmation =
+                                                                            PendingMailboxActionConfirmation(
+                                                                                isDelete = false,
+                                                                                count = item.threadCount,
+                                                                                usePluralCountCopy = true,
+                                                                                onConfirm = execute,
+                                                                            )
+                                                                    }
+
+                                                                    action == SwipeAction.DELETE &&
+                                                                        settings.confirmBeforeDeleting &&
+                                                                        !isPermanentDelete -> {
+                                                                        pendingActionConfirmation =
+                                                                            PendingMailboxActionConfirmation(
+                                                                                isDelete = true,
+                                                                                count = item.threadCount,
+                                                                                usePluralCountCopy = true,
+                                                                                onConfirm = execute,
+                                                                            )
+                                                                    }
+
+                                                                    else -> {
+                                                                        execute()
+                                                                    }
+                                                                }
                                                             }
                                                         }
                                                     BurstBundleRow(
@@ -1705,13 +1825,27 @@ fun MailboxScreen(
                             ) {
                                 IconButton(
                                     onClick = {
-                                        haptics.confirm()
-                                        viewModel.batchArchive { count ->
-                                            if (count == 1) {
-                                                resources.getString(R.string.inbox_undo_archived)
-                                            } else {
-                                                resources.getQuantityString(R.plurals.inbox_undo_archived_count, count, count)
+                                        val executeBatchArchive = {
+                                            haptics.confirm()
+                                            viewModel.batchArchive { count ->
+                                                if (count == 1) {
+                                                    resources.getString(R.string.inbox_undo_archived)
+                                                } else {
+                                                    resources.getQuantityString(R.plurals.inbox_undo_archived_count, count, count)
+                                                }
                                             }
+                                        }
+                                        val selectedCount = uiState.selectedThreadKeys.size
+                                        if (settings.confirmBeforeArchiving && selectedCount > 0) {
+                                            pendingActionConfirmation =
+                                                PendingMailboxActionConfirmation(
+                                                    isDelete = false,
+                                                    count = selectedCount,
+                                                    usePluralCountCopy = true,
+                                                    onConfirm = executeBatchArchive,
+                                                )
+                                        } else {
+                                            executeBatchArchive()
                                         }
                                     },
                                 ) {
@@ -1725,13 +1859,27 @@ fun MailboxScreen(
                                     }
                                 IconButton(
                                     onClick = {
-                                        haptics.reject()
-                                        viewModel.batchDelete { count ->
-                                            if (count == 1) {
-                                                resources.getString(R.string.inbox_undo_moved_to_trash)
-                                            } else {
-                                                resources.getQuantityString(R.plurals.inbox_undo_moved_to_trash_count, count, count)
+                                        val executeBatchDelete = {
+                                            haptics.reject()
+                                            viewModel.batchDelete { count ->
+                                                if (count == 1) {
+                                                    resources.getString(R.string.inbox_undo_moved_to_trash)
+                                                } else {
+                                                    resources.getQuantityString(R.plurals.inbox_undo_moved_to_trash_count, count, count)
+                                                }
                                             }
+                                        }
+                                        val selectedCount = uiState.selectedThreadKeys.size
+                                        if (settings.confirmBeforeDeleting && !isSelectionPermanentDelete && selectedCount > 0) {
+                                            pendingActionConfirmation =
+                                                PendingMailboxActionConfirmation(
+                                                    isDelete = true,
+                                                    count = selectedCount,
+                                                    usePluralCountCopy = true,
+                                                    onConfirm = executeBatchDelete,
+                                                )
+                                        } else {
+                                            executeBatchDelete()
                                         }
                                     },
                                 ) {
@@ -2195,6 +2343,68 @@ fun MailboxScreen(
                 }
             },
             onDismiss = viewModel::dismissPermanentDeleteDialog,
+        )
+    }
+
+    pendingActionConfirmation?.let { pending ->
+        val title =
+            if (pending.usePluralCountCopy) {
+                pluralStringResource(
+                    if (pending.isDelete) {
+                        R.plurals.confirm_action_delete_count_title
+                    } else {
+                        R.plurals.confirm_action_archive_count_title
+                    },
+                    pending.count,
+                    pending.count,
+                )
+            } else {
+                stringResource(
+                    if (pending.isDelete) {
+                        R.string.confirm_action_delete_title
+                    } else {
+                        R.string.confirm_action_archive_title
+                    },
+                )
+            }
+        val message =
+            if (pending.usePluralCountCopy) {
+                pluralStringResource(
+                    if (pending.isDelete) {
+                        R.plurals.confirm_action_delete_count_message
+                    } else {
+                        R.plurals.confirm_action_archive_count_message
+                    },
+                    pending.count,
+                    pending.count,
+                )
+            } else {
+                stringResource(
+                    if (pending.isDelete) {
+                        R.string.confirm_action_delete_message
+                    } else {
+                        R.string.confirm_action_archive_message
+                    },
+                )
+            }
+        ConfirmDialog(
+            title = title,
+            message = message,
+            confirmLabel =
+                stringResource(
+                    if (pending.isDelete) {
+                        R.string.confirm_action_delete_button
+                    } else {
+                        R.string.confirm_action_archive_button
+                    },
+                ),
+            icon = if (pending.isDelete) Icons.Outlined.DeleteOutline else Icons.Outlined.Archive,
+            isDestructive = pending.isDelete,
+            onConfirm = {
+                pendingActionConfirmation = null
+                pending.onConfirm()
+            },
+            onDismiss = { pendingActionConfirmation = null },
         )
     }
 
@@ -3372,6 +3582,13 @@ private fun SheetPaperItem(
         content = content,
     )
 }
+
+private data class PendingMailboxActionConfirmation(
+    val isDelete: Boolean,
+    val count: Int,
+    val usePluralCountCopy: Boolean,
+    val onConfirm: () -> Unit,
+)
 
 @Composable
 internal fun PinnedSectionHeader(

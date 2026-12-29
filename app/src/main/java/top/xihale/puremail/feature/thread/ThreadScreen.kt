@@ -152,6 +152,7 @@ import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.AccountAvatar
 import top.xihale.puremail.ui.components.AdaptiveCenteredBox
 import top.xihale.puremail.ui.components.AdaptiveReaderMaxWidth
+import top.xihale.puremail.ui.components.ConfirmDialog
 import top.xihale.puremail.ui.components.ErrorState
 import top.xihale.puremail.ui.components.ExpressiveLoadingIndicator
 import top.xihale.puremail.ui.components.FullScreenExpressiveLoading
@@ -268,6 +269,7 @@ fun ThreadScreen(
         }
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     var overflowExpanded by remember { mutableStateOf(false) }
+    var pendingActionConfirmation by remember { mutableStateOf<PendingThreadActionConfirmation?>(null) }
     val findState = rememberMessageFindState(key = "${threadId}_$mailboxId")
     val visibleMessageIds =
         remember(uiState.displayItems) {
@@ -477,17 +479,25 @@ fun ThreadScreen(
                     actions = {
                         IconButton(
                             onClick = {
-                                viewModel.archive(resources.getString(R.string.inbox_undo_archived))
+                                if (settings.confirmBeforeArchiving) {
+                                    pendingActionConfirmation = PendingThreadActionConfirmation.ARCHIVE
+                                } else {
+                                    viewModel.archive(resources.getString(R.string.inbox_undo_archived))
+                                }
                             },
                         ) {
                             Icon(Icons.Outlined.Archive, contentDescription = stringResource(R.string.thread_cd_archive))
                         }
                         IconButton(
                             onClick = {
-                                viewModel.delete(
-                                    undoMessage = resources.getString(R.string.inbox_undo_moved_to_trash),
-                                    permanentDeletedMessage = resources.getString(R.string.delete_forever_snackbar_single),
-                                )
+                                if (settings.confirmBeforeDeleting && !isPermanentDelete) {
+                                    pendingActionConfirmation = PendingThreadActionConfirmation.DELETE
+                                } else {
+                                    viewModel.delete(
+                                        undoMessage = resources.getString(R.string.inbox_undo_moved_to_trash),
+                                        permanentDeletedMessage = resources.getString(R.string.delete_forever_snackbar_single),
+                                    )
+                                }
                             },
                         ) {
                             Icon(
@@ -1225,6 +1235,38 @@ fun ThreadScreen(
         )
     }
 
+    pendingActionConfirmation?.let { pendingAction ->
+        val isDelete = pendingAction == PendingThreadActionConfirmation.DELETE
+        ConfirmDialog(
+            title =
+                stringResource(
+                    if (isDelete) R.string.confirm_action_delete_title else R.string.confirm_action_archive_title,
+                ),
+            message =
+                stringResource(
+                    if (isDelete) R.string.confirm_action_delete_message else R.string.confirm_action_archive_message,
+                ),
+            confirmLabel =
+                stringResource(
+                    if (isDelete) R.string.confirm_action_delete_button else R.string.confirm_action_archive_button,
+                ),
+            icon = if (isDelete) Icons.Outlined.DeleteOutline else Icons.Outlined.Archive,
+            isDestructive = isDelete,
+            onConfirm = {
+                pendingActionConfirmation = null
+                if (isDelete) {
+                    viewModel.delete(
+                        undoMessage = resources.getString(R.string.inbox_undo_moved_to_trash),
+                        permanentDeletedMessage = resources.getString(R.string.delete_forever_snackbar_single),
+                    )
+                } else {
+                    viewModel.archive(resources.getString(R.string.inbox_undo_archived))
+                }
+            },
+            onDismiss = { pendingActionConfirmation = null },
+        )
+    }
+
     val pendingUnblock = uiState.pendingNotSpamUnblockTarget
     if (pendingUnblock != null) {
         NotSpamUnblockDialog(
@@ -1244,6 +1286,11 @@ fun ThreadScreen(
             },
         )
     }
+}
+
+private enum class PendingThreadActionConfirmation {
+    ARCHIVE,
+    DELETE,
 }
 
 @Composable

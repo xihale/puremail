@@ -456,6 +456,7 @@ data class ComposeUiState(
     val pendingPlaceholderTemplate: EmailTemplate? = null,
     val pendingPlaceholderDispatch: PendingPlaceholderDispatch? = null,
     val pendingForgottenAttachmentAction: PendingForgottenAttachmentAction? = null,
+    val pendingSendConfirmation: Boolean = false,
     val pendingScheduleSheetOpen: Boolean = false,
     val pendingSubjectReplaceConfirmation: PendingTemplateInsertion? = null,
     val showSaveTemplateDialog: Boolean = false,
@@ -4997,9 +4998,25 @@ class ComposeViewModel(
         )
     }
 
+    fun confirmSendPrompt() {
+        if (!_uiState.value.pendingSendConfirmation) return
+        _uiState.update { it.copy(pendingSendConfirmation = false) }
+        sendInternal(
+            ignoreUnresolvedPlaceholders = true,
+            ignoreForgottenAttachment = true,
+            ignoreSendConfirmation = true,
+        )
+    }
+
+    fun dismissSendPrompt() {
+        if (!_uiState.value.pendingSendConfirmation) return
+        _uiState.update { it.copy(pendingSendConfirmation = false) }
+    }
+
     private fun sendInternal(
         ignoreUnresolvedPlaceholders: Boolean,
         ignoreForgottenAttachment: Boolean,
+        ignoreSendConfirmation: Boolean = false,
     ) {
         if (_uiState.value.isStagingAttachments) return
         autosaveJob?.cancel()
@@ -5050,12 +5067,26 @@ class ComposeViewModel(
             return
         }
 
+        if (!ignoreSendConfirmation && settingsRepository.settings.value.confirmBeforeSending) {
+            _uiState.update {
+                it.copy(
+                    pendingSendConfirmation = true,
+                    pendingForgottenAttachmentAction = null,
+                    error = null,
+                    errorResId = null,
+                    errorArg = null,
+                )
+            }
+            return
+        }
+
         val undoDelaySeconds = settingsRepository.settings.value.undoSendDelaySeconds
         _uiState.update {
             it.copy(
                 status = ComposeStatus.Sending,
                 pendingUndo = null,
                 pendingForgottenAttachmentAction = null,
+                pendingSendConfirmation = false,
                 missingAttachmentNames = emptyList(),
                 error = null,
                 errorResId = null,
