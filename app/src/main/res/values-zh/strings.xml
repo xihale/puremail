@@ -871,6 +871,8 @@
     <string name="settings_notifications_account_active">已开启</string>
     <string name="settings_notifications_account_muted">已静音</string>
     <string name="settings_notifications_account_channels_cd">系统通知渠道设置</string>
+    <string name="settings_notifications_category_toggle_cd">开关%1$s通知</string>
+    <string name="settings_notifications_account_toggle_cd">开关%1$s通知</string>
     <string name="settings_notifications_channel_primary_subtitle">铃声与振动 · 高优先级</string>
     <string name="settings_notifications_channel_transactions_subtitle">铃声与振动 · 默认</string>
     <string name="settings_notifications_channel_customize_subtitle">自定义铃声与振动</string>

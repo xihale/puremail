@@ -11,11 +11,14 @@ import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -66,11 +69,13 @@ import top.xihale.puremail.ui.components.SectionCard
 import top.xihale.puremail.ui.components.SectionHeader
 import top.xihale.puremail.ui.components.StationeryIconBadgeShape
 import top.xihale.puremail.ui.components.StationeryInputShape
+import top.xihale.puremail.ui.components.StationeryMinTouchTarget
 import top.xihale.puremail.ui.components.StationeryModalBottomSheet
 import top.xihale.puremail.ui.components.StationerySheetTitle
 import top.xihale.puremail.ui.components.thingsPaperBorder
 import top.xihale.puremail.ui.components.thingsPaperShadowElevation
 import top.xihale.puremail.ui.components.thingsSheetItemContainerColor
+import top.xihale.puremail.ui.components.toggleButtonSemantics
 import top.xihale.puremail.ui.icons.Folder
 import top.xihale.puremail.ui.icons.Inbox
 import top.xihale.puremail.ui.icons.NotificationsOff
@@ -397,7 +402,7 @@ private fun InboxLockedFolderRow(mailbox: Mailbox) {
 }
 
 @Composable
-private fun CustomFolderSyncRow(
+internal fun CustomFolderSyncRow(
     mailbox: Mailbox,
     onToggleSync: (Boolean) -> Unit,
     onToggleAlerts: (Boolean) -> Unit,
@@ -476,17 +481,25 @@ private fun CustomFolderSyncRow(
             enabled = syncOn,
             modifier =
                 Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(bellContainerColor)
-                    .alpha(if (syncOn) 1f else 0.45f),
+                    .size(StationeryMinTouchTarget)
+                    .toggleButtonSemantics(alertsOn),
         ) {
-            Icon(
-                imageVector = if (alertsOn) Icons.Rounded.Notifications else Icons.Rounded.NotificationsOff,
-                contentDescription = bellContentDescription,
-                tint = bellIconTint,
-                modifier = Modifier.size(20.dp),
-            )
+            Box(
+                modifier =
+                    Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(bellContainerColor)
+                        .alpha(if (syncOn) 1f else 0.45f),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = if (alertsOn) Icons.Rounded.Notifications else Icons.Rounded.NotificationsOff,
+                    contentDescription = bellContentDescription,
+                    tint = bellIconTint,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
         }
         Spacer(modifier = Modifier.width(OpenMailboxSpacing.sm))
         Switch(
@@ -499,7 +512,7 @@ private fun CustomFolderSyncRow(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SyncPeriodBottomSheet(
+internal fun SyncPeriodBottomSheet(
     selectedDays: Int,
     onSelect: (Int) -> Unit,
     onDismiss: () -> Unit,
@@ -518,55 +531,68 @@ private fun SyncPeriodBottomSheet(
                 title = stringResource(R.string.account_sync_period_title),
                 modifier = Modifier.padding(bottom = OpenMailboxSpacing.xs),
             )
-            SYNC_PERIOD_PRESETS.forEach { presetDays ->
-                val selected = presetDays == selectedDays
-                Surface(
-                    shape = StationeryInputShape,
-                    color =
-                        if (selected) {
-                            MaterialTheme.colorScheme.primaryContainer
-                        } else {
-                            thingsSheetItemContainerColor()
-                        },
-                    border = if (selected) null else thingsPaperBorder(),
-                    shadowElevation = if (selected) 0.dp else thingsPaperShadowElevation(),
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .clip(StationeryInputShape)
-                            .clickable(role = Role.RadioButton) {
-                                onSelect(presetDays)
-                                dismiss(onDismiss)
+            Column(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .selectableGroup(),
+                verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+            ) {
+                SYNC_PERIOD_PRESETS.forEach { presetDays ->
+                    val selected = presetDays == selectedDays
+                    Surface(
+                        shape = StationeryInputShape,
+                        color =
+                            if (selected) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                thingsSheetItemContainerColor()
                             },
-                ) {
-                    Row(
+                        border = if (selected) null else thingsPaperBorder(),
+                        shadowElevation = if (selected) 0.dp else thingsPaperShadowElevation(),
                         modifier =
                             Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = OpenMailboxSpacing.lg, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text(
-                            text = formatSyncPeriodLabel(presetDays),
-                            style =
-                                MaterialTheme.typography.bodyLarge.copy(
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                .heightIn(min = StationeryMinTouchTarget)
+                                .clip(StationeryInputShape)
+                                .selectable(
+                                    selected = selected,
+                                    role = Role.RadioButton,
+                                    onClick = {
+                                        onSelect(presetDays)
+                                        dismiss(onDismiss)
+                                    },
                                 ),
-                            color =
-                                if (selected) {
-                                    MaterialTheme.colorScheme.onPrimaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.onSurface
-                                },
-                        )
-                        if (selected) {
-                            Icon(
-                                imageVector = Icons.Rounded.Check,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp),
+                    ) {
+                        Row(
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = OpenMailboxSpacing.lg, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = formatSyncPeriodLabel(presetDays),
+                                style =
+                                    MaterialTheme.typography.bodyLarge.copy(
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                    ),
+                                color =
+                                    if (selected) {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    },
                             )
+                            if (selected) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
                         }
                     }
                 }

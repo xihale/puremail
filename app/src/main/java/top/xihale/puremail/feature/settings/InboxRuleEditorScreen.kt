@@ -19,7 +19,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -35,7 +34,6 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -52,6 +50,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -68,6 +69,8 @@ import top.xihale.puremail.ui.components.AdaptiveCenteredBox
 import top.xihale.puremail.ui.components.AdaptiveFormMaxWidth
 import top.xihale.puremail.ui.components.ConfirmDialog
 import top.xihale.puremail.ui.components.PureMailSnackbarHost
+import top.xihale.puremail.ui.components.SemanticToggleRow
+import top.xihale.puremail.ui.components.politeLiveRegion
 import top.xihale.puremail.ui.icons.DeleteOutline
 import top.xihale.puremail.ui.icons.ExpandMore
 import top.xihale.puremail.ui.icons.WarningAmber
@@ -262,36 +265,17 @@ fun InboxRuleEditorScreen(
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 validationError?.let { error ->
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.errorContainer,
-                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.WarningAmber,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Text(
-                                text =
-                                    stringResource(
-                                        when (error) {
-                                            InboxRuleValidationError.EMPTY_NAME -> R.string.inbox_rules_editor_validation_name
-                                            InboxRuleValidationError.NO_VALID_CONDITIONS -> R.string.inbox_rules_editor_validation_conditions
-                                            InboxRuleValidationError.NO_ACTIONS -> R.string.inbox_rules_editor_validation_actions
-                                            InboxRuleValidationError.MISSING_MOVE_FOLDER -> R.string.inbox_rules_editor_validation_folder
-                                        },
-                                    ),
-                                style = MaterialTheme.typography.bodySmall,
-                            )
-                        }
-                    }
+                    InboxRuleValidationErrorBanner(
+                        message =
+                            stringResource(
+                                when (error) {
+                                    InboxRuleValidationError.EMPTY_NAME -> R.string.inbox_rules_editor_validation_name
+                                    InboxRuleValidationError.NO_VALID_CONDITIONS -> R.string.inbox_rules_editor_validation_conditions
+                                    InboxRuleValidationError.NO_ACTIONS -> R.string.inbox_rules_editor_validation_actions
+                                    InboxRuleValidationError.MISSING_MOVE_FOLDER -> R.string.inbox_rules_editor_validation_folder
+                                },
+                            ),
+                    )
                 }
 
                 // Rule name
@@ -455,28 +439,9 @@ fun InboxRuleEditorScreen(
 
                     if (draft.moveToFolderEnabled) {
                         if (hasBrokenSelectedFolder) {
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = MaterialTheme.colorScheme.errorContainer,
-                                contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.WarningAmber,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                    Text(
-                                        text = stringResource(R.string.inbox_rules_missing_folder_warning),
-                                        style = MaterialTheme.typography.bodySmall,
-                                    )
-                                }
-                            }
+                            InboxRuleMissingFolderWarningBanner(
+                                message = stringResource(R.string.inbox_rules_missing_folder_warning),
+                            )
                         }
 
                         var folderMenuExpanded by remember { mutableStateOf(false) }
@@ -575,9 +540,11 @@ fun InboxRuleEditorScreen(
 
                 // Options section
                 EditorSectionCard(title = stringResource(R.string.inbox_rules_editor_options_section)) {
-                    Row(
+                    SemanticToggleRow(
+                        checked = draft.stopProcessing,
+                        onCheckedChange = { checked -> draft = draft.copy(stopProcessing = checked) },
+                        role = Role.Switch,
                         modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
@@ -592,10 +559,6 @@ fun InboxRuleEditorScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        Switch(
-                            checked = draft.stopProcessing,
-                            onCheckedChange = { checked -> draft = draft.copy(stopProcessing = checked) },
-                        )
                     }
 
                     if (ruleId == null) {
@@ -633,7 +596,71 @@ fun InboxRuleEditorScreen(
 }
 
 @Composable
-private fun EditorSectionCard(
+internal fun InboxRuleValidationErrorBanner(
+    message: String,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.errorContainer,
+        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .politeLiveRegion(mergeDescendants = true),
+    ) {
+        Row(
+            modifier = Modifier.padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.WarningAmber,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+            )
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+    }
+}
+
+@Composable
+internal fun InboxRuleMissingFolderWarningBanner(
+    message: String,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.errorContainer,
+        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .politeLiveRegion(mergeDescendants = true),
+    ) {
+        Row(
+            modifier = Modifier.padding(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.WarningAmber,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+            )
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+    }
+}
+
+@Composable
+internal fun EditorSectionCard(
     title: String,
     content: @Composable () -> Unit,
 ) {
@@ -652,6 +679,7 @@ private fun EditorSectionCard(
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.semantics { heading() },
             )
             content()
         }
@@ -744,15 +772,13 @@ private fun ActionToggleRow(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
 ) {
-    Row(
+    SemanticToggleRow(
+        checked = checked,
+        onCheckedChange = onCheckedChange,
+        role = Role.Checkbox,
         modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Checkbox(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-        )
         Text(
             text = label,
             style = MaterialTheme.typography.bodyMedium,

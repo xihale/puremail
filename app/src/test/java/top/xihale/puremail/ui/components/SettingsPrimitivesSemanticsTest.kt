@@ -38,6 +38,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import top.xihale.puremail.feature.settings.DiagnosticLogExportRow
+import top.xihale.puremail.feature.settings.SYNC_PERIOD_PRESETS
+import top.xihale.puremail.feature.settings.SyncPeriodBottomSheet
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -278,5 +280,42 @@ class SettingsPrimitivesSemanticsTest {
                     "Exporting diagnostic logs…",
                 ),
             )
+    }
+
+    @Test
+    fun syncPeriodBottomSheet_exposesSelectableGroupAndEightRadioButtons() {
+        var selectedDays by mutableIntStateOf(30)
+
+        composeRule.setContent {
+            MaterialTheme {
+                SyncPeriodBottomSheet(
+                    selectedDays = selectedDays,
+                    onSelect = { selectedDays = it },
+                    onDismiss = {},
+                )
+            }
+        }
+
+        composeRule
+            .onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.SelectableGroup))
+            .assertCountEquals(1)
+        composeRule
+            .onAllNodes(isSelectable())
+            .assertCountEquals(SYNC_PERIOD_PRESETS.size)
+
+        composeRule
+            .onNodeWithText("30 days")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
+            .assertIsSelected()
+        composeRule
+            .onNodeWithText("7 days")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
+            .assertIsNotSelected()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
+
+        assertEquals(7, selectedDays)
+        composeRule.onNodeWithText("30 days").assertIsNotSelected()
+        composeRule.onNodeWithText("7 days").assertIsSelected()
     }
 }
