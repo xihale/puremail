@@ -1,6 +1,8 @@
 package top.xihale.puremail.feature.thread
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import top.xihale.puremail.core.Address
@@ -15,6 +17,22 @@ class SenderAuthUiTest {
         val replyTo = listOf(Address(email = "urgent-payouts@external-mail.net"))
 
         assertTrue(hasReplyToMismatch(from = from, replyTo = replyTo))
+        val summary = analyzeReplyToMismatch(from = from, replyTo = replyTo)
+        assertEquals(ReplyToMismatchLevel.CROSS_DOMAIN, summary.level)
+        assertEquals("urgent-payouts@external-mail.net", summary.primaryAddress?.email)
+        assertEquals(0, summary.additionalMismatchCount)
+    }
+
+    @Test
+    fun replyToMismatch_suppressesSameDomainRoutineRouting() {
+        val from = listOf(Address(name = "Acme Receipts", email = "noreply@acme-corp.com"))
+        val replyTo = listOf(Address(name = "Acme Support", email = "support@acme-corp.com"))
+
+        assertFalse(hasReplyToMismatch(from = from, replyTo = replyTo))
+        val summary = analyzeReplyToMismatch(from = from, replyTo = replyTo)
+        assertEquals(ReplyToMismatchLevel.SAME_DOMAIN, summary.level)
+        assertEquals("support@acme-corp.com", summary.primaryAddress?.email)
+        assertEquals(0, summary.additionalMismatchCount)
     }
 
     @Test
@@ -23,6 +41,10 @@ class SenderAuthUiTest {
         val replyTo = listOf(Address(email = "billing@acme-corp.com"))
 
         assertFalse(hasReplyToMismatch(from = from, replyTo = replyTo))
+        val summary = analyzeReplyToMismatch(from = from, replyTo = replyTo)
+        assertEquals(ReplyToMismatchLevel.NONE, summary.level)
+        assertNull(summary.primaryAddress)
+        assertEquals(0, summary.additionalMismatchCount)
     }
 
     @Test
@@ -37,12 +59,88 @@ class SenderAuthUiTest {
                 listId = "dev-list.lists.example.org",
             ),
         )
+        assertEquals(
+            ReplyToMismatchLevel.NONE,
+            classifyReplyToMismatch(
+                from = from,
+                replyTo = replyTo,
+                listId = "dev-list.lists.example.org",
+            ),
+        )
         assertFalse(
             hasReplyToMismatch(
                 from = from,
                 replyTo = replyTo,
                 streamKey = "list:dev-list.lists.example.org",
             ),
+        )
+        assertEquals(
+            ReplyToMismatchLevel.NONE,
+            classifyReplyToMismatch(
+                from = from,
+                replyTo = replyTo,
+                streamKey = "list:dev-list.lists.example.org",
+            ),
+        )
+    }
+
+    @Test
+    fun replyToMismatch_selectsExternalAddressWhenSenderIsListedFirst() {
+        val from = listOf(Address(email = "billing@acme-corp.com"))
+        val replyTo =
+            listOf(
+                Address(email = "billing@acme-corp.com"),
+                Address(email = "urgent-payouts@external-mail.net"),
+            )
+
+        val summary = analyzeReplyToMismatch(from = from, replyTo = replyTo)
+        assertEquals(ReplyToMismatchLevel.CROSS_DOMAIN, summary.level)
+        assertEquals("urgent-payouts@external-mail.net", summary.primaryAddress?.email)
+        assertEquals(0, summary.additionalMismatchCount)
+    }
+
+    @Test
+    fun replyToMismatch_prefersCrossDomainOverSameDomainAndReportsAdditionalCount() {
+        val from = listOf(Address(email = "billing@acme-corp.com"))
+        val replyTo =
+            listOf(
+                Address(email = "billing@acme-corp.com"),
+                Address(email = "support@acme-corp.com"),
+                Address(email = "urgent-payouts@external-mail.net"),
+                Address(email = "audit@other-external.org"),
+            )
+
+        val summary = analyzeReplyToMismatch(from = from, replyTo = replyTo)
+        assertEquals(ReplyToMismatchLevel.CROSS_DOMAIN, summary.level)
+        assertEquals("urgent-payouts@external-mail.net", summary.primaryAddress?.email)
+        assertEquals(2, summary.additionalMismatchCount)
+    }
+
+    @Test
+    fun replyToMismatch_sameDomainMultiAddressCountsAdditionalMismatches() {
+        val from = listOf(Address(email = "noreply@acme-corp.com"))
+        val replyTo =
+            listOf(
+                Address(email = "support@acme-corp.com"),
+                Address(email = "help@acme-corp.com"),
+            )
+
+        val summary = analyzeReplyToMismatch(from = from, replyTo = replyTo)
+        assertEquals(ReplyToMismatchLevel.SAME_DOMAIN, summary.level)
+        assertEquals("support@acme-corp.com", summary.primaryAddress?.email)
+        assertEquals(1, summary.additionalMismatchCount)
+    }
+
+    @Test
+    fun formatMismatchedReplyToTarget_appendsAdditionalCountOnlyWhenPositive() {
+        val primary = Address(email = "urgent-payouts@external-mail.net")
+        assertEquals(
+            "urgent-payouts@external-mail.net",
+            formatMismatchedReplyToTarget(primary, 0) { email, count -> "$email (+$count more)" },
+        )
+        assertEquals(
+            "urgent-payouts@external-mail.net (+2 more)",
+            formatMismatchedReplyToTarget(primary, 2) { email, count -> "$email (+$count more)" },
         )
     }
 

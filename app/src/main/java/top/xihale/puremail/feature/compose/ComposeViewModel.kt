@@ -66,7 +66,8 @@ import top.xihale.puremail.data.TimeFormatPreference
 import top.xihale.puremail.data.buildDraftPayload
 import top.xihale.puremail.data.pruneOrphanedInlineAttachments
 import top.xihale.puremail.feature.inbox.formatFullDateTime
-import top.xihale.puremail.feature.thread.hasReplyToMismatch
+import top.xihale.puremail.feature.thread.ReplyToMismatchLevel
+import top.xihale.puremail.feature.thread.analyzeReplyToMismatch
 import top.xihale.puremail.navigation.RouteLaunchState
 import top.xihale.puremail.util.HtmlPlainText
 import top.xihale.puremail.util.UserFacingErrorMapper
@@ -403,6 +404,9 @@ data class ComposeImageSizeSheetState(
 data class ReplyToRedirectNotice(
     val replyToAddresses: List<Address>,
     val originalFromAddresses: List<Address>,
+    val mismatchLevel: ReplyToMismatchLevel = ReplyToMismatchLevel.CROSS_DOMAIN,
+    val primaryMismatchedAddress: Address? = replyToAddresses.firstOrNull(),
+    val additionalMismatchCount: Int = 0,
 )
 
 @Immutable
@@ -1168,18 +1172,21 @@ class ComposeViewModel(
                                 toList =
                                     (refEmail.replyTo.ifEmpty { refEmail.from })
                                         .distinctBy { it.email.lowercase() }
-                                if (
-                                    hasReplyToMismatch(
+                                val replyToMismatch =
+                                    analyzeReplyToMismatch(
                                         from = refEmail.from,
                                         replyTo = refEmail.replyTo,
                                         listId = refEmail.listId,
                                         streamKey = refEmail.streamKey,
                                     )
-                                ) {
+                                if (replyToMismatch.hasAnyMismatch) {
                                     replyToRedirectNotice =
                                         ReplyToRedirectNotice(
                                             replyToAddresses = toList,
                                             originalFromAddresses = refEmail.from.distinctBy { it.email.lowercase() },
+                                            mismatchLevel = replyToMismatch.level,
+                                            primaryMismatchedAddress = replyToMismatch.primaryAddress,
+                                            additionalMismatchCount = replyToMismatch.additionalMismatchCount,
                                         )
                                 }
                                 subject = prefixSubject(refEmail.subject.orEmpty(), "Re:")
@@ -1197,18 +1204,21 @@ class ComposeViewModel(
                                 inReplyToId = refEmail.id
                                 val primaryTo = refEmail.replyTo.ifEmpty { refEmail.from }
                                 toList = primaryTo.distinctBy { it.email.lowercase() }
-                                if (
-                                    hasReplyToMismatch(
+                                val replyToMismatch =
+                                    analyzeReplyToMismatch(
                                         from = refEmail.from,
                                         replyTo = refEmail.replyTo,
                                         listId = refEmail.listId,
                                         streamKey = refEmail.streamKey,
                                     )
-                                ) {
+                                if (replyToMismatch.hasAnyMismatch) {
                                     replyToRedirectNotice =
                                         ReplyToRedirectNotice(
                                             replyToAddresses = toList,
                                             originalFromAddresses = refEmail.from.distinctBy { it.email.lowercase() },
+                                            mismatchLevel = replyToMismatch.level,
+                                            primaryMismatchedAddress = replyToMismatch.primaryAddress,
+                                            additionalMismatchCount = replyToMismatch.additionalMismatchCount,
                                         )
                                 }
                                 val toEmails = toList.map { it.email.lowercase() }.toSet()
