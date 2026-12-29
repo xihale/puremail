@@ -1315,6 +1315,47 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	_, _ = w.Write(buf.Bytes())
 }
 
+func parsePositiveDurationEnv(name, raw string) (time.Duration, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return 0, nil
+	}
+	d, err := time.ParseDuration(trimmed)
+	if err != nil {
+		return 0, fmt.Errorf("invalid %s %q: %w", name, trimmed, err)
+	}
+	if d <= 0 {
+		return 0, fmt.Errorf("invalid %s %q: duration must be positive", name, trimmed)
+	}
+	return d, nil
+}
+
+func parseIdleWatcherConfig(proxyCfg imap.ProxyConfig, idleRefreshRaw, shortIdleRefreshRaw, shortIdleHostsRaw string) (imap.IDLEWatcher, error) {
+	idleRefresh, err := parsePositiveDurationEnv("IMAP_IDLE_REFRESH", idleRefreshRaw)
+	if err != nil {
+		return imap.IDLEWatcher{}, err
+	}
+	shortIdleRefresh, err := parsePositiveDurationEnv("IMAP_SHORT_IDLE_REFRESH", shortIdleRefreshRaw)
+	if err != nil {
+		return imap.IDLEWatcher{}, err
+	}
+	var shortIdleHosts []string
+	for part := range strings.SplitSeq(shortIdleHostsRaw, ",") {
+		if trimmed := strings.TrimSpace(part); trimmed != "" {
+			shortIdleHosts = append(shortIdleHosts, trimmed)
+		}
+	}
+	if idleRefresh > 0 && shortIdleRefresh == 0 {
+		shortIdleRefresh = min(imap.DefaultShortIdleRefresh, idleRefresh)
+	}
+	return imap.IDLEWatcher{
+		IdleRefresh:      idleRefresh,
+		ShortIdleRefresh: shortIdleRefresh,
+		ShortIdleHosts:   shortIdleHosts,
+		Proxy:            proxyCfg,
+	}, nil
+}
+
 func main() {
 	listenAddr := strings.TrimSpace(os.Getenv("LISTEN_ADDR"))
 	if listenAddr == "" {
@@ -1368,6 +1409,20 @@ func main() {
 		log.Printf("IMAP outbound proxy enabled (hosts=%v, no_proxy=%v)", proxyCfg.ProxyHosts, proxyCfg.NoProxy)
 	}
 
+	idleWatcher, err := parseIdleWatcherConfig(
+		proxyCfg,
+		os.Getenv("IMAP_IDLE_REFRESH"),
+		os.Getenv("IMAP_SHORT_IDLE_REFRESH"),
+		os.Getenv("IMAP_SHORT_IDLE_HOSTS"),
+	)
+	if err != nil {
+		log.Fatalf("init IMAP IDLE refresh config: %v", err)
+	}
+	if idleWatcher.IdleRefresh > 0 || idleWatcher.ShortIdleRefresh > 0 || len(idleWatcher.ShortIdleHosts) > 0 {
+		log.Printf("IMAP IDLE refresh overrides configured (default=%s, short=%s, short_hosts=%v)",
+			idleWatcher.IdleRefresh, idleWatcher.ShortIdleRefresh, idleWatcher.ShortIdleHosts)
+	}
+
 	upProvider := relay.NewUnifiedPushProvider()
 	if upAuthToken := strings.TrimSpace(os.Getenv("UP_AUTH_TOKEN")); upAuthToken != "" {
 		var upAuthHosts []string
@@ -1392,7 +1447,7 @@ func main() {
 		ctx,
 		tokens,
 		encStore,
-		imap.NewManager(imap.IDLEWatcher{Proxy: proxyCfg}),
+		imap.NewManager(idleWatcher),
 		upProvider,
 	)
 	relaySrv.allowUnauth = allowUnauth
