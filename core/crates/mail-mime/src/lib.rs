@@ -13,6 +13,7 @@ use mail_model::{
 };
 use mail_parser::{AddressList, HeaderForm, Message, MessagePart};
 
+mod auth;
 mod charsets;
 mod code_pages;
 mod images;
@@ -107,6 +108,7 @@ pub fn parse_summary(header: &[u8], partial_text: &[u8]) -> ParsedHeaders {
         mailing_list: header_text(&message, "Mailing-List")
             .and_then(|value| normalize_mailing_list(&value)),
         has_calendar,
+        sender_auth: auth::parse_sender_auth(&message),
     }
 }
 
@@ -441,6 +443,7 @@ pub fn render_from_parts(
         attachments,
         unsubscribe: unsubscribe(&header_msg),
         calendar: calendar_text,
+        sender_auth: auth::parse_sender_auth(&header_msg),
     })
 }
 
@@ -528,6 +531,7 @@ fn render_parsed(
         attachments,
         unsubscribe: unsubscribe(message),
         calendar: calendar(message),
+        sender_auth: auth::parse_sender_auth(message),
     };
     (body, decoded_attachments)
 }
@@ -1147,12 +1151,24 @@ pub fn read_message_with_attachments(raw: &[u8]) -> Result<ParsedMessageWithAtta
 }
 
 fn saved_message_from_parsed(message: &Message, body: RenderedBody) -> SavedMessage {
+    let list_id = header_text(message, "List-Id")
+        .and_then(|value| normalize_list_id(&value))
+        .or_else(|| {
+            header_text(message, "Mailing-List").and_then(|value| normalize_mailing_list(&value))
+        });
+    let sender_auth = body
+        .sender_auth
+        .clone()
+        .or_else(|| auth::parse_sender_auth(message));
     SavedMessage {
         subject: message.subject().map(str::to_owned).unwrap_or_default(),
         from: addresses(message.from()),
         to: addresses(message.to()),
         cc: addresses(message.cc()),
+        reply_to: addresses(message.reply_to()),
+        list_id,
         date: message.date().map(|date| date.to_timestamp() * 1000),
+        sender_auth,
         body,
     }
 }
@@ -1191,7 +1207,10 @@ fn tnef_message_with_attachments(tnef: tnef::Tnef) -> Result<ParsedMessageWithAt
             from: Vec::new(),
             to: Vec::new(),
             cc: Vec::new(),
+            reply_to: Vec::new(),
+            list_id: None,
             date: None,
+            sender_auth: None,
             body: RenderedBody {
                 html: None,
                 text: String::new(),
@@ -1200,6 +1219,7 @@ fn tnef_message_with_attachments(tnef: tnef::Tnef) -> Result<ParsedMessageWithAt
                 attachments,
                 unsubscribe: None,
                 calendar: None,
+                sender_auth: None,
             },
         },
         attachments: decoded_attachments,

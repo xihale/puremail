@@ -947,6 +947,7 @@ fn newsletter(fixture: &Fixture, unsubscribe: Unsubscribe) -> i64 {
                 attachments: vec![],
                 unsubscribe: Some(unsubscribe),
                 calendar: None,
+                sender_auth: None,
             },
         )
         .unwrap();
@@ -1127,6 +1128,7 @@ fn unsubscribe_reads_only_unsubscribe_metadata_without_loading_body() {
                     one_click: false,
                 }),
                 calendar: None,
+                sender_auth: None,
             },
         )
         .unwrap();
@@ -1642,6 +1644,7 @@ fn cached_body_reads_do_not_wait_on_store_writer_lock() {
         attachments: vec![],
         unsubscribe: None,
         calendar: None,
+        sender_auth: None,
     };
     fixture.engine.store.save_body(email_id, &body).unwrap();
     // Make last_accessed_at stale (> 1h) so a body touch is eligible.
@@ -1733,6 +1736,7 @@ fn deferred_body_touch_persists_within_flush_window_and_respects_cooldown() {
         attachments: vec![],
         unsubscribe: None,
         calendar: None,
+        sender_auth: None,
     };
     fixture.engine.store.save_body(email_id, &body).unwrap();
 
@@ -1856,6 +1860,7 @@ fn deferred_body_touch_flushes_on_engine_drop() {
                     attachments: vec![],
                     unsubscribe: None,
                     calendar: None,
+                    sender_auth: None,
                 },
             )
             .unwrap();

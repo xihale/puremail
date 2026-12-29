@@ -2059,6 +2059,15 @@ internal fun MessageCard(
                 }
 
                 // Expandable recipient details (borderless inner tonal well inside paper card)
+                val effectiveSenderAuth = email.senderAuth ?: body?.senderAuth
+                val isReplyToMismatch =
+                    hasReplyToMismatch(
+                        from = email.from,
+                        replyTo = email.replyTo,
+                        listId = email.listId,
+                        streamKey = email.streamKey,
+                    )
+                val isSenderAuthFailed = hasSenderAuthFailure(effectiveSenderAuth)
                 AnimatedVisibility(
                     visible = showRecipients,
                     enter = PureMailMotion.expandEnter(),
@@ -2081,6 +2090,12 @@ internal fun MessageCard(
                                 label = stringResource(R.string.thread_header_from),
                                 value = formatAddressList(email.from),
                             )
+                            if (email.replyTo.isNotEmpty()) {
+                                ReplyToHeaderRow(
+                                    replyTo = email.replyTo,
+                                    isMismatch = isReplyToMismatch,
+                                )
+                            }
                             if (email.to.isNotEmpty()) {
                                 HeaderDetailRow(
                                     label = stringResource(R.string.thread_header_to),
@@ -2104,6 +2119,9 @@ internal fun MessageCard(
                                 value = fullTimestamp,
                                 tabular = true,
                             )
+                            if (effectiveSenderAuth != null) {
+                                SenderAuthHeaderRows(senderAuth = effectiveSenderAuth)
+                            }
                             Spacer(modifier = Modifier.height(OpenMailboxSpacing.xs))
                             Row(
                                 modifier =
@@ -2157,6 +2175,22 @@ internal fun MessageCard(
                             }
                         }
                     }
+                }
+
+                // Inline sender authentication / Reply-To mismatch warning strip
+                if (isSenderAuthFailed || isReplyToMismatch) {
+                    SenderSecurityWarningStrip(
+                        from = email.from,
+                        replyTo = email.replyTo,
+                        authFailed = isSenderAuthFailed,
+                        replyToMismatch = isReplyToMismatch,
+                        detailsExpanded = showRecipients,
+                        onToggleDetails = { showRecipients = !showRecipients },
+                        modifier =
+                            Modifier
+                                .padding(horizontal = 14.dp)
+                                .padding(bottom = OpenMailboxSpacing.xs),
+                    )
                 }
 
                 // Lightweight inner utility strip (borderless tonal well inside paper card)
@@ -3466,7 +3500,7 @@ internal fun HeaderDetailRow(
                     lineHeight = 18.sp,
                 ),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.width(52.dp),
+            modifier = Modifier.width(68.dp),
         )
         Text(
             text = value,
