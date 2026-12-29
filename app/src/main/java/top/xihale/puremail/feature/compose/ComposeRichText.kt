@@ -1630,6 +1630,39 @@ object ComposeRichText {
     private fun toggleStarDelimiter(
         value: TextFieldValue,
         delim: String,
+    ): TextFieldValue =
+        toggleInlineDelimiter(
+            value = value,
+            delim = delim,
+            isExactEmptyPair = { text, cursor ->
+                hasOuterDelimiter(text, cursor, cursor, delim) &&
+                    hasStarDelimiterParity(text, cursor, cursor, delim)
+            },
+            hasOuter = { text, start, end ->
+                hasStarDelimiterParity(text, start, end, delim)
+            },
+        )
+
+    private fun toggleSymmetricDelimiter(
+        value: TextFieldValue,
+        delim: String,
+    ): TextFieldValue =
+        toggleInlineDelimiter(
+            value = value,
+            delim = delim,
+            isExactEmptyPair = { text, cursor ->
+                hasOuterDelimiter(text, cursor, cursor, delim)
+            },
+            hasOuter = { text, start, end ->
+                hasOuterDelimiter(text, start, end, delim)
+            },
+        )
+
+    private inline fun toggleInlineDelimiter(
+        value: TextFieldValue,
+        delim: String,
+        isExactEmptyPair: (text: String, cursor: Int) -> Boolean,
+        hasOuter: (text: String, start: Int, end: Int) -> Boolean,
     ): TextFieldValue {
         val text = value.text
         val start = value.selection.min.coerceIn(0, text.length)
@@ -1637,15 +1670,7 @@ object ComposeRichText {
         val dLen = delim.length
 
         if (start == end) {
-            val beforeOk = start >= dLen && text.substring(start - dLen, start) == delim
-            val afterOk = start + dLen <= text.length && text.substring(start, start + dLen) == delim
-            val isExactEmptyPair =
-                if (delim == "*") {
-                    beforeOk && afterOk && countLeadingChar(text, start, '*') % 2 == 1 && countTrailingChar(text, start, '*') % 2 == 1
-                } else {
-                    beforeOk && afterOk && countLeadingChar(text, start, '*') >= 2 && countTrailingChar(text, start, '*') >= 2
-                }
-            if (isExactEmptyPair) {
+            if (isExactEmptyPair(text, start)) {
                 val updated = text.removeRange(start - dLen, start + dLen)
                 return TextFieldValue(updated, TextRange(start - dLen))
             }
@@ -1663,15 +1688,7 @@ object ComposeRichText {
         if (selected.contains('\n')) {
             return toggleDelimiterMultiline(text, start, end, selected, delim)
         }
-        val leadingStars = countLeadingChar(text, start, '*')
-        val trailingStars = countTrailingChar(text, end, '*')
-        val hasOuter =
-            if (delim == "*") {
-                leadingStars % 2 == 1 && trailingStars % 2 == 1
-            } else {
-                leadingStars >= 2 && trailingStars >= 2
-            }
-        if (hasOuter) {
+        if (hasOuter(text, start, end)) {
             val updated =
                 buildString(text.length - dLen * 2) {
                     append(text, 0, start - dLen)
@@ -1703,71 +1720,32 @@ object ComposeRichText {
         return TextFieldValue(updated, TextRange(start + dLen, end + dLen))
     }
 
-    private fun toggleSymmetricDelimiter(
-        value: TextFieldValue,
+    private fun hasOuterDelimiter(
+        text: String,
+        start: Int,
+        end: Int,
         delim: String,
-    ): TextFieldValue {
-        val text = value.text
-        val start = value.selection.min.coerceIn(0, text.length)
-        val end = value.selection.max.coerceIn(0, text.length)
+    ): Boolean {
         val dLen = delim.length
+        return start >= dLen &&
+            end + dLen <= text.length &&
+            text.substring(start - dLen, start) == delim &&
+            text.substring(end, end + dLen) == delim
+    }
 
-        if (start == end) {
-            val beforeOk = start >= dLen && text.substring(start - dLen, start) == delim
-            val afterOk = start + dLen <= text.length && text.substring(start, start + dLen) == delim
-            if (beforeOk && afterOk) {
-                val updated = text.removeRange(start - dLen, start + dLen)
-                return TextFieldValue(updated, TextRange(start - dLen))
-            }
-            val updated =
-                buildString(text.length + dLen * 2) {
-                    append(text, 0, start)
-                    append(delim)
-                    append(delim)
-                    append(text, start, text.length)
-                }
-            return TextFieldValue(updated, TextRange(start + dLen))
+    private fun hasStarDelimiterParity(
+        text: String,
+        start: Int,
+        end: Int,
+        delim: String,
+    ): Boolean {
+        val leadingStars = countLeadingChar(text, start, '*')
+        val trailingStars = countTrailingChar(text, end, '*')
+        return if (delim == "*") {
+            leadingStars % 2 == 1 && trailingStars % 2 == 1
+        } else {
+            leadingStars >= 2 && trailingStars >= 2
         }
-
-        val selected = text.substring(start, end)
-        if (selected.contains('\n')) {
-            return toggleDelimiterMultiline(text, start, end, selected, delim)
-        }
-        val hasOuter =
-            start >= dLen &&
-                end + dLen <= text.length &&
-                text.substring(start - dLen, start) == delim &&
-                text.substring(end, end + dLen) == delim
-        if (hasOuter) {
-            val updated =
-                buildString(text.length - dLen * 2) {
-                    append(text, 0, start - dLen)
-                    append(selected)
-                    append(text, end + dLen, text.length)
-                }
-            return TextFieldValue(updated, TextRange(start - dLen, end - dLen))
-        }
-
-        if (selected.length >= dLen * 2 && selected.startsWith(delim) && selected.endsWith(delim)) {
-            val inner = selected.substring(dLen, selected.length - dLen)
-            val updated =
-                buildString(text.length - dLen * 2) {
-                    append(text, 0, start)
-                    append(inner)
-                    append(text, end, text.length)
-                }
-            return TextFieldValue(updated, TextRange(start, start + inner.length))
-        }
-
-        val updated =
-            buildString(text.length + dLen * 2) {
-                append(text, 0, start)
-                append(delim)
-                append(selected)
-                append(delim)
-                append(text, end, text.length)
-            }
-        return TextFieldValue(updated, TextRange(start + dLen, end + dLen))
     }
 
     private fun toggleDelimiterMultiline(
@@ -1819,23 +1797,9 @@ object ComposeRichText {
             else -> body.length > delim.length * 2 && body.startsWith(delim) && body.endsWith(delim)
         }
 
-    private fun toggleBulletList(value: TextFieldValue): TextFieldValue {
-        val text = value.text
-        val start = value.selection.min.coerceIn(0, text.length)
-        val end = value.selection.max.coerceIn(0, text.length)
-
-        val lineStart =
-            text
-                .lastIndexOf('\n', (start - 1).coerceAtLeast(0))
-                .let { if (it < 0 || start == 0) 0 else it + 1 }
-        val lineEnd = text.indexOf('\n', end).let { if (it < 0) text.length else it }
-
-        val block = text.substring(lineStart, lineEnd)
-        val lines = block.split('\n')
-        val allBulleted = lines.all { it.startsWith("- ") }
-
-        val newLines =
-            if (allBulleted) {
+    private fun toggleBulletList(value: TextFieldValue): TextFieldValue =
+        toggleListLines(value) { lines ->
+            if (lines.all { it.startsWith("- ") }) {
                 lines.map { it.removePrefix("- ") }
             } else {
                 lines.map { line ->
@@ -1843,25 +1807,24 @@ object ComposeRichText {
                     if (withoutNumber.startsWith("- ")) withoutNumber else "- $withoutNumber"
                 }
             }
-        val replacedBlock = newLines.joinToString("\n")
-        val updated =
-            buildString(text.length - block.length + replacedBlock.length) {
-                append(text, 0, lineStart)
-                append(replacedBlock)
-                append(text, lineEnd, text.length)
-            }
-        val delta = replacedBlock.length - block.length
-        val newCursor =
-            if (start == end) {
-                (start + delta).coerceIn(lineStart, updated.length)
-            } else {
-                (end + delta).coerceIn(lineStart, updated.length)
-            }
-        val newStart = if (start == end) newCursor else lineStart
-        return TextFieldValue(updated, TextRange(newStart, newCursor))
-    }
+        }
 
-    private fun toggleNumberedList(value: TextFieldValue): TextFieldValue {
+    private fun toggleNumberedList(value: TextFieldValue): TextFieldValue =
+        toggleListLines(value) { lines ->
+            if (lines.all { NUMBERED_LINE_PREFIX_REGEX.containsMatchIn(it) }) {
+                lines.map { NUMBERED_LINE_PREFIX_REGEX.replaceFirst(it, "") }
+            } else {
+                lines.mapIndexed { idx, line ->
+                    val stripped = NUMBERED_LINE_PREFIX_REGEX.replaceFirst(line.removePrefix("- "), "")
+                    "${idx + 1}. $stripped"
+                }
+            }
+        }
+
+    private inline fun toggleListLines(
+        value: TextFieldValue,
+        transformLines: (List<String>) -> List<String>,
+    ): TextFieldValue {
         val text = value.text
         val start = value.selection.min.coerceIn(0, text.length)
         val end = value.selection.max.coerceIn(0, text.length)
@@ -1873,19 +1836,7 @@ object ComposeRichText {
         val lineEnd = text.indexOf('\n', end).let { if (it < 0) text.length else it }
 
         val block = text.substring(lineStart, lineEnd)
-        val lines = block.split('\n')
-        val allNumbered = lines.all { NUMBERED_LINE_PREFIX_REGEX.containsMatchIn(it) }
-
-        val newLines =
-            if (allNumbered) {
-                lines.map { NUMBERED_LINE_PREFIX_REGEX.replaceFirst(it, "") }
-            } else {
-                lines.mapIndexed { idx, line ->
-                    val stripped = NUMBERED_LINE_PREFIX_REGEX.replaceFirst(line.removePrefix("- "), "")
-                    "${idx + 1}. $stripped"
-                }
-            }
-        val replacedBlock = newLines.joinToString("\n")
+        val replacedBlock = transformLines(block.split('\n')).joinToString("\n")
         val updated =
             buildString(text.length - block.length + replacedBlock.length) {
                 append(text, 0, lineStart)

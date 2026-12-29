@@ -9,6 +9,7 @@
     <string name="widget_locked_title">PureMail Locked</string>
     <string name="widget_locked_subtitle">Tap to unlock</string>
     <string name="widget_empty_title">Inbox is quiet</string>
+    <string name="widget_empty_folder_title">Folder is empty</string>
     <string name="widget_empty_subtitle">No recent messages to show</string>
     <string name="widget_no_accounts_title">Add an email account</string>
     <string name="widget_no_accounts_subtitle">Tap to set up PureMail</string>
@@ -16,6 +17,7 @@
     <string name="widget_unknown_sender">Unknown sender</string>
     <string name="widget_error_fallback">Unable to load PureMail widget</string>
     <string name="widget_load_error_title">Couldn\'t load inbox</string>
+    <string name="widget_load_error_folder_title">Couldn\'t load folder</string>
     <string name="widget_load_error_subtitle">Check your connection or try again</string>
     <string name="widget_action_retry">Retry</string>
     <string name="widget_status_offline">Offline · Showing cached mail</string>
@@ -28,6 +30,10 @@
     <string name="widget_config_label_field">Widget label</string>
     <string name="widget_config_save">Save widget</string>
     <string name="widget_config_close">Close</string>
+    <string name="widget_config_deleted_folder_notice">Previous folder was removed. Reset to All Inboxes.</string>
+    <string name="widget_config_dismiss_notice">Dismiss notice</string>
+    <string name="widget_config_save_error">Couldn\'t save widget settings. Try again.</string>
+    <string name="widget_config_preview_loading">Loading preview…</string>
     <string name="widget_config_no_accounts_title">No email accounts yet</string>
     <string name="widget_config_no_accounts_subtitle">Add an account in PureMail to pin a specific inbox or folder.</string>
     <string name="widget_config_open_puremail">Open PureMail</string>

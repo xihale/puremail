@@ -66,7 +66,8 @@ import top.xihale.puremail.data.TimeFormatPreference
 import top.xihale.puremail.data.buildDraftPayload
 import top.xihale.puremail.data.pruneOrphanedInlineAttachments
 import top.xihale.puremail.feature.inbox.formatFullDateTime
-import top.xihale.puremail.feature.thread.hasReplyToMismatch
+import top.xihale.puremail.feature.thread.ReplyToMismatchLevel
+import top.xihale.puremail.feature.thread.analyzeReplyToMismatch
 import top.xihale.puremail.navigation.RouteLaunchState
 import top.xihale.puremail.util.HtmlPlainText
 import top.xihale.puremail.util.UserFacingErrorMapper
@@ -395,14 +396,15 @@ data class ComposeImageSizeSheetState(
     val selectedPreset: ComposeImageSizePreset,
     val recommendedPreset: ComposeImageSizePreset?,
     val options: List<ComposeImageSizeOption>,
-    val isOverLimitRecovery: Boolean,
-    val isComputing: Boolean = false,
 )
 
 @Immutable
 data class ReplyToRedirectNotice(
     val replyToAddresses: List<Address>,
     val originalFromAddresses: List<Address>,
+    val mismatchLevel: ReplyToMismatchLevel = ReplyToMismatchLevel.CROSS_DOMAIN,
+    val primaryMismatchedAddress: Address? = replyToAddresses.firstOrNull(),
+    val additionalMismatchCount: Int = 0,
 )
 
 @Immutable
@@ -434,7 +436,6 @@ data class ComposeUiState(
     val blocks: List<ComposeBlock> = listOf(ComposeBlock.Text(id = INITIAL_TEXT_BLOCK_ID)),
     val activeTextBlockId: String = INITIAL_TEXT_BLOCK_ID,
     val signature: String = "",
-    val signatureEditedManually: Boolean = false,
     val signaturePlacement: SignaturePlacement = SignaturePlacement.ABOVE_QUOTE,
     val includeSentFromFooter: Boolean = false,
     val quotedText: String? = null,
@@ -443,7 +444,6 @@ data class ComposeUiState(
     val stagingAttachments: List<StagingAttachment> = emptyList(),
     val imageSizePreset: ComposeImageSizePreset = ComposeImageSizePreset.ACTUAL,
     val imageSizeSheetState: ComposeImageSizeSheetState? = null,
-    val isApplyingImageSizePreset: Boolean = false,
     val missingAttachmentNames: List<String> = emptyList(),
     val isRetryingAttachments: Boolean = false,
     val inReplyToEmailId: String? = null,
@@ -502,6 +502,10 @@ data class ComposeUiState(
         get() = activeTextBlock.value
     val isStagingAttachments: Boolean
         get() = stagingAttachments.isNotEmpty() || hasPendingInlineImages
+    val isEvaluatingOverLimitRecovery: Boolean
+        get() = imageSizeSheetState?.isOverLimitRecovery == true
+    val isProcessingAttachments: Boolean
+        get() = isStagingAttachments || isApplyingImageSizePreset || isEvaluatingOverLimitRecovery
     val isAttachmentsOverLimit: Boolean
         get() = totalAttachmentBytes > MAX_COMPOSE_ATTACHMENT_BYTES
     val isAutosaveBlockedByMissingAttachments: Boolean
@@ -853,8 +857,6 @@ class ComposeViewModel(
                         ?.let { runCatching { SignaturePlacement.valueOf(it) }.getOrNull() }
                         ?: restoredIdentity?.signaturePlacement
                         ?: SignaturePlacement.ABOVE_QUOTE
-                val signatureEditedManually =
-                    savedStateHandle.get<Boolean>(KEY_SIGNATURE_EDITED_MANUALLY) ?: false
                 val signature =
                     savedStateHandle.get<String>(KEY_SIGNATURE)
                         ?: if (isEditDraft || outboxOpId != null) {
@@ -931,7 +933,6 @@ class ComposeViewModel(
                         blocks = restoredBlocks,
                         activeTextBlockId = restoredActiveBlockId(restoredActiveTextBlock),
                         signature = signature,
-                        signatureEditedManually = signatureEditedManually,
                         signaturePlacement = restoredPlacement,
                         includeSentFromFooter = includeFooter,
                         quotedText = quotedText,
@@ -1168,18 +1169,21 @@ class ComposeViewModel(
                                 toList =
                                     (refEmail.replyTo.ifEmpty { refEmail.from })
                                         .distinctBy { it.email.lowercase() }
-                                if (
-                                    hasReplyToMismatch(
+                                val replyToMismatch =
+                                    analyzeReplyToMismatch(
                                         from = refEmail.from,
                                         replyTo = refEmail.replyTo,
                                         listId = refEmail.listId,
                                         streamKey = refEmail.streamKey,
                                     )
-                                ) {
+                                if (replyToMismatch.hasAnyMismatch) {
                                     replyToRedirectNotice =
                                         ReplyToRedirectNotice(
                                             replyToAddresses = toList,
                                             originalFromAddresses = refEmail.from.distinctBy { it.email.lowercase() },
+                                            mismatchLevel = replyToMismatch.level,
+                                            primaryMismatchedAddress = replyToMismatch.primaryAddress,
+                                            additionalMismatchCount = replyToMismatch.additionalMismatchCount,
                                         )
                                 }
                                 subject = prefixSubject(refEmail.subject.orEmpty(), "Re:")
@@ -1197,18 +1201,21 @@ class ComposeViewModel(
                                 inReplyToId = refEmail.id
                                 val primaryTo = refEmail.replyTo.ifEmpty { refEmail.from }
                                 toList = primaryTo.distinctBy { it.email.lowercase() }
-                                if (
-                                    hasReplyToMismatch(
+                                val replyToMismatch =
+                                    analyzeReplyToMismatch(
                                         from = refEmail.from,
                                         replyTo = refEmail.replyTo,
                                         listId = refEmail.listId,
                                         streamKey = refEmail.streamKey,
                                     )
-                                ) {
+                                if (replyToMismatch.hasAnyMismatch) {
                                     replyToRedirectNotice =
                                         ReplyToRedirectNotice(
                                             replyToAddresses = toList,
                                             originalFromAddresses = refEmail.from.distinctBy { it.email.lowercase() },
+                                            mismatchLevel = replyToMismatch.level,
+                                            primaryMismatchedAddress = replyToMismatch.primaryAddress,
+                                            additionalMismatchCount = replyToMismatch.additionalMismatchCount,
                                         )
                                 }
                                 val toEmails = toList.map { it.email.lowercase() }.toSet()
@@ -1681,25 +1688,6 @@ class ComposeViewModel(
         onDraftContentMutated()
     }
 
-    fun updateSignature(signature: String) {
-        _uiState.update { current ->
-            if (current.signature == signature && current.signatureEditedManually) {
-                current
-            } else {
-                current.copy(
-                    signature = signature,
-                    signatureEditedManually = true,
-                    hasUnsavedChanges = true,
-                    draftSaveStatus = clearedDraftSaveStatus(current.draftSaveStatus),
-                    error = null,
-                    errorResId = null,
-                    errorArg = null,
-                )
-            }
-        }
-        onDraftContentMutated()
-    }
-
     fun setShowCcBcc(show: Boolean) {
         _uiState.update { it.copy(showCcBcc = show) }
         persistState(_uiState.value)
@@ -1922,12 +1910,6 @@ class ComposeViewModel(
         }
         if (switched) {
             onDraftContentMutated()
-        }
-    }
-
-    fun dismissReplyToRedirectNotice() {
-        _uiState.update { state ->
-            if (state.replyToRedirectNotice == null) state else state.copy(replyToRedirectNotice = null)
         }
     }
 
@@ -3796,8 +3778,6 @@ class ComposeViewModel(
                         selectedPreset = selectedPreset,
                         recommendedPreset = currentRecommended,
                         options = initialOptions,
-                        isOverLimitRecovery = isRecovery,
-                        isComputing = initialOptions.any { opt -> opt.isEstimated },
                     ),
             )
         }
@@ -3827,7 +3807,6 @@ class ComposeViewModel(
                                 selectedPreset = if (isRecovery && recommended != null) recommended else sheet.selectedPreset,
                                 recommendedPreset = recommended,
                                 options = exactOptions,
-                                isComputing = false,
                             ),
                     )
                 }
@@ -3850,12 +3829,7 @@ class ComposeViewModel(
         imageSizeApplyJob?.cancel()
 
         val records = collectCompressibleRecords(compressibleAttachments, state.attachmentSizes, pendingSnapshot)
-        _uiState.update {
-            it.copy(
-                imageSizeSheetState = null,
-                isApplyingImageSizePreset = true,
-            )
-        }
+        _uiState.update { it.copy(imageSizeSheetState = null) }
 
         imageSizeApplyJob =
             viewModelScope.launch {
@@ -3902,7 +3876,6 @@ class ComposeViewModel(
 
                 val newTotalBytes = updatedAttachments.sumOf { updatedSizes[it.path] ?: 0L }
                 if (newTotalBytes > MAX_COMPOSE_ATTACHMENT_BYTES) {
-                    _uiState.update { it.copy(isApplyingImageSizePreset = false) }
                     if (pendingOverLimitImages.isNotEmpty()) {
                         evaluateOverLimitRecovery()
                     }
@@ -3920,7 +3893,6 @@ class ComposeViewModel(
                         attachmentSizes = updatedSizes,
                         imageSizePreset = preset,
                         imageSizeSheetState = null,
-                        isApplyingImageSizePreset = false,
                         hasUnsavedChanges = true,
                         draftSaveStatus = clearedDraftSaveStatus(current.draftSaveStatus),
                         error = if (clearLimitError) null else current.error,
@@ -3964,19 +3936,41 @@ class ComposeViewModel(
     }
 
     private fun evaluateOverLimitRecovery() {
+        val state = _uiState.value
+        val compressibleAttachments =
+            state.regularAttachments.filter {
+                ComposeImageCompressor.isCompressibleImageAttachment(it.filename, it.mimeType)
+            }
+        val pendingSnapshot = pendingOverLimitImages.values.toList()
+        if (pendingSnapshot.isEmpty()) return
+
+        val records = collectCompressibleRecords(compressibleAttachments, state.attachmentSizes, pendingSnapshot)
+        val nonCompressibleBytes = computeNonCompressibleBytes(state)
+        val initialOptions =
+            buildInitialImageSizeOptions(
+                records = records,
+                nonCompressibleBytes = nonCompressibleBytes,
+            )
+        val initialRecommended = findLargestFittingCompressedPreset(initialOptions)
+        val initialSelected = initialRecommended ?: ComposeImageSizePreset.SMALL
+
+        _uiState.update { current ->
+            current.copy(
+                imageSizeSheetState =
+                    ComposeImageSizeSheetState(
+                        photoCount = records.size,
+                        selectedPreset = initialSelected,
+                        recommendedPreset = initialRecommended,
+                        options = initialOptions,
+                        isOverLimitRecovery = true,
+                        isComputing = true,
+                    ),
+            )
+        }
+
         imageSizeComputationJob?.cancel()
         imageSizeComputationJob =
             viewModelScope.launch {
-                val state = _uiState.value
-                val compressibleAttachments =
-                    state.regularAttachments.filter {
-                        ComposeImageCompressor.isCompressibleImageAttachment(it.filename, it.mimeType)
-                    }
-                val pendingSnapshot = pendingOverLimitImages.values.toList()
-                if (pendingSnapshot.isEmpty()) return@launch
-
-                val records = collectCompressibleRecords(compressibleAttachments, state.attachmentSizes, pendingSnapshot)
-                val nonCompressibleBytes = computeNonCompressibleBytes(state)
                 val exactOptions =
                     withContext(ioDispatcher) {
                         computeExactImageSizeOptions(
@@ -4027,15 +4021,14 @@ class ComposeViewModel(
                 }
 
                 _uiState.update { current ->
+                    val sheet = current.imageSizeSheetState ?: return@update current
                     current.copy(
                         imageSizeSheetState =
-                            ComposeImageSizeSheetState(
+                            sheet.copy(
                                 photoCount = records.size,
                                 selectedPreset = recommended,
                                 recommendedPreset = recommended,
                                 options = exactOptions,
-                                isOverLimitRecovery = true,
-                                isComputing = false,
                             ),
                     )
                 }
@@ -4517,7 +4510,7 @@ class ComposeViewModel(
         if (!isInitialized ||
             current.status !is ComposeStatus.Editing ||
             current.isAutosaveBlockedByMissingAttachments ||
-            current.isStagingAttachments
+            current.isProcessingAttachments
         ) {
             return
         }
@@ -4703,7 +4696,7 @@ class ComposeViewModel(
                     )
                     val state = _uiState.value
                     if (!isInitialized || state.status !is ComposeStatus.Editing) break
-                    if (state.isAutosaveBlockedByMissingAttachments || state.isStagingAttachments) break
+                    if (state.isAutosaveBlockedByMissingAttachments || state.isProcessingAttachments) break
                     val accountId = state.selectedAccountId ?: break
                     if (state.error != null) break
                     if (state.isAttachmentsOverLimit) break
@@ -4849,7 +4842,13 @@ class ComposeViewModel(
      * Returns the validated account ID if ready, or `null` after populating the inline error state.
      */
     private fun validateReadyToSend(): String? {
-        if (_uiState.value.isSubmitting || _uiState.value.isLoading || _uiState.value.isStagingAttachments) return null
+        if (_uiState.value.isSubmitting ||
+            _uiState.value.isLoading ||
+            _uiState.value.isProcessingAttachments ||
+            pendingOverLimitImages.isNotEmpty()
+        ) {
+            return null
+        }
         if (!commitPendingInputs()) return null
         val state = _uiState.value
         val accountId = state.selectedAccountId
@@ -4893,7 +4892,7 @@ class ComposeViewModel(
 
     private fun shouldPromptForgottenAttachment(state: ComposeUiState): Boolean =
         state.attachments.isEmpty() &&
-            !state.isStagingAttachments &&
+            !state.isProcessingAttachments &&
             hasForgottenAttachmentCue(state.subject, state.body)
 
     /**
@@ -4952,7 +4951,11 @@ class ComposeViewModel(
         _uiState.update { it.copy(pendingForgottenAttachmentAction = null) }
         when (pending) {
             PendingForgottenAttachmentAction.SEND -> {
-                send(ignoreForgottenAttachment = true)
+                sendInternal(
+                    ignoreUnresolvedPlaceholders = false,
+                    ignoreForgottenAttachment = true,
+                    ignoreSendConfirmation = true,
+                )
             }
 
             PendingForgottenAttachmentAction.SCHEDULE_SEND -> {
@@ -5124,6 +5127,7 @@ class ComposeViewModel(
                 sendInternal(
                     ignoreUnresolvedPlaceholders = true,
                     ignoreForgottenAttachment = false,
+                    ignoreSendConfirmation = true,
                 )
             }
 
@@ -5179,7 +5183,7 @@ class ComposeViewModel(
         ignoreForgottenAttachment: Boolean,
         ignoreSendConfirmation: Boolean = false,
     ) {
-        if (_uiState.value.isStagingAttachments) return
+        if (_uiState.value.isProcessingAttachments || pendingOverLimitImages.isNotEmpty()) return
         autosaveJob?.cancel()
         val accountId = validateReadyToSend() ?: return
         val followUpAtMillis = _uiState.value.followUpAtMillis
@@ -5374,7 +5378,7 @@ class ComposeViewModel(
         scheduledAtMillis: Long,
         ignoreUnresolvedPlaceholders: Boolean,
     ) {
-        if (_uiState.value.isStagingAttachments) return
+        if (_uiState.value.isProcessingAttachments || pendingOverLimitImages.isNotEmpty()) return
         autosaveJob?.cancel()
         val accountId = validateReadyToSend() ?: return
         if (scheduledAtMillis <= System.currentTimeMillis()) {
@@ -5502,8 +5506,14 @@ class ComposeViewModel(
         )
 
     fun saveDraft() {
+        if (_uiState.value.isSubmitting ||
+            _uiState.value.isLoading ||
+            _uiState.value.isProcessingAttachments ||
+            pendingOverLimitImages.isNotEmpty()
+        ) {
+            return
+        }
         autosaveJob?.cancel()
-        if (_uiState.value.isSubmitting || _uiState.value.isLoading) return
         if (!commitPendingInputs()) return
         val state = _uiState.value
         val accountId = state.selectedAccountId
@@ -5709,7 +5719,6 @@ class ComposeViewModel(
         savedStateHandle[KEY_IN_REPLY_TO_EMAIL_ID] = state.inReplyToEmailId
         savedStateHandle[KEY_QUOTED_TEXT] = state.quotedText
         savedStateHandle[KEY_SIGNATURE] = state.signature
-        savedStateHandle[KEY_SIGNATURE_EDITED_MANUALLY] = state.signatureEditedManually
         savedStateHandle[KEY_SIGNATURE_PLACEMENT] = state.signaturePlacement.name
         savedStateHandle[KEY_INCLUDE_SENT_FROM_FOOTER] = state.includeSentFromFooter
         savedStateHandle[KEY_HAS_UNSAVED_CHANGES] = state.hasUnsavedChanges
@@ -5739,7 +5748,6 @@ class ComposeViewModel(
         savedStateHandle.remove<String>(KEY_IN_REPLY_TO_EMAIL_ID)
         savedStateHandle.remove<String>(KEY_QUOTED_TEXT)
         savedStateHandle.remove<String>(KEY_SIGNATURE)
-        savedStateHandle.remove<Boolean>(KEY_SIGNATURE_EDITED_MANUALLY)
         savedStateHandle.remove<String>(KEY_SIGNATURE_PLACEMENT)
         savedStateHandle.remove<Boolean>(KEY_INCLUDE_SENT_FROM_FOOTER)
         savedStateHandle.remove<Boolean>(KEY_HAS_UNSAVED_CHANGES)
@@ -6105,15 +6113,13 @@ class ComposeViewModel(
     private fun resolveSignatureForIdentitySwitch(
         current: ComposeUiState,
         identity: AccountIdentity?,
-    ): String {
-        if (current.signatureEditedManually) return current.signature
-        return resolveSignatureForMode(
+    ): String =
+        resolveSignatureForMode(
             identity = identity,
             mode = current.mode,
             inReplyToEmailId = current.inReplyToEmailId,
             quotedText = current.quotedText,
         )
-    }
 
     private fun resolveSignatureForMode(
         identity: AccountIdentity?,
@@ -6285,7 +6291,6 @@ class ComposeViewModel(
         private const val KEY_IN_REPLY_TO_EMAIL_ID = "compose_in_reply_to_email_id"
         private const val KEY_QUOTED_TEXT = "compose_quoted_text"
         private const val KEY_SIGNATURE = "compose_signature"
-        private const val KEY_SIGNATURE_EDITED_MANUALLY = "compose_signature_edited_manually"
         private const val KEY_SIGNATURE_PLACEMENT = "compose_signature_placement"
         private const val KEY_INCLUDE_SENT_FROM_FOOTER = "compose_include_sent_from_footer"
         private const val KEY_HAS_UNSAVED_CHANGES = "compose_has_unsaved_changes"

@@ -1174,9 +1174,24 @@ fun ReadingSettingsScreen(
                     }
 
                     else -> {
+                        val sendConfirmSubtitle =
+                            if (settings.undoSendDelaySeconds > 0) {
+                                val undoDelayLabel =
+                                    pluralStringResource(
+                                        R.plurals.settings_undo_send_seconds,
+                                        settings.undoSendDelaySeconds,
+                                        settings.undoSendDelaySeconds,
+                                    )
+                                stringResource(
+                                    R.string.settings_reading_confirm_send_subtitle_with_undo,
+                                    undoDelayLabel,
+                                )
+                            } else {
+                                stringResource(R.string.settings_reading_confirm_send_subtitle)
+                            }
                         SectionSwitchItem(
                             title = stringResource(R.string.settings_reading_confirm_send_title),
-                            subtitle = stringResource(R.string.settings_reading_confirm_send_subtitle),
+                            subtitle = sendConfirmSubtitle,
                             icon = Icons.AutoMirrored.Rounded.Send,
                             checked = settings.confirmBeforeSending,
                             onCheckedChange = viewModel::setConfirmBeforeSending,

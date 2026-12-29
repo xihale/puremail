@@ -75,6 +75,7 @@ fun BurstBundleRow(
     isActiveDetail: Boolean = false,
     density: InboxDensity = InboxDensity.DEFAULT,
     isPermanentDelete: Boolean = false,
+    requiresConfirmation: (SwipeAction) -> Boolean = { false },
 ) {
     val haptics = rememberPureMailHaptics(enabled = hapticsEnabled)
 
@@ -107,6 +108,7 @@ fun BurstBundleRow(
         },
         modifier = modifier,
         isPermanentDelete = isPermanentDelete,
+        requiresConfirmation = requiresConfirmation,
     ) { customActionsModifier ->
         BurstBundleCardContent(
             bundle = bundle,
