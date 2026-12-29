@@ -122,49 +122,11 @@ class SearchViewModel(
     }
 
     fun onQueryChange(newQuery: String) {
-        remoteSearchJob?.cancel()
-        searchJob?.cancel()
-        val parsed = SearchQueryHelper.parse(newQuery)
-        if (newQuery.isBlank()) {
-            _uiState.update {
-                it.copy(
-                    query = newQuery,
-                    filters = parsed,
-                    results = emptyList(),
-                    phase = SearchPhase.IDLE,
-                    completedQuery = null,
-                    errorMessage = null,
-                    errorMessageResId = null,
-                    isSearchingRemote = false,
-                    remoteSearchDone = false,
-                    remoteFetchedCount = 0,
-                    remoteFailedAccounts = emptyList(),
-                    remoteErrorMessage = null,
-                    remoteErrorResId = null,
-                )
-            }
-            return
-        }
-        _uiState.update { state ->
-            state.copy(
-                query = newQuery,
-                filters = parsed,
-                phase = if (state.results.isNotEmpty()) SearchPhase.REFRESHING else SearchPhase.DEBOUNCING,
-                errorMessage = null,
-                errorMessageResId = null,
-                isSearchingRemote = false,
-                remoteSearchDone = false,
-                remoteFetchedCount = 0,
-                remoteFailedAccounts = emptyList(),
-                remoteErrorMessage = null,
-                remoteErrorResId = null,
-            )
-        }
-        searchJob =
-            viewModelScope.launch {
-                delay(180L)
-                executeSearch(newQuery.trim(), recordRecent = false)
-            }
+        updateQueryAndSearch(
+            nextQuery = newQuery,
+            debounceMs = 180L,
+            emptyResultsPhase = SearchPhase.DEBOUNCING,
+        )
     }
 
     fun submitQuery(queryOverride: String? = null) {
@@ -173,18 +135,12 @@ class SearchViewModel(
         remoteSearchJob?.cancel()
         val parsed = SearchQueryHelper.parse(raw)
         _uiState.update { state ->
-            state.copy(
+            state.clearRemoteSearchState().copy(
                 query = raw,
                 filters = parsed,
                 phase = if (state.results.isEmpty()) SearchPhase.LOADING_INITIAL else SearchPhase.REFRESHING,
                 errorMessage = null,
                 errorMessageResId = null,
-                isSearchingRemote = false,
-                remoteSearchDone = false,
-                remoteFetchedCount = 0,
-                remoteFailedAccounts = emptyList(),
-                remoteErrorMessage = null,
-                remoteErrorResId = null,
             )
         }
         searchJob?.cancel()
@@ -199,7 +155,7 @@ class SearchViewModel(
         remoteSearchJob?.cancel()
         val currentQuery = _uiState.value.query.trim()
         _uiState.update { state ->
-            state.copy(
+            state.clearRemoteSearchState().copy(
                 scopeToMailboxId = mailboxId,
                 phase =
                     if (currentQuery.isNotEmpty()) {
@@ -207,12 +163,6 @@ class SearchViewModel(
                     } else {
                         state.phase
                     },
-                isSearchingRemote = false,
-                remoteSearchDone = false,
-                remoteFetchedCount = 0,
-                remoteFailedAccounts = emptyList(),
-                remoteErrorMessage = null,
-                remoteErrorResId = null,
             )
         }
         if (currentQuery.isNotEmpty()) {
@@ -328,69 +278,70 @@ class SearchViewModel(
     fun clearQuery() {
         searchJob?.cancel()
         remoteSearchJob?.cancel()
-        _uiState.update {
-            it.copy(
-                query = "",
-                filters = ParsedSearchFilters(),
-                results = emptyList(),
-                phase = SearchPhase.IDLE,
-                completedQuery = null,
-                errorMessage = null,
-                errorMessageResId = null,
-                isSearchingRemote = false,
-                remoteSearchDone = false,
-                remoteFetchedCount = 0,
-                remoteFailedAccounts = emptyList(),
-                remoteErrorMessage = null,
-                remoteErrorResId = null,
-            )
-        }
+        _uiState.update { it.resetToIdle(query = "", filters = ParsedSearchFilters()) }
     }
 
     private fun applyTransformedQuery(nextQuery: String) {
+        updateQueryAndSearch(
+            nextQuery = nextQuery,
+            debounceMs = 0L,
+            emptyResultsPhase = SearchPhase.LOADING_INITIAL,
+        )
+    }
+
+    private fun updateQueryAndSearch(
+        nextQuery: String,
+        debounceMs: Long,
+        emptyResultsPhase: SearchPhase,
+    ) {
         remoteSearchJob?.cancel()
         searchJob?.cancel()
         val parsed = SearchQueryHelper.parse(nextQuery)
         if (nextQuery.isBlank()) {
-            _uiState.update {
-                it.copy(
-                    query = nextQuery,
-                    filters = parsed,
-                    results = emptyList(),
-                    phase = SearchPhase.IDLE,
-                    completedQuery = null,
-                    errorMessage = null,
-                    errorMessageResId = null,
-                    isSearchingRemote = false,
-                    remoteSearchDone = false,
-                    remoteFetchedCount = 0,
-                    remoteFailedAccounts = emptyList(),
-                    remoteErrorMessage = null,
-                    remoteErrorResId = null,
-                )
-            }
+            _uiState.update { it.resetToIdle(query = nextQuery, filters = parsed) }
             return
         }
         _uiState.update { state ->
-            state.copy(
+            state.clearRemoteSearchState().copy(
                 query = nextQuery,
                 filters = parsed,
-                phase = if (state.results.isEmpty()) SearchPhase.LOADING_INITIAL else SearchPhase.REFRESHING,
+                phase = if (state.results.isEmpty()) emptyResultsPhase else SearchPhase.REFRESHING,
                 errorMessage = null,
                 errorMessageResId = null,
-                isSearchingRemote = false,
-                remoteSearchDone = false,
-                remoteFetchedCount = 0,
-                remoteFailedAccounts = emptyList(),
-                remoteErrorMessage = null,
-                remoteErrorResId = null,
             )
         }
         searchJob =
             viewModelScope.launch {
+                if (debounceMs > 0L) {
+                    delay(debounceMs)
+                }
                 executeSearch(nextQuery.trim(), recordRecent = false)
             }
     }
+
+    private fun SearchUiState.clearRemoteSearchState(): SearchUiState =
+        copy(
+            isSearchingRemote = false,
+            remoteSearchDone = false,
+            remoteFetchedCount = 0,
+            remoteFailedAccounts = emptyList(),
+            remoteErrorMessage = null,
+            remoteErrorResId = null,
+        )
+
+    private fun SearchUiState.resetToIdle(
+        query: String,
+        filters: ParsedSearchFilters,
+    ): SearchUiState =
+        clearRemoteSearchState().copy(
+            query = query,
+            filters = filters,
+            results = emptyList(),
+            phase = SearchPhase.IDLE,
+            completedQuery = null,
+            errorMessage = null,
+            errorMessageResId = null,
+        )
 
     fun clearError() {
         _uiState.update { state ->
