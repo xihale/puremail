@@ -325,6 +325,7 @@ data class ComposeInitialParams(
     val prefillIncludeSentFromFooter: Boolean? = null,
     val outboxOpId: String? = null,
     val prefillFollowUpAtMillis: Long? = null,
+    val prefillBlocks: List<ComposeBlock> = emptyList(),
     val restoreExactPrefill: Boolean = false,
 )
 
@@ -814,6 +815,20 @@ class ComposeViewModel(
                         id = INITIAL_TEXT_BLOCK_ID,
                         value = TextFieldValue(text = body, selection = TextRange(body.length)),
                     )
+                val decodedBlocks = decodePersistedBlocks(savedStateHandle.get<String>(KEY_BLOCKS))
+                val restoredBlocks =
+                    if (decodedBlocks.isNotEmpty()) {
+                        val presentPaths = recovery.attachments.mapTo(HashSet()) { it.path }
+                        val validBlocks =
+                            decodedBlocks.filter { block ->
+                                block !is ComposeBlock.InlineImage || block.path in presentPaths
+                            }
+                        normalizeComposeBlocks(validBlocks)
+                    } else {
+                        listOf(restoredTextBlock)
+                    }
+                val restoredActiveTextBlock = restoredBlocks.filterIsInstance<ComposeBlock.Text>().first()
+                val restoredBody = blocksToBodyText(restoredBlocks)
                 val restoredState =
                     _uiState.value.copy(
                         accounts = accounts,
@@ -829,10 +844,10 @@ class ComposeViewModel(
                         bccInput = bccInput,
                         showCcBcc = showCcBcc,
                         subject = subject,
-                        body = body,
-                        bodyValue = restoredTextBlock.value,
-                        blocks = listOf(restoredTextBlock),
-                        activeTextBlockId = restoredTextBlock.id,
+                        body = restoredBody,
+                        bodyValue = restoredActiveTextBlock.value,
+                        blocks = restoredBlocks,
+                        activeTextBlockId = restoredActiveBlockId(restoredActiveTextBlock),
                         signature = signature,
                         signatureEditedManually = signatureEditedManually,
                         signaturePlacement = restoredPlacement,
@@ -935,7 +950,12 @@ class ComposeViewModel(
             var draftEmailId: String? = initialParams.draftEmailId
             var preferredFrom: Address? = null
             var loadedAttachments: List<OutgoingAttachment> = initialParams.sharedAttachments
-            var loadedBlocks: List<ComposeBlock>? = null
+            var loadedBlocks: List<ComposeBlock>? =
+                if (initialParams.restoreExactPrefill && initialParams.prefillBlocks.isNotEmpty()) {
+                    initialParams.prefillBlocks
+                } else {
+                    null
+                }
             val draftKnownSizes = mutableMapOf<String, Long>()
             var initialMissingAttachmentNames: List<String> = emptyList()
             var initialError: ErrorInfo? = null
@@ -1026,7 +1046,7 @@ class ComposeViewModel(
                                 cacheSubdir = ComposeAttachmentStaging.SUBDIR_DRAFT_ATTACHMENTS,
                             )
                         if (result.attachments.isNotEmpty()) {
-                            loadedAttachments = result.attachments
+                            loadedAttachments = (loadedAttachments + result.attachments).distinctBy { it.path }
                             draftKnownSizes.putAll(result.knownSizes)
                         }
                         if (result.failedCount > 0) {
@@ -1241,7 +1261,14 @@ class ComposeViewModel(
                 }
 
             val initialBlocks =
-                loadedBlocks?.let(::normalizeComposeBlocks)
+                loadedBlocks?.let { blocks ->
+                    val loadedPaths = loadedAttachments.mapTo(HashSet()) { it.path }
+                    val validBlocks =
+                        blocks.filter { block ->
+                            block !is ComposeBlock.InlineImage || block.path in loadedPaths
+                        }
+                    normalizeComposeBlocks(validBlocks)
+                }
                     ?: listOf(
                         ComposeBlock.Text(
                             id = INITIAL_TEXT_BLOCK_ID,
@@ -4398,6 +4425,7 @@ class ComposeViewModel(
             prefillIncludeSentFromFooter = state.includeSentFromFooter,
             outboxOpId = state.outboxOpId,
             prefillFollowUpAtMillis = state.followUpAtMillis,
+            prefillBlocks = state.blocks,
             restoreExactPrefill = true,
         )
 
@@ -4601,6 +4629,7 @@ class ComposeViewModel(
         savedStateHandle[KEY_SHOW_CC_BCC] = state.showCcBcc
         savedStateHandle[KEY_SUBJECT] = state.subject
         savedStateHandle[KEY_BODY] = state.body
+        savedStateHandle[KEY_BLOCKS] = encodePersistedBlocks(state.blocks)
         savedStateHandle[KEY_DRAFT_EMAIL_ID] = state.draftEmailId
         savedStateHandle[KEY_LOCAL_DRAFT_ID] = state.localDraftId
         savedStateHandle[KEY_OUTBOX_OP_ID] = state.outboxOpId
@@ -4630,6 +4659,7 @@ class ComposeViewModel(
         savedStateHandle.remove<Boolean>(KEY_SHOW_CC_BCC)
         savedStateHandle.remove<String>(KEY_SUBJECT)
         savedStateHandle.remove<String>(KEY_BODY)
+        savedStateHandle.remove<String>(KEY_BLOCKS)
         savedStateHandle.remove<String>(KEY_DRAFT_EMAIL_ID)
         savedStateHandle.remove<String>(KEY_LOCAL_DRAFT_ID)
         savedStateHandle.remove<String>(KEY_OUTBOX_OP_ID)
@@ -5142,6 +5172,7 @@ class ComposeViewModel(
         private const val KEY_SHOW_CC_BCC = "compose_show_cc_bcc"
         private const val KEY_SUBJECT = "compose_subject"
         private const val KEY_BODY = "compose_body"
+        internal const val KEY_BLOCKS = "compose_blocks"
         private const val KEY_DRAFT_EMAIL_ID = "compose_draft_email_id"
         internal const val KEY_LOCAL_DRAFT_ID = "compose_local_draft_id"
         private const val KEY_OUTBOX_OP_ID = "compose_outbox_op_id"
@@ -5238,6 +5269,17 @@ private fun decodePersistedAttachments(raw: String?): List<OutgoingAttachment> {
                     isInline = it.isInline,
                 )
             }
+    }.getOrDefault(emptyList())
+}
+
+private fun encodePersistedBlocks(blocks: List<ComposeBlock>): String = attachmentMetadataJson.encodeToString(blocks.map(SerializableComposeBlock::from))
+
+private fun decodePersistedBlocks(raw: String?): List<ComposeBlock> {
+    if (raw.isNullOrBlank()) return emptyList()
+    return runCatching {
+        attachmentMetadataJson
+            .decodeFromString<List<SerializableComposeBlock>>(raw)
+            .mapNotNull { it.toComposeBlock() }
     }.getOrDefault(emptyList())
 }
 
