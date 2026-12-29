@@ -5150,7 +5150,7 @@ fn get_burst_bundle_bounded_stream_benchmark_5000_messages_21_active() {
     let unbounded_sql = format!(
         "SELECT mt.thread_id, mt.mailbox_id, mt.message_count, mt.unread_count, mt.is_flagged,
            mt.is_pinned, mt.pinned_at, mt.has_attachment, mt.last_received_at, mt.category,
-           mt.remind_at, mt.reminded, mt.reminder_kind, mt.bypass_signals, COALESCE(e.signals, 0), e.list_id, {SCOPED_EMAIL_COLUMNS}
+           mt.remind_at, mt.reminded, mt.reminder_kind, mt.bypass_signals, mt.is_muted, mt.muted_at, COALESCE(e.signals, 0), e.list_id, {SCOPED_EMAIL_COLUMNS}
          FROM email e
          CROSS JOIN mailbox_thread mt
            ON mt.mailbox_id = ?1
@@ -7448,4 +7448,124 @@ fn unthreaded_pinned_and_filtered_queries_operate_per_message() {
         .unwrap();
     assert_eq!(grouped_pinned.len(), 1);
     assert_eq!(grouped_pinned[0].message_count, 2);
+}
+
+#[test]
+fn muted_thread_persists_hides_from_inbox_appears_in_muted_scope_and_unmutes_on_move_to_inbox() {
+    let (store, _directory, _inbox, _) = setup();
+    let archive_remote = RemoteMailbox {
+        remote_name: "Archive".into(),
+        name: "Archive".into(),
+        depth: 0,
+        role: Some(MailboxRole::Archive),
+        selectable: true,
+    };
+    store
+        .replace_mailboxes(
+            "alice",
+            &[
+                RemoteMailbox {
+                    remote_name: "INBOX".into(),
+                    name: "INBOX".into(),
+                    depth: 0,
+                    role: Some(MailboxRole::Inbox),
+                    selectable: true,
+                },
+                archive_remote,
+                RemoteMailbox {
+                    remote_name: "Trash".into(),
+                    name: "Trash".into(),
+                    depth: 0,
+                    role: Some(MailboxRole::Trash),
+                    selectable: true,
+                },
+            ],
+        )
+        .unwrap();
+    let inbox = store
+        .mailbox_by_role("alice", MailboxRole::Inbox)
+        .unwrap()
+        .unwrap()
+        .id;
+    let archive = store
+        .mailbox_by_role("alice", MailboxRole::Archive)
+        .unwrap()
+        .unwrap()
+        .id;
+
+    store
+        .insert_messages(
+            "alice",
+            inbox,
+            &[
+                message(1, "muted-root@x", &[], 1_000, false),
+                message(2, "normal-root@x", &[], 2_000, false),
+            ],
+        )
+        .unwrap();
+    store.set_mailbox_sync_counts(inbox, 2, 2, 0).unwrap();
+
+    let inbox_threads = store
+        .list_threads(
+            ThreadScope::Unified,
+            &ThreadFilter::default(),
+            None,
+            None,
+            10,
+        )
+        .unwrap()
+        .threads;
+    assert_eq!(inbox_threads.len(), 2);
+    let muted_thread = inbox_threads
+        .iter()
+        .find(|t| t.latest.subject.as_deref() == Some("Subject 1"))
+        .unwrap();
+    assert!(!muted_thread.is_muted);
+    assert_eq!(muted_thread.muted_at, None);
+
+    // Mute the first thread locally (without moving yet): it should hide from Inbox and subtract unread count.
+    store
+        .set_threads_muted(&[muted_thread.thread_id], true, 9_999)
+        .unwrap();
+    assert!(store.is_thread_muted(muted_thread.thread_id).unwrap());
+    assert_eq!(store.muted_thread_count().unwrap(), 1);
+
+    let after_mute_inbox = store
+        .list_threads(
+            ThreadScope::Unified,
+            &ThreadFilter::default(),
+            None,
+            None,
+            10,
+        )
+        .unwrap()
+        .threads;
+    assert_eq!(after_mute_inbox.len(), 1);
+    assert_eq!(
+        after_mute_inbox[0].latest.subject.as_deref(),
+        Some("Subject 2")
+    );
+
+    let inbox_mailbox = store.mailbox(inbox).unwrap();
+    assert_eq!(inbox_mailbox.unread_count, 1);
+
+    let muted_page = store
+        .list_threads(ThreadScope::Muted, &ThreadFilter::default(), None, None, 10)
+        .unwrap()
+        .threads;
+    assert_eq!(muted_page.len(), 1);
+    assert_eq!(muted_page[0].thread_id, muted_thread.thread_id);
+    assert!(muted_page[0].is_muted);
+    assert_eq!(muted_page[0].muted_at, Some(9_999));
+
+    // Move muted message to Archive, then move back to Inbox -> moving to Inbox auto-unmutes!
+    store
+        .move_emails(&[muted_thread.latest.id], inbox, Some(archive))
+        .unwrap();
+    assert!(store.is_thread_muted(muted_thread.thread_id).unwrap());
+    store
+        .move_emails(&[muted_thread.latest.id], archive, Some(inbox))
+        .unwrap();
+    assert!(!store.is_thread_muted(muted_thread.thread_id).unwrap());
+    assert_eq!(store.muted_thread_count().unwrap(), 0);
 }

@@ -33,6 +33,7 @@ pub(crate) const UNVERIFIED_ATTACHMENT_UIDS_SQL: &str = "SELECT em.uid
 // relying on `e.id > a.notified_email_id` to guarantee every email is notified at most once
 // and preventing old historical emails (loaded via LoadOlder) from triggering notifications.
 const NEW_MAIL: &str = "FROM email e
+     JOIN thread t ON t.id = e.thread_id
      JOIN email_mailbox em ON em.email_id = e.id
      JOIN mailbox m ON m.id = em.mailbox_id
      JOIN account a ON a.id = m.account_id
@@ -53,7 +54,7 @@ const NEW_MAIL: &str = "FROM email e
 fn new_mail(connection: &Connection, account_id: &str) -> Result<Vec<NewMessage>> {
     let mut statement = connection
         .prepare_cached(&format!(
-            "SELECT {EMAIL_COLUMNS}, m.id, COALESCE(e.category, 0), COALESCE(e.signals, 0) {NEW_MAIL} ORDER BY e.received_at, e.id"
+            "SELECT {EMAIL_COLUMNS}, m.id, COALESCE(e.category, 0), COALESCE(e.signals, 0), t.is_muted {NEW_MAIL} ORDER BY e.received_at, e.id"
         ))
         .storage()?;
     statement
@@ -1782,7 +1783,29 @@ fn move_emails_tx(
                 .storage()?;
             }
             adjust_counts(transaction, target, moved, moved_unread)?;
-            refresh_threads(transaction, &thread_ids_of(transaction, &moved_ids)?)?;
+            let affected_threads = thread_ids_of(transaction, &moved_ids)?;
+            let target_is_inbox: bool = transaction
+                .prepare_cached("SELECT COALESCE(role = 'inbox', 0) FROM mailbox WHERE id = ?1")
+                .storage()?
+                .query_row([target], |row| row.get(0))
+                .optional()
+                .storage()?
+                .unwrap_or(false);
+            if target_is_inbox && !affected_threads.is_empty() {
+                let ids: Vec<i64> = affected_threads.iter().copied().collect();
+                for chunk in ids.chunks(SQLITE_IN_CHUNK_SIZE) {
+                    let id_list = placeholders(chunk.len());
+                    transaction
+                        .prepare(&format!(
+                            "UPDATE thread SET is_muted = 0, muted_at = NULL
+                             WHERE id IN ({id_list}) AND is_muted != 0"
+                        ))
+                        .storage()?
+                        .execute(params_from_iter(chunk))
+                        .storage()?;
+                }
+            }
+            refresh_threads(transaction, &affected_threads)?;
         }
         None => remove_orphans(transaction, &moved_ids)?,
     }

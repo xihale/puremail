@@ -2421,4 +2421,61 @@ class ThreadViewModelTest {
                 tempRoot.deleteRecursively()
             }
         }
+
+    @Test
+    fun muteArchivesThreadWithUndoAndUnmuteOffersMoveToInbox() =
+        runTest {
+            val (settings, repo) = createRepo(backgroundScope)
+            repo.boot(prefetchUi = false)
+
+            val inbox = repo.mailboxes.value.first { it.role == MailboxRole.INBOX }
+            val archive = repo.mailboxes.value.first { it.accountId == inbox.accountId && it.role == MailboxRole.ARCHIVE }
+            val threadId = "201"
+
+            val vm = ThreadViewModel(repo, settings, threadId = threadId, mailboxId = inbox.id)
+            advanceUntilIdle()
+            assertFalse(vm.uiState.value.isMuted)
+
+            vm.events.test {
+                vm.mute("Conversation muted")
+                advanceUntilIdle()
+                assertEquals(ThreadEvent.ActionCompleted(ThreadTriageAction.MUTE), awaitItem())
+                cancelAndIgnoreRemainingEvents()
+            }
+            assertTrue(repo.isThreadMuted(threadId))
+            assertEquals(1, repo.mutedCount.value)
+            assertEquals(
+                "Conversation muted",
+                repo.undoManager.activeEntry.value
+                    ?.message,
+            )
+
+            // Undo restores Inbox placement and clears muted flag
+            repo.undoManager.undo()
+            advanceUntilIdle()
+            assertFalse(repo.isThreadMuted(threadId))
+            assertEquals(0, repo.mutedCount.value)
+
+            // Mute again and open from Archive to verify muted status strip state and unmute -> move to Inbox
+            vm.mute("Conversation muted")
+            advanceUntilIdle()
+            assertTrue(repo.isThreadMuted(threadId))
+
+            val archivedVm = ThreadViewModel(repo, settings, threadId = threadId, mailboxId = archive.id)
+            advanceUntilIdle()
+            assertTrue(archivedVm.uiState.value.isMuted)
+
+            archivedVm.events.test {
+                archivedVm.unmute()
+                advanceUntilIdle()
+                assertEquals(ThreadEvent.ThreadUnmuted(canMoveToInbox = true), awaitItem())
+                assertFalse(archivedVm.uiState.value.isMuted)
+                assertFalse(repo.isThreadMuted(threadId))
+
+                archivedVm.moveToInbox("Moved to Inbox")
+                advanceUntilIdle()
+                assertEquals(ThreadEvent.ActionCompleted(ThreadTriageAction.MOVE), awaitItem())
+                cancelAndIgnoreRemainingEvents()
+            }
+        }
 }

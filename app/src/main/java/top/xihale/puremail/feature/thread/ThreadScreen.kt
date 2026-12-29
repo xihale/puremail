@@ -75,8 +75,10 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.SplitButtonDefaults
 import androidx.compose.material3.SplitButtonLayout
 import androidx.compose.material3.Surface
@@ -196,6 +198,8 @@ import top.xihale.puremail.ui.icons.Image
 import top.xihale.puremail.ui.icons.Inbox
 import top.xihale.puremail.ui.icons.Label
 import top.xihale.puremail.ui.icons.MarkEmailUnread
+import top.xihale.puremail.ui.icons.NotificationsActive
+import top.xihale.puremail.ui.icons.NotificationsOff
 import top.xihale.puremail.ui.icons.Print
 import top.xihale.puremail.ui.icons.PushPin
 import top.xihale.puremail.ui.icons.Reply
@@ -320,6 +324,25 @@ fun ThreadScreen(
                         handler(event.action)
                     } else {
                         onBack()
+                    }
+                }
+
+                is ThreadEvent.ThreadUnmuted -> {
+                    val result =
+                        snackbarHostState.showSnackbar(
+                            message = resources.getString(R.string.thread_unmuted_snackbar),
+                            actionLabel =
+                                if (event.canMoveToInbox) {
+                                    resources.getString(R.string.thread_action_move_to_inbox)
+                                } else {
+                                    null
+                                },
+                            duration = SnackbarDuration.Short,
+                        )
+                    if (result == SnackbarResult.ActionPerformed && event.canMoveToInbox) {
+                        viewModel.moveToInbox(
+                            resources.getString(R.string.thread_moved_to_inbox_undo),
+                        )
                     }
                 }
 
@@ -554,6 +577,36 @@ fun ThreadScreen(
                                             pinnedUndoMessage = resources.getString(R.string.inbox_undo_pinned),
                                             unpinnedUndoMessage = resources.getString(R.string.inbox_undo_unpinned),
                                         )
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            stringResource(
+                                                if (uiState.isMuted) R.string.thread_menu_unmute else R.string.thread_menu_mute,
+                                            ),
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector =
+                                                if (uiState.isMuted) {
+                                                    Icons.Rounded.NotificationsActive
+                                                } else {
+                                                    Icons.Rounded.NotificationsOff
+                                                },
+                                            contentDescription = null,
+                                        )
+                                    },
+                                    onClick = {
+                                        overflowExpanded = false
+                                        if (uiState.isMuted) {
+                                            viewModel.unmute()
+                                        } else {
+                                            viewModel.mute(
+                                                undoMessage = resources.getString(R.string.inbox_undo_muted),
+                                            )
+                                        }
                                     },
                                 )
                                 DropdownMenuItem(
@@ -840,6 +893,15 @@ fun ThreadScreen(
                                     onOpenRemind = viewModel::openRemindSheet,
                                     onClearRemind = viewModel::clearReminder,
                                 )
+                            }
+
+                            if (uiState.isMuted) {
+                                item(key = "muted_status_strip", contentType = "muted_status_strip") {
+                                    MutedStatusStrip(
+                                        onUnmute = viewModel::unmute,
+                                        modifier = Modifier.padding(horizontal = 16.dp),
+                                    )
+                                }
                             }
 
                             if (isInJunkMailbox) {
@@ -3358,6 +3420,59 @@ private fun DeliveryCadenceSheet(
                         style = MaterialTheme.typography.labelLarge,
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun MutedStatusStrip(
+    onUnmute: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        shape = StationeryIconBadgeShape,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = thingsPaperBorder(),
+        shadowElevation = thingsPaperShadowElevation(),
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .heightIn(min = StationeryMinTouchTarget),
+    ) {
+        Row(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.NotificationsOff,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(16.dp),
+            )
+            Text(
+                text = stringResource(R.string.thread_muted_status_strip),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            StationeryPillButton(
+                onClick = onUnmute,
+                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.primary,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.thread_action_unmute),
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    maxLines = 1,
+                )
             }
         }
     }

@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use mail_model::{
     Account, Authentication, Error, Result, Security, ServerConfig, ServerEndpoint, now_millis,
 };
@@ -360,6 +362,64 @@ impl Store {
                 .storage()?;
             Ok(())
         })
+    }
+
+    pub fn set_account_aliases(&self, account_id: &str, aliases: &[String]) -> Result<()> {
+        let mut normalized: Vec<String> = Vec::new();
+        let mut seen = HashSet::new();
+        for alias in aliases {
+            let trimmed = alias.trim().to_ascii_lowercase();
+            if !trimmed.is_empty() && seen.insert(trimmed.clone()) {
+                normalized.push(trimmed);
+            }
+        }
+        self.write(|transaction| {
+            transaction
+                .execute(
+                    "DELETE FROM account_alias WHERE account_id = ?1",
+                    [account_id],
+                )
+                .storage()?;
+            let mut insert = transaction
+                .prepare_cached(
+                    "INSERT OR IGNORE INTO account_alias (account_id, email) VALUES (?1, ?2)",
+                )
+                .storage()?;
+            for alias in &normalized {
+                insert.execute(params![account_id, alias]).storage()?;
+            }
+            Ok(())
+        })
+    }
+
+    pub fn account_direct_addresses(&self, account_id: &str) -> Result<HashSet<String>> {
+        let connection = self.read();
+        let mut addresses = HashSet::new();
+        if let Some(primary) = connection
+            .prepare_cached("SELECT email FROM account WHERE id = ?1")
+            .storage()?
+            .query_row([account_id], |row| row.get::<_, String>(0))
+            .optional()
+            .storage()?
+        {
+            let trimmed = primary.trim().to_ascii_lowercase();
+            if !trimmed.is_empty() {
+                addresses.insert(trimmed);
+            }
+        }
+        let mut stmt = connection
+            .prepare_cached("SELECT email FROM account_alias WHERE account_id = ?1")
+            .storage()?;
+        let rows = stmt
+            .query_map([account_id], |row| row.get::<_, String>(0))
+            .storage()?;
+        for row in rows {
+            let trimmed = row.storage()?.trim().to_ascii_lowercase();
+            if !trimmed.is_empty() {
+                addresses.insert(trimmed);
+            }
+        }
+        Ok(addresses)
     }
 }
 

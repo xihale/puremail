@@ -1324,6 +1324,99 @@ impl Engine {
         self.store.starred_thread_count()
     }
 
+    pub fn muted_thread_count(&self) -> Result<u32> {
+        self.store.muted_thread_count()
+    }
+
+    pub fn is_thread_muted(&self, thread_id: i64) -> Result<bool> {
+        self.store.is_thread_muted(thread_id)
+    }
+
+    pub fn set_account_aliases(&self, account_id: &str, aliases: &[String]) -> Result<()> {
+        self.store.set_account_aliases(account_id, aliases)
+    }
+
+    pub fn set_threads_muted(&self, thread_ids: &[i64], muted: bool) -> Result<()> {
+        let changed = self
+            .store
+            .set_threads_muted(thread_ids, muted, now_millis())?;
+        if !changed.is_empty() {
+            self.events.mailboxes_changed(changed);
+        }
+        Ok(())
+    }
+
+    /// Mutes the given threads and moves any Inbox messages in those threads to Archive or All Mail
+    /// when the account has one. Accounts without Archive/All Mail keep `is_muted = 1` locally
+    /// without deleting messages.
+    pub fn mute_threads(
+        &self,
+        thread_ids: &[i64],
+        hold: Duration,
+    ) -> Result<Vec<(i64, Relocation)>> {
+        if thread_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let now = now_millis();
+        let mut changed_mailboxes: HashSet<i64> = self
+            .store
+            .set_threads_muted(thread_ids, true, now)?
+            .into_iter()
+            .collect();
+
+        let inbox_groups = self.store.inbox_emails_for_threads(thread_ids)?;
+        let mut relocations: Vec<(i64, Relocation)> = Vec::new();
+        let mut affected_accounts: HashSet<String> = HashSet::new();
+        let not_before = now + hold.as_millis() as i64;
+
+        for (account_id, inbox_mailbox_id, email_ids) in inbox_groups {
+            if email_ids.is_empty() {
+                continue;
+            }
+            let archive_target = self
+                .store
+                .mailbox_by_role(&account_id, MailboxRole::Archive)?
+                .or(self.store.mailbox_by_role(&account_id, MailboxRole::All)?);
+            let Some(target) = archive_target else {
+                continue;
+            };
+            if target.id == inbox_mailbox_id {
+                continue;
+            }
+            let sources = self
+                .store
+                .move_emails(&email_ids, inbox_mailbox_id, Some(target.id))?;
+            if sources.is_empty() {
+                continue;
+            }
+            operations::enqueue_relocation(
+                &self.store,
+                &account_id,
+                sources,
+                Some(target.id),
+                not_before,
+            )?;
+            changed_mailboxes.insert(inbox_mailbox_id);
+            changed_mailboxes.insert(target.id);
+            affected_accounts.insert(account_id);
+            relocations.push((
+                inbox_mailbox_id,
+                Relocation {
+                    email_ids,
+                    target_mailbox_id: Some(target.id),
+                },
+            ));
+        }
+
+        if !changed_mailboxes.is_empty() {
+            self.events.mailboxes_changed(changed_mailboxes);
+        }
+        for account_id in affected_accounts {
+            self.dispatch(&account_id, Command::DrainOperations);
+        }
+        Ok(relocations)
+    }
+
     pub fn get_burst_bundle(
         &self,
         account_id: &str,
@@ -2296,6 +2389,16 @@ impl Engine {
         )?;
         if let Some(email_id) = draft.in_reply_to_email_id {
             self.set_keywords(&[email_id], &[Keyword::Answered], &[])?;
+            if let Some(thread_id) = self.store.thread_id_for_email(email_id)?
+                && self.store.is_thread_muted(thread_id)?
+            {
+                let changed = self
+                    .store
+                    .set_threads_muted(&[thread_id], false, now_millis())?;
+                if !changed.is_empty() {
+                    self.events.mailboxes_changed(changed);
+                }
+            }
         }
         if let Some(email_id) = draft.draft_email_id {
             self.drop_draft(&draft.account_id, email_id)?;

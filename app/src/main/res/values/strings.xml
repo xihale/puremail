@@ -436,6 +436,8 @@
     <string name="inbox_undo_moved_to_junk">Moved to Spam</string>
     <string name="inbox_undo_pinned">Pinned to top</string>
     <string name="inbox_undo_unpinned">Unpinned</string>
+    <string name="inbox_undo_muted">Conversation muted</string>
+    <string name="inbox_undo_unmuted">Conversation unmuted</string>
     <string name="inbox_section_pinned">Pinned</string>
     <string name="inbox_section_inbox">Inbox</string>
     <string name="inbox_cd_pinned_expanded">Expanded</string>
@@ -512,6 +514,9 @@
     <!-- Mailboxes Drawer -->
     <string name="drawer_unified_inbox">Unified Inbox</string>
     <string name="drawer_snoozed">Snoozed</string>
+    <string name="drawer_muted">Muted</string>
+    <string name="muted_empty_title">No muted threads</string>
+    <string name="muted_empty_subtitle">Muted conversations stay out of your Inbox unless a reply is sent directly to you</string>
     <string name="snoozed_title">Snoozed</string>
     <string name="snoozed_scheduled_count" tools:ignore="PluralsCandidate">%1$d scheduled</string>
     <string name="snoozed_section_later_today">Later today</string>
@@ -614,6 +619,16 @@
     <string name="thread_menu_pin">Pin to top</string>
     <string name="thread_menu_unpin">Unpin</string>
     <string name="thread_error_update_pin">Could not update pin state</string>
+    <string name="thread_menu_mute">Mute</string>
+    <string name="thread_menu_unmute">Unmute</string>
+    <string name="thread_action_mute">Mute</string>
+    <string name="thread_action_unmute">Unmute</string>
+    <string name="thread_muted_status_strip">Muted · Future replies skip Inbox</string>
+    <string name="thread_unmuted_snackbar">Conversation unmuted</string>
+    <string name="thread_action_move_to_inbox">Move to Inbox</string>
+    <string name="thread_moved_to_inbox_undo">Moved to Inbox</string>
+    <string name="thread_error_mute">Could not mute conversation</string>
+    <string name="thread_error_unmute">Could not unmute conversation</string>
     <string name="thread_menu_change_category">Change category</string>
     <string name="thread_menu_remind_me">Remind me</string>
     <string name="thread_menu_print_all">Print all</string>
@@ -886,6 +901,7 @@
     <string name="settings_swipe_flag">Star / Flag</string>
     <string name="settings_swipe_pin">Pin / Unpin</string>
     <string name="settings_swipe_remind">Remind me</string>
+    <string name="settings_swipe_mute">Mute</string>
     <string name="settings_swipe_none">None</string>
     <string name="settings_reading_section_navigation">Conversation actions</string>
     <string name="settings_reading_auto_advance">Auto-advance</string>
@@ -1599,6 +1615,14 @@
     <plurals name="inbox_undo_unpinned_count">
         <item quantity="one">Unpinned %1$d conversation</item>
         <item quantity="other">Unpinned %1$d conversations</item>
+    </plurals>
+    <plurals name="inbox_undo_muted_count">
+        <item quantity="one">Muted %1$d conversation</item>
+        <item quantity="other">Muted %1$d conversations</item>
+    </plurals>
+    <plurals name="inbox_undo_unmuted_count">
+        <item quantity="one">Unmuted %1$d conversation</item>
+        <item quantity="other">Unmuted %1$d conversations</item>
     </plurals>
     <plurals name="inbox_undo_moved_count">
         <item quantity="one">%1$d moved</item>

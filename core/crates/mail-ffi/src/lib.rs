@@ -734,6 +734,8 @@ pub struct ThreadSummary {
     pub is_flagged: bool,
     pub is_pinned: bool,
     pub pinned_at: Option<f64>,
+    pub is_muted: bool,
+    pub muted_at: Option<f64>,
     pub has_attachment: bool,
     pub attachments: Vec<ThreadAttachmentPreview>,
     pub last_received_at: f64,
@@ -844,6 +846,14 @@ pub struct NewMessage {
     pub stream_key: Option<String>,
     pub bypass_signals: BypassSignals,
     pub signals: SendingSignals,
+    pub is_muted: bool,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct MuteRelocation {
+    pub from_mailbox_id: String,
+    pub email_ids: Vec<String>,
+    pub target_mailbox_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -1398,6 +1408,7 @@ pub enum ThreadScope {
     UnifiedAllMail,
     Mailbox { mailbox_id: String },
     Snoozed,
+    Muted,
 }
 
 impl TryFrom<ThreadScope> for mail_model::ThreadScope {
@@ -1414,6 +1425,7 @@ impl TryFrom<ThreadScope> for mail_model::ThreadScope {
                 mail_model::ThreadScope::Mailbox(parse_id(&mailbox_id)?)
             }
             ThreadScope::Snoozed => mail_model::ThreadScope::Snoozed,
+            ThreadScope::Muted => mail_model::ThreadScope::Muted,
         })
     }
 }
@@ -1805,6 +1817,8 @@ impl From<mail_model::ThreadSummary> for ThreadSummary {
             is_flagged: thread.is_flagged,
             is_pinned: thread.is_pinned,
             pinned_at: thread.pinned_at.map(|at| at as f64),
+            is_muted: thread.is_muted,
+            muted_at: thread.muted_at.map(|at| at as f64),
             has_attachment: thread.has_attachment,
             attachments: thread
                 .attachments
@@ -2504,6 +2518,55 @@ impl MailCore {
 
     pub async fn starred_thread_count(&self) -> CoreResult<u32> {
         self.blocking(|engine| engine.starred_thread_count()).await
+    }
+
+    pub async fn muted_thread_count(&self) -> CoreResult<u32> {
+        self.blocking(|engine| engine.muted_thread_count()).await
+    }
+
+    pub async fn is_thread_muted(&self, thread_id: String) -> CoreResult<bool> {
+        let thread_id = parse_id(&thread_id)?;
+        self.blocking(move |engine| engine.is_thread_muted(thread_id))
+            .await
+    }
+
+    pub async fn set_threads_muted(&self, thread_ids: Vec<String>, muted: bool) -> CoreResult<()> {
+        let thread_ids = parse_ids(&thread_ids)?;
+        self.blocking(move |engine| engine.set_threads_muted(&thread_ids, muted))
+            .await
+    }
+
+    pub async fn mute_threads(
+        &self,
+        thread_ids: Vec<String>,
+        hold_ms: u32,
+    ) -> CoreResult<Vec<MuteRelocation>> {
+        let thread_ids = parse_ids(&thread_ids)?;
+        let hold = Duration::from_millis(hold_ms as u64);
+        let relocations = self
+            .blocking(move |engine| engine.mute_threads(&thread_ids, hold))
+            .await?;
+        Ok(relocations
+            .into_iter()
+            .map(|(from_mailbox_id, relocation)| MuteRelocation {
+                from_mailbox_id: from_mailbox_id.to_string(),
+                email_ids: relocation
+                    .email_ids
+                    .into_iter()
+                    .map(|id| id.to_string())
+                    .collect(),
+                target_mailbox_id: relocation.target_mailbox_id.map(|id| id.to_string()),
+            })
+            .collect())
+    }
+
+    pub async fn set_account_aliases(
+        &self,
+        account_id: String,
+        aliases: Vec<String>,
+    ) -> CoreResult<()> {
+        self.blocking(move |engine| engine.set_account_aliases(&account_id, &aliases))
+            .await
     }
 
     pub async fn get_burst_bundle(
@@ -3446,6 +3509,7 @@ impl From<mail_model::NewMessage> for NewMessage {
             stream_key: message.stream_key,
             bypass_signals: message.bypass_signals.into(),
             signals: message.signals.into(),
+            is_muted: message.is_muted,
         }
     }
 }

@@ -248,6 +248,14 @@ object NotificationPolicy {
             )
         }
 
+        // 1c. Per-thread mute guard: suppress notifications silently for explicitly muted threads.
+        if (message.isMuted) {
+            return NotificationDecision.SuppressSilent(
+                streamKey = streamKey,
+                reason = "thread_muted",
+            )
+        }
+
         // 2. Urgent safety escape hatch: bypass burst coalescing, digest queuing, and stream mute.
         val urgentDecision =
             evaluateUrgentEscapeHatch(

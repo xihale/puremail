@@ -8,6 +8,7 @@ import top.xihale.puremail.R
 import top.xihale.puremail.core.MailboxRole
 import top.xihale.puremail.core.ThreadScope
 import top.xihale.puremail.feature.mailboxes.mailboxIconFor
+import top.xihale.puremail.ui.icons.NotificationsOff
 import top.xihale.puremail.ui.icons.Schedule
 
 @Immutable
@@ -162,6 +163,14 @@ internal fun resolveMailboxEmptyState(
                 icon = Icons.Outlined.Schedule,
                 titleRes = R.string.snoozed_empty_title,
                 subtitleRes = R.string.snoozed_empty_subtitle,
+            )
+        }
+
+        is ThreadScope.Muted -> {
+            MailboxEmptyStateSpec(
+                icon = Icons.Rounded.NotificationsOff,
+                titleRes = R.string.muted_empty_title,
+                subtitleRes = R.string.muted_empty_subtitle,
             )
         }
 

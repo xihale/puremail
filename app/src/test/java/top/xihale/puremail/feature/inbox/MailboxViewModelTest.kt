@@ -2640,4 +2640,69 @@ class MailboxViewModelTest {
 
             categoriesCollector.cancel()
         }
+
+    @Test
+    fun swipeMuteBulkMuteAndMutedVirtualScopeWorkEndToEnd() =
+        runTest {
+            val (_, settings, repo) = createEnv(backgroundScope)
+            repo.boot(prefetchUi = false)
+
+            val vm = MailboxViewModel(repo, settings)
+            val categoriesCollector = backgroundScope.launch { vm.showCategories.collect {} }
+            advanceUntilIdle()
+
+            val initialThreads = vm.uiState.value.threads
+            assertTrue("Expected at least 2 threads in Unified Inbox", initialThreads.size >= 2)
+            val first = initialThreads[0]
+            val second = initialThreads[1]
+
+            // 1. SwipeAction.MUTE mutes and hides from Inbox
+            vm.performSwipeAction(first, SwipeAction.MUTE)
+            advanceUntilIdle()
+            assertEquals(1, vm.mutedCount.value)
+            assertTrue(
+                vm.uiState.value.threads
+                    .none { it.threadId == first.threadId },
+            )
+
+            // 2. ThreadScope.Muted lists muted threads and hides category tabs
+            vm.selectScope(ThreadScope.Muted)
+            advanceUntilIdle()
+            assertEquals(ThreadScope.Muted, vm.uiState.value.scope)
+            assertFalse(vm.showCategories.value)
+            assertTrue(
+                vm.uiState.value.threads
+                    .any { it.threadId == first.threadId },
+            )
+
+            // 3. Bulk unmute in Muted scope clears muted state
+            val mutedRow =
+                vm.uiState.value.threads
+                    .first { it.threadId == first.threadId }
+            vm.toggleSelection(mutedRow.key)
+            vm.batchToggleMute()
+            advanceUntilIdle()
+            assertEquals(0, vm.mutedCount.value)
+            assertTrue(
+                vm.uiState.value.threads
+                    .none { it.threadId == first.threadId },
+            )
+
+            // 4. Bulk mute from Unified Inbox
+            vm.selectScope(ThreadScope.Unified)
+            advanceUntilIdle()
+            val secondRow =
+                vm.uiState.value.threads
+                    .first { it.threadId == second.threadId }
+            vm.toggleSelection(secondRow.key)
+            vm.batchToggleMute()
+            advanceUntilIdle()
+            assertEquals(1, vm.mutedCount.value)
+            assertTrue(
+                vm.uiState.value.threads
+                    .none { it.threadId == second.threadId },
+            )
+
+            categoriesCollector.cancel()
+        }
 }

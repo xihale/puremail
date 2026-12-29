@@ -2065,4 +2065,46 @@ class NotificationPolicyTest {
             indexedNanos < linearNanos,
         )
     }
+
+    @Test
+    fun decideNotification_suppressesMutedThreadSilentlyEvenWithUrgentBypassSignals() {
+        val settings = UserSettings(notificationsEnabled = true, liveUpdatesEnabled = true)
+        val nowMs = 1_700_000_000_000L
+        val baseMessage =
+            sampleMessage(
+                subject = "Re: Huge mailing list thread",
+                preview = "Your verification code is 123456",
+                category = Category.PRIMARY,
+                bypassSignals = BypassSignals(otpCode = true, securityAlert = true),
+            )
+
+        val mutedDecision =
+            NotificationPolicy.decideNotification(
+                message = baseMessage.copy(isMuted = true),
+                settings = settings,
+                streamState = null,
+                nowMs = nowMs,
+                currentHour = 12,
+                sdkInt = 36,
+            )
+        assertTrue(
+            "Expected SuppressSilent for muted thread, got $mutedDecision",
+            mutedDecision is NotificationDecision.SuppressSilent,
+        )
+        assertEquals("thread_muted", (mutedDecision as NotificationDecision.SuppressSilent).reason)
+
+        val unmutedDecision =
+            NotificationPolicy.decideNotification(
+                message = baseMessage.copy(isMuted = false),
+                settings = settings,
+                streamState = null,
+                nowMs = nowMs,
+                currentHour = 12,
+                sdkInt = 36,
+            )
+        assertFalse(
+            "Expected unmuted thread not to be suppressed as thread_muted",
+            unmutedDecision is NotificationDecision.SuppressSilent && unmutedDecision.reason == "thread_muted",
+        )
+    }
 }

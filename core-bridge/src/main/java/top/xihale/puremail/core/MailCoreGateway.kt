@@ -155,6 +155,25 @@ interface MailCoreGateway {
 
     suspend fun starredThreadCount(): Int = 0
 
+    suspend fun mutedThreadCount(): Int = 0
+
+    suspend fun isThreadMuted(threadId: String): Boolean = false
+
+    suspend fun setThreadsMuted(
+        threadIds: List<String>,
+        muted: Boolean,
+    ) {}
+
+    suspend fun muteThreads(
+        threadIds: List<String>,
+        holdMs: Int = 5_000,
+    ): List<MuteRelocation> = emptyList()
+
+    suspend fun setAccountAliases(
+        accountId: String,
+        aliases: List<String>,
+    ) {}
+
     suspend fun getBurstBundle(
         accountId: String,
         mailboxId: String,

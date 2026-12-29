@@ -61,6 +61,7 @@ import top.xihale.puremail.core.Keyword
 import top.xihale.puremail.core.MailCoreGateway
 import top.xihale.puremail.core.Mailbox
 import top.xihale.puremail.core.MailboxRole
+import top.xihale.puremail.core.MuteRelocation
 import top.xihale.puremail.core.NewMessage
 import top.xihale.puremail.core.OutboxMessage
 import top.xihale.puremail.core.OutboxStatus
@@ -198,6 +199,9 @@ class MailRepository(
     private val _snoozedCount = MutableStateFlow(0)
     val snoozedCount: StateFlow<Int> = _snoozedCount.asStateFlow()
 
+    private val _mutedCount = MutableStateFlow(0)
+    val mutedCount: StateFlow<Int> = _mutedCount.asStateFlow()
+
     private val _syncStates = MutableStateFlow<Map<String, SyncStatus>>(emptyMap())
     val syncStates: StateFlow<Map<String, SyncStatus>> = _syncStates.asStateFlow()
 
@@ -270,6 +274,7 @@ class MailRepository(
     private val pendingDraftSaves = ArrayDeque<PendingDraftSave>()
     private var eventJob: Job? = null
     private var burstSettingsJob: Job? = null
+    private var aliasSyncJob: Job? = null
     private var mailboxRefreshJob: Job? = null
     private val mailboxRefreshLock = Any()
     private var pendingMailboxRefresh: PendingMailboxRefresh? = null
@@ -321,6 +326,18 @@ class MailRepository(
                                     }
                             }
                     }
+                    if (aliasSyncJob?.isActive != true) {
+                        aliasSyncJob =
+                            scope.launch(ioDispatcher) {
+                                settingsRepository.settings
+                                    .map { it.identities }
+                                    .distinctUntilChanged()
+                                    .drop(1)
+                                    .collect { identities ->
+                                        syncAccountAliases(_accounts.value, identities)
+                                    }
+                            }
+                    }
                     val ordered =
                         coroutineScope {
                             // Overlap DataStore settings read with native core initialization and SQLite reads.
@@ -343,6 +360,10 @@ class MailRepository(
                             val snoozedDeferred =
                                 async {
                                     runSuspendCatching { gateway.pendingReminders().size }.getOrDefault(0)
+                                }
+                            val mutedDeferred =
+                                async {
+                                    runSuspendCatching { gateway.mutedThreadCount() }.getOrDefault(0)
                                 }
                             val localDraftsDeferred =
                                 async {
@@ -417,6 +438,8 @@ class MailRepository(
                             updateOutboxSnapshot(outboxDeferred.await())
                             _starredCount.value = starredDeferred.await()
                             _snoozedCount.value = snoozedDeferred.await()
+                            _mutedCount.value = mutedDeferred.await()
+                            syncAccountAliases(orderedAccounts, currentSettings.identities)
                             localDraftsDeferred.await()
                             val prefetched = initialPageDeferred?.await()
                             if (prefetched != null) {
@@ -725,6 +748,9 @@ class MailRepository(
         _snoozedCount.value =
             runSuspendCatching { gateway.pendingReminders().size }
                 .getOrDefault(_snoozedCount.value)
+        _mutedCount.value =
+            runSuspendCatching { gateway.mutedThreadCount() }
+                .getOrDefault(_mutedCount.value)
         notifyReminderAlarm()
         val inboxIds =
             effectiveMailboxes
@@ -2022,6 +2048,112 @@ class MailRepository(
         _snoozedCount.value =
             runSuspendCatching { gateway.pendingReminders().size }
                 .getOrDefault(_snoozedCount.value)
+        _mutedCount.value =
+            runSuspendCatching { gateway.mutedThreadCount() }
+                .getOrDefault(_mutedCount.value)
+    }
+
+    // --- Thread Muting ---
+
+    suspend fun syncAccountAliases(
+        accountsList: List<Account> = _accounts.value,
+        identitiesByAccount: Map<String, List<AccountIdentity>> = settingsRepository.settings.value.identities,
+    ) = withContext(ioDispatcher) {
+        accountsList.forEach { account ->
+            val aliases =
+                identitiesByAccount[account.id]
+                    .orEmpty()
+                    .mapNotNull { identity -> identity.email.trim().takeIf { it.isNotEmpty() } }
+            runSuspendCatching { gateway.setAccountAliases(account.id, aliases) }
+        }
+    }
+
+    suspend fun isThreadMuted(threadId: String): Boolean =
+        withContext(ioDispatcher) {
+            gateway.isThreadMuted(threadId)
+        }
+
+    suspend fun muteThreadWithUndo(
+        threadId: String,
+        undoMessage: String,
+        holdMs: Int = UndoManager.DEFAULT_HOLD_MS.toInt(),
+    ): List<MuteRelocation> =
+        muteThreadsWithUndo(
+            threadIds = listOf(threadId),
+            undoMessage = undoMessage,
+            holdMs = holdMs,
+        )
+
+    suspend fun muteThreadsWithUndo(
+        threadIds: List<String>,
+        undoMessage: String,
+        holdMs: Int = UndoManager.DEFAULT_HOLD_MS.toInt(),
+    ): List<MuteRelocation> =
+        withContext(ioDispatcher) {
+            val distinctIds = threadIds.filter { it.isNotBlank() }.distinct()
+            if (distinctIds.isEmpty()) return@withContext emptyList()
+            val relocations = gateway.muteThreads(distinctIds, holdMs)
+            notifyEmailsHandled(relocations.flatMap { it.emailIds }.distinct())
+            refreshMailboxesAndSnoozedCount()
+            _mailboxChanges.tryEmit(emptySet())
+            val undoMoves =
+                relocations
+                    .asReversed()
+                    .mapNotNull { rel ->
+                        val targetId = rel.targetMailboxId
+                        if (targetId != null && rel.emailIds.isNotEmpty() && targetId != rel.fromMailboxId) {
+                            EmailMove(
+                                emailIds = rel.emailIds,
+                                fromMailboxId = targetId,
+                                destination = Destination.Mailbox(rel.fromMailboxId),
+                            )
+                        } else {
+                            null
+                        }
+                    }
+            undoManager.enqueue(
+                message = undoMessage,
+                holdMs = holdMs.toLong(),
+            ) {
+                withContext(ioDispatcher) {
+                    gateway.setThreadsMuted(distinctIds, muted = false)
+                    if (undoMoves.isNotEmpty()) {
+                        gateway.moveEmailsBatch(moves = undoMoves, holdMs = 0)
+                    }
+                    refreshMailboxesAndSnoozedCount()
+                    _mailboxChanges.tryEmit(emptySet())
+                }
+            }
+            relocations
+        }
+
+    suspend fun unmuteThread(threadId: String) =
+        withContext(ioDispatcher) {
+            gateway.setThreadsMuted(listOf(threadId), muted = false)
+            refreshMailboxesAndSnoozedCount()
+            _mailboxChanges.tryEmit(emptySet())
+        }
+
+    suspend fun unmuteThreadsWithUndo(
+        threadIds: List<String>,
+        undoMessage: String,
+        holdMs: Int = UndoManager.DEFAULT_HOLD_MS.toInt(),
+    ) = withContext(ioDispatcher) {
+        val distinctIds = threadIds.filter { it.isNotBlank() }.distinct()
+        if (distinctIds.isEmpty()) return@withContext
+        gateway.setThreadsMuted(distinctIds, muted = false)
+        refreshMailboxesAndSnoozedCount()
+        _mailboxChanges.tryEmit(emptySet())
+        undoManager.enqueue(
+            message = undoMessage,
+            holdMs = holdMs.toLong(),
+        ) {
+            withContext(ioDispatcher) {
+                gateway.setThreadsMuted(distinctIds, muted = true)
+                refreshMailboxesAndSnoozedCount()
+                _mailboxChanges.tryEmit(emptySet())
+            }
+        }
     }
 
     private suspend fun refreshMailboxesAndSnoozedCount() {
