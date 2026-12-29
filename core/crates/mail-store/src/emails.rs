@@ -35,6 +35,7 @@ const NEW_MAIL: &str = "FROM email e
      JOIN email_mailbox em ON em.email_id = e.id
      JOIN mailbox m ON m.id = em.mailbox_id
      JOIN account a ON a.id = m.account_id
+     JOIN thread t ON t.id = e.thread_id
      WHERE m.account_id = ?1 AND (m.role = 'inbox' OR m.notify_new_mail = 1) AND em.is_seen = 0
        AND e.received_at >= (a.notified_until - 10000) AND e.id > a.notified_email_id
        AND NOT EXISTS (
@@ -52,7 +53,7 @@ const NEW_MAIL: &str = "FROM email e
 fn new_mail(connection: &Connection, account_id: &str) -> Result<Vec<NewMessage>> {
     let mut statement = connection
         .prepare_cached(&format!(
-            "SELECT {EMAIL_COLUMNS}, m.id, COALESCE(e.category, 0), COALESCE(e.signals, 0) {NEW_MAIL} ORDER BY e.received_at, e.id"
+            "SELECT {EMAIL_COLUMNS}, m.id, COALESCE(e.category, 0), COALESCE(e.signals, 0), COALESCE(t.is_muted, 0) {NEW_MAIL} ORDER BY e.received_at, e.id"
         ))
         .storage()?;
     statement
@@ -80,6 +81,16 @@ pub struct ReplyContext {
 }
 
 impl Store {
+    pub fn email_thread_id(&self, email_id: i64) -> Result<Option<i64>> {
+        let connection = self.read();
+        connection
+            .prepare_cached("SELECT thread_id FROM email WHERE id = ?1")
+            .storage()?
+            .query_row([email_id], |row| row.get(0))
+            .optional()
+            .storage()
+    }
+
     pub fn local_uids(&self, mailbox_id: i64) -> Result<Vec<u32>> {
         let connection = self.read();
         let mut statement = connection

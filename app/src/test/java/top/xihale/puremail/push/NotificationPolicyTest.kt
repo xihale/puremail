@@ -54,6 +54,7 @@ class NotificationPolicyTest {
         streamKey: String? = null,
         isFlagged: Boolean = false,
         isAnswered: Boolean = false,
+        isMuted: Boolean = false,
         bypassSignals: BypassSignals = BypassSignals(),
     ): NewMessage {
         val resolvedStreamKey =
@@ -92,6 +93,7 @@ class NotificationPolicyTest {
             listId = listId,
             streamKey = resolvedStreamKey,
             bypassSignals = bypassSignals,
+            isMuted = isMuted,
         )
     }
 
@@ -2064,5 +2066,68 @@ class NotificationPolicyTest {
             "Expected indexed routing (${indexedNanos / 1_000_000.0} ms) to be faster than linear scan (${linearNanos / 1_000_000.0} ms)",
             indexedNanos < linearNanos,
         )
+    }
+
+    @Test
+    fun mutedThreadIsSuppressedSilentlyEvenForPrimaryOrUrgentBypassSignals() {
+        val settings = sampleSettings()
+        val msg =
+            sampleMessage(
+                id = "muted-1",
+                fromEmail = "teammate@example.org",
+                category = Category.PRIMARY,
+                signals = SendingSignals(automated = false),
+                isMuted = true,
+                bypassSignals = BypassSignals(otpCode = true),
+            )
+
+        val decision =
+            NotificationPolicy.decideNotification(
+                message = msg,
+                settings = settings,
+                streamState = null,
+                nowMs = 1_700_000_000_000L,
+                currentHour = 12,
+                sdkInt = 36,
+            )
+
+        assertTrue("Expected SuppressSilent for muted thread, got $decision", decision is NotificationDecision.SuppressSilent)
+        assertEquals("thread_muted", (decision as NotificationDecision.SuppressSilent).reason)
+    }
+
+    @Test
+    fun blockedSenderPrecedesMutedThreadSuppression() {
+        val settings = sampleSettings()
+        val msg =
+            sampleMessage(
+                id = "blocked-muted-1",
+                fromEmail = "spammer@example.org",
+                category = Category.PRIMARY,
+                signals = SendingSignals(automated = false),
+                isMuted = true,
+            )
+        val blockRule =
+            StreamRule(
+                id = "rule-1",
+                accountId = "acc-1",
+                scopeKind = StreamScopeKind.SENDER,
+                scopeValue = "spammer@example.org",
+                deliveryMode = DeliveryMode.BLOCK,
+                updatedAt = 1_700_000_000.0,
+            )
+
+        val decision =
+            NotificationPolicy.decideNotification(
+                message = msg,
+                settings = settings,
+                streamState = null,
+                nowMs = 1_700_000_000_000L,
+                currentHour = 12,
+                sdkInt = 36,
+                streamRules = listOf(blockRule),
+            )
+
+        assertTrue("Expected SuppressSilent, got $decision", decision is NotificationDecision.SuppressSilent)
+        assertEquals("sender_blocked", (decision as NotificationDecision.SuppressSilent).reason)
     }
 }

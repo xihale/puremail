@@ -176,6 +176,7 @@ class MailboxViewModel(
     val mailboxes: StateFlow<List<Mailbox>> = mailRepository.mailboxes
     val starredCount: StateFlow<Int> = mailRepository.starredCount
     val snoozedCount: StateFlow<Int> = mailRepository.snoozedCount
+    val mutedCount: StateFlow<Int> = mailRepository.mutedCount
     val syncStates: StateFlow<Map<String, SyncStatus>> = mailRepository.syncStates
     val authRequiredAccountIds: StateFlow<Set<String>> = mailRepository.authRequiredAccountIds
     val settings: StateFlow<UserSettings> = settingsRepository.settings
@@ -201,6 +202,7 @@ class MailboxViewModel(
                 is ThreadScope.UnifiedDrafts,
                 is ThreadScope.UnifiedAllMail,
                 is ThreadScope.Snoozed,
+                is ThreadScope.Muted,
                 -> false
             }
         }.distinctUntilChanged()
@@ -230,6 +232,7 @@ class MailboxViewModel(
                     is ThreadScope.UnifiedDrafts,
                     is ThreadScope.UnifiedAllMail,
                     is ThreadScope.Snoozed,
+                    is ThreadScope.Muted,
                     -> {
                         if (accountIds.isNotEmpty()) {
                             accountIds
@@ -318,6 +321,7 @@ class MailboxViewModel(
                     is ThreadScope.UnifiedDrafts,
                     is ThreadScope.UnifiedAllMail,
                     is ThreadScope.Snoozed,
+                    is ThreadScope.Muted,
                     -> {
                         0
                     }
@@ -487,6 +491,7 @@ class MailboxViewModel(
             }
 
             is ThreadScope.Snoozed,
+            is ThreadScope.Muted,
             is ThreadScope.UnifiedStarred,
             is ThreadScope.UnifiedAllMail,
             -> {
@@ -628,6 +633,7 @@ class MailboxViewModel(
                 is ThreadScope.UnifiedDrafts,
                 is ThreadScope.UnifiedAllMail,
                 is ThreadScope.Snoozed,
+                is ThreadScope.Muted,
                 -> null
 
                 is ThreadScope.Mailbox -> mailboxes.value.firstOrNull { it.id == targetScope.mailboxId }?.accountId
@@ -866,7 +872,9 @@ class MailboxViewModel(
                 is ThreadScope.UnifiedAllMail,
                 -> mailboxes.value.filter { it.role != MailboxRole.TRASH && it.role != MailboxRole.JUNK }
 
-                is ThreadScope.Snoozed -> emptyList()
+                is ThreadScope.Snoozed,
+                is ThreadScope.Muted,
+                -> emptyList()
             }
         val targetMailboxIds =
             when (targetScope) {
@@ -879,7 +887,9 @@ class MailboxViewModel(
                 is ThreadScope.UnifiedAllMail,
                 -> targetMailboxes.map { it.id }
 
-                is ThreadScope.Snoozed -> emptyList()
+                is ThreadScope.Snoozed,
+                is ThreadScope.Muted,
+                -> emptyList()
             }
         if (targetMailboxIds.isEmpty()) {
             _uiState.update { it.copy(pagination = PaginationState.ReachedServerEnd) }
@@ -1343,6 +1353,7 @@ class MailboxViewModel(
             is ThreadScope.UnifiedDrafts,
             is ThreadScope.UnifiedAllMail,
             is ThreadScope.Snoozed,
+            is ThreadScope.Muted,
             -> {
                 emptyList()
             }
@@ -1363,6 +1374,7 @@ class MailboxViewModel(
             is ThreadScope.UnifiedDrafts,
             is ThreadScope.UnifiedAllMail,
             is ThreadScope.Snoozed,
+            is ThreadScope.Muted,
             -> {
                 false
             }
@@ -1390,6 +1402,7 @@ class MailboxViewModel(
                 is ThreadScope.UnifiedDrafts,
                 is ThreadScope.UnifiedAllMail,
                 is ThreadScope.Snoozed,
+                is ThreadScope.Muted,
                 -> null
             }
         return mailRepository.defaultBurstBundleConfig(scopedAccountId)
@@ -1412,6 +1425,7 @@ class MailboxViewModel(
             is ThreadScope.UnifiedSent,
             is ThreadScope.UnifiedDrafts,
             is ThreadScope.UnifiedAllMail,
+            is ThreadScope.Muted,
             is ThreadScope.Mailbox,
             -> {
                 val key = lastThread.lastReceivedAt.toLong()
@@ -1432,6 +1446,7 @@ class MailboxViewModel(
             is ThreadScope.UnifiedSent,
             is ThreadScope.UnifiedDrafts,
             is ThreadScope.UnifiedAllMail,
+            is ThreadScope.Muted,
             is ThreadScope.Mailbox,
             -> headThreads.minOf { it.lastReceivedAt }
         }
@@ -1452,6 +1467,7 @@ class MailboxViewModel(
                         is ThreadScope.UnifiedSent,
                         is ThreadScope.UnifiedDrafts,
                         is ThreadScope.UnifiedAllMail,
+                        is ThreadScope.Muted,
                         is ThreadScope.Mailbox,
                         -> item.thread.lastReceivedAt
                     }
@@ -1469,6 +1485,7 @@ class MailboxViewModel(
             is ThreadScope.UnifiedSent,
             is ThreadScope.UnifiedDrafts,
             is ThreadScope.UnifiedAllMail,
+            is ThreadScope.Muted,
             is ThreadScope.Mailbox,
             -> itemKey <= headBoundaryKey
         }
@@ -1619,6 +1636,7 @@ class MailboxViewModel(
         markReadUndoMessage: ((Boolean, Int) -> String)? = null,
         flagUndoMessage: ((Boolean, Int) -> String)? = null,
         pinUndoMessage: ((Boolean, Int) -> String)? = null,
+        muteUndoMessage: ((Boolean, Int) -> String)? = null,
     ) {
         when (action) {
             SwipeAction.ARCHIVE -> {
@@ -1662,6 +1680,13 @@ class MailboxViewModel(
 
             SwipeAction.REMIND -> {
                 bundle.threads.firstOrNull()?.let(::openRemindSheet)
+            }
+
+            SwipeAction.MUTE -> {
+                toggleBundleMute(
+                    bundle = bundle,
+                    undoMessage = muteUndoMessage,
+                )
             }
 
             SwipeAction.NONE -> {
@@ -1891,6 +1916,8 @@ class MailboxViewModel(
         notSpamUndoMessage: String = "Moved to Inbox",
         pinnedUndoMessage: String = "Pinned to top",
         unpinnedUndoMessage: String = "Unpinned",
+        mutedUndoMessage: String = "Conversation muted",
+        unmutedUndoMessage: String = "Conversation unmuted",
     ) {
         when (action) {
             SwipeAction.ARCHIVE -> {
@@ -1927,6 +1954,14 @@ class MailboxViewModel(
 
             SwipeAction.REMIND -> {
                 openRemindSheet(thread)
+            }
+
+            SwipeAction.MUTE -> {
+                toggleMute(
+                    thread = thread,
+                    mutedUndoMessage = mutedUndoMessage,
+                    unmutedUndoMessage = unmutedUndoMessage,
+                )
             }
 
             SwipeAction.NONE -> {
@@ -2595,6 +2630,117 @@ class MailboxViewModel(
             }.onFailure { err ->
                 restorePinStateSnapshot(expectedGeneration, snapshot)
                 reportError(err, R.string.thread_error_update_pin)
+            }
+        }
+    }
+
+    fun toggleMute(
+        thread: ThreadSummary,
+        mutedUndoMessage: String = "Conversation muted",
+        unmutedUndoMessage: String = "Conversation unmuted",
+    ) {
+        val shouldMute = !thread.isMuted
+        viewModelScope.launch {
+            runSuspendCatching {
+                if (shouldMute) {
+                    mailRepository.muteThread(
+                        mailboxId = thread.mailboxId,
+                        threadId = thread.threadId,
+                        undoMessage = mutedUndoMessage,
+                    )
+                } else {
+                    mailRepository.unmuteThread(thread.threadId)
+                }
+            }.onSuccess {
+                val scope = _uiState.value.scope
+                if (shouldMute && isInboxScope(scope)) {
+                    removeThreadsLocally(setOf(thread.key))
+                } else if (!shouldMute && scope is ThreadScope.Muted) {
+                    removeThreadsLocally(setOf(thread.key))
+                } else {
+                    updateThreadsLocally(setOf(thread.key)) { it.copy(isMuted = shouldMute) }
+                }
+                requestSoftReload()
+            }.onFailure { err ->
+                reportError(err, if (shouldMute) R.string.thread_error_mute else R.string.thread_error_unmute)
+            }
+        }
+    }
+
+    fun toggleBundleMute(
+        bundle: InboxListItem.BurstBundle,
+        undoMessage: ((Boolean, Int) -> String)? = null,
+    ) {
+        val targets = bundle.threads
+        if (targets.isEmpty()) return
+        val shouldMute = targets.any { !it.isMuted }
+        val resolvedUndoMessage =
+            undoMessage?.invoke(shouldMute, targets.size) ?: when {
+                shouldMute && targets.size == 1 -> "Conversation muted"
+                shouldMute -> "${targets.size} muted"
+                targets.size == 1 -> "Conversation unmuted"
+                else -> "${targets.size} unmuted"
+            }
+        val threadIds = targets.map { it.threadId }.distinct()
+        val targetKeys = targets.mapTo(HashSet()) { it.key }
+        viewModelScope.launch {
+            runSuspendCatching {
+                if (shouldMute) {
+                    mailRepository.muteThreads(threads = targets, undoMessage = resolvedUndoMessage)
+                } else {
+                    mailRepository.unmuteThreads(threadIds = threadIds)
+                }
+            }.onSuccess {
+                val scope = _uiState.value.scope
+                if (shouldMute && isInboxScope(scope)) {
+                    removeThreadsLocally(targetKeys)
+                } else if (!shouldMute && scope is ThreadScope.Muted) {
+                    removeThreadsLocally(targetKeys)
+                } else {
+                    updateThreadsLocally(targetKeys) { it.copy(isMuted = shouldMute) }
+                }
+                requestSoftReload()
+            }.onFailure { err ->
+                reportError(err, if (shouldMute) R.string.thread_error_mute else R.string.thread_error_unmute)
+            }
+        }
+    }
+
+    fun batchToggleMute(
+        undoMessage: ((Boolean, Int) -> String)? = null,
+    ) {
+        val selected = selectedThreads()
+        if (selected.isEmpty()) return
+        val shouldMute = selected.any { !it.isMuted }
+        val resolvedUndoMessage =
+            undoMessage?.invoke(shouldMute, selected.size) ?: when {
+                shouldMute && selected.size == 1 -> "Conversation muted"
+                shouldMute -> "${selected.size} muted"
+                selected.size == 1 -> "Conversation unmuted"
+                else -> "${selected.size} unmuted"
+            }
+        val threadIds = selected.map { it.threadId }.distinct()
+        val selectedKeys = selected.mapTo(HashSet()) { it.key }
+        clearSelection()
+        viewModelScope.launch {
+            runSuspendCatching {
+                if (shouldMute) {
+                    mailRepository.muteThreads(threads = selected, undoMessage = resolvedUndoMessage)
+                } else {
+                    mailRepository.unmuteThreads(threadIds = threadIds)
+                }
+            }.onSuccess {
+                val scope = _uiState.value.scope
+                if (shouldMute && isInboxScope(scope)) {
+                    removeThreadsLocally(selectedKeys)
+                } else if (!shouldMute && scope is ThreadScope.Muted) {
+                    removeThreadsLocally(selectedKeys)
+                } else {
+                    updateThreadsLocally(selectedKeys) { it.copy(isMuted = shouldMute) }
+                }
+                requestSoftReload()
+            }.onFailure { err ->
+                reportError(err, if (shouldMute) R.string.thread_error_mute else R.string.thread_error_unmute)
             }
         }
     }

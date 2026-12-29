@@ -5144,7 +5144,7 @@ fn get_burst_bundle_bounded_stream_benchmark_5000_messages_21_active() {
     let min_last_received_at = base_ts.saturating_sub(config.window_ms);
     let unbounded_sql = format!(
         "SELECT mt.thread_id, mt.mailbox_id, mt.message_count, mt.unread_count, mt.is_flagged,
-           mt.is_pinned, mt.pinned_at, mt.has_attachment, mt.last_received_at, mt.category,
+           mt.is_pinned, mt.pinned_at, mt.is_muted, mt.has_attachment, mt.last_received_at, mt.category,
            mt.remind_at, mt.reminded, mt.reminder_kind, mt.bypass_signals, COALESCE(e.signals, 0), e.list_id, {SCOPED_EMAIL_COLUMNS}
          FROM email e
          CROSS JOIN mailbox_thread mt
@@ -7166,4 +7166,101 @@ fn unified_starred_query_uses_flagged_partial_index() {
             || joined.contains("mailbox_thread_flagged_by_thread"),
         "expected flagged partial index in query plan, got:\n{joined}"
     );
+}
+
+#[test]
+fn muted_threads_persist_hide_from_inbox_and_surface_in_muted_scope() {
+    let (store, _directory, inbox, _trash) = setup();
+    let msg1 = message(1, "m-1@x", &[], 1_000, false);
+    let msg2 = message(2, "m-2@x", &[], 2_000, false);
+    store
+        .insert_messages("alice", inbox, &[msg1, msg2])
+        .unwrap();
+
+    let inbox_before = store
+        .list_threads(
+            ThreadScope::Unified,
+            &ThreadFilter::default(),
+            None,
+            None,
+            20,
+        )
+        .unwrap();
+    assert_eq!(inbox_before.threads.len(), 2);
+    let target_thread_id = inbox_before
+        .threads
+        .iter()
+        .find(|t| t.latest.subject.as_deref() == Some("Subject 1"))
+        .unwrap()
+        .thread_id;
+
+    assert!(!store.thread_is_muted(target_thread_id).unwrap());
+    assert_eq!(store.muted_thread_count().unwrap(), 0);
+
+    // Mute thread 1 locally (even without moving out of Inbox, e.g. IMAP without Archive)
+    store
+        .set_threads_muted(&[target_thread_id], true, Some(5_000))
+        .unwrap();
+    assert!(store.thread_is_muted(target_thread_id).unwrap());
+    assert_eq!(store.muted_thread_count().unwrap(), 1);
+
+    // Hidden from Unified Inbox and Inbox mailbox scope
+    let unified_after = store
+        .list_threads(
+            ThreadScope::Unified,
+            &ThreadFilter::default(),
+            None,
+            None,
+            20,
+        )
+        .unwrap();
+    assert_eq!(unified_after.threads.len(), 1);
+    assert!(
+        unified_after
+            .threads
+            .iter()
+            .all(|t| t.thread_id != target_thread_id)
+    );
+
+    let inbox_after = store
+        .list_threads(
+            ThreadScope::Mailbox(inbox),
+            &ThreadFilter::default(),
+            None,
+            None,
+            20,
+        )
+        .unwrap();
+    assert_eq!(inbox_after.threads.len(), 1);
+    assert!(
+        inbox_after
+            .threads
+            .iter()
+            .all(|t| t.thread_id != target_thread_id)
+    );
+
+    // Surfaced in ThreadScope::Muted with is_muted = true
+    let muted_page = store
+        .list_threads(ThreadScope::Muted, &ThreadFilter::default(), None, None, 20)
+        .unwrap();
+    assert_eq!(muted_page.threads.len(), 1);
+    assert_eq!(muted_page.threads[0].thread_id, target_thread_id);
+    assert!(muted_page.threads[0].is_muted);
+
+    // Unmute restores visibility in Inbox and clears Muted scope
+    store
+        .set_threads_muted(&[target_thread_id], false, None)
+        .unwrap();
+    assert!(!store.thread_is_muted(target_thread_id).unwrap());
+    assert_eq!(store.muted_thread_count().unwrap(), 0);
+    let unified_restored = store
+        .list_threads(
+            ThreadScope::Unified,
+            &ThreadFilter::default(),
+            None,
+            None,
+            20,
+        )
+        .unwrap();
+    assert_eq!(unified_restored.threads.len(), 2);
 }

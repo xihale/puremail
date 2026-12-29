@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use mail_model::{
     Account, Authentication, Error, Result, Security, ServerConfig, ServerEndpoint, now_millis,
 };
@@ -360,6 +362,53 @@ impl Store {
                 .storage()?;
             Ok(())
         })
+    }
+
+    pub fn set_account_aliases(&self, account_id: &str, aliases: &[String]) -> Result<()> {
+        let mut normalized = Vec::new();
+        let mut seen = HashSet::new();
+        for alias in aliases {
+            let trimmed = alias.trim().to_ascii_lowercase();
+            if !trimmed.is_empty() && seen.insert(trimmed.clone()) {
+                normalized.push(trimmed);
+            }
+        }
+        let json = serde_json::to_string(&normalized).unwrap_or_else(|_| "[]".to_owned());
+        self.write(|transaction| {
+            transaction
+                .execute(
+                    "UPDATE account SET aliases_json = ?2 WHERE id = ?1",
+                    params![account_id, json],
+                )
+                .storage()?;
+            Ok(())
+        })
+    }
+
+    pub fn account_addresses(&self, account_id: &str) -> Result<HashSet<String>> {
+        let connection = self.read();
+        let row: Option<(String, String)> = connection
+            .prepare_cached("SELECT email, aliases_json FROM account WHERE id = ?1")
+            .storage()?
+            .query_row([account_id], |row| Ok((row.get(0)?, row.get(1)?)))
+            .optional()
+            .storage()?;
+        let mut addresses = HashSet::new();
+        if let Some((email, aliases_json)) = row {
+            let primary = email.trim().to_ascii_lowercase();
+            if !primary.is_empty() {
+                addresses.insert(primary);
+            }
+            if let Ok(aliases) = serde_json::from_str::<Vec<String>>(&aliases_json) {
+                for alias in aliases {
+                    let normalized = alias.trim().to_ascii_lowercase();
+                    if !normalized.is_empty() {
+                        addresses.insert(normalized);
+                    }
+                }
+            }
+        }
+        Ok(addresses)
     }
 }
 

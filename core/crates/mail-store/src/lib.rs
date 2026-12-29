@@ -84,6 +84,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("migrations/0052_sync_window_and_folder_controls.sql"),
     include_str!("migrations/0053_unified_pinned_index.sql"),
     include_str!("migrations/0054_unified_smart_folder_indexes.sql"),
+    include_str!("migrations/0055_muted_threads.sql"),
 ];
 
 pub struct Store {
@@ -252,7 +253,7 @@ impl<T> StorageResult<T> for rusqlite::Result<T> {
 }
 
 pub(crate) const EMAIL_COLUMN_COUNT: usize = 20;
-pub(crate) const NEW_MESSAGE_COLUMN_COUNT: usize = EMAIL_COLUMN_COUNT + 3;
+pub(crate) const NEW_MESSAGE_COLUMN_COUNT: usize = EMAIL_COLUMN_COUNT + 4;
 
 pub(crate) const EMAIL_COLUMNS: &str = "e.id, e.account_id, e.thread_id, e.subject, e.from_json, e.to_json, \
      e.cc_json, e.preview, e.received_at, e.is_seen, e.is_flagged, e.is_answered, e.has_attachment, \
@@ -303,6 +304,7 @@ pub(crate) fn new_message_from_row(row: &Row, offset: usize) -> rusqlite::Result
         stream_key,
         bypass_signals,
         signals: SendingSignals::from_bits(row.get(offset + EMAIL_COLUMN_COUNT + 2)?),
+        is_muted: row.get(offset + EMAIL_COLUMN_COUNT + 3)?,
     })
 }
 

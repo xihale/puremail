@@ -92,6 +92,7 @@ import top.xihale.puremail.ui.icons.Image
 import top.xihale.puremail.ui.icons.InsertDriveFile
 import top.xihale.puremail.ui.icons.MarkEmailRead
 import top.xihale.puremail.ui.icons.MarkEmailUnread
+import top.xihale.puremail.ui.icons.NotificationsOff
 import top.xihale.puremail.ui.icons.PictureAsPdf
 import top.xihale.puremail.ui.icons.PushPin
 import top.xihale.puremail.ui.icons.ReportGmailerrorred
@@ -818,6 +819,10 @@ internal fun swipeActionContentDescription(
             stringResource(R.string.inbox_swipe_remind)
         }
 
+        SwipeAction.MUTE -> {
+            stringResource(R.string.inbox_swipe_mute)
+        }
+
         SwipeAction.NONE -> {
             null
         }
@@ -882,6 +887,14 @@ private fun swipeActionStyle(
                 MaterialTheme.colorScheme.tertiaryContainer,
                 MaterialTheme.colorScheme.onTertiaryContainer,
                 Icons.Outlined.Alarm,
+            )
+        }
+
+        SwipeAction.MUTE -> {
+            Triple(
+                MaterialTheme.colorScheme.secondaryContainer,
+                MaterialTheme.colorScheme.onSecondaryContainer,
+                Icons.Rounded.NotificationsOff,
             )
         }
 

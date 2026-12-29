@@ -227,6 +227,7 @@ data class ThreadSummary(
     val isFlagged: Boolean,
     val isPinned: Boolean = false,
     val pinnedAt: Double? = null,
+    val isMuted: Boolean = false,
     val hasAttachment: Boolean,
     val attachments: List<ThreadAttachmentPreview> = emptyList(),
     val lastReceivedAt: Double,
@@ -298,6 +299,7 @@ data class NewMessage(
     val streamKey: String? = email.streamKey,
     val bypassSignals: BypassSignals = email.bypassSignals,
     val signals: SendingSignals = SendingSignals(),
+    val isMuted: Boolean = false,
 )
 
 data class DigestItem(
@@ -563,6 +565,8 @@ sealed class ThreadScope {
     ) : ThreadScope()
 
     data object Snoozed : ThreadScope()
+
+    data object Muted : ThreadScope()
 
     val isCrossAccount: Boolean
         get() = this !is Mailbox

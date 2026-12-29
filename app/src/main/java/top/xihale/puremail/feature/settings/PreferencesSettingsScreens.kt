@@ -1265,6 +1265,7 @@ private fun SwipeAction.displayLabel(): String =
         SwipeAction.FLAG -> stringResource(R.string.settings_swipe_flag)
         SwipeAction.PIN -> stringResource(R.string.settings_swipe_pin)
         SwipeAction.REMIND -> stringResource(R.string.settings_swipe_remind)
+        SwipeAction.MUTE -> stringResource(R.string.settings_swipe_mute)
         SwipeAction.NONE -> stringResource(R.string.settings_swipe_none)
     }
 

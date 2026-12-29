@@ -109,6 +109,7 @@ class MemoryMailCache(
                     is ThreadScope.UnifiedDrafts,
                     is ThreadScope.UnifiedAllMail,
                     is ThreadScope.Snoozed,
+                    is ThreadScope.Muted,
                     -> true
 
                     is ThreadScope.Mailbox -> scope.mailboxId in changedMailboxIds
