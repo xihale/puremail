@@ -1,12 +1,25 @@
 package top.xihale.puremail.feature.inbox
 
+import android.content.Context
 import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
+import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -16,7 +29,11 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import top.xihale.puremail.R
 import top.xihale.puremail.core.Address
 import top.xihale.puremail.core.Category
@@ -42,6 +59,7 @@ import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SettingsRepository
 import top.xihale.puremail.data.TimeFormatPreference
 import top.xihale.puremail.data.UndoManager
+import top.xihale.puremail.data.UserSettings
 import top.xihale.puremail.feature.thread.ThreadNavQueue
 import top.xihale.puremail.feature.thread.ThreadQueueItem
 import top.xihale.puremail.navigation.buildDigestBundleId
@@ -50,7 +68,12 @@ import top.xihale.puremail.push.NotificationPolicy
 import top.xihale.puremail.theme.segmentedItemShape
 
 @OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
 class BurstDigestActionsTest {
+    @get:Rule
+    val composeRule = createComposeRule()
+
     private val testDispatcher = StandardTestDispatcher()
 
     private fun sampleThread(
@@ -641,4 +664,110 @@ class BurstDigestActionsTest {
             val remainingInInbox = gateway.threadEmails("201", contextMailboxId = "1").map { it.id }
             assertEquals(listOf("101"), remainingInInbox)
         }
+
+    @Test
+    fun `burstDigestScreen archive prompts when confirmBeforeArchiving is enabled and respects confirm or dismiss`() {
+        val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settings =
+                InMemorySettingsRepository(
+                    UserSettings(confirmBeforeArchiving = true),
+                )
+            val repo =
+                MailRepository(
+                    gateway = gateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settings,
+                    undoManager = UndoManager(appScope),
+                    scope = appScope,
+                    ioDispatcher = Dispatchers.Unconfined,
+                )
+            val targetThreads =
+                runBlocking {
+                    repo.boot()
+                    repo
+                        .listThreads(
+                            top.xihale.puremail.core.ThreadScope
+                                .Mailbox("1"),
+                        ).threads
+                        .take(2)
+                }
+            assertEquals(2, targetThreads.size)
+            val memberIds = targetThreads.map { it.threadId }
+            val bundleId =
+                buildDigestBundleId(
+                    accountId = targetThreads.first().accountId,
+                    streamKey = "",
+                    threadIds = memberIds,
+                )
+            val vm =
+                BurstDigestViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    accountId = targetThreads.first().accountId,
+                    mailboxId = "",
+                    streamKey = "",
+                    bundleId = bundleId,
+                    category = null,
+                    initialStreamLabel = "Scheduled Digest",
+                    initialWindowStart = 0.0,
+                    initialWindowEnd = 0.0,
+                    initialMemberThreadIds = memberIds,
+                )
+            var backCalled = false
+
+            composeRule.setContent {
+                MaterialTheme {
+                    BurstDigestScreen(
+                        accountId = targetThreads.first().accountId,
+                        mailboxId = "",
+                        streamKey = "",
+                        bundleId = bundleId,
+                        mailRepository = repo,
+                        settingsRepository = settings,
+                        onOpenThread = { _, _, _ -> },
+                        onBack = { backCalled = true },
+                        initialStreamLabel = "Scheduled Digest",
+                        initialMemberThreadIds = memberIds,
+                        showBackButton = true,
+                        viewModel = vm,
+                    )
+                }
+            }
+            composeRule.waitForIdle()
+
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val archiveCd = context.getString(R.string.burst_action_archive_bundle)
+            val expectedTitle = context.resources.getQuantityString(R.plurals.confirm_action_archive_count_title, 2, 2)
+            val expectedMessage = context.resources.getQuantityString(R.plurals.confirm_action_archive_count_message, 2, 2)
+            val cancelLabel = context.getString(R.string.common_cancel)
+            val confirmLabel = context.getString(R.string.confirm_action_archive_button)
+
+            // Tapping Archive opens ConfirmDialog instead of archiving immediately.
+            composeRule.onNodeWithContentDescription(archiveCd).performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithText(expectedTitle).assertIsDisplayed()
+            composeRule.onNodeWithText(expectedMessage).assertIsDisplayed()
+            assertFalse(backCalled)
+            assertEquals(2, vm.uiState.value.memberThreads.size)
+
+            // Dismissing keeps the bundle unarchived.
+            composeRule.onNodeWithText(cancelLabel).performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithText(expectedTitle).assertDoesNotExist()
+            assertFalse(backCalled)
+            assertEquals(2, vm.uiState.value.memberThreads.size)
+
+            // Confirming archives the bundle and navigates back.
+            composeRule.onNodeWithContentDescription(archiveCd).performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithText(confirmLabel).performClick()
+            composeRule.waitForIdle()
+            assertTrue(backCalled)
+            assertNotNull(repo.undoManager.activeEntry.value)
+        } finally {
+            appScope.cancel()
+        }
+    }
 }

@@ -188,6 +188,7 @@ import top.xihale.puremail.ui.components.rememberStationerySheetState
 import top.xihale.puremail.ui.components.thingsPaperBorder
 import top.xihale.puremail.ui.components.thingsPaperShadowElevation
 import top.xihale.puremail.ui.components.thingsSheetItemContainerColor
+import top.xihale.puremail.ui.haptics.PureMailHaptics
 import top.xihale.puremail.ui.haptics.rememberPureMailHaptics
 import top.xihale.puremail.ui.icons.Archive
 import top.xihale.puremail.ui.icons.CloudOff
@@ -1116,6 +1117,7 @@ fun MailboxScreen(
                                                             viewModel = viewModel,
                                                             onClearAutoAdvanceTarget = onClearAutoAdvanceTarget,
                                                             onRequireConfirmation = onRequireActionConfirmation,
+                                                            haptics = haptics,
                                                         )
                                                     StationeryPaperCard(
                                                         shape = MaterialTheme.shapes.medium,
@@ -1201,6 +1203,7 @@ fun MailboxScreen(
                                                             viewModel = viewModel,
                                                             onClearAutoAdvanceTarget = onClearAutoAdvanceTarget,
                                                             onRequireConfirmation = onRequireActionConfirmation,
+                                                            haptics = haptics,
                                                             isDraftsMailbox = isDraftsMailbox,
                                                             onEditDraft = onEditDraft,
                                                         )
@@ -1239,6 +1242,7 @@ fun MailboxScreen(
                                                                 onUnsnooze = onRowUnsnooze,
                                                                 onSwipeAction = rowState.onSwipeAction,
                                                                 isPermanentDelete = rowState.isPermanentDelete,
+                                                                requiresConfirmation = rowState.requiresConfirmation,
                                                             )
                                                         }
                                                     } else {
@@ -1372,10 +1376,16 @@ fun MailboxScreen(
                                                                     count = item.threadCount,
                                                                     usePluralCountCopy = true,
                                                                     onRequireConfirmation = onRequireActionConfirmation,
+                                                                    haptics = haptics,
                                                                     execute = execute,
                                                                 )
                                                             }
                                                         }
+                                                    val isBundlePermanentDelete =
+                                                        viewModel.permanentDeleteReasonForThreads(
+                                                            threads = item.threads,
+                                                            mailboxesSnapshot = mailboxes,
+                                                        ) != null
                                                     BurstBundleRow(
                                                         bundle = item,
                                                         isSelected = isSelected,
@@ -1400,11 +1410,15 @@ fun MailboxScreen(
                                                                 )
                                                             },
                                                         density = settings.inboxDensity,
-                                                        isPermanentDelete =
-                                                            viewModel.permanentDeleteReasonForThreads(
-                                                                threads = item.threads,
-                                                                mailboxesSnapshot = mailboxes,
-                                                            ) != null,
+                                                        isPermanentDelete = isBundlePermanentDelete,
+                                                        requiresConfirmation = { action ->
+                                                            swipeActionRequiresConfirmation(
+                                                                action = action,
+                                                                confirmBeforeArchiving = settings.confirmBeforeArchiving,
+                                                                confirmBeforeDeleting = settings.confirmBeforeDeleting,
+                                                                isPermanentDelete = isBundlePermanentDelete,
+                                                            )
+                                                        },
                                                     )
                                                 }
                                             }
@@ -3450,7 +3464,7 @@ private fun SheetPaperItem(
     )
 }
 
-private data class PendingMailboxActionConfirmation(
+internal data class PendingMailboxActionConfirmation(
     val isDelete: Boolean,
     val count: Int,
     val usePluralCountCopy: Boolean,
@@ -3478,9 +3492,22 @@ private data class MailboxThreadRowState(
     val onLongClick: () -> Unit,
     val onToggleFlag: () -> Unit,
     val onSwipeAction: (SwipeAction) -> Unit,
+    val requiresConfirmation: (SwipeAction) -> Boolean,
 )
 
-private fun dispatchMailboxSwipeAction(
+internal fun swipeActionRequiresConfirmation(
+    action: SwipeAction,
+    confirmBeforeArchiving: Boolean,
+    confirmBeforeDeleting: Boolean,
+    isPermanentDelete: Boolean,
+): Boolean =
+    when {
+        action == SwipeAction.ARCHIVE && confirmBeforeArchiving -> true
+        action == SwipeAction.DELETE && (confirmBeforeDeleting || isPermanentDelete) -> true
+        else -> false
+    }
+
+internal fun dispatchMailboxSwipeAction(
     action: SwipeAction,
     confirmBeforeArchiving: Boolean,
     confirmBeforeDeleting: Boolean,
@@ -3488,6 +3515,7 @@ private fun dispatchMailboxSwipeAction(
     count: Int,
     usePluralCountCopy: Boolean,
     onRequireConfirmation: (PendingMailboxActionConfirmation) -> Unit,
+    haptics: PureMailHaptics? = null,
     execute: () -> Unit,
 ) {
     when {
@@ -3497,7 +3525,10 @@ private fun dispatchMailboxSwipeAction(
                     isDelete = false,
                     count = count,
                     usePluralCountCopy = usePluralCountCopy,
-                    onConfirm = execute,
+                    onConfirm = {
+                        haptics?.confirm()
+                        execute()
+                    },
                 ),
             )
         }
@@ -3510,7 +3541,10 @@ private fun dispatchMailboxSwipeAction(
                     isDelete = true,
                     count = count,
                     usePluralCountCopy = usePluralCountCopy,
-                    onConfirm = execute,
+                    onConfirm = {
+                        haptics?.reject()
+                        execute()
+                    },
                 ),
             )
         }
@@ -3541,6 +3575,7 @@ private fun LazyItemScope.rememberMailboxThreadRowState(
     viewModel: MailboxViewModel,
     onClearAutoAdvanceTarget: () -> Unit,
     onRequireConfirmation: (PendingMailboxActionConfirmation) -> Unit,
+    haptics: PureMailHaptics,
     isDraftsMailbox: Boolean = false,
     onEditDraft: ((draftEmailId: String, accountId: String, threadId: String, mailboxId: String) -> Unit)? = null,
 ): MailboxThreadRowState {
@@ -3643,6 +3678,7 @@ private fun LazyItemScope.rememberMailboxThreadRowState(
                     count = 1,
                     usePluralCountCopy = false,
                     onRequireConfirmation = onRequireConfirmation,
+                    haptics = haptics,
                     execute = execute,
                 )
             }
@@ -3662,6 +3698,21 @@ private fun LazyItemScope.rememberMailboxThreadRowState(
             mailboxId = thread.mailboxId,
             mailboxesSnapshot = mailboxes,
         )
+    val requiresConfirmation =
+        remember(
+            settings.confirmBeforeArchiving,
+            settings.confirmBeforeDeleting,
+            isPermanentDelete,
+        ) {
+            { action: SwipeAction ->
+                swipeActionRequiresConfirmation(
+                    action = action,
+                    confirmBeforeArchiving = settings.confirmBeforeArchiving,
+                    confirmBeforeDeleting = settings.confirmBeforeDeleting,
+                    isPermanentDelete = isPermanentDelete,
+                )
+            }
+        }
     return MailboxThreadRowState(
         isSelected = isSelected,
         isActiveDetail = isActiveDetail,
@@ -3672,6 +3723,7 @@ private fun LazyItemScope.rememberMailboxThreadRowState(
         onLongClick = onLongClick,
         onToggleFlag = onToggleFlag,
         onSwipeAction = onSwipeAction,
+        requiresConfirmation = requiresConfirmation,
     )
 }
 
@@ -3717,6 +3769,7 @@ private fun MailboxThreadRow(
         previewLines = settings.previewLines,
         isPermanentDelete = rowState.isPermanentDelete,
         showMessageCountBadge = settings.conversationView,
+        requiresConfirmation = rowState.requiresConfirmation,
     )
 }
 

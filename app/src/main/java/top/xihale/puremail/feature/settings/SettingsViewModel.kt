@@ -644,6 +644,7 @@ class SettingsViewModel(
     fun reconnectWithPassword(
         account: Account,
         password: String,
+        smtpPassword: String? = null,
         onSuccess: () -> Unit = {},
     ) {
         if (password.isBlank() || transientState.value.isBusy || transientState.value.isTestingConnection) return
@@ -663,7 +664,7 @@ class SettingsViewModel(
                     accountId = account.id,
                     servers = servers,
                     secret = password,
-                    smtpSecret = null,
+                    smtpSecret = smtpPassword?.takeIf { it.isNotBlank() },
                 )
             }.onSuccess {
                 transientState.update {

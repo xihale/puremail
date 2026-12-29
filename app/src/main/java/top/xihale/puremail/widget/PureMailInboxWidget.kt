@@ -4,6 +4,7 @@ import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.os.Build
 import android.widget.RemoteViews
+import androidx.annotation.StringRes
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.unit.DpSize
@@ -169,6 +170,22 @@ class PureMailInboxWidget : GlanceAppWidget() {
         }
 
         internal fun isCompactSize(size: DpSize): Boolean = size.width < 220.dp || size.height < 140.dp
+
+        @StringRes
+        internal fun emptyTitleResForScope(isInboxScope: Boolean): Int =
+            if (isInboxScope) {
+                R.string.widget_empty_title
+            } else {
+                R.string.widget_empty_folder_title
+            }
+
+        @StringRes
+        internal fun loadErrorTitleResForScope(isInboxScope: Boolean): Int =
+            if (isInboxScope) {
+                R.string.widget_load_error_title
+            } else {
+                R.string.widget_load_error_folder_title
+            }
 
         internal fun maxVisibleThreadsForSize(size: DpSize): Int =
             when {
@@ -397,6 +414,7 @@ private fun CompactInboxWidget(
                 }
 
                 isLoadError -> {
+                    val loadErrorTitle = context.getString(PureMailInboxWidget.loadErrorTitleResForScope(snapshot.isInboxScope))
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -410,14 +428,14 @@ private fun CompactInboxWidget(
                         ) {
                             Image(
                                 provider = ImageProvider(R.drawable.ic_widget_error),
-                                contentDescription = context.getString(R.string.widget_load_error_title),
+                                contentDescription = loadErrorTitle,
                                 colorFilter = ColorFilter.tint(GlanceTheme.colors.error),
                                 modifier = GlanceModifier.size(15.dp),
                             )
                         }
                         Spacer(modifier = GlanceModifier.width(8.dp))
                         Text(
-                            text = context.getString(R.string.widget_load_error_title),
+                            text = loadErrorTitle,
                             style =
                                 TextStyle(
                                     color = GlanceTheme.colors.onSurface,
@@ -535,7 +553,7 @@ private fun ExpandedInboxWidget(
     val headerTitle =
         snapshot.displayTitle
             .trim()
-            .ifEmpty { context.getString(R.string.widget_inbox_title) }
+            .ifEmpty { context.getString(R.string.widget_config_all_inboxes_title) }
     val showAccountSubtitle =
         !isScopeUnavailable &&
             snapshot.accountSubtitle.isNotBlank() &&
@@ -673,7 +691,7 @@ private fun ExpandedInboxWidget(
 
             isLoadError -> {
                 ErrorStateBlock(
-                    title = context.getString(R.string.widget_load_error_title),
+                    title = context.getString(PureMailInboxWidget.loadErrorTitleResForScope(snapshot.isInboxScope)),
                     subtitle = context.getString(R.string.widget_load_error_subtitle),
                     retryLabel = context.getString(R.string.widget_action_retry),
                     isLoading = isSyncing,
@@ -702,7 +720,7 @@ private fun ExpandedInboxWidget(
 
             snapshot.threads.isEmpty() -> {
                 EmptyStateBlock(
-                    title = context.getString(R.string.widget_empty_title),
+                    title = context.getString(PureMailInboxWidget.emptyTitleResForScope(snapshot.isInboxScope)),
                     subtitle = context.getString(R.string.widget_empty_subtitle),
                     modifier =
                         GlanceModifier

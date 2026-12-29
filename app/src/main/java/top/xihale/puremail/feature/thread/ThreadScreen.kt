@@ -2208,8 +2208,8 @@ internal fun MessageCard(
 
                 // Expandable recipient details (borderless inner tonal well inside paper card)
                 val effectiveSenderAuth = email.senderAuth ?: body?.senderAuth
-                val isReplyToMismatch =
-                    hasReplyToMismatch(
+                val replyToMismatch =
+                    analyzeReplyToMismatch(
                         from = email.from,
                         replyTo = email.replyTo,
                         listId = email.listId,
@@ -2241,7 +2241,7 @@ internal fun MessageCard(
                             if (email.replyTo.isNotEmpty()) {
                                 ReplyToHeaderRow(
                                     replyTo = email.replyTo,
-                                    isMismatch = isReplyToMismatch,
+                                    mismatchLevel = replyToMismatch.level,
                                 )
                             }
                             if (email.to.isNotEmpty()) {
@@ -2325,15 +2325,15 @@ internal fun MessageCard(
                     }
                 }
 
-                // Inline sender authentication / Reply-To mismatch warning strip
-                if (isSenderAuthFailed || isReplyToMismatch) {
+                // Inline sender authentication / cross-domain Reply-To warning strip
+                if (isSenderAuthFailed || replyToMismatch.isCrossDomain) {
                     SenderSecurityWarningStrip(
                         from = email.from,
-                        replyTo = email.replyTo,
+                        replyToMismatch = replyToMismatch,
                         authFailed = isSenderAuthFailed,
-                        replyToMismatch = isReplyToMismatch,
                         detailsExpanded = showRecipients,
                         onToggleDetails = { showRecipients = !showRecipients },
+                        onReportSpam = if (isSenderAuthFailed && !isInJunkMailbox) onReportSpam else null,
                         modifier =
                             Modifier
                                 .padding(horizontal = 14.dp)
