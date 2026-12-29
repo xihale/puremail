@@ -35,6 +35,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -49,6 +50,7 @@ import top.xihale.puremail.ui.motion.PureMailMotion
 import java.io.ByteArrayInputStream
 import java.util.ArrayDeque
 import java.util.Locale
+import kotlin.math.roundToInt
 import android.graphics.Color as AndroidColor
 
 private val MIN_INITIAL_HEIGHT_DP = 96.dp
@@ -103,20 +105,24 @@ fun HtmlBodyWebView(
     findQuery: String = "",
     activeMatchIndex: Int = -1,
     onFindMatchCountChanged: ((Int) -> Unit)? = null,
+    onActiveMatchOffsetChanged: ((Int) -> Unit)? = null,
 ) {
     val currentOnFindMatchCountChanged by rememberUpdatedState(onFindMatchCountChanged)
+    val currentOnActiveMatchOffsetChanged by rememberUpdatedState(onActiveMatchOffsetChanged)
     if (html.isNullOrBlank()) {
         PlainTextFindBody(
             text = plainText,
             findQuery = findQuery,
             activeMatchIndex = activeMatchIndex,
             onFindMatchCountChanged = onFindMatchCountChanged,
+            onActiveMatchOffsetChanged = onActiveMatchOffsetChanged,
             modifier = modifier,
         )
         return
     }
 
     val context = LocalContext.current
+    val density = LocalDensity.current
     val colorScheme = MaterialTheme.colorScheme
     val surfaceColor = containerColor
     val isDarkTheme = surfaceColor.luminance() < 0.5f
@@ -285,6 +291,12 @@ fun HtmlBodyWebView(
         }
     }
 
+    val containerTopPaddingPx =
+        with(density) {
+            if (isOriginalMode) 4.dp.roundToPx() else 0
+        }
+    val currentContainerTopPaddingPx by rememberUpdatedState(containerTopPaddingPx)
+    val currentDensityScale by rememberUpdatedState(density.density)
     val containerPadding =
         if (isOriginalMode) {
             Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
@@ -321,6 +333,10 @@ fun HtmlBodyWebView(
                     }
                     this.onFindMatchCountChanged = { count ->
                         currentOnFindMatchCountChanged?.invoke(count)
+                    }
+                    this.onActiveMatchOffsetCssPxChanged = { cssPx ->
+                        val offsetPx = currentContainerTopPaddingPx + (cssPx * currentDensityScale).roundToInt()
+                        currentOnActiveMatchOffsetChanged?.invoke(offsetPx.coerceAtLeast(0))
                     }
                     settings.apply {
                         // CSP `script-src 'none'` blocks all email scripts & inline handlers;
@@ -506,6 +522,7 @@ private class AutoSizingWebView(
 ) : WebView(context) {
     var onContentHeightChanged: ((Int) -> Unit)? = null
     var onFindMatchCountChanged: ((Int) -> Unit)? = null
+    var onActiveMatchOffsetCssPxChanged: ((Int) -> Unit)? = null
 
     private var isInitialized: Boolean = false
     private var isDestroyed: Boolean = false
@@ -640,7 +657,10 @@ private class AutoSizingWebView(
         val count = currentWebViewMatchCount
         if (count <= 0 || targetMatchIndex !in 0 until count) return
         val current = currentWebViewMatchOrdinal
-        if (current == targetMatchIndex) return
+        if (current == targetMatchIndex) {
+            measureActiveFindMatchOffset(targetMatchIndex)
+            return
+        }
         val forwardDistance =
             if (current < 0) {
                 targetMatchIndex
@@ -655,7 +675,10 @@ private class AutoSizingWebView(
             }
         val forward = forwardDistance <= backwardDistance
         val steps = minOf(forwardDistance, backwardDistance)
-        if (steps <= 0) return
+        if (steps <= 0) {
+            measureActiveFindMatchOffset(targetMatchIndex)
+            return
+        }
         pendingFindSyncSteps = (steps - 1).coerceAtMost(MAX_FIND_SYNC_STEPS)
         findNext(forward)
     }
@@ -706,10 +729,36 @@ private class AutoSizingWebView(
                 }
             } else {
                 pendingFindSyncSteps = 0
+                if (
+                    numberOfMatches > 0 &&
+                    desiredActiveMatchIndex in 0 until numberOfMatches &&
+                    activeMatchOrdinal == desiredActiveMatchIndex
+                ) {
+                    measureActiveFindMatchOffset(desiredActiveMatchIndex)
+                }
             }
         }
         pendingFindSyncSteps = if (desiredActiveMatchIndex > 0) MAX_FIND_SYNC_STEPS else 0
         findAllAsync(activeFindQuery)
+    }
+
+    private fun measureActiveFindMatchOffset(targetMatchIndex: Int) {
+        if (!isInitialized || isDestroyed || activeFindQuery.isBlank() || targetMatchIndex < 0) return
+        val expectedLoadGen = loadGeneration
+        val expectedFindGen = findSearchGeneration
+        val expectedQuery = activeFindQuery
+        evaluateJavascript(buildFindMatchOffsetJs(expectedQuery, targetMatchIndex)) { rawResult ->
+            if (
+                isDestroyed ||
+                expectedLoadGen != loadGeneration ||
+                expectedFindGen != findSearchGeneration ||
+                desiredActiveMatchIndex != targetMatchIndex
+            ) {
+                return@evaluateJavascript
+            }
+            val offsetCssPx = parseFindMatchOffsetCssPx(rawResult) ?: return@evaluateJavascript
+            onActiveMatchOffsetCssPxChanged?.invoke(offsetCssPx)
+        }
     }
 
     fun setParentScrolling(scrolling: Boolean) {
@@ -850,6 +899,7 @@ private class AutoSizingWebView(
     fun resetForPool() {
         onContentHeightChanged = null
         onFindMatchCountChanged = null
+        onActiveMatchOffsetCssPxChanged = null
         cancelPendingChecks()
         activeFindQuery = ""
         desiredActiveMatchIndex = -1
@@ -878,6 +928,7 @@ private class AutoSizingWebView(
         isDestroyed = true
         onContentHeightChanged = null
         onFindMatchCountChanged = null
+        onActiveMatchOffsetCssPxChanged = null
         activeFindQuery = ""
         desiredActiveMatchIndex = -1
         currentWebViewMatchOrdinal = -1
@@ -960,6 +1011,67 @@ internal fun parseMeasuredCssHeight(rawJsResult: String?): Int {
         .ceil(parsed)
         .coerceAtMost(MAX_MEASURED_HEIGHT_CSS_PX.toDouble())
         .toInt()
+}
+
+internal fun parseFindMatchOffsetCssPx(rawJsResult: String?): Int? {
+    if (rawJsResult.isNullOrBlank()) return null
+    val cleaned = rawJsResult.trim().trim('"')
+    if (cleaned == "null" || cleaned == "undefined") return null
+    val parsed = cleaned.toDoubleOrNull() ?: return null
+    if (!parsed.isFinite() || parsed < 0.0) return null
+    return parsed
+        .roundToInt()
+        .coerceIn(0, MAX_MEASURED_HEIGHT_CSS_PX)
+}
+
+internal fun buildFindMatchOffsetJs(
+    query: String,
+    targetMatchIndex: Int,
+): String {
+    val quotedQuery = quoteJsString(query)
+    val safeTarget = targetMatchIndex.coerceAtLeast(0)
+    return """
+(function() {
+  var needle = $quotedQuery.toLowerCase();
+  if (!needle) return null;
+  var targetIndex = $safeTarget;
+  var root = document.getElementById('puremail-body-root') || document.body;
+  if (!root || !document.createTreeWalker || !document.createRange) return null;
+  var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null, false);
+  var matchCount = 0;
+  var node;
+  while ((node = walker.nextNode())) {
+    var parent = node.parentElement;
+    if (!parent) continue;
+    var tag = parent.tagName;
+    if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'NOSCRIPT') continue;
+    var style = window.getComputedStyle ? window.getComputedStyle(parent) : null;
+    if (style && (style.display === 'none' || style.visibility === 'hidden')) continue;
+    var text = node.nodeValue;
+    if (!text) continue;
+    var lower = text.toLowerCase();
+    var start = 0;
+    while (start <= lower.length - needle.length) {
+      var found = lower.indexOf(needle, start);
+      if (found < 0) break;
+      if (matchCount === targetIndex) {
+        var range = document.createRange();
+        range.setStart(node, found);
+        range.setEnd(node, found + needle.length);
+        var rect = range.getBoundingClientRect();
+        if (rect && (rect.height > 0 || rect.width > 0)) {
+          var scrollY = window.scrollY || document.documentElement.scrollTop || 0;
+          return Math.max(0, Math.round(rect.top + scrollY));
+        }
+        return null;
+      }
+      matchCount++;
+      start = found + needle.length;
+    }
+  }
+  return null;
+})();
+        """.trimIndent()
 }
 
 internal fun quoteJsString(value: String): String =

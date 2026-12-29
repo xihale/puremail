@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.MoreVert
@@ -49,9 +50,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -73,6 +78,7 @@ import top.xihale.puremail.feature.inbox.formatFullDateTime
 import top.xihale.puremail.feature.inbox.primarySenderEmail
 import top.xihale.puremail.feature.inbox.primarySenderLabel
 import top.xihale.puremail.theme.LocalIs24HourClock
+import top.xihale.puremail.theme.LocalReduceMotion
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.AccountAvatar
 import top.xihale.puremail.ui.components.EmptyState
@@ -90,6 +96,7 @@ import top.xihale.puremail.util.UserFacingErrorMapper
 import top.xihale.puremail.util.runSuspendCatching
 import top.xihale.puremail.util.saveToDownloads
 import java.io.File
+import kotlin.math.roundToInt
 
 private sealed interface MessageFileUiState {
     data object Loading : MessageFileUiState
@@ -370,8 +377,55 @@ fun MessageFileScreen(
                                 label = "messageFileRecipientsChevronRotation",
                             )
                         val calendarIcs = saved.body.calendar
+                        val listState = rememberLazyListState()
+                        val density = LocalDensity.current
+                        val reduceMotion = LocalReduceMotion.current || settings.reduceMotion
+                        val topMarginPx = with(density) { 48.dp.roundToPx() }
+                        val bottomMarginPx = with(density) { 72.dp.roundToPx() }
+                        var cardCoords by remember(filePath) { mutableStateOf<LayoutCoordinates?>(null) }
+                        var bodyCoords by remember(filePath) { mutableStateOf<LayoutCoordinates?>(null) }
+                        var reportedMatchOffset by remember(filePath) { mutableStateOf<Pair<Int, Int>?>(null) }
+                        val activeFindMatchIndex =
+                            if (findState.isOpen) {
+                                findState.activeMatchIndexFor(filePath)
+                            } else {
+                                -1
+                            }
+
+                        LaunchedEffect(findState.isOpen, findState.query, activeFindMatchIndex, reportedMatchOffset) {
+                            if (!findState.isOpen || findState.query.isBlank() || activeFindMatchIndex < 0) return@LaunchedEffect
+                            val reported = reportedMatchOffset ?: return@LaunchedEffect
+                            if (reported.first != activeFindMatchIndex) return@LaunchedEffect
+                            val cardItemIndex = 1
+                            val matchOffsetInCardPx = reported.second
+                            val itemInfo = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == cardItemIndex }
+                            val viewportHeightPx =
+                                (listState.layoutInfo.viewportEndOffset - listState.layoutInfo.viewportStartOffset)
+                                    .coerceAtLeast(0)
+                            if (
+                                shouldScrollToFindMatch(
+                                    itemOffsetPx = itemInfo?.offset,
+                                    matchOffsetInItemPx = matchOffsetInCardPx,
+                                    viewportHeightPx = viewportHeightPx,
+                                    topMarginPx = topMarginPx,
+                                    bottomMarginPx = bottomMarginPx,
+                                )
+                            ) {
+                                val targetScrollOffset =
+                                    computeFindMatchScrollOffsetPx(
+                                        matchOffsetInItemPx = matchOffsetInCardPx,
+                                        topMarginPx = topMarginPx,
+                                    )
+                                if (reduceMotion) {
+                                    listState.scrollToItem(cardItemIndex, targetScrollOffset)
+                                } else {
+                                    listState.animateScrollToItem(cardItemIndex, targetScrollOffset)
+                                }
+                            }
+                        }
 
                         LazyColumn(
+                            state = listState,
                             contentPadding = PaddingValues(OpenMailboxSpacing.lg),
                             verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
                             modifier = Modifier.fillMaxSize(),
@@ -387,7 +441,10 @@ fun MessageFileScreen(
                             item(key = "card", contentType = "card") {
                                 StationeryPaperCard(
                                     shape = MaterialTheme.shapes.large,
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier =
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .onGloballyPositioned { coords -> cardCoords = coords },
                                 ) {
                                     Column(
                                         modifier = Modifier.padding(OpenMailboxSpacing.lg),
@@ -590,39 +647,59 @@ fun MessageFileScreen(
                                         }
 
                                         val activeFindQuery = if (findState.isOpen) findState.query else ""
-                                        val activeFindMatchIndex =
-                                            if (findState.isOpen) {
-                                                findState.activeMatchIndexFor(filePath)
-                                            } else {
-                                                -1
+                                        val onActiveMatchOffsetInBody: (Int) -> Unit = { offsetInBodyPx ->
+                                            val card = cardCoords
+                                            val body = bodyCoords
+                                            val bodyTopInCardPx =
+                                                if (card != null && body != null && card.isAttached && body.isAttached) {
+                                                    card
+                                                        .localPositionOf(body, Offset.Zero)
+                                                        .y
+                                                        .roundToInt()
+                                                        .coerceAtLeast(0)
+                                                } else {
+                                                    0
+                                                }
+                                            if (activeFindMatchIndex >= 0) {
+                                                reportedMatchOffset = activeFindMatchIndex to (bodyTopInCardPx + offsetInBodyPx)
                                             }
-                                        if (
-                                            !saved.body.html.isNullOrBlank() &&
-                                            showPlainTextFallback &&
-                                            saved.body.text.isNotBlank()
+                                        }
+                                        Box(
+                                            modifier =
+                                                Modifier
+                                                    .fillMaxWidth()
+                                                    .onGloballyPositioned { coords -> bodyCoords = coords },
                                         ) {
-                                            PlainTextFindBody(
-                                                text = saved.body.text,
-                                                findQuery = activeFindQuery,
-                                                activeMatchIndex = activeFindMatchIndex,
-                                                onFindMatchCountChanged = { count ->
-                                                    findState.updateMatchCount(filePath, count)
-                                                },
-                                                contentPadding = PaddingValues(0.dp),
-                                            )
-                                        } else {
-                                            HtmlBodyWebView(
-                                                html = saved.body.html,
-                                                plainText = saved.body.text,
-                                                allowRemoteImages = allowRemoteImages,
-                                                renderMode = renderMode,
-                                                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                                                findQuery = activeFindQuery,
-                                                activeMatchIndex = activeFindMatchIndex,
-                                                onFindMatchCountChanged = { count ->
-                                                    findState.updateMatchCount(filePath, count)
-                                                },
-                                            )
+                                            if (
+                                                !saved.body.html.isNullOrBlank() &&
+                                                showPlainTextFallback &&
+                                                saved.body.text.isNotBlank()
+                                            ) {
+                                                PlainTextFindBody(
+                                                    text = saved.body.text,
+                                                    findQuery = activeFindQuery,
+                                                    activeMatchIndex = activeFindMatchIndex,
+                                                    onFindMatchCountChanged = { count ->
+                                                        findState.updateMatchCount(filePath, count)
+                                                    },
+                                                    onActiveMatchOffsetChanged = onActiveMatchOffsetInBody,
+                                                    contentPadding = PaddingValues(0.dp),
+                                                )
+                                            } else {
+                                                HtmlBodyWebView(
+                                                    html = saved.body.html,
+                                                    plainText = saved.body.text,
+                                                    allowRemoteImages = allowRemoteImages,
+                                                    renderMode = renderMode,
+                                                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                                                    findQuery = activeFindQuery,
+                                                    activeMatchIndex = activeFindMatchIndex,
+                                                    onFindMatchCountChanged = { count ->
+                                                        findState.updateMatchCount(filePath, count)
+                                                    },
+                                                    onActiveMatchOffsetChanged = onActiveMatchOffsetInBody,
+                                                )
+                                            }
                                         }
 
                                         if (saved.body.attachments.isNotEmpty()) {

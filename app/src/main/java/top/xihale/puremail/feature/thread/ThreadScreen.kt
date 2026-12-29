@@ -98,11 +98,15 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -215,6 +219,7 @@ import top.xihale.puremail.util.VerificationCodeExtractor
 import top.xihale.puremail.util.runSuspendCatching
 import top.xihale.puremail.util.saveToDownloads
 import java.io.File
+import kotlin.math.roundToInt
 
 /**
  * Conversation detail screen aligned with PureMail's Things 3 Paper-on-Tray × M3 Expressive language:
@@ -277,12 +282,20 @@ fun ThreadScreen(
     var overflowExpanded by remember { mutableStateOf(false) }
     var pendingActionConfirmation by remember { mutableStateOf<PendingThreadActionConfirmation?>(null) }
     val findState = rememberMessageFindState(key = "${threadId}_$mailboxId")
-    val visibleMessageIds =
-        remember(uiState.displayItems) {
-            uiState.displayItems.filterIsInstance<ThreadDisplayItem.Message>().map { it.email.id }
+    val allMessageIds =
+        remember(uiState.emails) {
+            uiState.emails.map { it.id }
         }
-    LaunchedEffect(visibleMessageIds) {
-        findState.updateMessageOrder(visibleMessageIds)
+    LaunchedEffect(allMessageIds) {
+        findState.updateMessageOrder(allMessageIds)
+    }
+    LaunchedEffect(findState.isOpen, findState.query) {
+        viewModel.updateFindQuery(if (findState.isOpen) findState.query else "")
+    }
+    LaunchedEffect(findState.isOpen, findState.query, uiState.findQuery, uiState.findMatchCounts) {
+        if (findState.isOpen && findState.query.isNotBlank() && uiState.findQuery == findState.query) {
+            findState.updateModelMatchCounts(uiState.findMatchCounts)
+        }
     }
     BackHandler(enabled = findState.isOpen) {
         findState.close()
@@ -451,6 +464,14 @@ fun ThreadScreen(
                     TopAppBarDefaults.windowInsets
                 }
             if (findState.isOpen) {
+                val findPlaceholder =
+                    stringResource(
+                        if (uiState.emails.size > 1) {
+                            R.string.thread_find_in_thread_hint
+                        } else {
+                            R.string.thread_find_hint
+                        },
+                    )
                 ThreadFindBar(
                     query = findState.query,
                     counterLabel = findState.counterLabel,
@@ -462,6 +483,7 @@ fun ThreadScreen(
                     onNext = findState::nextMatch,
                     onClose = findState::close,
                     windowInsets = topBarWindowInsets,
+                    placeholderText = findPlaceholder,
                 )
             } else {
                 TopAppBar(
@@ -846,15 +868,28 @@ fun ThreadScreen(
                             }
                         }
 
-                        val activeFindMessageId = if (findState.isOpen) findState.activeLocation?.messageId else null
-                        LaunchedEffect(activeFindMessageId, displayItems) {
-                            val targetMessageId = activeFindMessageId ?: return@LaunchedEffect
+                        val activeFindLocation = if (findState.isOpen) findState.activeLocation else null
+                        val density = LocalDensity.current
+                        val findTopMarginPx = with(density) { 48.dp.roundToPx() }
+                        val findBottomMarginPx = with(density) { 120.dp.roundToPx() }
+                        var reportedActiveMatchOffset by remember(threadId, mailboxId) {
+                            mutableStateOf<Pair<ActiveFindMatch, Int>?>(null)
+                        }
+
+                        LaunchedEffect(activeFindLocation) {
+                            val target = activeFindLocation ?: return@LaunchedEffect
+                            viewModel.revealMessageForFind(target.messageId)
+                        }
+
+                        LaunchedEffect(activeFindLocation, displayItems, uiState.isMuted, isInJunkMailbox) {
+                            val target = activeFindLocation ?: return@LaunchedEffect
                             val displayIndex =
                                 displayItems.indexOfFirst { item ->
-                                    item is ThreadDisplayItem.Message && item.email.id == targetMessageId
+                                    item is ThreadDisplayItem.Message && item.email.id == target.messageId
                                 }
                             if (displayIndex >= 0) {
-                                val headerCount = 1 + if (isInJunkMailbox) 1 else 0
+                                val headerCount =
+                                    1 + (if (uiState.isMuted) 1 else 0) + (if (isInJunkMailbox) 1 else 0)
                                 val targetIndex = headerCount + displayIndex
                                 val isAlreadyVisible =
                                     listState.layoutInfo.visibleItemsInfo.any { it.index == targetIndex }
@@ -864,6 +899,52 @@ fun ThreadScreen(
                                     } else {
                                         listState.animateScrollToItem(targetIndex)
                                     }
+                                }
+                            }
+                        }
+
+                        LaunchedEffect(
+                            activeFindLocation,
+                            reportedActiveMatchOffset,
+                            displayItems,
+                            uiState.isMuted,
+                            isInJunkMailbox,
+                        ) {
+                            val target = activeFindLocation ?: return@LaunchedEffect
+                            val reported = reportedActiveMatchOffset ?: return@LaunchedEffect
+                            if (reported.first != target) return@LaunchedEffect
+                            val displayIndex =
+                                displayItems.indexOfFirst { item ->
+                                    item is ThreadDisplayItem.Message && item.email.id == target.messageId
+                                }
+                            if (displayIndex < 0) return@LaunchedEffect
+                            val headerCount =
+                                1 + (if (uiState.isMuted) 1 else 0) + (if (isInJunkMailbox) 1 else 0)
+                            val targetIndex = headerCount + displayIndex
+                            val matchOffsetInCardPx = reported.second
+                            val itemInfo =
+                                listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == targetIndex }
+                            val viewportHeightPx =
+                                (listState.layoutInfo.viewportEndOffset - listState.layoutInfo.viewportStartOffset)
+                                    .coerceAtLeast(0)
+                            if (
+                                shouldScrollToFindMatch(
+                                    itemOffsetPx = itemInfo?.offset,
+                                    matchOffsetInItemPx = matchOffsetInCardPx,
+                                    viewportHeightPx = viewportHeightPx,
+                                    topMarginPx = findTopMarginPx,
+                                    bottomMarginPx = findBottomMarginPx,
+                                )
+                            ) {
+                                val targetScrollOffset =
+                                    computeFindMatchScrollOffsetPx(
+                                        matchOffsetInItemPx = matchOffsetInCardPx,
+                                        topMarginPx = findTopMarginPx,
+                                    )
+                                if (reduceMotion) {
+                                    listState.scrollToItem(targetIndex, targetScrollOffset)
+                                } else {
+                                    listState.animateScrollToItem(targetIndex, targetScrollOffset)
                                 }
                             }
                         }
@@ -933,8 +1014,17 @@ fun ThreadScreen(
                             ) { item ->
                                 when (item) {
                                     is ThreadDisplayItem.FoldedMessages -> {
+                                        val foldedMatchCount =
+                                            if (findState.isOpen && findState.query.isNotBlank()) {
+                                                item.emails.sumOf { foldedEmail ->
+                                                    findState.matchCountFor(foldedEmail.id)
+                                                }
+                                            } else {
+                                                0
+                                            }
                                         FoldedMessagesStrip(
                                             count = item.count,
+                                            matchCount = foldedMatchCount,
                                             onUnfold = viewModel::unfoldMiddleMessages,
                                         )
                                     }
@@ -1086,6 +1176,12 @@ fun ThreadScreen(
                                                 },
                                             onRetryBody = { viewModel.retryBody(email.id) },
                                             findQuery = if (findState.isOpen) findState.query else "",
+                                            findMatchCount =
+                                                if (findState.isOpen && findState.query.isNotBlank()) {
+                                                    findState.matchCountFor(email.id)
+                                                } else {
+                                                    0
+                                                },
                                             activeFindMatchIndex =
                                                 if (findState.isOpen) {
                                                     findState.activeMatchIndexFor(email.id)
@@ -1093,7 +1189,16 @@ fun ThreadScreen(
                                                     -1
                                                 },
                                             onFindMatchCountChanged = { count ->
-                                                findState.updateMatchCount(email.id, count)
+                                                if (findState.isOpen && findState.query.isNotBlank()) {
+                                                    findState.updateMatchCount(email.id, count)
+                                                }
+                                            },
+                                            onActiveFindMatchOffsetChanged = { offsetInCardPx ->
+                                                val localIndex = findState.activeMatchIndexFor(email.id)
+                                                if (findState.isOpen && localIndex >= 0) {
+                                                    reportedActiveMatchOffset =
+                                                        ActiveFindMatch(email.id, localIndex) to offsetInCardPx
+                                                }
                                             },
                                             onFindInMessage = { findState.open() },
                                         )
@@ -1598,8 +1703,16 @@ private fun FoldedMessagesStrip(
     count: Int,
     onUnfold: () -> Unit,
     modifier: Modifier = Modifier,
+    matchCount: Int = 0,
 ) {
-    val label = pluralStringResource(R.plurals.thread_folded_earlier_messages, count, count)
+    val earlierLabel = pluralStringResource(R.plurals.thread_folded_earlier_messages, count, count)
+    val label =
+        if (matchCount > 0) {
+            val matchesLabel = pluralStringResource(R.plurals.thread_find_match_count, matchCount, matchCount)
+            stringResource(R.string.thread_folded_earlier_messages_with_matches, earlierLabel, matchesLabel)
+        } else {
+            earlierLabel
+        }
     Box(
         modifier =
             modifier
@@ -1684,8 +1797,10 @@ internal fun MessageCard(
     onEditDraft: (() -> Unit)? = null,
     onRetryBody: () -> Unit = {},
     findQuery: String = "",
+    findMatchCount: Int = 0,
     activeFindMatchIndex: Int = -1,
     onFindMatchCountChanged: (Int) -> Unit = {},
+    onActiveFindMatchOffsetChanged: ((Int) -> Unit)? = null,
     onFindInMessage: (() -> Unit)? = null,
 ) {
     val unknownSender = stringResource(R.string.inbox_unknown_sender)
@@ -1737,15 +1852,15 @@ internal fun MessageCard(
     val hasViewMenuOptions = hasFindOption || hasPlainTextOption || hasRenderModeOption || hasTranslateOption
     val hasMessageActions = !email.isDraft
     val hasMenuOptions = hasMessageActions || hasViewMenuOptions
-
-    LaunchedEffect(isExpanded, body, findQuery) {
-        if (!isExpanded || body == null) {
-            onFindMatchCountChanged(0)
-        }
-    }
+    val highlightColors = rememberFindHighlightColors()
+    var cardCoords by remember(email.id) { mutableStateOf<LayoutCoordinates?>(null) }
+    var bodyCoords by remember(email.id) { mutableStateOf<LayoutCoordinates?>(null) }
 
     Column(
-        modifier = Modifier.fillMaxWidth(),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .onGloballyPositioned { coords -> cardCoords = coords },
     ) {
         if (!isExpanded) {
             Surface(
@@ -1838,13 +1953,42 @@ internal fun MessageCard(
                                 )
                             }
                         }
-                        Text(
-                            text = cleanPreviewSnippet(email.preview),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+                        ) {
+                            Text(
+                                text = cleanPreviewSnippet(email.preview),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (findQuery.isNotBlank() && findMatchCount > 0) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = highlightColors.inactiveBackground,
+                                ) {
+                                    Text(
+                                        text =
+                                            pluralStringResource(
+                                                R.plurals.thread_find_match_count,
+                                                findMatchCount,
+                                                findMatchCount,
+                                            ),
+                                        style =
+                                            MaterialTheme.typography.labelSmall.copy(
+                                                fontFeatureSettings = "tnum",
+                                            ),
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                    )
+                                }
+                            }
+                        }
                     }
                     if (email.isDraft && onEditDraft != null) {
                         StationeryIconButton(
@@ -2700,42 +2844,68 @@ internal fun MessageCard(
 
                         "body" -> {
                             val loadedBody = body ?: return@Crossfade
+                            val onActiveMatchOffsetInBody: (Int) -> Unit = { offsetInBodyPx ->
+                                val card = cardCoords
+                                val bodyLayout = bodyCoords
+                                val bodyTopInCardPx =
+                                    if (card != null && bodyLayout != null && card.isAttached && bodyLayout.isAttached) {
+                                        card
+                                            .localPositionOf(bodyLayout, Offset.Zero)
+                                            .y
+                                            .roundToInt()
+                                            .coerceAtLeast(0)
+                                    } else {
+                                        0
+                                    }
+                                onActiveFindMatchOffsetChanged?.invoke(bodyTopInCardPx + offsetInBodyPx)
+                            }
                             Column(modifier = Modifier.fillMaxWidth()) {
-                                if (!html.isNullOrBlank()) {
-                                    if (canRenderNatively) {
-                                        NativeHtmlBody(
-                                            html = html,
-                                            findQuery = findQuery,
-                                            activeMatchIndex = activeFindMatchIndex,
-                                            onFindMatchCountChanged = onFindMatchCountChanged,
-                                        )
-                                    } else if (showPlainTextFallback && loadedBody.text.isNotBlank()) {
+                                Box(
+                                    modifier =
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .onGloballyPositioned { coords -> bodyCoords = coords },
+                                ) {
+                                    if (!html.isNullOrBlank()) {
+                                        if (canRenderNatively) {
+                                            NativeHtmlBody(
+                                                html = html,
+                                                findQuery = findQuery,
+                                                activeMatchIndex = activeFindMatchIndex,
+                                                onFindMatchCountChanged = onFindMatchCountChanged,
+                                                onActiveMatchOffsetChanged = onActiveMatchOffsetInBody,
+                                            )
+                                        } else if (showPlainTextFallback && loadedBody.text.isNotBlank()) {
+                                            PlainTextFindBody(
+                                                text = loadedBody.text,
+                                                findQuery = findQuery,
+                                                activeMatchIndex = activeFindMatchIndex,
+                                                onFindMatchCountChanged = onFindMatchCountChanged,
+                                                onActiveMatchOffsetChanged = onActiveMatchOffsetInBody,
+                                            )
+                                        } else {
+                                            HtmlBodyWebView(
+                                                html = html,
+                                                plainText = loadedBody.text,
+                                                allowRemoteImages = allowRemoteImages,
+                                                renderMode = renderMode,
+                                                containerColor = MaterialTheme.colorScheme.surface,
+                                                isParentScrollingProvider = isParentScrollingProvider,
+                                                findQuery = findQuery,
+                                                activeMatchIndex = activeFindMatchIndex,
+                                                onFindMatchCountChanged = onFindMatchCountChanged,
+                                                onActiveMatchOffsetChanged = onActiveMatchOffsetInBody,
+                                            )
+                                        }
+                                    } else {
                                         PlainTextFindBody(
                                             text = loadedBody.text,
                                             findQuery = findQuery,
                                             activeMatchIndex = activeFindMatchIndex,
                                             onFindMatchCountChanged = onFindMatchCountChanged,
-                                        )
-                                    } else {
-                                        HtmlBodyWebView(
-                                            html = html,
-                                            plainText = loadedBody.text,
-                                            allowRemoteImages = allowRemoteImages,
-                                            renderMode = renderMode,
-                                            containerColor = MaterialTheme.colorScheme.surface,
-                                            isParentScrollingProvider = isParentScrollingProvider,
-                                            findQuery = findQuery,
-                                            activeMatchIndex = activeFindMatchIndex,
-                                            onFindMatchCountChanged = onFindMatchCountChanged,
+                                            onActiveMatchOffsetChanged = onActiveMatchOffsetInBody,
                                         )
                                     }
-                                } else {
-                                    PlainTextFindBody(
-                                        text = loadedBody.text,
-                                        findQuery = findQuery,
-                                        activeMatchIndex = activeFindMatchIndex,
-                                        onFindMatchCountChanged = onFindMatchCountChanged,
-                                    )
                                 }
 
                                 if (!loadedBody.calendar.isNullOrBlank()) {
