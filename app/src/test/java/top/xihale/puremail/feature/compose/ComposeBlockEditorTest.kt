@@ -273,6 +273,228 @@ class ComposeBlockEditorTest {
             cacheDir.deleteRecursively()
         }
 
+    @Test
+    fun `insertInlinePhotoUris inserts pending placeholder immediately, blocks send and close, and replaces in-place`() =
+        runTest(testDispatcher) {
+            val cacheDir = createTempDirectory("compose-inline-pending").toFile()
+            val photoFile = createTempPng(cacheDir, "portrait.png")
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settings = InMemorySettingsRepository(UserSettings(undoSendDelaySeconds = 0))
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+            repo.boot()
+            advanceUntilIdle()
+
+            val vm =
+                ComposeViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    initialParams = ComposeInitialParams(mode = ComposeMode.NEW),
+                    savedStateHandle = SavedStateHandle(),
+                    attachmentCacheDir = cacheDir,
+                    ioDispatcher = testDispatcher,
+                    attachmentUriReader = fakePhotoUriReader(photoFile),
+                )
+            advanceUntilIdle()
+
+            vm.updateRecipientInput(RecipientField.TO, "alice@example.com")
+            vm.commitRecipientInput(RecipientField.TO)
+            vm.updateSubject("Pending test")
+            val initialBlockId = vm.uiState.value.activeTextBlockId
+            vm.updateTextBlockValue(initialBlockId, TextFieldValue("IntroOutro", TextRange(5)))
+
+            vm.insertInlinePhotoUris(listOf(Uri.fromFile(photoFile)))
+
+            // Before ioDispatcher runs, placeholder is already inserted at cursor
+            val pendingState = vm.uiState.value
+            assertTrue(pendingState.hasPendingInlineImages)
+            assertTrue(pendingState.isStagingAttachments)
+            assertEquals(3, pendingState.blocks.size)
+            assertEquals("Intro", (pendingState.blocks[0] as ComposeBlock.Text).value.text)
+            val pendingBlock = pendingState.blocks[1] as ComposeBlock.PendingInlineImage
+            assertEquals("Outro", (pendingState.blocks[2] as ComposeBlock.Text).value.text)
+
+            // Pending block is omitted from HTML and plain text serialization
+            val pendingHtml = ComposeRichText.toHtml(pendingState.blocks)
+            assertFalse(pendingHtml.contains("<img"))
+            val pendingPlain = ComposeRichText.toPlainText(pendingState.blocks)
+            assertFalse(pendingPlain.contains("[Image:"))
+
+            // Send and prepareToClose are blocked while pending inline image processes
+            vm.send()
+            assertTrue(gateway.sentDrafts.isEmpty())
+            val closeResult = vm.prepareToClose()
+            assertTrue(closeResult is ComposeCloseResult.Blocked)
+            assertEquals(
+                ComposeCloseBlockReason.STAGING_ATTACHMENTS_IN_PROGRESS,
+                (closeResult as ComposeCloseResult.Blocked).reason,
+            )
+
+            // User can keep typing in the text block below the placeholder while processing
+            val activeAfterId = pendingState.activeTextBlockId
+            vm.updateTextBlockValue(activeAfterId, TextFieldValue("Outro + typed", TextRange(13)))
+
+            advanceUntilIdle()
+
+            val completedState = vm.uiState.value
+            assertFalse(completedState.hasPendingInlineImages)
+            assertFalse(completedState.isStagingAttachments)
+            assertEquals(3, completedState.blocks.size)
+            val imageBlock = completedState.blocks[1] as ComposeBlock.InlineImage
+            assertEquals(pendingBlock.id, imageBlock.id)
+            assertEquals("portrait.png", imageBlock.filename)
+            assertEquals("Outro + typed", (completedState.blocks[2] as ComposeBlock.Text).value.text)
+
+            // Send now succeeds
+            vm.send()
+            advanceUntilIdle()
+            assertEquals(1, gateway.sentDrafts.size)
+
+            cacheDir.deleteRecursively()
+        }
+
+    @Test
+    fun `canceling one pending inline photo removes only that card and cleans up while remaining photos finish`() =
+        runTest(testDispatcher) {
+            val cacheDir = createTempDirectory("compose-inline-cancel").toFile()
+            val photo1 = createTempPng(cacheDir, "first.png")
+            val photo2 = createTempPng(cacheDir, "second.png")
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settings = InMemorySettingsRepository(UserSettings())
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+            repo.boot()
+            advanceUntilIdle()
+
+            val reader =
+                object : ComposeAttachmentUriReader {
+                    override fun queryMetadata(uri: Uri): PickedAttachmentMetadata {
+                        val file = File(uri.path!!)
+                        return PickedAttachmentMetadata(
+                            filename = file.name,
+                            mimeType = "image/png",
+                            declaredSizeBytes = file.length(),
+                        )
+                    }
+
+                    override fun openInputStream(uri: Uri): InputStream = File(uri.path!!).inputStream()
+                }
+
+            val vm =
+                ComposeViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    initialParams = ComposeInitialParams(mode = ComposeMode.NEW),
+                    savedStateHandle = SavedStateHandle(),
+                    attachmentCacheDir = cacheDir,
+                    ioDispatcher = testDispatcher,
+                    attachmentUriReader = reader,
+                )
+            advanceUntilIdle()
+
+            vm.insertInlinePhotoUris(listOf(Uri.fromFile(photo1), Uri.fromFile(photo2)))
+
+            val pendingBlocks =
+                vm.uiState.value.blocks
+                    .filterIsInstance<ComposeBlock.PendingInlineImage>()
+            assertEquals(2, pendingBlocks.size)
+
+            // Cancel only the first placeholder before processing runs
+            vm.cancelPendingInlineImage(pendingBlocks[0].id)
+            advanceUntilIdle()
+
+            val finalState = vm.uiState.value
+            assertFalse(finalState.isStagingAttachments)
+            val images = finalState.blocks.filterIsInstance<ComposeBlock.InlineImage>()
+            assertEquals(1, images.size)
+            assertEquals(pendingBlocks[1].id, images[0].id)
+            assertEquals("second.png", images[0].filename)
+            assertEquals(1, finalState.inlineAttachments.size)
+
+            // Only the surviving photo exists in the inline-images staging directory
+            val stagedDir = ComposeAttachmentStaging.inlineImagesDir(cacheDir)
+            assertEquals(1, stagedDir.listFiles().orEmpty().size)
+
+            cacheDir.deleteRecursively()
+        }
+
+    @Test
+    fun `unreadable and oversized inline photos remove placeholders and report error`() =
+        runTest(testDispatcher) {
+            val cacheDir = createTempDirectory("compose-inline-errors").toFile()
+            val photoFile = createTempPng(cacheDir, "extra.png")
+            val existingFile = File(cacheDir, "existing.bin").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settings = InMemorySettingsRepository(UserSettings())
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+            repo.boot()
+            advanceUntilIdle()
+
+            val unreadableUri = Uri.parse("content://test/unreadable.jpg")
+            val photoUri = Uri.fromFile(photoFile)
+            val reader =
+                object : ComposeAttachmentUriReader {
+                    override fun queryMetadata(uri: Uri): PickedAttachmentMetadata =
+                        if (uri == unreadableUri) {
+                            PickedAttachmentMetadata("unreadable.jpg", "image/jpeg", 1024L)
+                        } else {
+                            PickedAttachmentMetadata("extra.png", "image/png", photoFile.length())
+                        }
+
+                    override fun openInputStream(uri: Uri): InputStream? = if (uri == unreadableUri) null else photoFile.inputStream()
+                }
+
+            val vm =
+                ComposeViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    initialParams = ComposeInitialParams(mode = ComposeMode.NEW),
+                    savedStateHandle = SavedStateHandle(),
+                    attachmentCacheDir = cacheDir,
+                    ioDispatcher = testDispatcher,
+                    attachmentUriReader = reader,
+                )
+            advanceUntilIdle()
+
+            vm.insertInlinePhotoUris(listOf(unreadableUri))
+            advanceUntilIdle()
+            assertFalse(vm.uiState.value.hasPendingInlineImages)
+            assertTrue(
+                vm.uiState.value.inlineAttachments
+                    .isEmpty(),
+            )
+            assertTrue(vm.uiState.value.error != null || vm.uiState.value.errorResId != null)
+
+            // Fill total attachment budget to MAX_COMPOSE_ATTACHMENT_BYTES so the next inline photo is rejected as oversized
+            vm.clearError()
+            vm.addAttachments(
+                newAttachments =
+                    listOf(
+                        OutgoingAttachment(
+                            path = existingFile.absolutePath,
+                            filename = "existing.bin",
+                            mimeType = "application/octet-stream",
+                        ),
+                    ),
+                knownSizes = mapOf(existingFile.absolutePath to MAX_COMPOSE_ATTACHMENT_BYTES),
+            )
+            vm.insertInlinePhotoUris(listOf(photoUri))
+            advanceUntilIdle()
+            assertFalse(vm.uiState.value.hasPendingInlineImages)
+            assertTrue(
+                vm.uiState.value.inlineAttachments
+                    .isEmpty(),
+            )
+            assertTrue(vm.uiState.value.error != null || vm.uiState.value.errorResId != null)
+            assertTrue(
+                ComposeAttachmentStaging
+                    .inlineImagesDir(cacheDir)
+                    .listFiles()
+                    .orEmpty()
+                    .isEmpty(),
+            )
+
+            cacheDir.deleteRecursively()
+        }
+
     companion object {
         // Minimal valid 1x1 transparent PNG
         private val TINY_PNG_BYTES: ByteArray =

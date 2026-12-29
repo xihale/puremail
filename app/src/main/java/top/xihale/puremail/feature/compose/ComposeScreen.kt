@@ -1407,6 +1407,14 @@ fun ComposeScreen(
                                     modifier = Modifier.padding(vertical = 8.dp),
                                 )
                             }
+
+                            is ComposeBlock.PendingInlineImage -> {
+                                PendingInlineImageBlockCard(
+                                    block = block,
+                                    onCancel = { viewModel.cancelPendingInlineImage(block.id) },
+                                    modifier = Modifier.padding(vertical = 8.dp),
+                                )
+                            }
                         }
                     }
                 }
@@ -2823,6 +2831,96 @@ internal fun InlineImageBlockCard(
                                     showSizeMenu = false
                                     onSelectSize(preset)
                                 },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun PendingInlineImageBlockCard(
+    block: ComposeBlock.PendingInlineImage,
+    onCancel: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val processingLabel = stringResource(R.string.compose_inline_photo_processing)
+    val cancelLabel = stringResource(R.string.compose_cancel_inline_photo)
+
+    Column(modifier = modifier.fillMaxWidth()) {
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border =
+                BorderStroke(
+                    width = 1.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                ),
+            modifier = Modifier.fillMaxWidth(block.displaySize.widthFraction),
+        ) {
+            Box(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 120.dp),
+            ) {
+                Column(
+                    modifier =
+                        Modifier
+                            .align(Alignment.Center)
+                            .padding(horizontal = 24.dp, vertical = 20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(24.dp),
+                        strokeWidth = 2.5.dp,
+                    )
+                    Text(
+                        text = processingLabel,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (block.filename.isNotBlank()) {
+                        Text(
+                            text = block.filename,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+
+                // Top-right circular cancel (X) button with 48dp touch target
+                Box(
+                    modifier =
+                        Modifier
+                            .align(Alignment.TopEnd)
+                            .sizeIn(minWidth = StationeryMinTouchTarget, minHeight = StationeryMinTouchTarget)
+                            .clip(CircleShape)
+                            .clickable(
+                                role = Role.Button,
+                                onClickLabel = cancelLabel,
+                                onClick = onCancel,
+                            ).semantics { contentDescription = cancelLabel },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.88f),
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(30.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
                             )
                         }
                     }

@@ -108,7 +108,7 @@ data class SerializableComposeBlock(
         const val TYPE_TEXT = "text"
         const val TYPE_INLINE_IMAGE = "inline_image"
 
-        fun from(block: ComposeBlock): SerializableComposeBlock =
+        fun from(block: ComposeBlock): SerializableComposeBlock? =
             when (block) {
                 is ComposeBlock.Text -> {
                     SerializableComposeBlock(
@@ -127,6 +127,10 @@ data class SerializableComposeBlock(
                         sizeBytes = block.sizeBytes,
                         displaySize = block.displaySize.name,
                     )
+                }
+
+                is ComposeBlock.PendingInlineImage -> {
+                    null
                 }
             }
     }
