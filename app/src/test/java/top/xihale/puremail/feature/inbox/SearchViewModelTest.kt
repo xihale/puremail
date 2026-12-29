@@ -176,7 +176,12 @@ class SearchViewModelTest {
             vm.toggleUnread()
             vm.toggleHasAttachment()
             advanceUntilIdle()
-            assertFalse(vm.uiState.value.filters.hasAnyFilter)
+            val clearedFilters = vm.uiState.value.filters
+            assertNull(clearedFilters.from)
+            assertNull(clearedFilters.to)
+            assertFalse(clearedFilters.hasAttachment)
+            assertFalse(clearedFilters.isUnread)
+            assertFalse(clearedFilters.hasDateFilter)
             assertEquals("", vm.uiState.value.query)
         }
 
@@ -246,7 +251,6 @@ class SearchViewModelTest {
             advanceUntilIdle()
             assertFalse(vm.uiState.value.isSearchingRemote)
             assertFalse(vm.uiState.value.remoteSearchDone)
-            assertNull(vm.uiState.value.remoteErrorMessage)
             assertEquals(R.string.search_remote_failed, vm.uiState.value.remoteErrorResId)
             assertEquals(
                 localIdsBeforeRemoteError,
@@ -258,7 +262,6 @@ class SearchViewModelTest {
             gateway.remoteSearchError = MailCoreException.Network("tcp reset")
             vm.searchOnServer()
             advanceUntilIdle()
-            assertNull(vm.uiState.value.remoteErrorMessage)
             assertEquals(R.string.error_network, vm.uiState.value.remoteErrorResId)
             assertEquals(
                 localIdsBeforeRemoteError,
@@ -351,7 +354,7 @@ class SearchViewModelTest {
             // Failure with empty results sets errorMessage
             vm.submitQuery("Cerulean")
             advanceUntilIdle()
-            assertFalse(vm.uiState.value.isSearching)
+            assertEquals(SearchPhase.ERROR, vm.uiState.value.phase)
             assertTrue(
                 vm.uiState.value.results
                     .isEmpty(),
@@ -435,14 +438,14 @@ class SearchViewModelTest {
             assertTrue(vm.uiState.value.remoteSearchDone)
             assertEquals(1, vm.uiState.value.remoteFetchedCount)
 
-            // Track isSearching transitions during silent refresh.
-            val observedSearchingFlags = mutableListOf<Boolean>()
+            // Track SearchPhase transitions during silent refresh.
+            val observedPhases = mutableListOf<SearchPhase>()
             val collector =
                 backgroundScope.launch {
-                    vm.uiState.collect { observedSearchingFlags += it.isSearching }
+                    vm.uiState.collect { observedPhases += it.phase }
                 }
             advanceUntilIdle()
-            observedSearchingFlags.clear()
+            observedPhases.clear()
 
             // Mark thread 103 as read via MailRepository -> emits mailboxChanges.
             repo.setThreadKeywords(
@@ -458,7 +461,8 @@ class SearchViewModelTest {
                 vm.uiState.value.results
                     .first { it.email.id == "103" }
             assertTrue(updatedHit.email.isSeen)
-            assertTrue(observedSearchingFlags.none { it })
+            assertTrue(SearchPhase.LOADING_INITIAL !in observedPhases)
+            assertTrue(SearchPhase.REFRESHING !in observedPhases)
             assertTrue(vm.uiState.value.remoteSearchDone)
             assertEquals(1, vm.uiState.value.remoteFetchedCount)
 
@@ -475,7 +479,8 @@ class SearchViewModelTest {
                 vm.uiState.value.results
                     .none { it.email.id == "103" },
             )
-            assertTrue(observedSearchingFlags.none { it })
+            assertTrue(SearchPhase.LOADING_INITIAL !in observedPhases)
+            assertTrue(SearchPhase.REFRESHING !in observedPhases)
             assertTrue(vm.uiState.value.remoteSearchDone)
             assertEquals(1, vm.uiState.value.remoteFetchedCount)
 
@@ -647,32 +652,27 @@ class SearchViewModelTest {
             val vm = SearchViewModel(repo, settings)
             assertEquals(SearchPhase.IDLE, vm.uiState.value.phase)
             assertNull(vm.uiState.value.completedQuery)
-            assertFalse(vm.uiState.value.isSearching)
 
             // Typing first character enters DEBOUNCING immediately without flashing EMPTY.
             val firstGate = CompletableDeferred<List<SearchHit>>()
             searchGate = firstGate
             vm.onQueryChange("C")
             assertEquals(SearchPhase.DEBOUNCING, vm.uiState.value.phase)
-            assertFalse(vm.uiState.value.isSearching)
             assertNull(vm.uiState.value.completedQuery)
 
             // Still DEBOUNCING before 180ms elapses.
             advanceTimeBy(100L)
             assertEquals(SearchPhase.DEBOUNCING, vm.uiState.value.phase)
-            assertFalse(vm.uiState.value.isSearching)
 
             // Once debounce fires with empty results, transitions to LOADING_INITIAL.
             advanceTimeBy(100L)
             assertEquals(SearchPhase.LOADING_INITIAL, vm.uiState.value.phase)
-            assertTrue(vm.uiState.value.isSearching)
 
             val firstHits = delegate.search(query = "Cerulean", limit = 50, mailboxIds = emptyList())
             assertTrue(firstHits.isNotEmpty())
             firstGate.complete(firstHits)
             advanceUntilIdle()
             assertEquals(SearchPhase.RESULTS, vm.uiState.value.phase)
-            assertFalse(vm.uiState.value.isSearching)
             assertEquals("C", vm.uiState.value.completedQuery)
             assertEquals(
                 firstHits.map { it.email.id },
@@ -685,7 +685,6 @@ class SearchViewModelTest {
             searchGate = secondGate
             vm.onQueryChange("Cerulean ")
             assertEquals(SearchPhase.REFRESHING, vm.uiState.value.phase)
-            assertTrue(vm.uiState.value.isSearching)
             assertEquals(
                 firstHits.map { it.email.id },
                 vm.uiState.value.results
@@ -703,7 +702,6 @@ class SearchViewModelTest {
             secondGate.complete(firstHits)
             advanceUntilIdle()
             assertEquals(SearchPhase.RESULTS, vm.uiState.value.phase)
-            assertFalse(vm.uiState.value.isSearching)
             assertEquals("Cerulean", vm.uiState.value.completedQuery)
 
             // Clearing query resets to IDLE and clears completedQuery.
@@ -714,7 +712,6 @@ class SearchViewModelTest {
                 vm.uiState.value.results
                     .isEmpty(),
             )
-            assertFalse(vm.uiState.value.isSearching)
         }
 
     @Test
@@ -804,7 +801,6 @@ class SearchViewModelTest {
             advanceUntilIdle()
             assertEquals(SearchPhase.ERROR, vm.uiState.value.phase)
             assertEquals("Cerulean", vm.uiState.value.completedQuery)
-            assertFalse(vm.uiState.value.isSearching)
 
             shouldFail = false
             vm.submitQuery()

@@ -20,20 +20,10 @@ data class ParsedSearchFilters(
     val isStarred: Boolean = false,
     val afterDate: String? = null,
     val beforeDate: String? = null,
-    val freeText: String = "",
     val freeTerms: List<String> = emptyList(),
 ) {
     val hasDateFilter: Boolean
         get() = !afterDate.isNullOrBlank() || !beforeDate.isNullOrBlank()
-
-    val hasAnyFilter: Boolean
-        get() =
-            !from.isNullOrBlank() ||
-                !to.isNullOrBlank() ||
-                hasAttachment ||
-                isUnread ||
-                isStarred ||
-                hasDateFilter
 }
 
 object SearchQueryHelper {
@@ -115,7 +105,6 @@ object SearchQueryHelper {
             isStarred = isStarred,
             afterDate = afterDate,
             beforeDate = beforeDate,
-            freeText = freeTerms.joinToString(" "),
             freeTerms = freeTerms.toList(),
         )
     }

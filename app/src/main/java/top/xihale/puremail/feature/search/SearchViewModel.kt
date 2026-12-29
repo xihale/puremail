@@ -54,14 +54,10 @@ data class SearchUiState(
     val remoteSearchDone: Boolean = false,
     val remoteFetchedCount: Int = 0,
     val remoteFailedAccounts: List<String> = emptyList(),
-    val remoteErrorMessage: String? = null,
     @StringRes val remoteErrorResId: Int? = null,
 ) {
     val scopeToMailboxId: String?
         get() = (scope as? SearchScope.SingleMailbox)?.mailboxId
-
-    val isSearching: Boolean
-        get() = phase == SearchPhase.LOADING_INITIAL || phase == SearchPhase.REFRESHING
 }
 
 @OptIn(FlowPreview::class)
@@ -218,7 +214,6 @@ class SearchViewModel(
         _uiState.update {
             it.copy(
                 isSearchingRemote = true,
-                remoteErrorMessage = null,
                 remoteErrorResId = null,
             )
         }
@@ -253,7 +248,6 @@ class SearchViewModel(
                             remoteSearchDone = true,
                             remoteFetchedCount = remote.fetchedCount,
                             remoteFailedAccounts = remote.failedAccounts,
-                            remoteErrorMessage = null,
                             remoteErrorResId = null,
                         )
                     }
@@ -264,7 +258,6 @@ class SearchViewModel(
                         state.copy(
                             isSearchingRemote = false,
                             remoteSearchDone = false,
-                            remoteErrorMessage = null,
                             remoteErrorResId = mapped.messageRes,
                         )
                     }
@@ -349,7 +342,6 @@ class SearchViewModel(
             remoteSearchDone = false,
             remoteFetchedCount = 0,
             remoteFailedAccounts = emptyList(),
-            remoteErrorMessage = null,
             remoteErrorResId = null,
         )
 

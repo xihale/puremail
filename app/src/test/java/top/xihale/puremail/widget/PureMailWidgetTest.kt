@@ -20,6 +20,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.w3c.dom.Element
+import top.xihale.puremail.R
 import top.xihale.puremail.core.Account
 import top.xihale.puremail.core.Address
 import top.xihale.puremail.core.Authentication
@@ -1283,6 +1284,279 @@ class PureMailWidgetTest {
         assertEquals(EmailProvider.ICLOUD, inferEmailProvider(accountWith("a@icloud.com", "imap.mail.me.com")))
         assertEquals(EmailProvider.CUSTOM, inferEmailProvider(accountWith("alex@acme.dev", "imap.acme.dev")))
     }
+
+    @Test
+    fun resolveInitialWidgetConfigStateResetsDeletedFolderAndClearsStaleTitle() {
+        val workAccount =
+            Account(
+                id = "acc-work",
+                email = "alex@acme.dev",
+                displayName = "Work",
+                username = "alex@acme.dev",
+                smtpUsername = null,
+                imap = ServerEndpoint("imap.acme.dev", 993, Security.TLS),
+                smtp = ServerEndpoint("smtp.acme.dev", 465, Security.TLS),
+                color = 0xFF1B66D8L,
+                authentication = Authentication.PASSWORD,
+            )
+        val workInbox =
+            Mailbox(
+                id = "mb-work-inbox",
+                accountId = "acc-work",
+                name = "INBOX",
+                depth = 0,
+                role = MailboxRole.INBOX,
+                unreadCount = 2,
+            )
+        val nonSelectableFolder =
+            Mailbox(
+                id = "mb-noselect",
+                accountId = "acc-work",
+                name = "Projects",
+                depth = 0,
+                role = null,
+                selectable = false,
+            )
+
+        // 1. Deleted mailbox falls back to Unified, clears stale customTitle, and flags notice.
+        val deletedState =
+            resolveInitialWidgetConfigState(
+                existingConfig =
+                    WidgetScopeConfig(
+                        scopeType = WidgetScopeType.MAILBOX,
+                        accountId = "acc-work",
+                        mailboxId = "mb-deleted",
+                        customTitle = "Old VIP Label",
+                    ),
+                accounts = listOf(workAccount),
+                mailboxes = listOf(workInbox),
+                unifiedDefaultLabel = "All Inboxes",
+                mailboxDisplayNameResolver = { it.name },
+                scopedTitleFormat = { acc, folder -> "$acc · $folder" },
+            )
+        assertEquals(SelectedWidgetScope.Unified, deletedState.scope)
+        assertEquals("All Inboxes", deletedState.labelText)
+        assertFalse(deletedState.hasCustomLabel)
+        assertTrue(deletedState.folderWasRemoved)
+
+        // 2. Missing account or non-selectable folder also falls back cleanly with notice.
+        val nonSelectableState =
+            resolveInitialWidgetConfigState(
+                existingConfig =
+                    WidgetScopeConfig(
+                        scopeType = WidgetScopeType.MAILBOX,
+                        accountId = "acc-work",
+                        mailboxId = "mb-noselect",
+                        customTitle = "Projects",
+                    ),
+                accounts = listOf(workAccount),
+                mailboxes = listOf(workInbox, nonSelectableFolder),
+                unifiedDefaultLabel = "All Inboxes",
+                mailboxDisplayNameResolver = { it.name },
+                scopedTitleFormat = { acc, folder -> "$acc · $folder" },
+            )
+        assertEquals(SelectedWidgetScope.Unified, nonSelectableState.scope)
+        assertEquals("All Inboxes", nonSelectableState.labelText)
+        assertFalse(nonSelectableState.hasCustomLabel)
+        assertTrue(nonSelectableState.folderWasRemoved)
+
+        // 3. Valid mailbox preserves selection and custom title without showing removal notice.
+        val validFolderState =
+            resolveInitialWidgetConfigState(
+                existingConfig =
+                    WidgetScopeConfig(
+                        scopeType = WidgetScopeType.MAILBOX,
+                        accountId = "acc-work",
+                        mailboxId = "mb-work-inbox",
+                        customTitle = "Urgent Work",
+                    ),
+                accounts = listOf(workAccount),
+                mailboxes = listOf(workInbox),
+                unifiedDefaultLabel = "All Inboxes",
+                mailboxDisplayNameResolver = { "Inbox" },
+                scopedTitleFormat = { acc, folder -> "$acc · $folder" },
+            )
+        assertEquals(SelectedWidgetScope.Folder("acc-work", "mb-work-inbox"), validFolderState.scope)
+        assertEquals("Urgent Work", validFolderState.labelText)
+        assertTrue(validFolderState.hasCustomLabel)
+        assertFalse(validFolderState.folderWasRemoved)
+
+        // 4. Unified config preserves custom title and does not show removal notice.
+        val unifiedCustomState =
+            resolveInitialWidgetConfigState(
+                existingConfig =
+                    WidgetScopeConfig(
+                        scopeType = WidgetScopeType.UNIFIED,
+                        customTitle = "My Mail",
+                    ),
+                accounts = listOf(workAccount),
+                mailboxes = listOf(workInbox),
+                unifiedDefaultLabel = "All Inboxes",
+                mailboxDisplayNameResolver = { it.name },
+                scopedTitleFormat = { acc, folder -> "$acc · $folder" },
+            )
+        assertEquals(SelectedWidgetScope.Unified, unifiedCustomState.scope)
+        assertEquals("My Mail", unifiedCustomState.labelText)
+        assertTrue(unifiedCustomState.hasCustomLabel)
+        assertFalse(unifiedCustomState.folderWasRemoved)
+    }
+
+    @Test
+    fun executeWidgetConfigSaveOnlyInvokesOnSuccessWhenPersistenceSucceeds() =
+        runTest {
+            var successCount = 0
+            var failureMessage: String? = null
+
+            val failed =
+                executeWidgetConfigSave(
+                    persist = { error("Glance ID lookup failed") },
+                    onSuccess = { successCount++ },
+                    onFailure = { failureMessage = it.message },
+                )
+            assertFalse(failed)
+            assertEquals(0, successCount)
+            assertEquals("Glance ID lookup failed", failureMessage)
+
+            val succeeded =
+                executeWidgetConfigSave(
+                    persist = {},
+                    onSuccess = { successCount++ },
+                    onFailure = { failureMessage = "unexpected" },
+                )
+            assertTrue(succeeded)
+            assertEquals(1, successCount)
+            assertEquals("Glance ID lookup failed", failureMessage)
+        }
+
+    @Test
+    fun buildWidgetSnapshotTracksInboxVsNonInboxScopeAndSelectsScopeAwareStrings() =
+        runTest {
+            val account =
+                Account(
+                    id = "acc-1",
+                    email = "alex@acme.dev",
+                    displayName = "Work",
+                    username = "alex@acme.dev",
+                    smtpUsername = null,
+                    imap = ServerEndpoint("imap.acme.dev", 993, Security.TLS),
+                    smtp = ServerEndpoint("smtp.acme.dev", 465, Security.TLS),
+                    color = 0xFF1B66D8L,
+                    authentication = Authentication.PASSWORD,
+                )
+            val inbox =
+                Mailbox(
+                    id = "mb-inbox",
+                    accountId = "acc-1",
+                    name = "INBOX",
+                    depth = 0,
+                    role = MailboxRole.INBOX,
+                )
+            val sent =
+                Mailbox(
+                    id = "mb-sent",
+                    accountId = "acc-1",
+                    name = "Sent",
+                    depth = 0,
+                    role = MailboxRole.SENT,
+                )
+            val custom =
+                Mailbox(
+                    id = "mb-custom",
+                    accountId = "acc-1",
+                    name = "Receipts",
+                    depth = 0,
+                    role = null,
+                )
+
+            val unifiedSnapshot =
+                PureMailWidgetUpdater.buildWidgetSnapshot(
+                    settingsLoaded = true,
+                    settings = UserSettings(appLockEnabled = false),
+                    isBooted = true,
+                    bootRepository = {},
+                    readAccounts = { listOf(account) },
+                    readMailboxes = { listOf(inbox, sent, custom) },
+                    listThreads = { _, _ -> emptyList() },
+                    is24Hour = true,
+                    yesterdayLabel = "Yesterday",
+                    unknownSender = "Unknown sender",
+                    noSubject = "(No subject)",
+                    locale = Locale.US,
+                    scopeConfig = WidgetScopeConfig.Unified,
+                    unifiedTitle = "All Inboxes",
+                )
+            assertTrue(unifiedSnapshot.isInboxScope)
+            assertEquals("All Inboxes", unifiedSnapshot.displayTitle)
+
+            val inboxSnapshot =
+                PureMailWidgetUpdater.buildWidgetSnapshot(
+                    settingsLoaded = true,
+                    settings = UserSettings(appLockEnabled = false),
+                    isBooted = true,
+                    bootRepository = {},
+                    readAccounts = { listOf(account) },
+                    readMailboxes = { listOf(inbox, sent, custom) },
+                    listThreads = { _, _ -> emptyList() },
+                    is24Hour = true,
+                    yesterdayLabel = "Yesterday",
+                    unknownSender = "Unknown sender",
+                    noSubject = "(No subject)",
+                    locale = Locale.US,
+                    scopeConfig = WidgetScopeConfig(WidgetScopeType.MAILBOX, "acc-1", "mb-inbox"),
+                )
+            assertTrue(inboxSnapshot.isInboxScope)
+
+            val sentSnapshot =
+                PureMailWidgetUpdater.buildWidgetSnapshot(
+                    settingsLoaded = true,
+                    settings = UserSettings(appLockEnabled = false),
+                    isBooted = true,
+                    bootRepository = {},
+                    readAccounts = { listOf(account) },
+                    readMailboxes = { listOf(inbox, sent, custom) },
+                    listThreads = { _, _ -> emptyList() },
+                    is24Hour = true,
+                    yesterdayLabel = "Yesterday",
+                    unknownSender = "Unknown sender",
+                    noSubject = "(No subject)",
+                    locale = Locale.US,
+                    scopeConfig = WidgetScopeConfig(WidgetScopeType.MAILBOX, "acc-1", "mb-sent"),
+                )
+            assertFalse(sentSnapshot.isInboxScope)
+
+            val customErrorSnapshot =
+                PureMailWidgetUpdater.buildWidgetSnapshot(
+                    settingsLoaded = true,
+                    settings = UserSettings(appLockEnabled = false),
+                    isBooted = true,
+                    bootRepository = {},
+                    readAccounts = { listOf(account) },
+                    readMailboxes = { listOf(inbox, sent, custom) },
+                    listThreads = { _, _ -> error("Query failed") },
+                    is24Hour = true,
+                    yesterdayLabel = "Yesterday",
+                    unknownSender = "Unknown sender",
+                    noSubject = "(No subject)",
+                    locale = Locale.US,
+                    scopeConfig = WidgetScopeConfig(WidgetScopeType.MAILBOX, "acc-1", "mb-custom"),
+                    onError = { _, _ -> },
+                )
+            assertEquals(WidgetLoadStatus.LOAD_ERROR, customErrorSnapshot.loadStatus)
+            assertFalse(customErrorSnapshot.isInboxScope)
+
+            assertEquals(R.string.widget_empty_title, PureMailInboxWidget.emptyTitleResForScope(true))
+            assertEquals(R.string.widget_empty_folder_title, PureMailInboxWidget.emptyTitleResForScope(false))
+            assertEquals(R.string.widget_load_error_title, PureMailInboxWidget.loadErrorTitleResForScope(true))
+            assertEquals(R.string.widget_load_error_folder_title, PureMailInboxWidget.loadErrorTitleResForScope(false))
+
+            // Legacy JSON without isInboxScope defaults to true for backward compatibility.
+            val legacyDecoded =
+                PureMailWidgetUpdater.decodeSnapshot(
+                    """{"isLocked":false,"hasAccounts":true,"unreadCount":0,"threads":[]}""",
+                )
+            assertNotNull(legacyDecoded)
+            assertTrue(legacyDecoded!!.isInboxScope)
+        }
 
     @Test
     fun enAndZhWidgetStringsMaintainExactKeyPluralAndFormatSpecifierParity() {
