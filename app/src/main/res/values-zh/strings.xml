@@ -789,6 +789,22 @@
     <string name="settings_appearance_dynamic_color_unsupported">需要 Android 12 或更高版本</string>
     <string name="settings_appearance_pure_dark_title">纯黑深色模式</string>
     <string name="settings_appearance_pure_dark_subtitle">深色模式下纯黑背景</string>
+    <string name="settings_appearance_section_inbox_list">收件箱列表</string>
+    <string name="settings_appearance_list_density_title">列表密度</string>
+    <string name="settings_appearance_list_density_dialog">列表密度</string>
+    <string name="settings_appearance_density_comfortable">宽松</string>
+    <string name="settings_appearance_density_default">默认</string>
+    <string name="settings_appearance_density_compact">紧凑</string>
+    <string name="settings_appearance_preview_lines_title">预览行数</string>
+    <string name="settings_appearance_preview_lines_dialog">预览行数</string>
+    <string name="settings_appearance_preview_lines_off">关闭</string>
+    <string name="settings_appearance_preview_sender_1">林晓</string>
+    <string name="settings_appearance_preview_subject_1">Q4 路线图评审</string>
+    <string name="settings_appearance_preview_snippet_1">附件为更新后的里程碑与发布排期，方便大家在本周五评审前同步进展与细节。</string>
+    <string name="settings_appearance_preview_attachment_1">roadmap-q4.pdf</string>
+    <string name="settings_appearance_preview_sender_2">金雅</string>
+    <string name="settings_appearance_preview_subject_2">设计评审纪要</string>
+    <string name="settings_appearance_preview_snippet_2">感谢大家对收件箱列表密度和间距细节提出的宝贵建议。</string>
     <string name="settings_appearance_section_time_format">时间格式</string>
     <string name="settings_time_format_system">跟随系统默认</string>
     <string name="settings_time_format_12h">12 小时制（2:30 PM）</string>
@@ -1818,5 +1834,8 @@
     <string name="thread_cd_has_attachment">包含附件</string>
     <plurals name="thread_folded_earlier_messages">
         <item quantity="other">%1$d 封较早邮件</item>
+    </plurals>
+    <plurals name="settings_appearance_preview_lines_count">
+        <item quantity="other">%1$d 行</item>
     </plurals>
 </resources>

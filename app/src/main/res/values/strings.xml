@@ -789,6 +789,22 @@
     <string name="settings_appearance_dynamic_color_unsupported">Requires Android 12 or newer</string>
     <string name="settings_appearance_pure_dark_title">Pure dark mode</string>
     <string name="settings_appearance_pure_dark_subtitle">Pure black in dark mode</string>
+    <string name="settings_appearance_section_inbox_list">Inbox list</string>
+    <string name="settings_appearance_list_density_title">List density</string>
+    <string name="settings_appearance_list_density_dialog">List density</string>
+    <string name="settings_appearance_density_comfortable">Comfortable</string>
+    <string name="settings_appearance_density_default">Default</string>
+    <string name="settings_appearance_density_compact">Compact</string>
+    <string name="settings_appearance_preview_lines_title">Preview lines</string>
+    <string name="settings_appearance_preview_lines_dialog">Preview lines</string>
+    <string name="settings_appearance_preview_lines_off">Off</string>
+    <string name="settings_appearance_preview_sender_1">Alex Lin</string>
+    <string name="settings_appearance_preview_subject_1">Q4 roadmap review</string>
+    <string name="settings_appearance_preview_snippet_1">Attached the updated milestones and launch schedule for our review this week so everyone can align before Friday.</string>
+    <string name="settings_appearance_preview_attachment_1">roadmap-q4.pdf</string>
+    <string name="settings_appearance_preview_sender_2">Maya Kim</string>
+    <string name="settings_appearance_preview_subject_2">Design critique notes</string>
+    <string name="settings_appearance_preview_snippet_2">Thanks everyone for the feedback on the inbox list density concepts and spacing refinements.</string>
     <string name="settings_appearance_section_time_format">Time format</string>
     <string name="settings_time_format_system">System default</string>
     <string name="settings_time_format_12h">12-hour (2:30 PM)</string>
@@ -1869,5 +1885,9 @@
     <plurals name="thread_folded_earlier_messages">
         <item quantity="one">%1$d earlier message</item>
         <item quantity="other">%1$d earlier messages</item>
+    </plurals>
+    <plurals name="settings_appearance_preview_lines_count">
+        <item quantity="one">%1$d line</item>
+        <item quantity="other">%1$d lines</item>
     </plurals>
 </resources>

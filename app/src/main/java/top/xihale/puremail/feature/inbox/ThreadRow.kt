@@ -67,6 +67,8 @@ import top.xihale.puremail.core.Attachment
 import top.xihale.puremail.core.ReminderKind
 import top.xihale.puremail.core.ThreadAttachmentPreview
 import top.xihale.puremail.core.ThreadSummary
+import top.xihale.puremail.data.InboxDensity
+import top.xihale.puremail.data.SettingsRepository
 import top.xihale.puremail.data.SwipeAction
 import top.xihale.puremail.data.TimeFormatPreference
 import top.xihale.puremail.theme.LocalIs24HourClock
@@ -165,6 +167,8 @@ fun ThreadRow(
     onSwipeAction: (SwipeAction) -> Unit,
     modifier: Modifier = Modifier,
     isActiveDetail: Boolean = false,
+    density: InboxDensity = InboxDensity.DEFAULT,
+    previewLines: Int = SettingsRepository.DEFAULT_PREVIEW_LINES,
     onOpenAttachment: ((emailId: String, attachment: Attachment) -> Unit)? = null,
     onShowAttachments: (() -> Unit)? = null,
     onCopyVerificationCode: ((String) -> Unit)? = null,
@@ -203,6 +207,8 @@ fun ThreadRow(
             accountDotColor = accountDotColor,
             showContactPicture = showContactPicture,
             timeFormat = timeFormat,
+            density = density,
+            previewLines = previewLines,
             hapticsEnabled = hapticsEnabled,
             onClick = onClick,
             onLongClick = {
@@ -235,6 +241,8 @@ private fun ThreadRowContent(
     accountDotColor: Color?,
     showContactPicture: Boolean,
     timeFormat: TimeFormatPreference,
+    density: InboxDensity,
+    previewLines: Int,
     hapticsEnabled: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
@@ -285,8 +293,15 @@ private fun ThreadRowContent(
     val subject = thread.latest.subject?.takeIf { it.isNotBlank() } ?: stringResource(R.string.inbox_no_subject)
     val preview = computed.preview
     val extractedCode = computed.extractedCode
+    val clampedPreviewLines = SettingsRepository.clampPreviewLines(previewLines)
+    val showAttachmentChips = density != InboxDensity.COMPACT
+    val hasAttachments = thread.hasAttachment || thread.attachments.isNotEmpty()
+    val hasCompactAttachmentIndicator = !showAttachmentChips && hasAttachments
+    val avatarSize = if (density == InboxDensity.COMPACT) 32.dp else 40.dp
+    val selectionCheckSize = if (density == InboxDensity.COMPACT) 18.dp else 22.dp
     val hasInteractiveAttachmentChips =
-        !isSelectionMode &&
+        showAttachmentChips &&
+            !isSelectionMode &&
             if (thread.attachments.isNotEmpty()) {
                 val visibleAttachments = thread.attachments.take(MAX_VISIBLE_ATTACHMENT_CHIPS)
                 val hasClickablePreview =
@@ -298,6 +313,18 @@ private fun ThreadRowContent(
                 thread.hasAttachment
             }
     val hasInteractiveChips = extractedCode != null || hasInteractiveAttachmentChips
+    val rowTopPadding =
+        when (density) {
+            InboxDensity.COMFORTABLE -> OpenMailboxSpacing.lg
+            InboxDensity.DEFAULT -> OpenMailboxSpacing.md
+            InboxDensity.COMPACT -> OpenMailboxSpacing.sm
+        }
+    val rowBottomPadding =
+        when (density) {
+            InboxDensity.COMFORTABLE -> if (hasInteractiveChips) OpenMailboxSpacing.sm else OpenMailboxSpacing.lg
+            InboxDensity.DEFAULT -> if (hasInteractiveChips) OpenMailboxSpacing.xs else OpenMailboxSpacing.md
+            InboxDensity.COMPACT -> if (hasInteractiveChips) OpenMailboxSpacing.xs else OpenMailboxSpacing.sm
+        }
 
     val rowStateDescription =
         buildList {
@@ -329,8 +356,8 @@ private fun ThreadRowContent(
                 ).padding(
                     start = OpenMailboxSpacing.lg,
                     end = OpenMailboxSpacing.lg,
-                    top = OpenMailboxSpacing.md,
-                    bottom = if (hasInteractiveChips) OpenMailboxSpacing.xs else OpenMailboxSpacing.md,
+                    top = rowTopPadding,
+                    bottom = rowBottomPadding,
                 ),
         verticalAlignment = Alignment.Top,
     ) {
@@ -338,7 +365,7 @@ private fun ThreadRowContent(
             Box(
                 modifier =
                     Modifier
-                        .size(40.dp)
+                        .size(avatarSize)
                         .background(MaterialTheme.colorScheme.primary, CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
@@ -346,14 +373,14 @@ private fun ThreadRowContent(
                     imageVector = Icons.Filled.Check,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onPrimary,
-                    modifier = Modifier.size(22.dp),
+                    modifier = Modifier.size(selectionCheckSize),
                 )
             }
         } else {
             AccountAvatar(
                 name = senderName,
                 email = senderEmail,
-                size = 40.dp,
+                size = avatarSize,
                 accountDotColor = accountDotColor,
                 showContactPicture = showContactPicture,
             )
@@ -417,6 +444,14 @@ private fun ThreadRowContent(
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
                         )
                     }
+                }
+                if (hasCompactAttachmentIndicator) {
+                    Icon(
+                        imageVector = Icons.Outlined.AttachFile,
+                        contentDescription = stringResource(R.string.inbox_attachment_badge),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(14.dp),
+                    )
                 }
                 Text(
                     text = timestamp,
@@ -511,7 +546,7 @@ private fun ThreadRowContent(
                         }
                     }
 
-                    if (preview.isNotBlank()) {
+                    if (clampedPreviewLines > 0 && preview.isNotBlank()) {
                         Text(
                             text = preview,
                             style =
@@ -526,12 +561,13 @@ private fun ThreadRowContent(
                                 } else {
                                     MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.68f)
                                 },
-                            maxLines = 2,
+                            maxLines = clampedPreviewLines,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
 
-                    if (extractedCode != null || thread.hasAttachment || thread.attachments.isNotEmpty()) {
+                    val showAttachmentChipRow = showAttachmentChips && hasAttachments
+                    if (extractedCode != null || showAttachmentChipRow) {
                         FlowRow(
                             modifier = Modifier.padding(top = if (hasInteractiveChips) 0.dp else 5.dp),
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -545,53 +581,55 @@ private fun ThreadRowContent(
                                     onCopyCode = onCopyVerificationCode,
                                 )
                             }
-                            if (thread.attachments.isNotEmpty()) {
-                                val visibleAttachments = thread.attachments.take(MAX_VISIBLE_ATTACHMENT_CHIPS)
-                                val overflowCount = thread.attachments.size - visibleAttachments.size
-                                visibleAttachments.forEach { attachment ->
-                                    val canOpenAttachment =
-                                        !isSelectionMode &&
-                                            onOpenAttachment != null &&
-                                            attachment.emailId.isNotBlank()
-                                    AttachmentPreviewChip(
-                                        attachment = attachment,
-                                        onClick =
-                                            if (canOpenAttachment) {
-                                                {
-                                                    haptics.segmentTick()
-                                                    onOpenAttachment(
-                                                        attachment.emailId,
-                                                        Attachment(
-                                                            index = attachment.index,
-                                                            filename = attachment.filename,
-                                                            mimeType = attachment.mimeType,
-                                                            size = attachment.size,
-                                                        ),
-                                                    )
-                                                }
-                                            } else {
-                                                null
-                                            },
+                            if (showAttachmentChipRow) {
+                                if (thread.attachments.isNotEmpty()) {
+                                    val visibleAttachments = thread.attachments.take(MAX_VISIBLE_ATTACHMENT_CHIPS)
+                                    val overflowCount = thread.attachments.size - visibleAttachments.size
+                                    visibleAttachments.forEach { attachment ->
+                                        val canOpenAttachment =
+                                            !isSelectionMode &&
+                                                onOpenAttachment != null &&
+                                                attachment.emailId.isNotBlank()
+                                        AttachmentPreviewChip(
+                                            attachment = attachment,
+                                            onClick =
+                                                if (canOpenAttachment) {
+                                                    {
+                                                        haptics.segmentTick()
+                                                        onOpenAttachment(
+                                                            attachment.emailId,
+                                                            Attachment(
+                                                                index = attachment.index,
+                                                                filename = attachment.filename,
+                                                                mimeType = attachment.mimeType,
+                                                                size = attachment.size,
+                                                            ),
+                                                        )
+                                                    }
+                                                } else {
+                                                    null
+                                                },
+                                        )
+                                    }
+                                    if (overflowCount > 0) {
+                                        AttachmentOverflowPill(
+                                            count = overflowCount,
+                                            onClick =
+                                                if (!isSelectionMode && onShowAttachments != null) {
+                                                    {
+                                                        haptics.segmentTick()
+                                                        onShowAttachments()
+                                                    }
+                                                } else {
+                                                    null
+                                                },
+                                        )
+                                    }
+                                } else if (thread.hasAttachment) {
+                                    AttachmentBadgePill(
+                                        onClick = if (!isSelectionMode) onClick else null,
                                     )
                                 }
-                                if (overflowCount > 0) {
-                                    AttachmentOverflowPill(
-                                        count = overflowCount,
-                                        onClick =
-                                            if (!isSelectionMode && onShowAttachments != null) {
-                                                {
-                                                    haptics.segmentTick()
-                                                    onShowAttachments()
-                                                }
-                                            } else {
-                                                null
-                                            },
-                                    )
-                                }
-                            } else if (thread.hasAttachment) {
-                                AttachmentBadgePill(
-                                    onClick = if (!isSelectionMode) onClick else null,
-                                )
                             }
                         }
                     }

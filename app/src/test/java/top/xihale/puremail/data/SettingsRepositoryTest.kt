@@ -422,4 +422,45 @@ class SettingsRepositoryTest {
                     .isEmpty(),
             )
         }
+
+    @Test
+    fun `inboxDensity and previewLines default, update, clamp, and round-trip JSON`() =
+        runTest {
+            val repo = InMemorySettingsRepository()
+            assertEquals(InboxDensity.DEFAULT, repo.settings.value.inboxDensity)
+            assertEquals(SettingsRepository.DEFAULT_PREVIEW_LINES, repo.settings.value.previewLines)
+
+            repo.setInboxDensity(InboxDensity.COMPACT)
+            repo.setPreviewLines(-5)
+            assertEquals(InboxDensity.COMPACT, repo.settings.value.inboxDensity)
+            assertEquals(0, repo.settings.value.previewLines)
+
+            repo.setPreviewLines(9)
+            assertEquals(3, repo.settings.value.previewLines)
+
+            repo.setInboxDensity(InboxDensity.COMFORTABLE)
+            repo.setPreviewLines(1)
+            assertEquals(InboxDensity.COMFORTABLE, repo.settings.value.inboxDensity)
+            assertEquals(1, repo.settings.value.previewLines)
+
+            // JSON round-trip
+            val encoded =
+                SettingsRepository.settingsJson.encodeToString(
+                    UserSettings.serializer(),
+                    repo.settings.value,
+                )
+            val decoded = SettingsRepository.decodeUserSettings(encoded)
+            assertEquals(InboxDensity.COMFORTABLE, decoded.inboxDensity)
+            assertEquals(1, decoded.previewLines)
+
+            // Legacy JSON without new fields falls back to defaults
+            val legacyDecoded = SettingsRepository.decodeUserSettings("""{"pureDark":true}""")
+            assertTrue(legacyDecoded.pureDark)
+            assertEquals(InboxDensity.DEFAULT, legacyDecoded.inboxDensity)
+            assertEquals(2, legacyDecoded.previewLines)
+
+            // Corrupted or imported out-of-range previewLines is clamped to 0..3 during decode
+            assertEquals(0, SettingsRepository.decodeUserSettings("""{"previewLines":-3}""").previewLines)
+            assertEquals(3, SettingsRepository.decodeUserSettings("""{"previewLines":42}""").previewLines)
+        }
 }

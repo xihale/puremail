@@ -39,6 +39,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import top.xihale.puremail.R
 import top.xihale.puremail.core.InboxListItem
+import top.xihale.puremail.data.InboxDensity
 import top.xihale.puremail.data.SwipeAction
 import top.xihale.puremail.data.TimeFormatPreference
 import top.xihale.puremail.theme.LocalIs24HourClock
@@ -72,6 +73,7 @@ fun BurstBundleRow(
     onSwipeAction: (SwipeAction) -> Unit,
     modifier: Modifier = Modifier,
     isActiveDetail: Boolean = false,
+    density: InboxDensity = InboxDensity.DEFAULT,
     isPermanentDelete: Boolean = false,
 ) {
     val haptics = rememberPureMailHaptics(enabled = hapticsEnabled)
@@ -113,6 +115,7 @@ fun BurstBundleRow(
             isSelectionMode = isSelectionMode,
             accountDotColor = accountDotColor,
             timeFormat = timeFormat,
+            density = density,
             onClick = onClick,
             onLongClick = {
                 haptics.longPress()
@@ -132,6 +135,7 @@ private fun BurstBundleCardContent(
     isSelectionMode: Boolean,
     accountDotColor: Color?,
     timeFormat: TimeFormatPreference,
+    density: InboxDensity,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -183,6 +187,21 @@ private fun BurstBundleCardContent(
             windowText,
         )
 
+    val minHeight =
+        when (density) {
+            InboxDensity.COMFORTABLE -> 76.dp
+            InboxDensity.DEFAULT -> 68.dp
+            InboxDensity.COMPACT -> 56.dp
+        }
+    val verticalPadding =
+        when (density) {
+            InboxDensity.COMFORTABLE -> OpenMailboxSpacing.lg
+            InboxDensity.DEFAULT -> OpenMailboxSpacing.md
+            InboxDensity.COMPACT -> OpenMailboxSpacing.sm
+        }
+    val badgeSize = if (density == InboxDensity.COMPACT) 32.dp else 40.dp
+    val badgeIconSize = if (density == InboxDensity.COMPACT) 16.dp else 20.dp
+
     Surface(
         shape = StationeryTileShape,
         color = containerColor,
@@ -197,7 +216,7 @@ private fun BurstBundleCardContent(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .defaultMinSize(minHeight = 68.dp)
+                    .defaultMinSize(minHeight = minHeight)
                     .semantics(mergeDescendants = true) {
                         contentDescription = accessibilityDesc
                     }.then(modifier)
@@ -206,15 +225,15 @@ private fun BurstBundleCardContent(
                         onLongClick = if (isSelectionMode) null else onLongClick,
                     ).padding(
                         horizontal = OpenMailboxSpacing.lg,
-                        vertical = OpenMailboxSpacing.md,
+                        vertical = verticalPadding,
                     ),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(modifier = Modifier.size(40.dp)) {
+            Box(modifier = Modifier.size(badgeSize)) {
                 Box(
                     modifier =
                         Modifier
-                            .size(40.dp)
+                            .size(badgeSize)
                             .clip(StationeryIconBadgeShape)
                             .background(
                                 if (isSelected) {
@@ -243,7 +262,7 @@ private fun BurstBundleCardContent(
                             } else {
                                 MaterialTheme.colorScheme.onSurfaceVariant
                             },
-                        modifier = Modifier.size(20.dp),
+                        modifier = Modifier.size(badgeIconSize),
                     )
                 }
                 if (accountDotColor != null && !isSelected) {
