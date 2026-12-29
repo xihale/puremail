@@ -371,6 +371,9 @@
     <string name="attach_pdf_encrypted_hint">受密码保护，请用其他应用打开。</string>
     <string name="attach_pdf_preview_unavailable">无法预览，请用其他应用打开。</string>
     <string name="attach_saving_to_downloads">正在保存到下载…</string>
+    <string name="attach_save_all">全部保存</string>
+    <string name="attach_saving_all">正在保存…</string>
+    <string name="attach_error_save_all_failed">保存附件到下载失败</string>
     <string name="attach_text_truncated_notice">仅显示此文件的前 64 KiB。</string>
 
     <!-- Onboarding -->
@@ -1871,5 +1874,14 @@
     </plurals>
     <plurals name="settings_appearance_preview_lines_count">
         <item quantity="other">%1$d 行</item>
+    </plurals>
+    <plurals name="thread_attachments_header_summary">
+        <item quantity="other">%1$d 个附件 · %2$s</item>
+    </plurals>
+    <plurals name="attach_saved_all_to_downloads">
+        <item quantity="other">已保存 %1$d 个附件到下载</item>
+    </plurals>
+    <plurals name="attach_saved_all_partial">
+        <item quantity="other">已保存 %1$d 个附件到下载（%2$d 个失败）</item>
     </plurals>
 </resources>
