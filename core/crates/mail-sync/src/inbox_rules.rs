@@ -5,7 +5,9 @@ use mail_model::{
     InboxRuleMessageView, InboxRuleRunResult, InboxRuleUndoEntry, Keyword, MailboxRole,
     NormalizedInboxRuleHeaders, Result, now_millis,
 };
-use mail_store::{INBOX_RULE_BATCH_SIZE, InboxRuleCandidate, Store, WriteTx};
+use mail_store::{
+    INBOX_RULE_BATCH_SIZE, InboxRuleBatchCandidate, InboxRuleCandidate, Store, WriteTx,
+};
 
 use crate::operations;
 
@@ -210,8 +212,19 @@ impl InboxActionBuckets {
     }
 }
 
+trait BatchRunObserver {
+    fn on_skipped_inbox(&mut self) {}
+    fn on_scanned_inbox(&mut self) {}
+    fn on_batch_fetched(&mut self, _batch_len: usize) {}
+    fn on_candidate_evaluated(&mut self, _candidate: &InboxRuleBatchCandidate) {}
+}
+
+struct NoopBatchRunObserver;
+
+impl BatchRunObserver for NoopBatchRunObserver {}
+
+#[cfg(test)]
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-#[allow(dead_code)]
 pub(crate) struct InboxRuleBatchRunStats {
     pub scanned_inboxes: usize,
     pub skipped_inboxes: usize,
@@ -219,6 +232,27 @@ pub(crate) struct InboxRuleBatchRunStats {
     pub peak_batch_size: usize,
     pub rows_scanned: usize,
     pub json_parse_count: usize,
+}
+
+#[cfg(test)]
+impl BatchRunObserver for InboxRuleBatchRunStats {
+    fn on_skipped_inbox(&mut self) {
+        self.skipped_inboxes += 1;
+    }
+
+    fn on_scanned_inbox(&mut self) {
+        self.scanned_inboxes += 1;
+    }
+
+    fn on_batch_fetched(&mut self, batch_len: usize) {
+        self.batches_fetched += 1;
+        self.peak_batch_size = self.peak_batch_size.max(batch_len);
+        self.rows_scanned += batch_len;
+    }
+
+    fn on_candidate_evaluated(&mut self, candidate: &InboxRuleBatchCandidate) {
+        self.json_parse_count += candidate.json_parse_count();
+    }
 }
 
 fn commit_inbox_rule_actions(
@@ -349,16 +383,17 @@ pub(crate) fn execute_rules_on_existing_inboxes(
     rules: &[InboxRule],
     account_id: Option<&str>,
 ) -> Result<(InboxRuleRunResult, Vec<i64>, HashSet<String>)> {
-    let (result, changed_mailboxes, affected_accounts, _) =
-        execute_rules_on_existing_inboxes_with_batch_size(
-            store,
-            rules,
-            account_id,
-            INBOX_RULE_BATCH_SIZE,
-        )?;
-    Ok((result, changed_mailboxes, affected_accounts))
+    let mut observer = NoopBatchRunObserver;
+    execute_rules_on_existing_inboxes_inner(
+        store,
+        rules,
+        account_id,
+        INBOX_RULE_BATCH_SIZE,
+        &mut observer,
+    )
 }
 
+#[cfg(test)]
 pub(crate) fn execute_rules_on_existing_inboxes_with_batch_size(
     store: &Store,
     rules: &[InboxRule],
@@ -370,13 +405,21 @@ pub(crate) fn execute_rules_on_existing_inboxes_with_batch_size(
     HashSet<String>,
     InboxRuleBatchRunStats,
 )> {
+    let mut stats = InboxRuleBatchRunStats::default();
+    let (result, changed_mailboxes, affected_accounts) =
+        execute_rules_on_existing_inboxes_inner(store, rules, account_id, batch_size, &mut stats)?;
+    Ok((result, changed_mailboxes, affected_accounts, stats))
+}
+
+fn execute_rules_on_existing_inboxes_inner(
+    store: &Store,
+    rules: &[InboxRule],
+    account_id: Option<&str>,
+    batch_size: usize,
+    observer: &mut impl BatchRunObserver,
+) -> Result<(InboxRuleRunResult, Vec<i64>, HashSet<String>)> {
     if rules.is_empty() {
-        return Ok((
-            InboxRuleRunResult::default(),
-            Vec::new(),
-            HashSet::new(),
-            InboxRuleBatchRunStats::default(),
-        ));
+        return Ok((InboxRuleRunResult::default(), Vec::new(), HashSet::new()));
     }
 
     let batch_size = batch_size.max(1);
@@ -385,7 +428,6 @@ pub(crate) fn execute_rules_on_existing_inboxes_with_batch_size(
     let mut result = InboxRuleRunResult::default();
     let mut changed_mailboxes: BTreeSet<i64> = BTreeSet::new();
     let mut affected_accounts: HashSet<String> = HashSet::new();
-    let mut stats = InboxRuleBatchRunStats::default();
 
     for inbox in inboxes {
         let applicable_rules: Vec<&CompiledInboxRule<'_>> = compiled_rules
@@ -399,10 +441,10 @@ pub(crate) fn execute_rules_on_existing_inboxes_with_batch_size(
             })
             .collect();
         if applicable_rules.is_empty() {
-            stats.skipped_inboxes += 1;
+            observer.on_skipped_inbox();
             continue;
         }
-        stats.scanned_inboxes += 1;
+        observer.on_scanned_inbox();
 
         let field_mask =
             InboxRuleFieldMask::from_rules(applicable_rules.iter().map(|compiled| compiled.rule()));
@@ -422,9 +464,7 @@ pub(crate) fn execute_rules_on_existing_inboxes_with_batch_size(
                 field_mask,
             )?;
             let count = batch.len();
-            stats.batches_fetched += 1;
-            stats.peak_batch_size = stats.peak_batch_size.max(count);
-            stats.rows_scanned += count;
+            observer.on_batch_fetched(count);
             if let Some(last) = batch.last() {
                 cursor = last.email_id;
             }
@@ -436,7 +476,7 @@ pub(crate) fn execute_rules_on_existing_inboxes_with_batch_size(
                     &normalized,
                     &account_mailboxes,
                 );
-                stats.json_parse_count += candidate.json_parse_count();
+                observer.on_candidate_evaluated(candidate);
                 buckets.record(candidate.email_id, plan);
             }
             if count < batch_size {
@@ -459,7 +499,6 @@ pub(crate) fn execute_rules_on_existing_inboxes_with_batch_size(
         result,
         changed_mailboxes.into_iter().collect(),
         affected_accounts,
-        stats,
     ))
 }
 
@@ -654,6 +693,54 @@ mod tests {
     use mail_store::Store;
 
     use super::*;
+
+    fn collect_inbox_candidates_for_test(
+        store: &Store,
+        account_id: Option<&str>,
+    ) -> Vec<InboxRuleCandidate> {
+        let inboxes = store.inbox_mailboxes_for_rules(account_id).unwrap();
+        let mut all = Vec::new();
+        for inbox in inboxes {
+            let mut cursor = 0_i64;
+            loop {
+                let batch = store
+                    .inbox_rule_candidates_batch(
+                        inbox.mailbox_id,
+                        cursor,
+                        INBOX_RULE_BATCH_SIZE,
+                        InboxRuleFieldMask::ALL,
+                    )
+                    .unwrap();
+                let count = batch.len();
+                if let Some(last) = batch.last() {
+                    cursor = last.email_id;
+                }
+                for row in batch {
+                    let from = row.sender_addresses().to_vec();
+                    let to = row.to_addresses().to_vec();
+                    let cc = row.cc_addresses().to_vec();
+                    all.push(InboxRuleCandidate {
+                        email_id: row.email_id,
+                        account_id: inbox.account_id.clone(),
+                        mailbox_id: inbox.mailbox_id,
+                        headers: ParsedHeaders {
+                            subject: row.subject,
+                            from,
+                            to,
+                            cc,
+                            original_sender: row.original_sender,
+                            has_attachment: row.has_attachment,
+                            ..ParsedHeaders::default()
+                        },
+                    });
+                }
+                if count < INBOX_RULE_BATCH_SIZE {
+                    break;
+                }
+            }
+        }
+        all
+    }
 
     fn test_store() -> (Store, std::path::PathBuf) {
         use std::sync::atomic::{AtomicU64, Ordering};
@@ -959,17 +1046,17 @@ mod tests {
             .unwrap();
 
         // Run broken folder rule on existing Inbox: skips move safely, marks read, sets skipped_missing_folder.
-        let candidates = store.inbox_messages_for_rules(Some("acc1")).unwrap();
         let (res, _, _) =
-            execute_rules_on_candidates(&store, &[missing_folder_rule], &candidates).unwrap();
+            execute_rules_on_existing_inboxes(&store, &[missing_folder_rule], Some("acc1"))
+                .unwrap();
         assert_eq!(res.matched_count, 1);
         assert_eq!(res.moved_count, 0);
         assert_eq!(res.updated_count, 1);
         assert!(res.skipped_missing_folder);
 
         // Run trash rule on existing Inbox and then Undo it.
-        let candidates = store.inbox_messages_for_rules(Some("acc1")).unwrap();
-        let (res2, _, _) = execute_rules_on_candidates(&store, &[trash_rule], &candidates).unwrap();
+        let (res2, _, _) =
+            execute_rules_on_existing_inboxes(&store, &[trash_rule], Some("acc1")).unwrap();
         assert_eq!(res2.matched_count, 1);
         assert_eq!(res2.moved_count, 1);
         assert_eq!(res2.undo_entries.len(), 1);
@@ -1046,10 +1133,12 @@ mod tests {
             .unwrap();
 
         // First application marks the message read and enqueues a set_keywords op.
-        let candidates = store.inbox_messages_for_rules(Some("acc1")).unwrap();
-        let (res1, changed1, affected1) =
-            execute_rules_on_candidates(&store, std::slice::from_ref(&mark_read_rule), &candidates)
-                .unwrap();
+        let (res1, changed1, affected1) = execute_rules_on_existing_inboxes(
+            &store,
+            std::slice::from_ref(&mark_read_rule),
+            Some("acc1"),
+        )
+        .unwrap();
         assert_eq!(res1.matched_count, 1);
         assert_eq!(res1.updated_count, 1);
         assert_eq!(res1.moved_count, 0);
@@ -1090,7 +1179,7 @@ mod tests {
 
         // Re-applying the same rule when Seen is already set is a no-op (no undo entry, no new op).
         let (res2, _changed2, affected2) =
-            execute_rules_on_candidates(&store, &[mark_read_rule], &candidates).unwrap();
+            execute_rules_on_existing_inboxes(&store, &[mark_read_rule], Some("acc1")).unwrap();
         assert_eq!(res2.matched_count, 1);
         assert_eq!(res2.updated_count, 0);
         assert!(res2.undo_entries.is_empty());
@@ -1761,7 +1850,7 @@ mod tests {
                 INBOX_RULE_BATCH_SIZE,
             )
             .unwrap();
-        let candidates_e = store_eager.inbox_messages_for_rules(None).unwrap();
+        let candidates_e = collect_inbox_candidates_for_test(&store_eager, None);
         let (res_e, changed_e, affected_e) =
             execute_rules_on_candidates(&store_eager, &rules_e, &candidates_e).unwrap();
 

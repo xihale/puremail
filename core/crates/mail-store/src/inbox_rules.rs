@@ -58,26 +58,6 @@ impl InboxRuleBatchCandidate {
     pub fn json_parse_count(&self) -> usize {
         self.json_parses.get()
     }
-
-    fn into_candidate(self, account_id: String, mailbox_id: i64) -> InboxRuleCandidate {
-        let from = self.sender_addresses().to_vec();
-        let to = self.to_addresses().to_vec();
-        let cc = self.cc_addresses().to_vec();
-        InboxRuleCandidate {
-            email_id: self.email_id,
-            account_id,
-            mailbox_id,
-            headers: ParsedHeaders {
-                subject: self.subject,
-                from,
-                to,
-                cc,
-                original_sender: self.original_sender,
-                has_attachment: self.has_attachment,
-                ..ParsedHeaders::default()
-            },
-        }
-    }
 }
 
 fn parse_optional_addresses(json: Option<&str>, counter: &Cell<usize>) -> Vec<Address> {
@@ -535,36 +515,6 @@ impl Store {
             .storage()?
             .collect::<rusqlite::Result<_>>()
             .storage()
-    }
-
-    pub fn inbox_messages_for_rules(
-        &self,
-        account_id: Option<&str>,
-    ) -> Result<Vec<InboxRuleCandidate>> {
-        let inboxes = self.inbox_mailboxes_for_rules(account_id)?;
-        let mut all = Vec::new();
-        for inbox in inboxes {
-            let mut cursor = 0_i64;
-            loop {
-                let batch = self.inbox_rule_candidates_batch(
-                    inbox.mailbox_id,
-                    cursor,
-                    INBOX_RULE_BATCH_SIZE,
-                    InboxRuleFieldMask::ALL,
-                )?;
-                let count = batch.len();
-                if let Some(last) = batch.last() {
-                    cursor = last.email_id;
-                }
-                for row in batch {
-                    all.push(row.into_candidate(inbox.account_id.clone(), inbox.mailbox_id));
-                }
-                if count < INBOX_RULE_BATCH_SIZE {
-                    break;
-                }
-            }
-        }
-        Ok(all)
     }
 }
 
