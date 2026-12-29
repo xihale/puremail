@@ -43,6 +43,8 @@ import top.xihale.puremail.core.AuthVerdict
 import top.xihale.puremail.core.SenderAuth
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.StationeryIconBadgeShape
+import top.xihale.puremail.ui.components.StationeryMinTouchTarget
+import top.xihale.puremail.ui.components.politeLiveRegion
 import top.xihale.puremail.ui.components.thingsOnTodayYellowContainerColor
 import top.xihale.puremail.ui.components.thingsTodayYellowContainerColor
 import top.xihale.puremail.ui.components.thingsTodayYellowTextColor
@@ -548,9 +550,7 @@ internal fun SenderSecurityWarningStrip(
         modifier =
             modifier
                 .fillMaxWidth()
-                .heightIn(min = 40.dp)
-                .clip(StationeryIconBadgeShape)
-                .clickable(onClick = onToggleDetails),
+                .heightIn(min = StationeryMinTouchTarget),
     ) {
         Column(
             modifier =
@@ -560,7 +560,10 @@ internal fun SenderSecurityWarningStrip(
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .politeLiveRegion(mergeDescendants = true),
                 verticalAlignment = Alignment.Top,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -590,7 +593,7 @@ internal fun SenderSecurityWarningStrip(
                     TextButton(
                         onClick = onReportSpam,
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                        modifier = Modifier.heightIn(min = 32.dp),
+                        modifier = Modifier.heightIn(min = StationeryMinTouchTarget),
                     ) {
                         Text(
                             text = stringResource(R.string.spam_action_report),
@@ -605,7 +608,7 @@ internal fun SenderSecurityWarningStrip(
                 TextButton(
                     onClick = onToggleDetails,
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                    modifier = Modifier.heightIn(min = 32.dp),
+                    modifier = Modifier.heightIn(min = StationeryMinTouchTarget),
                 ) {
                     Text(
                         text =

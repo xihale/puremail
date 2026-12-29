@@ -6,8 +6,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -88,6 +90,56 @@ fun SemanticToggleRow(
                 onCheckedChange = null,
                 enabled = enabled,
                 thumbContent = switchThumbContent,
+            )
+        }
+    }
+}
+
+/**
+ * Single-focus-stop accessible radio option row for [Role.RadioButton] controls.
+ *
+ * Applies [Modifier.selectable] to the whole row, enforces a `48.dp` minimum touch target,
+ * and sets `onClick = null` on the inner [RadioButton] so TalkBack announces the row's
+ * label, description, and selected state as one coherent focus stop.
+ */
+@Composable
+fun SemanticRadioRow(
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    leadingRadio: Boolean = true,
+    contentPadding: PaddingValues = PaddingValues(0.dp),
+    horizontalArrangement: Arrangement.Horizontal = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+    verticalAlignment: Alignment.Vertical = Alignment.CenterVertically,
+    content: @Composable RowScope.() -> Unit,
+) {
+    Row(
+        modifier =
+            modifier
+                .heightIn(min = StationeryMinTouchTarget)
+                .selectable(
+                    selected = selected,
+                    enabled = enabled,
+                    role = Role.RadioButton,
+                    onClick = onClick,
+                ).padding(contentPadding),
+        verticalAlignment = verticalAlignment,
+        horizontalArrangement = horizontalArrangement,
+    ) {
+        if (leadingRadio) {
+            RadioButton(
+                selected = selected,
+                onClick = null,
+                enabled = enabled,
+            )
+            content()
+        } else {
+            content()
+            RadioButton(
+                selected = selected,
+                onClick = null,
+                enabled = enabled,
             )
         }
     }

@@ -77,6 +77,7 @@ import top.xihale.puremail.ui.components.AccountAvatar
 import top.xihale.puremail.ui.components.StationeryCompactChipHitTarget
 import top.xihale.puremail.ui.components.StationeryIconBadgeShape
 import top.xihale.puremail.ui.components.StationeryMinTouchTarget
+import top.xihale.puremail.ui.components.resolveInboxListDensityMetrics
 import top.xihale.puremail.ui.components.thingsTodayYellowColor
 import top.xihale.puremail.ui.haptics.rememberPureMailHaptics
 import top.xihale.puremail.ui.icons.Alarm
@@ -299,12 +300,13 @@ private fun ThreadRowContent(
     val subject = thread.latest.subject?.takeIf { it.isNotBlank() } ?: stringResource(R.string.inbox_no_subject)
     val preview = computed.preview
     val extractedCode = computed.extractedCode
-    val clampedPreviewLines = SettingsRepository.clampPreviewLines(previewLines)
-    val showAttachmentChips = density != InboxDensity.COMPACT
+    val densityMetrics = resolveInboxListDensityMetrics(density = density, previewLines = previewLines)
+    val clampedPreviewLines = densityMetrics.previewLines
+    val showAttachmentChips = densityMetrics.showAttachmentChips
     val hasAttachments = thread.hasAttachment || thread.attachments.isNotEmpty()
     val hasCompactAttachmentIndicator = !showAttachmentChips && hasAttachments
-    val avatarSize = if (density == InboxDensity.COMPACT) 32.dp else 40.dp
-    val selectionCheckSize = if (density == InboxDensity.COMPACT) 18.dp else 22.dp
+    val avatarSize = densityMetrics.avatarSize
+    val selectionCheckSize = densityMetrics.selectionCheckSize
     val hasInteractiveAttachmentChips =
         showAttachmentChips &&
             !isSelectionMode &&
@@ -319,17 +321,12 @@ private fun ThreadRowContent(
                 thread.hasAttachment
             }
     val hasInteractiveChips = extractedCode != null || hasInteractiveAttachmentChips
-    val rowTopPadding =
-        when (density) {
-            InboxDensity.COMFORTABLE -> OpenMailboxSpacing.lg
-            InboxDensity.DEFAULT -> OpenMailboxSpacing.md
-            InboxDensity.COMPACT -> OpenMailboxSpacing.sm
-        }
+    val rowTopPadding = densityMetrics.verticalPadding
     val rowBottomPadding =
-        when (density) {
-            InboxDensity.COMFORTABLE -> if (hasInteractiveChips) OpenMailboxSpacing.sm else OpenMailboxSpacing.lg
-            InboxDensity.DEFAULT -> if (hasInteractiveChips) OpenMailboxSpacing.xs else OpenMailboxSpacing.md
-            InboxDensity.COMPACT -> if (hasInteractiveChips) OpenMailboxSpacing.xs else OpenMailboxSpacing.sm
+        if (hasInteractiveChips) {
+            densityMetrics.compactBottomPadding
+        } else {
+            densityMetrics.verticalPadding
         }
 
     val rowStateDescription =

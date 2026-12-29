@@ -85,6 +85,7 @@ import top.xihale.puremail.core.StreamRule
 import top.xihale.puremail.core.StreamScopeKind
 import top.xihale.puremail.core.ThreadSummary
 import top.xihale.puremail.core.resolveEffectiveRule
+import top.xihale.puremail.data.InboxDensity
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SettingsRepository
 import top.xihale.puremail.data.TimeFormatPreference
@@ -104,6 +105,7 @@ import top.xihale.puremail.ui.components.StationeryInputShape
 import top.xihale.puremail.ui.components.StationeryModalBottomSheet
 import top.xihale.puremail.ui.components.StationeryTileShape
 import top.xihale.puremail.ui.components.UndoSnackbarEffect
+import top.xihale.puremail.ui.components.resolveInboxListDensityMetrics
 import top.xihale.puremail.ui.components.thingsPaperBorder
 import top.xihale.puremail.ui.components.thingsPaperShadowElevation
 import top.xihale.puremail.ui.components.thingsSheetItemContainerColor
@@ -620,6 +622,8 @@ fun BurstDigestScreen(
                             memberThreads = memberThreads,
                             queueItems = queueItems,
                             timeFormat = settings.timeFormat,
+                            density = settings.inboxDensity,
+                            previewLines = settings.previewLines,
                             onOpenThread = onOpenThread,
                             focusSingleMessage = focusSingleMessage,
                         )
@@ -841,6 +845,8 @@ internal fun LazyListScope.burstDigestThreadItems(
     timeFormat: TimeFormatPreference,
     onOpenThread: (threadId: String, mailboxId: String, queue: ThreadNavQueue) -> Unit,
     focusSingleMessage: Boolean = false,
+    density: InboxDensity = InboxDensity.DEFAULT,
+    previewLines: Int = SettingsRepository.DEFAULT_PREVIEW_LINES,
 ) {
     itemsIndexed(
         items = memberThreads,
@@ -874,6 +880,8 @@ internal fun LazyListScope.burstDigestThreadItems(
             DigestThreadRow(
                 thread = thread,
                 timeFormat = timeFormat,
+                density = density,
+                previewLines = previewLines,
                 onClick = onRowClick,
             )
         }
@@ -986,12 +994,15 @@ private fun DigestSkeletonRow(
 }
 
 @Composable
-private fun DigestThreadRow(
+internal fun DigestThreadRow(
     thread: ThreadSummary,
     timeFormat: TimeFormatPreference,
     onClick: () -> Unit,
+    density: InboxDensity = InboxDensity.DEFAULT,
+    previewLines: Int = SettingsRepository.DEFAULT_PREVIEW_LINES,
 ) {
     val isUnread = thread.unreadCount > 0
+    val densityMetrics = resolveInboxListDensityMetrics(density = density, previewLines = previewLines)
     val yesterdayLabel = stringResource(R.string.inbox_yesterday)
     val is24HourSystem = LocalIs24HourClock.current
     val timestamp =
@@ -1015,11 +1026,11 @@ private fun DigestThreadRow(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .defaultMinSize(minHeight = 64.dp)
+                .defaultMinSize(minHeight = densityMetrics.minRowHeight)
                 .clickable(onClick = onClick)
                 .padding(
                     horizontal = OpenMailboxSpacing.lg,
-                    vertical = OpenMailboxSpacing.md,
+                    vertical = densityMetrics.verticalPadding,
                 ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1051,12 +1062,12 @@ private fun DigestThreadRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (preview.isNotBlank()) {
+            if (densityMetrics.showPreview && preview.isNotBlank()) {
                 Text(
                     text = preview,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
+                    maxLines = densityMetrics.previewLines,
                     overflow = TextOverflow.Ellipsis,
                 )
             }

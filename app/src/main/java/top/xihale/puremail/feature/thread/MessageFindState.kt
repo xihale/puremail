@@ -73,6 +73,7 @@ import top.xihale.puremail.theme.FindHighlightActiveTextLight
 import top.xihale.puremail.theme.FindHighlightInactiveBackgroundDark
 import top.xihale.puremail.theme.FindHighlightInactiveBackgroundLight
 import top.xihale.puremail.ui.components.editorialHairlineColor
+import top.xihale.puremail.ui.components.politeLiveRegion
 
 internal const val FIND_QUERY_DEBOUNCE_MS = 150L
 
@@ -728,7 +729,10 @@ fun ThreadFindBar(
                                 MaterialTheme.colorScheme.onSurfaceVariant
                             },
                         maxLines = 1,
-                        modifier = Modifier.padding(horizontal = 6.dp),
+                        modifier =
+                            Modifier
+                                .padding(horizontal = 6.dp)
+                                .politeLiveRegion(),
                     )
                 }
 

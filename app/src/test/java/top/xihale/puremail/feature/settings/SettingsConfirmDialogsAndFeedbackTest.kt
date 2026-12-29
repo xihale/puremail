@@ -444,7 +444,7 @@ class SettingsConfirmDialogsAndFeedbackTest {
     }
 
     @Test
-    fun readingSettings_confirmBeforeSendingSubtitleClarifiesActiveUndoSendDelay() {
+    fun composeSettings_confirmBeforeSendingSubtitleClarifiesActiveUndoSendDelay() {
         val gateway = FakeMailCoreGateway(seedSampleData = true)
         val settings = InMemorySettingsRepository()
         val repo =
@@ -461,7 +461,7 @@ class SettingsConfirmDialogsAndFeedbackTest {
 
         composeRule.setContent {
             MaterialTheme {
-                ReadingSettingsScreen(
+                ComposeSettingsScreen(
                     mailRepository = repo,
                     settingsRepository = settings,
                     onNavigateBack = {},
