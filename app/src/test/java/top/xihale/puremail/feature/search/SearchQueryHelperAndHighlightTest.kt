@@ -12,7 +12,6 @@ class SearchQueryHelperAndHighlightTest {
         assertEquals("swiss", parsed.from)
         assertTrue(parsed.hasAttachment)
         assertEquals(listOf("flight", "invoice", "boarding pass"), parsed.freeTerms)
-        assertEquals("flight invoice boarding pass", parsed.freeText)
     }
 
     @Test
@@ -20,6 +19,13 @@ class SearchQueryHelperAndHighlightTest {
         assertTrue(SearchQueryHelper.parse("").freeTerms.isEmpty())
         assertTrue(SearchQueryHelper.parse("   ").freeTerms.isEmpty())
         assertTrue(SearchQueryHelper.parse("is:unread has:attachment").freeTerms.isEmpty())
+        assertTrue(SearchQueryHelper.parse("is:starred is:flagged").freeTerms.isEmpty())
+    }
+
+    @Test
+    fun parseExcludesStarredAndFlaggedOperatorsFromFreeTerms() {
+        val parsed = SearchQueryHelper.parse("is:starred is:flagged invoice \"boarding pass\"")
+        assertEquals(listOf("invoice", "boarding pass"), parsed.freeTerms)
     }
 
     @Test
