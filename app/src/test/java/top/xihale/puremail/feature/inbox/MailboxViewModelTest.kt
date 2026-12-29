@@ -2412,4 +2412,148 @@ class MailboxViewModelTest {
             assertEquals("Deleted forever", undo.activeEntry.value?.message)
             assertNull(undo.activeEntry.value?.actionLabel)
         }
+
+    @Test
+    fun mailboxBannerStatePrioritizesAllSevenStatesAndSuppressesDuplicateInlineError() =
+        runTest {
+            val baseGateway = FakeMailCoreGateway(seedSampleData = true)
+            var failSyncNow = false
+            val injectRemoteUnfetchedUnread = 3
+            val gateway =
+                object : MailCoreGateway by baseGateway {
+                    override fun syncNow(accountId: String?) {
+                        if (failSyncNow) {
+                            throw MailCoreException.Network("Temporary refresh failure")
+                        }
+                        baseGateway.syncNow(accountId)
+                    }
+
+                    override suspend fun listMailboxes(accountId: String?) =
+                        baseGateway.listMailboxes(accountId).map { mailbox ->
+                            if (mailbox.role == MailboxRole.INBOX) {
+                                mailbox.copy(remoteUnfetchedUnread = injectRemoteUnfetchedUnread)
+                            } else {
+                                mailbox
+                            }
+                        }
+                }
+            val settings = InMemorySettingsRepository()
+            val undoManager = UndoManager(scope = backgroundScope, defaultHoldMs = 5_000L)
+            val repo =
+                MailRepository(
+                    gateway = gateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settings,
+                    undoManager = undoManager,
+                    scope = backgroundScope,
+                    ioDispatcher = kotlinx.coroutines.test.StandardTestDispatcher(testScheduler),
+                )
+            repo.boot()
+            val accounts = repo.accounts.value
+            assertTrue(accounts.size >= 2)
+            accounts.forEach { acc ->
+                baseGateway.emitEvent(CoreEvent.SecretChanged(acc.id, "token-${acc.id}"))
+            }
+            runCurrent()
+            val firstAccountId = accounts[0].id
+            val secondAccountId = accounts[1].id
+
+            val vm = MailboxViewModel(repo, settings)
+            val bannerCollector = backgroundScope.launch { vm.mailboxBannerState.collect {} }
+            advanceUntilIdle()
+
+            // 7. RemoteUnread appears when no higher-priority condition is active.
+            assertEquals(
+                MailboxBannerState.RemoteUnread(count = 3 * accounts.size),
+                vm.mailboxBannerState.value,
+            )
+
+            // 6. EmptyMailboxAction appears in a non-empty Trash folder.
+            val trashMailbox =
+                repo.mailboxes.value.first { it.accountId == firstAccountId && it.role == MailboxRole.TRASH }
+            val inboxThread =
+                vm.uiState.value.threads
+                    .first { it.accountId == firstAccountId }
+            vm.performSwipeAction(inboxThread, SwipeAction.DELETE)
+            advanceUntilIdle()
+            vm.selectScope(ThreadScope.Mailbox(trashMailbox.id))
+            advanceUntilIdle()
+            assertEquals(
+                MailboxBannerState.EmptyMailboxAction(MailboxRole.TRASH),
+                vm.mailboxBannerState.value,
+            )
+
+            // 5. Offline overrides EmptyMailboxAction.
+            baseGateway.emitEvent(CoreEvent.SyncState(firstAccountId, SyncStatus.Offline))
+            runCurrent()
+            assertEquals(MailboxBannerState.Offline, vm.mailboxBannerState.value)
+
+            // 4. InlineError (from a failed manual refresh with visible threads) overrides Offline.
+            failSyncNow = true
+            vm.refresh()
+            advanceUntilIdle()
+            assertEquals(
+                MailboxBannerState.InlineError(message = null, messageRes = R.string.error_network),
+                vm.mailboxBannerState.value,
+            )
+
+            // 3. SyncError suppresses duplicate InlineError (only SyncError is emitted).
+            baseGateway.emitEvent(
+                CoreEvent.SyncState(
+                    firstAccountId,
+                    SyncStatus.Failed(SyncErrorKind.NETWORK, "Server unreachable"),
+                ),
+            )
+            runCurrent()
+            assertEquals(
+                MailboxBannerState.SyncError(firstAccountId, R.string.error_network),
+                vm.mailboxBannerState.value,
+            )
+
+            // 2. FailedSend overrides SyncError and InlineError.
+            val failedOutbox =
+                baseGateway.enqueueFakeOutbox(
+                    draft =
+                        Draft(
+                            accountId = firstAccountId,
+                            to = listOf(Address(email = "bob@example.com")),
+                            subject = "Failed send",
+                        ),
+                    status = OutboxStatus.FAILED,
+                    lastError = "SMTP rejected",
+                )
+            repo.refreshOutbox()
+            advanceUntilIdle()
+            assertEquals(
+                MailboxBannerState.FailedSend(count = 1),
+                vm.mailboxBannerState.value,
+            )
+
+            // 1. AuthRequired takes highest priority over FailedSend, SyncError, and InlineError.
+            baseGateway.emitEvent(CoreEvent.AuthRequired(firstAccountId))
+            runCurrent()
+            assertEquals(
+                MailboxBannerState.AuthRequired(firstAccountId),
+                vm.mailboxBannerState.value,
+            )
+
+            // Clearing FailedSend while AuthRequired and InlineError remain still suppresses InlineError.
+            repo.cancelOutboxMessage(failedOutbox.id)
+            advanceUntilIdle()
+            assertEquals(
+                MailboxBannerState.AuthRequired(firstAccountId),
+                vm.mailboxBannerState.value,
+            )
+
+            // Switching to Unified where secondAccountId is healthy still prioritizes firstAccountId AuthRequired.
+            vm.selectScope(ThreadScope.Unified)
+            advanceUntilIdle()
+            assertEquals(
+                MailboxBannerState.AuthRequired(firstAccountId),
+                vm.mailboxBannerState.value,
+            )
+            assertTrue(secondAccountId != firstAccountId)
+
+            bannerCollector.cancel()
+        }
 }
