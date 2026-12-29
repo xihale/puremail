@@ -201,6 +201,7 @@ internal fun SnoozedThreadCard(
     modifier: Modifier = Modifier,
     isActiveDetail: Boolean = false,
     isPermanentDelete: Boolean = false,
+    requiresConfirmation: (SwipeAction) -> Boolean = { false },
 ) {
     val haptics = rememberPureMailHaptics(enabled = hapticsEnabled)
 
@@ -274,6 +275,7 @@ internal fun SnoozedThreadCard(
         },
         modifier = modifier.padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.xs),
         isPermanentDelete = isPermanentDelete,
+        requiresConfirmation = requiresConfirmation,
     ) { customActionsModifier ->
         StationeryPaperCard(
             containerColor = containerColor,

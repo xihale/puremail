@@ -5767,17 +5767,18 @@ class ComposeViewModelTest {
         }
 
     @Test
-    fun `confirmBeforeSending runs after forgotten attachment prompt and does not re-trigger it`() =
+    fun `confirmForgottenAttachmentPrompt dispatches directly without trailing send confirmation`() =
         runTest(testDispatcher) {
             val gateway = FakeMailCoreGateway(seedSampleData = true)
             val settings =
                 InMemorySettingsRepository(
                     UserSettings(
-                        undoSendDelaySeconds = 0,
+                        undoSendDelaySeconds = 5,
                         confirmBeforeSending = true,
                     ),
                 )
-            val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+            val undoManager = UndoManager(backgroundScope)
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, undoManager, backgroundScope)
             repo.boot()
             advanceUntilIdle()
 
@@ -5799,16 +5800,75 @@ class ComposeViewModelTest {
             runCurrent()
 
             assertNull(vm.uiState.value.pendingForgottenAttachmentAction)
-            assertTrue(vm.uiState.value.pendingSendConfirmation)
-            assertEquals(0, gateway.sentDrafts.size)
-
-            vm.confirmSendPrompt()
-            advanceUntilIdle()
-
-            assertNull(vm.uiState.value.pendingForgottenAttachmentAction)
             assertFalse(vm.uiState.value.pendingSendConfirmation)
-            assertEquals(ComposeStatus.Queued, vm.uiState.value.status)
+            assertEquals(ComposeStatus.Sent, vm.uiState.value.status)
+            assertNotNull(undoManager.activeEntry.value)
+            assertEquals(5_000L, undoManager.activeEntry.value?.holdMs)
+
+            advanceTimeBy(5_001L)
+            runCurrent()
             assertEquals(1, gateway.sentDrafts.size)
             assertEquals("Report", gateway.sentDrafts.first().subject)
+        }
+
+    @Test
+    fun `dispatchIgnoringUnresolvedPlaceholders skips trailing send confirmation while keeping forgotten attachment check`() =
+        runTest(testDispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settings =
+                InMemorySettingsRepository(
+                    UserSettings(
+                        undoSendDelaySeconds = 0,
+                        confirmBeforeSending = true,
+                    ),
+                )
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+            repo.boot()
+            advanceUntilIdle()
+
+            // Case 1: unresolved placeholder only -> Send anyway dispatches directly without pendingSendConfirmation.
+            val vm1 = ComposeViewModel(repo, settings, savedStateHandle = SavedStateHandle())
+            advanceUntilIdle()
+            vm1.updateRecipientInput(RecipientField.TO, "alice@example.com,")
+            vm1.updateSubject("Hello {{name}}")
+            vm1.updateBody("Checking in soon.")
+
+            vm1.send()
+            runCurrent()
+            assertTrue(vm1.uiState.value.pendingPlaceholderDispatch is PendingPlaceholderDispatch.Send)
+            assertFalse(vm1.uiState.value.pendingSendConfirmation)
+
+            vm1.dispatchIgnoringUnresolvedPlaceholders()
+            advanceUntilIdle()
+            assertNull(vm1.uiState.value.pendingPlaceholderDispatch)
+            assertFalse(vm1.uiState.value.pendingSendConfirmation)
+            assertEquals(ComposeStatus.Queued, vm1.uiState.value.status)
+            assertEquals(1, gateway.sentDrafts.size)
+
+            // Case 2: unresolved placeholder + forgotten attachment cue -> still checks forgotten attachment,
+            // and confirming that dispatches directly without opening pendingSendConfirmation.
+            val vm2 = ComposeViewModel(repo, settings, savedStateHandle = SavedStateHandle())
+            advanceUntilIdle()
+            vm2.updateRecipientInput(RecipientField.TO, "bob@example.com,")
+            vm2.updateSubject("Files for {{client}}")
+            vm2.updateBody("Please see the attached file.")
+
+            vm2.send()
+            runCurrent()
+            assertTrue(vm2.uiState.value.pendingPlaceholderDispatch is PendingPlaceholderDispatch.Send)
+
+            vm2.dispatchIgnoringUnresolvedPlaceholders()
+            runCurrent()
+            assertNull(vm2.uiState.value.pendingPlaceholderDispatch)
+            assertEquals(PendingForgottenAttachmentAction.SEND, vm2.uiState.value.pendingForgottenAttachmentAction)
+            assertFalse(vm2.uiState.value.pendingSendConfirmation)
+            assertEquals(1, gateway.sentDrafts.size)
+
+            vm2.confirmForgottenAttachmentPrompt()
+            advanceUntilIdle()
+            assertNull(vm2.uiState.value.pendingForgottenAttachmentAction)
+            assertFalse(vm2.uiState.value.pendingSendConfirmation)
+            assertEquals(ComposeStatus.Queued, vm2.uiState.value.status)
+            assertEquals(2, gateway.sentDrafts.size)
         }
 }

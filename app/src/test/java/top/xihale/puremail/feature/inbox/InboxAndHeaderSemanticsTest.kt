@@ -606,4 +606,112 @@ class InboxAndHeaderSemanticsTest {
             comfortableHeight > compactHeight,
         )
     }
+
+    @Test
+    fun swipeableInboxRow_defersOutcomeHapticsWhenConfirmationRequired_andMailboxDispatchEmitsOnConfirm() {
+        val recordedHaptics = mutableListOf<Int>()
+        val recordingView =
+            object : View(ApplicationProvider.getApplicationContext()) {
+                override fun performHapticFeedback(feedbackConstant: Int): Boolean {
+                    recordedHaptics += feedbackConstant
+                    return true
+                }
+            }
+        val haptics = PureMailHaptics(view = recordingView, enabled = true)
+        val triggeredActions = mutableListOf<SwipeAction>()
+
+        composeRule.setContent {
+            MaterialTheme {
+                SwipeableInboxRow(
+                    isSelectionMode = false,
+                    swipeLeftAction = SwipeAction.DELETE,
+                    swipeRightAction = SwipeAction.ARCHIVE,
+                    isUnread = true,
+                    haptics = haptics,
+                    onSwipeAction = { triggeredActions += it },
+                    backgroundContent = {},
+                    requiresConfirmation = { action ->
+                        swipeActionRequiresConfirmation(
+                            action = action,
+                            confirmBeforeArchiving = true,
+                            confirmBeforeDeleting = true,
+                            isPermanentDelete = false,
+                        )
+                    },
+                ) { customActionsModifier ->
+                    Text(
+                        text = "Guarded row",
+                        modifier =
+                            Modifier
+                                .then(customActionsModifier)
+                                .clickable {},
+                    )
+                }
+            }
+        }
+
+        val archiveLabel = resString(R.string.inbox_action_archive)
+        val deleteLabel = resString(R.string.inbox_action_delete)
+        val rowNode = composeRule.onNodeWithText("Guarded row")
+
+        rowNode.invokeCustomAction(archiveLabel)
+        rowNode.invokeCustomAction(deleteLabel)
+        assertEquals(listOf(SwipeAction.ARCHIVE, SwipeAction.DELETE), triggeredActions)
+        assertTrue(
+            "Expected zero outcome haptics before confirmation, got $recordedHaptics",
+            recordedHaptics.isEmpty(),
+        )
+
+        // Dispatching through MailboxScreen's confirmation helper stays silent until confirmed.
+        var pendingArchive: PendingMailboxActionConfirmation? = null
+        var archiveExecuted = 0
+        dispatchMailboxSwipeAction(
+            action = SwipeAction.ARCHIVE,
+            confirmBeforeArchiving = true,
+            confirmBeforeDeleting = true,
+            isPermanentDelete = false,
+            count = 1,
+            usePluralCountCopy = false,
+            onRequireConfirmation = { pendingArchive = it },
+            haptics = haptics,
+            execute = { archiveExecuted++ },
+        )
+        assertTrue(pendingArchive != null)
+        assertEquals(0, archiveExecuted)
+        assertTrue(recordedHaptics.isEmpty())
+
+        // Confirming archive emits CONFIRM haptic and runs execute().
+        pendingArchive!!.onConfirm()
+        assertEquals(1, archiveExecuted)
+        assertEquals(
+            listOf(PureMailHaptics.resolveHapticConstant(PureMailHapticType.CONFIRM, Build.VERSION.SDK_INT)),
+            recordedHaptics,
+        )
+
+        // Dispatching delete stays silent on dismiss and emits REJECT on confirm.
+        recordedHaptics.clear()
+        var pendingDelete: PendingMailboxActionConfirmation? = null
+        var deleteExecuted = 0
+        dispatchMailboxSwipeAction(
+            action = SwipeAction.DELETE,
+            confirmBeforeArchiving = true,
+            confirmBeforeDeleting = true,
+            isPermanentDelete = false,
+            count = 1,
+            usePluralCountCopy = false,
+            onRequireConfirmation = { pendingDelete = it },
+            haptics = haptics,
+            execute = { deleteExecuted++ },
+        )
+        assertTrue(pendingDelete != null)
+        assertEquals(0, deleteExecuted)
+        assertTrue(recordedHaptics.isEmpty())
+
+        pendingDelete!!.onConfirm()
+        assertEquals(1, deleteExecuted)
+        assertEquals(
+            listOf(PureMailHaptics.resolveHapticConstant(PureMailHapticType.REJECT, Build.VERSION.SDK_INT)),
+            recordedHaptics,
+        )
+    }
 }
