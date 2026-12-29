@@ -205,6 +205,7 @@ import top.xihale.puremail.util.ClipboardUtils
 import top.xihale.puremail.util.ExtractedVerificationCode
 import top.xihale.puremail.util.VerificationCodeExtractor
 import top.xihale.puremail.util.runSuspendCatching
+import top.xihale.puremail.util.saveToDownloads
 import java.io.File
 
 /**
@@ -337,9 +338,27 @@ fun ThreadScreen(
                                 resources.getString(event.resId, event.formatArg)
                             }
 
+                            event.formatArgs.isNotEmpty() -> {
+                                resources.getString(event.resId, *event.formatArgs.toTypedArray())
+                            }
+
                             else -> {
                                 resources.getString(event.resId)
                             }
+                        }
+                    snackbarHostState.showSnackbar(text)
+                }
+
+                is ThreadEvent.ShowPluralRes -> {
+                    val text =
+                        if (event.formatArgs.isEmpty()) {
+                            resources.getQuantityString(event.resId, event.quantity)
+                        } else {
+                            resources.getQuantityString(
+                                event.resId,
+                                event.quantity,
+                                *event.formatArgs.toTypedArray(),
+                            )
                         }
                     snackbarHostState.showSnackbar(text)
                 }
@@ -885,6 +904,23 @@ fun ThreadScreen(
                                                 }
                                             },
                                             onOpenAttachment = { attachment -> onOpenAttachment(email.id, attachment) },
+                                            isSavingAllAttachments = email.id in uiState.savingAllAttachmentsEmailIds,
+                                            onSaveAllAttachments = {
+                                                val appContext = context.applicationContext
+                                                val tempDir = File(appContext.cacheDir, "attachments_bulk_save")
+                                                viewModel.saveAllAttachments(
+                                                    emailId = email.id,
+                                                    tempDirectory = tempDir.absolutePath,
+                                                    exportToDownloads = { sourcePath, filename, mimeType ->
+                                                        saveToDownloads(
+                                                            context = appContext,
+                                                            sourcePath = sourcePath,
+                                                            filename = filename,
+                                                            mimeType = mimeType,
+                                                        ).map { (displayName, _) -> displayName }
+                                                    },
+                                                )
+                                            },
                                             onReply = { onReply(email.id, false) },
                                             onReplyAll = { onReply(email.id, true) },
                                             onForward = { onForward(email.id) },
@@ -1361,6 +1397,8 @@ internal fun MessageCard(
     onAnswerInvite: (String) -> Unit,
     onAddToCalendar: (ParsedCalendarEvent) -> Unit = {},
     onOpenAttachment: (Attachment) -> Unit,
+    isSavingAllAttachments: Boolean = false,
+    onSaveAllAttachments: () -> Unit = {},
     onReply: () -> Unit,
     onReplyAll: () -> Unit,
     onForward: () -> Unit,
@@ -2378,13 +2416,28 @@ internal fun MessageCard(
                                 }
 
                                 if (loadedBody.attachments.isNotEmpty()) {
+                                    if (loadedBody.attachments.size >= 2) {
+                                        MessageAttachmentsHeader(
+                                            attachments = loadedBody.attachments,
+                                            isSavingAll = isSavingAllAttachments,
+                                            onSaveAll = onSaveAllAttachments,
+                                            horizontalPadding = 16.dp,
+                                        )
+                                    }
                                     LazyRow(
                                         contentPadding = PaddingValues(horizontal = 16.dp),
                                         horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
                                         modifier =
                                             Modifier
                                                 .fillMaxWidth()
-                                                .padding(top = OpenMailboxSpacing.sm),
+                                                .padding(
+                                                    top =
+                                                        if (loadedBody.attachments.size >= 2) {
+                                                            OpenMailboxSpacing.xs
+                                                        } else {
+                                                            OpenMailboxSpacing.sm
+                                                        },
+                                                ),
                                     ) {
                                         items(
                                             items = loadedBody.attachments,

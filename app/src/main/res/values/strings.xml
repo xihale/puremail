@@ -371,6 +371,9 @@
     <string name="attach_pdf_encrypted_hint">Password-protected. Open in another app.</string>
     <string name="attach_pdf_preview_unavailable">Can\'t preview. Open in another app.</string>
     <string name="attach_saving_to_downloads">Saving to Downloads…</string>
+    <string name="attach_save_all">Save all</string>
+    <string name="attach_saving_all">Saving…</string>
+    <string name="attach_error_save_all_failed">Failed to save attachments to Downloads</string>
     <string name="attach_text_truncated_notice">Showing first 64 KiB of this file.</string>
 
     <!-- Onboarding -->
@@ -1906,5 +1909,17 @@
     <plurals name="settings_appearance_preview_lines_count">
         <item quantity="one">%1$d line</item>
         <item quantity="other">%1$d lines</item>
+    </plurals>
+    <plurals name="thread_attachments_header_summary">
+        <item quantity="one">%1$d attachment · %2$s</item>
+        <item quantity="other">%1$d attachments · %2$s</item>
+    </plurals>
+    <plurals name="attach_saved_all_to_downloads">
+        <item quantity="one">Saved %1$d attachment to Downloads</item>
+        <item quantity="other">Saved %1$d attachments to Downloads</item>
+    </plurals>
+    <plurals name="attach_saved_all_partial">
+        <item quantity="one">Saved %1$d attachment to Downloads (%2$d failed)</item>
+        <item quantity="other">Saved %1$d attachments to Downloads (%2$d failed)</item>
     </plurals>
 </resources>

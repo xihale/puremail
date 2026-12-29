@@ -2,13 +2,9 @@ package top.xihale.puremail.feature.attachment
 
 import android.app.Activity
 import android.content.ClipData
-import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
-import android.os.Environment
-import android.provider.MediaStore
 import android.util.Log
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
@@ -98,6 +94,7 @@ import top.xihale.puremail.ui.icons.ErrorOutline
 import top.xihale.puremail.ui.icons.OpenInNew
 import top.xihale.puremail.ui.motion.PureMailMotion
 import top.xihale.puremail.util.UserFacingErrorMapper
+import top.xihale.puremail.util.saveToDownloads
 import java.io.File
 import java.io.Reader
 
@@ -877,74 +874,5 @@ private fun shareAttachmentFile(
         context.startActivity(Intent.createChooser(intent, context.getString(R.string.attach_share_attachment)))
         true
     }.getOrDefault(false)
-
-private val UNSAFE_FILENAME_CHARS_REGEX = Regex("[\\\\/:*?\"<>|]")
-
-private fun saveToDownloads(
-    context: Context,
-    sourcePath: String,
-    filename: String,
-    mimeType: String,
-): Result<Pair<String, Uri>> =
-    runCatching {
-        val source = File(sourcePath)
-        require(source.exists()) { context.getString(R.string.attach_error_file_not_found) }
-        val safeName =
-            filename
-                .ifBlank { source.name.ifBlank { "attachment" } }
-                .replace(UNSAFE_FILENAME_CHARS_REGEX, "_")
-        val resolvedMime = mimeType.ifBlank { "application/octet-stream" }
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val resolver = context.contentResolver
-            val values =
-                ContentValues().apply {
-                    put(MediaStore.Downloads.DISPLAY_NAME, safeName)
-                    put(MediaStore.Downloads.MIME_TYPE, resolvedMime)
-                    put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
-                    put(MediaStore.Downloads.IS_PENDING, 1)
-                }
-            val uri =
-                resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-                    ?: error(context.getString(R.string.attach_error_create_download))
-            try {
-                resolver.openOutputStream(uri)?.use { out ->
-                    source.inputStream().use { input -> input.copyTo(out) }
-                } ?: error(context.getString(R.string.attach_error_open_download_stream))
-                val done =
-                    ContentValues().apply {
-                        put(MediaStore.Downloads.IS_PENDING, 0)
-                    }
-                resolver.update(uri, done, null, null)
-                safeName to uri
-            } catch (err: Throwable) {
-                resolver.delete(uri, null, null)
-                throw err
-            }
-        } else {
-            val dir =
-                File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir, "attachments")
-                    .apply { mkdirs() }
-            var target = File(dir, safeName)
-            if (target.exists()) {
-                val dot = safeName.lastIndexOf('.')
-                val base = if (dot > 0) safeName.substring(0, dot) else safeName
-                val ext = if (dot > 0) safeName.substring(dot) else ""
-                var n = 1
-                while (target.exists()) {
-                    target = File(dir, "$base ($n)$ext")
-                    n++
-                }
-            }
-            source.copyTo(target, overwrite = false)
-            val uri =
-                FileProvider.getUriForFile(
-                    context,
-                    "${context.packageName}.fileprovider",
-                    target,
-                )
-            target.name to uri
-        }
-    }
 
 private const val TAG = "AttachmentPreviewScreen"
