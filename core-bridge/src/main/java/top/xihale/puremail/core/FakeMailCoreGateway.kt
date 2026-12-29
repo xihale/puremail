@@ -645,9 +645,18 @@ class FakeMailCoreGateway(
         excludePinnedInbox: Boolean = !filter.pinned,
     ): List<ThreadSummary> {
         val inboxMailboxIds = mailboxes.filter { it.role == MailboxRole.INBOX }.map { it.id }.toSet()
+        val nonTrashJunkMailboxIds =
+            mailboxes
+                .filter { it.role != MailboxRole.TRASH && it.role != MailboxRole.JUNK }
+                .map { it.id }
+                .toSet()
         val targetMailboxIds =
             when (scope) {
                 is ThreadScope.Unified -> inboxMailboxIds
+                is ThreadScope.UnifiedStarred -> nonTrashJunkMailboxIds
+                is ThreadScope.UnifiedSent -> mailboxes.filter { it.role == MailboxRole.SENT }.map { it.id }.toSet()
+                is ThreadScope.UnifiedDrafts -> mailboxes.filter { it.role == MailboxRole.DRAFTS }.map { it.id }.toSet()
+                is ThreadScope.UnifiedAllMail -> nonTrashJunkMailboxIds
                 is ThreadScope.Mailbox -> setOf(scope.mailboxId)
                 is ThreadScope.Snoozed -> mailboxes.map { it.id }.toSet()
             }
@@ -661,6 +670,42 @@ class FakeMailCoreGateway(
             when (scope) {
                 is ThreadScope.Unified -> {
                     rawThreads.filter { it.remindAt == null }
+                }
+
+                is ThreadScope.UnifiedStarred -> {
+                    rawThreads
+                        .filter { it.isFlagged }
+                        .groupBy { it.threadId }
+                        .values
+                        .map { candidates ->
+                            candidates
+                                .sortedWith(
+                                    compareByDescending<ThreadSummary> { it.mailboxId in inboxMailboxIds }
+                                        .thenByDescending { it.lastReceivedAt },
+                                ).first()
+                        }
+                }
+
+                is ThreadScope.UnifiedSent, is ThreadScope.UnifiedDrafts -> {
+                    rawThreads
+                        .groupBy { it.threadId }
+                        .values
+                        .map { candidates ->
+                            candidates.maxBy { it.lastReceivedAt }
+                        }
+                }
+
+                is ThreadScope.UnifiedAllMail -> {
+                    rawThreads
+                        .groupBy { it.threadId }
+                        .values
+                        .map { candidates ->
+                            candidates
+                                .sortedWith(
+                                    compareByDescending<ThreadSummary> { it.mailboxId in inboxMailboxIds }
+                                        .thenByDescending { it.lastReceivedAt },
+                                ).first()
+                        }
                 }
 
                 is ThreadScope.Mailbox -> {
@@ -681,9 +726,11 @@ class FakeMailCoreGateway(
                         }
                 }
             }
+        val applyPinnedExclusion =
+            excludePinnedInbox && (scope is ThreadScope.Unified || scope is ThreadScope.Mailbox)
         return scopedThreads.filter { thread ->
             if (category != null && thread.category != category) return@filter false
-            if (excludePinnedInbox && thread.mailboxId in inboxMailboxIds && thread.isPinned) return@filter false
+            if (applyPinnedExclusion && thread.mailboxId in inboxMailboxIds && thread.isPinned) return@filter false
             if (filter.unread && thread.unreadCount == 0 && thread.threadId !in filter.keepThreadIds) return@filter false
             if (filter.flagged && !thread.isFlagged && thread.threadId !in filter.keepThreadIds) return@filter false
             if (filter.pinned && !thread.isPinned && thread.threadId !in filter.keepThreadIds) return@filter false
@@ -699,7 +746,7 @@ class FakeMailCoreGateway(
         filter: ThreadFilter,
         category: Category?,
     ): List<ThreadSummary> {
-        if (scope is ThreadScope.Snoozed) return emptyList()
+        if (scope !is ThreadScope.Unified && scope !is ThreadScope.Mailbox) return emptyList()
         val inboxMailboxIds = mailboxes.filter { it.role == MailboxRole.INBOX }.map { it.id }.toSet()
         if (scope is ThreadScope.Mailbox && scope.mailboxId !in inboxMailboxIds) return emptyList()
         return filteredThreads(scope, filter, category, excludePinnedInbox = false)
@@ -709,6 +756,8 @@ class FakeMailCoreGateway(
                     .thenByDescending { it.threadId },
             )
     }
+
+    override suspend fun starredThreadCount(): Int = filteredThreads(ThreadScope.UnifiedStarred, ThreadFilter(), category = null, excludePinnedInbox = false).size
 
     override suspend fun listThreads(
         scope: ThreadScope,
@@ -721,7 +770,14 @@ class FakeMailCoreGateway(
         val allThreads =
             when (scope) {
                 is ThreadScope.Snoozed -> filteredThreads.sortedBy { it.remindAt ?: Double.MAX_VALUE }
-                is ThreadScope.Unified, is ThreadScope.Mailbox -> filteredThreads.sortedByDescending { it.lastReceivedAt }
+
+                is ThreadScope.Unified,
+                is ThreadScope.UnifiedStarred,
+                is ThreadScope.UnifiedSent,
+                is ThreadScope.UnifiedDrafts,
+                is ThreadScope.UnifiedAllMail,
+                is ThreadScope.Mailbox,
+                -> filteredThreads.sortedByDescending { it.lastReceivedAt }
             }
 
         val offset = cursor?.toIntOrNull() ?: 0
@@ -877,6 +933,17 @@ class FakeMailCoreGateway(
     ): InboxListPage {
         val page = listThreads(scope, filter, category, cursor, limit)
         val rawThreads = page.threads
+        if (scope is ThreadScope.UnifiedStarred ||
+            scope is ThreadScope.UnifiedSent ||
+            scope is ThreadScope.UnifiedDrafts ||
+            scope is ThreadScope.UnifiedAllMail
+        ) {
+            return InboxListPage(
+                items = rawThreads.map { InboxListItem.SingleThread(it) },
+                nextCursor = page.nextCursor,
+                rawThreadCount = rawThreads.size,
+            )
+        }
         val windowMs = config.windowMs.coerceAtLeast(60_000.0)
         val minThreads = config.minThreads.coerceAtLeast(2)
         val unbundled = config.unbundledBundleIds.toSet()

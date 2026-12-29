@@ -67,7 +67,7 @@ internal enum class DateRangePreset(
 internal fun shouldShowAccountsFilter(
     accounts: List<Account>,
     scope: ThreadScope,
-): Boolean = accounts.size > 1 && (scope is ThreadScope.Unified || scope is ThreadScope.Snoozed)
+): Boolean = accounts.size > 1 && scope.isCrossAccount
 
 /**
  * Material 3 Expressive modal bottom sheet for composing thread list filters

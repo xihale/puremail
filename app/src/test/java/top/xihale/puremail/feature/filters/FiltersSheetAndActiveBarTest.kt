@@ -69,8 +69,24 @@ class FiltersSheetAndActiveBarTest {
     fun filtersSheet_hidesAccountsInMailboxScope_andShowsInUnifiedAndSnoozed() {
         assertFalse(shouldShowAccountsFilter(sampleAccounts, ThreadScope.Mailbox("11")))
         assertTrue(shouldShowAccountsFilter(sampleAccounts, ThreadScope.Unified))
+        assertTrue(shouldShowAccountsFilter(sampleAccounts, ThreadScope.UnifiedStarred))
+        assertTrue(shouldShowAccountsFilter(sampleAccounts, ThreadScope.UnifiedSent))
+        assertTrue(shouldShowAccountsFilter(sampleAccounts, ThreadScope.UnifiedDrafts))
+        assertTrue(shouldShowAccountsFilter(sampleAccounts, ThreadScope.UnifiedAllMail))
         assertTrue(shouldShowAccountsFilter(sampleAccounts, ThreadScope.Snoozed))
         assertFalse(shouldShowAccountsFilter(sampleAccounts.take(1), ThreadScope.Unified))
+        assertFalse(shouldShowAccountsFilter(sampleAccounts.take(1), ThreadScope.UnifiedStarred))
+
+        val accountCriteria = FilterCriteria(accountIds = listOf("acc-2"))
+        listOf(
+            ThreadScope.UnifiedStarred,
+            ThreadScope.UnifiedSent,
+            ThreadScope.UnifiedDrafts,
+            ThreadScope.UnifiedAllMail,
+        ).forEach { smartScope ->
+            assertEquals(listOf("acc-2"), accountCriteria.scopedFor(smartScope).accountIds)
+        }
+        assertTrue(accountCriteria.scopedFor(ThreadScope.Mailbox("11")).accountIds.isEmpty())
 
         composeRule.setContent {
             MaterialTheme {

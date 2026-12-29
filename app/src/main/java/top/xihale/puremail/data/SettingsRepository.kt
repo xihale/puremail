@@ -146,7 +146,14 @@ data class FilterCriteria(
     fun scopedFor(scope: ThreadScope): FilterCriteria =
         when (scope) {
             is ThreadScope.Mailbox -> copy(accountIds = emptyList())
-            is ThreadScope.Unified, is ThreadScope.Snoozed -> this
+
+            is ThreadScope.Unified,
+            is ThreadScope.UnifiedStarred,
+            is ThreadScope.UnifiedSent,
+            is ThreadScope.UnifiedDrafts,
+            is ThreadScope.UnifiedAllMail,
+            is ThreadScope.Snoozed,
+            -> this
         }
 
     fun toThreadFilter(keepThreadIds: List<String> = emptyList()): ThreadFilter =

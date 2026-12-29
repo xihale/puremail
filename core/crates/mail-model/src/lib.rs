@@ -414,6 +414,10 @@ pub struct ThreadRef {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ThreadScope {
     Unified,
+    UnifiedStarred,
+    UnifiedSent,
+    UnifiedDrafts,
+    UnifiedAllMail,
     Mailbox(i64),
     Snoozed,
 }

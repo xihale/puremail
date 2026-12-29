@@ -2556,4 +2556,79 @@ class MailboxViewModelTest {
 
             bannerCollector.cancel()
         }
+
+    @Test
+    fun unifiedSmartFolderScopesDisableCategoriesAndSupportCrossAccountFiltering() =
+        runTest {
+            val (_, settings, repo) = createEnv(backgroundScope)
+            repo.boot()
+
+            val vm = MailboxViewModel(repo, settings)
+            val categoriesCollector = backgroundScope.launch { vm.showCategories.collect {} }
+            advanceUntilIdle()
+
+            assertTrue(vm.showCategories.value)
+            assertTrue(vm.starredCount.value > 0)
+
+            // UnifiedStarred: categories hidden, only flagged threads across accounts.
+            vm.selectScope(ThreadScope.UnifiedStarred)
+            advanceUntilIdle()
+            assertEquals(ThreadScope.UnifiedStarred, vm.uiState.value.scope)
+            assertFalse(vm.showCategories.value)
+            assertTrue(
+                vm.uiState.value.threads
+                    .isNotEmpty(),
+            )
+            assertTrue(
+                vm.uiState.value.threads
+                    .all { it.isFlagged },
+            )
+            assertEquals(vm.uiState.value.threads.size, vm.starredCount.value)
+
+            // UnifiedSent: categories hidden, cross-account sent threads.
+            vm.selectScope(ThreadScope.UnifiedSent)
+            advanceUntilIdle()
+            assertEquals(ThreadScope.UnifiedSent, vm.uiState.value.scope)
+            assertFalse(vm.showCategories.value)
+
+            // UnifiedDrafts: categories hidden, cross-account drafts threads.
+            vm.selectScope(ThreadScope.UnifiedDrafts)
+            advanceUntilIdle()
+            assertEquals(ThreadScope.UnifiedDrafts, vm.uiState.value.scope)
+            assertFalse(vm.showCategories.value)
+
+            // UnifiedAllMail: categories hidden, merges non-Trash/Junk threads across accounts, supports account filter.
+            vm.selectScope(ThreadScope.UnifiedAllMail)
+            advanceUntilIdle()
+            assertEquals(ThreadScope.UnifiedAllMail, vm.uiState.value.scope)
+            assertFalse(vm.showCategories.value)
+            val allAccountIds =
+                vm.uiState.value.threads
+                    .map { it.accountId }
+                    .toSet()
+            assertTrue("Expected multi-account threads in UnifiedAllMail", allAccountIds.size >= 2)
+
+            val firstAccountId =
+                repo.accounts.value
+                    .first()
+                    .id
+            vm.applyFilter(FilterCriteria(accountIds = listOf(firstAccountId)))
+            advanceUntilIdle()
+            assertTrue(
+                vm.uiState.value.threads
+                    .isNotEmpty(),
+            )
+            assertTrue(
+                vm.uiState.value.threads
+                    .all { it.accountId == firstAccountId },
+            )
+
+            // Returning to Unified Inbox re-enables category tabs.
+            vm.clearFilter()
+            vm.selectScope(ThreadScope.Unified)
+            advanceUntilIdle()
+            assertTrue(vm.showCategories.value)
+
+            categoriesCollector.cancel()
+        }
 }

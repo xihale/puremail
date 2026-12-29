@@ -30,6 +30,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Email
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.DrawerState
@@ -122,6 +123,7 @@ fun MailboxesDrawerContent(
     accountAvatars: Map<String, String> = emptyMap(),
     isDrawerVisible: Boolean = true,
     onSyncAll: (() -> Unit)? = null,
+    starredCount: Int = 0,
     snoozedCount: Int = 0,
     outboxCount: Int = 0,
     failedSendCount: Int = 0,
@@ -135,6 +137,12 @@ fun MailboxesDrawerContent(
             mailboxes
                 .filter { it.role == MailboxRole.INBOX }
                 .sumOf { it.unreadCount }
+        }
+    val unifiedDraftsCount =
+        remember(mailboxes) {
+            mailboxes
+                .filter { it.role == MailboxRole.DRAFTS }
+                .sumOf { it.totalCount }
         }
 
     val mailboxesByAccount =
@@ -191,6 +199,46 @@ fun MailboxesDrawerContent(
                         selected = selectedScope is ThreadScope.Unified,
                         unreadCount = unifiedUnreadCount,
                         onClick = { onSelectScope(ThreadScope.Unified) },
+                    )
+                }
+
+                item(key = "unified_starred", contentType = "unified_smart_scope") {
+                    DrawerRowItem(
+                        label = stringResource(R.string.mailbox_role_flagged),
+                        icon = Icons.Outlined.StarOutline,
+                        selected = selectedScope is ThreadScope.UnifiedStarred,
+                        unreadCount = starredCount,
+                        onClick = { onSelectScope(ThreadScope.UnifiedStarred) },
+                    )
+                }
+
+                item(key = "unified_sent", contentType = "unified_smart_scope") {
+                    DrawerRowItem(
+                        label = stringResource(R.string.mailbox_role_sent),
+                        icon = Icons.AutoMirrored.Outlined.Send,
+                        selected = selectedScope is ThreadScope.UnifiedSent,
+                        unreadCount = 0,
+                        onClick = { onSelectScope(ThreadScope.UnifiedSent) },
+                    )
+                }
+
+                item(key = "unified_drafts", contentType = "unified_smart_scope") {
+                    DrawerRowItem(
+                        label = stringResource(R.string.mailbox_role_drafts),
+                        icon = Icons.Outlined.Drafts,
+                        selected = selectedScope is ThreadScope.UnifiedDrafts,
+                        unreadCount = unifiedDraftsCount,
+                        onClick = { onSelectScope(ThreadScope.UnifiedDrafts) },
+                    )
+                }
+
+                item(key = "unified_all_mail", contentType = "unified_smart_scope") {
+                    DrawerRowItem(
+                        label = stringResource(R.string.mailbox_role_all),
+                        icon = Icons.Outlined.Email,
+                        selected = selectedScope is ThreadScope.UnifiedAllMail,
+                        unreadCount = 0,
+                        onClick = { onSelectScope(ThreadScope.UnifiedAllMail) },
                     )
                 }
 

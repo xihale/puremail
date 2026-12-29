@@ -6828,3 +6828,342 @@ fn list_pinned_threads_uses_unified_pinned_partial_index_with_and_without_catego
     drop(reopened);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn unified_smart_folder_scopes_merge_deduplicate_exclude_trash_junk_and_paginate() {
+    let (store, _directory) = test_support::store();
+    store
+        .insert_account(&test_support::account("alice"))
+        .unwrap();
+    store.insert_account(&test_support::account("bob")).unwrap();
+
+    let mb = |name: &str, role: Option<MailboxRole>| RemoteMailbox {
+        remote_name: name.into(),
+        name: name.into(),
+        depth: 0,
+        role,
+        selectable: true,
+    };
+
+    for account in ["alice", "bob"] {
+        store
+            .replace_mailboxes(
+                account,
+                &[
+                    mb("INBOX", Some(MailboxRole::Inbox)),
+                    mb("Sent", Some(MailboxRole::Sent)),
+                    mb("Drafts", Some(MailboxRole::Drafts)),
+                    mb("Archive", Some(MailboxRole::Archive)),
+                    mb("Trash", Some(MailboxRole::Trash)),
+                    mb("Junk", Some(MailboxRole::Junk)),
+                    mb("Projects", None),
+                ],
+            )
+            .unwrap();
+    }
+
+    let role_id = |account: &str, role: MailboxRole| {
+        store.mailbox_by_role(account, role).unwrap().unwrap().id
+    };
+    let custom_id = |account: &str, name: &str| {
+        store
+            .list_mailboxes(Some(account))
+            .unwrap()
+            .into_iter()
+            .find(|m| m.name == name)
+            .unwrap()
+            .id
+    };
+
+    let alice_inbox = role_id("alice", MailboxRole::Inbox);
+    let alice_sent = role_id("alice", MailboxRole::Sent);
+    let alice_drafts = role_id("alice", MailboxRole::Drafts);
+    let alice_archive = role_id("alice", MailboxRole::Archive);
+    let alice_trash = role_id("alice", MailboxRole::Trash);
+    let bob_sent = role_id("bob", MailboxRole::Sent);
+    let bob_drafts = role_id("bob", MailboxRole::Drafts);
+    let bob_junk = role_id("bob", MailboxRole::Junk);
+    let bob_projects = custom_id("bob", "Projects");
+
+    let starred_msg = |uid: u32, mid: &str, refs: &[&str], ts: i64| {
+        let mut msg = message(uid, mid, refs, ts, true);
+        msg.flags.flagged = true;
+        msg
+    };
+
+    // Alice Inbox: starred + pinned thread (also duplicated in Archive via same thread).
+    store
+        .insert_messages(
+            "alice",
+            alice_inbox,
+            &[starred_msg(1, "shared-root@x", &[], 5_000)],
+        )
+        .unwrap();
+    let shared_thread_id = store
+        .list_threads(
+            ThreadScope::Mailbox(alice_inbox),
+            &ThreadFilter::default(),
+            None,
+            None,
+            10,
+        )
+        .unwrap()
+        .threads[0]
+        .thread_id;
+    store
+        .write(|tx| {
+            tx.execute(
+                "UPDATE mailbox_thread SET is_pinned = 1, pinned_at = ?1 WHERE thread_id = ?2 AND mailbox_id = ?3",
+                params![1_700_000_000_000_i64, shared_thread_id, alice_inbox],
+            )
+            .storage()?;
+            Ok(())
+        })
+        .unwrap();
+
+    // Same thread also appears in Alice Archive (must deduplicate in UnifiedStarred & UnifiedAllMail).
+    store
+        .insert_messages(
+            "alice",
+            alice_archive,
+            &[starred_msg(2, "shared-reply@x", &["shared-root@x"], 4_500)],
+        )
+        .unwrap();
+
+    // Bob Projects: starred message in a custom folder.
+    store
+        .insert_messages(
+            "bob",
+            bob_projects,
+            &[starred_msg(3, "bob-proj@x", &[], 6_000)],
+        )
+        .unwrap();
+
+    // Starred messages in Trash and Junk must be excluded from UnifiedStarred and UnifiedAllMail.
+    store
+        .insert_messages(
+            "alice",
+            alice_trash,
+            &[starred_msg(4, "alice-trash@x", &[], 9_000)],
+        )
+        .unwrap();
+    store
+        .insert_messages("bob", bob_junk, &[starred_msg(5, "bob-junk@x", &[], 8_500)])
+        .unwrap();
+
+    // Sent across both accounts.
+    store
+        .insert_messages(
+            "alice",
+            alice_sent,
+            &[message(6, "alice-sent@x", &[], 3_000, true)],
+        )
+        .unwrap();
+    store
+        .insert_messages(
+            "bob",
+            bob_sent,
+            &[message(7, "bob-sent@x", &[], 7_000, true)],
+        )
+        .unwrap();
+
+    // Drafts across both accounts.
+    store
+        .insert_messages(
+            "alice",
+            alice_drafts,
+            &[message(8, "alice-draft@x", &[], 2_000, true)],
+        )
+        .unwrap();
+    store
+        .insert_messages(
+            "bob",
+            bob_drafts,
+            &[message(9, "bob-draft@x", &[], 4_000, true)],
+        )
+        .unwrap();
+
+    // UnifiedStarred: bob-proj (6000), shared-root (5000, pinned+starred & deduplicated); excludes Trash/Junk.
+    assert_eq!(store.starred_thread_count().unwrap(), 2);
+    assert_eq!(
+        subjects(
+            &store,
+            ThreadScope::UnifiedStarred,
+            &ThreadFilter::default()
+        ),
+        ["Subject 3", "Subject 1"]
+    );
+
+    // Cursor pagination on UnifiedStarred (page size 1).
+    let mut paged_starred = Vec::new();
+    let mut cursor = None;
+    loop {
+        let page = store
+            .list_threads(
+                ThreadScope::UnifiedStarred,
+                &ThreadFilter::default(),
+                None,
+                cursor.as_deref(),
+                1,
+            )
+            .unwrap();
+        paged_starred.extend(page.threads.into_iter().map(|t| t.latest.subject.unwrap()));
+        match page.next_cursor {
+            Some(next) => cursor = Some(next),
+            None => break,
+        }
+    }
+    assert_eq!(paged_starred, ["Subject 3", "Subject 1"]);
+
+    // UnifiedSent: bob-sent (7000), alice-sent (3000).
+    assert_eq!(
+        subjects(&store, ThreadScope::UnifiedSent, &ThreadFilter::default()),
+        ["Subject 7", "Subject 6"]
+    );
+
+    // UnifiedDrafts: bob-draft (4000), alice-draft (2000).
+    assert_eq!(
+        subjects(&store, ThreadScope::UnifiedDrafts, &ThreadFilter::default()),
+        ["Subject 9", "Subject 8"]
+    );
+
+    // UnifiedAllMail: merges all non-Trash/non-Junk mailboxes, deduplicates shared thread, sorted DESC.
+    assert_eq!(
+        subjects(
+            &store,
+            ThreadScope::UnifiedAllMail,
+            &ThreadFilter::default()
+        ),
+        [
+            "Subject 7",
+            "Subject 3",
+            "Subject 1",
+            "Subject 9",
+            "Subject 6",
+            "Subject 8",
+        ]
+    );
+
+    // Account filter works on unified smart scopes.
+    let bob_only = ThreadFilter {
+        account_ids: vec!["bob".into()],
+        ..ThreadFilter::default()
+    };
+    assert_eq!(
+        subjects(&store, ThreadScope::UnifiedStarred, &bob_only),
+        ["Subject 3"]
+    );
+    assert_eq!(
+        subjects(&store, ThreadScope::UnifiedSent, &bob_only),
+        ["Subject 7"]
+    );
+    assert_eq!(
+        subjects(&store, ThreadScope::UnifiedDrafts, &bob_only),
+        ["Subject 9"]
+    );
+    assert_eq!(
+        subjects(&store, ThreadScope::UnifiedAllMail, &bob_only),
+        ["Subject 7", "Subject 3", "Subject 9"]
+    );
+
+    // Pinned section is empty for all four smart scopes.
+    for scope in [
+        ThreadScope::UnifiedStarred,
+        ThreadScope::UnifiedSent,
+        ThreadScope::UnifiedDrafts,
+        ThreadScope::UnifiedAllMail,
+    ] {
+        assert!(
+            store
+                .list_pinned_threads(scope, &ThreadFilter::default(), None)
+                .unwrap()
+                .is_empty(),
+            "expected no pinned section for {scope:?}"
+        );
+    }
+
+    // Burst bundling is disabled in list_inbox_items for UnifiedAllMail & UnifiedStarred.
+    let burst_msgs = vec![
+        automated_message(
+            101,
+            "ci-1@x",
+            ("CI Bot", "ci@example.org"),
+            "Build 1",
+            10_000,
+            Some("ci.example.org"),
+            false,
+        ),
+        automated_message(
+            102,
+            "ci-2@x",
+            ("CI Bot", "ci@example.org"),
+            "Build 2",
+            11_000,
+            Some("ci.example.org"),
+            false,
+        ),
+        automated_message(
+            103,
+            "ci-3@x",
+            ("CI Bot", "ci@example.org"),
+            "Build 3",
+            12_000,
+            Some("ci.example.org"),
+            false,
+        ),
+    ];
+    store
+        .insert_messages("alice", alice_inbox, &burst_msgs)
+        .unwrap();
+    let all_mail_items = store
+        .list_inbox_items(
+            ThreadScope::UnifiedAllMail,
+            &ThreadFilter::default(),
+            None,
+            None,
+            20,
+            &mail_model::BurstBundleConfig::default(),
+        )
+        .unwrap();
+    assert!(
+        all_mail_items
+            .items
+            .iter()
+            .all(|item| matches!(item, mail_model::InboxListItem::SingleThread { .. })),
+        "expected no burst bundles in UnifiedAllMail"
+    );
+}
+
+#[test]
+fn unified_starred_query_uses_flagged_partial_index() {
+    let (store, _directory, inbox, _trash) = setup();
+    let mut batch = Vec::new();
+    for i in 1..=30u32 {
+        let mut msg = message(i, &format!("m-{i}@x"), &[], (i as i64) * 1_000, true);
+        msg.flags.flagged = i % 10 == 0;
+        batch.push(msg);
+    }
+    store.insert_messages("alice", inbox, &batch).unwrap();
+
+    let conn = store.read();
+    let plan: Vec<String> = conn
+        .prepare(
+            "EXPLAIN QUERY PLAN \
+             SELECT mt.thread_id, mt.mailbox_id \
+             FROM mailbox_thread mt \
+             JOIN mailbox m ON m.id = mt.mailbox_id \
+             WHERE mt.is_flagged = 1 AND (m.role IS NULL OR m.role NOT IN ('trash', 'junk')) \
+             ORDER BY mt.last_received_at DESC, mt.rowid DESC",
+        )
+        .unwrap()
+        .query_map([], |row| row.get::<_, String>(3))
+        .unwrap()
+        .map(|row| row.unwrap())
+        .collect();
+    let joined = plan.join("\n");
+    assert!(
+        joined.contains("mailbox_thread_flagged_by_date")
+            || joined.contains("mailbox_thread_flagged_by_thread"),
+        "expected flagged partial index in query plan, got:\n{joined}"
+    );
+}

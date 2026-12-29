@@ -341,6 +341,7 @@ fun MailboxScreen(
     val mailboxes by viewModel.mailboxes.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val showCategories by viewModel.showCategories.collectAsStateWithLifecycle()
+    val starredCount by viewModel.starredCount.collectAsStateWithLifecycle()
     val snoozedCount by viewModel.snoozedCount.collectAsStateWithLifecycle()
     val outboxMessages by mailRepository.outboxMessages.collectAsStateWithLifecycle()
     val failedSendCount by mailRepository.failedSendCount.collectAsStateWithLifecycle()
@@ -584,12 +585,20 @@ fun MailboxScreen(
         }
     val isDraftsMailbox = currentMailbox?.role == MailboxRole.DRAFTS
     val visibleLocalDrafts =
-        remember(isDraftsMailbox, currentMailbox?.accountId, localFallbackDrafts) {
-            if (!isDraftsMailbox) {
-                emptyList()
-            } else {
-                val targetAccountId = currentMailbox.accountId
-                localFallbackDrafts.filter { it.accountId == targetAccountId }
+        remember(uiState.scope, isDraftsMailbox, currentMailbox?.accountId, localFallbackDrafts) {
+            when {
+                uiState.scope is ThreadScope.UnifiedDrafts -> {
+                    localFallbackDrafts
+                }
+
+                isDraftsMailbox -> {
+                    val targetAccountId = currentMailbox.accountId
+                    localFallbackDrafts.filter { it.accountId == targetAccountId }
+                }
+
+                else -> {
+                    emptyList()
+                }
             }
         }
     val activeAccount =
@@ -670,6 +679,7 @@ fun MailboxScreen(
                 },
                 outboxCount = outboxMessages.size,
                 failedSendCount = failedSendCount,
+                starredCount = starredCount,
                 snoozedCount = snoozedCount,
                 onOpenOutbox = {
                     coroutineScope.launch { drawerState.close() }
@@ -745,6 +755,34 @@ fun MailboxScreen(
                                         when (uiState.scope) {
                                             is ThreadScope.Unified -> {
                                                 stringResource(R.string.inbox_search_mail)
+                                            }
+
+                                            is ThreadScope.UnifiedStarred -> {
+                                                stringResource(
+                                                    R.string.inbox_search_mailbox,
+                                                    stringResource(R.string.mailbox_role_flagged),
+                                                )
+                                            }
+
+                                            is ThreadScope.UnifiedSent -> {
+                                                stringResource(
+                                                    R.string.inbox_search_mailbox,
+                                                    stringResource(R.string.mailbox_role_sent),
+                                                )
+                                            }
+
+                                            is ThreadScope.UnifiedDrafts -> {
+                                                stringResource(
+                                                    R.string.inbox_search_mailbox,
+                                                    stringResource(R.string.mailbox_role_drafts),
+                                                )
+                                            }
+
+                                            is ThreadScope.UnifiedAllMail -> {
+                                                stringResource(
+                                                    R.string.inbox_search_mailbox,
+                                                    stringResource(R.string.mailbox_role_all),
+                                                )
                                             }
 
                                             is ThreadScope.Snoozed -> {
@@ -912,7 +950,7 @@ fun MailboxScreen(
                                                 alpha = categoryAlpha.value
                                             },
                                 ) {
-                                    val showAccountDot = (uiState.scope is ThreadScope.Unified || uiState.scope is ThreadScope.Snoozed) && accounts.size > 1
+                                    val showAccountDot = uiState.scope.isCrossAccount && accounts.size > 1
                                     val isSnoozedScope = uiState.scope is ThreadScope.Snoozed
                                     val isSelectionMode = uiState.isSelectionMode
                                     val archiveUndoMsg = stringResource(R.string.inbox_undo_archived)
@@ -1532,8 +1570,15 @@ fun MailboxScreen(
                                                 val scopedMailboxes =
                                                     when (val scope = uiState.scope) {
                                                         is ThreadScope.Unified -> mailboxes.filter { it.role == MailboxRole.INBOX }
+
                                                         is ThreadScope.Mailbox -> listOfNotNull(mailboxes.firstOrNull { it.id == scope.mailboxId })
-                                                        is ThreadScope.Snoozed -> emptyList()
+
+                                                        is ThreadScope.UnifiedStarred,
+                                                        is ThreadScope.UnifiedSent,
+                                                        is ThreadScope.UnifiedDrafts,
+                                                        is ThreadScope.UnifiedAllMail,
+                                                        is ThreadScope.Snoozed,
+                                                        -> emptyList()
                                                     }
                                                 scopedMailboxes
                                                     .filter { mb ->
@@ -2190,6 +2235,7 @@ private fun MailboxDrawerHost(
     onOpenHelpDiagnostics: () -> Unit = {},
     outboxCount: Int = 0,
     failedSendCount: Int = 0,
+    starredCount: Int = 0,
     snoozedCount: Int = 0,
     onOpenOutbox: (() -> Unit)? = null,
 ) {
@@ -2214,6 +2260,7 @@ private fun MailboxDrawerHost(
         onSyncAll = viewModel::syncAll,
         outboxCount = outboxCount,
         failedSendCount = failedSendCount,
+        starredCount = starredCount,
         snoozedCount = snoozedCount,
         onOpenOutbox = onOpenOutbox,
         onCreateMailbox = { accountId, name, parentId ->

@@ -479,6 +479,8 @@ internal class LazyMailCoreGateway(
             config = config,
         )
 
+    override suspend fun starredThreadCount(): Int = awaitGateway().starredThreadCount()
+
     override suspend fun getBurstBundle(
         accountId: String,
         mailboxId: String,

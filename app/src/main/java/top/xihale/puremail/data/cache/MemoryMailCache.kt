@@ -103,8 +103,15 @@ class MemoryMailCache(
             val shouldEvict =
                 when (val scope = key.scope) {
                     is ThreadScope.Unified -> affectsUnified
+
+                    is ThreadScope.UnifiedStarred,
+                    is ThreadScope.UnifiedSent,
+                    is ThreadScope.UnifiedDrafts,
+                    is ThreadScope.UnifiedAllMail,
+                    is ThreadScope.Snoozed,
+                    -> true
+
                     is ThreadScope.Mailbox -> scope.mailboxId in changedMailboxIds
-                    is ThreadScope.Snoozed -> true
                 }
             if (shouldEvict) {
                 inboxIterator.remove()

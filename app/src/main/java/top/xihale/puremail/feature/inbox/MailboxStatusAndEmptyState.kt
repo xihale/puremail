@@ -125,6 +125,38 @@ internal fun resolveMailboxEmptyState(
             )
         }
 
+        is ThreadScope.UnifiedStarred -> {
+            MailboxEmptyStateSpec(
+                icon = mailboxIconFor(MailboxRole.FLAGGED),
+                titleRes = R.string.mailbox_empty_flagged_title,
+                subtitleRes = R.string.mailbox_empty_flagged_subtitle,
+            )
+        }
+
+        is ThreadScope.UnifiedSent -> {
+            MailboxEmptyStateSpec(
+                icon = mailboxIconFor(MailboxRole.SENT),
+                titleRes = R.string.mailbox_empty_sent_title,
+                subtitleRes = R.string.mailbox_empty_sent_subtitle,
+            )
+        }
+
+        is ThreadScope.UnifiedDrafts -> {
+            MailboxEmptyStateSpec(
+                icon = mailboxIconFor(MailboxRole.DRAFTS),
+                titleRes = R.string.mailbox_empty_drafts_title,
+                subtitleRes = R.string.mailbox_empty_drafts_subtitle,
+            )
+        }
+
+        is ThreadScope.UnifiedAllMail -> {
+            MailboxEmptyStateSpec(
+                icon = mailboxIconFor(MailboxRole.ALL),
+                titleRes = R.string.mailbox_empty_all_title,
+                subtitleRes = R.string.mailbox_empty_all_subtitle,
+            )
+        }
+
         is ThreadScope.Snoozed -> {
             MailboxEmptyStateSpec(
                 icon = Icons.Outlined.Schedule,

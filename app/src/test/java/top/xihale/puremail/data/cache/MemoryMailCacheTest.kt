@@ -185,4 +185,31 @@ class MemoryMailCacheTest {
         assertNull(cache.getInboxListPage(keyDefault))
         assertNotNull(cache.getBody("email-1"))
     }
+
+    @Test
+    fun inboxPageCacheEvictsUnifiedSmartScopesOnMailboxChanges() {
+        val cache = MemoryMailCache(maxThreadPages = 16)
+        val emptyPage = InboxListPage(items = emptyList(), nextCursor = null)
+        val unifiedInboxKey = ThreadPageCacheKey(ThreadScope.Unified, ThreadFilter(), Category.PRIMARY)
+        val smartKeys =
+            listOf(
+                ThreadPageCacheKey(ThreadScope.UnifiedStarred, ThreadFilter(), null),
+                ThreadPageCacheKey(ThreadScope.UnifiedSent, ThreadFilter(), null),
+                ThreadPageCacheKey(ThreadScope.UnifiedDrafts, ThreadFilter(), null),
+                ThreadPageCacheKey(ThreadScope.UnifiedAllMail, ThreadFilter(), null),
+            )
+
+        cache.putInboxListPage(unifiedInboxKey, emptyPage)
+        smartKeys.forEach { cache.putInboxListPage(it, emptyPage) }
+
+        // Changing a non-inbox mailbox evicts all four cross-account smart scopes while leaving Unified Inbox cached.
+        cache.invalidateThreadPages(
+            changedMailboxIds = setOf("mb-sent"),
+            unifiedMailboxIds = setOf("mb-inbox"),
+        )
+        assertNotNull(cache.getInboxListPage(unifiedInboxKey))
+        smartKeys.forEach { key ->
+            assertNull("Expected $key to be evicted", cache.getInboxListPage(key))
+        }
+    }
 }

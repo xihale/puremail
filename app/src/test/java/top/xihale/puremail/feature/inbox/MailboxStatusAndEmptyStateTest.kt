@@ -259,5 +259,25 @@ class MailboxStatusAndEmptyStateTest {
         assertEquals(Icons.Outlined.Schedule, snoozed.icon)
         assertEquals(R.string.snoozed_empty_title, snoozed.titleRes)
         assertEquals(R.string.snoozed_empty_subtitle, snoozed.subtitleRes)
+
+        val starred = resolveMailboxEmptyState(scope = ThreadScope.UnifiedStarred, mailboxRole = null)
+        assertEquals(mailboxIconFor(MailboxRole.FLAGGED), starred.icon)
+        assertEquals(R.string.mailbox_empty_flagged_title, starred.titleRes)
+        assertEquals(R.string.mailbox_empty_flagged_subtitle, starred.subtitleRes)
+
+        val sent = resolveMailboxEmptyState(scope = ThreadScope.UnifiedSent, mailboxRole = null)
+        assertEquals(mailboxIconFor(MailboxRole.SENT), sent.icon)
+        assertEquals(R.string.mailbox_empty_sent_title, sent.titleRes)
+        assertEquals(R.string.mailbox_empty_sent_subtitle, sent.subtitleRes)
+
+        val drafts = resolveMailboxEmptyState(scope = ThreadScope.UnifiedDrafts, mailboxRole = null)
+        assertEquals(mailboxIconFor(MailboxRole.DRAFTS), drafts.icon)
+        assertEquals(R.string.mailbox_empty_drafts_title, drafts.titleRes)
+        assertEquals(R.string.mailbox_empty_drafts_subtitle, drafts.subtitleRes)
+
+        val allMail = resolveMailboxEmptyState(scope = ThreadScope.UnifiedAllMail, mailboxRole = null)
+        assertEquals(mailboxIconFor(MailboxRole.ALL), allMail.icon)
+        assertEquals(R.string.mailbox_empty_all_title, allMail.titleRes)
+        assertEquals(R.string.mailbox_empty_all_subtitle, allMail.subtitleRes)
     }
 }
