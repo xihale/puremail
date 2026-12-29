@@ -2637,6 +2637,40 @@ impl Engine {
         Ok(())
     }
 
+    pub fn retry_outbox_messages(&self, op_ids: &[i64]) -> Result<()> {
+        if op_ids.is_empty() {
+            return Ok(());
+        }
+        let affected_accounts = self.store.retry_outbox_operations(op_ids)?;
+        if affected_accounts.is_empty() {
+            for &op_id in op_ids {
+                self.load_mutable_outbox_operation(op_id)?;
+            }
+            return Err(Error::InvalidInput("send is currently in progress".into()));
+        }
+        let mut seen = std::collections::HashSet::new();
+        let mut distinct_accounts = Vec::new();
+        for account_id in affected_accounts {
+            if seen.insert(account_id.clone()) {
+                distinct_accounts.push(account_id);
+            }
+        }
+        let event_account = if distinct_accounts.len() == 1 {
+            Some(distinct_accounts[0].clone())
+        } else {
+            None
+        };
+        emit_outbox_changed(
+            &self.events,
+            event_account,
+            self.store.failed_send_count(None).unwrap_or(0),
+        );
+        for account_id in &distinct_accounts {
+            self.dispatch(account_id, Command::DrainOperations);
+        }
+        Ok(())
+    }
+
     pub fn cancel_outbox_message(&self, op_id: i64) -> Result<()> {
         self.load_mutable_outbox_operation(op_id)?;
         let deleted = Self::require_outbox_transition(self.store.delete_outbox_operation(op_id)?)?;

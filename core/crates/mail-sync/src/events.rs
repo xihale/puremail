@@ -15,6 +15,7 @@ pub type EventSink = Arc<dyn Fn(CoreEvent) + Send + Sync>;
 pub struct Events {
     sender: Arc<RwLock<Option<Sender<CoreEvent>>>>,
     mailboxes_changed_count: Arc<AtomicU64>,
+    outbox_changed_count: Arc<AtomicU64>,
 }
 
 impl Events {
@@ -25,6 +26,9 @@ impl Events {
     pub fn emit(&self, event: CoreEvent) {
         if matches!(event, CoreEvent::MailboxesChanged { .. }) {
             self.mailboxes_changed_count.fetch_add(1, Ordering::Relaxed);
+        }
+        if matches!(event, CoreEvent::OutboxChanged { .. }) {
+            self.outbox_changed_count.fetch_add(1, Ordering::Relaxed);
         }
         if let Some(sender) = self
             .sender
@@ -39,6 +43,11 @@ impl Events {
     #[cfg(test)]
     pub fn mailboxes_changed_emit_count(&self) -> u64 {
         self.mailboxes_changed_count.load(Ordering::Relaxed)
+    }
+
+    #[cfg(test)]
+    pub fn outbox_changed_emit_count(&self) -> u64 {
+        self.outbox_changed_count.load(Ordering::Relaxed)
     }
 
     pub fn mailboxes_changed(&self, mailbox_ids: impl IntoIterator<Item = i64>) {

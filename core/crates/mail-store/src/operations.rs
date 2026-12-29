@@ -1,7 +1,9 @@
 use mail_model::{Result, now_millis};
-use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, Row, Transaction, params, params_from_iter};
 
-use crate::{StorageResult, Store, WriteTx};
+use crate::{StorageResult, Store, WriteTx, placeholders};
+
+const OUTBOX_RETRY_CHUNK_SIZE: usize = 500;
 
 const OUTBOX_OPERATION_COLUMNS: &str =
     "id, account_id, payload, attempts, in_flight, failed, edit_paused, last_error, created_at";
@@ -367,6 +369,40 @@ impl Store {
                     .storage()?,
             };
             Ok(result)
+        })
+    }
+
+    pub fn retry_outbox_operations(&self, ids: &[i64]) -> Result<Vec<String>> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.write(|transaction| {
+            let mut affected_accounts = Vec::new();
+            for chunk in ids.chunks(OUTBOX_RETRY_CHUNK_SIZE) {
+                let id_list = placeholders(chunk.len());
+                let sql = format!(
+                    "UPDATE pending_op
+                     SET failed = 0,
+                         attempts = 0,
+                         next_retry_at = 0,
+                         last_error = NULL,
+                         payload = CASE
+                           WHEN json_valid(payload) AND json_extract(payload, '$.state') = 'sending'
+                           THEN json_set(payload, '$.state', 'queued')
+                           ELSE payload
+                         END
+                     WHERE id IN ({id_list}) AND kind = 'send' AND in_flight = 0 AND edit_paused = 0
+                     RETURNING account_id"
+                );
+                let mut stmt = transaction.prepare(&sql).storage()?;
+                let rows = stmt
+                    .query_map(params_from_iter(chunk), |row| row.get::<_, String>(0))
+                    .storage()?;
+                for row in rows {
+                    affected_accounts.push(row.storage()?);
+                }
+            }
+            Ok(affected_accounts)
         })
     }
 

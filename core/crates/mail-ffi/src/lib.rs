@@ -3271,6 +3271,15 @@ impl MailCore {
             .await
     }
 
+    pub async fn retry_outbox_messages(&self, op_ids: Vec<String>) -> CoreResult<()> {
+        let op_ids = parse_ids(&op_ids)?;
+        if op_ids.is_empty() {
+            return Ok(());
+        }
+        self.blocking(move |engine| engine.retry_outbox_messages(&op_ids))
+            .await
+    }
+
     pub async fn cancel_outbox_message(&self, op_id: String) -> CoreResult<()> {
         let op_id = parse_id(&op_id)?;
         self.blocking(move |engine| engine.cancel_outbox_message(op_id))

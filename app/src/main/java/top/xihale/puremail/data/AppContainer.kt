@@ -747,6 +747,8 @@ internal class LazyMailCoreGateway(
 
     override suspend fun retryOutboxMessage(opId: String) = awaitGateway().retryOutboxMessage(opId)
 
+    override suspend fun retryOutboxMessages(opIds: List<String>) = awaitGateway().retryOutboxMessages(opIds)
+
     override suspend fun cancelOutboxMessage(opId: String) = awaitGateway().cancelOutboxMessage(opId)
 
     override suspend fun editOutboxMessage(

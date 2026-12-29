@@ -2496,6 +2496,15 @@ class MailRepository(
             refreshOutboxInternal()
         }
 
+    suspend fun retryOutboxMessages(opIds: List<String>) {
+        if (opIds.isEmpty()) return
+        withContext(ioDispatcher) {
+            awaitSecretsUnlocked()
+            gateway.retryOutboxMessages(opIds)
+            refreshOutboxInternal()
+        }
+    }
+
     suspend fun cancelOutboxMessage(opId: String) =
         withContext(ioDispatcher) {
             gateway.cancelOutboxMessage(opId)
