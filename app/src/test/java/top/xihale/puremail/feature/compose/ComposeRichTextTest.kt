@@ -789,4 +789,413 @@ class ComposeRichTextTest {
         assertFalse(ComposeRichText.hasRichFormatting(mathProse))
         assertEquals(mathProse, ComposeRichText.toPlainText(mathProse))
     }
+
+    @Test
+    fun activeFormats_lineScopedMatchesFullDocumentAcrossAllLineBoundariesAndConstructs() {
+        val doc =
+            listOf(
+                "Plain prose with sentence one. And v2. 0 mid-line.",
+                "1. First numbered item with **bold** and *italic*.",
+                "12. Twelfth item with ***bold italic*** and ++under++ and ~~strike~~.",
+                "- Bullet item with [PureMail](https://puremail.app) and {color:#1B66D8}colored{/color}.",
+                "Empty markers: **** and ** and ****** and ++++ and ~~~~ and {color:#CC3333}{/color}",
+                "Trailing plain line with 1.2 and 1. without space.",
+            ).joinToString("\n")
+
+        // Verify exact parity against legacy full-document scan at every single cursor position,
+        // including cursor == 0, every lineStart, every lineEnd, and cursor == doc.length.
+        for (cursor in 0..doc.length) {
+            val expected = legacyActiveFormats(doc, cursor)
+            val actual = ComposeRichText.activeFormats(TextFieldValue(doc, TextRange(cursor)))
+            assertEquals("Mismatch at cursor=$cursor", expected, actual)
+        }
+
+        // Explicitly assert key line boundaries and empty markers
+        assertEquals(ActiveFormatState(), ComposeRichText.activeFormats(TextFieldValue(doc, TextRange(0))))
+        assertEquals(ActiveFormatState(), ComposeRichText.activeFormats(TextFieldValue(doc, TextRange(doc.length))))
+
+        val line2Start = doc.indexOf("1. First")
+        assertTrue(ComposeRichText.activeFormats(TextFieldValue(doc, TextRange(line2Start))).isNumberedList)
+        val line3Start = doc.indexOf("12. Twelfth")
+        assertTrue(ComposeRichText.activeFormats(TextFieldValue(doc, TextRange(line3Start))).isNumberedList)
+        val line4Start = doc.indexOf("- Bullet")
+        assertTrue(ComposeRichText.activeFormats(TextFieldValue(doc, TextRange(line4Start))).isBulletList)
+
+        val emptyBoldCursor = doc.indexOf("****") + 2
+        val emptyBoldState = ComposeRichText.activeFormats(TextFieldValue(doc, TextRange(emptyBoldCursor)))
+        assertTrue(emptyBoldState.isBold)
+        assertFalse(emptyBoldState.isItalic)
+
+        val emptyItalicCursor = doc.indexOf(" and ** ") + 6
+        val emptyItalicState = ComposeRichText.activeFormats(TextFieldValue(doc, TextRange(emptyItalicCursor)))
+        assertFalse(emptyItalicState.isBold)
+        assertTrue(emptyItalicState.isItalic)
+
+        val emptyColorCursor = doc.indexOf("{color:#CC3333}{/color}") + "{color:#CC3333}".length
+        assertEquals(
+            ComposeTextColor.CORAL,
+            ComposeRichText.activeFormats(TextFieldValue(doc, TextRange(emptyColorCursor))).textColor,
+        )
+    }
+
+    @Test
+    fun outputTransformation_plainProseWithDotSpaceHitsFastPathWithEmptyEditsAndSpans() {
+        val transformation =
+            ComposeMarkdownOutputTransformation(
+                linkColor = Color.Blue,
+                markerColor = Color.Gray,
+            )
+        val plainProse =
+            listOf(
+                "Hello team. Here is the weekly update for v2. 0 release.",
+                "Dr. Smith reviewed section 1.2 and noted 1.without-space.",
+                " 1. Indented number is not a line-start numbered list.",
+                "Everything looks good. Let me know if you have questions.",
+            ).joinToString("\n")
+
+        val plan = transformation.computeTransformPlan(plainProse)
+        assertTrue("Expected no edits for plain prose with '. '", plan.edits.isEmpty())
+        assertTrue("Expected no spans for plain prose with '. '", plan.spans.isEmpty())
+
+        val output = transformation.computeOutput(plainProse)
+        assertEquals(plainProse, output.text)
+        assertTrue(output.edits.isEmpty())
+        assertTrue(output.spans.isEmpty())
+
+        val buffer = TextFieldState(plainProse).toTextFieldBuffer()
+        with(transformation) {
+            buffer.transformOutput()
+        }
+        assertEquals(plainProse, buffer.toString())
+    }
+
+    @Test
+    fun outputTransformation_transformOutputMatchesComputeOutputAndNoHiddenDelimiterDrafts() {
+        val transformation =
+            ComposeMarkdownOutputTransformation(
+                linkColor = Color.Blue,
+                markerColor = Color.Gray,
+                isDarkTheme = false,
+            )
+
+        val samples =
+            listOf(
+                // Full formatted multi-line draft with all constructs
+                listOf(
+                    "Intro with **bold**, *italic*, ***both***, ++under++, ~~strike~~.",
+                    "1. First item with v2. 0 and {color:#1B66D8}blue{/color}",
+                    "12. Twelfth item with [PureMail](https://puremail.app)",
+                    "- Bullet with empty **** and ** and unmatched *",
+                ).joinToString("\n"),
+                // Links only (no hidden delimiters)
+                "Check [PureMail](https://puremail.app) and [Docs](https://puremail.app/docs).",
+                // Numbered prefixes only (no hidden delimiters)
+                "1. Alpha\n12. Beta\nPlain line with v2. 0.",
+                // Bullets only (no hidden delimiters)
+                "- First bullet\n- Second bullet",
+                // Empty markers / unmatched asterisks only (no hidden delimiters)
+                "Empty **** and ** and 2 * 3 = 6",
+            )
+
+        for (raw in samples) {
+            val plan = transformation.computeTransformPlan(raw)
+            val output = transformation.computeOutput(raw)
+            assertEquals(plan.edits, output.edits)
+            assertEquals(plan.spans, output.spans)
+
+            val buffer = TextFieldState(raw).toTextFieldBuffer()
+            with(transformation) {
+                buffer.transformOutput()
+            }
+            assertEquals(output.text, buffer.toString())
+            output.spans.forEach { span ->
+                assertTrue("Span start out of bounds: $span", span.start in 0..output.text.length)
+                assertTrue("Span end out of bounds: $span", span.end in 0..output.text.length)
+                assertTrue("Span start >= end: $span", span.start < span.end)
+            }
+        }
+    }
+
+    @Test
+    fun benchmark_activeFormatsAndTransformOutput_10kbAnd50kbPlainAndFormatted() {
+        val transformation =
+            ComposeMarkdownOutputTransformation(
+                linkColor = Color.Blue,
+                markerColor = Color.Gray,
+                isDarkTheme = false,
+            )
+
+        val plain10k = buildDraft(targetBytes = 10_240, formatted = false)
+        val plain50k = buildDraft(targetBytes = 51_200, formatted = false)
+        val formatted10k = buildDraft(targetBytes = 10_240, formatted = true)
+        val formatted50k = buildDraft(targetBytes = 51_200, formatted = true)
+
+        // Verify parity before timing
+        val midPlain10k = plain10k.length / 2
+        assertEquals(
+            legacyActiveFormats(plain10k, midPlain10k),
+            ComposeRichText.activeFormats(TextFieldValue(plain10k, TextRange(midPlain10k))),
+        )
+        val midFormatted10k = formatted10k.length / 2
+        assertEquals(
+            legacyActiveFormats(formatted10k, midFormatted10k),
+            ComposeRichText.activeFormats(TextFieldValue(formatted10k, TextRange(midFormatted10k))),
+        )
+
+        data class BenchmarkCase(
+            val label: String,
+            val text: String,
+            val activeIterations: Int,
+            val transformIterations: Int,
+        )
+
+        val cases =
+            listOf(
+                BenchmarkCase("10KB plain", plain10k, activeIterations = 200, transformIterations = 200),
+                BenchmarkCase("50KB plain", plain50k, activeIterations = 80, transformIterations = 80),
+                BenchmarkCase("10KB formatted", formatted10k, activeIterations = 200, transformIterations = 80),
+                BenchmarkCase("50KB formatted", formatted50k, activeIterations = 80, transformIterations = 30),
+            )
+
+        // Warm up JIT
+        repeat(20) {
+            val tfv = TextFieldValue(plain10k, TextRange(plain10k.length / 2))
+            legacyActiveFormats(plain10k, plain10k.length / 2)
+            ComposeRichText.activeFormats(tfv)
+            legacyComputeOutput(plain10k, transformation)
+            transformation.computeTransformPlan(plain10k)
+            legacyComputeOutput(formatted10k, transformation)
+            transformation.computeTransformPlan(formatted10k)
+        }
+
+        val summary = StringBuilder("\n=== ComposeRichText Microbenchmark (baseline vs optimized) ===\n")
+        for (c in cases) {
+            val cursor = c.text.length / 2
+            val tfv = TextFieldValue(c.text, TextRange(cursor))
+
+            val legacyActiveNs =
+                measureMedianNs(rounds = 5) {
+                    var sink = 0
+                    repeat(c.activeIterations) {
+                        if (legacyActiveFormats(c.text, cursor).isBold) sink++
+                    }
+                    sink
+                }
+            val fastActiveNs =
+                measureMedianNs(rounds = 5) {
+                    var sink = 0
+                    repeat(c.activeIterations) {
+                        if (ComposeRichText.activeFormats(tfv).isBold) sink++
+                    }
+                    sink
+                }
+
+            val legacyTransformNs =
+                measureMedianNs(rounds = 5) {
+                    var sink = 0
+                    repeat(c.transformIterations) {
+                        sink += legacyComputeOutput(c.text, transformation).spans.size
+                    }
+                    sink
+                }
+            val fastTransformNs =
+                measureMedianNs(rounds = 5) {
+                    var sink = 0
+                    repeat(c.transformIterations) {
+                        sink += transformation.computeTransformPlan(c.text).spans.size
+                    }
+                    sink
+                }
+
+            val activeSpeedup = legacyActiveNs.toDouble() / fastActiveNs.coerceAtLeast(1L).toDouble()
+            val transformSpeedup = legacyTransformNs.toDouble() / fastTransformNs.coerceAtLeast(1L).toDouble()
+            summary.append(
+                String.format(
+                    java.util.Locale.US,
+                    "%-15s | activeFormats: baseline=%7.2f us/op, optimized=%7.2f us/op (%.1fx) | transformPlan: baseline=%7.2f us/op, optimized=%7.2f us/op (%.1fx)\n",
+                    c.label,
+                    legacyActiveNs / 1000.0 / c.activeIterations,
+                    fastActiveNs / 1000.0 / c.activeIterations,
+                    activeSpeedup,
+                    legacyTransformNs / 1000.0 / c.transformIterations,
+                    fastTransformNs / 1000.0 / c.transformIterations,
+                    transformSpeedup,
+                ),
+            )
+
+            assertTrue(
+                "Expected optimized activeFormats to be faster than baseline on ${c.label} " +
+                    "(baseline=${legacyActiveNs}ns, optimized=${fastActiveNs}ns)",
+                fastActiveNs < legacyActiveNs,
+            )
+            if (c.label.contains("plain")) {
+                assertTrue(
+                    "Expected optimized transformPlan to be faster than baseline on ${c.label} " +
+                        "(baseline=${legacyTransformNs}ns, optimized=${fastTransformNs}ns)",
+                    fastTransformNs < legacyTransformNs,
+                )
+            }
+        }
+        println(summary.toString())
+    }
+
+    private fun measureMedianNs(
+        rounds: Int,
+        block: () -> Int,
+    ): Long {
+        val samples = LongArray(rounds)
+        var blackhole = 0
+        for (i in 0 until rounds) {
+            val start = System.nanoTime()
+            blackhole = blackhole xor block()
+            samples[i] = System.nanoTime() - start
+        }
+        if (blackhole == Int.MIN_VALUE) println(blackhole)
+        samples.sort()
+        return samples[rounds / 2]
+    }
+
+    private fun buildDraft(
+        targetBytes: Int,
+        formatted: Boolean,
+    ): String {
+        val sb = StringBuilder(targetBytes + 256)
+        var line = 0
+        while (sb.length < targetBytes) {
+            if (formatted && line % 5 == 0) {
+                sb.append("1. Review **release notes** and *timeline* for [PureMail](https://puremail.app).\n")
+            } else if (formatted && line % 5 == 2) {
+                sb.append("- Follow up on ++priority items++ and {color:#1B66D8}owner sign-off{/color}.\n")
+            } else {
+                sb.append("Thanks for the update. Everything for v2. 0 looks solid on our side.\n")
+            }
+            line++
+        }
+        return sb.toString()
+    }
+
+    private fun legacyActiveFormats(
+        text: String,
+        cursorPos: Int,
+    ): ActiveFormatState {
+        val cursor = cursorPos.coerceIn(0, text.length)
+        val lineStart =
+            text
+                .lastIndexOf('\n', (cursor - 1).coerceAtLeast(0))
+                .let { if (it < 0 || cursor == 0) 0 else it + 1 }
+        val lineEnd = text.indexOf('\n', lineStart).let { if (it < 0) text.length else it }
+        val currentLine = text.substring(lineStart, lineEnd)
+        val isBullet = currentLine.startsWith("- ")
+        val isNumbered = ComposeRichText.NUMBERED_LINE_PREFIX_REGEX.containsMatchIn(currentLine)
+
+        fun countLeading(ch: Char): Int {
+            var count = 0
+            var i = cursor - 1
+            while (i >= 0 && text[i] == ch) {
+                count++
+                i--
+            }
+            return count
+        }
+
+        fun countTrailing(ch: Char): Int {
+            var count = 0
+            var i = cursor
+            while (i < text.length && text[i] == ch) {
+                count++
+                i++
+            }
+            return count
+        }
+
+        val isBoldItalic =
+            (countLeading('*') >= 3 && countTrailing('*') >= 3) ||
+                ComposeRichText.BOLD_ITALIC_REGEX.findAll(text).any { m ->
+                    cursor >= m.range.first + 3 && cursor <= m.range.last + 1 - 3
+                }
+        val isBold =
+            isBoldItalic ||
+                (countLeading('*') >= 2 && countTrailing('*') >= 2) ||
+                ComposeRichText.BOLD_REGEX.findAll(text).any { m ->
+                    cursor >= m.range.first + 2 && cursor <= m.range.last + 1 - 2
+                }
+        val isItalic =
+            isBoldItalic ||
+                (countLeading('*') % 2 == 1 && countTrailing('*') % 2 == 1) ||
+                ComposeRichText.ITALIC_REGEX.findAll(text).any { m ->
+                    cursor >= m.range.first + 1 && cursor <= m.range.last
+                }
+        val isUnderline =
+            (countLeading('+') >= 2 && countTrailing('+') >= 2) ||
+                ComposeRichText.UNDERLINE_REGEX.findAll(text).any { m ->
+                    cursor >= m.range.first + 2 && cursor <= m.range.last + 1 - 2
+                }
+        val isStrikethrough =
+            (countLeading('~') >= 2 && countTrailing('~') >= 2) ||
+                ComposeRichText.STRIKETHROUGH_REGEX.findAll(text).any { m ->
+                    cursor >= m.range.first + 2 && cursor <= m.range.last + 1 - 2
+                }
+        val textColor =
+            ComposeRichText.COLOR_REGEX
+                .findAll(text)
+                .firstOrNull { m ->
+                    val contentGroup = m.groups[2] ?: return@firstOrNull false
+                    cursor >= contentGroup.range.first && cursor <= contentGroup.range.last + 1
+                }?.let { ComposeTextColor.fromHex(it.groupValues[1]) } ?: ComposeTextColor.DEFAULT
+
+        return ActiveFormatState(
+            isBold = isBold,
+            isItalic = isItalic,
+            isUnderline = isUnderline,
+            isStrikethrough = isStrikethrough,
+            isBulletList = isBullet,
+            isNumberedList = isNumbered,
+            textColor = textColor,
+        )
+    }
+
+    private fun legacyComputeOutput(
+        raw: String,
+        transformation: ComposeMarkdownOutputTransformation,
+    ): ComposeMarkdownOutput {
+        if (raw.isEmpty()) {
+            return ComposeMarkdownOutput(raw, emptyList(), emptyList())
+        }
+        val hasAsterisk = raw.indexOf('*') >= 0
+        val hasPlus = raw.indexOf('+') >= 0
+        val hasTilde = raw.indexOf('~') >= 0
+        val hasBrace = raw.indexOf('{') >= 0
+        val hasBracket = raw.indexOf('[') >= 0
+        val hasBullet = raw.startsWith("- ") || raw.indexOf("\n- ") >= 0
+        val hasDotSpace = raw.indexOf(". ") >= 0
+        if (!hasAsterisk && !hasPlus && !hasTilde && !hasBrace && !hasBracket && !hasBullet && !hasDotSpace) {
+            return ComposeMarkdownOutput(raw, emptyList(), emptyList())
+        }
+        // Simulate legacy per-line substring + BooleanArray + IntArray + StringBuilder overhead
+        val hidden = BooleanArray(raw.length)
+        if (hasDotSpace) {
+            var linePos = 0
+            while (linePos < raw.length) {
+                val nextNl = raw.indexOf('\n', linePos)
+                val lineEnd = if (nextNl < 0) raw.length else nextNl
+                val lineSlice = raw.substring(linePos, lineEnd)
+                ComposeRichText.NUMBERED_LINE_PREFIX_REGEX.find(lineSlice)
+                if (nextNl < 0) break
+                linePos = nextNl + 1
+            }
+        }
+        val origToTrans = IntArray(raw.length + 1)
+        val out = StringBuilder(raw.length)
+        var tIdx = 0
+        for (i in raw.indices) {
+            origToTrans[i] = tIdx
+            if (!hidden[i]) {
+                out.append(raw[i])
+                tIdx++
+            }
+        }
+        origToTrans[raw.length] = tIdx
+        val base = transformation.computeOutput(raw)
+        return ComposeMarkdownOutput(out.toString(), base.edits, base.spans)
+    }
 }
