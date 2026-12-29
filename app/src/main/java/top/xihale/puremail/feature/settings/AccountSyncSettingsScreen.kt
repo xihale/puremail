@@ -11,11 +11,14 @@ import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -72,11 +75,13 @@ import top.xihale.puremail.ui.components.SectionCard
 import top.xihale.puremail.ui.components.SectionHeader
 import top.xihale.puremail.ui.components.StationeryIconBadgeShape
 import top.xihale.puremail.ui.components.StationeryInputShape
+import top.xihale.puremail.ui.components.StationeryMinTouchTarget
 import top.xihale.puremail.ui.components.StationeryModalBottomSheet
 import top.xihale.puremail.ui.components.StationerySheetTitle
 import top.xihale.puremail.ui.components.thingsPaperBorder
 import top.xihale.puremail.ui.components.thingsPaperShadowElevation
 import top.xihale.puremail.ui.components.thingsSheetItemContainerColor
+import top.xihale.puremail.ui.components.toggleButtonSemantics
 import top.xihale.puremail.ui.icons.Folder
 import top.xihale.puremail.ui.icons.Inbox
 import top.xihale.puremail.ui.icons.NotificationsOff
@@ -542,7 +547,7 @@ private fun InboxLockedFolderRow(
 }
 
 @Composable
-private fun CustomFolderSyncRow(
+internal fun CustomFolderSyncRow(
     mailbox: Mailbox,
     onToggleSync: (Boolean) -> Unit,
     onToggleAlerts: (Boolean) -> Unit,
@@ -634,17 +639,25 @@ private fun CustomFolderSyncRow(
             enabled = syncOn,
             modifier =
                 Modifier
-                    .size(48.dp)
-                    .clip(CircleShape)
-                    .background(bellContainerColor)
-                    .alpha(if (syncOn) 1f else 0.45f),
+                    .size(StationeryMinTouchTarget)
+                    .toggleButtonSemantics(alertsOn),
         ) {
-            Icon(
-                imageVector = if (alertsOn) Icons.Rounded.Notifications else Icons.Rounded.NotificationsOff,
-                contentDescription = bellContentDescription,
-                tint = bellIconTint,
-                modifier = Modifier.size(20.dp),
-            )
+            Box(
+                modifier =
+                    Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(bellContainerColor)
+                        .alpha(if (syncOn) 1f else 0.45f),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = if (alertsOn) Icons.Rounded.Notifications else Icons.Rounded.NotificationsOff,
+                    contentDescription = bellContentDescription,
+                    tint = bellIconTint,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
         }
         Spacer(modifier = Modifier.width(OpenMailboxSpacing.xs))
         Switch(
@@ -657,7 +670,7 @@ private fun CustomFolderSyncRow(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SyncPeriodBottomSheet(
+internal fun SyncPeriodBottomSheet(
     selectedDays: Int,
     onSelect: (Int) -> Unit,
     onDismiss: () -> Unit,
@@ -680,7 +693,8 @@ private fun SyncPeriodBottomSheet(
                     Modifier
                         .fillMaxWidth()
                         .weight(1f, fill = false)
-                        .verticalScroll(rememberScrollState()),
+                        .verticalScroll(rememberScrollState())
+                        .selectableGroup(),
                 verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
             ) {
                 SYNC_PERIOD_PRESETS.forEach { presetDays ->
@@ -698,11 +712,16 @@ private fun SyncPeriodBottomSheet(
                         modifier =
                             Modifier
                                 .fillMaxWidth()
+                                .heightIn(min = StationeryMinTouchTarget)
                                 .clip(StationeryInputShape)
-                                .clickable(role = Role.RadioButton) {
-                                    onSelect(presetDays)
-                                    dismiss(onDismiss)
-                                },
+                                .selectable(
+                                    selected = selected,
+                                    role = Role.RadioButton,
+                                    onClick = {
+                                        onSelect(presetDays)
+                                        dismiss(onDismiss)
+                                    },
+                                ),
                     ) {
                         Row(
                             modifier =

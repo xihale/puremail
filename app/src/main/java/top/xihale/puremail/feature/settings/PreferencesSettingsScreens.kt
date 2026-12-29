@@ -65,6 +65,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -1208,12 +1210,15 @@ fun NotificationsSettingsScreen(
                                 },
                         )
                     }
+                    val categoryLabel = category.displayLabel()
+                    val categoryToggleDescription =
+                        stringResource(R.string.settings_notifications_category_toggle_cd, categoryLabel)
                     Column(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         Text(
-                            text = category.displayLabel(),
+                            text = categoryLabel,
                             style = MaterialTheme.typography.titleMedium,
                             color =
                                 if (settings.notificationsEnabled && enabled) {
@@ -1232,6 +1237,7 @@ fun NotificationsSettingsScreen(
                         checked = enabled,
                         onCheckedChange = { viewModel.toggleNotificationCategory(category) },
                         enabled = settings.notificationsEnabled,
+                        modifier = Modifier.semantics { contentDescription = categoryToggleDescription },
                     )
                 }
             }
@@ -1794,10 +1800,13 @@ internal fun PerAccountNotificationCard(
                 modifier = Modifier.size(20.dp),
             )
         }
+        val accountToggleDescription =
+            stringResource(R.string.settings_notifications_account_toggle_cd, accountTitle)
         Switch(
             checked = !isSilenced,
             onCheckedChange = onToggleMuted,
             enabled = notificationsEnabled,
+            modifier = Modifier.semantics { contentDescription = accountToggleDescription },
         )
     }
 }

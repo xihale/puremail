@@ -871,6 +871,8 @@
     <string name="settings_notifications_account_active">Active</string>
     <string name="settings_notifications_account_muted">Muted</string>
     <string name="settings_notifications_account_channels_cd">System notification channel settings</string>
+    <string name="settings_notifications_category_toggle_cd">Toggle notifications for %1$s</string>
+    <string name="settings_notifications_account_toggle_cd">Toggle notifications for %1$s</string>
     <string name="settings_notifications_channel_primary_subtitle">Sound &amp; vibration · High priority</string>
     <string name="settings_notifications_channel_transactions_subtitle">Sound &amp; vibration · Default</string>
     <string name="settings_notifications_channel_customize_subtitle">Customize sound &amp; vibration</string>
