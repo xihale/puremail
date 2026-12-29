@@ -840,6 +840,15 @@ class SettingsViewModel(
         viewModelScope.launch {
             runSuspendCatching {
                 mailRepository.setAccountSyncWindow(accountId, syncWindowDays)
+            }.onSuccess {
+                transientState.update {
+                    it.copy(
+                        error = null,
+                        errorRes = null,
+                        statusMessageRes = R.string.account_sync_period_updated,
+                        statusMessageArg = null,
+                    )
+                }
             }.onFailure { err ->
                 Log.w(TAG, "Failed to update account sync window: ${err.message}", err)
                 val mapped = UserFacingErrorMapper.map(err, fallbackRes = R.string.account_sync_error_update_failed)
