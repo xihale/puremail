@@ -492,6 +492,7 @@
     <string name="inbox_cd_remove_filter">移除“%1$s”筛选条件</string>
     <string name="inbox_cd_account_switcher">切换账户</string>
     <string name="inbox_cd_account_switcher_current">%1$s，切换账户</string>
+    <string name="inbox_cd_all_accounts">所有账号</string>
     <string name="account_switcher_title">切换账户</string>
     <string name="inbox_cd_cancel_selection">取消选择</string>
     <string name="inbox_cd_select_all">全选</string>

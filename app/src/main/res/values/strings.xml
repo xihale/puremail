@@ -492,6 +492,7 @@
     <string name="inbox_cd_remove_filter">Remove %1$s filter</string>
     <string name="inbox_cd_account_switcher">Switch account</string>
     <string name="inbox_cd_account_switcher_current">%1$s, switch account</string>
+    <string name="inbox_cd_all_accounts">All accounts</string>
     <string name="account_switcher_title">Switch account</string>
     <string name="inbox_cd_cancel_selection">Cancel selection</string>
     <string name="inbox_cd_select_all">Select all</string>

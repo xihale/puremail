@@ -192,4 +192,88 @@ class MailboxesDrawerContentTest {
         )
         assertTrue(outboxOpened)
     }
+
+    @Test
+    fun singleAccountHidesUnifiedSmartFoldersAndKeepsUnifiedInboxSnoozedMutedOutbox() {
+        composeRule.setContent {
+            MaterialTheme {
+                val drawerState = rememberDrawerState(initialValue = DrawerValue.Open)
+                ModalNavigationDrawer(
+                    drawerState = drawerState,
+                    gesturesEnabled = false,
+                    modifier = Modifier.fillMaxSize(),
+                    drawerContent = {
+                        MailboxesDrawerContent(
+                            drawerState = drawerState,
+                            accounts = accounts.take(1),
+                            mailboxes = mailboxes.filter { it.accountId == "acc-1" },
+                            selectedScope = ThreadScope.Unified,
+                            syncStates = emptyMap(),
+                            authRequiredAccountIds = emptySet(),
+                            collapsedAccountIds = setOf("acc-1"),
+                            onSelectScope = {},
+                            onToggleAccountCollapsed = {},
+                            onReconnectAccount = {},
+                            onAddAccount = {},
+                            onOpenSettings = {},
+                            starredCount = 5,
+                            snoozedCount = 2,
+                            mutedCount = 3,
+                            outboxCount = 1,
+                            onOpenOutbox = {},
+                        )
+                    },
+                ) {
+                    Box(modifier = Modifier.fillMaxSize())
+                }
+            }
+        }
+
+        composeRule.onNodeWithText("Unified Inbox").assertIsDisplayed()
+        composeRule.onNodeWithText("Snoozed").assertIsDisplayed()
+        composeRule.onNodeWithText("Muted").assertIsDisplayed()
+        composeRule.onNodeWithText("Outbox").assertIsDisplayed()
+
+        composeRule.onNodeWithText("Starred").assertDoesNotExist()
+        composeRule.onNodeWithText("Sent").assertDoesNotExist()
+        composeRule.onNodeWithText("Drafts").assertDoesNotExist()
+        composeRule.onNodeWithText("All Mail").assertDoesNotExist()
+    }
+
+    @Test
+    fun multiAccountUnifiedDraftsCountIncludesLocalFallbackDrafts() {
+        composeRule.setContent {
+            MaterialTheme {
+                val drawerState = rememberDrawerState(initialValue = DrawerValue.Open)
+                ModalNavigationDrawer(
+                    drawerState = drawerState,
+                    gesturesEnabled = false,
+                    modifier = Modifier.fillMaxSize(),
+                    drawerContent = {
+                        MailboxesDrawerContent(
+                            drawerState = drawerState,
+                            accounts = accounts,
+                            mailboxes = mailboxes,
+                            selectedScope = ThreadScope.UnifiedDrafts,
+                            syncStates = emptyMap(),
+                            authRequiredAccountIds = emptySet(),
+                            collapsedAccountIds = setOf("acc-1", "acc-2"),
+                            onSelectScope = {},
+                            onToggleAccountCollapsed = {},
+                            onReconnectAccount = {},
+                            onAddAccount = {},
+                            onOpenSettings = {},
+                            localFallbackDraftsCount = 3,
+                        )
+                    },
+                ) {
+                    Box(modifier = Modifier.fillMaxSize())
+                }
+            }
+        }
+
+        // Server drafts (2 + 5 = 7) + local fallback drafts (3) = 10.
+        composeRule.onNodeWithText("Drafts").assertIsDisplayed()
+        composeRule.onNodeWithText("10").assertIsDisplayed()
+    }
 }

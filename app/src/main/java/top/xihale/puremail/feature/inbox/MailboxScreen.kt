@@ -155,6 +155,8 @@ import top.xihale.puremail.feature.mailboxes.mailboxIconFor
 import top.xihale.puremail.feature.mailboxes.mailboxRoleDisplayName
 import top.xihale.puremail.feature.remind.RemindSheet
 import top.xihale.puremail.feature.remind.RemindSheetMode
+import top.xihale.puremail.feature.search.SearchScope
+import top.xihale.puremail.feature.search.toSearchScope
 import top.xihale.puremail.feature.thread.ThreadNavQueue
 import top.xihale.puremail.feature.thread.ThreadQueueItem
 import top.xihale.puremail.feature.thread.resolveTwoPaneAutoAdvance
@@ -301,6 +303,33 @@ internal fun reconcileTwoPaneDetailTarget(
     }
 }
 
+internal fun isDraftsThreadScope(
+    scope: ThreadScope,
+    currentMailbox: Mailbox?,
+): Boolean = scope is ThreadScope.UnifiedDrafts || currentMailbox?.role == MailboxRole.DRAFTS
+
+internal fun dispatchMailboxThreadClick(
+    thread: ThreadSummary,
+    isSelectionMode: Boolean,
+    isDraftsScope: Boolean,
+    onToggleSelection: (String) -> Unit,
+    onEditDraft: ((draftEmailId: String, accountId: String, threadId: String, mailboxId: String) -> Unit)?,
+    onOpenThread: () -> Unit,
+) {
+    if (isSelectionMode) {
+        onToggleSelection(thread.key)
+    } else if (isDraftsScope && onEditDraft != null) {
+        onEditDraft(
+            thread.latest.id,
+            thread.accountId,
+            thread.threadId,
+            thread.mailboxId,
+        )
+    } else {
+        onOpenThread()
+    }
+}
+
 /**
  * Primary Mailbox / Unified Inbox screen with ModalNavigationDrawer,
  * docked M3 pill search bar, expressive connected CategoryButtonGroup,
@@ -316,7 +345,7 @@ fun MailboxScreen(
     initialScope: ThreadScope = ThreadScope.Unified,
     onOpenThread: (threadId: String, mailboxId: String, queue: ThreadNavQueue) -> Unit,
     onOpenBurstDigest: (InboxListItem.BurstBundle, Category?) -> Unit = { _, _ -> },
-    onOpenSearch: (mailboxId: String?) -> Unit,
+    onOpenSearch: (SearchScope) -> Unit,
     onOpenCompose: (accountId: String?) -> Unit,
     onEditDraft: ((draftEmailId: String, accountId: String, threadId: String, mailboxId: String) -> Unit)? = null,
     onEditLocalDraft: ((LocalFallbackDraft) -> Unit)? = null,
@@ -616,6 +645,7 @@ fun MailboxScreen(
             }
         }
     val isDraftsMailbox = currentMailbox?.role == MailboxRole.DRAFTS
+    val isDraftsScope = isDraftsThreadScope(uiState.scope, currentMailbox)
     val visibleLocalDrafts =
         remember(uiState.scope, isDraftsMailbox, currentMailbox?.accountId, localFallbackDrafts) {
             when {
@@ -717,6 +747,7 @@ fun MailboxScreen(
                 },
                 outboxCount = outboxMessages.size,
                 failedSendCount = failedSendCount,
+                localFallbackDraftsCount = localFallbackDrafts.size,
                 starredCount = starredCount,
                 snoozedCount = snoozedCount,
                 mutedCount = mutedCount,
@@ -868,7 +899,7 @@ fun MailboxScreen(
                                     filterActive = isFilterActive,
                                     activeAccount = activeAccount,
                                     activeAccountAvatarUrl = activeAccount?.let { accountAvatars[it.id] },
-                                    isUnifiedScope = uiState.scope is ThreadScope.Unified,
+                                    isUnifiedScope = uiState.scope.isCrossAccount,
                                     currentScope = uiState.scope,
                                     quickSwitchTargets = quickSwitchTargets,
                                     quickSwitcherState = quickSwitcherState,
@@ -877,8 +908,7 @@ fun MailboxScreen(
                                     hasDrawerAttention = viewModel.hasDrawerAttention,
                                     onOpenDrawer = { coroutineScope.launch { drawerState.open() } },
                                     onOpenSearch = {
-                                        val mbId = (uiState.scope as? ThreadScope.Mailbox)?.mailboxId
-                                        onOpenSearch(mbId)
+                                        onOpenSearch(uiState.scope.toSearchScope())
                                     },
                                     onOpenFilters = viewModel::openFiltersSheet,
                                     onOpenAccountMenu = viewModel::openAccountSwitcherSheet,
@@ -1201,7 +1231,7 @@ fun MailboxScreen(
                                                             viewModel = viewModel,
                                                             onClearAutoAdvanceTarget = onClearAutoAdvanceTarget,
                                                             onRequireConfirmation = onRequireActionConfirmation,
-                                                            isDraftsMailbox = isDraftsMailbox,
+                                                            isDraftsScope = isDraftsScope,
                                                             onEditDraft = onEditDraft,
                                                         )
                                                     if (isSnoozedScope) {
@@ -2296,6 +2326,7 @@ private fun MailboxDrawerHost(
     onOpenHelpDiagnostics: () -> Unit = {},
     outboxCount: Int = 0,
     failedSendCount: Int = 0,
+    localFallbackDraftsCount: Int = 0,
     starredCount: Int = 0,
     snoozedCount: Int = 0,
     mutedCount: Int = 0,
@@ -2322,6 +2353,7 @@ private fun MailboxDrawerHost(
         onSyncAll = viewModel::syncAll,
         outboxCount = outboxCount,
         failedSendCount = failedSendCount,
+        localFallbackDraftsCount = localFallbackDraftsCount,
         starredCount = starredCount,
         snoozedCount = snoozedCount,
         mutedCount = mutedCount,
@@ -3536,7 +3568,7 @@ private fun LazyItemScope.rememberMailboxThreadRowState(
     viewModel: MailboxViewModel,
     onClearAutoAdvanceTarget: () -> Unit,
     onRequireConfirmation: (PendingMailboxActionConfirmation) -> Unit,
-    isDraftsMailbox: Boolean = false,
+    isDraftsScope: Boolean = false,
     onEditDraft: ((draftEmailId: String, accountId: String, threadId: String, mailboxId: String) -> Unit)? = null,
 ): MailboxThreadRowState {
     val isSelected = thread.key in selectedThreadKeys
@@ -3559,38 +3591,36 @@ private fun LazyItemScope.rememberMailboxThreadRowState(
             thread.latest.id,
             thread.accountId,
             isSelectionMode,
-            isDraftsMailbox,
+            isDraftsScope,
             onEditDraft,
         ) {
             {
-                if (isSelectionMode) {
-                    viewModel.toggleSelection(thread.key)
-                } else if (isDraftsMailbox && onEditDraft != null) {
-                    onEditDraft(
-                        thread.latest.id,
-                        thread.accountId,
-                        thread.threadId,
-                        thread.mailboxId,
-                    )
-                } else {
-                    onClearAutoAdvanceTarget()
-                    val unthreaded = !latestSettingsState.value.conversationView
-                    val queue =
-                        ThreadNavQueue.fromItems(
-                            items =
-                                latestThreadsState.value.map {
-                                    ThreadQueueItem(
-                                        threadId = it.threadId,
-                                        mailboxId = it.mailboxId,
-                                        focusedEmailId = if (unthreaded) it.latest.id else null,
-                                    )
-                                },
-                            selectedThreadId = thread.threadId,
-                            selectedMailboxId = thread.mailboxId,
-                            selectedFocusedEmailId = if (unthreaded) thread.latest.id else null,
-                        )
-                    latestOnOpenThreadState.value(thread.threadId, thread.mailboxId, queue)
-                }
+                dispatchMailboxThreadClick(
+                    thread = thread,
+                    isSelectionMode = isSelectionMode,
+                    isDraftsScope = isDraftsScope,
+                    onToggleSelection = viewModel::toggleSelection,
+                    onEditDraft = onEditDraft,
+                    onOpenThread = {
+                        onClearAutoAdvanceTarget()
+                        val unthreaded = !latestSettingsState.value.conversationView
+                        val queue =
+                            ThreadNavQueue.fromItems(
+                                items =
+                                    latestThreadsState.value.map {
+                                        ThreadQueueItem(
+                                            threadId = it.threadId,
+                                            mailboxId = it.mailboxId,
+                                            focusedEmailId = if (unthreaded) it.latest.id else null,
+                                        )
+                                    },
+                                selectedThreadId = thread.threadId,
+                                selectedMailboxId = thread.mailboxId,
+                                selectedFocusedEmailId = if (unthreaded) thread.latest.id else null,
+                            )
+                        latestOnOpenThreadState.value(thread.threadId, thread.mailboxId, queue)
+                    },
+                )
             }
         }
     val onLongClick =
