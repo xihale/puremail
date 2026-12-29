@@ -7,6 +7,7 @@ import top.xihale.puremail.core.EmailSummary
 import top.xihale.puremail.core.NewMessage
 import top.xihale.puremail.core.StreamNotificationState
 import top.xihale.puremail.core.StreamRule
+import top.xihale.puremail.core.StreamRuleIndex
 import top.xihale.puremail.core.StreamScopeKind
 import top.xihale.puremail.core.resolveEffectiveRule
 import top.xihale.puremail.data.UserSettings
@@ -154,6 +155,66 @@ object NotificationPolicy {
         sdkInt: Int = 36,
         timeZone: TimeZone = TimeZone.getDefault(),
         streamRules: List<StreamRule> = emptyList(),
+    ): NotificationDecision =
+        decideNotificationInternal(
+            message = message,
+            settings = settings,
+            streamState = streamState,
+            nowMs = nowMs,
+            currentHour = currentHour,
+            sdkInt = sdkInt,
+            timeZone = timeZone,
+        ) { accountId, streamKey, senderEmail, category ->
+            resolveDeliveryModeOverride(
+                accountId = accountId,
+                streamKey = streamKey,
+                senderEmail = senderEmail,
+                category = category,
+                rules = streamRules,
+            )
+        }
+
+    /**
+     * Pure-JVM routing engine using a pre-built [StreamRuleIndex] so batch routing evaluates each
+     * message in O(1) time per precedence tier.
+     */
+    fun decideNotification(
+        message: NewMessage,
+        settings: UserSettings,
+        streamState: StreamNotificationState?,
+        nowMs: Long,
+        currentHour: Int,
+        sdkInt: Int = 36,
+        timeZone: TimeZone = TimeZone.getDefault(),
+        streamRuleIndex: StreamRuleIndex,
+    ): NotificationDecision =
+        decideNotificationInternal(
+            message = message,
+            settings = settings,
+            streamState = streamState,
+            nowMs = nowMs,
+            currentHour = currentHour,
+            sdkInt = sdkInt,
+            timeZone = timeZone,
+        ) { accountId, streamKey, senderEmail, category ->
+            resolveDeliveryModeOverride(
+                accountId = accountId,
+                streamKey = streamKey,
+                senderEmail = senderEmail,
+                category = category,
+                ruleIndex = streamRuleIndex,
+            )
+        }
+
+    private inline fun decideNotificationInternal(
+        message: NewMessage,
+        settings: UserSettings,
+        streamState: StreamNotificationState?,
+        nowMs: Long,
+        currentHour: Int,
+        sdkInt: Int,
+        timeZone: TimeZone,
+        resolveMode: (accountId: String, streamKey: String?, senderEmail: String?, category: Category) -> DeliveryMode?,
     ): NotificationDecision {
         val canonicalKey = canonicalStreamKey(message)
         val streamKey = canonicalKey.orEmpty()
@@ -174,12 +235,11 @@ object NotificationPolicy {
         // 1b. Blocked sender guard: never alert or bypass for blocked senders, even via urgent escape hatch.
         val senderEmail = senderEmailFor(message.email)
         val matchedRuleMode =
-            resolveDeliveryModeOverride(
-                accountId = message.email.accountId,
-                streamKey = canonicalKey,
-                senderEmail = senderEmail,
-                category = message.category,
-                rules = streamRules,
+            resolveMode(
+                message.email.accountId,
+                canonicalKey,
+                senderEmail,
+                message.category,
             )
         if (matchedRuleMode == DeliveryMode.BLOCK) {
             return NotificationDecision.SuppressSilent(
@@ -689,6 +749,29 @@ object NotificationPolicy {
         rules.resolveEffectiveRule(accountId, StreamScopeKind.SENDER, normalizedSender)?.let { return it.deliveryMode }
         rules.resolveEffectiveRule(accountId, StreamScopeKind.DOMAIN, normalizedDomain)?.let { return it.deliveryMode }
         return rules.resolveEffectiveRule(accountId, StreamScopeKind.CATEGORY, normalizedCategory)?.deliveryMode
+    }
+
+    /**
+     * Indexed O(1) counterpart of [resolveDeliveryModeOverride] backed by a pre-built [StreamRuleIndex].
+     */
+    fun resolveDeliveryModeOverride(
+        accountId: String,
+        streamKey: String?,
+        senderEmail: String?,
+        category: Category,
+        ruleIndex: StreamRuleIndex,
+    ): DeliveryMode? {
+        val normalizedSender = senderEmail?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotEmpty() }
+        val normalizedDomain = senderDomainFor(normalizedSender)
+        val normalizedCategory = categoryScopeValue(category)
+
+        if (ruleIndex.hasActiveSenderBlock(accountId, normalizedSender)) {
+            return DeliveryMode.BLOCK
+        }
+        ruleIndex.resolveEffectiveRule(accountId, StreamScopeKind.STREAM, streamKey)?.let { return it.deliveryMode }
+        ruleIndex.resolveEffectiveRule(accountId, StreamScopeKind.SENDER, normalizedSender)?.let { return it.deliveryMode }
+        ruleIndex.resolveEffectiveRule(accountId, StreamScopeKind.DOMAIN, normalizedDomain)?.let { return it.deliveryMode }
+        return ruleIndex.resolveEffectiveRule(accountId, StreamScopeKind.CATEGORY, normalizedCategory)?.deliveryMode
     }
 
     fun redactedTitle(appName: String = "PureMail"): String = appName

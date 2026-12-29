@@ -1,7 +1,9 @@
 package top.xihale.puremail.core
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class StreamRuleExtensionsTest {
@@ -163,5 +165,118 @@ class StreamRuleExtensionsTest {
             )
 
         assertNull(resolved)
+    }
+
+    @Test
+    fun streamRuleIndexMatchesLinearResolveEffectiveRuleAcrossAllEdgeCases() {
+        val rules =
+            listOf(
+                rule(id = "blank-scope", accountId = null, scopeValue = "   ", deliveryMode = DeliveryMode.BLOCK),
+                rule(id = "global-1", accountId = null, scopeValue = "  Stream:CI@Example.ORG ", deliveryMode = DeliveryMode.INSTANT),
+                rule(id = "global-2", accountId = "   ", scopeValue = "stream:ci@example.org", deliveryMode = DeliveryMode.SILENT_IN_INBOX),
+                rule(id = "acc1-first", accountId = " acc-1 ", scopeValue = "STREAM:CI@EXAMPLE.ORG", deliveryMode = DeliveryMode.SCHEDULED_DIGEST),
+                rule(id = "acc1-second", accountId = "acc-1", scopeValue = "stream:ci@example.org", deliveryMode = DeliveryMode.BURST_COALESCED),
+                rule(id = "acc2-only", accountId = "acc-2", scopeValue = "stream:only-acc2", deliveryMode = DeliveryMode.SILENT_IN_INBOX),
+                rule(
+                    id = "sender-global",
+                    accountId = null,
+                    scopeKind = StreamScopeKind.SENDER,
+                    scopeValue = "Alerts@Example.ORG",
+                    deliveryMode = DeliveryMode.INSTANT,
+                ),
+            )
+        val index = StreamRuleIndex.from(rules)
+
+        val queries =
+            listOf(
+                Triple("acc-1", StreamScopeKind.STREAM, "stream:ci@example.org"),
+                Triple("  acc-1\t", StreamScopeKind.STREAM, "  STREAM:CI@example.org "),
+                Triple("acc-2", StreamScopeKind.STREAM, "stream:ci@example.org"),
+                Triple("acc-2", StreamScopeKind.STREAM, "stream:only-acc2"),
+                Triple("acc-1", StreamScopeKind.STREAM, "stream:only-acc2"),
+                Triple(null, StreamScopeKind.STREAM, "stream:ci@example.org"),
+                Triple("   ", StreamScopeKind.STREAM, "stream:ci@example.org"),
+                Triple("acc-1", StreamScopeKind.STREAM, null),
+                Triple("acc-1", StreamScopeKind.STREAM, "   "),
+                Triple("acc-1", StreamScopeKind.SENDER, "alerts@example.org"),
+                Triple("acc-1", StreamScopeKind.DOMAIN, "alerts@example.org"),
+            )
+
+        for ((accountId, scopeKind, scopeValue) in queries) {
+            assertEquals(
+                "Mismatch for ($accountId, $scopeKind, $scopeValue)",
+                rules.resolveEffectiveRule(accountId, scopeKind, scopeValue),
+                index.resolveEffectiveRule(accountId, scopeKind, scopeValue),
+            )
+        }
+
+        // Explicitly verify duplicate tie-breaking: first account-scoped rule, last global rule.
+        assertEquals(
+            "acc1-first",
+            index.resolveEffectiveRule("acc-1", StreamScopeKind.STREAM, "stream:ci@example.org")?.id,
+        )
+        assertEquals(
+            "global-2",
+            index.resolveEffectiveRule("acc-3", StreamScopeKind.STREAM, "stream:ci@example.org")?.id,
+        )
+    }
+
+    @Test
+    fun streamRuleIndexHasActiveSenderBlockRespectsGlobalAndAccountScoping() {
+        val rules =
+            listOf(
+                rule(
+                    id = "blank-block",
+                    accountId = null,
+                    scopeKind = StreamScopeKind.SENDER,
+                    scopeValue = "   ",
+                    deliveryMode = DeliveryMode.BLOCK,
+                ),
+                rule(
+                    id = "acc1-instant",
+                    accountId = "acc-1",
+                    scopeKind = StreamScopeKind.SENDER,
+                    scopeValue = "global-blocked@example.org",
+                    deliveryMode = DeliveryMode.INSTANT,
+                ),
+                rule(
+                    id = "global-block",
+                    accountId = null,
+                    scopeKind = StreamScopeKind.SENDER,
+                    scopeValue = "  Global-Blocked@Example.ORG ",
+                    deliveryMode = DeliveryMode.BLOCK,
+                ),
+                rule(
+                    id = "acc1-block",
+                    accountId = " acc-1 ",
+                    scopeKind = StreamScopeKind.SENDER,
+                    scopeValue = "acc1-blocked@example.org",
+                    deliveryMode = DeliveryMode.BLOCK,
+                ),
+                rule(
+                    id = "stream-block-ignored",
+                    accountId = null,
+                    scopeKind = StreamScopeKind.STREAM,
+                    scopeValue = "not-a-sender@example.org",
+                    deliveryMode = DeliveryMode.BLOCK,
+                ),
+            )
+        val index = StreamRuleIndex.from(rules)
+
+        // Global block wins even when an account-scoped non-block SENDER rule exists.
+        assertTrue(index.hasActiveSenderBlock("acc-1", "global-blocked@example.org"))
+        assertTrue(index.hasActiveSenderBlock("acc-2", "GLOBAL-BLOCKED@example.org"))
+        assertTrue(index.hasActiveSenderBlock(null, "global-blocked@example.org"))
+
+        // Account-scoped block applies only to the matching account.
+        assertTrue(index.hasActiveSenderBlock("acc-1", "acc1-blocked@example.org"))
+        assertFalse(index.hasActiveSenderBlock("acc-2", "acc1-blocked@example.org"))
+        assertFalse(index.hasActiveSenderBlock(null, "acc1-blocked@example.org"))
+
+        // Non-sender block and blank inputs do not match.
+        assertFalse(index.hasActiveSenderBlock("acc-1", "not-a-sender@example.org"))
+        assertFalse(index.hasActiveSenderBlock("acc-1", null))
+        assertFalse(index.hasActiveSenderBlock("acc-1", "   "))
+        assertFalse(StreamRuleIndex.from(emptyList()).hasActiveSenderBlock("acc-1", "global-blocked@example.org"))
     }
 }

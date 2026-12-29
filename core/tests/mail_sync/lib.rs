@@ -4285,3 +4285,423 @@ fn queue_send_persists_follow_up_and_message_id_and_validates_schedule_order() {
     assert_eq!(reconstructed.follow_up_at, Some(follow_up_at));
     std::fs::remove_dir_all(&dst_dir).ok();
 }
+
+#[test]
+fn verify_imap_and_smtp_concurrent_overlap_and_latency_reduction() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime.block_on(async {
+        let stage_delay = Duration::from_millis(150);
+
+        // Baseline sequential duration for two balanced 150ms stages.
+        let sequential_start = std::time::Instant::now();
+        tokio::time::sleep(stage_delay).await;
+        tokio::time::sleep(stage_delay).await;
+        let sequential_elapsed = sequential_start.elapsed();
+
+        // Concurrent verification via shared helper.
+        let logged_out = Arc::new(AtomicBool::new(false));
+        let logged_out_flag = logged_out.clone();
+        let concurrent_start = std::time::Instant::now();
+        let result = verify_imap_and_smtp(
+            async {
+                tokio::time::sleep(stage_delay).await;
+                Ok::<_, Error>("imap-conn")
+            },
+            async {
+                tokio::time::sleep(stage_delay).await;
+                Ok(())
+            },
+            move |conn| {
+                assert_eq!(conn, "imap-conn");
+                logged_out_flag.store(true, Ordering::SeqCst);
+            },
+        )
+        .await;
+        let concurrent_elapsed = concurrent_start.elapsed();
+
+        println!(
+            "verify_imap_and_smtp latency: sequential={}ms, concurrent={}ms",
+            sequential_elapsed.as_millis(),
+            concurrent_elapsed.as_millis()
+        );
+
+        assert!(result.is_ok(), "expected Ok(()), got {result:?}");
+        assert!(logged_out.load(Ordering::SeqCst));
+        assert!(
+            sequential_elapsed >= Duration::from_millis(300),
+            "sequential baseline unexpectedly fast: {sequential_elapsed:?}"
+        );
+        assert!(
+            concurrent_elapsed < Duration::from_millis(250),
+            "concurrent verification took too long: {concurrent_elapsed:?}"
+        );
+    });
+}
+
+#[test]
+fn verify_imap_and_smtp_fast_imap_failure_cancels_hanging_smtp() {
+    struct DropGuard(Arc<AtomicBool>);
+    impl Drop for DropGuard {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
+
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime.block_on(async {
+        let smtp_dropped = Arc::new(AtomicBool::new(false));
+        let smtp_dropped_guard = smtp_dropped.clone();
+        let logout_called = Arc::new(AtomicBool::new(false));
+        let logout_called_flag = logout_called.clone();
+
+        let start = std::time::Instant::now();
+        let result = verify_imap_and_smtp(
+            async {
+                tokio::time::sleep(Duration::from_millis(15)).await;
+                Err::<(), Error>(Error::Auth)
+            },
+            async move {
+                let _guard = DropGuard(smtp_dropped_guard);
+                std::future::pending::<Result<()>>().await
+            },
+            move |()| {
+                logout_called_flag.store(true, Ordering::SeqCst);
+            },
+        )
+        .await;
+        let elapsed = start.elapsed();
+
+        assert!(matches!(result, Err(Error::Auth)), "got {result:?}");
+        assert!(
+            elapsed < Duration::from_millis(100),
+            "fast IMAP failure should not wait on hanging SMTP: {elapsed:?}"
+        );
+        assert!(
+            smtp_dropped.load(Ordering::SeqCst),
+            "hanging SMTP future should be dropped when IMAP fails"
+        );
+        assert!(!logout_called.load(Ordering::SeqCst));
+    });
+}
+
+#[test]
+fn verify_imap_and_smtp_fast_smtp_failure_waits_for_imap_precedence() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime.block_on(async {
+        // Case 1: SMTP fails fast, IMAP fails later -> IMAP error wins.
+        let logout_called = Arc::new(AtomicBool::new(false));
+        let logout_called_flag = logout_called.clone();
+        let result = verify_imap_and_smtp(
+            async {
+                tokio::time::sleep(Duration::from_millis(60)).await;
+                Err::<(), Error>(Error::Auth)
+            },
+            async {
+                tokio::time::sleep(Duration::from_millis(15)).await;
+                Err(Error::Network("smtp down".into()))
+            },
+            move |()| {
+                logout_called_flag.store(true, Ordering::SeqCst);
+            },
+        )
+        .await;
+        assert!(matches!(result, Err(Error::Auth)), "got {result:?}");
+        assert!(!logout_called.load(Ordering::SeqCst));
+
+        // Case 2: SMTP fails fast, IMAP succeeds later -> logout is spawned and SMTP error is returned.
+        let logout_called = Arc::new(AtomicBool::new(false));
+        let logout_called_flag = logout_called.clone();
+        let result = verify_imap_and_smtp(
+            async {
+                tokio::time::sleep(Duration::from_millis(60)).await;
+                Ok::<_, Error>("imap-conn")
+            },
+            async {
+                tokio::time::sleep(Duration::from_millis(15)).await;
+                Err(Error::Network("smtp down".into()))
+            },
+            move |_| {
+                logout_called_flag.store(true, Ordering::SeqCst);
+            },
+        )
+        .await;
+        assert!(
+            matches!(result, Err(Error::Network(ref msg)) if msg == "smtp down"),
+            "got {result:?}"
+        );
+        assert!(logout_called.load(Ordering::SeqCst));
+
+        // Case 3: IMAP succeeds fast, SMTP fails later -> logout is triggered before SMTP completes.
+        let logout_at = Arc::new(Mutex::new(None));
+        let logout_at_slot = logout_at.clone();
+        let start = std::time::Instant::now();
+        let result = verify_imap_and_smtp(
+            async {
+                tokio::time::sleep(Duration::from_millis(15)).await;
+                Ok::<_, Error>("imap-conn")
+            },
+            async {
+                tokio::time::sleep(Duration::from_millis(80)).await;
+                Err(Error::Network("smtp rejected".into()))
+            },
+            move |_| {
+                *logout_at_slot.lock().unwrap() = Some(start.elapsed());
+            },
+        )
+        .await;
+        let total_elapsed = start.elapsed();
+        assert!(
+            matches!(result, Err(Error::Network(ref msg)) if msg == "smtp rejected"),
+            "got {result:?}"
+        );
+        let logout_elapsed = logout_at.lock().unwrap().expect("logout should run");
+        assert!(
+            logout_elapsed < total_elapsed,
+            "expected logout ({logout_elapsed:?}) to trigger before SMTP finished ({total_elapsed:?})"
+        );
+    });
+}
+
+#[test]
+fn verify_oauth_imap_and_smtp_preserves_refused_sign_in_and_ignores_smtp_server_error() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime.block_on(async {
+        // IMAP Auth error maps via refused_sign_in.
+        let imap_auth_err = verify_oauth_imap_and_smtp(
+            async { Err::<(), Error>(Error::Auth) },
+            async { Ok(()) },
+            "imap.example.com",
+            "smtp.example.com",
+            "alice@example.com",
+            |()| {},
+        )
+        .await;
+        assert!(
+            matches!(
+                imap_auth_err,
+                Err(Error::Server(ref msg))
+                    if msg == "imap.example.com refused the sign-in of alice@example.com"
+            ),
+            "got {imap_auth_err:?}"
+        );
+
+        // SMTP Error::Server(_) is ignored when IMAP succeeds.
+        let logout_called = Arc::new(AtomicBool::new(false));
+        let logout_called_flag = logout_called.clone();
+        let smtp_server_ignored = verify_oauth_imap_and_smtp(
+            async { Ok::<_, Error>("imap-conn") },
+            async { Err(Error::Server("550 relay denied".into())) },
+            "imap.example.com",
+            "smtp.example.com",
+            "alice@example.com",
+            move |_| {
+                logout_called_flag.store(true, Ordering::SeqCst);
+            },
+        )
+        .await;
+        assert!(smtp_server_ignored.is_ok(), "got {smtp_server_ignored:?}");
+        assert!(logout_called.load(Ordering::SeqCst));
+
+        // Non-Server SMTP errors (e.g. Error::Auth) map via refused_sign_in.
+        let smtp_auth_err = verify_oauth_imap_and_smtp(
+            async { Ok::<_, Error>("imap-conn") },
+            async { Err(Error::Auth) },
+            "imap.example.com",
+            "smtp.example.com",
+            "alice@example.com",
+            |_| {},
+        )
+        .await;
+        assert!(
+            matches!(
+                smtp_auth_err,
+                Err(Error::Server(ref msg))
+                    if msg == "smtp.example.com refused the sign-in of alice@example.com"
+            ),
+            "got {smtp_auth_err:?}"
+        );
+
+        // Fast SMTP Auth failure + slower IMAP Auth failure -> IMAP refused_sign_in wins.
+        let both_fail = verify_oauth_imap_and_smtp(
+            async {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                Err::<(), Error>(Error::Auth)
+            },
+            async {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+                Err(Error::Auth)
+            },
+            "imap.example.com",
+            "smtp.example.com",
+            "alice@example.com",
+            |()| {},
+        )
+        .await;
+        assert!(
+            matches!(
+                both_fail,
+                Err(Error::Server(ref msg))
+                    if msg == "imap.example.com refused the sign-in of alice@example.com"
+            ),
+            "got {both_fail:?}"
+        );
+    });
+}
+
+#[test]
+fn verify_imap_and_smtp_background_logout_does_not_block_caller() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime.block_on(async {
+        let logout_finished = Arc::new(Notify::new());
+        let logout_finished_bg = logout_finished.clone();
+
+        let start = std::time::Instant::now();
+        let result = verify_imap_and_smtp(
+            async {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+                Ok::<_, Error>("imap-conn")
+            },
+            async {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+                Ok(())
+            },
+            move |_conn| {
+                tokio::spawn(async move {
+                    tokio::time::sleep(Duration::from_millis(250)).await;
+                    logout_finished_bg.notify_one();
+                });
+            },
+        )
+        .await;
+        let caller_elapsed = start.elapsed();
+
+        assert!(result.is_ok(), "got {result:?}");
+        assert!(
+            caller_elapsed < Duration::from_millis(120),
+            "caller should not wait on 250ms background logout: {caller_elapsed:?}"
+        );
+
+        // Confirm the spawned logout task still completes in the background.
+        tokio::time::timeout(Duration::from_secs(1), logout_finished.notified())
+            .await
+            .expect("background logout task should complete");
+    });
+}
+
+#[test]
+fn verify_test_connection_runs_imap_and_smtp_concurrently() {
+    let fixture = Fixture::new(&[("INBOX", MailboxRole::Inbox)]);
+    fixture._runtime.block_on(async {
+        async fn spawn_delayed_close_listener(delay: Duration) -> u16 {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let port = listener.local_addr().unwrap().port();
+            tokio::spawn(async move {
+                if let Ok((stream, _)) = listener.accept().await {
+                    tokio::time::sleep(delay).await;
+                    drop(stream);
+                }
+            });
+            port
+        }
+
+        let stage_delay = Duration::from_millis(150);
+
+        // Password mode: IMAP connect and SMTP verify run concurrently.
+        let imap_port = spawn_delayed_close_listener(stage_delay).await;
+        let smtp_port = spawn_delayed_close_listener(stage_delay).await;
+        let servers = ServerConfig {
+            imap: mail_model::ServerEndpoint {
+                host: "127.0.0.1".into(),
+                port: imap_port,
+                security: mail_model::Security::Tls,
+            },
+            smtp: mail_model::ServerEndpoint {
+                host: "127.0.0.1".into(),
+                port: smtp_port,
+                security: mail_model::Security::Tls,
+            },
+            username: "alice@example.com".into(),
+            smtp_username: None,
+        };
+        let start = std::time::Instant::now();
+        let password_result = fixture
+            .engine
+            .test_connection("alice@example.com", &servers, Some("s3cr3t"), None)
+            .await;
+        let password_elapsed = start.elapsed();
+
+        println!(
+            "test_connection password mode (2 x 150ms mock stalls): {}ms",
+            password_elapsed.as_millis()
+        );
+        assert_eq!(
+            password_result.imap.status,
+            mail_model::ConnectionStageStatus::Failed
+        );
+        assert_eq!(
+            password_result.smtp.status,
+            mail_model::ConnectionStageStatus::Failed
+        );
+        assert!(
+            !password_result
+                .imap
+                .detail
+                .as_deref()
+                .unwrap_or_default()
+                .contains("s3cr3t")
+        );
+        assert!(
+            !password_result
+                .smtp
+                .detail
+                .as_deref()
+                .unwrap_or_default()
+                .contains("s3cr3t")
+        );
+        assert!(
+            password_elapsed < Duration::from_millis(260),
+            "password test_connection should run stages concurrently: {password_elapsed:?}"
+        );
+
+        // OAuth/probe mode: IMAP oauth_configuration and SMTP probe run concurrently.
+        let imap_port = spawn_delayed_close_listener(stage_delay).await;
+        let smtp_port = spawn_delayed_close_listener(stage_delay).await;
+        let oauth_servers = ServerConfig {
+            imap: mail_model::ServerEndpoint {
+                host: "127.0.0.1".into(),
+                port: imap_port,
+                security: mail_model::Security::Tls,
+            },
+            smtp: mail_model::ServerEndpoint {
+                host: "127.0.0.1".into(),
+                port: smtp_port,
+                security: mail_model::Security::Tls,
+            },
+            username: "alice@example.com".into(),
+            smtp_username: None,
+        };
+        let start = std::time::Instant::now();
+        let oauth_result = fixture
+            .engine
+            .test_connection("alice@example.com", &oauth_servers, None, None)
+            .await;
+        let oauth_elapsed = start.elapsed();
+
+        println!(
+            "test_connection oauth/probe mode (2 x 150ms mock stalls): {}ms",
+            oauth_elapsed.as_millis()
+        );
+        assert_eq!(
+            oauth_result.imap.status,
+            mail_model::ConnectionStageStatus::Failed
+        );
+        assert_eq!(
+            oauth_result.smtp.status,
+            mail_model::ConnectionStageStatus::Failed
+        );
+        assert!(
+            oauth_elapsed < Duration::from_millis(260),
+            "oauth test_connection should run stages concurrently: {oauth_elapsed:?}"
+        );
+    });
+}

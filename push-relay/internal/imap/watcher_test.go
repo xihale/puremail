@@ -285,7 +285,7 @@ func TestRedactingDebugWriterScrubsCredentials(t *testing.T) {
 
 func TestJitterHelpersRespectBounds(t *testing.T) {
 	// Reconnect backoff: equal jitter in [base/2, base], capped at maxCap.
-	for _, r := range []float64{-0.5, 0.0, 0.25, 0.5, 0.9999, 1.5, math.NaN()} {
+	for _, r := range []float64{-0.5, 0.0, 0.25, 0.5, 0.999999, 1.5, math.NaN()} {
 		fn := func() float64 { return r }
 		d := jitterBackoff(2*time.Second, 60*time.Second, fn)
 		if d < 1*time.Second || d > 2*time.Second {
@@ -296,10 +296,16 @@ func TestJitterHelpersRespectBounds(t *testing.T) {
 			t.Fatalf("jitterBackoff(120s, 60s, r=%v) = %v, want [30s, 60s]", r, dCap)
 		}
 
-		// IDLE refresh: downward jitter in [0.75*interval, interval], strictly <= 30s.
-		dr := jitterIdleRefresh(defaultIdleRefresh, fn)
-		if dr < 22500*time.Millisecond || dr > defaultIdleRefresh {
-			t.Fatalf("jitterIdleRefresh(30s, r=%v) = %v, want [22.5s, 30s]", r, dr)
+		// Standard IDLE refresh: downward jitter in [7m30s, 10m].
+		drStd := jitterIdleRefresh(defaultIdleRefresh, fn)
+		if drStd < 7*time.Minute+30*time.Second || drStd > defaultIdleRefresh {
+			t.Fatalf("jitterIdleRefresh(10m, r=%v) = %v, want [7m30s, 10m]", r, drStd)
+		}
+
+		// Short IDLE refresh (QQ Mail): downward jitter in [22.5s, 30s], strictly <= 30s.
+		drShort := jitterIdleRefresh(defaultShortIdleRefresh, fn)
+		if drShort < 22500*time.Millisecond || drShort > defaultShortIdleRefresh {
+			t.Fatalf("jitterIdleRefresh(30s, r=%v) = %v, want [22.5s, 30s]", r, drShort)
 		}
 
 		// Poll interval: symmetric jitter in [0.80*interval, 1.20*interval].
@@ -311,7 +317,8 @@ func TestJitterHelpersRespectBounds(t *testing.T) {
 
 	// Default concurrency-safe random source produces distinct values across samples.
 	seenBackoff := make(map[time.Duration]struct{})
-	seenRefresh := make(map[time.Duration]struct{})
+	seenRefreshStd := make(map[time.Duration]struct{})
+	seenRefreshShort := make(map[time.Duration]struct{})
 	seenPoll := make(map[time.Duration]struct{})
 	for range 32 {
 		b := jitterBackoff(2*time.Second, 60*time.Second, nil)
@@ -320,11 +327,17 @@ func TestJitterHelpersRespectBounds(t *testing.T) {
 		}
 		seenBackoff[b] = struct{}{}
 
-		rf := jitterIdleRefresh(defaultIdleRefresh, nil)
-		if rf < 22500*time.Millisecond || rf > defaultIdleRefresh {
-			t.Fatalf("default jitterIdleRefresh out of range: %v", rf)
+		rfStd := jitterIdleRefresh(defaultIdleRefresh, nil)
+		if rfStd < 7*time.Minute+30*time.Second || rfStd > defaultIdleRefresh {
+			t.Fatalf("default standard jitterIdleRefresh out of range: %v", rfStd)
 		}
-		seenRefresh[rf] = struct{}{}
+		seenRefreshStd[rfStd] = struct{}{}
+
+		rfShort := jitterIdleRefresh(defaultShortIdleRefresh, nil)
+		if rfShort < 22500*time.Millisecond || rfShort > defaultShortIdleRefresh {
+			t.Fatalf("default short jitterIdleRefresh out of range: %v", rfShort)
+		}
+		seenRefreshShort[rfShort] = struct{}{}
 
 		pl := jitterPollInterval(defaultPollInterval, nil)
 		if pl < 12*time.Second || pl > 18*time.Second {
@@ -332,9 +345,9 @@ func TestJitterHelpersRespectBounds(t *testing.T) {
 		}
 		seenPoll[pl] = struct{}{}
 	}
-	if len(seenBackoff) < 8 || len(seenRefresh) < 8 || len(seenPoll) < 8 {
-		t.Fatalf("expected varied jitter values, got unique counts backoff=%d refresh=%d poll=%d",
-			len(seenBackoff), len(seenRefresh), len(seenPoll))
+	if len(seenBackoff) < 8 || len(seenRefreshStd) < 8 || len(seenRefreshShort) < 8 || len(seenPoll) < 8 {
+		t.Fatalf("expected varied jitter values, got unique counts backoff=%d refreshStd=%d refreshShort=%d poll=%d",
+			len(seenBackoff), len(seenRefreshStd), len(seenRefreshShort), len(seenPoll))
 	}
 }
 
@@ -1901,4 +1914,206 @@ func TestSetupPostGreetingSessionCapabilityFallbacks(t *testing.T) {
 			t.Fatalf("setupPostGreetingSession took too long to cancel: %v", elapsed)
 		}
 	})
+}
+
+func TestResolveIdleRefresh(t *testing.T) {
+	if defaultIdleRefresh != 10*time.Minute {
+		t.Fatalf("defaultIdleRefresh = %v, want 10m", defaultIdleRefresh)
+	}
+	if defaultShortIdleRefresh != 30*time.Second {
+		t.Fatalf("defaultShortIdleRefresh = %v, want 30s", defaultShortIdleRefresh)
+	}
+
+	t.Run("default_host_aware_intervals", func(t *testing.T) {
+		w := IDLEWatcher{}
+		shortHosts := []string{
+			"imap.qq.com",
+			"imap.exmail.qq.com",
+			"imap.foxmail.com",
+			"IMAP.QQ.COM",
+			" imap.exmail.qq.com. ",
+			"qq.com",
+			"foxmail.com",
+		}
+		for _, host := range shortHosts {
+			if got := w.resolveIdleRefresh(host); got != 30*time.Second {
+				t.Errorf("resolveIdleRefresh(%q) = %v, want 30s", host, got)
+			}
+		}
+
+		standardHosts := []string{
+			"imap.gmail.com",
+			"imap.fastmail.com",
+			"outlook.office365.com",
+			"notqq.com",
+			"myfoxmail.com",
+			"",
+		}
+		for _, host := range standardHosts {
+			if got := w.resolveIdleRefresh(host); got != 10*time.Minute {
+				t.Errorf("resolveIdleRefresh(%q) = %v, want 10m", host, got)
+			}
+		}
+	})
+
+	t.Run("custom_short_idle_hosts_and_intervals", func(t *testing.T) {
+		w := IDLEWatcher{
+			IdleRefresh:      12 * time.Minute,
+			ShortIdleRefresh: 20 * time.Second,
+			ShortIdleHosts:   []string{"mail.custom.example", "*.corp.local"},
+		}
+		cases := []struct {
+			host string
+			want time.Duration
+		}{
+			{"imap.qq.com", 20 * time.Second},
+			{"imap.exmail.qq.com", 20 * time.Second},
+			{"imap.foxmail.com", 20 * time.Second},
+			{"mail.custom.example", 20 * time.Second},
+			{"imap.corp.local", 20 * time.Second},
+			{"imap.gmail.com", 12 * time.Minute},
+			{"imap.fastmail.com", 12 * time.Minute},
+		}
+		for _, tc := range cases {
+			if got := w.resolveIdleRefresh(tc.host); got != tc.want {
+				t.Errorf("resolveIdleRefresh(%q) = %v, want %v", tc.host, got, tc.want)
+			}
+		}
+	})
+
+	t.Run("custom_short_hosts_with_default_intervals", func(t *testing.T) {
+		w := IDLEWatcher{
+			ShortIdleHosts: []string{"custom.nonpush.example"},
+		}
+		if got := w.resolveIdleRefresh("imap.custom.nonpush.example"); got != 30*time.Second {
+			t.Fatalf("resolveIdleRefresh(custom) = %v, want 30s", got)
+		}
+		if got := w.resolveIdleRefresh("imap.qq.com"); got != 30*time.Second {
+			t.Fatalf("resolveIdleRefresh(imap.qq.com) = %v, want 30s", got)
+		}
+		if got := w.resolveIdleRefresh("imap.gmail.com"); got != 10*time.Minute {
+			t.Fatalf("resolveIdleRefresh(imap.gmail.com) = %v, want 10m", got)
+		}
+	})
+
+	t.Run("explicit_idle_refresh_without_short_overrides_preserved", func(t *testing.T) {
+		w := IDLEWatcher{IdleRefresh: 45 * time.Second}
+		for _, host := range []string{"imap.gmail.com", "imap.qq.com", "imap.foxmail.com"} {
+			if got := w.resolveIdleRefresh(host); got != 45*time.Second {
+				t.Errorf("explicit IdleRefresh: resolveIdleRefresh(%q) = %v, want 45s", host, got)
+			}
+		}
+	})
+
+	t.Run("watch_passes_resolved_interval_to_session", func(t *testing.T) {
+		for _, tc := range []struct {
+			host string
+			want time.Duration
+		}{
+			{"imap.qq.com", 30 * time.Second},
+			{"imap.gmail.com", 10 * time.Minute},
+		} {
+			ctx, cancel := context.WithCancel(context.Background())
+			var gotInterval time.Duration
+			w := IDLEWatcher{
+				sessionFunc: func(
+					_ context.Context,
+					_ AccountSpec,
+					_ string,
+					_ int,
+					refreshInterval time.Duration,
+					_ time.Duration,
+					_ *mailboxState,
+					_ WakeupHandler,
+				) (bool, error) {
+					gotInterval = refreshInterval
+					cancel()
+					return true, context.Canceled
+				},
+			}
+			if err := w.Watch(ctx, AccountSpec{AccountID: "acc", Host: tc.host, TLSMode: "tls"}, nil); err != nil {
+				t.Fatalf("Watch(%s): %v", tc.host, err)
+			}
+			if gotInterval != tc.want {
+				t.Errorf("Watch(%s) passed refreshInterval=%v, want %v", tc.host, gotInterval, tc.want)
+			}
+		}
+	})
+}
+
+func TestIdleRefreshSteadyStateReduction(t *testing.T) {
+	// Scale real intervals by 1/1200 (10m -> 500ms, 30s -> 25ms) over a fixed 520ms window
+	// using deterministic midpoint jitter (r=0.5 => 0.875*interval, matching the 525s vs 26.25s mean).
+	const (
+		scale  = 1200
+		window = 520 * time.Millisecond
+	)
+
+	w := IDLEWatcher{
+		RandFloat64: func() float64 { return 0.5 },
+	}
+
+	if ratio := defaultIdleRefresh / defaultShortIdleRefresh; ratio != 20 {
+		t.Fatalf("expected 20x ratio between defaultIdleRefresh (%v) and defaultShortIdleRefresh (%v), got %dx",
+			defaultIdleRefresh, defaultShortIdleRefresh, ratio)
+	}
+
+	measure := func(refreshInterval time.Duration) (cycles int, totalCmds int) {
+		client, abort, getEvents, closeSrv := startPipeIMAPServer(t)
+		defer closeSrv()
+
+		ctx, cancel := context.WithTimeout(context.Background(), window)
+		defer cancel()
+
+		updates := make(chan uint32, 4)
+		state := &mailboxState{}
+		_, _ = w.runIdleLoop(ctx, client, abort, "INBOX", refreshInterval, updates, state, func(uint32) {})
+
+		for _, ev := range getEvents() {
+			totalCmds++
+			// Count refresh cycles via STATUS (sent once per refresh after DONE+NOOP,
+			// excluding the final graceful-shutdown DONE on ctx.Done()).
+			if ev.cmd == "STATUS" {
+				cycles++
+			}
+		}
+		return cycles, totalCmds
+	}
+
+	var (
+		beforeStdCycles, beforeStdCmds int
+		afterStdCycles, afterStdCmds   int
+		afterQQCycles, afterQQCmds     int
+		wg                             sync.WaitGroup
+	)
+	wg.Go(func() {
+		beforeStdCycles, beforeStdCmds = measure(defaultShortIdleRefresh / scale)
+	})
+	wg.Go(func() {
+		afterStdCycles, afterStdCmds = measure(w.resolveIdleRefresh("imap.gmail.com") / scale)
+	})
+	wg.Go(func() {
+		afterQQCycles, afterQQCmds = measure(w.resolveIdleRefresh("imap.qq.com") / scale)
+	})
+	wg.Wait()
+
+	t.Logf("steady-state scaled window=%v (1/%dx): before(30s global)=%d cycles/%d cmds, after(gmail 10m)=%d cycles/%d cmds, after(qq 30s)=%d cycles/%d cmds",
+		window, scale, beforeStdCycles, beforeStdCmds, afterStdCycles, afterStdCmds, afterQQCycles, afterQQCmds)
+
+	if afterStdCycles != 1 {
+		t.Fatalf("expected standard host (imap.gmail.com) to perform 1 refresh cycle in %v, got %d (cmds=%d)",
+			window, afterStdCycles, afterStdCmds)
+	}
+	if beforeStdCycles < 15 {
+		t.Fatalf("expected before (30s global) to perform >=15 refresh cycles in %v, got %d (cmds=%d)",
+			window, beforeStdCycles, beforeStdCmds)
+	}
+	if afterQQCycles < 15 {
+		t.Fatalf("expected QQ Mail (imap.qq.com) to stay at 30s rate (>=15 refresh cycles in %v), got %d (cmds=%d)",
+			window, afterQQCycles, afterQQCmds)
+	}
+	if beforeStdCmds/afterStdCmds < 10 {
+		t.Fatalf("expected major command reduction for standard host: before=%d cmds, after=%d cmds",
+			beforeStdCmds, afterStdCmds)
+	}
 }
