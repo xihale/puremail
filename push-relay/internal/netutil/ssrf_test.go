@@ -683,6 +683,41 @@ func TestSafeDialerHappyEyeballsConcurrencyBound(t *testing.T) {
 	}
 }
 
+func TestDialStaggeredEdgeCases(t *testing.T) {
+	t.Run("nil dialFn returns error", func(t *testing.T) {
+		_, err := DialStaggered(context.Background(), []netip.Addr{netip.MustParseAddr("1.1.1.1")}, true, 0, nil)
+		if err == nil {
+			t.Fatal("expected error for nil dialFn")
+		}
+	})
+
+	t.Run("empty candidates returns error", func(t *testing.T) {
+		_, err := DialStaggered(context.Background(), nil, true, 0, func(context.Context, netip.Addr) (net.Conn, error) {
+			t.Fatal("dialFn should not be called for empty candidates")
+			return nil, nil
+		})
+		if err == nil {
+			t.Fatal("expected error for empty candidates")
+		}
+	})
+
+	t.Run("pre-canceled context does not invoke dialFn", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		var called atomic.Bool
+		_, err := DialStaggered(ctx, []netip.Addr{netip.MustParseAddr("1.1.1.1"), netip.MustParseAddr("8.8.8.8")}, true, 0, func(context.Context, netip.Addr) (net.Conn, error) {
+			called.Store(true)
+			return nil, nil
+		})
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected context.Canceled, got %v", err)
+		}
+		if called.Load() {
+			t.Fatal("dialFn should not be called when context is already canceled")
+		}
+	})
+}
+
 func BenchmarkSafeDialerBlackholedPrimaryFailover(b *testing.B) {
 	blackholedV4 := netip.MustParseAddr("1.1.1.1")
 	healthyV6 := netip.MustParseAddr("2606:4700:4700::1111")
