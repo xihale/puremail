@@ -58,6 +58,7 @@ import top.xihale.puremail.data.PermanentDeleteReason
 import top.xihale.puremail.data.SettingsRepository
 import top.xihale.puremail.data.SwipeAction
 import top.xihale.puremail.data.UndoEntry
+import top.xihale.puremail.data.UndoManager
 import top.xihale.puremail.data.UserSettings
 import top.xihale.puremail.data.cache.CacheManager
 import top.xihale.puremail.util.UserFacingErrorMapper
@@ -166,6 +167,7 @@ class MailboxViewModel(
         val category: Category?,
         val filter: ThreadFilter,
         val burstConfig: BurstBundleConfig,
+        val conversationView: Boolean,
     )
 
     private val _uiState = MutableStateFlow(MailboxUiState(scope = initialScope))
@@ -392,6 +394,7 @@ class MailboxViewModel(
                         it.filterCriteria,
                         it.categoriesEnabled,
                         it.unbundledStreams,
+                        it.conversationView,
                     )
                 }.distinctUntilChanged()
                 .drop(1)
@@ -409,12 +412,14 @@ class MailboxViewModel(
         val initialFilter = currentThreadFilter()
         val initialCategory = activeCategoryOrNull()
         val initialBurstConfig = currentBurstConfig()
+        val initialConversationView = isConversationView()
         val cachedInitial =
             mailRepository.getCachedInboxListPage(
                 scope = initialScope,
                 filter = initialFilter,
                 category = initialCategory,
                 burstConfig = initialBurstConfig,
+                groupByThread = initialConversationView,
             )
         if (cachedInitial != null) {
             val flattened = flattenDisplayItems(cachedInitial.items)
@@ -424,6 +429,7 @@ class MailboxViewModel(
                     category = initialCategory,
                     filter = initialFilter,
                     burstConfig = initialBurstConfig,
+                    conversationView = initialConversationView,
                 )
             lastObservedCursor = cachedInitial.nextCursor
             hasLoadedAdditionalPages = false
@@ -451,6 +457,7 @@ class MailboxViewModel(
                     filter = initialFilter,
                     category = initialCategory,
                     expectedGeneration = scopeGeneration,
+                    groupByThread = initialConversationView,
                 )
             }
         } else {
@@ -463,6 +470,7 @@ class MailboxViewModel(
         filter: ThreadFilter,
         category: Category?,
         expectedGeneration: Long,
+        groupByThread: Boolean = isConversationView(),
     ) {
         viewModelScope.launch {
             val pinned =
@@ -471,6 +479,7 @@ class MailboxViewModel(
                         scope = scope,
                         filter = filter,
                         category = category,
+                        groupByThread = groupByThread,
                     )
                 }.getOrNull() ?: return@launch
             if (scopeGeneration != expectedGeneration) return@launch
@@ -580,12 +589,14 @@ class MailboxViewModel(
         prefetchJob = null
         val nextCategory = activeCategoryFor(scope, category)
         val nextFilter = currentThreadFilter()
+        val conversationView = isConversationView()
         val cached =
             mailRepository.getCachedInboxListPage(
                 scope = scope,
                 filter = nextFilter,
                 category = nextCategory,
                 burstConfig = currentBurstConfig(),
+                groupByThread = conversationView,
             )
         val cachedThreads = cached?.let { flattenDisplayItems(it.items) }
         lastLoadedSnapshotKey =
@@ -595,6 +606,7 @@ class MailboxViewModel(
                     category = nextCategory,
                     filter = nextFilter,
                     burstConfig = currentBurstConfig(),
+                    conversationView = conversationView,
                 )
             } else {
                 null
@@ -786,6 +798,7 @@ class MailboxViewModel(
                     val filter = currentThreadFilter()
                     val category = activeCategoryOrNull()
                     val burstConfig = currentBurstConfig()
+                    val conversationView = isConversationView()
                     val result =
                         runSuspendCatching {
                             mailRepository.listInboxItems(
@@ -795,6 +808,7 @@ class MailboxViewModel(
                                 cursor = cursor,
                                 limit = DEFAULT_PAGE_SIZE,
                                 burstConfig = burstConfig,
+                                groupByThread = conversationView,
                             )
                         }
                     if (scopeGeneration != expectedGeneration) return@launch
@@ -971,6 +985,7 @@ class MailboxViewModel(
                     val filter = currentThreadFilter()
                     val category = activeCategoryOrNull()
                     val burstConfig = currentBurstConfig()
+                    val conversationView = isConversationView()
                     val pageResult =
                         runSuspendCatching {
                             mailRepository.listInboxItems(
@@ -980,6 +995,7 @@ class MailboxViewModel(
                                 cursor = tailCursor,
                                 limit = DEFAULT_PAGE_SIZE,
                                 burstConfig = burstConfig,
+                                groupByThread = conversationView,
                             )
                         }
                     if (scopeGeneration != expectedGeneration) return@launch
@@ -1106,12 +1122,14 @@ class MailboxViewModel(
         val filter = currentThreadFilter()
         val category = activeCategoryOrNull()
         val burstConfig = currentBurstConfig()
+        val conversationView = isConversationView()
         val snapshotKey =
             LoadedListSnapshotKey(
                 scope = targetScope,
                 category = category,
                 filter = filter,
                 burstConfig = burstConfig,
+                conversationView = conversationView,
             )
         val shouldReset = resetToHead || lastLoadedSnapshotKey != snapshotKey
         try {
@@ -1126,6 +1144,7 @@ class MailboxViewModel(
                                         scope = targetScope,
                                         filter = filter,
                                         category = category,
+                                        groupByThread = conversationView,
                                     )
                                 } else {
                                     emptyList()
@@ -1147,6 +1166,7 @@ class MailboxViewModel(
                                         cursor = null,
                                         limit = DEFAULT_PAGE_SIZE,
                                         burstConfig = burstConfig,
+                                        groupByThread = conversationView,
                                     )
                                 }
                             }
@@ -1970,6 +1990,116 @@ class MailboxViewModel(
         }
     }
 
+    private fun isConversationView(): Boolean = settingsRepository.settings.value.conversationView
+
+    private suspend fun moveRowTargetsWithUndo(
+        targets: List<ThreadSummary>,
+        destination: Destination,
+        undoMessage: String? = null,
+        holdMs: Int = UndoManager.DEFAULT_HOLD_MS.toInt(),
+    ) {
+        if (targets.isEmpty()) return
+        if (isConversationView()) {
+            if (targets.size == 1) {
+                val single = targets.first()
+                if (undoMessage != null) {
+                    mailRepository.moveThreadWithUndo(
+                        mailboxId = single.mailboxId,
+                        threadId = single.threadId,
+                        destination = destination,
+                        undoMessage = undoMessage,
+                        holdMs = holdMs,
+                    )
+                } else {
+                    mailRepository.moveThreadWithUndo(
+                        mailboxId = single.mailboxId,
+                        threadId = single.threadId,
+                        destination = destination,
+                        holdMs = holdMs,
+                    )
+                }
+            } else {
+                if (undoMessage != null) {
+                    mailRepository.moveThreadsWithUndo(
+                        threads = targets,
+                        destination = destination,
+                        undoMessage = undoMessage,
+                        holdMs = holdMs,
+                    )
+                } else {
+                    mailRepository.moveThreadsWithUndo(
+                        threads = targets,
+                        destination = destination,
+                        holdMs = holdMs,
+                    )
+                }
+            }
+        } else {
+            if (targets.size == 1) {
+                val single = targets.first()
+                if (undoMessage != null) {
+                    mailRepository.moveEmailsWithUndo(
+                        emailIds = listOf(single.latest.id),
+                        fromMailboxId = single.mailboxId,
+                        destination = destination,
+                        undoMessage = undoMessage,
+                        holdMs = holdMs,
+                    )
+                } else {
+                    mailRepository.moveEmailsWithUndo(
+                        emailIds = listOf(single.latest.id),
+                        fromMailboxId = single.mailboxId,
+                        destination = destination,
+                        holdMs = holdMs,
+                    )
+                }
+            } else {
+                val grouped =
+                    targets
+                        .groupBy { it.mailboxId }
+                        .mapValues { (_, list) -> list.map { it.latest.id }.distinct() }
+                if (undoMessage != null) {
+                    mailRepository.moveEmailGroupsWithUndo(
+                        emailIdsByMailbox = grouped,
+                        destination = destination,
+                        undoMessage = undoMessage,
+                        holdMs = holdMs,
+                    )
+                } else {
+                    mailRepository.moveEmailGroupsWithUndo(
+                        emailIdsByMailbox = grouped,
+                        destination = destination,
+                        holdMs = holdMs,
+                    )
+                }
+            }
+        }
+    }
+
+    private suspend fun setRowTargetsKeywordsWithUndo(
+        targets: List<ThreadSummary>,
+        add: List<Keyword> = emptyList(),
+        remove: List<Keyword> = emptyList(),
+        undoMessage: String,
+    ) {
+        if (targets.isEmpty()) return
+        if (isConversationView()) {
+            mailRepository.setThreadsKeywordsWithUndo(
+                threads = targets,
+                add = add,
+                remove = remove,
+                undoMessage = undoMessage,
+            )
+        } else {
+            mailRepository.setEmailsKeywordsWithUndo(
+                emailIds = targets.map { it.latest.id }.distinct(),
+                add = add,
+                remove = remove,
+                undoMessage = undoMessage,
+            )
+        }
+    }
+
     private fun isMailboxJunk(mailboxId: String): Boolean = mailboxes.value.firstOrNull { it.id == mailboxId }?.role == MailboxRole.JUNK
 
     fun archiveThread(
@@ -1978,9 +2108,8 @@ class MailboxViewModel(
     ) {
         viewModelScope.launch {
             runSuspendCatching {
-                mailRepository.moveThreadWithUndo(
-                    mailboxId = thread.mailboxId,
-                    threadId = thread.threadId,
+                moveRowTargetsWithUndo(
+                    targets = listOf(thread),
                     destination = Destination.Archive,
                     undoMessage = undoMessage,
                 )
@@ -2031,23 +2160,12 @@ class MailboxViewModel(
                 ?: if (targets.size == 1) "Deleted forever" else "${targets.size} conversations deleted forever"
         viewModelScope.launch {
             runSuspendCatching {
-                if (targets.size == 1) {
-                    val single = targets.first()
-                    mailRepository.moveThreadWithUndo(
-                        mailboxId = single.mailboxId,
-                        threadId = single.threadId,
-                        destination = Destination.PermanentDelete,
-                        undoMessage = resolvedMessage,
-                        holdMs = 0,
-                    )
-                } else {
-                    mailRepository.moveThreadsWithUndo(
-                        threads = targets,
-                        destination = Destination.PermanentDelete,
-                        undoMessage = resolvedMessage,
-                        holdMs = 0,
-                    )
-                }
+                moveRowTargetsWithUndo(
+                    targets = targets,
+                    destination = Destination.PermanentDelete,
+                    undoMessage = resolvedMessage,
+                    holdMs = 0,
+                )
             }.onSuccess {
                 removeThreadsLocally(targets.mapTo(HashSet()) { it.key })
                 requestSoftReload()
@@ -2075,9 +2193,8 @@ class MailboxViewModel(
         }
         viewModelScope.launch {
             runSuspendCatching {
-                mailRepository.moveThreadWithUndo(
-                    mailboxId = thread.mailboxId,
-                    threadId = thread.threadId,
+                moveRowTargetsWithUndo(
+                    targets = listOf(thread),
                     destination = Destination.Trash,
                     undoMessage = undoMessage,
                 )
@@ -2094,9 +2211,8 @@ class MailboxViewModel(
     ) {
         viewModelScope.launch {
             runSuspendCatching {
-                mailRepository.moveThreadWithUndo(
-                    mailboxId = thread.mailboxId,
-                    threadId = thread.threadId,
+                moveRowTargetsWithUndo(
+                    targets = listOf(thread),
                     destination = Destination.Junk,
                     undoMessage = undoMessage,
                 )
@@ -2113,9 +2229,8 @@ class MailboxViewModel(
     ) {
         viewModelScope.launch {
             runSuspendCatching {
-                mailRepository.moveThreadWithUndo(
-                    mailboxId = thread.mailboxId,
-                    threadId = thread.threadId,
+                moveRowTargetsWithUndo(
+                    targets = listOf(thread),
                     destination = Destination.Inbox,
                     undoMessage = undoMessage,
                 )
@@ -2132,17 +2247,32 @@ class MailboxViewModel(
     ) {
         viewModelScope.launch {
             runSuspendCatching {
-                if (markRead) {
-                    mailRepository.setThreadKeywords(
-                        mailboxId = thread.mailboxId,
-                        threadId = thread.threadId,
-                        add = listOf(Keyword.SEEN),
-                    )
+                if (isConversationView()) {
+                    if (markRead) {
+                        mailRepository.setThreadKeywords(
+                            mailboxId = thread.mailboxId,
+                            threadId = thread.threadId,
+                            add = listOf(Keyword.SEEN),
+                        )
+                    } else {
+                        mailRepository.markThreadUnreadWithUndo(
+                            mailboxId = thread.mailboxId,
+                            threadId = thread.threadId,
+                        )
+                    }
                 } else {
-                    mailRepository.markThreadUnreadWithUndo(
-                        mailboxId = thread.mailboxId,
-                        threadId = thread.threadId,
-                    )
+                    if (markRead) {
+                        mailRepository.setKeywords(
+                            emailIds = listOf(thread.latest.id),
+                            add = listOf(Keyword.SEEN),
+                        )
+                    } else {
+                        mailRepository.setEmailsKeywordsWithUndo(
+                            emailIds = listOf(thread.latest.id),
+                            remove = listOf(Keyword.SEEN),
+                            undoMessage = "Marked as unread",
+                        )
+                    }
                 }
             }.onSuccess {
                 updateThreadsLocally(setOf(thread.key)) { t ->
@@ -2156,17 +2286,20 @@ class MailboxViewModel(
     fun toggleFlag(thread: ThreadSummary) {
         viewModelScope.launch {
             runSuspendCatching {
-                if (thread.isFlagged) {
+                val add = if (thread.isFlagged) emptyList() else listOf(Keyword.FLAGGED)
+                val remove = if (thread.isFlagged) listOf(Keyword.FLAGGED) else emptyList()
+                if (isConversationView()) {
                     mailRepository.setThreadKeywords(
                         mailboxId = thread.mailboxId,
                         threadId = thread.threadId,
-                        remove = listOf(Keyword.FLAGGED),
+                        add = add,
+                        remove = remove,
                     )
                 } else {
-                    mailRepository.setThreadKeywords(
-                        mailboxId = thread.mailboxId,
-                        threadId = thread.threadId,
-                        add = listOf(Keyword.FLAGGED),
+                    mailRepository.setKeywords(
+                        emailIds = listOf(thread.latest.id),
+                        add = add,
+                        remove = remove,
                     )
                 }
             }.onSuccess {
@@ -2340,8 +2473,8 @@ class MailboxViewModel(
         val snapshot = applyOptimisticPinChange(listOf(thread), shouldPin)
         viewModelScope.launch {
             runSuspendCatching {
-                mailRepository.setThreadsKeywordsWithUndo(
-                    threads = listOf(thread),
+                setRowTargetsKeywordsWithUndo(
+                    targets = listOf(thread),
                     add = if (shouldPin) listOf(Keyword.PINNED) else emptyList(),
                     remove = if (shouldPin) emptyList() else listOf(Keyword.PINNED),
                     undoMessage = undoMessage,
@@ -2444,8 +2577,8 @@ class MailboxViewModel(
         clearSelection()
         viewModelScope.launch {
             runSuspendCatching {
-                mailRepository.moveThreadsWithUndo(
-                    threads = selected,
+                moveRowTargetsWithUndo(
+                    targets = selected,
                     destination = Destination.Archive,
                     undoMessage = resolvedUndoMessage,
                 )
@@ -2481,8 +2614,8 @@ class MailboxViewModel(
         clearSelection()
         viewModelScope.launch {
             runSuspendCatching {
-                mailRepository.moveThreadsWithUndo(
-                    threads = selected,
+                moveRowTargetsWithUndo(
+                    targets = selected,
                     destination = Destination.Trash,
                     undoMessage = resolvedUndoMessage,
                 )
@@ -2504,8 +2637,8 @@ class MailboxViewModel(
         clearSelection()
         viewModelScope.launch {
             runSuspendCatching {
-                mailRepository.moveThreadsWithUndo(
-                    threads = selected,
+                moveRowTargetsWithUndo(
+                    targets = selected,
                     destination = Destination.Junk,
                     undoMessage = resolvedUndoMessage,
                 )
@@ -2527,8 +2660,8 @@ class MailboxViewModel(
         clearSelection()
         viewModelScope.launch {
             runSuspendCatching {
-                mailRepository.moveThreadsWithUndo(
-                    threads = selected,
+                moveRowTargetsWithUndo(
+                    targets = selected,
                     destination = Destination.Inbox,
                     undoMessage = resolvedUndoMessage,
                 )
@@ -2555,8 +2688,8 @@ class MailboxViewModel(
         clearSelection()
         viewModelScope.launch {
             runSuspendCatching {
-                mailRepository.setThreadsKeywordsWithUndo(
-                    threads = selected,
+                setRowTargetsKeywordsWithUndo(
+                    targets = selected,
                     add = if (markRead) listOf(Keyword.SEEN) else emptyList(),
                     remove = if (markRead) emptyList() else listOf(Keyword.SEEN),
                     undoMessage = resolvedUndoMessage,
@@ -2586,8 +2719,8 @@ class MailboxViewModel(
         clearSelection()
         viewModelScope.launch {
             runSuspendCatching {
-                mailRepository.setThreadsKeywordsWithUndo(
-                    threads = selected,
+                setRowTargetsKeywordsWithUndo(
+                    targets = selected,
                     add = if (shouldFlag) listOf(Keyword.FLAGGED) else emptyList(),
                     remove = if (shouldFlag) emptyList() else listOf(Keyword.FLAGGED),
                     undoMessage = resolvedUndoMessage,
@@ -2619,8 +2752,8 @@ class MailboxViewModel(
         clearSelection()
         viewModelScope.launch {
             runSuspendCatching {
-                mailRepository.setThreadsKeywordsWithUndo(
-                    threads = selected,
+                setRowTargetsKeywordsWithUndo(
+                    targets = selected,
                     add = if (shouldPin) listOf(Keyword.PINNED) else emptyList(),
                     remove = if (shouldPin) emptyList() else listOf(Keyword.PINNED),
                     undoMessage = resolvedUndoMessage,
@@ -2780,18 +2913,11 @@ class MailboxViewModel(
         val resolvedUndoMessage = undoMessage?.invoke(targets.size)
         viewModelScope.launch {
             runSuspendCatching {
-                if (resolvedUndoMessage != null) {
-                    mailRepository.moveThreadsWithUndo(
-                        threads = targets,
-                        destination = destination,
-                        undoMessage = resolvedUndoMessage,
-                    )
-                } else {
-                    mailRepository.moveThreadsWithUndo(
-                        threads = targets,
-                        destination = destination,
-                    )
-                }
+                moveRowTargetsWithUndo(
+                    targets = targets,
+                    destination = destination,
+                    undoMessage = resolvedUndoMessage,
+                )
             }.onSuccess {
                 removeThreadsLocally(targets.mapTo(HashSet()) { it.key })
                 requestSoftReload()
@@ -2861,18 +2987,11 @@ class MailboxViewModel(
             val destination = Destination.Mailbox(created.id)
             val resolvedUndoMessage = undoMessage?.invoke(created, targets.size)
             runSuspendCatching {
-                if (resolvedUndoMessage != null) {
-                    mailRepository.moveThreadsWithUndo(
-                        threads = targets,
-                        destination = destination,
-                        undoMessage = resolvedUndoMessage,
-                    )
-                } else {
-                    mailRepository.moveThreadsWithUndo(
-                        threads = targets,
-                        destination = destination,
-                    )
-                }
+                moveRowTargetsWithUndo(
+                    targets = targets,
+                    destination = destination,
+                    undoMessage = resolvedUndoMessage,
+                )
             }.onSuccess {
                 removeThreadsLocally(targets.mapTo(HashSet()) { it.key })
                 requestSoftReload()

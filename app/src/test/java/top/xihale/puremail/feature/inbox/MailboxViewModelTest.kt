@@ -238,6 +238,7 @@ class MailboxViewModelTest {
                         category: Category?,
                         cursor: String?,
                         limit: Int,
+                        groupByThread: Boolean,
                     ): ThreadPage {
                         listThreadsCalls.incrementAndGet()
                         return delegate.listThreads(scope, filter, category, cursor, limit)
@@ -258,9 +259,10 @@ class MailboxViewModelTest {
                         cursor: String?,
                         limit: Int,
                         config: top.xihale.puremail.core.BurstBundleConfig,
+                        groupByThread: Boolean,
                     ): top.xihale.puremail.core.InboxListPage {
                         pageCalls.incrementAndGet()
-                        return delegate.listInboxItems(scope, filter, category, cursor, limit, config)
+                        return delegate.listInboxItems(scope, filter, category, cursor, limit, config, groupByThread)
                     }
                 }
             val settings = InMemorySettingsRepository()
@@ -334,6 +336,7 @@ class MailboxViewModelTest {
                         category: Category?,
                         cursor: String?,
                         limit: Int,
+                        groupByThread: Boolean,
                     ): ThreadPage {
                         listThreadsCalls.incrementAndGet()
                         return delegate.listThreads(scope, filter, category, cursor, limit)
@@ -1388,6 +1391,7 @@ class MailboxViewModelTest {
                         category: Category?,
                         cursor: String?,
                         limit: Int,
+                        groupByThread: Boolean,
                     ): ThreadPage {
                         if (!(limit == 1 && filter.unread)) {
                             nonProbeListThreadsCalls.incrementAndGet()
@@ -1402,9 +1406,10 @@ class MailboxViewModelTest {
                         cursor: String?,
                         limit: Int,
                         config: top.xihale.puremail.core.BurstBundleConfig,
+                        groupByThread: Boolean,
                     ): top.xihale.puremail.core.InboxListPage {
                         inboxItemCalls.incrementAndGet()
-                        return delegate.listInboxItems(scope, filter, category, cursor, limit, config)
+                        return delegate.listInboxItems(scope, filter, category, cursor, limit, config, groupByThread)
                     }
                 }
             val settings = InMemorySettingsRepository()
@@ -1501,6 +1506,7 @@ class MailboxViewModelTest {
                         cursor: String?,
                         limit: Int,
                         config: BurstBundleConfig,
+                        groupByThread: Boolean,
                     ): InboxListPage {
                         val startOffset = cursor?.toIntOrNull() ?: 0
                         val slice = allThreads.drop(startOffset).take(limit)
@@ -1587,6 +1593,7 @@ class MailboxViewModelTest {
                         cursor: String?,
                         limit: Int,
                         config: BurstBundleConfig,
+                        groupByThread: Boolean,
                     ): InboxListPage {
                         val startOffset = cursor?.toIntOrNull() ?: 0
                         val slice = backingThreads.drop(startOffset).take(limit)
@@ -1686,6 +1693,7 @@ class MailboxViewModelTest {
                         cursor: String?,
                         limit: Int,
                         config: BurstBundleConfig,
+                        groupByThread: Boolean,
                     ): InboxListPage {
                         val startOffset = cursor?.toIntOrNull() ?: 0
                         val slice = backingThreads.drop(startOffset).take(limit)
@@ -1769,6 +1777,7 @@ class MailboxViewModelTest {
                         cursor: String?,
                         limit: Int,
                         config: BurstBundleConfig,
+                        groupByThread: Boolean,
                     ): InboxListPage {
                         val startOffset = cursor?.toIntOrNull() ?: 0
                         val slice = backingThreads.drop(startOffset).take(limit)

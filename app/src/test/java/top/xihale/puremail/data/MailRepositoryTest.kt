@@ -1292,9 +1292,10 @@ class MailRepositoryTest {
                         cursor: String?,
                         limit: Int,
                         config: top.xihale.puremail.core.BurstBundleConfig,
+                        groupByThread: Boolean,
                     ): top.xihale.puremail.core.InboxListPage {
                         listInboxItemsCalls.incrementAndGet()
-                        return delegate.listInboxItems(scope, filter, category, cursor, limit, config)
+                        return delegate.listInboxItems(scope, filter, category, cursor, limit, config, groupByThread)
                     }
                 }
             val secrets = InMemorySecretStore(mapOf("acc-1" to "s1", "acc-2" to "s2"))
@@ -1649,6 +1650,7 @@ class MailRepositoryTest {
                         category: Category?,
                         cursor: String?,
                         limit: Int,
+                        groupByThread: Boolean,
                     ): ThreadPage {
                         listThreadsCalls.incrementAndGet()
                         return delegate.listThreads(scope, filter, category, cursor, limit)
@@ -1661,6 +1663,7 @@ class MailRepositoryTest {
                         cursor: String?,
                         limit: Int,
                         config: BurstBundleConfig,
+                        groupByThread: Boolean,
                     ): InboxListPage {
                         listInboxItemsCalls.incrementAndGet()
                         capturedScope.set(scope)
@@ -1749,6 +1752,7 @@ class MailRepositoryTest {
                         category: Category?,
                         cursor: String?,
                         limit: Int,
+                        groupByThread: Boolean,
                     ): ThreadPage {
                         listThreadsCalls.incrementAndGet()
                         return delegate.listThreads(scope, filter, category, cursor, limit)
@@ -1761,6 +1765,7 @@ class MailRepositoryTest {
                         cursor: String?,
                         limit: Int,
                         config: BurstBundleConfig,
+                        groupByThread: Boolean,
                     ): InboxListPage {
                         listInboxItemsCalls.incrementAndGet()
                         return delegate.listInboxItems(scope, filter, category, cursor, limit, config)

@@ -5706,4 +5706,109 @@ class ComposeViewModelTest {
                     .contains("Brand New Signature"),
             )
         }
+
+    @Test
+    fun `confirmBeforeSending gates dispatch until confirmed and preserves undo send delay`() =
+        runTest(testDispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settings =
+                InMemorySettingsRepository(
+                    UserSettings(
+                        undoSendDelaySeconds = 5,
+                        confirmBeforeSending = true,
+                    ),
+                )
+            val undoManager = UndoManager(backgroundScope)
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, undoManager, backgroundScope)
+            repo.boot()
+            advanceUntilIdle()
+
+            val vm = ComposeViewModel(repo, settings, savedStateHandle = SavedStateHandle())
+            advanceUntilIdle()
+
+            vm.updateRecipientInput(RecipientField.TO, "alice@example.com,")
+            vm.updateSubject("Confirmed hello")
+            vm.updateBody("Please confirm before sending")
+
+            vm.send()
+            runCurrent()
+
+            assertTrue(vm.uiState.value.pendingSendConfirmation)
+            assertEquals(ComposeStatus.Editing, vm.uiState.value.status)
+            assertEquals(0, gateway.sentDrafts.size)
+            assertNull(undoManager.activeEntry.value)
+
+            vm.dismissSendPrompt()
+            runCurrent()
+
+            assertFalse(vm.uiState.value.pendingSendConfirmation)
+            assertEquals(ComposeStatus.Editing, vm.uiState.value.status)
+            assertEquals(0, gateway.sentDrafts.size)
+            assertNull(undoManager.activeEntry.value)
+
+            vm.send()
+            runCurrent()
+            assertTrue(vm.uiState.value.pendingSendConfirmation)
+
+            vm.confirmSendPrompt()
+            runCurrent()
+
+            assertFalse(vm.uiState.value.pendingSendConfirmation)
+            assertEquals(ComposeStatus.Sent, vm.uiState.value.status)
+            assertEquals(0, gateway.sentDrafts.size)
+            assertNotNull(undoManager.activeEntry.value)
+            assertEquals(5_000L, undoManager.activeEntry.value?.holdMs)
+
+            advanceTimeBy(5_001L)
+            runCurrent()
+            assertEquals(1, gateway.sentDrafts.size)
+            assertEquals("Confirmed hello", gateway.sentDrafts.first().subject)
+            assertNull(undoManager.activeEntry.value)
+        }
+
+    @Test
+    fun `confirmBeforeSending runs after forgotten attachment prompt and does not re-trigger it`() =
+        runTest(testDispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settings =
+                InMemorySettingsRepository(
+                    UserSettings(
+                        undoSendDelaySeconds = 0,
+                        confirmBeforeSending = true,
+                    ),
+                )
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+            repo.boot()
+            advanceUntilIdle()
+
+            val vm = ComposeViewModel(repo, settings, savedStateHandle = SavedStateHandle())
+            advanceUntilIdle()
+
+            vm.updateRecipientInput(RecipientField.TO, "alice@example.com,")
+            vm.updateSubject("Report")
+            vm.updateBody("Please see the attached report.")
+
+            vm.send()
+            runCurrent()
+
+            assertEquals(PendingForgottenAttachmentAction.SEND, vm.uiState.value.pendingForgottenAttachmentAction)
+            assertFalse(vm.uiState.value.pendingSendConfirmation)
+            assertEquals(0, gateway.sentDrafts.size)
+
+            vm.confirmForgottenAttachmentPrompt()
+            runCurrent()
+
+            assertNull(vm.uiState.value.pendingForgottenAttachmentAction)
+            assertTrue(vm.uiState.value.pendingSendConfirmation)
+            assertEquals(0, gateway.sentDrafts.size)
+
+            vm.confirmSendPrompt()
+            advanceUntilIdle()
+
+            assertNull(vm.uiState.value.pendingForgottenAttachmentAction)
+            assertFalse(vm.uiState.value.pendingSendConfirmation)
+            assertEquals(ComposeStatus.Queued, vm.uiState.value.status)
+            assertEquals(1, gateway.sentDrafts.size)
+            assertEquals("Report", gateway.sentDrafts.first().subject)
+        }
 }

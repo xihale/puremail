@@ -174,6 +174,7 @@ fun ThreadRow(
     onShowAttachments: (() -> Unit)? = null,
     onCopyVerificationCode: ((String) -> Unit)? = null,
     isPermanentDelete: Boolean = false,
+    showMessageCountBadge: Boolean = true,
 ) {
     val haptics = rememberPureMailHaptics(enabled = hapticsEnabled)
 
@@ -223,6 +224,7 @@ fun ThreadRow(
             onOpenAttachment = onOpenAttachment,
             onShowAttachments = onShowAttachments,
             onCopyVerificationCode = onCopyVerificationCode,
+            showMessageCountBadge = showMessageCountBadge,
             modifier = customActionsModifier,
         )
     }
@@ -251,6 +253,7 @@ private fun ThreadRowContent(
     onOpenAttachment: ((emailId: String, attachment: Attachment) -> Unit)?,
     onShowAttachments: (() -> Unit)?,
     onCopyVerificationCode: ((String) -> Unit)?,
+    showMessageCountBadge: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val haptics = rememberPureMailHaptics(enabled = hapticsEnabled)
@@ -430,7 +433,7 @@ private fun ThreadRowContent(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
-                if (thread.messageCount > 1) {
+                if (showMessageCountBadge && thread.messageCount > 1) {
                     Surface(
                         shape = CircleShape,
                         color = MaterialTheme.colorScheme.surfaceContainerHigh,

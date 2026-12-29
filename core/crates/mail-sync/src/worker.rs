@@ -968,20 +968,20 @@ impl Worker {
         email_id: i64,
     ) -> Result<RenderedBody> {
         enum DirectBodyLookup {
-            Cached(RenderedBody),
+            Cached(Box<RenderedBody>),
             Remote(String, u32, u64),
         }
         let store_for_lookup = store.clone();
         let lookup = run_blocking(move || {
             if let Some(body) = store_for_lookup.body(email_id)? {
-                return Ok(DirectBodyLookup::Cached(body));
+                return Ok(DirectBodyLookup::Cached(Box::new(body)));
             }
             let (remote_name, uid, size) = store_for_lookup.fetch_location_with_size(email_id)?;
             Ok(DirectBodyLookup::Remote(remote_name, uid, size))
         })
         .await?;
         let (remote_name, uid, size) = match lookup {
-            DirectBodyLookup::Cached(body) => return Ok(body),
+            DirectBodyLookup::Cached(body) => return Ok(*body),
             DirectBodyLookup::Remote(remote_name, uid, size) => (remote_name, uid, size),
         };
         let credential = credentials::credential(account, secret, tokens, events).await?;
@@ -2020,20 +2020,20 @@ async fn fetch_body_with<C: BodyFetchClient>(
     threshold_bytes: u64,
 ) -> Result<RenderedBody> {
     enum BodyLookup {
-        Cached(RenderedBody),
+        Cached(Box<RenderedBody>),
         Remote(String, u32, u64),
     }
     let store_for_lookup = store.clone();
     let lookup = run_blocking(move || {
         if let Some(body) = store_for_lookup.body(email_id)? {
-            return Ok(BodyLookup::Cached(body));
+            return Ok(BodyLookup::Cached(Box::new(body)));
         }
         let (remote_name, uid, size) = store_for_lookup.fetch_location_with_size(email_id)?;
         Ok(BodyLookup::Remote(remote_name, uid, size))
     })
     .await?;
     let (remote_name, uid, size) = match lookup {
-        BodyLookup::Cached(body) => return Ok(body),
+        BodyLookup::Cached(body) => return Ok(*body),
         BodyLookup::Remote(remote_name, uid, size) => (remote_name, uid, size),
     };
     let deadline = Instant::now() + BODY_FETCH_TIMEOUT;

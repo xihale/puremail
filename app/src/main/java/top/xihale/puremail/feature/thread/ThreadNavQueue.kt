@@ -13,8 +13,10 @@ import top.xihale.puremail.data.AutoAdvanceBehavior
 data class ThreadQueueItem(
     val threadId: String,
     val mailboxId: String,
+    val focusedEmailId: String? = null,
 ) {
-    val key: String get() = "$mailboxId:$threadId"
+    val key: String
+        get() = if (focusedEmailId != null) "$mailboxId:$threadId:$focusedEmailId" else "$mailboxId:$threadId"
 }
 
 /**
@@ -34,9 +36,17 @@ data class ThreadNavQueue(
         fun single(
             threadId: String,
             mailboxId: String,
+            focusedEmailId: String? = null,
         ): ThreadNavQueue =
             ThreadNavQueue(
-                items = listOf(ThreadQueueItem(threadId = threadId, mailboxId = mailboxId)),
+                items =
+                    listOf(
+                        ThreadQueueItem(
+                            threadId = threadId,
+                            mailboxId = mailboxId,
+                            focusedEmailId = focusedEmailId,
+                        ),
+                    ),
                 initialIndex = 0,
             )
 
@@ -44,15 +54,27 @@ data class ThreadNavQueue(
             items: List<ThreadQueueItem>,
             selectedThreadId: String,
             selectedMailboxId: String,
+            selectedFocusedEmailId: String? = null,
         ): ThreadNavQueue {
             if (items.isEmpty()) {
-                return single(selectedThreadId, selectedMailboxId)
+                return single(selectedThreadId, selectedMailboxId, selectedFocusedEmailId)
             }
             val deduplicated = LinkedHashMap<String, ThreadQueueItem>(items.size)
             for (item in items) {
                 deduplicated.putIfAbsent(item.key, item)
             }
             val ordered = deduplicated.values.toList()
+            if (selectedFocusedEmailId != null) {
+                val focusedExactIndex =
+                    ordered.indexOfFirst {
+                        it.threadId == selectedThreadId &&
+                            it.mailboxId == selectedMailboxId &&
+                            it.focusedEmailId == selectedFocusedEmailId
+                    }
+                if (focusedExactIndex >= 0) {
+                    return ThreadNavQueue(items = ordered, initialIndex = focusedExactIndex)
+                }
+            }
             val exactIndex =
                 ordered.indexOfFirst {
                     it.threadId == selectedThreadId && it.mailboxId == selectedMailboxId
@@ -64,7 +86,7 @@ data class ThreadNavQueue(
             if (threadOnlyIndex >= 0) {
                 return ThreadNavQueue(items = ordered, initialIndex = threadOnlyIndex)
             }
-            return single(selectedThreadId, selectedMailboxId)
+            return single(selectedThreadId, selectedMailboxId, selectedFocusedEmailId)
         }
     }
 }
@@ -160,7 +182,15 @@ internal fun resolveTwoPaneAutoAdvance(
     behavior: AutoAdvanceBehavior,
 ): ThreadQueueItem? {
     if (behavior == AutoAdvanceBehavior.BACK_TO_LIST) return null
-    val queue = liveThreads.map { ThreadQueueItem(threadId = it.threadId, mailboxId = it.mailboxId) }
+    val includeFocusedEmail = removedItem.focusedEmailId != null
+    val queue =
+        liveThreads.map {
+            ThreadQueueItem(
+                threadId = it.threadId,
+                mailboxId = it.mailboxId,
+                focusedEmailId = if (includeFocusedEmail) it.latest.id else null,
+            )
+        }
     val currentIndex = queue.indexOfFirst { it.key == removedItem.key }
     if (currentIndex >= 0) {
         return when (val resolution = resolveAutoAdvance(queue, currentIndex, behavior)) {

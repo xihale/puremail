@@ -403,6 +403,7 @@ class BurstDigestLoadStateTest {
                         cursor: String?,
                         limit: Int,
                         config: BurstBundleConfig,
+                        groupByThread: Boolean,
                     ): InboxListPage {
                         listInboxCalls.incrementAndGet()
                         return delegate.listInboxItems(scope, filter, category, cursor, limit, config)
@@ -586,6 +587,7 @@ class BurstDigestLoadStateTest {
                         category: Category?,
                         cursor: String?,
                         limit: Int,
+                        groupByThread: Boolean,
                     ): ThreadPage {
                         listThreadsCalls.incrementAndGet()
                         return delegate.listThreads(scope, filter, category, cursor, limit)

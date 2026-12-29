@@ -1026,7 +1026,7 @@ external fun uniffi_mail_ffi_fn_method_mailcore_list_accounts(`ptr`: Long,
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_list_blocked_senders(`ptr`: Long,`accountId`: RustBuffer.ByValue,
 ): Long
-external fun uniffi_mail_ffi_fn_method_mailcore_list_inbox_items(`ptr`: Long,`scope`: RustBuffer.ByValue,`filter`: RustBuffer.ByValue,`category`: RustBuffer.ByValue,`cursor`: RustBuffer.ByValue,`limit`: Int,`config`: RustBuffer.ByValue,
+external fun uniffi_mail_ffi_fn_method_mailcore_list_inbox_items(`ptr`: Long,`scope`: RustBuffer.ByValue,`filter`: RustBuffer.ByValue,`category`: RustBuffer.ByValue,`cursor`: RustBuffer.ByValue,`limit`: Int,`config`: RustBuffer.ByValue,`groupByThread`: Byte,
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_list_inbox_rules(`ptr`: Long,`accountId`: RustBuffer.ByValue,
 ): Long
@@ -1034,13 +1034,13 @@ external fun uniffi_mail_ffi_fn_method_mailcore_list_mailboxes(`ptr`: Long,`acco
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_list_outbox(`ptr`: Long,`accountId`: RustBuffer.ByValue,
 ): Long
-external fun uniffi_mail_ffi_fn_method_mailcore_list_pinned_threads(`ptr`: Long,`scope`: RustBuffer.ByValue,`filter`: RustBuffer.ByValue,`category`: RustBuffer.ByValue,
+external fun uniffi_mail_ffi_fn_method_mailcore_list_pinned_threads(`ptr`: Long,`scope`: RustBuffer.ByValue,`filter`: RustBuffer.ByValue,`category`: RustBuffer.ByValue,`groupByThread`: Byte,
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_list_stream_rules(`ptr`: Long,`accountId`: RustBuffer.ByValue,
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_list_templates(`ptr`: Long,`accountId`: RustBuffer.ByValue,
 ): Long
-external fun uniffi_mail_ffi_fn_method_mailcore_list_threads(`ptr`: Long,`scope`: RustBuffer.ByValue,`filter`: RustBuffer.ByValue,`category`: RustBuffer.ByValue,`cursor`: RustBuffer.ByValue,`limit`: Int,
+external fun uniffi_mail_ffi_fn_method_mailcore_list_threads(`ptr`: Long,`scope`: RustBuffer.ByValue,`filter`: RustBuffer.ByValue,`category`: RustBuffer.ByValue,`cursor`: RustBuffer.ByValue,`limit`: Int,`groupByThread`: Byte,
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_load_older(`ptr`: Long,`mailboxId`: RustBuffer.ByValue,
 ): Long
@@ -1437,7 +1437,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_list_blocked_senders() != 44730) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_mail_ffi_checksum_method_mailcore_list_inbox_items() != 14623) {
+    if (lib.uniffi_mail_ffi_checksum_method_mailcore_list_inbox_items() != 42597) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_list_inbox_rules() != 30321) {
@@ -1449,7 +1449,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_list_outbox() != 48971) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_mail_ffi_checksum_method_mailcore_list_pinned_threads() != 34109) {
+    if (lib.uniffi_mail_ffi_checksum_method_mailcore_list_pinned_threads() != 38058) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_list_stream_rules() != 6264) {
@@ -1458,7 +1458,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_list_templates() != 7478) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_mail_ffi_checksum_method_mailcore_list_threads() != 41028) {
+    if (lib.uniffi_mail_ffi_checksum_method_mailcore_list_threads() != 56288) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_load_older() != 1859) {
@@ -2624,7 +2624,7 @@ public interface MailCoreInterface {
     
     suspend fun `listBlockedSenders`(`accountId`: kotlin.String?): List<StreamRule>
     
-    suspend fun `listInboxItems`(`scope`: ThreadScope, `filter`: ThreadFilter, `category`: Category?, `cursor`: kotlin.String?, `limit`: kotlin.UInt, `config`: BurstBundleConfig): InboxListPage
+    suspend fun `listInboxItems`(`scope`: ThreadScope, `filter`: ThreadFilter, `category`: Category?, `cursor`: kotlin.String?, `limit`: kotlin.UInt, `config`: BurstBundleConfig, `groupByThread`: kotlin.Boolean): InboxListPage
     
     suspend fun `listInboxRules`(`accountId`: kotlin.String?): List<InboxRule>
     
@@ -2632,13 +2632,13 @@ public interface MailCoreInterface {
     
     suspend fun `listOutbox`(`accountId`: kotlin.String?): List<OutboxMessage>
     
-    suspend fun `listPinnedThreads`(`scope`: ThreadScope, `filter`: ThreadFilter, `category`: Category?): List<ThreadSummary>
+    suspend fun `listPinnedThreads`(`scope`: ThreadScope, `filter`: ThreadFilter, `category`: Category?, `groupByThread`: kotlin.Boolean): List<ThreadSummary>
     
     suspend fun `listStreamRules`(`accountId`: kotlin.String?): List<StreamRule>
     
     suspend fun `listTemplates`(`accountId`: kotlin.String?): List<EmailTemplate>
     
-    suspend fun `listThreads`(`scope`: ThreadScope, `filter`: ThreadFilter, `category`: Category?, `cursor`: kotlin.String?, `limit`: kotlin.UInt): ThreadPage
+    suspend fun `listThreads`(`scope`: ThreadScope, `filter`: ThreadFilter, `category`: Category?, `cursor`: kotlin.String?, `limit`: kotlin.UInt, `groupByThread`: kotlin.Boolean): ThreadPage
     
     suspend fun `loadOlder`(`mailboxId`: kotlin.String)
     
@@ -3690,12 +3690,12 @@ open class MailCore: Disposable, AutoCloseable, MailCoreInterface
     
     @Throws(CoreException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
-    override suspend fun `listInboxItems`(`scope`: ThreadScope, `filter`: ThreadFilter, `category`: Category?, `cursor`: kotlin.String?, `limit`: kotlin.UInt, `config`: BurstBundleConfig) : InboxListPage {
+    override suspend fun `listInboxItems`(`scope`: ThreadScope, `filter`: ThreadFilter, `category`: Category?, `cursor`: kotlin.String?, `limit`: kotlin.UInt, `config`: BurstBundleConfig, `groupByThread`: kotlin.Boolean) : InboxListPage {
         return uniffiRustCallAsync(
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_mail_ffi_fn_method_mailcore_list_inbox_items(
                 uniffiHandle,
-                FfiConverterTypeThreadScope.lower(`scope`),FfiConverterTypeThreadFilter.lower(`filter`),FfiConverterOptionalTypeCategory.lower(`category`),FfiConverterOptionalString.lower(`cursor`),FfiConverterUInt.lower(`limit`),FfiConverterTypeBurstBundleConfig.lower(`config`),
+                FfiConverterTypeThreadScope.lower(`scope`),FfiConverterTypeThreadFilter.lower(`filter`),FfiConverterOptionalTypeCategory.lower(`category`),FfiConverterOptionalString.lower(`cursor`),FfiConverterUInt.lower(`limit`),FfiConverterTypeBurstBundleConfig.lower(`config`),FfiConverterBoolean.lower(`groupByThread`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_mail_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
@@ -3774,12 +3774,12 @@ open class MailCore: Disposable, AutoCloseable, MailCoreInterface
     
     @Throws(CoreException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
-    override suspend fun `listPinnedThreads`(`scope`: ThreadScope, `filter`: ThreadFilter, `category`: Category?) : List<ThreadSummary> {
+    override suspend fun `listPinnedThreads`(`scope`: ThreadScope, `filter`: ThreadFilter, `category`: Category?, `groupByThread`: kotlin.Boolean) : List<ThreadSummary> {
         return uniffiRustCallAsync(
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_mail_ffi_fn_method_mailcore_list_pinned_threads(
                 uniffiHandle,
-                FfiConverterTypeThreadScope.lower(`scope`),FfiConverterTypeThreadFilter.lower(`filter`),FfiConverterOptionalTypeCategory.lower(`category`),
+                FfiConverterTypeThreadScope.lower(`scope`),FfiConverterTypeThreadFilter.lower(`filter`),FfiConverterOptionalTypeCategory.lower(`category`),FfiConverterBoolean.lower(`groupByThread`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_mail_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
@@ -3837,12 +3837,12 @@ open class MailCore: Disposable, AutoCloseable, MailCoreInterface
     
     @Throws(CoreException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
-    override suspend fun `listThreads`(`scope`: ThreadScope, `filter`: ThreadFilter, `category`: Category?, `cursor`: kotlin.String?, `limit`: kotlin.UInt) : ThreadPage {
+    override suspend fun `listThreads`(`scope`: ThreadScope, `filter`: ThreadFilter, `category`: Category?, `cursor`: kotlin.String?, `limit`: kotlin.UInt, `groupByThread`: kotlin.Boolean) : ThreadPage {
         return uniffiRustCallAsync(
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_mail_ffi_fn_method_mailcore_list_threads(
                 uniffiHandle,
-                FfiConverterTypeThreadScope.lower(`scope`),FfiConverterTypeThreadFilter.lower(`filter`),FfiConverterOptionalTypeCategory.lower(`category`),FfiConverterOptionalString.lower(`cursor`),FfiConverterUInt.lower(`limit`),
+                FfiConverterTypeThreadScope.lower(`scope`),FfiConverterTypeThreadFilter.lower(`filter`),FfiConverterOptionalTypeCategory.lower(`category`),FfiConverterOptionalString.lower(`cursor`),FfiConverterUInt.lower(`limit`),FfiConverterBoolean.lower(`groupByThread`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_mail_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
@@ -6302,6 +6302,8 @@ data class EmailSummary (
     var `bypassSignals`: BypassSignals
     , 
     var `category`: Category
+    , 
+    var `senderAuth`: SenderAuth?
     
 ){
     
@@ -6338,6 +6340,7 @@ public object FfiConverterTypeEmailSummary: FfiConverterRustBuffer<EmailSummary>
             FfiConverterOptionalString.read(buf),
             FfiConverterTypeBypassSignals.read(buf),
             FfiConverterTypeCategory.read(buf),
+            FfiConverterOptionalTypeSenderAuth.read(buf),
         )
     }
 
@@ -6361,7 +6364,8 @@ public object FfiConverterTypeEmailSummary: FfiConverterRustBuffer<EmailSummary>
             FfiConverterOptionalString.allocationSize(value.`listId`) +
             FfiConverterOptionalString.allocationSize(value.`streamKey`) +
             FfiConverterTypeBypassSignals.allocationSize(value.`bypassSignals`) +
-            FfiConverterTypeCategory.allocationSize(value.`category`)
+            FfiConverterTypeCategory.allocationSize(value.`category`) +
+            FfiConverterOptionalTypeSenderAuth.allocationSize(value.`senderAuth`)
     )
 
     override fun write(value: EmailSummary, buf: ByteBuffer) {
@@ -6385,6 +6389,7 @@ public object FfiConverterTypeEmailSummary: FfiConverterRustBuffer<EmailSummary>
             FfiConverterOptionalString.write(value.`streamKey`, buf)
             FfiConverterTypeBypassSignals.write(value.`bypassSignals`, buf)
             FfiConverterTypeCategory.write(value.`category`, buf)
+            FfiConverterOptionalTypeSenderAuth.write(value.`senderAuth`, buf)
     }
 }
 
@@ -7178,6 +7183,8 @@ data class RenderedBody (
     var `unsubscribe`: Unsubscribe?
     , 
     var `calendar`: kotlin.String?
+    , 
+    var `senderAuth`: SenderAuth?
     
 ){
     
@@ -7201,6 +7208,7 @@ public object FfiConverterTypeRenderedBody: FfiConverterRustBuffer<RenderedBody>
             FfiConverterSequenceTypeAttachment.read(buf),
             FfiConverterOptionalTypeUnsubscribe.read(buf),
             FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalTypeSenderAuth.read(buf),
         )
     }
 
@@ -7211,7 +7219,8 @@ public object FfiConverterTypeRenderedBody: FfiConverterRustBuffer<RenderedBody>
             FfiConverterBoolean.allocationSize(value.`hasRemoteContent`) +
             FfiConverterSequenceTypeAttachment.allocationSize(value.`attachments`) +
             FfiConverterOptionalTypeUnsubscribe.allocationSize(value.`unsubscribe`) +
-            FfiConverterOptionalString.allocationSize(value.`calendar`)
+            FfiConverterOptionalString.allocationSize(value.`calendar`) +
+            FfiConverterOptionalTypeSenderAuth.allocationSize(value.`senderAuth`)
     )
 
     override fun write(value: RenderedBody, buf: ByteBuffer) {
@@ -7222,6 +7231,7 @@ public object FfiConverterTypeRenderedBody: FfiConverterRustBuffer<RenderedBody>
             FfiConverterSequenceTypeAttachment.write(value.`attachments`, buf)
             FfiConverterOptionalTypeUnsubscribe.write(value.`unsubscribe`, buf)
             FfiConverterOptionalString.write(value.`calendar`, buf)
+            FfiConverterOptionalTypeSenderAuth.write(value.`senderAuth`, buf)
     }
 }
 
@@ -7279,7 +7289,13 @@ data class SavedMessage (
     , 
     var `cc`: List<Address>
     , 
+    var `replyTo`: List<Address>
+    , 
+    var `listId`: kotlin.String?
+    , 
     var `date`: kotlin.Long?
+    , 
+    var `senderAuth`: SenderAuth?
     , 
     var `body`: RenderedBody
     
@@ -7302,7 +7318,10 @@ public object FfiConverterTypeSavedMessage: FfiConverterRustBuffer<SavedMessage>
             FfiConverterSequenceTypeAddress.read(buf),
             FfiConverterSequenceTypeAddress.read(buf),
             FfiConverterSequenceTypeAddress.read(buf),
+            FfiConverterSequenceTypeAddress.read(buf),
+            FfiConverterOptionalString.read(buf),
             FfiConverterOptionalLong.read(buf),
+            FfiConverterOptionalTypeSenderAuth.read(buf),
             FfiConverterTypeRenderedBody.read(buf),
         )
     }
@@ -7312,7 +7331,10 @@ public object FfiConverterTypeSavedMessage: FfiConverterRustBuffer<SavedMessage>
             FfiConverterSequenceTypeAddress.allocationSize(value.`from`) +
             FfiConverterSequenceTypeAddress.allocationSize(value.`to`) +
             FfiConverterSequenceTypeAddress.allocationSize(value.`cc`) +
+            FfiConverterSequenceTypeAddress.allocationSize(value.`replyTo`) +
+            FfiConverterOptionalString.allocationSize(value.`listId`) +
             FfiConverterOptionalLong.allocationSize(value.`date`) +
+            FfiConverterOptionalTypeSenderAuth.allocationSize(value.`senderAuth`) +
             FfiConverterTypeRenderedBody.allocationSize(value.`body`)
     )
 
@@ -7321,7 +7343,10 @@ public object FfiConverterTypeSavedMessage: FfiConverterRustBuffer<SavedMessage>
             FfiConverterSequenceTypeAddress.write(value.`from`, buf)
             FfiConverterSequenceTypeAddress.write(value.`to`, buf)
             FfiConverterSequenceTypeAddress.write(value.`cc`, buf)
+            FfiConverterSequenceTypeAddress.write(value.`replyTo`, buf)
+            FfiConverterOptionalString.write(value.`listId`, buf)
             FfiConverterOptionalLong.write(value.`date`, buf)
+            FfiConverterOptionalTypeSenderAuth.write(value.`senderAuth`, buf)
             FfiConverterTypeRenderedBody.write(value.`body`, buf)
     }
 }
@@ -7361,6 +7386,69 @@ public object FfiConverterTypeSearchHit: FfiConverterRustBuffer<SearchHit> {
     override fun write(value: SearchHit, buf: ByteBuffer) {
             FfiConverterTypeEmailSummary.write(value.`email`, buf)
             FfiConverterString.write(value.`mailboxId`, buf)
+    }
+}
+
+
+
+data class SenderAuth (
+    var `spf`: AuthStatus
+    , 
+    var `dkim`: AuthStatus
+    , 
+    var `dmarc`: AuthStatus
+    , 
+    var `mailedBy`: kotlin.String?
+    , 
+    var `signedBy`: kotlin.String?
+    , 
+    var `tls`: kotlin.Boolean
+    , 
+    var `verdict`: AuthVerdict
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeSenderAuth: FfiConverterRustBuffer<SenderAuth> {
+    override fun read(buf: ByteBuffer): SenderAuth {
+        return SenderAuth(
+            FfiConverterTypeAuthStatus.read(buf),
+            FfiConverterTypeAuthStatus.read(buf),
+            FfiConverterTypeAuthStatus.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterTypeAuthVerdict.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: SenderAuth) = (
+            FfiConverterTypeAuthStatus.allocationSize(value.`spf`) +
+            FfiConverterTypeAuthStatus.allocationSize(value.`dkim`) +
+            FfiConverterTypeAuthStatus.allocationSize(value.`dmarc`) +
+            FfiConverterOptionalString.allocationSize(value.`mailedBy`) +
+            FfiConverterOptionalString.allocationSize(value.`signedBy`) +
+            FfiConverterBoolean.allocationSize(value.`tls`) +
+            FfiConverterTypeAuthVerdict.allocationSize(value.`verdict`)
+    )
+
+    override fun write(value: SenderAuth, buf: ByteBuffer) {
+            FfiConverterTypeAuthStatus.write(value.`spf`, buf)
+            FfiConverterTypeAuthStatus.write(value.`dkim`, buf)
+            FfiConverterTypeAuthStatus.write(value.`dmarc`, buf)
+            FfiConverterOptionalString.write(value.`mailedBy`, buf)
+            FfiConverterOptionalString.write(value.`signedBy`, buf)
+            FfiConverterBoolean.write(value.`tls`, buf)
+            FfiConverterTypeAuthVerdict.write(value.`verdict`, buf)
     }
 }
 
@@ -8158,6 +8246,80 @@ public object FfiConverterTypeUnsubscribe: FfiConverterRustBuffer<Unsubscribe> {
             FfiConverterBoolean.write(value.`oneClick`, buf)
     }
 }
+
+
+
+
+enum class AuthStatus {
+    
+    PASS,
+    FAIL,
+    SOFT_FAIL,
+    NEUTRAL,
+    TEMP_ERROR,
+    PERM_ERROR,
+    NONE;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeAuthStatus: FfiConverterRustBuffer<AuthStatus> {
+    override fun read(buf: ByteBuffer) = try {
+        AuthStatus.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: AuthStatus) = 4UL
+
+    override fun write(value: AuthStatus, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+
+enum class AuthVerdict {
+    
+    VERIFIED,
+    UNVERIFIED,
+    FAILED;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeAuthVerdict: FfiConverterRustBuffer<AuthVerdict> {
+    override fun read(buf: ByteBuffer) = try {
+        AuthVerdict.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: AuthVerdict) = 4UL
+
+    override fun write(value: AuthVerdict, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
 
 
 
@@ -10134,6 +10296,38 @@ public object FfiConverterOptionalTypeAddress: FfiConverterRustBuffer<Address?> 
         } else {
             buf.put(1)
             FfiConverterTypeAddress.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeSenderAuth: FfiConverterRustBuffer<SenderAuth?> {
+    override fun read(buf: ByteBuffer): SenderAuth? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeSenderAuth.read(buf)
+    }
+
+    override fun allocationSize(value: SenderAuth?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeSenderAuth.allocationSize(value)
+        }
+    }
+
+    override fun write(value: SenderAuth?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeSenderAuth.write(value, buf)
         }
     }
 }

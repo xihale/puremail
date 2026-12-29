@@ -371,6 +371,9 @@
     <string name="attach_pdf_encrypted_hint">受密码保护，请用其他应用打开。</string>
     <string name="attach_pdf_preview_unavailable">无法预览，请用其他应用打开。</string>
     <string name="attach_saving_to_downloads">正在保存到下载…</string>
+    <string name="attach_save_all">全部保存</string>
+    <string name="attach_saving_all">正在保存…</string>
+    <string name="attach_error_save_all_failed">保存附件到下载失败</string>
     <string name="attach_text_truncated_notice">仅显示此文件的前 64 KiB。</string>
 
     <!-- Onboarding -->
@@ -632,6 +635,13 @@
     <string name="thread_menu_remind_me">稍后提醒</string>
     <string name="thread_menu_print_all">打印全部</string>
     <string name="thread_menu_print">打印</string>
+    <string name="thread_menu_find_in_thread">在会话中查找</string>
+    <string name="thread_menu_find_in_message">在邮件中查找</string>
+    <string name="thread_find_hint">查找邮件内容</string>
+    <string name="thread_find_close">关闭查找</string>
+    <string name="thread_find_clear">清除搜索</string>
+    <string name="thread_find_previous">上一个匹配项</string>
+    <string name="thread_find_next">下一个匹配项</string>
     <string name="thread_menu_export_source">导出邮件源码 (.eml)</string>
     <string name="thread_loading_conversation">正在加载会话…</string>
     <string name="thread_loading_body">正在加载正文…</string>
@@ -652,10 +662,31 @@
     <string name="thread_view_translate">翻译</string>
     <string name="thread_translate_chooser_title">选择翻译应用</string>
     <string name="thread_header_from">发件人</string>
+    <string name="thread_header_reply_to">回复至</string>
     <string name="thread_header_to">收件人</string>
     <string name="thread_header_cc">抄送</string>
     <string name="thread_header_bcc">密送</string>
     <string name="thread_header_date">日期</string>
+    <string name="thread_header_mailed_by">邮寄方</string>
+    <string name="thread_header_signed_by">签名方</string>
+    <string name="thread_header_security">安全性</string>
+    <string name="thread_auth_not_signed">未签名</string>
+    <string name="thread_auth_verified_tls">标准加密 (TLS)</string>
+    <string name="thread_auth_verified">已验证发件人</string>
+    <string name="thread_auth_unverified">发件人未验证</string>
+    <string name="thread_auth_failed">发件人验证失败</string>
+    <string name="thread_auth_failed_with_reasons">发件人验证失败（%1$s）</string>
+    <string name="thread_auth_reason_spf_fail">SPF 未通过</string>
+    <string name="thread_auth_reason_dkim_fail">DKIM 未通过</string>
+    <string name="thread_auth_reason_dmarc_fail">DMARC 未通过</string>
+    <string name="thread_security_warning_both">回复将发送至 %1$s，而非 %2$s。发件人验证失败。</string>
+    <string name="thread_security_warning_reply_to">回复将发送至 %1$s，而非 %2$s。</string>
+    <string name="thread_security_warning_auth_failed">PureMail 无法验证此邮件是否确实由 %1$s 发送。</string>
+    <string name="thread_security_warning_auth_failed_generic">此邮件的发件人验证失败。</string>
+    <string name="thread_security_view_details">查看详情</string>
+    <string name="thread_security_hide_details">隐藏详情</string>
+    <string name="compose_reply_to_redirect_notice">将回复至 %1$s，而非 %2$s。</string>
+    <string name="compose_reply_to_use_from">改用发件人</string>
     <string name="thread_unsubscribe_requested">已请求退订</string>
     <string name="thread_mailing_list">邮件列表</string>
     <string name="thread_working">处理中…</string>
@@ -856,6 +887,12 @@
     <string name="settings_reading_contact_pictures_subtitle">在可用时显示发件人头像</string>
     <string name="settings_reading_categories_title">收件箱分类</string>
     <string name="settings_reading_categories_subtitle">主要、交易、动态、推广</string>
+    <string name="settings_reading_conversation_view_title">会话视图</string>
+    <string name="settings_reading_conversation_view_subtitle">将相关回复归组为会话</string>
+    <string name="thread_view_full_conversation">查看完整会话</string>
+    <plurals name="thread_hidden_sibling_messages">
+        <item quantity="other">此会话中还有 %1$d 封邮件</item>
+    </plurals>
     <string name="settings_reading_section_swipe">滑动手势</string>
     <string name="settings_reading_swipe_left">向左滑动</string>
     <string name="settings_reading_swipe_right">向右滑动</string>
@@ -874,6 +911,10 @@
     <string name="settings_auto_advance_older">较旧的会话</string>
     <string name="settings_auto_advance_back_to_list">返回列表</string>
     <string name="settings_reading_section_sending">发送</string>
+    <string name="settings_reading_default_reply_action">默认回复操作</string>
+    <string name="settings_reading_default_reply_action_dialog">默认回复操作</string>
+    <string name="settings_default_reply_action_reply">回复</string>
+    <string name="settings_default_reply_action_reply_all">全部回复</string>
     <string name="settings_reading_undo_send">撤销发送</string>
     <string name="settings_reading_undo_send_dialog">撤销发送延迟</string>
     <string name="settings_undo_send_off">关闭</string>
@@ -882,6 +923,22 @@
     <string name="settings_reading_device_contacts_subtitle_permission_needed">需要授予通讯录读取权限以启用通讯录联想</string>
     <string name="settings_reading_device_contacts_subtitle_open_settings">前往系统应用设置授予通讯录权限</string>
     <string name="settings_reading_device_contacts_subtitle_disabled">仅联想已同步邮件中的历史联系人</string>
+    <string name="settings_reading_section_confirmations">操作确认</string>
+    <string name="settings_reading_confirm_delete_title">删除前确认</string>
+    <string name="settings_reading_confirm_delete_subtitle">将邮件移至废纸篓前询问确认</string>
+    <string name="settings_reading_confirm_archive_title">归档前确认</string>
+    <string name="settings_reading_confirm_archive_subtitle">将邮件移出收件箱前询问确认</string>
+    <string name="settings_reading_confirm_send_title">发送前确认</string>
+    <string name="settings_reading_confirm_send_subtitle">发送邮件前询问确认</string>
+    <string name="confirm_action_delete_title">要删除会话吗？</string>
+    <string name="confirm_action_delete_message">要将此会话移至废纸篓吗？</string>
+    <string name="confirm_action_delete_button">删除</string>
+    <string name="confirm_action_archive_title">要归档会话吗？</string>
+    <string name="confirm_action_archive_message">要将此会话移出收件箱吗？</string>
+    <string name="confirm_action_archive_button">归档</string>
+    <string name="confirm_action_send_title">要发送邮件吗？</string>
+    <string name="confirm_action_send_message">确定要立即发送这封邮件吗？</string>
+    <string name="confirm_action_send_button">发送</string>
     <string name="settings_notifications_quiet_start_dialog">免打扰开始时间</string>
     <string name="settings_notifications_quiet_end_dialog">免打扰结束时间</string>
     <string name="settings_notifications_section_delivery">推送与接收</string>
@@ -951,6 +1008,8 @@
     <string name="settings_status_account_removed">账号已移除</string>
     <string name="settings_error_remove_account">移除账号失败</string>
     <string name="settings_error_reauth">无法启动重新授权</string>
+    <string name="settings_status_account_reconnected">账号已重新连接</string>
+    <string name="settings_error_reconnect_password">密码验证失败，请检查凭据后重试。</string>
     <string name="settings_status_signature_saved">签名已保存</string>
     <string name="settings_error_invalid_alias">请输入有效的别名邮箱地址。</string>
     <string name="settings_status_alias_added">别名已添加</string>
@@ -1009,6 +1068,11 @@
     <string name="account_not_found_subtitle">该账号可能已被移除。</string>
     <string name="account_auth_expired_title">登录授权已过期</string>
     <string name="account_auth_expired_subtitle">请重新连接此账号以恢复同步。</string>
+    <string name="account_auth_expired_password_subtitle">请输入更新后的密码以恢复同步。</string>
+    <string name="account_reconnect_dialog_title">重新连接账号</string>
+    <string name="account_reconnect_dialog_subtitle">请输入更新后的密码或应用专用密码，以验证 IMAP 与 SMTP 并恢复同步。</string>
+    <string name="account_reconnect_password_label">新密码</string>
+    <string name="account_reconnect_server_settings">服务器设置</string>
     <string name="account_section_profile">基本信息</string>
     <string name="account_auth_label">认证方式：%1$s</string>
     <string name="account_auth_type_google">Google</string>
@@ -1587,6 +1651,18 @@
     <plurals name="settings_undo_send_seconds">
         <item quantity="other">%1$d 秒</item>
     </plurals>
+    <plurals name="confirm_action_delete_count_title">
+        <item quantity="other">要删除 %1$d 个会话吗？</item>
+    </plurals>
+    <plurals name="confirm_action_delete_count_message">
+        <item quantity="other">要将所选的 %1$d 个会话移至废纸篓吗？</item>
+    </plurals>
+    <plurals name="confirm_action_archive_count_title">
+        <item quantity="other">要归档 %1$d 个会话吗？</item>
+    </plurals>
+    <plurals name="confirm_action_archive_count_message">
+        <item quantity="other">要将所选的 %1$d 个会话移出收件箱吗？</item>
+    </plurals>
     <plurals name="settings_reading_trusted_image_senders_count">
         <item quantity="other">%1$d 位受信任发件人</item>
     </plurals>
@@ -1877,5 +1953,14 @@
     </plurals>
     <plurals name="settings_appearance_preview_lines_count">
         <item quantity="other">%1$d 行</item>
+    </plurals>
+    <plurals name="thread_attachments_header_summary">
+        <item quantity="other">%1$d 个附件 · %2$s</item>
+    </plurals>
+    <plurals name="attach_saved_all_to_downloads">
+        <item quantity="other">已保存 %1$d 个附件到下载</item>
+    </plurals>
+    <plurals name="attach_saved_all_partial">
+        <item quantity="other">已保存 %1$d 个附件到下载（%2$d 个失败）</item>
     </plurals>
 </resources>

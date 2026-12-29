@@ -200,6 +200,7 @@ fun ThreadPagerScreen(
                 settingsRepository = settingsRepository,
                 threadId = item.threadId,
                 mailboxId = item.mailboxId,
+                focusedEmailId = item.focusedEmailId,
                 onBack = onBack,
                 onReply = { emailId, replyAll ->
                     onReply(item.threadId, item.mailboxId, emailId, replyAll)

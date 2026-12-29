@@ -206,6 +206,7 @@ fn sample_body(size: usize) -> mail_model::RenderedBody {
         has_remote_content: false,
         unsubscribe: None,
         calendar: None,
+        sender_auth: None,
         bcc: vec![],
     }
 }
@@ -966,6 +967,7 @@ fn body_attachment_and_unsubscribe_handle_missing_null_malformed_and_matching_re
                 has_remote_content: false,
                 unsubscribe: Some(unsub.clone()),
                 calendar: None,
+                sender_auth: None,
             },
         )
         .unwrap();
@@ -1124,6 +1126,7 @@ fn benchmark_body_metadata_queries_on_large_html_body() {
                     one_click: true,
                 }),
                 calendar: None,
+                sender_auth: None,
             },
         )
         .unwrap();
@@ -1428,6 +1431,7 @@ fn email_body_and_meta_stay_consistent_across_lifecycle_and_cascade() {
             one_click: true,
         }),
         calendar: Some(format!("BEGIN:VCALENDAR:{tag}")),
+        sender_auth: None,
     };
 
     for (id, tag) in [(e1, "one"), (e2, "two"), (e3, "six")] {

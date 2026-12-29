@@ -61,6 +61,7 @@ import top.xihale.puremail.push.NotificationHelper
 import top.xihale.puremail.system.PureMailShortcuts
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.util.runSuspendCatching
+import top.xihale.puremail.widget.PureMailWidgetIntents
 import java.io.File
 import java.util.UUID
 
@@ -208,7 +209,28 @@ class MainActivity : FragmentActivity() {
 
             PureMailShortcuts.ACTION_SHORTCUT_INBOX -> {
                 PureMailShortcuts.reportShortcutUsed(this, PureMailShortcuts.STATIC_SHORTCUT_INBOX_ID)
-                pendingAction.value = AppLaunchAction.OpenInbox
+                pendingAction.value = AppLaunchAction.OpenInbox()
+            }
+
+            PureMailWidgetIntents.ACTION_OPEN_WIDGET_SCOPE -> {
+                val accountId = intent.getStringExtra(PureMailWidgetIntents.EXTRA_WIDGET_ACCOUNT_ID)?.takeIf { it.isNotBlank() }
+                val mailboxId = intent.getStringExtra(PureMailWidgetIntents.EXTRA_WIDGET_MAILBOX_ID)?.takeIf { it.isNotBlank() }
+                pendingAction.value =
+                    AppLaunchAction.OpenInbox(
+                        mailboxId = mailboxId,
+                        accountId = accountId,
+                    )
+            }
+
+            PureMailWidgetIntents.ACTION_OPEN_WIDGET_COMPOSE -> {
+                val accountId = intent.getStringExtra(PureMailWidgetIntents.EXTRA_WIDGET_ACCOUNT_ID)?.takeIf { it.isNotBlank() }
+                pendingAction.value =
+                    AppLaunchAction.OpenCompose(
+                        ComposeInitialParams(
+                            mode = ComposeMode.NEW,
+                            accountId = accountId,
+                        ),
+                    )
             }
 
             NotificationHelper.ACTION_OPEN_OUTBOX -> {

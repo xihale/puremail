@@ -1909,6 +1909,7 @@ Content-Type: multipart/mixed; boundary=\"mix\"\r\n\r\n\
                 has_remote_content: false,
                 unsubscribe: None,
                 calendar: None,
+                sender_auth: None,
             },
         )
         .unwrap();
@@ -4346,6 +4347,7 @@ async fn remote_search_yields_to_fetch_body_and_drain_operations_between_folders
                 attachments: Vec::new(),
                 unsubscribe: None,
                 calendar: None,
+                sender_auth: None,
             },
         )
         .unwrap();

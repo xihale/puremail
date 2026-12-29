@@ -1431,3 +1431,72 @@ fn migration_0053_rebuilds_unified_pinned_index_with_leading_equality_columns() 
     drop(store);
     std::fs::remove_dir_all(&directory).ok();
 }
+
+#[test]
+fn migration_0055_preserves_existing_rows_and_backfills_sender_auth_on_save_body() {
+    let directory = std::env::temp_dir().join(format!("mail-store-mig55-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&directory);
+    std::fs::create_dir_all(&directory).unwrap();
+    let path = directory.join("mail.db");
+
+    {
+        let connection = Connection::open(&path).unwrap();
+        migrate_with(&connection, &MIGRATIONS[..54]).unwrap();
+        connection
+            .execute_batch(
+                r#"INSERT INTO account (id, email, display_name, username, imap_host, imap_port, imap_security, smtp_host, smtp_port, smtp_security, color, created_at)
+                     VALUES ('a', 'a@x.org', 'A', 'a', 'h', 993, 'tls', 'h', 465, 'tls', 0, 0);
+                   INSERT INTO mailbox (id, account_id, remote_name, name, role) VALUES (1, 'a', 'INBOX', 'INBOX', 'inbox');
+                   INSERT INTO thread (id, account_id, root) VALUES (1, 'a', 't1');
+                   INSERT INTO email (id, account_id, thread_id, subject, from_json, to_json, cc_json, reply_to_json, received_at)
+                     VALUES (100, 'a', 1, 'Legacy email', '[{"name":"Sender","email":"sender@acme.com"}]', '[]', '[]', '[]', 2000);
+                   INSERT INTO email_mailbox (mailbox_id, email_id, uid) VALUES (1, 100, 10);
+                   INSERT INTO mailbox_thread (mailbox_id, thread_id, account_id, unified, latest_email_id, last_received_at, message_count, unread_count, is_flagged, has_attachment, category)
+                     VALUES (1, 1, 'a', 1, 100, 2000, 1, 1, 0, 0, 0);"#,
+            )
+            .unwrap();
+    }
+
+    let store = Store::open(&path).unwrap();
+    let emails = store.thread_emails(1, Some(1)).unwrap();
+    assert_eq!(emails.len(), 1);
+    assert_eq!(emails[0].id, 100);
+    assert_eq!(emails[0].subject.as_deref(), Some("Legacy email"));
+    assert_eq!(emails[0].sender_auth, None);
+
+    let backfilled = mail_model::SenderAuth {
+        spf: mail_model::AuthStatus::Pass,
+        dkim: mail_model::AuthStatus::Pass,
+        dmarc: mail_model::AuthStatus::Pass,
+        mailed_by: Some("acme.com".into()),
+        signed_by: Some("acme.com".into()),
+        tls: true,
+        verdict: mail_model::AuthVerdict::Verified,
+    };
+    let changed = store
+        .save_body(
+            100,
+            &mail_model::RenderedBody {
+                html: None,
+                text: "Hello".into(),
+                bcc: Vec::new(),
+                has_remote_content: false,
+                attachments: Vec::new(),
+                unsubscribe: None,
+                calendar: None,
+                sender_auth: Some(backfilled.clone()),
+            },
+        )
+        .unwrap();
+    assert_eq!(changed, vec![1]);
+
+    let updated = store.thread_emails(1, Some(1)).unwrap();
+    assert_eq!(updated[0].sender_auth, Some(backfilled.clone()));
+    assert_eq!(
+        store.body(100).unwrap().unwrap().sender_auth,
+        Some(backfilled)
+    );
+
+    drop(store);
+    std::fs::remove_dir_all(&directory).ok();
+}

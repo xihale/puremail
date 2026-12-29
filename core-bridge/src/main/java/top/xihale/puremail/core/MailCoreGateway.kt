@@ -115,6 +115,7 @@ interface MailCoreGateway {
         category: Category? = null,
         cursor: String? = null,
         limit: Int = 50,
+        groupByThread: Boolean = true,
     ): ThreadPage
 
     suspend fun threadSummariesByIds(
@@ -135,8 +136,9 @@ interface MailCoreGateway {
         cursor: String? = null,
         limit: Int = 50,
         config: BurstBundleConfig = BurstBundleConfig(),
+        groupByThread: Boolean = true,
     ): InboxListPage {
-        val page = listThreads(scope, filter, category, cursor, limit)
+        val page = listThreads(scope, filter, category, cursor, limit, groupByThread)
         return InboxListPage(
             items = page.threads.map { InboxListItem.SingleThread(it) },
             nextCursor = page.nextCursor,
@@ -148,6 +150,7 @@ interface MailCoreGateway {
         scope: ThreadScope,
         filter: ThreadFilter = ThreadFilter(),
         category: Category? = null,
+        groupByThread: Boolean = true,
     ): List<ThreadSummary> = emptyList()
 
     suspend fun starredThreadCount(): Int = 0

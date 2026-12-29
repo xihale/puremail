@@ -371,6 +371,9 @@
     <string name="attach_pdf_encrypted_hint">Password-protected. Open in another app.</string>
     <string name="attach_pdf_preview_unavailable">Can\'t preview. Open in another app.</string>
     <string name="attach_saving_to_downloads">Saving to Downloads…</string>
+    <string name="attach_save_all">Save all</string>
+    <string name="attach_saving_all">Saving…</string>
+    <string name="attach_error_save_all_failed">Failed to save attachments to Downloads</string>
     <string name="attach_text_truncated_notice">Showing first 64 KiB of this file.</string>
 
     <!-- Onboarding -->
@@ -632,6 +635,13 @@
     <string name="thread_menu_remind_me">Remind me</string>
     <string name="thread_menu_print_all">Print all</string>
     <string name="thread_menu_print">Print</string>
+    <string name="thread_menu_find_in_thread">Find in thread</string>
+    <string name="thread_menu_find_in_message">Find in message</string>
+    <string name="thread_find_hint">Find in message</string>
+    <string name="thread_find_close">Close find</string>
+    <string name="thread_find_clear">Clear search</string>
+    <string name="thread_find_previous">Previous match</string>
+    <string name="thread_find_next">Next match</string>
     <string name="thread_menu_export_source">Export message source (.eml)</string>
     <string name="thread_loading_conversation">Loading conversation…</string>
     <string name="thread_loading_body">Loading message…</string>
@@ -652,10 +662,31 @@
     <string name="thread_view_translate">Translate</string>
     <string name="thread_translate_chooser_title">Translate with…</string>
     <string name="thread_header_from">From</string>
+    <string name="thread_header_reply_to">Reply-To</string>
     <string name="thread_header_to">To</string>
     <string name="thread_header_cc">Cc</string>
     <string name="thread_header_bcc">Bcc</string>
     <string name="thread_header_date">Date</string>
+    <string name="thread_header_mailed_by">Mailed-by</string>
+    <string name="thread_header_signed_by">Signed-by</string>
+    <string name="thread_header_security">Security</string>
+    <string name="thread_auth_not_signed">Not signed</string>
+    <string name="thread_auth_verified_tls">Standard encryption (TLS)</string>
+    <string name="thread_auth_verified">Verified sender</string>
+    <string name="thread_auth_unverified">Sender not verified</string>
+    <string name="thread_auth_failed">Sender not verified</string>
+    <string name="thread_auth_failed_with_reasons">Sender not verified (%1$s)</string>
+    <string name="thread_auth_reason_spf_fail">SPF fail</string>
+    <string name="thread_auth_reason_dkim_fail">DKIM fail</string>
+    <string name="thread_auth_reason_dmarc_fail">DMARC fail</string>
+    <string name="thread_security_warning_both">Replies go to %1$s instead of %2$s. Sender verification failed.</string>
+    <string name="thread_security_warning_reply_to">Replies go to %1$s instead of %2$s.</string>
+    <string name="thread_security_warning_auth_failed">PureMail could not verify that %1$s actually sent this message.</string>
+    <string name="thread_security_warning_auth_failed_generic">Sender verification failed for this message.</string>
+    <string name="thread_security_view_details">View details</string>
+    <string name="thread_security_hide_details">Hide details</string>
+    <string name="compose_reply_to_redirect_notice">Replying to %1$s instead of %2$s.</string>
+    <string name="compose_reply_to_use_from">Use From</string>
     <string name="thread_unsubscribe_requested">Unsubscribe requested</string>
     <string name="thread_mailing_list">Mailing list</string>
     <string name="thread_working">Working…</string>
@@ -856,6 +887,13 @@
     <string name="settings_reading_contact_pictures_subtitle">Show sender avatars when available</string>
     <string name="settings_reading_categories_title">Inbox categories</string>
     <string name="settings_reading_categories_subtitle">Primary, Transactions, Updates, Promotions</string>
+    <string name="settings_reading_conversation_view_title">Conversation view</string>
+    <string name="settings_reading_conversation_view_subtitle">Group related replies into threads</string>
+    <string name="thread_view_full_conversation">View full conversation</string>
+    <plurals name="thread_hidden_sibling_messages">
+        <item quantity="one">%1$d other message in this conversation</item>
+        <item quantity="other">%1$d other messages in this conversation</item>
+    </plurals>
     <string name="settings_reading_section_swipe">Swipe gestures</string>
     <string name="settings_reading_swipe_left">Swipe left</string>
     <string name="settings_reading_swipe_right">Swipe right</string>
@@ -874,6 +912,10 @@
     <string name="settings_auto_advance_older">Older conversation</string>
     <string name="settings_auto_advance_back_to_list">Back to list</string>
     <string name="settings_reading_section_sending">Sending</string>
+    <string name="settings_reading_default_reply_action">Default reply action</string>
+    <string name="settings_reading_default_reply_action_dialog">Default reply action</string>
+    <string name="settings_default_reply_action_reply">Reply</string>
+    <string name="settings_default_reply_action_reply_all">Reply All</string>
     <string name="settings_reading_undo_send">Undo send</string>
     <string name="settings_reading_undo_send_dialog">Undo send delay</string>
     <string name="settings_undo_send_off">Off</string>
@@ -882,6 +924,22 @@
     <string name="settings_reading_device_contacts_subtitle_permission_needed">Allow Android Contacts access to include phonebook suggestions</string>
     <string name="settings_reading_device_contacts_subtitle_open_settings">Open Android App Settings to grant Contacts access</string>
     <string name="settings_reading_device_contacts_subtitle_disabled">Only suggest people from your synced email history</string>
+    <string name="settings_reading_section_confirmations">Action confirmations</string>
+    <string name="settings_reading_confirm_delete_title">Confirm before deleting</string>
+    <string name="settings_reading_confirm_delete_subtitle">Ask before moving messages to Trash</string>
+    <string name="settings_reading_confirm_archive_title">Confirm before archiving</string>
+    <string name="settings_reading_confirm_archive_subtitle">Ask before moving messages out of the inbox</string>
+    <string name="settings_reading_confirm_send_title">Confirm before sending</string>
+    <string name="settings_reading_confirm_send_subtitle">Ask before sending an email</string>
+    <string name="confirm_action_delete_title">Delete conversation?</string>
+    <string name="confirm_action_delete_message">Move this conversation to Trash?</string>
+    <string name="confirm_action_delete_button">Delete</string>
+    <string name="confirm_action_archive_title">Archive conversation?</string>
+    <string name="confirm_action_archive_message">Move this conversation out of the inbox?</string>
+    <string name="confirm_action_archive_button">Archive</string>
+    <string name="confirm_action_send_title">Send message?</string>
+    <string name="confirm_action_send_message">Send this message now?</string>
+    <string name="confirm_action_send_button">Send</string>
     <string name="settings_notifications_quiet_start_dialog">Quiet hours start</string>
     <string name="settings_notifications_quiet_end_dialog">Quiet hours end</string>
     <string name="settings_notifications_section_delivery">Delivery</string>
@@ -951,6 +1009,8 @@
     <string name="settings_status_account_removed">Account removed</string>
     <string name="settings_error_remove_account">Failed to remove account</string>
     <string name="settings_error_reauth">Unable to launch re-authentication</string>
+    <string name="settings_status_account_reconnected">Account reconnected</string>
+    <string name="settings_error_reconnect_password">Failed to verify password. Check your credentials and try again.</string>
     <string name="settings_status_signature_saved">Signature saved</string>
     <string name="settings_error_invalid_alias">Enter a valid alias email address.</string>
     <string name="settings_status_alias_added">Alias added</string>
@@ -1009,6 +1069,11 @@
     <string name="account_not_found_subtitle">This account may have been removed.</string>
     <string name="account_auth_expired_title">Authentication expired</string>
     <string name="account_auth_expired_subtitle">Reconnect this account to resume syncing.</string>
+    <string name="account_auth_expired_password_subtitle">Enter your updated password to resume syncing.</string>
+    <string name="account_reconnect_dialog_title">Reconnect account</string>
+    <string name="account_reconnect_dialog_subtitle">Enter your updated password or app password to verify IMAP and SMTP and resume syncing.</string>
+    <string name="account_reconnect_password_label">New password</string>
+    <string name="account_reconnect_server_settings">Server settings</string>
     <string name="account_section_profile">Profile</string>
     <string name="account_auth_label">Auth: %1$s</string>
     <string name="account_auth_type_google">Google</string>
@@ -1633,6 +1698,22 @@
         <item quantity="one">%1$d trusted sender</item>
         <item quantity="other">%1$d trusted senders</item>
     </plurals>
+    <plurals name="confirm_action_delete_count_title">
+        <item quantity="one">Delete %1$d conversation?</item>
+        <item quantity="other">Delete %1$d conversations?</item>
+    </plurals>
+    <plurals name="confirm_action_delete_count_message">
+        <item quantity="one">Move %1$d selected conversation to Trash?</item>
+        <item quantity="other">Move %1$d selected conversations to Trash?</item>
+    </plurals>
+    <plurals name="confirm_action_archive_count_title">
+        <item quantity="one">Archive %1$d conversation?</item>
+        <item quantity="other">Archive %1$d conversations?</item>
+    </plurals>
+    <plurals name="confirm_action_archive_count_message">
+        <item quantity="one">Move %1$d selected conversation out of the inbox?</item>
+        <item quantity="other">Move %1$d selected conversations out of the inbox?</item>
+    </plurals>
     <plurals name="storage_item_attachments_subtitle">
         <item quantity="one">%1$s · %2$d file</item>
         <item quantity="other">%1$s · %2$d files</item>
@@ -1932,5 +2013,17 @@
     <plurals name="settings_appearance_preview_lines_count">
         <item quantity="one">%1$d line</item>
         <item quantity="other">%1$d lines</item>
+    </plurals>
+    <plurals name="thread_attachments_header_summary">
+        <item quantity="one">%1$d attachment · %2$s</item>
+        <item quantity="other">%1$d attachments · %2$s</item>
+    </plurals>
+    <plurals name="attach_saved_all_to_downloads">
+        <item quantity="one">Saved %1$d attachment to Downloads</item>
+        <item quantity="other">Saved %1$d attachments to Downloads</item>
+    </plurals>
+    <plurals name="attach_saved_all_partial">
+        <item quantity="one">Saved %1$d attachment to Downloads (%2$d failed)</item>
+        <item quantity="other">Saved %1$d attachments to Downloads (%2$d failed)</item>
     </plurals>
 </resources>

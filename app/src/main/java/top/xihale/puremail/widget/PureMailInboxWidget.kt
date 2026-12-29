@@ -21,6 +21,7 @@ import androidx.glance.LocalSize
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.CircularProgressIndicator
 import androidx.glance.appwidget.GlanceAppWidget
+import androidx.glance.appwidget.GlanceAppWidgetManager
 import androidx.glance.appwidget.SizeMode
 import androidx.glance.appwidget.action.actionRunCallback
 import androidx.glance.appwidget.appWidgetBackground
@@ -72,13 +73,27 @@ class PureMailInboxWidget : GlanceAppWidget() {
         id: GlanceId,
     ) {
         val activeLocaleTag = PureMailWidgetUpdater.resolveActiveLocale(context).toLanguageTag()
+        val appWidgetId =
+            runCatching { GlanceAppWidgetManager(context).getAppWidgetId(id) }
+                .getOrDefault(AppWidgetManager.INVALID_APPWIDGET_ID)
+        val initialPrefs =
+            runSuspendCatching {
+                getAppWidgetState(context, PreferencesGlanceStateDefinition, id)
+            }.getOrNull()
+        val initialScopeConfig = initialPrefs?.let(PureMailWidgetUpdater::readScopeConfig) ?: WidgetScopeConfig.Unified
         val initialSnapshot =
             resolveInitialSnapshot(
-                readCachedJson = {
-                    getAppWidgetState(context, PreferencesGlanceStateDefinition, id)[PureMailWidgetUpdater.KEY_SNAPSHOT_JSON]
+                readCachedJson = { initialPrefs?.get(PureMailWidgetUpdater.KEY_SNAPSHOT_JSON) },
+                loadFreshSnapshot = {
+                    PureMailWidgetUpdater.loadWidgetSnapshot(
+                        context = context,
+                        scopeConfig = initialScopeConfig,
+                        appWidgetId = appWidgetId,
+                    )
                 },
-                loadFreshSnapshot = { PureMailWidgetUpdater.loadWidgetSnapshot(context) },
                 currentLocaleTag = activeLocaleTag,
+                scopeConfig = initialScopeConfig,
+                appWidgetId = appWidgetId,
             )
 
         provideContent {
@@ -137,10 +152,17 @@ class PureMailInboxWidget : GlanceAppWidget() {
             readCachedJson: suspend () -> String?,
             loadFreshSnapshot: suspend () -> PureMailWidgetSnapshot,
             currentLocaleTag: String? = null,
+            scopeConfig: WidgetScopeConfig? = null,
+            appWidgetId: Int? = null,
         ): PureMailWidgetSnapshot {
             val cachedJson = runSuspendCatching { readCachedJson() }.getOrNull()
             val cached = PureMailWidgetUpdater.decodeSnapshot(cachedJson)
-            if (cached != null && (currentLocaleTag.isNullOrBlank() || cached.localeTag == currentLocaleTag)) {
+            val localeMatches = currentLocaleTag.isNullOrBlank() || cached?.localeTag == currentLocaleTag
+            val scopeMatches =
+                scopeConfig == null ||
+                    appWidgetId == null ||
+                    cached?.matchesScopeConfig(scopeConfig, appWidgetId) == true
+            if (cached != null && localeMatches && scopeMatches) {
                 return cached
             }
             return loadFreshSnapshot()
@@ -283,13 +305,36 @@ private fun CompactInboxWidget(
     modifier: GlanceModifier,
 ) {
     val isLoadError = snapshot.loadStatus == WidgetLoadStatus.LOAD_ERROR
+    val isScopeUnavailable = snapshot.loadStatus == WidgetLoadStatus.SCOPE_UNAVAILABLE
     val isSyncing = snapshot.isEffectivelySyncing()
     val showOfflineNotice = snapshot.hasActiveOfflineNotice()
+    val headerTitle =
+        snapshot.displayTitle
+            .trim()
+            .ifEmpty { context.getString(R.string.app_name) }
+    val primaryTapAction =
+        if (isScopeUnavailable && snapshot.appWidgetId != AppWidgetManager.INVALID_APPWIDGET_ID) {
+            PureMailWidgetIntents.reconfigureWidgetAction(actionContext, snapshot.appWidgetId)
+        } else {
+            PureMailWidgetIntents.openAppAction(
+                context = actionContext,
+                appWidgetId = snapshot.appWidgetId,
+                scopeType = snapshot.scopeType,
+                accountId = snapshot.accountId,
+                mailboxId = snapshot.mailboxId,
+            )
+        }
+    val composeAction =
+        PureMailWidgetIntents.openComposeAction(
+            context = actionContext,
+            appWidgetId = snapshot.appWidgetId,
+            accountId = snapshot.accountId,
+        )
 
     Column(
         modifier =
             modifier
-                .clickable(PureMailWidgetIntents.openAppAction(actionContext))
+                .clickable(primaryTapAction)
                 .padding(horizontal = 6.dp, vertical = 6.dp),
         verticalAlignment = Alignment.Top,
         horizontalAlignment = Alignment.Start,
@@ -309,7 +354,7 @@ private fun CompactInboxWidget(
             )
             Spacer(modifier = GlanceModifier.width(6.dp))
             Text(
-                text = context.getString(R.string.app_name),
+                text = headerTitle,
                 style =
                     TextStyle(
                         color = GlanceTheme.colors.onSurface,
@@ -327,6 +372,30 @@ private fun CompactInboxWidget(
             horizontalAlignment = Alignment.Start,
         ) {
             when {
+                isScopeUnavailable -> {
+                    Text(
+                        text = context.getString(R.string.widget_scope_unavailable_title),
+                        style =
+                            TextStyle(
+                                color = GlanceTheme.colors.onSurface,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                            ),
+                        maxLines = 2,
+                    )
+                    Spacer(modifier = GlanceModifier.height(2.dp))
+                    Text(
+                        text = context.getString(R.string.widget_scope_unavailable_subtitle),
+                        style =
+                            TextStyle(
+                                color = GlanceTheme.colors.onSurfaceVariant,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Normal,
+                            ),
+                        maxLines = 2,
+                    )
+                }
+
                 isLoadError -> {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -416,35 +485,37 @@ private fun CompactInboxWidget(
 
         Spacer(modifier = GlanceModifier.defaultWeight())
 
-        Row(
-            modifier = GlanceModifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalAlignment = Alignment.End,
-        ) {
-            if (isLoadError) {
-                WidgetRetryPillButton(
-                    label = context.getString(R.string.widget_action_retry),
-                    isLoading = isSyncing,
-                    onClick = if (isSyncing) null else actionRunCallback<RefreshInboxWidgetAction>(),
-                )
-                Spacer(modifier = GlanceModifier.width(4.dp))
-            } else {
+        if (!isScopeUnavailable) {
+            Row(
+                modifier = GlanceModifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalAlignment = Alignment.End,
+            ) {
+                if (isLoadError) {
+                    WidgetRetryPillButton(
+                        label = context.getString(R.string.widget_action_retry),
+                        isLoading = isSyncing,
+                        onClick = if (isSyncing) null else actionRunCallback<RefreshInboxWidgetAction>(),
+                    )
+                    Spacer(modifier = GlanceModifier.width(4.dp))
+                } else {
+                    WidgetIconActionButton(
+                        iconRes = R.drawable.ic_widget_refresh,
+                        contentDescription = context.getString(R.string.widget_action_refresh),
+                        backgroundColor = GlanceTheme.colors.secondaryContainer,
+                        iconTint = GlanceTheme.colors.onSecondaryContainer,
+                        onClick = if (isSyncing) null else actionRunCallback<RefreshInboxWidgetAction>(),
+                        isLoading = isSyncing,
+                    )
+                }
                 WidgetIconActionButton(
-                    iconRes = R.drawable.ic_widget_refresh,
-                    contentDescription = context.getString(R.string.widget_action_refresh),
-                    backgroundColor = GlanceTheme.colors.secondaryContainer,
-                    iconTint = GlanceTheme.colors.onSecondaryContainer,
-                    onClick = if (isSyncing) null else actionRunCallback<RefreshInboxWidgetAction>(),
-                    isLoading = isSyncing,
+                    iconRes = R.drawable.ic_widget_compose,
+                    contentDescription = context.getString(R.string.widget_action_compose),
+                    backgroundColor = GlanceTheme.colors.primary,
+                    iconTint = GlanceTheme.colors.onPrimary,
+                    onClick = composeAction,
                 )
             }
-            WidgetIconActionButton(
-                iconRes = R.drawable.ic_widget_compose,
-                contentDescription = context.getString(R.string.widget_action_compose),
-                backgroundColor = GlanceTheme.colors.primary,
-                iconTint = GlanceTheme.colors.onPrimary,
-                onClick = PureMailWidgetIntents.openComposeAction(actionContext),
-            )
         }
     }
 }
@@ -458,18 +529,45 @@ private fun ExpandedInboxWidget(
     modifier: GlanceModifier,
 ) {
     val isLoadError = snapshot.loadStatus == WidgetLoadStatus.LOAD_ERROR
+    val isScopeUnavailable = snapshot.loadStatus == WidgetLoadStatus.SCOPE_UNAVAILABLE
     val isSyncing = snapshot.isEffectivelySyncing()
     val showOfflineNotice = snapshot.hasActiveOfflineNotice()
+    val headerTitle =
+        snapshot.displayTitle
+            .trim()
+            .ifEmpty { context.getString(R.string.widget_inbox_title) }
+    val showAccountSubtitle =
+        !isScopeUnavailable &&
+            snapshot.accountSubtitle.isNotBlank() &&
+            !headerTitle.equals(snapshot.accountSubtitle, ignoreCase = true)
+    val openScopeAction =
+        if (isScopeUnavailable && snapshot.appWidgetId != AppWidgetManager.INVALID_APPWIDGET_ID) {
+            PureMailWidgetIntents.reconfigureWidgetAction(actionContext, snapshot.appWidgetId)
+        } else {
+            PureMailWidgetIntents.openAppAction(
+                context = actionContext,
+                appWidgetId = snapshot.appWidgetId,
+                scopeType = snapshot.scopeType,
+                accountId = snapshot.accountId,
+                mailboxId = snapshot.mailboxId,
+            )
+        }
+    val composeAction =
+        PureMailWidgetIntents.openComposeAction(
+            context = actionContext,
+            appWidgetId = snapshot.appWidgetId,
+            accountId = snapshot.accountId,
+        )
 
     Column(
         modifier = modifier.padding(start = 14.dp, end = 7.dp, top = 6.dp, bottom = 12.dp),
     ) {
-        // Header row: PureMail mark + Inbox title + unread pill + Refresh + Compose (+)
+        // Header row: PureMail mark + Scoped title + optional account subtitle + unread pill + Refresh + Compose (+)
         Row(
             modifier =
                 GlanceModifier
                     .fillMaxWidth()
-                    .clickable(PureMailWidgetIntents.openAppAction(actionContext)),
+                    .clickable(openScopeAction),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Image(
@@ -479,54 +577,71 @@ private fun ExpandedInboxWidget(
                 modifier = GlanceModifier.size(18.dp),
             )
             Spacer(modifier = GlanceModifier.width(6.dp))
-            Text(
-                text = context.getString(R.string.widget_inbox_title),
-                style =
-                    TextStyle(
-                        color = GlanceTheme.colors.onSurface,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold,
-                    ),
-                maxLines = 1,
-            )
-            if (!isLoadError && snapshot.hasAccounts && snapshot.unreadCount > 0) {
-                Spacer(modifier = GlanceModifier.width(6.dp))
-                Box(
-                    modifier =
-                        GlanceModifier
-                            .cornerRadius(10.dp)
-                            .background(GlanceTheme.colors.primaryContainer)
-                            .padding(horizontal = 7.dp, vertical = 2.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
+            Column(modifier = GlanceModifier.defaultWeight()) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        text = snapshot.unreadCount.toString(),
+                        text = headerTitle,
                         style =
                             TextStyle(
-                                color = GlanceTheme.colors.onPrimaryContainer,
-                                fontSize = 11.sp,
+                                color = GlanceTheme.colors.onSurface,
+                                fontSize = 15.sp,
                                 fontWeight = FontWeight.Bold,
+                            ),
+                        maxLines = 1,
+                    )
+                    if (!isLoadError && !isScopeUnavailable && snapshot.hasAccounts && snapshot.unreadCount > 0) {
+                        Spacer(modifier = GlanceModifier.width(6.dp))
+                        Box(
+                            modifier =
+                                GlanceModifier
+                                    .cornerRadius(10.dp)
+                                    .background(GlanceTheme.colors.primaryContainer)
+                                    .padding(horizontal = 7.dp, vertical = 2.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = snapshot.unreadCount.toString(),
+                                style =
+                                    TextStyle(
+                                        color = GlanceTheme.colors.onPrimaryContainer,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                    ),
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+                if (showAccountSubtitle) {
+                    Text(
+                        text = snapshot.accountSubtitle,
+                        style =
+                            TextStyle(
+                                color = GlanceTheme.colors.onSurfaceVariant,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Normal,
                             ),
                         maxLines = 1,
                     )
                 }
             }
-            Spacer(modifier = GlanceModifier.defaultWeight())
-            WidgetIconActionButton(
-                iconRes = R.drawable.ic_widget_refresh,
-                contentDescription = context.getString(R.string.widget_action_refresh),
-                backgroundColor = GlanceTheme.colors.secondaryContainer,
-                iconTint = GlanceTheme.colors.onSecondaryContainer,
-                onClick = if (isSyncing) null else actionRunCallback<RefreshInboxWidgetAction>(),
-                isLoading = isSyncing,
-            )
-            WidgetIconActionButton(
-                iconRes = R.drawable.ic_widget_compose,
-                contentDescription = context.getString(R.string.widget_action_compose),
-                backgroundColor = GlanceTheme.colors.primary,
-                iconTint = GlanceTheme.colors.onPrimary,
-                onClick = PureMailWidgetIntents.openComposeAction(actionContext),
-            )
+            if (!isScopeUnavailable) {
+                WidgetIconActionButton(
+                    iconRes = R.drawable.ic_widget_refresh,
+                    contentDescription = context.getString(R.string.widget_action_refresh),
+                    backgroundColor = GlanceTheme.colors.secondaryContainer,
+                    iconTint = GlanceTheme.colors.onSecondaryContainer,
+                    onClick = if (isSyncing) null else actionRunCallback<RefreshInboxWidgetAction>(),
+                    isLoading = isSyncing,
+                )
+                WidgetIconActionButton(
+                    iconRes = R.drawable.ic_widget_compose,
+                    contentDescription = context.getString(R.string.widget_action_compose),
+                    backgroundColor = GlanceTheme.colors.primary,
+                    iconTint = GlanceTheme.colors.onPrimary,
+                    onClick = composeAction,
+                )
+            }
         }
 
         if (showOfflineNotice) {
@@ -543,6 +658,19 @@ private fun ExpandedInboxWidget(
         Spacer(modifier = GlanceModifier.height(4.dp))
 
         when {
+            isScopeUnavailable -> {
+                EmptyStateBlock(
+                    title = context.getString(R.string.widget_scope_unavailable_title),
+                    subtitle = context.getString(R.string.widget_scope_unavailable_subtitle),
+                    modifier =
+                        GlanceModifier
+                            .fillMaxWidth()
+                            .defaultWeight()
+                            .padding(end = 7.dp)
+                            .clickable(openScopeAction),
+                )
+            }
+
             isLoadError -> {
                 ErrorStateBlock(
                     title = context.getString(R.string.widget_load_error_title),
@@ -555,7 +683,7 @@ private fun ExpandedInboxWidget(
                             .fillMaxWidth()
                             .defaultWeight()
                             .padding(end = 7.dp)
-                            .clickable(PureMailWidgetIntents.openAppAction(actionContext)),
+                            .clickable(openScopeAction),
                 )
             }
 
@@ -568,7 +696,7 @@ private fun ExpandedInboxWidget(
                             .fillMaxWidth()
                             .defaultWeight()
                             .padding(end = 7.dp)
-                            .clickable(PureMailWidgetIntents.openAppAction(actionContext)),
+                            .clickable(openScopeAction),
                 )
             }
 
@@ -581,7 +709,7 @@ private fun ExpandedInboxWidget(
                             .fillMaxWidth()
                             .defaultWeight()
                             .padding(end = 7.dp)
-                            .clickable(PureMailWidgetIntents.openAppAction(actionContext)),
+                            .clickable(openScopeAction),
                 )
             }
 

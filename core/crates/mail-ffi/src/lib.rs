@@ -535,6 +535,73 @@ impl From<BypassSignals> for mail_model::BypassSignals {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum AuthStatus {
+    Pass,
+    Fail,
+    SoftFail,
+    Neutral,
+    TempError,
+    PermError,
+    None,
+}
+
+impl From<mail_model::AuthStatus> for AuthStatus {
+    fn from(status: mail_model::AuthStatus) -> Self {
+        match status {
+            mail_model::AuthStatus::Pass => AuthStatus::Pass,
+            mail_model::AuthStatus::Fail => AuthStatus::Fail,
+            mail_model::AuthStatus::SoftFail => AuthStatus::SoftFail,
+            mail_model::AuthStatus::Neutral => AuthStatus::Neutral,
+            mail_model::AuthStatus::TempError => AuthStatus::TempError,
+            mail_model::AuthStatus::PermError => AuthStatus::PermError,
+            mail_model::AuthStatus::None => AuthStatus::None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum AuthVerdict {
+    Verified,
+    Unverified,
+    Failed,
+}
+
+impl From<mail_model::AuthVerdict> for AuthVerdict {
+    fn from(verdict: mail_model::AuthVerdict) -> Self {
+        match verdict {
+            mail_model::AuthVerdict::Verified => AuthVerdict::Verified,
+            mail_model::AuthVerdict::Unverified => AuthVerdict::Unverified,
+            mail_model::AuthVerdict::Failed => AuthVerdict::Failed,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SenderAuth {
+    pub spf: AuthStatus,
+    pub dkim: AuthStatus,
+    pub dmarc: AuthStatus,
+    pub mailed_by: Option<String>,
+    pub signed_by: Option<String>,
+    pub tls: bool,
+    pub verdict: AuthVerdict,
+}
+
+impl From<mail_model::SenderAuth> for SenderAuth {
+    fn from(auth: mail_model::SenderAuth) -> Self {
+        Self {
+            spf: auth.spf.into(),
+            dkim: auth.dkim.into(),
+            dmarc: auth.dmarc.into(),
+            mailed_by: auth.mailed_by,
+            signed_by: auth.signed_by,
+            tls: auth.tls,
+            verdict: auth.verdict.into(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct EmailSummary {
     pub id: String,
@@ -557,6 +624,7 @@ pub struct EmailSummary {
     pub stream_key: Option<String>,
     pub bypass_signals: BypassSignals,
     pub category: Category,
+    pub sender_auth: Option<SenderAuth>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
@@ -952,6 +1020,7 @@ pub struct RenderedBody {
     pub attachments: Vec<Attachment>,
     pub unsubscribe: Option<Unsubscribe>,
     pub calendar: Option<String>,
+    pub sender_auth: Option<SenderAuth>,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -991,7 +1060,10 @@ pub struct SavedMessage {
     pub from: Vec<Address>,
     pub to: Vec<Address>,
     pub cc: Vec<Address>,
+    pub reply_to: Vec<Address>,
+    pub list_id: Option<String>,
     pub date: Option<i64>,
+    pub sender_auth: Option<SenderAuth>,
     pub body: RenderedBody,
 }
 
@@ -1002,7 +1074,10 @@ impl From<mail_model::SavedMessage> for SavedMessage {
             from: message.from.into_iter().map(Into::into).collect(),
             to: message.to.into_iter().map(Into::into).collect(),
             cc: message.cc.into_iter().map(Into::into).collect(),
+            reply_to: message.reply_to.into_iter().map(Into::into).collect(),
+            list_id: message.list_id,
             date: message.date,
+            sender_auth: message.sender_auth.map(Into::into),
             body: message.body.into(),
         }
     }
@@ -1690,7 +1765,34 @@ impl From<mail_model::EmailSummary> for EmailSummary {
             stream_key: email.stream_key,
             bypass_signals: email.bypass_signals.into(),
             category: email.category.into(),
+            sender_auth: email.sender_auth.map(Into::into),
         }
+    }
+}
+
+fn thread_summary_to_ffi(
+    thread: mail_model::ThreadSummary,
+    group_by_thread: bool,
+) -> ThreadSummary {
+    let key = if group_by_thread {
+        format!("{}:{}", thread.mailbox_id, thread.thread_id)
+    } else {
+        format!("{}:email:{}", thread.mailbox_id, thread.latest.id)
+    };
+    let mut summary = ThreadSummary::from(thread);
+    summary.key = key;
+    summary
+}
+
+fn inbox_list_item_to_ffi(item: mail_model::InboxListItem, group_by_thread: bool) -> InboxListItem {
+    if group_by_thread {
+        return InboxListItem::from(item);
+    }
+    match item {
+        mail_model::InboxListItem::SingleThread { thread } => InboxListItem::SingleThread {
+            thread: thread_summary_to_ffi(*thread, false),
+        },
+        other => InboxListItem::from(other),
     }
 }
 
@@ -1753,6 +1855,7 @@ impl From<mail_model::RenderedBody> for RenderedBody {
                 one_click: unsubscribe.one_click,
             }),
             calendar: body.calendar,
+            sender_auth: body.sender_auth.map(Into::into),
         }
     }
 }
@@ -2270,22 +2373,28 @@ impl MailCore {
         category: Option<Category>,
         cursor: Option<String>,
         limit: u32,
+        group_by_thread: bool,
     ) -> CoreResult<ThreadPage> {
         let filter = mail_model::ThreadFilter::try_from(filter)?;
         let scope = mail_model::ThreadScope::try_from(scope)?;
         let page = self
             .blocking(move |engine| {
-                engine.list_threads(
+                engine.list_threads_with_grouping(
                     scope,
                     &filter,
                     category.map(Into::into),
                     cursor.as_deref(),
                     limit,
+                    group_by_thread,
                 )
             })
             .await?;
         Ok(ThreadPage {
-            threads: convert_all(page.threads),
+            threads: page
+                .threads
+                .into_iter()
+                .map(|thread| thread_summary_to_ffi(thread, group_by_thread))
+                .collect(),
             next_cursor: page.next_cursor,
         })
     }
@@ -2335,6 +2444,7 @@ impl MailCore {
         ))
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub async fn list_inbox_items(
         &self,
         scope: ThreadScope,
@@ -2343,24 +2453,30 @@ impl MailCore {
         cursor: Option<String>,
         limit: u32,
         config: BurstBundleConfig,
+        group_by_thread: bool,
     ) -> CoreResult<InboxListPage> {
         let filter = mail_model::ThreadFilter::try_from(filter)?;
         let scope = mail_model::ThreadScope::try_from(scope)?;
         let config = mail_model::BurstBundleConfig::from(config);
         let page = self
             .blocking(move |engine| {
-                engine.list_inbox_items(
+                engine.list_inbox_items_with_grouping(
                     scope,
                     &filter,
                     category.map(Into::into),
                     cursor.as_deref(),
                     limit,
                     &config,
+                    group_by_thread,
                 )
             })
             .await?;
         Ok(InboxListPage {
-            items: convert_all(page.items),
+            items: page
+                .items
+                .into_iter()
+                .map(|item| inbox_list_item_to_ffi(item, group_by_thread))
+                .collect(),
             next_cursor: page.next_cursor,
             raw_thread_count: page.raw_thread_count,
         })
@@ -2371,15 +2487,24 @@ impl MailCore {
         scope: ThreadScope,
         filter: ThreadFilter,
         category: Option<Category>,
+        group_by_thread: bool,
     ) -> CoreResult<Vec<ThreadSummary>> {
         let filter = mail_model::ThreadFilter::try_from(filter)?;
         let scope = mail_model::ThreadScope::try_from(scope)?;
-        Ok(convert_all(
-            self.blocking(move |engine| {
-                engine.list_pinned_threads(scope, &filter, category.map(Into::into))
+        let threads = self
+            .blocking(move |engine| {
+                engine.list_pinned_threads_with_grouping(
+                    scope,
+                    &filter,
+                    category.map(Into::into),
+                    group_by_thread,
+                )
             })
-            .await?,
-        ))
+            .await?;
+        Ok(threads
+            .into_iter()
+            .map(|thread| thread_summary_to_ffi(thread, group_by_thread))
+            .collect())
     }
 
     pub async fn starred_thread_count(&self) -> CoreResult<u32> {

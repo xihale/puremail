@@ -32,6 +32,7 @@ import top.xihale.puremail.core.Mailbox
 import top.xihale.puremail.core.MailboxRole
 import top.xihale.puremail.core.ReminderKind
 import top.xihale.puremail.core.RenderedBody
+import top.xihale.puremail.core.SavedAttachmentResult
 import top.xihale.puremail.core.StreamScopeKind
 import top.xihale.puremail.core.ThreadFilter
 import top.xihale.puremail.core.ThreadPage
@@ -44,6 +45,9 @@ import top.xihale.puremail.feature.thread.ThreadDisplayItem
 import top.xihale.puremail.feature.thread.ThreadEvent
 import top.xihale.puremail.feature.thread.ThreadTriageAction
 import top.xihale.puremail.feature.thread.ThreadViewModel
+import java.io.File
+import java.io.IOException
+import java.nio.file.Files
 import java.util.concurrent.atomic.AtomicInteger
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -716,6 +720,7 @@ class ThreadViewModelTest {
                         category: Category?,
                         cursor: String?,
                         limit: Int,
+                        groupByThread: Boolean,
                     ): ThreadPage {
                         if (counting) listThreadsCallsAfterPrime++
                         return delegate.listThreads(scope, filter, category, cursor, limit)
@@ -769,6 +774,7 @@ class ThreadViewModelTest {
                         category: Category?,
                         cursor: String?,
                         limit: Int,
+                        groupByThread: Boolean,
                     ): ThreadPage = ThreadPage(threads = emptyList(), nextCursor = null)
                 }
             val settings = InMemorySettingsRepository()
@@ -818,6 +824,7 @@ class ThreadViewModelTest {
                         category: Category?,
                         cursor: String?,
                         limit: Int,
+                        groupByThread: Boolean,
                     ): ThreadPage {
                         listThreadsCalls++
                         return delegate.listThreads(scope, filter, category, cursor, limit)
@@ -888,6 +895,7 @@ class ThreadViewModelTest {
                         category: Category?,
                         cursor: String?,
                         limit: Int,
+                        groupByThread: Boolean,
                     ): ThreadPage {
                         listThreadsCalls++
                         return delegate.listThreads(scope, filter, category, cursor, limit)
@@ -939,6 +947,7 @@ class ThreadViewModelTest {
                         category: Category?,
                         cursor: String?,
                         limit: Int,
+                        groupByThread: Boolean,
                     ): ThreadPage {
                         listThreadsCalls++
                         return delegate.listThreads(scope, filter, category, cursor, limit)
@@ -2062,6 +2071,425 @@ class ThreadViewModelTest {
                     cancelAndIgnoreRemainingEvents()
                 }
                 cancelAndIgnoreRemainingEvents()
+            }
+        }
+
+    fun saveAllAttachmentsExtractsExportsCleansUpAndEmitsSuccessSnackbar() =
+        runTest {
+            val testDispatcher = StandardTestDispatcher(testScheduler)
+            val attachments =
+                listOf(
+                    Attachment(index = 0, filename = "report.pdf", mimeType = "application/pdf", size = 2048.0),
+                    Attachment(index = 1, filename = "chart.png", mimeType = "image/png", size = 4096.0),
+                    Attachment(index = 2, filename = "notes.txt", mimeType = "text/plain", size = 512.0),
+                )
+            val createdTempFiles = mutableListOf<File>()
+            val baseGateway = FakeMailCoreGateway(seedSampleData = false)
+            val email =
+                EmailSummary(
+                    id = "att-email-1",
+                    accountId = "acc-1",
+                    threadId = "thread-att-1",
+                    from = listOf(Address("Sender", "sender@example.com")),
+                    to = listOf(Address("Me", "me@example.com")),
+                    subject = "Quarterly files",
+                    preview = "See attached",
+                    receivedAt = 1_700_000_000_000.0,
+                    hasAttachment = true,
+                    isSeen = true,
+                )
+            val gateway =
+                object : MailCoreGateway by baseGateway {
+                    override suspend fun threadEmails(
+                        threadId: String,
+                        contextMailboxId: String?,
+                    ): List<EmailSummary> = listOf(email)
+
+                    override suspend fun body(emailId: String): RenderedBody =
+                        RenderedBody(
+                            text = "Body",
+                            html = null,
+                            hasRemoteContent = false,
+                            attachments = attachments,
+                        )
+
+                    override suspend fun saveAttachments(
+                        emailId: String,
+                        indices: List<Int>,
+                        directory: String,
+                    ): List<SavedAttachmentResult> {
+                        val dir = File(directory).apply { mkdirs() }
+                        return indices.map { idx ->
+                            val att = attachments.first { it.index == idx }
+                            val file = File(dir, att.filename).apply { writeText("content-$idx") }
+                            createdTempFiles += file
+                            SavedAttachmentResult(index = idx, path = file.absolutePath)
+                        }
+                    }
+                }
+            val settings = InMemorySettingsRepository()
+            val repo =
+                MailRepository(
+                    gateway = gateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settings,
+                    undoManager = UndoManager(scope = backgroundScope),
+                    scope = backgroundScope,
+                    ioDispatcher = testDispatcher,
+                )
+            repo.boot(prefetchUi = false)
+
+            val vm =
+                ThreadViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    threadId = "thread-att-1",
+                    mailboxId = "1",
+                    ioDispatcher = testDispatcher,
+                )
+            advanceUntilIdle()
+
+            val tempRoot = Files.createTempDirectory("puremail-save-all-test").toFile()
+            val exportedNames = mutableListOf<String>()
+            try {
+                vm.events.test {
+                    vm.saveAllAttachments(
+                        emailId = email.id,
+                        tempDirectory = tempRoot.absolutePath,
+                        exportToDownloads = { sourcePath, filename, _ ->
+                            assertTrue("Expected temp file to exist during export", File(sourcePath).exists())
+                            exportedNames += filename
+                            Result.success(filename)
+                        },
+                    )
+                    advanceUntilIdle()
+
+                    assertEquals(
+                        ThreadEvent.ShowPluralRes(
+                            resId = R.plurals.attach_saved_all_to_downloads,
+                            quantity = 3,
+                            formatArgs = listOf(3),
+                        ),
+                        awaitItem(),
+                    )
+                    cancelAndIgnoreRemainingEvents()
+                }
+
+                assertEquals(listOf("report.pdf", "chart.png", "notes.txt"), exportedNames)
+                assertTrue(
+                    vm.uiState.value.savingAllAttachmentsEmailIds
+                        .isEmpty(),
+                )
+                assertEquals(3, createdTempFiles.size)
+                assertTrue(
+                    "Expected all temporary extracted files to be deleted",
+                    createdTempFiles.none { it.exists() },
+                )
+                assertTrue(
+                    "Expected per-run staging subdirectories to be removed",
+                    tempRoot.listFiles().orEmpty().isEmpty(),
+                )
+            } finally {
+                tempRoot.deleteRecursively()
+            }
+        }
+
+    @Test
+    fun saveAllAttachmentsGuardsAgainstDuplicateConcurrentTapsPerMessage() =
+        runTest {
+            val testDispatcher = StandardTestDispatcher(testScheduler)
+            val attachments =
+                listOf(
+                    Attachment(index = 0, filename = "a.pdf", mimeType = "application/pdf", size = 100.0),
+                    Attachment(index = 1, filename = "b.pdf", mimeType = "application/pdf", size = 200.0),
+                )
+            val gate = CompletableDeferred<Unit>()
+            val saveCalls = AtomicInteger(0)
+            val baseGateway = FakeMailCoreGateway(seedSampleData = false)
+            val email =
+                EmailSummary(
+                    id = "att-email-dup",
+                    accountId = "acc-1",
+                    threadId = "thread-att-dup",
+                    from = listOf(Address("Sender", "sender@example.com")),
+                    to = listOf(Address("Me", "me@example.com")),
+                    subject = "Duplicate guard",
+                    preview = "Preview",
+                    receivedAt = 1_700_000_000_000.0,
+                    hasAttachment = true,
+                    isSeen = true,
+                )
+            val gateway =
+                object : MailCoreGateway by baseGateway {
+                    override suspend fun threadEmails(
+                        threadId: String,
+                        contextMailboxId: String?,
+                    ): List<EmailSummary> = listOf(email)
+
+                    override suspend fun body(emailId: String): RenderedBody = RenderedBody(text = "Body", html = null, hasRemoteContent = false, attachments = attachments)
+
+                    override suspend fun saveAttachments(
+                        emailId: String,
+                        indices: List<Int>,
+                        directory: String,
+                    ): List<SavedAttachmentResult> {
+                        saveCalls.incrementAndGet()
+                        gate.await()
+                        val dir = File(directory).apply { mkdirs() }
+                        return indices.map { idx ->
+                            val file = File(dir, "file-$idx.pdf").apply { writeText("data") }
+                            SavedAttachmentResult(index = idx, path = file.absolutePath)
+                        }
+                    }
+                }
+            val settings = InMemorySettingsRepository()
+            val repo =
+                MailRepository(
+                    gateway = gateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settings,
+                    undoManager = UndoManager(scope = backgroundScope),
+                    scope = backgroundScope,
+                    ioDispatcher = testDispatcher,
+                )
+            repo.boot(prefetchUi = false)
+
+            val vm =
+                ThreadViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    threadId = "thread-att-dup",
+                    mailboxId = "1",
+                    ioDispatcher = testDispatcher,
+                )
+            advanceUntilIdle()
+
+            val tempRoot = Files.createTempDirectory("puremail-save-all-dup").toFile()
+            try {
+                vm.saveAllAttachments(
+                    emailId = email.id,
+                    tempDirectory = tempRoot.absolutePath,
+                    exportToDownloads = { _, filename, _ -> Result.success(filename) },
+                )
+                runCurrent()
+                assertTrue(email.id in vm.uiState.value.savingAllAttachmentsEmailIds)
+
+                // Second tap while active must be ignored.
+                vm.saveAllAttachments(
+                    emailId = email.id,
+                    tempDirectory = tempRoot.absolutePath,
+                    exportToDownloads = { _, filename, _ -> Result.success(filename) },
+                )
+                runCurrent()
+                assertEquals(1, saveCalls.get())
+
+                gate.complete(Unit)
+                advanceUntilIdle()
+
+                assertEquals(1, saveCalls.get())
+                assertFalse(email.id in vm.uiState.value.savingAllAttachmentsEmailIds)
+            } finally {
+                tempRoot.deleteRecursively()
+            }
+        }
+
+    @Test
+    fun saveAllAttachmentsHandlesPartialFailuresAndCleansUpTempFiles() =
+        runTest {
+            val testDispatcher = StandardTestDispatcher(testScheduler)
+            val attachments =
+                listOf(
+                    Attachment(index = 0, filename = "ok.pdf", mimeType = "application/pdf", size = 100.0),
+                    Attachment(index = 1, filename = "extract-fail.pdf", mimeType = "application/pdf", size = 200.0),
+                    Attachment(index = 2, filename = "export-fail.pdf", mimeType = "application/pdf", size = 300.0),
+                )
+            val createdTempFiles = mutableListOf<File>()
+            val baseGateway = FakeMailCoreGateway(seedSampleData = false)
+            val email =
+                EmailSummary(
+                    id = "att-email-partial",
+                    accountId = "acc-1",
+                    threadId = "thread-att-partial",
+                    from = listOf(Address("Sender", "sender@example.com")),
+                    to = listOf(Address("Me", "me@example.com")),
+                    subject = "Partial failure",
+                    preview = "Preview",
+                    receivedAt = 1_700_000_000_000.0,
+                    hasAttachment = true,
+                    isSeen = true,
+                )
+            val gateway =
+                object : MailCoreGateway by baseGateway {
+                    override suspend fun threadEmails(
+                        threadId: String,
+                        contextMailboxId: String?,
+                    ): List<EmailSummary> = listOf(email)
+
+                    override suspend fun body(emailId: String): RenderedBody = RenderedBody(text = "Body", html = null, hasRemoteContent = false, attachments = attachments)
+
+                    override suspend fun saveAttachments(
+                        emailId: String,
+                        indices: List<Int>,
+                        directory: String,
+                    ): List<SavedAttachmentResult> {
+                        val dir = File(directory).apply { mkdirs() }
+                        return indices.map { idx ->
+                            if (idx == 1) {
+                                SavedAttachmentResult(index = idx, error = "not found")
+                            } else {
+                                val file = File(dir, "file-$idx.pdf").apply { writeText("payload-$idx") }
+                                createdTempFiles += file
+                                SavedAttachmentResult(index = idx, path = file.absolutePath)
+                            }
+                        }
+                    }
+                }
+            val settings = InMemorySettingsRepository()
+            val repo =
+                MailRepository(
+                    gateway = gateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settings,
+                    undoManager = UndoManager(scope = backgroundScope),
+                    scope = backgroundScope,
+                    ioDispatcher = testDispatcher,
+                )
+            repo.boot(prefetchUi = false)
+
+            val vm =
+                ThreadViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    threadId = "thread-att-partial",
+                    mailboxId = "1",
+                    ioDispatcher = testDispatcher,
+                )
+            advanceUntilIdle()
+
+            val tempRoot = Files.createTempDirectory("puremail-save-all-partial").toFile()
+            try {
+                vm.events.test {
+                    vm.saveAllAttachments(
+                        emailId = email.id,
+                        tempDirectory = tempRoot.absolutePath,
+                        exportToDownloads = { _, filename, _ ->
+                            if (filename == "export-fail.pdf") {
+                                Result.failure(IOException("disk full"))
+                            } else {
+                                Result.success(filename)
+                            }
+                        },
+                    )
+                    advanceUntilIdle()
+
+                    assertEquals(
+                        ThreadEvent.ShowPluralRes(
+                            resId = R.plurals.attach_saved_all_partial,
+                            quantity = 1,
+                            formatArgs = listOf(1, 2),
+                        ),
+                        awaitItem(),
+                    )
+                    cancelAndIgnoreRemainingEvents()
+                }
+
+                assertTrue(
+                    vm.uiState.value.savingAllAttachmentsEmailIds
+                        .isEmpty(),
+                )
+                assertEquals(2, createdTempFiles.size)
+                assertTrue(createdTempFiles.none { it.exists() })
+                assertTrue(tempRoot.listFiles().orEmpty().isEmpty())
+            } finally {
+                tempRoot.deleteRecursively()
+            }
+        }
+
+    @Test
+    fun saveAllAttachmentsEmitsErrorWhenRepositoryThrowsAndResetsState() =
+        runTest {
+            val testDispatcher = StandardTestDispatcher(testScheduler)
+            val attachments =
+                listOf(
+                    Attachment(index = 0, filename = "a.pdf", mimeType = "application/pdf", size = 100.0),
+                    Attachment(index = 1, filename = "b.pdf", mimeType = "application/pdf", size = 200.0),
+                )
+            val baseGateway = FakeMailCoreGateway(seedSampleData = false)
+            val email =
+                EmailSummary(
+                    id = "att-email-err",
+                    accountId = "acc-1",
+                    threadId = "thread-att-err",
+                    from = listOf(Address("Sender", "sender@example.com")),
+                    to = listOf(Address("Me", "me@example.com")),
+                    subject = "Error case",
+                    preview = "Preview",
+                    receivedAt = 1_700_000_000_000.0,
+                    hasAttachment = true,
+                    isSeen = true,
+                )
+            val gateway =
+                object : MailCoreGateway by baseGateway {
+                    override suspend fun threadEmails(
+                        threadId: String,
+                        contextMailboxId: String?,
+                    ): List<EmailSummary> = listOf(email)
+
+                    override suspend fun body(emailId: String): RenderedBody = RenderedBody(text = "Body", html = null, hasRemoteContent = false, attachments = attachments)
+
+                    override suspend fun saveAttachments(
+                        emailId: String,
+                        indices: List<Int>,
+                        directory: String,
+                    ): List<SavedAttachmentResult> = throw IOException("storage error")
+                }
+            val settings = InMemorySettingsRepository()
+            val repo =
+                MailRepository(
+                    gateway = gateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settings,
+                    undoManager = UndoManager(scope = backgroundScope),
+                    scope = backgroundScope,
+                    ioDispatcher = testDispatcher,
+                )
+            repo.boot(prefetchUi = false)
+
+            val vm =
+                ThreadViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    threadId = "thread-att-err",
+                    mailboxId = "1",
+                    ioDispatcher = testDispatcher,
+                )
+            advanceUntilIdle()
+
+            val tempRoot = Files.createTempDirectory("puremail-save-all-err").toFile()
+            try {
+                vm.events.test {
+                    vm.saveAllAttachments(
+                        emailId = email.id,
+                        tempDirectory = tempRoot.absolutePath,
+                        exportToDownloads = { _, filename, _ -> Result.success(filename) },
+                    )
+                    advanceUntilIdle()
+
+                    val event = awaitItem()
+                    assertTrue(
+                        "Expected error message event, got $event",
+                        event is ThreadEvent.ShowMessageRes || event is ThreadEvent.ShowMessage,
+                    )
+                    cancelAndIgnoreRemainingEvents()
+                }
+
+                assertTrue(
+                    vm.uiState.value.savingAllAttachmentsEmailIds
+                        .isEmpty(),
+                )
+                assertTrue(tempRoot.listFiles().orEmpty().isEmpty())
+            } finally {
+                tempRoot.deleteRecursively()
             }
         }
 }

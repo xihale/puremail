@@ -14,6 +14,8 @@ import uniffi.mail_ffi.Account as FfiAccount
 import uniffi.mail_ffi.AccountConfig as FfiAccountConfig
 import uniffi.mail_ffi.Address as FfiAddress
 import uniffi.mail_ffi.Attachment as FfiAttachment
+import uniffi.mail_ffi.AuthStatus as FfiAuthStatus
+import uniffi.mail_ffi.AuthVerdict as FfiAuthVerdict
 import uniffi.mail_ffi.Authentication as FfiAuthentication
 import uniffi.mail_ffi.BodyCacheStats as FfiBodyCacheStats
 import uniffi.mail_ffi.BurstBundleConfig as FfiBurstBundleConfig
@@ -58,6 +60,7 @@ import uniffi.mail_ffi.SavedAttachmentResult as FfiSavedAttachmentResult
 import uniffi.mail_ffi.SavedMessage as FfiSavedMessage
 import uniffi.mail_ffi.SearchHit as FfiSearchHit
 import uniffi.mail_ffi.Security as FfiSecurity
+import uniffi.mail_ffi.SenderAuth as FfiSenderAuth
 import uniffi.mail_ffi.SendingSignals as FfiSendingSignals
 import uniffi.mail_ffi.ServerConfig as FfiServerConfig
 import uniffi.mail_ffi.ServerEndpoint as FfiServerEndpoint
@@ -252,6 +255,7 @@ class NativeMailCoreGateway private constructor(
         category: Category?,
         cursor: String?,
         limit: Int,
+        groupByThread: Boolean,
     ): ThreadPage =
         withIo {
             core
@@ -261,6 +265,7 @@ class NativeMailCoreGateway private constructor(
                     category = category?.toFfi(),
                     cursor = cursor,
                     limit = limit.toUInt(),
+                    groupByThread = groupByThread,
                 ).toDomain()
         }
 
@@ -298,6 +303,7 @@ class NativeMailCoreGateway private constructor(
         cursor: String?,
         limit: Int,
         config: BurstBundleConfig,
+        groupByThread: Boolean,
     ): InboxListPage =
         withIo {
             core
@@ -308,6 +314,7 @@ class NativeMailCoreGateway private constructor(
                     cursor = cursor,
                     limit = limit.toUInt(),
                     config = config.toFfi(),
+                    groupByThread = groupByThread,
                 ).toDomain()
         }
 
@@ -315,6 +322,7 @@ class NativeMailCoreGateway private constructor(
         scope: ThreadScope,
         filter: ThreadFilter,
         category: Category?,
+        groupByThread: Boolean,
     ): List<ThreadSummary> =
         withIo {
             core
@@ -322,6 +330,7 @@ class NativeMailCoreGateway private constructor(
                     scope = scope.toFfi(),
                     filter = filter.toFfi(),
                     category = category?.toFfi(),
+                    groupByThread = groupByThread,
                 ).map { it.toDomain() }
         }
 
@@ -1051,6 +1060,36 @@ private fun FfiEmailSummary.toDomain(): EmailSummary =
         streamKey = streamKey,
         bypassSignals = bypassSignals.toDomain(),
         category = category.toDomain(),
+        senderAuth = senderAuth?.toDomain(),
+    )
+
+private fun FfiAuthStatus.toDomain(): AuthStatus =
+    when (this) {
+        FfiAuthStatus.PASS -> AuthStatus.PASS
+        FfiAuthStatus.FAIL -> AuthStatus.FAIL
+        FfiAuthStatus.SOFT_FAIL -> AuthStatus.SOFT_FAIL
+        FfiAuthStatus.NEUTRAL -> AuthStatus.NEUTRAL
+        FfiAuthStatus.TEMP_ERROR -> AuthStatus.TEMP_ERROR
+        FfiAuthStatus.PERM_ERROR -> AuthStatus.PERM_ERROR
+        FfiAuthStatus.NONE -> AuthStatus.NONE
+    }
+
+private fun FfiAuthVerdict.toDomain(): AuthVerdict =
+    when (this) {
+        FfiAuthVerdict.VERIFIED -> AuthVerdict.VERIFIED
+        FfiAuthVerdict.UNVERIFIED -> AuthVerdict.UNVERIFIED
+        FfiAuthVerdict.FAILED -> AuthVerdict.FAILED
+    }
+
+private fun FfiSenderAuth.toDomain(): SenderAuth =
+    SenderAuth(
+        spf = spf.toDomain(),
+        dkim = dkim.toDomain(),
+        dmarc = dmarc.toDomain(),
+        mailedBy = mailedBy,
+        signedBy = signedBy,
+        tls = tls,
+        verdict = verdict.toDomain(),
     )
 
 private fun FfiBypassSignals.toDomain(): BypassSignals =
@@ -1322,6 +1361,7 @@ private fun FfiRenderedBody.toDomain(): RenderedBody =
         attachments = attachments.map { it.toDomain() },
         unsubscribe = unsubscribe?.toDomain(),
         calendar = calendar,
+        senderAuth = senderAuth?.toDomain(),
     )
 
 private fun OutgoingAttachment.toFfi(): FfiOutgoingAttachment =
@@ -1364,7 +1404,10 @@ private fun FfiSavedMessage.toDomain(): SavedMessage =
         from = from.map { it.toDomain() },
         to = to.map { it.toDomain() },
         cc = cc.map { it.toDomain() },
+        replyTo = replyTo.map { it.toDomain() },
+        listId = listId,
         date = date,
+        senderAuth = senderAuth?.toDomain(),
         body = body.toDomain(),
     )
 
