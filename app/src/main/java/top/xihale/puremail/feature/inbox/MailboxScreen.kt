@@ -1266,6 +1266,8 @@ fun MailboxScreen(
                                                                 swipeLeftAction = settings.swipeLeft,
                                                                 swipeRightAction = settings.swipeRight,
                                                                 hapticsEnabled = settings.hapticsEnabled,
+                                                                density = settings.inboxDensity,
+                                                                previewLines = settings.previewLines,
                                                                 onClick = rowState.onClick,
                                                                 onLongClick = rowState.onLongClick,
                                                                 onReschedule = onRowReschedule,

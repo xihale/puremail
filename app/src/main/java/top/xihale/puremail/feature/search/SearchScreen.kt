@@ -74,6 +74,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import top.xihale.puremail.R
 import top.xihale.puremail.core.MailboxRole
 import top.xihale.puremail.core.SearchHit
+import top.xihale.puremail.data.InboxDensity
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SettingsRepository
 import top.xihale.puremail.data.TimeFormatPreference
@@ -101,6 +102,7 @@ import top.xihale.puremail.ui.components.StationeryDialogDismissButton
 import top.xihale.puremail.ui.components.StationeryInputShape
 import top.xihale.puremail.ui.components.StationeryModalBottomSheet
 import top.xihale.puremail.ui.components.rememberSyncedTextFieldState
+import top.xihale.puremail.ui.components.resolveInboxListDensityMetrics
 import top.xihale.puremail.ui.components.stationeryTextFieldColors
 import top.xihale.puremail.ui.components.thingsPaperBorder
 import top.xihale.puremail.ui.components.thingsPaperShadowElevation
@@ -554,6 +556,8 @@ fun SearchScreen(
                                         accountDotColor = dotColor,
                                         showContactPicture = settings.contactPictures,
                                         timeFormat = settings.timeFormat,
+                                        density = settings.inboxDensity,
+                                        previewLines = settings.previewLines,
                                         onClick = {
                                             focusManager.clearFocus()
                                             viewModel.recordRecentQuery(uiState.query)
@@ -995,7 +999,7 @@ private fun DateFilterBottomSheet(
 }
 
 @Composable
-private fun SearchHitRow(
+internal fun SearchHitRow(
     hit: SearchHit,
     highlightTerms: List<String>,
     accountDotColor: androidx.compose.ui.graphics.Color?,
@@ -1003,9 +1007,12 @@ private fun SearchHitRow(
     timeFormat: TimeFormatPreference,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    density: InboxDensity = InboxDensity.DEFAULT,
+    previewLines: Int = SettingsRepository.DEFAULT_PREVIEW_LINES,
 ) {
     val email = hit.email
     val isUnread = !email.isSeen
+    val densityMetrics = resolveInboxListDensityMetrics(density = density, previewLines = previewLines)
     val unknownLabel = stringResource(R.string.inbox_unknown_sender)
     val yesterdayLabel = stringResource(R.string.inbox_yesterday)
     val is24HourSystem = LocalIs24HourClock.current
@@ -1052,13 +1059,13 @@ private fun SearchHitRow(
                 Modifier
                     .fillMaxWidth()
                     .clickable(onClick = onClick)
-                    .padding(OpenMailboxSpacing.lg),
+                    .padding(horizontal = OpenMailboxSpacing.lg, vertical = densityMetrics.verticalPadding),
             verticalAlignment = Alignment.Top,
         ) {
             AccountAvatar(
                 name = senderName,
                 email = senderEmail,
-                size = 40.dp,
+                size = densityMetrics.avatarSize,
                 accountDotColor = accountDotColor,
                 showContactPicture = showContactPicture,
             )
@@ -1144,15 +1151,16 @@ private fun SearchHitRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (highlightedPreview != null || email.hasAttachment) {
+                val visiblePreview = highlightedPreview?.takeIf { densityMetrics.showPreview }
+                if (visiblePreview != null || email.hasAttachment) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.xs),
                     ) {
-                        if (highlightedPreview != null) {
+                        if (visiblePreview != null) {
                             Text(
-                                text = highlightedPreview,
+                                text = visiblePreview,
                                 style =
                                     MaterialTheme.typography.bodyMedium.copy(
                                         fontSize = 13.5.sp,
@@ -1165,7 +1173,7 @@ private fun SearchHitRow(
                                     } else {
                                         MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
                                     },
-                                maxLines = 1,
+                                maxLines = densityMetrics.previewLines,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f),
                             )
