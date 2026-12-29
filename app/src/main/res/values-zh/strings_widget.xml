@@ -21,6 +21,19 @@
     <string name="widget_status_offline">离线 · 显示已缓存邮件</string>
     <string name="widget_status_offline_compact">已离线</string>
     <string name="widget_time_yesterday">昨天</string>
+    <string name="widget_config_title">小组件设置</string>
+    <string name="widget_config_all_inboxes_title">所有收件箱</string>
+    <string name="widget_config_all_inboxes_subtitle">汇总所有账户的收件箱</string>
+    <string name="widget_config_accounts_section">账户与文件夹</string>
+    <string name="widget_config_label_field">小组件标题</string>
+    <string name="widget_config_save">保存小组件</string>
+    <string name="widget_config_close">关闭</string>
+    <string name="widget_config_no_accounts_title">暂无邮箱账户</string>
+    <string name="widget_config_no_accounts_subtitle">在 PureMail 中添加账户后，即可固定特定收件箱或文件夹。</string>
+    <string name="widget_config_open_puremail">打开 PureMail</string>
+    <string name="widget_scope_unavailable_title">文件夹不可用</string>
+    <string name="widget_scope_unavailable_subtitle">轻触选择其他文件夹</string>
+    <string name="widget_scoped_title_format">%1$s · %2$s</string>
     <plurals name="widget_unread_count_badge">
         <item quantity="other">%1$d 封未读</item>
     </plurals>

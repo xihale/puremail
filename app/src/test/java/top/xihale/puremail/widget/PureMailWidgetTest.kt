@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.ContextWrapper
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
+import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.mutablePreferencesOf
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -17,6 +19,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.w3c.dom.Element
 import top.xihale.puremail.core.Account
 import top.xihale.puremail.core.Address
 import top.xihale.puremail.core.Authentication
@@ -27,13 +30,17 @@ import top.xihale.puremail.core.MailboxRole
 import top.xihale.puremail.core.NewMessage
 import top.xihale.puremail.core.Security
 import top.xihale.puremail.core.ServerEndpoint
+import top.xihale.puremail.core.ThreadScope
 import top.xihale.puremail.core.ThreadSummary
 import top.xihale.puremail.data.TimeFormatPreference
 import top.xihale.puremail.data.UserSettings
+import top.xihale.puremail.feature.accounts.EmailProvider
+import java.io.File
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.util.Locale
+import javax.xml.parsers.DocumentBuilderFactory
 
 class PureMailWidgetTest {
     @Test
@@ -852,4 +859,495 @@ class PureMailWidgetTest {
 
             jobs.forEach { it.cancel() }
         }
+
+    @Test
+    fun buildWidgetSnapshotLoadsPerScopeUnreadCountAndThreads() =
+        runTest {
+            val workAccount =
+                Account(
+                    id = "acc-work",
+                    email = "alex@acme.dev",
+                    displayName = "Work",
+                    username = "alex@acme.dev",
+                    smtpUsername = null,
+                    imap = ServerEndpoint("imap.acme.dev", 993, Security.TLS),
+                    smtp = ServerEndpoint("smtp.acme.dev", 465, Security.TLS),
+                    color = 0xFF1B66D8L,
+                    authentication = Authentication.PASSWORD,
+                )
+            val personalAccount =
+                Account(
+                    id = "acc-personal",
+                    email = "alex@gmail.com",
+                    displayName = "Personal",
+                    username = "alex@gmail.com",
+                    smtpUsername = null,
+                    imap = ServerEndpoint("imap.gmail.com", 993, Security.TLS),
+                    smtp = ServerEndpoint("smtp.gmail.com", 465, Security.TLS),
+                    color = 0xFF10B981L,
+                    authentication = Authentication.GOOGLE,
+                )
+            val workInbox =
+                Mailbox(
+                    id = "mb-work-inbox",
+                    accountId = "acc-work",
+                    name = "INBOX",
+                    depth = 0,
+                    role = MailboxRole.INBOX,
+                    unreadCount = 3,
+                )
+            val workReceipts =
+                Mailbox(
+                    id = "mb-work-receipts",
+                    accountId = "acc-work",
+                    name = "Receipts",
+                    depth = 0,
+                    role = null,
+                    unreadCount = 1,
+                )
+            val personalInbox =
+                Mailbox(
+                    id = "mb-personal-inbox",
+                    accountId = "acc-personal",
+                    name = "INBOX",
+                    depth = 0,
+                    role = MailboxRole.INBOX,
+                    unreadCount = 4,
+                )
+            val recordedScopes = mutableListOf<ThreadScope>()
+            val workThread =
+                ThreadSummary(
+                    key = "k-work",
+                    threadId = "t-work-1",
+                    mailboxId = "mb-work-inbox",
+                    accountId = "acc-work",
+                    latest =
+                        EmailSummary(
+                            id = "e-work-1",
+                            accountId = "acc-work",
+                            threadId = "t-work-1",
+                            subject = "Q4 Roadmap Review",
+                            from = listOf(Address(name = "Sarah Chen", email = "sarah@acme.dev")),
+                            receivedAt = 1_797_600_000_000.0,
+                        ),
+                    messageCount = 1,
+                    unreadCount = 1,
+                    isFlagged = false,
+                    hasAttachment = false,
+                    lastReceivedAt = 1_797_600_000_000.0,
+                    category = Category.PRIMARY,
+                )
+
+            // 1. Unified scope sums both INBOX unread counts (3 + 4 = 7).
+            val unifiedSnapshot =
+                PureMailWidgetUpdater.buildWidgetSnapshot(
+                    settingsLoaded = true,
+                    settings = UserSettings(appLockEnabled = false),
+                    isBooted = true,
+                    bootRepository = {},
+                    readAccounts = { listOf(workAccount, personalAccount) },
+                    readMailboxes = { listOf(workInbox, workReceipts, personalInbox) },
+                    listThreads = { scope, _ ->
+                        recordedScopes += scope
+                        listOf(workThread)
+                    },
+                    is24Hour = true,
+                    yesterdayLabel = "Yesterday",
+                    unknownSender = "Unknown sender",
+                    noSubject = "(No subject)",
+                    locale = Locale.US,
+                    scopeConfig = WidgetScopeConfig.Unified,
+                    appWidgetId = 10,
+                    unifiedTitle = "Inbox",
+                )
+            assertEquals(WidgetLoadStatus.OK, unifiedSnapshot.loadStatus)
+            assertEquals(WidgetScopeType.UNIFIED, unifiedSnapshot.scopeType)
+            assertEquals(7, unifiedSnapshot.unreadCount)
+            assertEquals("Inbox", unifiedSnapshot.displayTitle)
+            assertEquals("", unifiedSnapshot.accountSubtitle)
+            assertNull(unifiedSnapshot.accountId)
+            assertNull(unifiedSnapshot.mailboxId)
+            assertEquals(10, unifiedSnapshot.appWidgetId)
+            assertEquals(ThreadScope.Unified, recordedScopes.last())
+
+            // 2. Scoped mailbox computes unread count & title for that exact folder only.
+            val receiptsSnapshot =
+                PureMailWidgetUpdater.buildWidgetSnapshot(
+                    settingsLoaded = true,
+                    settings = UserSettings(appLockEnabled = false),
+                    isBooted = true,
+                    bootRepository = {},
+                    readAccounts = { listOf(workAccount, personalAccount) },
+                    readMailboxes = { listOf(workInbox, workReceipts, personalInbox) },
+                    listThreads = { scope, _ ->
+                        recordedScopes += scope
+                        listOf(workThread.copy(mailboxId = "mb-work-receipts"))
+                    },
+                    is24Hour = true,
+                    yesterdayLabel = "Yesterday",
+                    unknownSender = "Unknown sender",
+                    noSubject = "(No subject)",
+                    locale = Locale.US,
+                    scopeConfig =
+                        WidgetScopeConfig(
+                            scopeType = WidgetScopeType.MAILBOX,
+                            accountId = "acc-work",
+                            mailboxId = "mb-work-receipts",
+                        ),
+                    appWidgetId = 11,
+                    unifiedTitle = "Inbox",
+                )
+            assertEquals(WidgetLoadStatus.OK, receiptsSnapshot.loadStatus)
+            assertEquals(WidgetScopeType.MAILBOX, receiptsSnapshot.scopeType)
+            assertEquals(1, receiptsSnapshot.unreadCount)
+            assertEquals("Work · Receipts", receiptsSnapshot.displayTitle)
+            assertEquals("alex@acme.dev", receiptsSnapshot.accountSubtitle)
+            assertEquals("acc-work", receiptsSnapshot.accountId)
+            assertEquals("mb-work-receipts", receiptsSnapshot.mailboxId)
+            assertEquals(11, receiptsSnapshot.appWidgetId)
+            assertEquals(ThreadScope.Mailbox("mb-work-receipts"), recordedScopes.last())
+
+            // 3. Custom title overrides default scoped title while retaining account subtitle.
+            val customTitleSnapshot =
+                PureMailWidgetUpdater.buildWidgetSnapshot(
+                    settingsLoaded = true,
+                    settings = UserSettings(appLockEnabled = false),
+                    isBooted = true,
+                    bootRepository = {},
+                    readAccounts = { listOf(workAccount) },
+                    readMailboxes = { listOf(workInbox) },
+                    listThreads = { _, _ -> emptyList() },
+                    is24Hour = true,
+                    yesterdayLabel = "Yesterday",
+                    unknownSender = "Unknown sender",
+                    noSubject = "(No subject)",
+                    locale = Locale.US,
+                    scopeConfig =
+                        WidgetScopeConfig(
+                            scopeType = WidgetScopeType.MAILBOX,
+                            accountId = "acc-work",
+                            mailboxId = "mb-work-inbox",
+                            customTitle = "Acme Urgent",
+                        ),
+                    appWidgetId = 12,
+                )
+            assertEquals("Acme Urgent", customTitleSnapshot.displayTitle)
+            assertEquals("alex@acme.dev", customTitleSnapshot.accountSubtitle)
+        }
+
+    @Test
+    fun buildWidgetSnapshotReturnsScopeUnavailableWhenPinnedMailboxOrAccountDeleted() =
+        runTest {
+            val remainingAccount =
+                Account(
+                    id = "acc-personal",
+                    email = "alex@gmail.com",
+                    displayName = "Personal",
+                    username = "alex@gmail.com",
+                    smtpUsername = null,
+                    imap = ServerEndpoint("imap.gmail.com", 993, Security.TLS),
+                    smtp = ServerEndpoint("smtp.gmail.com", 465, Security.TLS),
+                    color = 0xFF10B981L,
+                    authentication = Authentication.GOOGLE,
+                )
+            val remainingInbox =
+                Mailbox(
+                    id = "mb-personal-inbox",
+                    accountId = "acc-personal",
+                    name = "INBOX",
+                    depth = 0,
+                    role = MailboxRole.INBOX,
+                    unreadCount = 9,
+                )
+            var listThreadsCalled = false
+
+            val snapshot =
+                PureMailWidgetUpdater.buildWidgetSnapshot(
+                    settingsLoaded = true,
+                    settings = UserSettings(appLockEnabled = false),
+                    isBooted = true,
+                    bootRepository = {},
+                    readAccounts = { listOf(remainingAccount) },
+                    readMailboxes = { listOf(remainingInbox) },
+                    listThreads = { _, _ ->
+                        listThreadsCalled = true
+                        emptyList()
+                    },
+                    is24Hour = true,
+                    yesterdayLabel = "Yesterday",
+                    unknownSender = "Unknown sender",
+                    noSubject = "(No subject)",
+                    locale = Locale.US,
+                    scopeConfig =
+                        WidgetScopeConfig(
+                            scopeType = WidgetScopeType.MAILBOX,
+                            accountId = "acc-work",
+                            mailboxId = "mb-work-deleted",
+                            customTitle = "Work · VIP",
+                        ),
+                    appWidgetId = 25,
+                )
+
+            assertFalse(listThreadsCalled)
+            assertEquals(WidgetLoadStatus.SCOPE_UNAVAILABLE, snapshot.loadStatus)
+            assertEquals(0, snapshot.unreadCount)
+            assertTrue(snapshot.threads.isEmpty())
+            assertNull(snapshot.accountId)
+            assertNull(snapshot.mailboxId)
+            assertEquals("", snapshot.accountSubtitle)
+            assertEquals(25, snapshot.appWidgetId)
+            // Unavailable widgets do not enter syncing or offline states.
+            assertFalse(PureMailWidgetUpdater.applySyncingState(snapshot, isSyncing = true).isSyncing)
+            assertEquals(0L, PureMailWidgetUpdater.applyOfflineNoticeState(snapshot).offlineNoticeAtEpochMillis)
+        }
+
+    @Test
+    fun appLockRedactsScopedWidgetMetadata() =
+        runTest {
+            val snapshot =
+                PureMailWidgetUpdater.buildWidgetSnapshot(
+                    settingsLoaded = true,
+                    settings = UserSettings(appLockEnabled = true),
+                    isBooted = true,
+                    bootRepository = {},
+                    readAccounts = { emptyList() },
+                    readMailboxes = { emptyList() },
+                    listThreads = { _, _ -> emptyList() },
+                    is24Hour = true,
+                    yesterdayLabel = "Yesterday",
+                    unknownSender = "Unknown sender",
+                    noSubject = "(No subject)",
+                    locale = Locale.US,
+                    scopeConfig =
+                        WidgetScopeConfig(
+                            scopeType = WidgetScopeType.MAILBOX,
+                            accountId = "acc-work",
+                            mailboxId = "mb-work-inbox",
+                            customTitle = "Secret Project",
+                        ),
+                    appWidgetId = 31,
+                )
+
+            assertTrue(snapshot.isLocked)
+            assertEquals("", snapshot.displayTitle)
+            assertEquals("", snapshot.accountSubtitle)
+            assertNull(snapshot.accountId)
+            assertNull(snapshot.mailboxId)
+            assertEquals(0, snapshot.unreadCount)
+            assertTrue(snapshot.threads.isEmpty())
+        }
+
+    @Test
+    fun scopeConfigDataStorePreferencesRoundTripAndLegacyDefaultsToUnified() {
+        // Legacy widget with no scope keys defaults seamlessly to Unified.
+        assertEquals(WidgetScopeConfig.Unified, PureMailWidgetUpdater.readScopeConfig(emptyPreferences()))
+
+        val prefs = mutablePreferencesOf()
+        val mailboxConfig =
+            WidgetScopeConfig(
+                scopeType = WidgetScopeType.MAILBOX,
+                accountId = "acc-work",
+                mailboxId = "mb-vip",
+                customTitle = "VIP Mail",
+            )
+        PureMailWidgetUpdater.writeScopeConfig(prefs, mailboxConfig)
+        assertEquals(mailboxConfig, PureMailWidgetUpdater.readScopeConfig(prefs))
+
+        // Switching back to Unified clears accountId and mailboxId keys.
+        PureMailWidgetUpdater.writeScopeConfig(prefs, WidgetScopeConfig.Unified)
+        assertEquals(WidgetScopeConfig.Unified, PureMailWidgetUpdater.readScopeConfig(prefs))
+        assertNull(prefs[PureMailWidgetUpdater.KEY_SCOPE_ACCOUNT_ID])
+        assertNull(prefs[PureMailWidgetUpdater.KEY_SCOPE_MAILBOX_ID])
+        assertNull(prefs[PureMailWidgetUpdater.KEY_SCOPE_TITLE])
+    }
+
+    @Test
+    fun resolveInitialSnapshotInvalidatesCacheWhenScopeOrWidgetIdChanges() =
+        runTest {
+            val cachedUnified =
+                PureMailWidgetSnapshot(
+                    hasAccounts = true,
+                    unreadCount = 5,
+                    localeTag = "en-US",
+                    scopeType = WidgetScopeType.UNIFIED,
+                    appWidgetId = 10,
+                )
+            val freshScoped =
+                PureMailWidgetSnapshot(
+                    hasAccounts = true,
+                    unreadCount = 2,
+                    localeTag = "en-US",
+                    scopeType = WidgetScopeType.MAILBOX,
+                    accountId = "acc-work",
+                    mailboxId = "mb-work-inbox",
+                    displayTitle = "Work · Inbox",
+                    appWidgetId = 10,
+                )
+            val cachedJson = PureMailWidgetUpdater.encodeSnapshot(cachedUnified)
+
+            var loads = 0
+            val resolved =
+                PureMailInboxWidget.resolveInitialSnapshot(
+                    readCachedJson = { cachedJson },
+                    loadFreshSnapshot = {
+                        loads++
+                        freshScoped
+                    },
+                    currentLocaleTag = "en-US",
+                    scopeConfig =
+                        WidgetScopeConfig(
+                            scopeType = WidgetScopeType.MAILBOX,
+                            accountId = "acc-work",
+                            mailboxId = "mb-work-inbox",
+                        ),
+                    appWidgetId = 10,
+                )
+            assertEquals(freshScoped, resolved)
+            assertEquals(1, loads)
+        }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun widgetObserverReactsToCustomFolderUnreadChanges() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val settingsLoaded = MutableStateFlow(true)
+            val settings = MutableStateFlow(UserSettings(appLockEnabled = false))
+            val isBooted = MutableStateFlow(true)
+            val accounts = MutableStateFlow<List<Account>>(emptyList())
+            val customFolder =
+                Mailbox(
+                    id = "mb-vip",
+                    accountId = "acc-1",
+                    name = "VIP",
+                    depth = 0,
+                    role = null,
+                    unreadCount = 1,
+                )
+            val mailboxes = MutableStateFlow(listOf(customFolder))
+            val mailboxChanges = MutableSharedFlow<Set<String>>(extraBufferCapacity = 16)
+            val newMailEvents = MutableSharedFlow<List<NewMessage>>(extraBufferCapacity = 16)
+            var updateCount = 0
+
+            val jobs =
+                PureMailWidgetObserver.start(
+                    scope = backgroundScope,
+                    dispatcher = dispatcher,
+                    settingsLoaded = settingsLoaded,
+                    settings = settings,
+                    isBooted = isBooted,
+                    accounts = accounts,
+                    mailboxes = mailboxes,
+                    mailboxChanges = mailboxChanges,
+                    newMailEvents = newMailEvents,
+                    requestUpdate = { updateCount++ },
+                )
+
+            // Wait past cold start + initial booted debounce.
+            advanceTimeBy(PureMailWidgetObserver.COLD_START_DELAY_MS + PureMailWidgetObserver.MAILBOX_DEBOUNCE_MS + 1L)
+            runCurrent()
+            assertEquals(1, updateCount)
+
+            // Mutate unread count on a non-INBOX custom folder.
+            mailboxes.value = listOf(customFolder.copy(unreadCount = 2))
+            advanceTimeBy(PureMailWidgetObserver.MAILBOX_DEBOUNCE_MS + 1L)
+            runCurrent()
+            assertEquals(2, updateCount)
+
+            jobs.forEach { it.cancel() }
+        }
+
+    @Test
+    fun inferEmailProviderMatchesKnownProvidersAndCustomImap() {
+        fun accountWith(
+            email: String,
+            imapHost: String,
+            auth: Authentication = Authentication.PASSWORD,
+        ) = Account(
+            id = "acc",
+            email = email,
+            displayName = email,
+            username = email,
+            smtpUsername = null,
+            imap = ServerEndpoint(imapHost, 993, Security.TLS),
+            smtp = ServerEndpoint("smtp.example.com", 465, Security.TLS),
+            color = 0L,
+            authentication = auth,
+        )
+
+        assertEquals(EmailProvider.GOOGLE, inferEmailProvider(accountWith("a@gmail.com", "imap.gmail.com")))
+        assertEquals(EmailProvider.MICROSOFT, inferEmailProvider(accountWith("a@outlook.com", "outlook.office365.com")))
+        assertEquals(EmailProvider.QQ_MAIL, inferEmailProvider(accountWith("a@qq.com", "imap.qq.com")))
+        assertEquals(EmailProvider.NETEASE_163, inferEmailProvider(accountWith("a@163.com", "imap.163.com")))
+        assertEquals(EmailProvider.FASTMAIL, inferEmailProvider(accountWith("a@fastmail.com", "imap.fastmail.com")))
+        assertEquals(EmailProvider.ICLOUD, inferEmailProvider(accountWith("a@icloud.com", "imap.mail.me.com")))
+        assertEquals(EmailProvider.CUSTOM, inferEmailProvider(accountWith("alex@acme.dev", "imap.acme.dev")))
+    }
+
+    @Test
+    fun enAndZhWidgetStringsMaintainExactKeyPluralAndFormatSpecifierParity() {
+        val enFile = resolveWidgetStringsFile("values/strings_widget.xml")
+        val zhFile = resolveWidgetStringsFile("values-zh/strings_widget.xml")
+
+        val enStrings = parseXmlStrings(enFile)
+        val zhStrings = parseXmlStrings(zhFile)
+
+        assertEquals("Keys missing in values-zh/strings_widget.xml", emptySet<String>(), enStrings.keys - zhStrings.keys)
+        assertEquals("Extra keys in values-zh/strings_widget.xml", emptySet<String>(), zhStrings.keys - enStrings.keys)
+
+        val formatSpecifierRegex = Regex("""%(?:\d+\$)?[-#+ 0,(]*\d*(?:\.\d+)?[a-zA-Z]""")
+        for ((key, enValue) in enStrings) {
+            val zhValue = zhStrings.getValue(key)
+            val enSpecs =
+                formatSpecifierRegex
+                    .findAll(enValue)
+                    .map { it.value }
+                    .sorted()
+                    .toList()
+            val zhSpecs =
+                formatSpecifierRegex
+                    .findAll(zhValue)
+                    .map { it.value }
+                    .sorted()
+                    .toList()
+            assertEquals("Format specifiers mismatch for widget string key '$key'", enSpecs, zhSpecs)
+        }
+
+        val enPlurals = parseXmlPlurals(enFile)
+        val zhPlurals = parseXmlPlurals(zhFile)
+        assertEquals("Plurals missing in values-zh/strings_widget.xml", emptySet<String>(), enPlurals - zhPlurals)
+        assertEquals("Extra plurals in values-zh/strings_widget.xml", emptySet<String>(), zhPlurals - enPlurals)
+    }
+
+    private fun resolveWidgetStringsFile(relativePath: String): File {
+        val candidates =
+            listOf(
+                File("src/main/res/$relativePath"),
+                File("app/src/main/res/$relativePath"),
+            )
+        return candidates.firstOrNull { it.isFile }
+            ?: error("Could not locate $relativePath from working directory ${File(".").absolutePath}")
+    }
+
+    private fun parseXmlStrings(file: File): Map<String, String> {
+        val document = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(file)
+        val nodes = document.getElementsByTagName("string")
+        val result = linkedMapOf<String, String>()
+        for (i in 0 until nodes.length) {
+            val element = nodes.item(i) as Element
+            result[element.getAttribute("name")] = element.textContent
+        }
+        return result
+    }
+
+    private fun parseXmlPlurals(file: File): Set<String> {
+        val document = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(file)
+        val nodes = document.getElementsByTagName("plurals")
+        val result = linkedSetOf<String>()
+        for (i in 0 until nodes.length) {
+            val element = nodes.item(i) as Element
+            result += element.getAttribute("name")
+        }
+        return result
+    }
 }
