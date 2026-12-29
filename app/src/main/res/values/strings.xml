@@ -937,6 +937,8 @@
     <string name="settings_status_account_removed">Account removed</string>
     <string name="settings_error_remove_account">Failed to remove account</string>
     <string name="settings_error_reauth">Unable to launch re-authentication</string>
+    <string name="settings_status_account_reconnected">Account reconnected</string>
+    <string name="settings_error_reconnect_password">Failed to verify password. Check your credentials and try again.</string>
     <string name="settings_status_signature_saved">Signature saved</string>
     <string name="settings_error_invalid_alias">Enter a valid alias email address.</string>
     <string name="settings_status_alias_added">Alias added</string>
@@ -995,6 +997,11 @@
     <string name="account_not_found_subtitle">This account may have been removed.</string>
     <string name="account_auth_expired_title">Authentication expired</string>
     <string name="account_auth_expired_subtitle">Reconnect this account to resume syncing.</string>
+    <string name="account_auth_expired_password_subtitle">Enter your updated password to resume syncing.</string>
+    <string name="account_reconnect_dialog_title">Reconnect account</string>
+    <string name="account_reconnect_dialog_subtitle">Enter your updated password or app password to verify IMAP and SMTP and resume syncing.</string>
+    <string name="account_reconnect_password_label">New password</string>
+    <string name="account_reconnect_server_settings">Server settings</string>
     <string name="account_section_profile">Profile</string>
     <string name="account_auth_label">Auth: %1$s</string>
     <string name="account_auth_type_google">Google</string>
