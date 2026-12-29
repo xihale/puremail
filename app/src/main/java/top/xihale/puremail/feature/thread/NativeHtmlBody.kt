@@ -8,7 +8,6 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -50,7 +49,6 @@ fun NativeHtmlBody(
     val context = LocalContext.current
     val linkColor = MaterialTheme.colorScheme.primary
     val currentOnSuspiciousLink by rememberUpdatedState(onSuspiciousLink)
-    val currentOnFindMatchCountChanged by rememberUpdatedState(onFindMatchCountChanged)
     var pendingSuspiciousUrl by remember { mutableStateOf<Pair<String?, String>?>(null) }
 
     val annotatedText =
@@ -102,34 +100,13 @@ fun NativeHtmlBody(
             parsed
         }
 
-    val matchCount =
-        remember(annotatedText, findQuery) {
-            if (findQuery.isBlank()) {
-                0
-            } else {
-                findMatchRanges(annotatedText.text, findQuery).size
-            }
-        }
-    LaunchedEffect(findQuery, matchCount) {
-        currentOnFindMatchCountChanged?.invoke(matchCount)
-    }
-
-    val highlightColors = rememberFindHighlightColors()
     val displayAnnotatedText =
-        remember(annotatedText, findQuery, activeMatchIndex, highlightColors) {
-            if (findQuery.isBlank()) {
-                annotatedText
-            } else {
-                highlightMatches(
-                    source = annotatedText,
-                    query = findQuery,
-                    activeMatchIndex = activeMatchIndex,
-                    inactiveHighlightColor = highlightColors.inactiveBackground,
-                    activeHighlightColor = highlightColors.activeBackground,
-                    activeTextColor = highlightColors.activeText,
-                )
-            }
-        }
+        rememberFindHighlightedText(
+            source = annotatedText,
+            query = findQuery,
+            activeMatchIndex = activeMatchIndex,
+            onMatchCountChanged = onFindMatchCountChanged,
+        )
 
     SelectionContainer(
         modifier =
