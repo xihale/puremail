@@ -34,6 +34,16 @@ val ThingsTodayYellowContainerDark = Color(0xFF3D3118)
 val ThingsOnTodayYellowContainerDark = Color(0xFFFFC933)
 
 /**
+ * In-message find highlight tokens calibrated for WCAG AA contrast across Light, Dark, and Pure Dark themes.
+ */
+val FindHighlightInactiveBackgroundLight = Color(0x88FFE082)
+val FindHighlightInactiveBackgroundDark = Color(0x55FFD54F)
+val FindHighlightActiveBackgroundLight = Color(0xFFFFB300)
+val FindHighlightActiveBackgroundDark = Color(0xFFFFB300)
+val FindHighlightActiveTextLight = Color(0xFF1C1B1F)
+val FindHighlightActiveTextDark = Color(0xFF1C1B1F)
+
+/**
  * Light ColorScheme — Things 3 tactile paper-on-tray palette (`#F5F6F8` tray, `#FFFFFF` paper,
  * `#E4E7EC` hairline, Inbox Blue `#1B66D8`, Verified Teal `#0F766E`).
  */
