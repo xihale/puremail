@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use mail_model::{DueReminder, ReminderKind, Result};
-use rusqlite::{OptionalExtension, Transaction, params, params_from_iter};
+use rusqlite::{Connection, OptionalExtension, Transaction, params, params_from_iter};
 
 use crate::emails::{mailboxes_of, thread_ids_of};
 use crate::threads::refresh_threads;
@@ -9,6 +9,9 @@ use crate::{StorageResult, Store, placeholders};
 
 /// Surfaced email IDs, due reminders, newly snoozed email IDs, and affected mailbox IDs.
 type SurfacedReminders = (Vec<i64>, Vec<DueReminder>, Vec<i64>, Vec<i64>);
+
+pub(crate) const HAS_DUE_REMINDER_SQL: &str =
+    "SELECT EXISTS(SELECT 1 FROM reminder WHERE surfaced_at IS NULL AND remind_at <= ?1)";
 
 pub(crate) fn normalize_message_id(message_id: &str) -> String {
     message_id
@@ -162,8 +165,8 @@ pub(crate) fn bind_pending_follow_up_in_tx(
     Ok(true)
 }
 
-fn load_unnotified_due_reminders(transaction: &Transaction) -> Result<Vec<DueReminder>> {
-    let mut statement = transaction
+fn load_unnotified_due_reminders(connection: &Connection) -> Result<Vec<DueReminder>> {
+    let mut statement = connection
         .prepare_cached(
             "SELECT
                r.email_id,
@@ -396,6 +399,30 @@ impl Store {
         now: i64,
         include_details: bool,
     ) -> Result<SurfacedReminders> {
+        // Fast read-first guard: check the covering `reminder_pending` index on a WAL reader
+        // and avoid acquiring the exclusive SQLite write lock when no reminders are due.
+        let fast_path_result = {
+            let connection = self.read();
+            let has_due: bool = connection
+                .prepare_cached(HAS_DUE_REMINDER_SQL)
+                .storage()?
+                .query_row([now], |row| row.get(0))
+                .storage()?;
+            if !has_due {
+                let due_reminders = if include_details {
+                    load_unnotified_due_reminders(&connection)?
+                } else {
+                    Vec::new()
+                };
+                Some((Vec::new(), due_reminders, Vec::new(), Vec::new()))
+            } else {
+                None
+            }
+        };
+        if let Some(result) = fast_path_result {
+            return Ok(result);
+        }
+
         self.write(|transaction| {
             let surfaced: Vec<(i64, String)> = transaction
                 .prepare_cached(
