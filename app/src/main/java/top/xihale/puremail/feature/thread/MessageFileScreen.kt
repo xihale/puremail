@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.MoreVert
@@ -591,26 +590,15 @@ fun MessageFileScreen(
                                             showPlainTextFallback &&
                                             saved.body.text.isNotBlank()
                                         ) {
-                                            val highlightedPlainText =
-                                                rememberFindHighlightedText(
-                                                    text = saved.body.text,
-                                                    query = activeFindQuery,
-                                                    activeMatchIndex = activeFindMatchIndex,
-                                                    onMatchCountChanged = { count ->
-                                                        findState.updateMatchCount(filePath, count)
-                                                    },
-                                                )
-                                            SelectionContainer(modifier = Modifier.fillMaxWidth()) {
-                                                Text(
-                                                    text = highlightedPlainText,
-                                                    style =
-                                                        MaterialTheme.typography.bodyMedium.copy(
-                                                            fontSize = 15.5.sp,
-                                                            lineHeight = 24.sp,
-                                                        ),
-                                                    color = MaterialTheme.colorScheme.onSurface,
-                                                )
-                                            }
+                                            PlainTextFindBody(
+                                                text = saved.body.text,
+                                                findQuery = activeFindQuery,
+                                                activeMatchIndex = activeFindMatchIndex,
+                                                onFindMatchCountChanged = { count ->
+                                                    findState.updateMatchCount(filePath, count)
+                                                },
+                                                contentPadding = PaddingValues(0.dp),
+                                            )
                                         } else {
                                             HtmlBodyWebView(
                                                 html = saved.body.html,

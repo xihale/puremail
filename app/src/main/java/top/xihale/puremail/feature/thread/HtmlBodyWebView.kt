@@ -17,9 +17,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
@@ -39,7 +37,6 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -109,29 +106,13 @@ fun HtmlBodyWebView(
 ) {
     val currentOnFindMatchCountChanged by rememberUpdatedState(onFindMatchCountChanged)
     if (html.isNullOrBlank()) {
-        val highlightedText =
-            rememberFindHighlightedText(
-                text = plainText,
-                query = findQuery,
-                activeMatchIndex = activeMatchIndex,
-                onMatchCountChanged = onFindMatchCountChanged,
-            )
-        SelectionContainer(
-            modifier =
-                modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-        ) {
-            Text(
-                text = highlightedText,
-                style =
-                    MaterialTheme.typography.bodyMedium.copy(
-                        fontSize = 15.5.sp,
-                        lineHeight = 24.sp,
-                    ),
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-        }
+        PlainTextFindBody(
+            text = plainText,
+            findQuery = findQuery,
+            activeMatchIndex = activeMatchIndex,
+            onFindMatchCountChanged = onFindMatchCountChanged,
+            modifier = modifier,
+        )
         return
     }
 

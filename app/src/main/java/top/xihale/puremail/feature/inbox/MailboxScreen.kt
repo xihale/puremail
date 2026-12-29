@@ -6,6 +6,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -35,6 +36,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -89,6 +91,7 @@ import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -141,6 +144,7 @@ import top.xihale.puremail.data.LocalFallbackDraft
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SettingsRepository
 import top.xihale.puremail.data.SwipeAction
+import top.xihale.puremail.data.UserSettings
 import top.xihale.puremail.feature.filters.DateRangePreset
 import top.xihale.puremail.feature.filters.FiltersSheet
 import top.xihale.puremail.feature.filters.inferDatePreset
@@ -383,8 +387,24 @@ fun MailboxScreen(
     var lastAutoAdvancedFromTarget by remember { mutableStateOf<DetailPaneTarget.Thread?>(null) }
     var attachmentSheetThread by remember { mutableStateOf<ThreadSummary?>(null) }
     var pendingActionConfirmation by remember { mutableStateOf<PendingMailboxActionConfirmation?>(null) }
-    val latestThreads by rememberUpdatedState(uiState.allVisibleThreads)
-    val latestSettings by rememberUpdatedState(settings)
+    val latestThreadsState = rememberUpdatedState(uiState.allVisibleThreads)
+    val latestThreads by latestThreadsState
+    val latestSettingsState = rememberUpdatedState(settings)
+    val latestSettings by latestSettingsState
+    val latestOnOpenThreadState = rememberUpdatedState(onOpenThread)
+    val onClearAutoAdvanceTarget = remember { { lastAutoAdvancedFromTarget = null } }
+    val onRequireActionConfirmation =
+        remember {
+            { confirmation: PendingMailboxActionConfirmation ->
+                pendingActionConfirmation = confirmation
+            }
+        }
+    val onShowAttachmentsSheet =
+        remember {
+            { thread: ThreadSummary ->
+                attachmentSheetThread = thread
+            }
+        }
     val latestOnReconcileDetailThread by rememberUpdatedState(onReconcileDetailThread)
     val latestOnClearDetail by rememberUpdatedState(onClearDetail)
 
@@ -1002,14 +1022,17 @@ fun MailboxScreen(
                                     val showAccountDot = uiState.scope.isCrossAccount && accounts.size > 1
                                     val isSnoozedScope = uiState.scope is ThreadScope.Snoozed
                                     val isSelectionMode = uiState.isSelectionMode
-                                    val archiveUndoMsg = stringResource(R.string.inbox_undo_archived)
-                                    val deleteUndoMsg = stringResource(R.string.inbox_undo_moved_to_trash)
-                                    val reportSpamUndoMsg = stringResource(R.string.inbox_undo_reported_spam)
-                                    val notSpamUndoMsg = stringResource(R.string.inbox_undo_marked_not_spam)
-                                    val pinnedUndoMsg = stringResource(R.string.inbox_undo_pinned)
-                                    val unpinnedUndoMsg = stringResource(R.string.inbox_undo_unpinned)
-                                    val mutedUndoMsg = stringResource(R.string.inbox_undo_muted)
-                                    val unmutedUndoMsg = stringResource(R.string.inbox_undo_unmuted)
+                                    val swipeUndoMessages =
+                                        MailboxSwipeUndoMessages(
+                                            archive = stringResource(R.string.inbox_undo_archived),
+                                            delete = stringResource(R.string.inbox_undo_moved_to_trash),
+                                            reportSpam = stringResource(R.string.inbox_undo_reported_spam),
+                                            notSpam = stringResource(R.string.inbox_undo_marked_not_spam),
+                                            pinned = stringResource(R.string.inbox_undo_pinned),
+                                            unpinned = stringResource(R.string.inbox_undo_unpinned),
+                                            muted = stringResource(R.string.inbox_undo_muted),
+                                            unmuted = stringResource(R.string.inbox_undo_unmuted),
+                                        )
                                     val unsnoozeUndoMsg = stringResource(R.string.snoozed_undo_unsnoozed)
                                     val rowPlacementSpec = PureMailMotion.defaultSpatialSpec<IntOffset>()
                                     val isPinnedSectionCollapsible =
@@ -1073,180 +1096,48 @@ fun MailboxScreen(
                                                     key = { _, thread -> "pinned_${thread.key}" },
                                                     contentType = { _, _ -> "pinned_thread" },
                                                 ) { _, thread ->
-                                                    val isSelected = thread.key in uiState.selectedThreadKeys
-                                                    val activeThread = activeDetailTarget as? DetailPaneTarget.Thread
-                                                    val isActiveDetail =
-                                                        isTwoPane && !isSelectionMode &&
-                                                            activeThread != null &&
-                                                            activeThread.matches(thread)
-                                                    val dotColor =
-                                                        if (showAccountDot) {
-                                                            accountColorById[thread.accountId]
-                                                        } else {
-                                                            null
-                                                        }
-                                                    val onPinnedRowClick =
-                                                        remember(
-                                                            thread.key,
-                                                            thread.threadId,
-                                                            thread.mailboxId,
-                                                            thread.latest.id,
-                                                            isSelectionMode,
-                                                        ) {
-                                                            {
-                                                                if (isSelectionMode) {
-                                                                    viewModel.toggleSelection(thread.key)
-                                                                } else {
-                                                                    lastAutoAdvancedFromTarget = null
-                                                                    val unthreaded = !latestSettings.conversationView
-                                                                    val queue =
-                                                                        ThreadNavQueue.fromItems(
-                                                                            items =
-                                                                                latestThreads.map {
-                                                                                    ThreadQueueItem(
-                                                                                        threadId = it.threadId,
-                                                                                        mailboxId = it.mailboxId,
-                                                                                        focusedEmailId = if (unthreaded) it.latest.id else null,
-                                                                                    )
-                                                                                },
-                                                                            selectedThreadId = thread.threadId,
-                                                                            selectedMailboxId = thread.mailboxId,
-                                                                            selectedFocusedEmailId = if (unthreaded) thread.latest.id else null,
-                                                                        )
-                                                                    onOpenThread(thread.threadId, thread.mailboxId, queue)
-                                                                }
-                                                            }
-                                                        }
-                                                    val onPinnedRowLongClick =
-                                                        remember(thread.key) {
-                                                            { viewModel.toggleSelection(thread.key) }
-                                                        }
-                                                    val onPinnedRowToggleFlag =
-                                                        remember(thread) {
-                                                            { viewModel.toggleFlag(thread) }
-                                                        }
-                                                    val onPinnedRowSwipeAction =
-                                                        remember(
-                                                            thread,
-                                                            archiveUndoMsg,
-                                                            deleteUndoMsg,
-                                                            reportSpamUndoMsg,
-                                                            notSpamUndoMsg,
-                                                            pinnedUndoMsg,
-                                                            unpinnedUndoMsg,
-                                                            mutedUndoMsg,
-                                                            unmutedUndoMsg,
-                                                            settings.confirmBeforeArchiving,
-                                                            settings.confirmBeforeDeleting,
-                                                            mailboxes,
-                                                        ) {
-                                                            { action: SwipeAction ->
-                                                                val execute = {
-                                                                    viewModel.performSwipeAction(
-                                                                        thread = thread,
-                                                                        action = action,
-                                                                        archiveUndoMessage = archiveUndoMsg,
-                                                                        deleteUndoMessage = deleteUndoMsg,
-                                                                        reportSpamUndoMessage = reportSpamUndoMsg,
-                                                                        notSpamUndoMessage = notSpamUndoMsg,
-                                                                        pinnedUndoMessage = pinnedUndoMsg,
-                                                                        unpinnedUndoMessage = unpinnedUndoMsg,
-                                                                        mutedUndoMessage = mutedUndoMsg,
-                                                                        unmutedUndoMessage = unmutedUndoMsg,
-                                                                    )
-                                                                }
-                                                                val isPermanentDelete =
-                                                                    action == SwipeAction.DELETE &&
-                                                                        viewModel.willDeletePermanently(
-                                                                            mailboxId = thread.mailboxId,
-                                                                            mailboxesSnapshot = mailboxes,
-                                                                        )
-                                                                when {
-                                                                    action == SwipeAction.ARCHIVE && settings.confirmBeforeArchiving -> {
-                                                                        pendingActionConfirmation =
-                                                                            PendingMailboxActionConfirmation(
-                                                                                isDelete = false,
-                                                                                count = 1,
-                                                                                usePluralCountCopy = false,
-                                                                                onConfirm = execute,
-                                                                            )
-                                                                    }
-
-                                                                    action == SwipeAction.DELETE &&
-                                                                        settings.confirmBeforeDeleting &&
-                                                                        !isPermanentDelete -> {
-                                                                        pendingActionConfirmation =
-                                                                            PendingMailboxActionConfirmation(
-                                                                                isDelete = true,
-                                                                                count = 1,
-                                                                                usePluralCountCopy = false,
-                                                                                onConfirm = execute,
-                                                                            )
-                                                                    }
-
-                                                                    else -> {
-                                                                        execute()
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    val onPinnedRowShowAttachments =
-                                                        remember(thread, onOpenAttachment) {
-                                                            if (onOpenAttachment != null && thread.attachments.size > 2) {
-                                                                { attachmentSheetThread = thread }
-                                                            } else {
-                                                                null
-                                                            }
-                                                        }
-                                                    val pinnedItemModifier =
-                                                        if (reduceMotion) {
-                                                            Modifier
-                                                        } else {
-                                                            Modifier.animateItem(
-                                                                fadeInSpec = null,
-                                                                placementSpec = rowPlacementSpec,
-                                                                fadeOutSpec = null,
-                                                            )
-                                                        }
+                                                    val rowState =
+                                                        rememberMailboxThreadRowState(
+                                                            thread = thread,
+                                                            selectedThreadKeys = uiState.selectedThreadKeys,
+                                                            activeDetailTarget = activeDetailTarget,
+                                                            isTwoPane = isTwoPane,
+                                                            isSelectionMode = isSelectionMode,
+                                                            showAccountDot = showAccountDot,
+                                                            accountColorById = accountColorById,
+                                                            latestThreadsState = latestThreadsState,
+                                                            latestSettingsState = latestSettingsState,
+                                                            latestOnOpenThreadState = latestOnOpenThreadState,
+                                                            settings = settings,
+                                                            mailboxes = mailboxes,
+                                                            swipeUndoMessages = swipeUndoMessages,
+                                                            reduceMotion = reduceMotion,
+                                                            rowPlacementSpec = rowPlacementSpec,
+                                                            viewModel = viewModel,
+                                                            onClearAutoAdvanceTarget = onClearAutoAdvanceTarget,
+                                                            onRequireConfirmation = onRequireActionConfirmation,
+                                                        )
                                                     StationeryPaperCard(
                                                         shape = MaterialTheme.shapes.medium,
                                                         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                                                         border = thingsPaperBorder(),
                                                         shadowElevation = thingsPaperShadowElevation(),
                                                         modifier =
-                                                            pinnedItemModifier
+                                                            rowState.itemModifier
                                                                 .fillMaxWidth()
                                                                 .padding(
                                                                     horizontal = OpenMailboxSpacing.sm,
                                                                     vertical = 2.dp,
                                                                 ),
                                                     ) {
-                                                        ThreadRow(
+                                                        MailboxThreadRow(
                                                             thread = thread,
-                                                            isSelected = isSelected,
-                                                            isActiveDetail = isActiveDetail,
+                                                            rowState = rowState,
                                                             isSelectionMode = isSelectionMode,
-                                                            accountDotColor = dotColor,
-                                                            showContactPicture = settings.contactPictures,
-                                                            timeFormat = settings.timeFormat,
-                                                            swipeLeftAction = settings.swipeLeft,
-                                                            swipeRightAction = settings.swipeRight,
-                                                            hapticsEnabled = settings.hapticsEnabled,
-                                                            onClick = onPinnedRowClick,
-                                                            onLongClick = onPinnedRowLongClick,
-                                                            onToggleFlag = onPinnedRowToggleFlag,
-                                                            onSwipeAction = onPinnedRowSwipeAction,
+                                                            settings = settings,
                                                             onOpenAttachment = onOpenAttachment,
-                                                            onShowAttachments = onPinnedRowShowAttachments,
+                                                            onShowAttachmentsSheet = onShowAttachmentsSheet,
                                                             onCopyVerificationCode = onCopyVerificationCode,
-                                                            density = settings.inboxDensity,
-                                                            previewLines = settings.previewLines,
-                                                            isPermanentDelete =
-                                                                viewModel.willDeletePermanently(
-                                                                    mailboxId = thread.mailboxId,
-                                                                    mailboxesSnapshot = mailboxes,
-                                                                ),
-                                                            showMessageCountBadge = settings.conversationView,
                                                         )
                                                     }
                                                 }
@@ -1290,143 +1181,29 @@ fun MailboxScreen(
                                             when (item) {
                                                 is InboxListItem.SingleThread -> {
                                                     val thread = item.thread
-                                                    val isSelected = thread.key in uiState.selectedThreadKeys
-                                                    val activeThread = activeDetailTarget as? DetailPaneTarget.Thread
-                                                    val isActiveDetail =
-                                                        isTwoPane && !isSelectionMode &&
-                                                            activeThread != null &&
-                                                            activeThread.matches(thread)
-                                                    val dotColor =
-                                                        if (showAccountDot) {
-                                                            accountColorById[thread.accountId]
-                                                        } else {
-                                                            null
-                                                        }
-                                                    val onRowClick =
-                                                        remember(
-                                                            thread.key,
-                                                            thread.threadId,
-                                                            thread.mailboxId,
-                                                            thread.latest.id,
-                                                            thread.accountId,
-                                                            isSelectionMode,
-                                                            isDraftsMailbox,
-                                                            onEditDraft,
-                                                        ) {
-                                                            {
-                                                                if (isSelectionMode) {
-                                                                    viewModel.toggleSelection(thread.key)
-                                                                } else if (isDraftsMailbox && onEditDraft != null) {
-                                                                    onEditDraft(
-                                                                        thread.latest.id,
-                                                                        thread.accountId,
-                                                                        thread.threadId,
-                                                                        thread.mailboxId,
-                                                                    )
-                                                                } else {
-                                                                    lastAutoAdvancedFromTarget = null
-                                                                    val unthreaded = !latestSettings.conversationView
-                                                                    val queue =
-                                                                        ThreadNavQueue.fromItems(
-                                                                            items =
-                                                                                latestThreads.map {
-                                                                                    ThreadQueueItem(
-                                                                                        threadId = it.threadId,
-                                                                                        mailboxId = it.mailboxId,
-                                                                                        focusedEmailId = if (unthreaded) it.latest.id else null,
-                                                                                    )
-                                                                                },
-                                                                            selectedThreadId = thread.threadId,
-                                                                            selectedMailboxId = thread.mailboxId,
-                                                                            selectedFocusedEmailId = if (unthreaded) thread.latest.id else null,
-                                                                        )
-                                                                    onOpenThread(thread.threadId, thread.mailboxId, queue)
-                                                                }
-                                                            }
-                                                        }
-                                                    val onRowLongClick =
-                                                        remember(thread.key) {
-                                                            { viewModel.toggleSelection(thread.key) }
-                                                        }
-                                                    val onRowToggleFlag =
-                                                        remember(thread) {
-                                                            { viewModel.toggleFlag(thread) }
-                                                        }
-                                                    val onRowSwipeAction =
-                                                        remember(
-                                                            thread,
-                                                            archiveUndoMsg,
-                                                            deleteUndoMsg,
-                                                            reportSpamUndoMsg,
-                                                            notSpamUndoMsg,
-                                                            pinnedUndoMsg,
-                                                            unpinnedUndoMsg,
-                                                            mutedUndoMsg,
-                                                            unmutedUndoMsg,
-                                                            settings.confirmBeforeArchiving,
-                                                            settings.confirmBeforeDeleting,
-                                                            mailboxes,
-                                                        ) {
-                                                            { action: SwipeAction ->
-                                                                val execute = {
-                                                                    viewModel.performSwipeAction(
-                                                                        thread = thread,
-                                                                        action = action,
-                                                                        archiveUndoMessage = archiveUndoMsg,
-                                                                        deleteUndoMessage = deleteUndoMsg,
-                                                                        reportSpamUndoMessage = reportSpamUndoMsg,
-                                                                        notSpamUndoMessage = notSpamUndoMsg,
-                                                                        pinnedUndoMessage = pinnedUndoMsg,
-                                                                        unpinnedUndoMessage = unpinnedUndoMsg,
-                                                                        mutedUndoMessage = mutedUndoMsg,
-                                                                        unmutedUndoMessage = unmutedUndoMsg,
-                                                                    )
-                                                                }
-                                                                val isPermanentDelete =
-                                                                    action == SwipeAction.DELETE &&
-                                                                        viewModel.willDeletePermanently(
-                                                                            mailboxId = thread.mailboxId,
-                                                                            mailboxesSnapshot = mailboxes,
-                                                                        )
-                                                                when {
-                                                                    action == SwipeAction.ARCHIVE && settings.confirmBeforeArchiving -> {
-                                                                        pendingActionConfirmation =
-                                                                            PendingMailboxActionConfirmation(
-                                                                                isDelete = false,
-                                                                                count = 1,
-                                                                                usePluralCountCopy = false,
-                                                                                onConfirm = execute,
-                                                                            )
-                                                                    }
-
-                                                                    action == SwipeAction.DELETE &&
-                                                                        settings.confirmBeforeDeleting &&
-                                                                        !isPermanentDelete -> {
-                                                                        pendingActionConfirmation =
-                                                                            PendingMailboxActionConfirmation(
-                                                                                isDelete = true,
-                                                                                count = 1,
-                                                                                usePluralCountCopy = false,
-                                                                                onConfirm = execute,
-                                                                            )
-                                                                    }
-
-                                                                    else -> {
-                                                                        execute()
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    val itemModifier =
-                                                        if (reduceMotion) {
-                                                            Modifier
-                                                        } else {
-                                                            Modifier.animateItem(
-                                                                fadeInSpec = null,
-                                                                placementSpec = rowPlacementSpec,
-                                                                fadeOutSpec = null,
-                                                            )
-                                                        }
+                                                    val rowState =
+                                                        rememberMailboxThreadRowState(
+                                                            thread = thread,
+                                                            selectedThreadKeys = uiState.selectedThreadKeys,
+                                                            activeDetailTarget = activeDetailTarget,
+                                                            isTwoPane = isTwoPane,
+                                                            isSelectionMode = isSelectionMode,
+                                                            showAccountDot = showAccountDot,
+                                                            accountColorById = accountColorById,
+                                                            latestThreadsState = latestThreadsState,
+                                                            latestSettingsState = latestSettingsState,
+                                                            latestOnOpenThreadState = latestOnOpenThreadState,
+                                                            settings = settings,
+                                                            mailboxes = mailboxes,
+                                                            swipeUndoMessages = swipeUndoMessages,
+                                                            reduceMotion = reduceMotion,
+                                                            rowPlacementSpec = rowPlacementSpec,
+                                                            viewModel = viewModel,
+                                                            onClearAutoAdvanceTarget = onClearAutoAdvanceTarget,
+                                                            onRequireConfirmation = onRequireActionConfirmation,
+                                                            isDraftsMailbox = isDraftsMailbox,
+                                                            onEditDraft = onEditDraft,
+                                                        )
                                                     if (isSnoozedScope) {
                                                         val bucket = thread.remindAt?.let { snoozeWakeBucket(it) }
                                                         val prevBucket =
@@ -1442,68 +1219,38 @@ fun MailboxScreen(
                                                             remember(thread, unsnoozeUndoMsg) {
                                                                 { viewModel.unsnoozeThread(thread, unsnoozeUndoMsg) }
                                                             }
-                                                        Column(modifier = itemModifier) {
+                                                        Column(modifier = rowState.itemModifier) {
                                                             if (bucket != null && bucket != prevBucket) {
                                                                 SnoozedSectionHeader(bucket = bucket)
                                                             }
                                                             SnoozedThreadCard(
                                                                 thread = thread,
-                                                                isSelected = isSelected,
-                                                                isActiveDetail = isActiveDetail,
+                                                                isSelected = rowState.isSelected,
+                                                                isActiveDetail = rowState.isActiveDetail,
                                                                 isSelectionMode = isSelectionMode,
-                                                                accountDotColor = dotColor,
+                                                                accountDotColor = rowState.dotColor,
                                                                 timeFormat = settings.timeFormat,
                                                                 swipeLeftAction = settings.swipeLeft,
                                                                 swipeRightAction = settings.swipeRight,
                                                                 hapticsEnabled = settings.hapticsEnabled,
-                                                                onClick = onRowClick,
-                                                                onLongClick = onRowLongClick,
+                                                                onClick = rowState.onClick,
+                                                                onLongClick = rowState.onLongClick,
                                                                 onReschedule = onRowReschedule,
                                                                 onUnsnooze = onRowUnsnooze,
-                                                                onSwipeAction = onRowSwipeAction,
-                                                                isPermanentDelete =
-                                                                    viewModel.willDeletePermanently(
-                                                                        mailboxId = thread.mailboxId,
-                                                                        mailboxesSnapshot = mailboxes,
-                                                                    ),
+                                                                onSwipeAction = rowState.onSwipeAction,
+                                                                isPermanentDelete = rowState.isPermanentDelete,
                                                             )
                                                         }
                                                     } else {
-                                                        val onRowShowAttachments =
-                                                            remember(thread, onOpenAttachment) {
-                                                                if (onOpenAttachment != null && thread.attachments.size > 2) {
-                                                                    { attachmentSheetThread = thread }
-                                                                } else {
-                                                                    null
-                                                                }
-                                                            }
-                                                        ThreadRow(
+                                                        MailboxThreadRow(
                                                             thread = thread,
-                                                            isSelected = isSelected,
-                                                            isActiveDetail = isActiveDetail,
+                                                            rowState = rowState,
                                                             isSelectionMode = isSelectionMode,
-                                                            accountDotColor = dotColor,
-                                                            showContactPicture = settings.contactPictures,
-                                                            timeFormat = settings.timeFormat,
-                                                            swipeLeftAction = settings.swipeLeft,
-                                                            swipeRightAction = settings.swipeRight,
-                                                            hapticsEnabled = settings.hapticsEnabled,
-                                                            onClick = onRowClick,
-                                                            onLongClick = onRowLongClick,
-                                                            onToggleFlag = onRowToggleFlag,
-                                                            onSwipeAction = onRowSwipeAction,
+                                                            settings = settings,
                                                             onOpenAttachment = onOpenAttachment,
-                                                            onShowAttachments = onRowShowAttachments,
+                                                            onShowAttachmentsSheet = onShowAttachmentsSheet,
                                                             onCopyVerificationCode = onCopyVerificationCode,
-                                                            modifier = itemModifier,
-                                                            density = settings.inboxDensity,
-                                                            previewLines = settings.previewLines,
-                                                            isPermanentDelete =
-                                                                viewModel.willDeletePermanently(
-                                                                    mailboxId = thread.mailboxId,
-                                                                    mailboxesSnapshot = mailboxes,
-                                                                ),
-                                                            showMessageCountBadge = settings.conversationView,
+                                                            modifier = rowState.itemModifier,
                                                         )
                                                     }
                                                 }
@@ -1617,33 +1364,16 @@ fun MailboxScreen(
                                                                             threads = item.threads,
                                                                             mailboxesSnapshot = mailboxes,
                                                                         ) != null
-                                                                when {
-                                                                    action == SwipeAction.ARCHIVE && settings.confirmBeforeArchiving -> {
-                                                                        pendingActionConfirmation =
-                                                                            PendingMailboxActionConfirmation(
-                                                                                isDelete = false,
-                                                                                count = item.threadCount,
-                                                                                usePluralCountCopy = true,
-                                                                                onConfirm = execute,
-                                                                            )
-                                                                    }
-
-                                                                    action == SwipeAction.DELETE &&
-                                                                        settings.confirmBeforeDeleting &&
-                                                                        !isPermanentDelete -> {
-                                                                        pendingActionConfirmation =
-                                                                            PendingMailboxActionConfirmation(
-                                                                                isDelete = true,
-                                                                                count = item.threadCount,
-                                                                                usePluralCountCopy = true,
-                                                                                onConfirm = execute,
-                                                                            )
-                                                                    }
-
-                                                                    else -> {
-                                                                        execute()
-                                                                    }
-                                                                }
+                                                                dispatchMailboxSwipeAction(
+                                                                    action = action,
+                                                                    confirmBeforeArchiving = settings.confirmBeforeArchiving,
+                                                                    confirmBeforeDeleting = settings.confirmBeforeDeleting,
+                                                                    isPermanentDelete = isPermanentDelete,
+                                                                    count = item.threadCount,
+                                                                    usePluralCountCopy = true,
+                                                                    onRequireConfirmation = onRequireActionConfirmation,
+                                                                    execute = execute,
+                                                                )
                                                             }
                                                         }
                                                     BurstBundleRow(
@@ -3721,6 +3451,269 @@ private data class PendingMailboxActionConfirmation(
     val usePluralCountCopy: Boolean,
     val onConfirm: () -> Unit,
 )
+
+private data class MailboxSwipeUndoMessages(
+    val archive: String,
+    val delete: String,
+    val reportSpam: String,
+    val notSpam: String,
+    val pinned: String,
+    val unpinned: String,
+    val muted: String,
+    val unmuted: String,
+)
+
+private data class MailboxThreadRowState(
+    val isSelected: Boolean,
+    val isActiveDetail: Boolean,
+    val dotColor: Color?,
+    val isPermanentDelete: Boolean,
+    val itemModifier: Modifier,
+    val onClick: () -> Unit,
+    val onLongClick: () -> Unit,
+    val onToggleFlag: () -> Unit,
+    val onSwipeAction: (SwipeAction) -> Unit,
+)
+
+private fun dispatchMailboxSwipeAction(
+    action: SwipeAction,
+    confirmBeforeArchiving: Boolean,
+    confirmBeforeDeleting: Boolean,
+    isPermanentDelete: Boolean,
+    count: Int,
+    usePluralCountCopy: Boolean,
+    onRequireConfirmation: (PendingMailboxActionConfirmation) -> Unit,
+    execute: () -> Unit,
+) {
+    when {
+        action == SwipeAction.ARCHIVE && confirmBeforeArchiving -> {
+            onRequireConfirmation(
+                PendingMailboxActionConfirmation(
+                    isDelete = false,
+                    count = count,
+                    usePluralCountCopy = usePluralCountCopy,
+                    onConfirm = execute,
+                ),
+            )
+        }
+
+        action == SwipeAction.DELETE &&
+            confirmBeforeDeleting &&
+            !isPermanentDelete -> {
+            onRequireConfirmation(
+                PendingMailboxActionConfirmation(
+                    isDelete = true,
+                    count = count,
+                    usePluralCountCopy = usePluralCountCopy,
+                    onConfirm = execute,
+                ),
+            )
+        }
+
+        else -> {
+            execute()
+        }
+    }
+}
+
+@Composable
+private fun LazyItemScope.rememberMailboxThreadRowState(
+    thread: ThreadSummary,
+    selectedThreadKeys: Set<String>,
+    activeDetailTarget: DetailPaneTarget?,
+    isTwoPane: Boolean,
+    isSelectionMode: Boolean,
+    showAccountDot: Boolean,
+    accountColorById: Map<String, Color>,
+    latestThreadsState: State<List<ThreadSummary>>,
+    latestSettingsState: State<UserSettings>,
+    latestOnOpenThreadState: State<(threadId: String, mailboxId: String, queue: ThreadNavQueue) -> Unit>,
+    settings: UserSettings,
+    mailboxes: List<Mailbox>,
+    swipeUndoMessages: MailboxSwipeUndoMessages,
+    reduceMotion: Boolean,
+    rowPlacementSpec: FiniteAnimationSpec<IntOffset>,
+    viewModel: MailboxViewModel,
+    onClearAutoAdvanceTarget: () -> Unit,
+    onRequireConfirmation: (PendingMailboxActionConfirmation) -> Unit,
+    isDraftsMailbox: Boolean = false,
+    onEditDraft: ((draftEmailId: String, accountId: String, threadId: String, mailboxId: String) -> Unit)? = null,
+): MailboxThreadRowState {
+    val isSelected = thread.key in selectedThreadKeys
+    val activeThread = activeDetailTarget as? DetailPaneTarget.Thread
+    val isActiveDetail =
+        isTwoPane && !isSelectionMode &&
+            activeThread != null &&
+            activeThread.matches(thread)
+    val dotColor =
+        if (showAccountDot) {
+            accountColorById[thread.accountId]
+        } else {
+            null
+        }
+    val onClick =
+        remember(
+            thread.key,
+            thread.threadId,
+            thread.mailboxId,
+            thread.latest.id,
+            thread.accountId,
+            isSelectionMode,
+            isDraftsMailbox,
+            onEditDraft,
+        ) {
+            {
+                if (isSelectionMode) {
+                    viewModel.toggleSelection(thread.key)
+                } else if (isDraftsMailbox && onEditDraft != null) {
+                    onEditDraft(
+                        thread.latest.id,
+                        thread.accountId,
+                        thread.threadId,
+                        thread.mailboxId,
+                    )
+                } else {
+                    onClearAutoAdvanceTarget()
+                    val unthreaded = !latestSettingsState.value.conversationView
+                    val queue =
+                        ThreadNavQueue.fromItems(
+                            items =
+                                latestThreadsState.value.map {
+                                    ThreadQueueItem(
+                                        threadId = it.threadId,
+                                        mailboxId = it.mailboxId,
+                                        focusedEmailId = if (unthreaded) it.latest.id else null,
+                                    )
+                                },
+                            selectedThreadId = thread.threadId,
+                            selectedMailboxId = thread.mailboxId,
+                            selectedFocusedEmailId = if (unthreaded) thread.latest.id else null,
+                        )
+                    latestOnOpenThreadState.value(thread.threadId, thread.mailboxId, queue)
+                }
+            }
+        }
+    val onLongClick =
+        remember(thread.key) {
+            { viewModel.toggleSelection(thread.key) }
+        }
+    val onToggleFlag =
+        remember(thread) {
+            { viewModel.toggleFlag(thread) }
+        }
+    val onSwipeAction =
+        remember(
+            thread,
+            swipeUndoMessages,
+            settings.confirmBeforeArchiving,
+            settings.confirmBeforeDeleting,
+            mailboxes,
+        ) {
+            { action: SwipeAction ->
+                val execute = {
+                    viewModel.performSwipeAction(
+                        thread = thread,
+                        action = action,
+                        archiveUndoMessage = swipeUndoMessages.archive,
+                        deleteUndoMessage = swipeUndoMessages.delete,
+                        reportSpamUndoMessage = swipeUndoMessages.reportSpam,
+                        notSpamUndoMessage = swipeUndoMessages.notSpam,
+                        pinnedUndoMessage = swipeUndoMessages.pinned,
+                        unpinnedUndoMessage = swipeUndoMessages.unpinned,
+                        mutedUndoMessage = swipeUndoMessages.muted,
+                        unmutedUndoMessage = swipeUndoMessages.unmuted,
+                    )
+                }
+                val isPermanentDelete =
+                    action == SwipeAction.DELETE &&
+                        viewModel.willDeletePermanently(
+                            mailboxId = thread.mailboxId,
+                            mailboxesSnapshot = mailboxes,
+                        )
+                dispatchMailboxSwipeAction(
+                    action = action,
+                    confirmBeforeArchiving = settings.confirmBeforeArchiving,
+                    confirmBeforeDeleting = settings.confirmBeforeDeleting,
+                    isPermanentDelete = isPermanentDelete,
+                    count = 1,
+                    usePluralCountCopy = false,
+                    onRequireConfirmation = onRequireConfirmation,
+                    execute = execute,
+                )
+            }
+        }
+    val itemModifier =
+        if (reduceMotion) {
+            Modifier
+        } else {
+            Modifier.animateItem(
+                fadeInSpec = null,
+                placementSpec = rowPlacementSpec,
+                fadeOutSpec = null,
+            )
+        }
+    val isPermanentDelete =
+        viewModel.willDeletePermanently(
+            mailboxId = thread.mailboxId,
+            mailboxesSnapshot = mailboxes,
+        )
+    return MailboxThreadRowState(
+        isSelected = isSelected,
+        isActiveDetail = isActiveDetail,
+        dotColor = dotColor,
+        isPermanentDelete = isPermanentDelete,
+        itemModifier = itemModifier,
+        onClick = onClick,
+        onLongClick = onLongClick,
+        onToggleFlag = onToggleFlag,
+        onSwipeAction = onSwipeAction,
+    )
+}
+
+@Composable
+private fun MailboxThreadRow(
+    thread: ThreadSummary,
+    rowState: MailboxThreadRowState,
+    isSelectionMode: Boolean,
+    settings: UserSettings,
+    onOpenAttachment: ((emailId: String, attachment: Attachment) -> Unit)?,
+    onShowAttachmentsSheet: (ThreadSummary) -> Unit,
+    onCopyVerificationCode: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val onShowAttachments =
+        remember(thread, onOpenAttachment) {
+            if (onOpenAttachment != null && thread.attachments.size > 2) {
+                { onShowAttachmentsSheet(thread) }
+            } else {
+                null
+            }
+        }
+    ThreadRow(
+        thread = thread,
+        isSelected = rowState.isSelected,
+        isActiveDetail = rowState.isActiveDetail,
+        isSelectionMode = isSelectionMode,
+        accountDotColor = rowState.dotColor,
+        showContactPicture = settings.contactPictures,
+        timeFormat = settings.timeFormat,
+        swipeLeftAction = settings.swipeLeft,
+        swipeRightAction = settings.swipeRight,
+        hapticsEnabled = settings.hapticsEnabled,
+        onClick = rowState.onClick,
+        onLongClick = rowState.onLongClick,
+        onToggleFlag = rowState.onToggleFlag,
+        onSwipeAction = rowState.onSwipeAction,
+        onOpenAttachment = onOpenAttachment,
+        onShowAttachments = onShowAttachments,
+        onCopyVerificationCode = onCopyVerificationCode,
+        modifier = modifier,
+        density = settings.inboxDensity,
+        previewLines = settings.previewLines,
+        isPermanentDelete = rowState.isPermanentDelete,
+        showMessageCountBadge = settings.conversationView,
+    )
+}
 
 @Composable
 internal fun PinnedSectionHeader(

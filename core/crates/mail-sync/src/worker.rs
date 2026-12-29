@@ -3942,6 +3942,8 @@ async fn sync_mailbox_step_with<C: MailboxSyncClient>(
         if server_unseen == Some(0) || (server_unseen.is_none() && selected.messages == 0) {
             server_unseen = Some(0);
             unfetched_unseen = Some(0);
+        } else if window_start.is_none() {
+            unfetched_unseen = Some(0);
         } else {
             match client.search_unseen(remote_name).await {
                 Ok(unseen_uids) => {
@@ -4112,23 +4114,20 @@ async fn finish_mailbox_sync_with<C: MailboxSyncClient>(
     let server_total = status.map_or(selected.messages, |s| s.messages);
     let store_for_pre = store.clone();
     let account_id_pre = account_id.to_owned();
-    let (local_changes_pending, local_unseen, local_total) =
-        run_bg_blocking_opt(semaphore.clone(), move || {
-            let local_changes_pending = store_for_pre.has_pending_operations(&account_id_pre)?;
-            let local_unseen = store_for_pre.local_unread_count(mailbox_id)?;
-            let local_total = store_for_pre.local_uid_count(mailbox_id)?;
-            Ok((local_changes_pending, local_unseen, local_total))
-        })
-        .await?;
+    let (local_changes_pending, local_total) = run_bg_blocking_opt(semaphore.clone(), move || {
+        let local_changes_pending = store_for_pre.has_pending_operations(&account_id_pre)?;
+        let local_total = store_for_pre.local_uid_count(mailbox_id)?;
+        Ok((local_changes_pending, local_total))
+    })
+    .await?;
     let resolved_unseen = match server_unseen {
-        Some(unseen) => unseen,
-        None if mailbox_role != Some(MailboxRole::Inbox) && local_total < server_total => {
-            match client.search_unseen(remote_name).await {
-                Ok(unseen_uids) => unseen_uids.len() as u32,
-                Err(_) => local_unseen,
-            }
-        }
-        None => local_unseen,
+        Some(unseen) => Some(unseen),
+        None if mailbox_role != Some(MailboxRole::Inbox) && local_total < server_total => client
+            .search_unseen(remote_name)
+            .await
+            .ok()
+            .map(|unseen_uids| unseen_uids.len() as u32),
+        None => None,
     };
     let store_for_finish = store.clone();
     let is_inbox = mailbox_role == Some(MailboxRole::Inbox);
@@ -4141,10 +4140,12 @@ async fn finish_mailbox_sync_with<C: MailboxSyncClient>(
                 selected.supports_pinned_keyword,
             )?;
             changed |= store_for_finish.clear_unconfirmed_links(mailbox_id)?;
+            let local_unseen = store_for_finish.local_unread_count(mailbox_id)?;
+            let server_unseen = resolved_unseen.unwrap_or(local_unseen);
             let (target_unread, remote_unfetched) = reconciled_sync_counts(
                 is_inbox,
                 server_total,
-                resolved_unseen,
+                server_unseen,
                 local_total,
                 local_unseen,
                 unfetched_unseen,

@@ -89,7 +89,6 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -971,28 +970,6 @@ fun ThreadScreen(
                                                     isOwnAccountEmail = viewModel::isOwnAccountEmail,
                                                 )
                                             }
-                                        val activeFindQuery by
-                                            remember(findState) {
-                                                derivedStateOf {
-                                                    if (findState.isOpen) findState.query else ""
-                                                }
-                                            }
-                                        val activeFindMatchIndex by
-                                            remember(findState, email.id) {
-                                                derivedStateOf {
-                                                    if (findState.isOpen) {
-                                                        findState.activeMatchIndexFor(email.id)
-                                                    } else {
-                                                        -1
-                                                    }
-                                                }
-                                            }
-                                        val onCardFindMatchCountChanged =
-                                            remember(findState, email.id) {
-                                                { count: Int ->
-                                                    findState.updateMatchCount(email.id, count)
-                                                }
-                                            }
 
                                         MessageCard(
                                             email = email,
@@ -1108,9 +1085,16 @@ fun ThreadScreen(
                                                     null
                                                 },
                                             onRetryBody = { viewModel.retryBody(email.id) },
-                                            findQuery = activeFindQuery,
-                                            activeFindMatchIndex = activeFindMatchIndex,
-                                            onFindMatchCountChanged = onCardFindMatchCountChanged,
+                                            findQuery = if (findState.isOpen) findState.query else "",
+                                            activeFindMatchIndex =
+                                                if (findState.isOpen) {
+                                                    findState.activeMatchIndexFor(email.id)
+                                                } else {
+                                                    -1
+                                                },
+                                            onFindMatchCountChanged = { count ->
+                                                findState.updateMatchCount(email.id, count)
+                                            },
                                             onFindInMessage = { findState.open() },
                                         )
                                     }
@@ -2726,29 +2710,12 @@ internal fun MessageCard(
                                             onFindMatchCountChanged = onFindMatchCountChanged,
                                         )
                                     } else if (showPlainTextFallback && loadedBody.text.isNotBlank()) {
-                                        val highlightedPlainText =
-                                            rememberFindHighlightedText(
-                                                text = loadedBody.text,
-                                                query = findQuery,
-                                                activeMatchIndex = activeFindMatchIndex,
-                                                onMatchCountChanged = onFindMatchCountChanged,
-                                            )
-                                        SelectionContainer(
-                                            modifier =
-                                                Modifier
-                                                    .fillMaxWidth()
-                                                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                                        ) {
-                                            Text(
-                                                text = highlightedPlainText,
-                                                style =
-                                                    MaterialTheme.typography.bodyMedium.copy(
-                                                        fontSize = 15.5.sp,
-                                                        lineHeight = 24.sp,
-                                                    ),
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                            )
-                                        }
+                                        PlainTextFindBody(
+                                            text = loadedBody.text,
+                                            findQuery = findQuery,
+                                            activeMatchIndex = activeFindMatchIndex,
+                                            onFindMatchCountChanged = onFindMatchCountChanged,
+                                        )
                                     } else {
                                         HtmlBodyWebView(
                                             html = html,
@@ -2763,29 +2730,12 @@ internal fun MessageCard(
                                         )
                                     }
                                 } else {
-                                    val highlightedPlainText =
-                                        rememberFindHighlightedText(
-                                            text = loadedBody.text,
-                                            query = findQuery,
-                                            activeMatchIndex = activeFindMatchIndex,
-                                            onMatchCountChanged = onFindMatchCountChanged,
-                                        )
-                                    SelectionContainer(
-                                        modifier =
-                                            Modifier
-                                                .fillMaxWidth()
-                                                .padding(horizontal = 16.dp, vertical = 14.dp),
-                                    ) {
-                                        Text(
-                                            text = highlightedPlainText,
-                                            style =
-                                                MaterialTheme.typography.bodyMedium.copy(
-                                                    fontSize = 15.5.sp,
-                                                    lineHeight = 24.sp,
-                                                ),
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                        )
-                                    }
+                                    PlainTextFindBody(
+                                        text = loadedBody.text,
+                                        findQuery = findQuery,
+                                        activeMatchIndex = activeFindMatchIndex,
+                                        onFindMatchCountChanged = onFindMatchCountChanged,
+                                    )
                                 }
 
                                 if (!loadedBody.calendar.isNullOrBlank()) {

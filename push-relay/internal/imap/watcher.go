@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"fmt"
 	"io"
 	"log"
@@ -120,6 +121,9 @@ type IDLEWatcher struct {
 	DebugWriter      io.Writer
 	Proxy            ProxyConfig
 	RandFloat64      func() float64 // optional [0.0, 1.0) random source for tests; defaults to math/rand/v2.Float64
+
+	// tlsRootCAs optionally overrides tls.Config.RootCAs in unit tests.
+	tlsRootCAs *x509.CertPool
 
 	// sessionFunc optionally overrides runSession in unit tests.
 	sessionFunc func(
@@ -489,6 +493,7 @@ func (w IDLEWatcher) runSession(
 		ServerName:         spec.Host,
 		MinVersion:         tls.VersionTLS12,
 		ClientSessionCache: imapTLSSessionCache,
+		RootCAs:            w.tlsRootCAs,
 	}
 	options := &imapclient.Options{
 		TLSConfig:   tlsCfg,
@@ -518,8 +523,28 @@ func (w IDLEWatcher) runSession(
 		if err != nil {
 			return false, fmt.Errorf("dial starttls %s: %w", addr, err)
 		}
-		_ = conn.SetDeadline(time.Now().Add(dialTimeout))
+		hsCtx, hsCancel := context.WithTimeout(ctx, dialTimeout)
+		stopCancel := context.AfterFunc(hsCtx, func() {
+			_ = conn.SetDeadline(time.Now())
+			_ = conn.Close()
+		})
 		client, err = imapclient.NewStartTLS(conn, options)
+		stopped := stopCancel()
+		hsErr := hsCtx.Err()
+		hsCancel()
+		if !stopped {
+			if client != nil {
+				_ = client.Close()
+			}
+			_ = conn.Close()
+			if hsErr != nil {
+				return false, fmt.Errorf("starttls handshake %s: %w", addr, hsErr)
+			}
+			if err != nil {
+				return false, fmt.Errorf("starttls handshake %s: %w", addr, err)
+			}
+			return false, fmt.Errorf("starttls handshake %s: %w", addr, context.Canceled)
+		}
 		if err != nil {
 			_ = conn.Close()
 			return false, fmt.Errorf("starttls handshake %s: %w", addr, err)
@@ -923,6 +948,19 @@ func (m *Manager) SyncUserStaggered(
 	m.syncUser(parentCtx, userID, accounts, onWakeup, delayFn)
 }
 
+func watchersMatchDesired(existing map[string]watcherEntry, desired map[string]AccountSpec) bool {
+	if len(existing) != len(desired) {
+		return false
+	}
+	for accID, spec := range desired {
+		entry, ok := existing[accID]
+		if !ok || entry.spec != spec {
+			return false
+		}
+	}
+	return true
+}
+
 func (m *Manager) syncUser(
 	parentCtx context.Context,
 	userID string,
@@ -930,18 +968,32 @@ func (m *Manager) syncUser(
 	onWakeup WakeupHandler,
 	delayFn func() time.Duration,
 ) {
-	desired := make(map[string]AccountSpec, len(accounts))
-	for _, spec := range accounts {
-		if strings.TrimSpace(spec.AccountID) == "" || strings.TrimSpace(spec.Host) == "" {
-			continue
+	var desired map[string]AccountSpec
+	if len(accounts) > 0 {
+		desired = make(map[string]AccountSpec, len(accounts))
+		for _, spec := range accounts {
+			if strings.TrimSpace(spec.AccountID) == "" || strings.TrimSpace(spec.Host) == "" {
+				continue
+			}
+			desired[spec.AccountID] = spec
 		}
-		desired[spec.AccountID] = spec
+	}
+
+	m.mu.RLock()
+	unchanged := watchersMatchDesired(m.watchers[userID], desired)
+	m.mu.RUnlock()
+	if unchanged {
+		return
 	}
 
 	var toCancel []context.CancelFunc
 
 	m.mu.Lock()
 	existing := m.watchers[userID]
+	if watchersMatchDesired(existing, desired) {
+		m.mu.Unlock()
+		return
+	}
 	if len(desired) == 0 {
 		for _, entry := range existing {
 			toCancel = append(toCancel, entry.cancel)
