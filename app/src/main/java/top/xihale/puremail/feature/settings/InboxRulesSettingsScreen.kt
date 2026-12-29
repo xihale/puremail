@@ -27,6 +27,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -65,6 +66,7 @@ import top.xihale.puremail.core.InboxRule
 import top.xihale.puremail.core.InboxRuleAction
 import top.xihale.puremail.core.InboxRuleCondition
 import top.xihale.puremail.core.InboxRuleMatchMode
+import top.xihale.puremail.core.InboxRuleRunResult
 import top.xihale.puremail.core.Mailbox
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.theme.OpenMailboxSpacing
@@ -89,6 +91,7 @@ fun InboxRulesSettingsScreen(
     onCreateRule: () -> Unit,
     onEditRule: (ruleId: String) -> Unit,
     modifier: Modifier = Modifier,
+    onShowRunResult: ((InboxRuleRunResult) -> Unit)? = null,
     viewModel: InboxRulesViewModel =
         viewModel(factory = InboxRulesViewModel.factory(mailRepository)),
 ) {
@@ -104,6 +107,24 @@ fun InboxRulesSettingsScreen(
     LaunchedEffect(state.rules, draggingRuleId) {
         if (draggingRuleId == null) {
             localRules = state.rules
+        }
+    }
+
+    LaunchedEffect(viewModel) {
+        viewModel.reorderFailedEvents.collect {
+            if (draggingRuleId == null) {
+                localRules = viewModel.uiState.value.rules
+            }
+        }
+    }
+
+    LaunchedEffect(viewModel, snackbarHostState) {
+        viewModel.errors.collect { error ->
+            snackbarHostState.currentSnackbarData?.dismiss()
+            snackbarHostState.showSnackbar(
+                message = error.resolve(resources),
+                duration = SnackbarDuration.Short,
+            )
         }
     }
 
@@ -136,13 +157,18 @@ fun InboxRulesSettingsScreen(
                         onClick = {
                             scope.launch {
                                 viewModel.runAllRules().onSuccess { result ->
-                                    showInboxRuleRunResultSnackbar(
-                                        scope = scope,
-                                        snackbarHostState = snackbarHostState,
-                                        resources = resources,
-                                        result = result,
-                                        onUndo = viewModel::undoRuleRun,
-                                    )
+                                    if (onShowRunResult != null) {
+                                        onShowRunResult(result)
+                                    } else {
+                                        showInboxRuleRunResultSnackbar(
+                                            scope = scope,
+                                            snackbarHostState = snackbarHostState,
+                                            resources = resources,
+                                            result = result,
+                                            onUndo = viewModel::undoRuleRun,
+                                            showUndoErrorSnackbar = false,
+                                        )
+                                    }
                                 }
                             }
                         },
