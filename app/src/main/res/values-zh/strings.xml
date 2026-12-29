@@ -839,6 +839,12 @@
     <string name="settings_reading_contact_pictures_subtitle">在可用时显示发件人头像</string>
     <string name="settings_reading_categories_title">收件箱分类</string>
     <string name="settings_reading_categories_subtitle">主要、交易、动态、推广</string>
+    <string name="settings_reading_conversation_view_title">会话视图</string>
+    <string name="settings_reading_conversation_view_subtitle">将相关回复归组为会话</string>
+    <string name="thread_view_full_conversation">查看完整会话</string>
+    <plurals name="thread_hidden_sibling_messages">
+        <item quantity="other">此会话中还有 %1$d 封邮件</item>
+    </plurals>
     <string name="settings_reading_section_swipe">滑动手势</string>
     <string name="settings_reading_swipe_left">向左滑动</string>
     <string name="settings_reading_swipe_right">向右滑动</string>

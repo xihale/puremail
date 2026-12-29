@@ -1012,7 +1012,7 @@ external fun uniffi_mail_ffi_fn_method_mailcore_list_accounts(`ptr`: Long,
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_list_blocked_senders(`ptr`: Long,`accountId`: RustBuffer.ByValue,
 ): Long
-external fun uniffi_mail_ffi_fn_method_mailcore_list_inbox_items(`ptr`: Long,`scope`: RustBuffer.ByValue,`filter`: RustBuffer.ByValue,`category`: RustBuffer.ByValue,`cursor`: RustBuffer.ByValue,`limit`: Int,`config`: RustBuffer.ByValue,
+external fun uniffi_mail_ffi_fn_method_mailcore_list_inbox_items(`ptr`: Long,`scope`: RustBuffer.ByValue,`filter`: RustBuffer.ByValue,`category`: RustBuffer.ByValue,`cursor`: RustBuffer.ByValue,`limit`: Int,`config`: RustBuffer.ByValue,`groupByThread`: Byte,
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_list_inbox_rules(`ptr`: Long,`accountId`: RustBuffer.ByValue,
 ): Long
@@ -1020,13 +1020,13 @@ external fun uniffi_mail_ffi_fn_method_mailcore_list_mailboxes(`ptr`: Long,`acco
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_list_outbox(`ptr`: Long,`accountId`: RustBuffer.ByValue,
 ): Long
-external fun uniffi_mail_ffi_fn_method_mailcore_list_pinned_threads(`ptr`: Long,`scope`: RustBuffer.ByValue,`filter`: RustBuffer.ByValue,`category`: RustBuffer.ByValue,
+external fun uniffi_mail_ffi_fn_method_mailcore_list_pinned_threads(`ptr`: Long,`scope`: RustBuffer.ByValue,`filter`: RustBuffer.ByValue,`category`: RustBuffer.ByValue,`groupByThread`: Byte,
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_list_stream_rules(`ptr`: Long,`accountId`: RustBuffer.ByValue,
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_list_templates(`ptr`: Long,`accountId`: RustBuffer.ByValue,
 ): Long
-external fun uniffi_mail_ffi_fn_method_mailcore_list_threads(`ptr`: Long,`scope`: RustBuffer.ByValue,`filter`: RustBuffer.ByValue,`category`: RustBuffer.ByValue,`cursor`: RustBuffer.ByValue,`limit`: Int,
+external fun uniffi_mail_ffi_fn_method_mailcore_list_threads(`ptr`: Long,`scope`: RustBuffer.ByValue,`filter`: RustBuffer.ByValue,`category`: RustBuffer.ByValue,`cursor`: RustBuffer.ByValue,`limit`: Int,`groupByThread`: Byte,
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_load_older(`ptr`: Long,`mailboxId`: RustBuffer.ByValue,
 ): Long
@@ -1409,7 +1409,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_list_blocked_senders() != 44730) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_mail_ffi_checksum_method_mailcore_list_inbox_items() != 14623) {
+    if (lib.uniffi_mail_ffi_checksum_method_mailcore_list_inbox_items() != 42597) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_list_inbox_rules() != 30321) {
@@ -1421,7 +1421,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_list_outbox() != 48971) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_mail_ffi_checksum_method_mailcore_list_pinned_threads() != 34109) {
+    if (lib.uniffi_mail_ffi_checksum_method_mailcore_list_pinned_threads() != 38058) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_list_stream_rules() != 6264) {
@@ -1430,7 +1430,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_list_templates() != 7478) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_mail_ffi_checksum_method_mailcore_list_threads() != 41028) {
+    if (lib.uniffi_mail_ffi_checksum_method_mailcore_list_threads() != 56288) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_load_older() != 1859) {
@@ -2575,7 +2575,7 @@ public interface MailCoreInterface {
     
     suspend fun `listBlockedSenders`(`accountId`: kotlin.String?): List<StreamRule>
     
-    suspend fun `listInboxItems`(`scope`: ThreadScope, `filter`: ThreadFilter, `category`: Category?, `cursor`: kotlin.String?, `limit`: kotlin.UInt, `config`: BurstBundleConfig): InboxListPage
+    suspend fun `listInboxItems`(`scope`: ThreadScope, `filter`: ThreadFilter, `category`: Category?, `cursor`: kotlin.String?, `limit`: kotlin.UInt, `config`: BurstBundleConfig, `groupByThread`: kotlin.Boolean): InboxListPage
     
     suspend fun `listInboxRules`(`accountId`: kotlin.String?): List<InboxRule>
     
@@ -2583,13 +2583,13 @@ public interface MailCoreInterface {
     
     suspend fun `listOutbox`(`accountId`: kotlin.String?): List<OutboxMessage>
     
-    suspend fun `listPinnedThreads`(`scope`: ThreadScope, `filter`: ThreadFilter, `category`: Category?): List<ThreadSummary>
+    suspend fun `listPinnedThreads`(`scope`: ThreadScope, `filter`: ThreadFilter, `category`: Category?, `groupByThread`: kotlin.Boolean): List<ThreadSummary>
     
     suspend fun `listStreamRules`(`accountId`: kotlin.String?): List<StreamRule>
     
     suspend fun `listTemplates`(`accountId`: kotlin.String?): List<EmailTemplate>
     
-    suspend fun `listThreads`(`scope`: ThreadScope, `filter`: ThreadFilter, `category`: Category?, `cursor`: kotlin.String?, `limit`: kotlin.UInt): ThreadPage
+    suspend fun `listThreads`(`scope`: ThreadScope, `filter`: ThreadFilter, `category`: Category?, `cursor`: kotlin.String?, `limit`: kotlin.UInt, `groupByThread`: kotlin.Boolean): ThreadPage
     
     suspend fun `loadOlder`(`mailboxId`: kotlin.String)
     
@@ -3627,12 +3627,12 @@ open class MailCore: Disposable, AutoCloseable, MailCoreInterface
     
     @Throws(CoreException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
-    override suspend fun `listInboxItems`(`scope`: ThreadScope, `filter`: ThreadFilter, `category`: Category?, `cursor`: kotlin.String?, `limit`: kotlin.UInt, `config`: BurstBundleConfig) : InboxListPage {
+    override suspend fun `listInboxItems`(`scope`: ThreadScope, `filter`: ThreadFilter, `category`: Category?, `cursor`: kotlin.String?, `limit`: kotlin.UInt, `config`: BurstBundleConfig, `groupByThread`: kotlin.Boolean) : InboxListPage {
         return uniffiRustCallAsync(
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_mail_ffi_fn_method_mailcore_list_inbox_items(
                 uniffiHandle,
-                FfiConverterTypeThreadScope.lower(`scope`),FfiConverterTypeThreadFilter.lower(`filter`),FfiConverterOptionalTypeCategory.lower(`category`),FfiConverterOptionalString.lower(`cursor`),FfiConverterUInt.lower(`limit`),FfiConverterTypeBurstBundleConfig.lower(`config`),
+                FfiConverterTypeThreadScope.lower(`scope`),FfiConverterTypeThreadFilter.lower(`filter`),FfiConverterOptionalTypeCategory.lower(`category`),FfiConverterOptionalString.lower(`cursor`),FfiConverterUInt.lower(`limit`),FfiConverterTypeBurstBundleConfig.lower(`config`),FfiConverterBoolean.lower(`groupByThread`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_mail_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
@@ -3711,12 +3711,12 @@ open class MailCore: Disposable, AutoCloseable, MailCoreInterface
     
     @Throws(CoreException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
-    override suspend fun `listPinnedThreads`(`scope`: ThreadScope, `filter`: ThreadFilter, `category`: Category?) : List<ThreadSummary> {
+    override suspend fun `listPinnedThreads`(`scope`: ThreadScope, `filter`: ThreadFilter, `category`: Category?, `groupByThread`: kotlin.Boolean) : List<ThreadSummary> {
         return uniffiRustCallAsync(
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_mail_ffi_fn_method_mailcore_list_pinned_threads(
                 uniffiHandle,
-                FfiConverterTypeThreadScope.lower(`scope`),FfiConverterTypeThreadFilter.lower(`filter`),FfiConverterOptionalTypeCategory.lower(`category`),
+                FfiConverterTypeThreadScope.lower(`scope`),FfiConverterTypeThreadFilter.lower(`filter`),FfiConverterOptionalTypeCategory.lower(`category`),FfiConverterBoolean.lower(`groupByThread`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_mail_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
@@ -3774,12 +3774,12 @@ open class MailCore: Disposable, AutoCloseable, MailCoreInterface
     
     @Throws(CoreException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
-    override suspend fun `listThreads`(`scope`: ThreadScope, `filter`: ThreadFilter, `category`: Category?, `cursor`: kotlin.String?, `limit`: kotlin.UInt) : ThreadPage {
+    override suspend fun `listThreads`(`scope`: ThreadScope, `filter`: ThreadFilter, `category`: Category?, `cursor`: kotlin.String?, `limit`: kotlin.UInt, `groupByThread`: kotlin.Boolean) : ThreadPage {
         return uniffiRustCallAsync(
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_mail_ffi_fn_method_mailcore_list_threads(
                 uniffiHandle,
-                FfiConverterTypeThreadScope.lower(`scope`),FfiConverterTypeThreadFilter.lower(`filter`),FfiConverterOptionalTypeCategory.lower(`category`),FfiConverterOptionalString.lower(`cursor`),FfiConverterUInt.lower(`limit`),
+                FfiConverterTypeThreadScope.lower(`scope`),FfiConverterTypeThreadFilter.lower(`filter`),FfiConverterOptionalTypeCategory.lower(`category`),FfiConverterOptionalString.lower(`cursor`),FfiConverterUInt.lower(`limit`),FfiConverterBoolean.lower(`groupByThread`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_mail_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },

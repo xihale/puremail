@@ -252,6 +252,7 @@ class NativeMailCoreGateway private constructor(
         category: Category?,
         cursor: String?,
         limit: Int,
+        groupByThread: Boolean,
     ): ThreadPage =
         withIo {
             core
@@ -261,6 +262,7 @@ class NativeMailCoreGateway private constructor(
                     category = category?.toFfi(),
                     cursor = cursor,
                     limit = limit.toUInt(),
+                    groupByThread = groupByThread,
                 ).toDomain()
         }
 
@@ -298,6 +300,7 @@ class NativeMailCoreGateway private constructor(
         cursor: String?,
         limit: Int,
         config: BurstBundleConfig,
+        groupByThread: Boolean,
     ): InboxListPage =
         withIo {
             core
@@ -308,6 +311,7 @@ class NativeMailCoreGateway private constructor(
                     cursor = cursor,
                     limit = limit.toUInt(),
                     config = config.toFfi(),
+                    groupByThread = groupByThread,
                 ).toDomain()
         }
 
@@ -315,6 +319,7 @@ class NativeMailCoreGateway private constructor(
         scope: ThreadScope,
         filter: ThreadFilter,
         category: Category?,
+        groupByThread: Boolean,
     ): List<ThreadSummary> =
         withIo {
             core
@@ -322,6 +327,7 @@ class NativeMailCoreGateway private constructor(
                     scope = scope.toFfi(),
                     filter = filter.toFfi(),
                     category = category?.toFfi(),
+                    groupByThread = groupByThread,
                 ).map { it.toDomain() }
         }
 

@@ -716,6 +716,7 @@ class ThreadViewModelTest {
                         category: Category?,
                         cursor: String?,
                         limit: Int,
+                        groupByThread: Boolean,
                     ): ThreadPage {
                         if (counting) listThreadsCallsAfterPrime++
                         return delegate.listThreads(scope, filter, category, cursor, limit)
@@ -769,6 +770,7 @@ class ThreadViewModelTest {
                         category: Category?,
                         cursor: String?,
                         limit: Int,
+                        groupByThread: Boolean,
                     ): ThreadPage = ThreadPage(threads = emptyList(), nextCursor = null)
                 }
             val settings = InMemorySettingsRepository()
@@ -818,6 +820,7 @@ class ThreadViewModelTest {
                         category: Category?,
                         cursor: String?,
                         limit: Int,
+                        groupByThread: Boolean,
                     ): ThreadPage {
                         listThreadsCalls++
                         return delegate.listThreads(scope, filter, category, cursor, limit)
@@ -888,6 +891,7 @@ class ThreadViewModelTest {
                         category: Category?,
                         cursor: String?,
                         limit: Int,
+                        groupByThread: Boolean,
                     ): ThreadPage {
                         listThreadsCalls++
                         return delegate.listThreads(scope, filter, category, cursor, limit)
@@ -939,6 +943,7 @@ class ThreadViewModelTest {
                         category: Category?,
                         cursor: String?,
                         limit: Int,
+                        groupByThread: Boolean,
                     ): ThreadPage {
                         listThreadsCalls++
                         return delegate.listThreads(scope, filter, category, cursor, limit)

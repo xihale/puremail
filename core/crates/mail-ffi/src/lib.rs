@@ -1690,6 +1690,32 @@ impl From<mail_model::EmailSummary> for EmailSummary {
     }
 }
 
+fn thread_summary_to_ffi(
+    thread: mail_model::ThreadSummary,
+    group_by_thread: bool,
+) -> ThreadSummary {
+    let key = if group_by_thread {
+        format!("{}:{}", thread.mailbox_id, thread.thread_id)
+    } else {
+        format!("{}:email:{}", thread.mailbox_id, thread.latest.id)
+    };
+    let mut summary = ThreadSummary::from(thread);
+    summary.key = key;
+    summary
+}
+
+fn inbox_list_item_to_ffi(item: mail_model::InboxListItem, group_by_thread: bool) -> InboxListItem {
+    if group_by_thread {
+        return InboxListItem::from(item);
+    }
+    match item {
+        mail_model::InboxListItem::SingleThread { thread } => InboxListItem::SingleThread {
+            thread: thread_summary_to_ffi(*thread, false),
+        },
+        other => InboxListItem::from(other),
+    }
+}
+
 impl From<mail_model::ThreadSummary> for ThreadSummary {
     fn from(thread: mail_model::ThreadSummary) -> ThreadSummary {
         ThreadSummary {
@@ -2265,22 +2291,28 @@ impl MailCore {
         category: Option<Category>,
         cursor: Option<String>,
         limit: u32,
+        group_by_thread: bool,
     ) -> CoreResult<ThreadPage> {
         let filter = mail_model::ThreadFilter::try_from(filter)?;
         let scope = mail_model::ThreadScope::try_from(scope)?;
         let page = self
             .blocking(move |engine| {
-                engine.list_threads(
+                engine.list_threads_with_grouping(
                     scope,
                     &filter,
                     category.map(Into::into),
                     cursor.as_deref(),
                     limit,
+                    group_by_thread,
                 )
             })
             .await?;
         Ok(ThreadPage {
-            threads: convert_all(page.threads),
+            threads: page
+                .threads
+                .into_iter()
+                .map(|thread| thread_summary_to_ffi(thread, group_by_thread))
+                .collect(),
             next_cursor: page.next_cursor,
         })
     }
@@ -2330,6 +2362,7 @@ impl MailCore {
         ))
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub async fn list_inbox_items(
         &self,
         scope: ThreadScope,
@@ -2338,24 +2371,30 @@ impl MailCore {
         cursor: Option<String>,
         limit: u32,
         config: BurstBundleConfig,
+        group_by_thread: bool,
     ) -> CoreResult<InboxListPage> {
         let filter = mail_model::ThreadFilter::try_from(filter)?;
         let scope = mail_model::ThreadScope::try_from(scope)?;
         let config = mail_model::BurstBundleConfig::from(config);
         let page = self
             .blocking(move |engine| {
-                engine.list_inbox_items(
+                engine.list_inbox_items_with_grouping(
                     scope,
                     &filter,
                     category.map(Into::into),
                     cursor.as_deref(),
                     limit,
                     &config,
+                    group_by_thread,
                 )
             })
             .await?;
         Ok(InboxListPage {
-            items: convert_all(page.items),
+            items: page
+                .items
+                .into_iter()
+                .map(|item| inbox_list_item_to_ffi(item, group_by_thread))
+                .collect(),
             next_cursor: page.next_cursor,
             raw_thread_count: page.raw_thread_count,
         })
@@ -2366,15 +2405,24 @@ impl MailCore {
         scope: ThreadScope,
         filter: ThreadFilter,
         category: Option<Category>,
+        group_by_thread: bool,
     ) -> CoreResult<Vec<ThreadSummary>> {
         let filter = mail_model::ThreadFilter::try_from(filter)?;
         let scope = mail_model::ThreadScope::try_from(scope)?;
-        Ok(convert_all(
-            self.blocking(move |engine| {
-                engine.list_pinned_threads(scope, &filter, category.map(Into::into))
+        let threads = self
+            .blocking(move |engine| {
+                engine.list_pinned_threads_with_grouping(
+                    scope,
+                    &filter,
+                    category.map(Into::into),
+                    group_by_thread,
+                )
             })
-            .await?,
-        ))
+            .await?;
+        Ok(threads
+            .into_iter()
+            .map(|thread| thread_summary_to_ffi(thread, group_by_thread))
+            .collect())
     }
 
     pub async fn starred_thread_count(&self) -> CoreResult<u32> {

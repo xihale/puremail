@@ -65,6 +65,7 @@ class ThreadPagerViewModel(
         val persistedKey = savedStateHandle.get<String>(KEY_CURRENT_THREAD_KEY)
         val persistedThreadId = savedStateHandle.get<String>(KEY_CURRENT_THREAD_ID)
         val persistedMailboxId = savedStateHandle.get<String>(KEY_CURRENT_MAILBOX_ID)
+        val persistedFocusedEmailId = savedStateHandle.get<String>(KEY_CURRENT_FOCUSED_EMAIL_ID)
 
         val filteredItems =
             initialQueue.items.filterNot { it.key in removedThreadKeys }
@@ -81,6 +82,7 @@ class ThreadPagerViewModel(
                     ThreadQueueItem(
                         threadId = persistedThreadId,
                         mailboxId = persistedMailboxId,
+                        focusedEmailId = persistedFocusedEmailId,
                     )
                 resolvedItems = listOf(fallbackItem)
                 resolvedCurrentItem = fallbackItem
@@ -177,12 +179,14 @@ class ThreadPagerViewModel(
         savedStateHandle[KEY_CURRENT_THREAD_KEY] = currentItem?.key
         savedStateHandle[KEY_CURRENT_THREAD_ID] = currentItem?.threadId
         savedStateHandle[KEY_CURRENT_MAILBOX_ID] = currentItem?.mailboxId
+        savedStateHandle[KEY_CURRENT_FOCUSED_EMAIL_ID] = currentItem?.focusedEmailId
     }
 
     companion object {
         internal const val KEY_CURRENT_THREAD_KEY = "thread_pager_current_key"
         internal const val KEY_CURRENT_THREAD_ID = "thread_pager_current_thread_id"
         internal const val KEY_CURRENT_MAILBOX_ID = "thread_pager_current_mailbox_id"
+        internal const val KEY_CURRENT_FOCUSED_EMAIL_ID = "thread_pager_current_focused_email_id"
         internal const val KEY_REMOVED_THREAD_KEYS = "thread_pager_removed_keys"
 
         fun factory(initialQueueProvider: () -> ThreadNavQueue): ViewModelProvider.Factory =

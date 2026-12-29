@@ -225,6 +225,7 @@ fun ThreadScreen(
     onForward: (emailId: String) -> Unit,
     onOpenAttachment: (emailId: String, attachment: Attachment) -> Unit,
     modifier: Modifier = Modifier,
+    focusedEmailId: String? = null,
     onEditDraft: ((draftEmailId: String, accountId: String) -> Unit)? = null,
     onCreateRule: ((accountId: String, senderEmail: String?, subject: String, hasAttachment: Boolean) -> Unit)? = null,
     showBackButton: Boolean = true,
@@ -234,13 +235,14 @@ fun ThreadScreen(
     onTriageActionCompleted: ((ThreadTriageAction) -> Unit)? = null,
     viewModel: ThreadViewModel =
         viewModel(
-            key = "${threadId}_$mailboxId",
+            key = if (focusedEmailId != null) "${threadId}_${mailboxId}_$focusedEmailId" else "${threadId}_$mailboxId",
             factory =
                 ThreadViewModel.factory(
                     mailRepository = mailRepository,
                     settingsRepository = settingsRepository,
                     threadId = threadId,
                     mailboxId = mailboxId,
+                    focusedEmailId = focusedEmailId,
                     initiallyActive = isActivePage,
                 ),
         ),
@@ -684,8 +686,8 @@ fun ThreadScreen(
                         val listState = rememberLazyListState()
                         val displayItems = uiState.displayItems
                         val reduceMotion = LocalReduceMotion.current || settings.reduceMotion
-                        var hasAutoScrolled by remember(threadId, mailboxId) { mutableStateOf(false) }
-                        var userStartedScrolling by remember(threadId, mailboxId) { mutableStateOf(false) }
+                        var hasAutoScrolled by remember(threadId, mailboxId, focusedEmailId) { mutableStateOf(false) }
+                        var userStartedScrolling by remember(threadId, mailboxId, focusedEmailId) { mutableStateOf(false) }
 
                         LaunchedEffect(listState) {
                             snapshotFlow { listState.isScrollInProgress }
@@ -904,6 +906,18 @@ fun ThreadScreen(
                                             onRetryBody = { viewModel.retryBody(email.id) },
                                         )
                                     }
+                                }
+                            }
+
+                            if (uiState.hiddenSiblingCount > 0) {
+                                item(
+                                    key = "view_full_conversation",
+                                    contentType = "view_full_conversation",
+                                ) {
+                                    FullConversationPromptStrip(
+                                        hiddenSiblingCount = uiState.hiddenSiblingCount,
+                                        onExpandFullConversation = viewModel::expandFullConversation,
+                                    )
                                 }
                             }
                         }
@@ -1278,6 +1292,63 @@ internal fun ThreadSubjectHeader(
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FullConversationPromptStrip(
+    hiddenSiblingCount: Int,
+    onExpandFullConversation: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val siblingLabel =
+        pluralStringResource(
+            R.plurals.thread_hidden_sibling_messages,
+            hiddenSiblingCount,
+            hiddenSiblingCount,
+        )
+    Box(
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .padding(horizontal = OpenMailboxSpacing.md, vertical = OpenMailboxSpacing.sm),
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            onClick = onExpandFullConversation,
+            shape = CircleShape,
+            color = thingsSheetItemContainerColor(),
+            border = thingsPaperBorder(),
+            shadowElevation = thingsPaperShadowElevation(),
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.thread_view_full_conversation),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                Text(
+                    text = "·",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = siblingLabel,
+                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Icon(
+                    imageVector = Icons.Outlined.ExpandMore,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(16.dp),
+                )
             }
         }
     }

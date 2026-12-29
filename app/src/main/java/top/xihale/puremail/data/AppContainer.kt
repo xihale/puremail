@@ -443,13 +443,15 @@ internal class LazyMailCoreGateway(
         category: Category?,
         cursor: String?,
         limit: Int,
-    ): ThreadPage = awaitGateway().listThreads(scope, filter, category, cursor, limit)
+        groupByThread: Boolean,
+    ): ThreadPage = awaitGateway().listThreads(scope, filter, category, cursor, limit, groupByThread)
 
     override suspend fun listPinnedThreads(
         scope: ThreadScope,
         filter: ThreadFilter,
         category: Category?,
-    ): List<ThreadSummary> = awaitGateway().listPinnedThreads(scope, filter, category)
+        groupByThread: Boolean,
+    ): List<ThreadSummary> = awaitGateway().listPinnedThreads(scope, filter, category, groupByThread)
 
     override suspend fun threadSummariesByIds(
         threadIds: List<String>,
@@ -469,6 +471,7 @@ internal class LazyMailCoreGateway(
         cursor: String?,
         limit: Int,
         config: BurstBundleConfig,
+        groupByThread: Boolean,
     ): InboxListPage =
         awaitGateway().listInboxItems(
             scope = scope,
@@ -477,6 +480,7 @@ internal class LazyMailCoreGateway(
             cursor = cursor,
             limit = limit,
             config = config,
+            groupByThread = groupByThread,
         )
 
     override suspend fun starredThreadCount(): Int = awaitGateway().starredThreadCount()

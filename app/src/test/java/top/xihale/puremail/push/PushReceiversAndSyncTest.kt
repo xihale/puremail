@@ -1393,6 +1393,7 @@ class PushReceiversAndSyncTest {
                         category: Category?,
                         cursor: String?,
                         limit: Int,
+                        groupByThread: Boolean,
                     ): ThreadPage {
                         listThreadsCalls.incrementAndGet()
                         return delegate.listThreads(scope, filter, category, cursor, limit)
@@ -1405,6 +1406,7 @@ class PushReceiversAndSyncTest {
                         cursor: String?,
                         limit: Int,
                         config: BurstBundleConfig,
+                        groupByThread: Boolean,
                     ): InboxListPage {
                         listInboxItemsCalls.incrementAndGet()
                         return delegate.listInboxItems(scope, filter, category, cursor, limit, config)

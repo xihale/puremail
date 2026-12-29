@@ -136,6 +136,7 @@ sealed interface Route {
         val threadId: String,
         val mailboxId: String,
         val queueId: String? = null,
+        val focusedEmailId: String? = null,
     ) : Route
 
     @Serializable
@@ -838,7 +839,15 @@ fun PureMailRouteContent(
                     settingsRepository = settingsRepository,
                     onOpenThread = { threadId, mailboxId, queue ->
                         val queueId = RouteLaunchState.registerThreadQueue(queue)
-                        onOpenDetailFromMailbox(Route.Thread(threadId = threadId, mailboxId = mailboxId, queueId = queueId))
+                        val selectedFocusedEmailId = queue.items.getOrNull(queue.initialIndex)?.focusedEmailId
+                        onOpenDetailFromMailbox(
+                            Route.Thread(
+                                threadId = threadId,
+                                mailboxId = mailboxId,
+                                queueId = queueId,
+                                focusedEmailId = selectedFocusedEmailId,
+                            ),
+                        )
                     },
                     onOpenBurstDigest = { bundle, category ->
                         onOpenDetailFromMailbox(
@@ -1001,12 +1010,16 @@ fun PureMailRouteContent(
             is Route.Thread -> {
                 val pagerViewModel: ThreadPagerViewModel =
                     viewModel(
-                        key = "thread_pager_${route.queueId ?: "${route.mailboxId}:${route.threadId}"}",
+                        key = "thread_pager_${route.queueId ?: "${route.mailboxId}:${route.threadId}:${route.focusedEmailId.orEmpty()}"}",
                         factory =
                             ThreadPagerViewModel.factory(
                                 initialQueueProvider = {
                                     RouteLaunchState.getThreadQueue(route.queueId)
-                                        ?: ThreadNavQueue.single(route.threadId, route.mailboxId)
+                                        ?: ThreadNavQueue.single(
+                                            threadId = route.threadId,
+                                            mailboxId = route.mailboxId,
+                                            focusedEmailId = route.focusedEmailId,
+                                        )
                                 },
                             ),
                         extras = threadPagerViewModelExtras(),
@@ -1479,6 +1492,7 @@ internal fun Route.toDetailPaneTarget(): DetailPaneTarget? =
             DetailPaneTarget.Thread(
                 threadId = threadId,
                 mailboxId = mailboxId,
+                focusedEmailId = focusedEmailId,
             )
         }
 
@@ -1525,7 +1539,12 @@ internal fun reconcileDirectMailboxDetailThread(
     }
     if (nextItem != null) {
         controller.openDetailAboveMailbox(
-            detailRoute = Route.Thread(threadId = nextItem.threadId, mailboxId = nextItem.mailboxId),
+            detailRoute =
+                Route.Thread(
+                    threadId = nextItem.threadId,
+                    mailboxId = nextItem.mailboxId,
+                    focusedEmailId = nextItem.focusedEmailId,
+                ),
             animate = false,
         )
         return true

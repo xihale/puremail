@@ -1226,8 +1226,26 @@ impl Engine {
         cursor: Option<&str>,
         limit: u32,
     ) -> Result<ThreadPage> {
-        self.store
-            .list_threads(scope, filter, category, cursor, limit)
+        self.list_threads_with_grouping(scope, filter, category, cursor, limit, true)
+    }
+
+    pub fn list_threads_with_grouping(
+        &self,
+        scope: ThreadScope,
+        filter: &ThreadFilter,
+        category: Option<Category>,
+        cursor: Option<&str>,
+        limit: u32,
+        group_by_thread: bool,
+    ) -> Result<ThreadPage> {
+        self.store.list_threads_with_grouping(
+            scope,
+            filter,
+            category,
+            cursor,
+            limit,
+            group_by_thread,
+        )
     }
 
     pub fn thread_summaries_by_ids(
@@ -1257,8 +1275,29 @@ impl Engine {
         limit: u32,
         config: &mail_model::BurstBundleConfig,
     ) -> Result<mail_model::InboxListPage> {
-        self.store
-            .list_inbox_items(scope, filter, category, cursor, limit, config)
+        self.list_inbox_items_with_grouping(scope, filter, category, cursor, limit, config, true)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn list_inbox_items_with_grouping(
+        &self,
+        scope: ThreadScope,
+        filter: &ThreadFilter,
+        category: Option<Category>,
+        cursor: Option<&str>,
+        limit: u32,
+        config: &mail_model::BurstBundleConfig,
+        group_by_thread: bool,
+    ) -> Result<mail_model::InboxListPage> {
+        self.store.list_inbox_items_with_grouping(
+            scope,
+            filter,
+            category,
+            cursor,
+            limit,
+            config,
+            group_by_thread,
+        )
     }
 
     pub fn list_pinned_threads(
@@ -1267,7 +1306,18 @@ impl Engine {
         filter: &ThreadFilter,
         category: Option<Category>,
     ) -> Result<Vec<mail_model::ThreadSummary>> {
-        self.store.list_pinned_threads(scope, filter, category)
+        self.list_pinned_threads_with_grouping(scope, filter, category, true)
+    }
+
+    pub fn list_pinned_threads_with_grouping(
+        &self,
+        scope: ThreadScope,
+        filter: &ThreadFilter,
+        category: Option<Category>,
+        group_by_thread: bool,
+    ) -> Result<Vec<mail_model::ThreadSummary>> {
+        self.store
+            .list_pinned_threads_with_grouping(scope, filter, category, group_by_thread)
     }
 
     pub fn starred_thread_count(&self) -> Result<u32> {

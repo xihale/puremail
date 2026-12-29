@@ -384,6 +384,7 @@ class MailRepository(
                                             }
                                         val category = if (currentSettings.categoriesEnabled) Category.PRIMARY else null
                                         val burstConfig = burstBundleConfigFrom(currentSettings)
+                                        val groupByThread = currentSettings.conversationView
                                         runSuspendCatching {
                                             val page =
                                                 gateway.listInboxItems(
@@ -393,6 +394,7 @@ class MailRepository(
                                                     cursor = null,
                                                     limit = INITIAL_PREFETCH_LIMIT,
                                                     config = burstConfig,
+                                                    groupByThread = groupByThread,
                                                 )
                                             Pair(
                                                 ThreadPageCacheKey(
@@ -400,6 +402,7 @@ class MailRepository(
                                                     filter = filter,
                                                     category = category,
                                                     burstConfigFingerprint = burstConfig.cacheFingerprint(),
+                                                    groupByThread = groupByThread,
                                                 ),
                                                 page,
                                             )
@@ -989,6 +992,7 @@ class MailRepository(
         filter: ThreadFilter = ThreadFilter(),
         category: Category? = null,
         burstConfig: BurstBundleConfig = defaultBurstBundleConfig(),
+        groupByThread: Boolean = true,
     ): InboxListPage? =
         memoryCache.getInboxListPage(
             ThreadPageCacheKey(
@@ -996,6 +1000,7 @@ class MailRepository(
                 filter = filter,
                 category = category,
                 burstConfigFingerprint = burstConfig.cacheFingerprint(),
+                groupByThread = groupByThread,
             ),
         )
 
@@ -1005,18 +1010,20 @@ class MailRepository(
         category: Category? = null,
         cursor: String? = null,
         limit: Int = 50,
+        groupByThread: Boolean = true,
     ): ThreadPage =
         withContext(ioDispatcher) {
-            gateway.listThreads(scope, filter, category, cursor, limit)
+            gateway.listThreads(scope, filter, category, cursor, limit, groupByThread)
         }
 
     suspend fun listPinnedThreads(
         scope: ThreadScope,
         filter: ThreadFilter = ThreadFilter(),
         category: Category? = null,
+        groupByThread: Boolean = true,
     ): List<ThreadSummary> =
         withContext(ioDispatcher) {
-            gateway.listPinnedThreads(scope, filter, category)
+            gateway.listPinnedThreads(scope, filter, category, groupByThread)
         }
 
     suspend fun unreadCategories(
@@ -1034,9 +1041,19 @@ class MailRepository(
         cursor: String? = null,
         limit: Int = 50,
         burstConfig: BurstBundleConfig = defaultBurstBundleConfig(),
+        groupByThread: Boolean = true,
     ): InboxListPage =
         withContext(ioDispatcher) {
-            val page = gateway.listInboxItems(scope, filter, category, cursor, limit, burstConfig)
+            val page =
+                gateway.listInboxItems(
+                    scope = scope,
+                    filter = filter,
+                    category = category,
+                    cursor = cursor,
+                    limit = limit,
+                    config = burstConfig,
+                    groupByThread = groupByThread,
+                )
             if (cursor == null && limit >= 20) {
                 memoryCache.putInboxListPage(
                     ThreadPageCacheKey(
@@ -1044,6 +1061,7 @@ class MailRepository(
                         filter = filter,
                         category = category,
                         burstConfigFingerprint = burstConfig.cacheFingerprint(),
+                        groupByThread = groupByThread,
                     ),
                     page,
                 )
@@ -1483,6 +1501,45 @@ class MailRepository(
             relocation
         }
 
+    suspend fun moveEmailGroupsWithUndo(
+        emailIdsByMailbox: Map<String, List<String>>,
+        destination: Destination,
+        undoMessage: String = defaultMoveUndoMessage(destination),
+        holdMs: Int = UndoManager.DEFAULT_HOLD_MS.toInt(),
+    ): List<Relocation> =
+        withContext(ioDispatcher) {
+            val relocations = mutableListOf<Pair<String, Relocation>>()
+            val handledIds = mutableListOf<String>()
+            for ((fromMailboxId, ids) in emailIdsByMailbox) {
+                if (ids.isEmpty()) continue
+                val relocation = gateway.moveEmails(ids, fromMailboxId, destination, holdMs)
+                handledIds.addAll(relocation.emailIds)
+                if (relocation.targetMailboxId != null && relocation.emailIds.isNotEmpty()) {
+                    relocations.add(fromMailboxId to relocation)
+                }
+            }
+            notifyEmailsHandled(handledIds)
+            if (relocations.isNotEmpty()) {
+                undoManager.enqueue(
+                    message = undoMessage,
+                    holdMs = holdMs.toLong(),
+                ) {
+                    withContext(ioDispatcher) {
+                        for ((originMailboxId, relocation) in relocations) {
+                            val targetId = relocation.targetMailboxId ?: continue
+                            gateway.moveEmails(
+                                emailIds = relocation.emailIds,
+                                fromMailboxId = targetId,
+                                destination = Destination.Mailbox(originMailboxId),
+                                holdMs = 0,
+                            )
+                        }
+                    }
+                }
+            }
+            relocations.map { it.second }
+        }
+
     suspend fun setKeywords(
         emailIds: List<String>,
         add: List<Keyword> = emptyList(),
@@ -1491,6 +1548,32 @@ class MailRepository(
         gateway.setKeywords(emailIds, add, remove)
         if (Keyword.SEEN in add) {
             notifyEmailsHandled(emailIds)
+        }
+    }
+
+    suspend fun setEmailsKeywordsWithUndo(
+        emailIds: List<String>,
+        add: List<Keyword> = emptyList(),
+        remove: List<Keyword> = emptyList(),
+        undoMessage: String = if (Keyword.SEEN in add) "Marked as read" else "Marked as unread",
+        holdMs: Long = UndoManager.DEFAULT_HOLD_MS,
+    ) = withContext(ioDispatcher) {
+        if (emailIds.isEmpty()) return@withContext
+        gateway.setKeywords(emailIds, add, remove)
+        if (Keyword.SEEN in add) {
+            notifyEmailsHandled(emailIds)
+        }
+        undoManager.enqueue(
+            message = undoMessage,
+            holdMs = holdMs,
+        ) {
+            withContext(ioDispatcher) {
+                gateway.setKeywords(
+                    emailIds = emailIds,
+                    add = remove,
+                    remove = add,
+                )
+            }
         }
     }
 

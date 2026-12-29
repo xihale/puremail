@@ -952,7 +952,7 @@ fun ReadingSettingsScreen(
         ) {
             SectionHeader(stringResource(R.string.settings_reading_section_privacy_layout))
             SectionCard(
-                itemCount = 4,
+                itemCount = 5,
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             ) { index ->
                 when (index) {
@@ -995,13 +995,23 @@ fun ReadingSettingsScreen(
                         )
                     }
 
-                    else -> {
+                    3 -> {
                         SectionSwitchItem(
                             title = stringResource(R.string.settings_reading_categories_title),
                             subtitle = stringResource(R.string.settings_reading_categories_subtitle),
                             icon = Icons.Rounded.Inbox,
                             checked = settings.categoriesEnabled,
                             onCheckedChange = viewModel::setCategoriesEnabled,
+                        )
+                    }
+
+                    else -> {
+                        SectionSwitchItem(
+                            title = stringResource(R.string.settings_reading_conversation_view_title),
+                            subtitle = stringResource(R.string.settings_reading_conversation_view_subtitle),
+                            icon = Icons.Rounded.Forum,
+                            checked = settings.conversationView,
+                            onCheckedChange = viewModel::setConversationView,
                         )
                     }
                 }

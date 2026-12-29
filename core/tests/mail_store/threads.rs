@@ -7167,3 +7167,278 @@ fn unified_starred_query_uses_flagged_partial_index() {
         "expected flagged partial index in query plan, got:\n{joined}"
     );
 }
+
+#[test]
+fn unthreaded_mode_expands_threads_chronologically_and_disables_bursts() {
+    let (store, _directory, inbox, _trash) = setup();
+
+    let mut root = message(1, "root@x", &[], 1_000, true);
+    root.flags.seen = true;
+    root.flags.flagged = false;
+    let mut reply_1 = message(2, "reply1@x", &["root@x"], 3_000, false);
+    reply_1.flags.seen = false;
+    reply_1.flags.flagged = true;
+    let mut reply_2 = message(3, "reply2@x", &["root@x", "reply1@x"], 5_000, true);
+    reply_2.flags.seen = true;
+
+    let other = message(4, "other@x", &[], 4_000, false);
+
+    // Three automated messages that would form a burst bundle in grouped mode
+    let burst_msgs = vec![
+        automated_message(
+            10,
+            "ci-1@x",
+            ("CI Bot", "ci@example.org"),
+            "Build 1",
+            10_000,
+            Some("ci.example.org"),
+            false,
+        ),
+        automated_message(
+            11,
+            "ci-2@x",
+            ("CI Bot", "ci@example.org"),
+            "Build 2",
+            11_000,
+            Some("ci.example.org"),
+            false,
+        ),
+        automated_message(
+            12,
+            "ci-3@x",
+            ("CI Bot", "ci@example.org"),
+            "Build 3",
+            12_000,
+            Some("ci.example.org"),
+            false,
+        ),
+    ];
+
+    let mut all = vec![root, reply_1, reply_2, other];
+    all.extend(burst_msgs);
+    store.insert_messages("alice", inbox, &all).unwrap();
+
+    let config = mail_model::BurstBundleConfig::default();
+
+    // Grouped mode collapses root + reply_1 + reply_2 into 1 thread and bundles the 3 CI alerts.
+    let grouped = store
+        .list_inbox_items_with_grouping(
+            ThreadScope::Unified,
+            &ThreadFilter::default(),
+            None,
+            None,
+            20,
+            &config,
+            true,
+        )
+        .unwrap();
+    assert!(
+        grouped
+            .items
+            .iter()
+            .any(|item| matches!(item, mail_model::InboxListItem::BurstBundle { .. })),
+        "expected a burst bundle in grouped mode"
+    );
+    let grouped_threads = store
+        .list_threads_with_grouping(
+            ThreadScope::Mailbox(inbox),
+            &ThreadFilter::default(),
+            None,
+            None,
+            20,
+            true,
+        )
+        .unwrap();
+    assert_eq!(grouped_threads.threads.len(), 5);
+
+    // Unthreaded mode expands every message as a SingleThread with message_count = 1 and no bursts.
+    let unthreaded = store
+        .list_inbox_items_with_grouping(
+            ThreadScope::Unified,
+            &ThreadFilter::default(),
+            None,
+            None,
+            20,
+            &config,
+            false,
+        )
+        .unwrap();
+    assert_eq!(unthreaded.items.len(), 7);
+    assert!(
+        unthreaded
+            .items
+            .iter()
+            .all(|item| matches!(item, mail_model::InboxListItem::SingleThread { .. })),
+        "expected burst bundling disabled in unthreaded mode"
+    );
+
+    let timestamps: Vec<i64> = unthreaded
+        .items
+        .iter()
+        .map(|item| match item {
+            mail_model::InboxListItem::SingleThread { thread } => {
+                assert_eq!(thread.message_count, 1);
+                thread.last_received_at
+            }
+            mail_model::InboxListItem::BurstBundle { .. } => unreachable!(),
+        })
+        .collect();
+    assert_eq!(
+        timestamps,
+        vec![12_000, 11_000, 10_000, 5_000, 4_000, 3_000, 1_000]
+    );
+
+    // Verify per-message unread/flagged flags on sibling messages in the same thread.
+    let reply1_row = unthreaded
+        .items
+        .iter()
+        .find_map(|item| match item {
+            mail_model::InboxListItem::SingleThread { thread }
+                if thread.last_received_at == 3_000 =>
+            {
+                Some(thread)
+            }
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(reply1_row.unread_count, 1);
+    assert!(reply1_row.is_flagged);
+
+    let reply2_row = unthreaded
+        .items
+        .iter()
+        .find_map(|item| match item {
+            mail_model::InboxListItem::SingleThread { thread }
+                if thread.last_received_at == 5_000 =>
+            {
+                Some(thread)
+            }
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(reply2_row.unread_count, 0);
+    assert!(!reply2_row.is_flagged);
+    assert_eq!(reply1_row.thread_id, reply2_row.thread_id);
+    assert_ne!(reply1_row.latest.id, reply2_row.latest.id);
+
+    // Cursor pagination in unthreaded mode walks all 7 messages without duplicates.
+    let page1 = store
+        .list_threads_with_grouping(
+            ThreadScope::Mailbox(inbox),
+            &ThreadFilter::default(),
+            None,
+            None,
+            3,
+            false,
+        )
+        .unwrap();
+    assert_eq!(page1.threads.len(), 3);
+    let page2 = store
+        .list_threads_with_grouping(
+            ThreadScope::Mailbox(inbox),
+            &ThreadFilter::default(),
+            None,
+            page1.next_cursor.as_deref(),
+            3,
+            false,
+        )
+        .unwrap();
+    assert_eq!(page2.threads.len(), 3);
+    let page3 = store
+        .list_threads_with_grouping(
+            ThreadScope::Mailbox(inbox),
+            &ThreadFilter::default(),
+            None,
+            page2.next_cursor.as_deref(),
+            3,
+            false,
+        )
+        .unwrap();
+    assert_eq!(page3.threads.len(), 1);
+    assert!(page3.next_cursor.is_none());
+
+    let paged_ids: Vec<i64> = page1
+        .threads
+        .iter()
+        .chain(page2.threads.iter())
+        .chain(page3.threads.iter())
+        .map(|t| t.latest.id)
+        .collect();
+    let unique_ids: std::collections::HashSet<i64> = paged_ids.iter().copied().collect();
+    assert_eq!(paged_ids.len(), 7);
+    assert_eq!(unique_ids.len(), 7);
+}
+
+#[test]
+fn unthreaded_pinned_and_filtered_queries_operate_per_message() {
+    let (store, _directory, inbox, _trash) = setup();
+
+    let root = message(1, "root@x", &[], 1_000, true);
+    let reply = message(2, "reply@x", &["root@x"], 2_000, false);
+    store
+        .insert_messages("alice", inbox, &[root, reply])
+        .unwrap();
+
+    let all_unthreaded = store
+        .list_threads_with_grouping(
+            ThreadScope::Mailbox(inbox),
+            &ThreadFilter::default(),
+            None,
+            None,
+            10,
+            false,
+        )
+        .unwrap();
+    assert_eq!(all_unthreaded.threads.len(), 2);
+    let reply_id = all_unthreaded.threads[0].latest.id;
+    let root_id = all_unthreaded.threads[1].latest.id;
+
+    // Pin only the reply message.
+    store
+        .set_keywords(&[reply_id], &[mail_model::Keyword::Pinned], &[])
+        .unwrap();
+
+    let pinned = store
+        .list_pinned_threads_with_grouping(
+            ThreadScope::Unified,
+            &ThreadFilter::default(),
+            None,
+            false,
+        )
+        .unwrap();
+    assert_eq!(pinned.len(), 1);
+    assert_eq!(pinned[0].latest.id, reply_id);
+    assert_eq!(pinned[0].message_count, 1);
+
+    // Non-pinned list excludes the pinned reply but still includes the unpinned root sibling!
+    let unpinned = store
+        .list_inbox_items_with_grouping(
+            ThreadScope::Unified,
+            &ThreadFilter::default(),
+            None,
+            None,
+            10,
+            &mail_model::BurstBundleConfig::default(),
+            false,
+        )
+        .unwrap();
+    assert_eq!(unpinned.items.len(), 1);
+    match &unpinned.items[0] {
+        mail_model::InboxListItem::SingleThread { thread } => {
+            assert_eq!(thread.latest.id, root_id);
+        }
+        mail_model::InboxListItem::BurstBundle { .. } => panic!("unexpected burst bundle"),
+    }
+
+    // Re-enabling grouped mode still returns the single grouped mailbox_thread row intact.
+    let grouped_pinned = store
+        .list_pinned_threads_with_grouping(
+            ThreadScope::Unified,
+            &ThreadFilter::default(),
+            None,
+            true,
+        )
+        .unwrap();
+    assert_eq!(grouped_pinned.len(), 1);
+    assert_eq!(grouped_pinned[0].message_count, 2);
+}

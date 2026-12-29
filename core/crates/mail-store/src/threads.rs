@@ -472,6 +472,195 @@ fn filter_sql(filter: &ThreadFilter, values: &mut Vec<Box<dyn ToSql>>) -> String
     }
 }
 
+const UNTHREADED_EFFECTIVE_TS: &str =
+    "max(e.received_at, COALESCE(CASE WHEN r.surfaced_at IS NOT NULL THEN r.remind_at END, 0))";
+const UNTHREADED_PINNED_AT: &str = "CASE WHEN em.is_pinned != 0 THEN COALESCE((SELECT mt_pin.pinned_at FROM mailbox_thread mt_pin WHERE mt_pin.mailbox_id = em.mailbox_id AND mt_pin.thread_id = e.thread_id), e.received_at) ELSE NULL END";
+
+fn unthreaded_scope_predicate(scope: ThreadScope) -> (&'static str, i64) {
+    match scope {
+        ThreadScope::Unified => (
+            "m.role = 'inbox' AND (r.email_id IS NULL OR r.surfaced_at IS NOT NULL)",
+            0,
+        ),
+        ThreadScope::UnifiedStarred => (
+            "em.is_flagged = 1 AND (m.role IS NULL OR m.role NOT IN ('trash', 'junk')) AND em.mailbox_id = (SELECT em2.mailbox_id FROM email_mailbox em2 JOIN mailbox m2 ON m2.id = em2.mailbox_id WHERE em2.email_id = em.email_id AND em2.is_flagged = 1 AND (m2.role IS NULL OR m2.role NOT IN ('trash', 'junk')) ORDER BY COALESCE(m2.role = 'inbox', 0) DESC, em2.mailbox_id DESC LIMIT 1)",
+            0,
+        ),
+        ThreadScope::UnifiedSent => (
+            "m.role = 'sent' AND em.mailbox_id = (SELECT em2.mailbox_id FROM email_mailbox em2 JOIN mailbox m2 ON m2.id = em2.mailbox_id WHERE em2.email_id = em.email_id AND m2.role = 'sent' ORDER BY em2.mailbox_id DESC LIMIT 1)",
+            0,
+        ),
+        ThreadScope::UnifiedDrafts => (
+            "m.role = 'drafts' AND em.mailbox_id = (SELECT em2.mailbox_id FROM email_mailbox em2 JOIN mailbox m2 ON m2.id = em2.mailbox_id WHERE em2.email_id = em.email_id AND m2.role = 'drafts' ORDER BY em2.mailbox_id DESC LIMIT 1)",
+            0,
+        ),
+        ThreadScope::UnifiedAllMail => (
+            "(m.role IS NULL OR m.role NOT IN ('trash', 'junk')) AND em.mailbox_id = (SELECT em2.mailbox_id FROM email_mailbox em2 JOIN mailbox m2 ON m2.id = em2.mailbox_id WHERE em2.email_id = em.email_id AND (m2.role IS NULL OR m2.role NOT IN ('trash', 'junk')) ORDER BY COALESCE(m2.role = 'inbox', 0) DESC, em2.mailbox_id DESC LIMIT 1)",
+            0,
+        ),
+        ThreadScope::Mailbox(mailbox_id) => (
+            "em.mailbox_id = ?1 AND (COALESCE(m.role = 'inbox', 0) = 0 OR r.email_id IS NULL OR r.surfaced_at IS NOT NULL)",
+            mailbox_id,
+        ),
+        ThreadScope::Snoozed => (
+            "r.email_id IS NOT NULL AND r.surfaced_at IS NULL AND em.mailbox_id = (SELECT em2.mailbox_id FROM email_mailbox em2 JOIN mailbox m2 ON m2.id = em2.mailbox_id WHERE em2.email_id = em.email_id ORDER BY COALESCE(m2.role = 'inbox', 0) DESC, em2.mailbox_id ASC LIMIT 1)",
+            0,
+        ),
+    }
+}
+
+fn unthreaded_cursor_and_order(scope: ThreadScope) -> (String, String) {
+    match scope {
+        ThreadScope::Snoozed => (
+            "(r.remind_at > ?2 OR (r.remind_at = ?2 AND e.id > ?3))".to_owned(),
+            "ORDER BY r.remind_at ASC, e.id ASC".to_owned(),
+        ),
+        ThreadScope::Unified
+        | ThreadScope::UnifiedStarred
+        | ThreadScope::UnifiedSent
+        | ThreadScope::UnifiedDrafts
+        | ThreadScope::UnifiedAllMail
+        | ThreadScope::Mailbox(_) => (
+            format!(
+                "({UNTHREADED_EFFECTIVE_TS} < ?2 OR ({UNTHREADED_EFFECTIVE_TS} = ?2 AND e.id < ?3))"
+            ),
+            format!("ORDER BY {UNTHREADED_EFFECTIVE_TS} DESC, e.id DESC"),
+        ),
+    }
+}
+
+fn unthreaded_addressed_to_account(column: &str) -> String {
+    format!(
+        "EXISTS (SELECT 1 FROM account a, json_each(e.{column}) j
+           WHERE a.id = e.account_id
+             AND lower(json_extract(j.value, '$.email')) = lower(a.email))"
+    )
+}
+
+fn unthreaded_filter_sql(filter: &ThreadFilter, values: &mut Vec<Box<dyn ToSql>>) -> String {
+    let any =
+        |clauses: Vec<String>| (!clauses.is_empty()).then(|| format!("({})", clauses.join(" OR ")));
+    let include = any([
+        filter.unread.then(|| "em.is_seen = 0".to_owned()),
+        filter.flagged.then(|| "em.is_flagged != 0".to_owned()),
+    ]
+    .into_iter()
+    .flatten()
+    .collect());
+    let addressed = any([
+        filter
+            .to_me
+            .then(|| unthreaded_addressed_to_account("to_json")),
+        filter
+            .cc_me
+            .then(|| unthreaded_addressed_to_account("cc_json")),
+    ]
+    .into_iter()
+    .flatten()
+    .collect());
+    let accounts = (!filter.account_ids.is_empty()).then(|| {
+        format!(
+            "e.account_id IN ({})",
+            bound_list(&filter.account_ids, values)
+        )
+    });
+    let criteria: Vec<String> = [
+        include,
+        addressed,
+        filter.pinned.then(|| "em.is_pinned != 0".to_owned()),
+        filter
+            .with_attachment
+            .then(|| "e.has_attachment != 0".to_owned()),
+        filter.since.map(|since| {
+            format!(
+                "{UNTHREADED_EFFECTIVE_TS} >= {}",
+                bound_list(&[since], values)
+            )
+        }),
+        accounts,
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let criteria = if criteria.is_empty() {
+        "1".to_owned()
+    } else {
+        criteria.join(" AND ")
+    };
+    if filter.keep_thread_ids.is_empty() {
+        format!("({criteria})")
+    } else {
+        format!(
+            "(e.thread_id IN ({}) OR ({criteria}))",
+            bound_list(&filter.keep_thread_ids, values)
+        )
+    }
+}
+
+fn build_unthreaded_list_query(
+    scope: ThreadScope,
+    filter: &ThreadFilter,
+    category: Option<Category>,
+    cursor_pos: (i64, i64),
+    limit: u32,
+    extra_columns: &[&str],
+    exclude_pinned_inbox: bool,
+) -> (String, Vec<Box<dyn ToSql>>) {
+    let (cursor_key, cursor_row_id) = cursor_pos;
+    let (scope_filter, scope_value) = unthreaded_scope_predicate(scope);
+    let (cursor_clause, order_clause) = unthreaded_cursor_and_order(scope);
+    let mut values: Vec<Box<dyn ToSql>> = vec![
+        Box::new(scope_value),
+        Box::new(cursor_key),
+        Box::new(cursor_row_id),
+        Box::new(limit),
+    ];
+    let category_sql = match category {
+        Some(category) => {
+            values.push(Box::new(category.code()));
+            "\n               AND COALESCE(e.category, 0) = ?5"
+        }
+        None => "",
+    };
+    let filter_sql = unthreaded_filter_sql(filter, &mut values);
+    let pinned_exclusion_sql = if exclude_pinned_inbox
+        && matches!(scope, ThreadScope::Unified | ThreadScope::Mailbox(_))
+    {
+        "\n               AND NOT (COALESCE(m.role = 'inbox', 0) = 1 AND em.is_pinned = 1)"
+    } else {
+        ""
+    };
+    let extra_projection = if extra_columns.is_empty() {
+        String::new()
+    } else {
+        format!("{}, ", extra_columns.join(", "))
+    };
+    let sql = format!(
+        "SELECT e.id, e.thread_id, em.mailbox_id, 1, (1 - em.is_seen), em.is_flagged,
+           em.is_pinned, {UNTHREADED_PINNED_AT}, e.has_attachment, {UNTHREADED_EFFECTIVE_TS},
+           COALESCE(e.category, 0),
+           CASE WHEN r.surfaced_at IS NULL THEN r.remind_at ELSE NULL END,
+           CASE WHEN r.surfaced_at IS NOT NULL AND (r.kind = 'follow_up' OR em.is_seen = 0) THEN 1 ELSE 0 END,
+           CASE
+             WHEN r.surfaced_at IS NULL THEN r.kind
+             WHEN r.surfaced_at IS NOT NULL AND (r.kind = 'follow_up' OR em.is_seen = 0) THEN r.kind
+             ELSE NULL
+           END,
+           COALESCE(e.bypass_signals, 0) | (CASE WHEN em.is_flagged != 0 OR em.is_answered != 0 THEN 16 ELSE 0 END),
+           {extra_projection}{SCOPED_EMAIL_COLUMNS}
+         FROM email_mailbox em
+         JOIN email e ON e.id = em.email_id
+         JOIN mailbox m ON m.id = em.mailbox_id
+         LEFT JOIN reminder r ON r.email_id = e.id
+         WHERE {scope_filter}
+           AND {filter_sql}{category_sql}{pinned_exclusion_sql}
+           AND {cursor_clause}
+         {order_clause}
+         LIMIT ?4"
+    );
+    (sql, values)
+}
+
 fn build_thread_list_query(
     scope: ThreadScope,
     filter: &ThreadFilter,
@@ -531,6 +720,7 @@ fn build_thread_list_query(
     (sql, values)
 }
 
+#[cfg(test)]
 fn list_threads_query(
     scope: ThreadScope,
     filter: &ThreadFilter,
@@ -538,15 +728,39 @@ fn list_threads_query(
     cursor: Option<&str>,
     limit: u32,
 ) -> (String, Vec<Box<dyn ToSql>>) {
-    build_thread_list_query(
-        scope,
-        filter,
-        category,
-        parse_cursor(scope, cursor),
-        limit,
-        &[],
-        !filter.pinned,
-    )
+    list_threads_query_with_grouping(scope, filter, category, cursor, limit, true)
+}
+
+fn list_threads_query_with_grouping(
+    scope: ThreadScope,
+    filter: &ThreadFilter,
+    category: Option<Category>,
+    cursor: Option<&str>,
+    limit: u32,
+    group_by_thread: bool,
+) -> (String, Vec<Box<dyn ToSql>>) {
+    let cursor_pos = parse_cursor(scope, cursor);
+    if group_by_thread {
+        build_thread_list_query(
+            scope,
+            filter,
+            category,
+            cursor_pos,
+            limit,
+            &[],
+            !filter.pinned,
+        )
+    } else {
+        build_unthreaded_list_query(
+            scope,
+            filter,
+            category,
+            cursor_pos,
+            limit,
+            &[],
+            !filter.pinned,
+        )
+    }
 }
 
 fn unread_categories_query(
@@ -602,6 +816,7 @@ fn list_inbox_items_query(
     list_inbox_items_query_from_pos(scope, filter, category, parse_cursor(scope, cursor), limit)
 }
 
+#[cfg(test)]
 fn list_inbox_items_query_from_pos(
     scope: ThreadScope,
     filter: &ThreadFilter,
@@ -609,15 +824,38 @@ fn list_inbox_items_query_from_pos(
     cursor_pos: (i64, i64),
     limit: u32,
 ) -> (String, Vec<Box<dyn ToSql>>) {
-    build_thread_list_query(
-        scope,
-        filter,
-        category,
-        cursor_pos,
-        limit,
-        &["COALESCE(e.signals, 0)", "e.list_id"],
-        !filter.pinned,
-    )
+    list_inbox_items_query_from_pos_with_grouping(scope, filter, category, cursor_pos, limit, true)
+}
+
+fn list_inbox_items_query_from_pos_with_grouping(
+    scope: ThreadScope,
+    filter: &ThreadFilter,
+    category: Option<Category>,
+    cursor_pos: (i64, i64),
+    limit: u32,
+    group_by_thread: bool,
+) -> (String, Vec<Box<dyn ToSql>>) {
+    if group_by_thread {
+        build_thread_list_query(
+            scope,
+            filter,
+            category,
+            cursor_pos,
+            limit,
+            &["COALESCE(e.signals, 0)", "e.list_id"],
+            !filter.pinned,
+        )
+    } else {
+        build_unthreaded_list_query(
+            scope,
+            filter,
+            category,
+            cursor_pos,
+            limit,
+            &["COALESCE(e.signals, 0)", "e.list_id"],
+            !filter.pinned,
+        )
+    }
 }
 
 impl Store {
@@ -656,7 +894,26 @@ impl Store {
         cursor: Option<&str>,
         limit: u32,
     ) -> Result<ThreadPage> {
-        let (sql, values) = list_threads_query(scope, filter, category, cursor, limit);
+        self.list_threads_with_grouping(scope, filter, category, cursor, limit, true)
+    }
+
+    pub fn list_threads_with_grouping(
+        &self,
+        scope: ThreadScope,
+        filter: &ThreadFilter,
+        category: Option<Category>,
+        cursor: Option<&str>,
+        limit: u32,
+        group_by_thread: bool,
+    ) -> Result<ThreadPage> {
+        let (sql, values) = list_threads_query_with_grouping(
+            scope,
+            filter,
+            category,
+            cursor,
+            limit,
+            group_by_thread,
+        );
         let connection = self.read();
         let mut last_position = None;
         let mut threads: Vec<ThreadSummary> =
@@ -675,7 +932,11 @@ impl Store {
                     .storage()
             })?;
 
-        hydrate_thread_attachments(&connection, &mut threads)?;
+        if group_by_thread {
+            hydrate_thread_attachments(&connection, &mut threads)?;
+        } else {
+            hydrate_email_attachments(&connection, &mut threads)?;
+        }
 
         let next_cursor = (threads.len() as u32 == limit)
             .then_some(last_position)
@@ -693,8 +954,75 @@ impl Store {
         filter: &ThreadFilter,
         category: Option<Category>,
     ) -> Result<Vec<ThreadSummary>> {
+        self.list_pinned_threads_with_grouping(scope, filter, category, true)
+    }
+
+    pub fn list_pinned_threads_with_grouping(
+        &self,
+        scope: ThreadScope,
+        filter: &ThreadFilter,
+        category: Option<Category>,
+        group_by_thread: bool,
+    ) -> Result<Vec<ThreadSummary>> {
         if !matches!(scope, ThreadScope::Unified | ThreadScope::Mailbox(_)) {
             return Ok(Vec::new());
+        }
+        if !group_by_thread {
+            let (scope_filter, scope_value) = unthreaded_scope_predicate(scope);
+            let mut values: Vec<Box<dyn ToSql>> = match scope {
+                ThreadScope::Mailbox(_) => vec![Box::new(scope_value)],
+                ThreadScope::Unified
+                | ThreadScope::UnifiedStarred
+                | ThreadScope::UnifiedSent
+                | ThreadScope::UnifiedDrafts
+                | ThreadScope::UnifiedAllMail
+                | ThreadScope::Snoozed => Vec::new(),
+            };
+            let category_sql = match category {
+                Some(category) => {
+                    let index = values.len() + 1;
+                    values.push(Box::new(category.code()));
+                    format!("\n           AND COALESCE(e.category, 0) = ?{index}")
+                }
+                None => String::new(),
+            };
+            let filter_sql = unthreaded_filter_sql(filter, &mut values);
+            let sql = format!(
+                "SELECT e.thread_id, em.mailbox_id, 1, (1 - em.is_seen), em.is_flagged,
+                   em.is_pinned, {UNTHREADED_PINNED_AT} AS pinned_at, e.has_attachment,
+                   {UNTHREADED_EFFECTIVE_TS}, COALESCE(e.category, 0),
+                   CASE WHEN r.surfaced_at IS NULL THEN r.remind_at ELSE NULL END,
+                   CASE WHEN r.surfaced_at IS NOT NULL AND (r.kind = 'follow_up' OR em.is_seen = 0) THEN 1 ELSE 0 END,
+                   CASE
+                     WHEN r.surfaced_at IS NULL THEN r.kind
+                     WHEN r.surfaced_at IS NOT NULL AND (r.kind = 'follow_up' OR em.is_seen = 0) THEN r.kind
+                     ELSE NULL
+                   END,
+                   COALESCE(e.bypass_signals, 0) | (CASE WHEN em.is_flagged != 0 OR em.is_answered != 0 THEN 16 ELSE 0 END),
+                   {SCOPED_EMAIL_COLUMNS}
+                 FROM email_mailbox em
+                 JOIN email e ON e.id = em.email_id
+                 JOIN mailbox m ON m.id = em.mailbox_id
+                 LEFT JOIN reminder r ON r.email_id = e.id
+                 WHERE {scope_filter}
+                   AND m.role = 'inbox'
+                   AND em.is_pinned = 1
+                   AND {filter_sql}{category_sql}
+                 ORDER BY pinned_at DESC, e.id DESC"
+            );
+            let connection = self.read();
+            let mut threads: Vec<ThreadSummary> =
+                with_filtered_statement(&connection, filter, &sql, |statement| {
+                    statement
+                        .query_map(params_from_iter(values.iter()), |row| {
+                            thread_summary_from_row(row, 0, 14)
+                        })
+                        .storage()?
+                        .collect::<rusqlite::Result<_>>()
+                        .storage()
+                })?;
+            hydrate_email_attachments(&connection, &mut threads)?;
+            return Ok(threads);
         }
         let (scope_filter, scope_value) = scope_predicate(scope);
         let mut values: Vec<Box<dyn ToSql>> = match scope {
@@ -865,11 +1193,33 @@ impl Store {
         limit: u32,
         config: &BurstBundleConfig,
     ) -> Result<InboxListPage> {
-        let (page, _) =
-            self.list_inbox_items_inner(scope, filter, category, cursor, limit, config)?;
+        self.list_inbox_items_with_grouping(scope, filter, category, cursor, limit, config, true)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn list_inbox_items_with_grouping(
+        &self,
+        scope: ThreadScope,
+        filter: &ThreadFilter,
+        category: Option<Category>,
+        cursor: Option<&str>,
+        limit: u32,
+        config: &BurstBundleConfig,
+        group_by_thread: bool,
+    ) -> Result<InboxListPage> {
+        let (page, _) = self.list_inbox_items_inner_with_grouping(
+            scope,
+            filter,
+            category,
+            cursor,
+            limit,
+            config,
+            group_by_thread,
+        )?;
         Ok(page)
     }
 
+    #[cfg(test)]
     fn list_inbox_items_inner(
         &self,
         scope: ThreadScope,
@@ -878,6 +1228,22 @@ impl Store {
         cursor: Option<&str>,
         limit: u32,
         config: &BurstBundleConfig,
+    ) -> Result<(InboxListPage, bool)> {
+        self.list_inbox_items_inner_with_grouping(
+            scope, filter, category, cursor, limit, config, true,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn list_inbox_items_inner_with_grouping(
+        &self,
+        scope: ThreadScope,
+        filter: &ThreadFilter,
+        category: Option<Category>,
+        cursor: Option<&str>,
+        limit: u32,
+        config: &BurstBundleConfig,
+        group_by_thread: bool,
     ) -> Result<(InboxListPage, bool)> {
         if limit == 0 {
             return Ok((
@@ -894,8 +1260,14 @@ impl Store {
                                    cursor_pos: (i64, i64),
                                    fetch_limit: u32|
          -> Result<Vec<RawBurstEntry>> {
-            let (sql, values) =
-                list_inbox_items_query_from_pos(scope, filter, category, cursor_pos, fetch_limit);
+            let (sql, values) = list_inbox_items_query_from_pos_with_grouping(
+                scope,
+                filter,
+                category,
+                cursor_pos,
+                fetch_limit,
+                group_by_thread,
+            );
             with_filtered_statement(connection, filter, &sql, |statement| {
                 statement
                     .query_map(params_from_iter(values.iter()), |row| {
@@ -925,9 +1297,13 @@ impl Store {
         let mut has_more = entries.len() > limit as usize;
         let peeked_row = if has_more { entries.pop() } else { None };
 
-        hydrate_thread_attachments(&connection, entries.iter_mut().map(|e| &mut e.thread))?;
+        if group_by_thread {
+            hydrate_thread_attachments(&connection, entries.iter_mut().map(|e| &mut e.thread))?;
+        } else {
+            hydrate_email_attachments(&connection, entries.iter_mut().map(|e| &mut e.thread))?;
+        }
 
-        if scope_requires_mailbox_join(scope) {
+        if !group_by_thread || scope_requires_mailbox_join(scope) {
             let raw_thread_count = entries.len() as u32;
             let next_cursor = has_more
                 .then(|| entries.last().map(|entry| format_cursor(entry.cursor_pos)))
@@ -1593,6 +1969,87 @@ fn hydrate_thread_attachments<'a>(
     }
     for thread in &mut threads {
         if let Some(previews) = by_thread.get(&thread.thread_id) {
+            thread.attachments = previews.clone();
+        }
+    }
+    Ok(())
+}
+
+fn hydrate_email_attachments<'a>(
+    connection: &rusqlite::Connection,
+    threads: impl IntoIterator<Item = &'a mut ThreadSummary>,
+) -> Result<()> {
+    let mut threads: Vec<&mut ThreadSummary> = threads.into_iter().collect();
+    let attachment_email_ids: Vec<i64> = threads
+        .iter()
+        .filter(|thread| thread.has_attachment)
+        .map(|thread| thread.latest.id)
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect();
+    if attachment_email_ids.is_empty() {
+        return Ok(());
+    }
+    let mut by_email: HashMap<i64, Vec<ThreadAttachmentPreview>> = HashMap::new();
+    let mut seen_by_email: HashMap<i64, HashSet<(String, String)>> = HashMap::new();
+    for chunk in attachment_email_ids.chunks(ATTACHMENT_HYDRATION_CHUNK_SIZE) {
+        let placeholders = (1..=chunk.len())
+            .map(|index| format!("?{index}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let mut attach_stmt = connection
+            .prepare(&format!(
+                "SELECT e.id, eb.attachments_json
+                 FROM email e
+                 JOIN email_body_meta eb ON eb.email_id = e.id
+                 WHERE e.id IN ({placeholders})
+                   AND e.has_attachment = 1"
+            ))
+            .storage()?;
+        let rows = attach_stmt
+            .query_map(params_from_iter(chunk.iter()), |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+            })
+            .storage()?;
+        for row in rows {
+            let (email_id, json) = row.storage()?;
+            let list = by_email.entry(email_id).or_default();
+            if list.len() >= MAX_THREAD_ATTACHMENT_PREVIEWS {
+                continue;
+            }
+            let seen = seen_by_email.entry(email_id).or_default();
+            if let Ok(parsed) = serde_json::from_str::<Vec<StoredAttachmentMeta>>(&json) {
+                for (pos, item) in parsed.into_iter().enumerate() {
+                    if list.len() >= MAX_THREAD_ATTACHMENT_PREVIEWS {
+                        break;
+                    }
+                    if is_ignored_signature_mime(&item.mime_type) {
+                        continue;
+                    }
+                    let filename = item.filename.trim().to_owned();
+                    let mime_type = item.mime_type.trim().to_owned();
+                    if filename.is_empty() && mime_type.is_empty() {
+                        continue;
+                    }
+                    let dedup_key = (
+                        filename.to_ascii_lowercase(),
+                        mime_type.to_ascii_lowercase(),
+                    );
+                    if seen.insert(dedup_key) {
+                        list.push(ThreadAttachmentPreview {
+                            email_id,
+                            index: item.index.unwrap_or(pos as u32),
+                            filename,
+                            mime_type,
+                            size: item.size,
+                        });
+                    }
+                }
+            }
+        }
+    }
+    for thread in &mut threads {
+        if let Some(previews) = by_email.get(&thread.latest.id) {
             thread.attachments = previews.clone();
         }
     }

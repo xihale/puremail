@@ -187,6 +187,9 @@ internal fun buildThreadDisplayItems(
 data class ThreadUiState(
     val threadId: String,
     val mailboxId: String,
+    val focusedEmailId: String? = null,
+    val isFullConversationExpanded: Boolean = false,
+    val hiddenSiblingCount: Int = 0,
     val emails: List<EmailSummary> = emptyList(),
     val bodies: Map<String, RenderedBody> = emptyMap(),
     val bodyMeta: Map<String, PreparedBodyMeta> = emptyMap(),
@@ -232,12 +235,17 @@ class ThreadViewModel(
     private val settingsRepository: SettingsRepository,
     val threadId: String,
     val mailboxId: String,
+    val focusedEmailId: String? = null,
     private val ioDispatcher: CoroutineDispatcher = mailRepository.ioDispatcher,
     initiallyActive: Boolean = true,
 ) : ViewModel() {
     private val _uiState =
         MutableStateFlow(
-            ThreadUiState(threadId = threadId, mailboxId = mailboxId),
+            ThreadUiState(
+                threadId = threadId,
+                mailboxId = mailboxId,
+                focusedEmailId = focusedEmailId,
+            ),
         )
     val uiState: StateFlow<ThreadUiState> = _uiState.asStateFlow()
 
@@ -248,6 +256,7 @@ class ThreadViewModel(
     val settings: StateFlow<UserSettings> = settingsRepository.settings
     val streamRules: StateFlow<List<StreamRule>> = mailRepository.streamRules
 
+    private var allThreadEmails: List<EmailSummary> = emptyList()
     private var loadJob: Job? = null
     private var expandAllJob: Job? = null
     private var printJob: Job? = null
@@ -322,7 +331,9 @@ class ThreadViewModel(
     }
 
     private data class ThreadLoadResult(
-        val emails: List<EmailSummary>,
+        val allEmails: List<EmailSummary>,
+        val visibleEmails: List<EmailSummary>,
+        val hiddenSiblingCount: Int,
         val defaultExpanded: Set<String>,
         val reminder: ThreadReminder,
         val initialBodies: Map<String, RenderedBody>,
@@ -330,6 +341,13 @@ class ThreadViewModel(
         val threadCategory: Category,
         val isPinned: Boolean,
     )
+
+    private fun activeFocusedEmailId(): String? =
+        if (focusedEmailId != null && !_uiState.value.isFullConversationExpanded) {
+            focusedEmailId
+        } else {
+            null
+        }
 
     fun loadThread() {
         loadJob?.cancel()
@@ -365,12 +383,33 @@ class ThreadViewModel(
                                             ?.isPinned == true
                                     }.getOrDefault(false)
                                 }
-                            val emails = emailsDeferred.await()
-                            val latest = emails.lastOrNull()
-                            val defaultExpanded = computeDefaultExpandedIds(emails)
+                            val allEmails = emailsDeferred.await()
+                            val singleTarget =
+                                activeFocusedEmailId()?.let { targetId ->
+                                    allEmails.firstOrNull { it.id == targetId }
+                                }
+                            val visibleEmails =
+                                if (singleTarget != null) {
+                                    listOf(singleTarget)
+                                } else {
+                                    allEmails
+                                }
+                            val hiddenSiblingCount =
+                                if (singleTarget != null) {
+                                    (allEmails.size - 1).coerceAtLeast(0)
+                                } else {
+                                    0
+                                }
+                            val latest = visibleEmails.lastOrNull()
+                            val defaultExpanded =
+                                if (singleTarget != null) {
+                                    setOf(singleTarget.id)
+                                } else {
+                                    computeDefaultExpandedIds(visibleEmails)
+                                }
                             val initialBodies = mutableMapOf<String, RenderedBody>()
                             val initialMeta = mutableMapOf<String, PreparedBodyMeta>()
-                            emails
+                            visibleEmails
                                 .filter { it.id in defaultExpanded }
                                 .forEach { email ->
                                     mailRepository.cachedBody(email.id)?.let { body ->
@@ -391,7 +430,9 @@ class ThreadViewModel(
                                     ?: latest?.category
                                     ?: Category.PRIMARY
                             ThreadLoadResult(
-                                emails = emails,
+                                allEmails = allEmails,
+                                visibleEmails = visibleEmails,
+                                hiddenSiblingCount = hiddenSiblingCount,
                                 defaultExpanded = defaultExpanded,
                                 reminder = reminderDeferred.await(),
                                 initialBodies = initialBodies,
@@ -402,7 +443,8 @@ class ThreadViewModel(
                         }
                     }
                 }.onSuccess { result ->
-                    val emails = result.emails
+                    allThreadEmails = result.allEmails
+                    val emails = result.visibleEmails
                     val reminder = result.reminder
                     val defaultExpanded = result.defaultExpanded
                     val firstUnreadEmailId = emails.firstOrNull { !it.isSeen }?.id
@@ -415,6 +457,7 @@ class ThreadViewModel(
                     _uiState.update {
                         it.copy(
                             emails = emails,
+                            hiddenSiblingCount = result.hiddenSiblingCount,
                             bodies = it.bodies + result.initialBodies,
                             bodyMeta = it.bodyMeta + result.initialMeta,
                             expandedEmailIds = defaultExpanded,
@@ -474,6 +517,43 @@ class ThreadViewModel(
         _uiState.update { state ->
             if (state.isMiddleRunUnfolded) state else state.copy(isMiddleRunUnfolded = true)
         }
+    }
+
+    fun expandFullConversation() {
+        val currentState = _uiState.value
+        if (currentState.isFullConversationExpanded || allThreadEmails.isEmpty()) return
+        val visibleById = currentState.emails.associateBy { it.id }
+        val mergedEmails = allThreadEmails.map { email -> visibleById[email.id] ?: email }
+        allThreadEmails = mergedEmails
+        val nextExpanded =
+            buildSet {
+                addAll(computeDefaultExpandedIds(mergedEmails))
+                focusedEmailId?.let { add(it) }
+            }
+        val firstUnreadEmailId = mergedEmails.firstOrNull { !it.isSeen }?.id
+        _uiState.update { state ->
+            state.copy(
+                emails = mergedEmails,
+                isFullConversationExpanded = true,
+                hiddenSiblingCount = 0,
+                expandedEmailIds = nextExpanded,
+                initialFirstUnreadEmailId = firstUnreadEmailId,
+                isMiddleRunUnfolded = false,
+            )
+        }
+        if (isPageActive) {
+            val newlyExpandedUnseen =
+                mergedEmails
+                    .filter { !it.isSeen && it.id in nextExpanded }
+                    .map { it.id }
+            if (newlyExpandedUnseen.isNotEmpty()) {
+                markEmailsAsRead(newlyExpandedUnseen)
+            }
+        }
+        val updatedState = _uiState.value
+        nextExpanded
+            .filter { it !in updatedState.bodies && it !in updatedState.loadingBodyIds }
+            .forEach { emailId -> loadBody(emailId) }
     }
 
     fun expandAll() {
@@ -651,14 +731,24 @@ class ThreadViewModel(
     }
 
     fun archive(undoMessage: String = "Conversation archived") {
+        val singleEmailId = activeFocusedEmailId()
         viewModelScope.launch {
             runSuspendCatching {
-                mailRepository.moveThreadWithUndo(
-                    mailboxId = mailboxId,
-                    threadId = threadId,
-                    destination = Destination.Archive,
-                    undoMessage = undoMessage,
-                )
+                if (singleEmailId != null) {
+                    mailRepository.moveEmailsWithUndo(
+                        emailIds = listOf(singleEmailId),
+                        fromMailboxId = mailboxId,
+                        destination = Destination.Archive,
+                        undoMessage = undoMessage,
+                    )
+                } else {
+                    mailRepository.moveThreadWithUndo(
+                        mailboxId = mailboxId,
+                        threadId = threadId,
+                        destination = Destination.Archive,
+                        undoMessage = undoMessage,
+                    )
+                }
             }.onSuccess {
                 _events.tryEmit(ThreadEvent.ActionCompleted(ThreadTriageAction.ARCHIVE))
             }.onFailure { err ->
@@ -693,16 +783,26 @@ class ThreadViewModel(
     ) {
         val previous = _uiState.value.isPinned
         val nextPinned = !previous
+        val singleEmailId = activeFocusedEmailId()
         _uiState.update { it.copy(isPinned = nextPinned) }
         viewModelScope.launch {
             runSuspendCatching {
-                mailRepository.setThreadKeywordsWithUndo(
-                    mailboxId = mailboxId,
-                    threadId = threadId,
-                    add = if (nextPinned) listOf(Keyword.PINNED) else emptyList(),
-                    remove = if (nextPinned) emptyList() else listOf(Keyword.PINNED),
-                    undoMessage = if (nextPinned) pinnedUndoMessage else unpinnedUndoMessage,
-                )
+                if (singleEmailId != null) {
+                    mailRepository.setEmailsKeywordsWithUndo(
+                        emailIds = listOf(singleEmailId),
+                        add = if (nextPinned) listOf(Keyword.PINNED) else emptyList(),
+                        remove = if (nextPinned) emptyList() else listOf(Keyword.PINNED),
+                        undoMessage = if (nextPinned) pinnedUndoMessage else unpinnedUndoMessage,
+                    )
+                } else {
+                    mailRepository.setThreadKeywordsWithUndo(
+                        mailboxId = mailboxId,
+                        threadId = threadId,
+                        add = if (nextPinned) listOf(Keyword.PINNED) else emptyList(),
+                        remove = if (nextPinned) emptyList() else listOf(Keyword.PINNED),
+                        undoMessage = if (nextPinned) pinnedUndoMessage else unpinnedUndoMessage,
+                    )
+                }
             }.onFailure { err ->
                 _uiState.update { it.copy(isPinned = previous) }
                 emitError(err, R.string.thread_error_update_pin)
@@ -728,14 +828,24 @@ class ThreadViewModel(
             _uiState.update { it.copy(pendingPermanentDeleteReason = reason) }
             return
         }
+        val singleEmailId = activeFocusedEmailId()
         viewModelScope.launch {
             runSuspendCatching {
-                mailRepository.moveThreadWithUndo(
-                    mailboxId = mailboxId,
-                    threadId = threadId,
-                    destination = Destination.Trash,
-                    undoMessage = undoMessage,
-                )
+                if (singleEmailId != null) {
+                    mailRepository.moveEmailsWithUndo(
+                        emailIds = listOf(singleEmailId),
+                        fromMailboxId = mailboxId,
+                        destination = Destination.Trash,
+                        undoMessage = undoMessage,
+                    )
+                } else {
+                    mailRepository.moveThreadWithUndo(
+                        mailboxId = mailboxId,
+                        threadId = threadId,
+                        destination = Destination.Trash,
+                        undoMessage = undoMessage,
+                    )
+                }
             }.onSuccess {
                 _events.tryEmit(ThreadEvent.ActionCompleted(ThreadTriageAction.DELETE))
             }.onFailure { err ->
@@ -751,16 +861,27 @@ class ThreadViewModel(
     fun confirmPermanentDelete(deletedMessage: String? = null) {
         if (_uiState.value.pendingPermanentDeleteReason == null) return
         val resolvedMessage = deletedMessage ?: pendingPermanentDeletedMessage
+        val singleEmailId = activeFocusedEmailId()
         _uiState.update { it.copy(pendingPermanentDeleteReason = null) }
         viewModelScope.launch {
             runSuspendCatching {
-                mailRepository.moveThreadWithUndo(
-                    mailboxId = mailboxId,
-                    threadId = threadId,
-                    destination = Destination.PermanentDelete,
-                    undoMessage = resolvedMessage,
-                    holdMs = 0,
-                )
+                if (singleEmailId != null) {
+                    mailRepository.moveEmailsWithUndo(
+                        emailIds = listOf(singleEmailId),
+                        fromMailboxId = mailboxId,
+                        destination = Destination.PermanentDelete,
+                        undoMessage = resolvedMessage,
+                        holdMs = 0,
+                    )
+                } else {
+                    mailRepository.moveThreadWithUndo(
+                        mailboxId = mailboxId,
+                        threadId = threadId,
+                        destination = Destination.PermanentDelete,
+                        undoMessage = resolvedMessage,
+                        holdMs = 0,
+                    )
+                }
             }.onSuccess {
                 _events.tryEmit(ThreadEvent.ActionCompleted(ThreadTriageAction.DELETE))
             }.onFailure { err ->
@@ -786,14 +907,24 @@ class ThreadViewModel(
     }
 
     fun reportSpam(undoMessage: String = "Reported as spam") {
+        val singleEmailId = activeFocusedEmailId()
         viewModelScope.launch {
             runSuspendCatching {
-                mailRepository.moveThreadWithUndo(
-                    mailboxId = mailboxId,
-                    threadId = threadId,
-                    destination = Destination.Junk,
-                    undoMessage = undoMessage,
-                )
+                if (singleEmailId != null) {
+                    mailRepository.moveEmailsWithUndo(
+                        emailIds = listOf(singleEmailId),
+                        fromMailboxId = mailboxId,
+                        destination = Destination.Junk,
+                        undoMessage = undoMessage,
+                    )
+                } else {
+                    mailRepository.moveThreadWithUndo(
+                        mailboxId = mailboxId,
+                        threadId = threadId,
+                        destination = Destination.Junk,
+                        undoMessage = undoMessage,
+                    )
+                }
             }.onSuccess {
                 _events.tryEmit(ThreadEvent.ActionCompleted(ThreadTriageAction.REPORT_SPAM))
             }.onFailure { err ->
@@ -874,16 +1005,26 @@ class ThreadViewModel(
         alsoUnblock: Boolean = false,
     ) {
         val target = _uiState.value.pendingNotSpamUnblockTarget
+        val singleEmailId = activeFocusedEmailId()
         _uiState.update { it.copy(pendingNotSpamUnblockTarget = null) }
         viewModelScope.launch {
             runSuspendCatching {
-                mailRepository.markNotSpamWithUndo(
-                    mailboxId = mailboxId,
-                    threadId = threadId,
-                    undoMessage = undoMessage,
-                    unblockAccountId = if (alsoUnblock) target?.accountId else null,
-                    unblockSenderEmail = if (alsoUnblock) target?.senderEmail else null,
-                )
+                if (singleEmailId != null && !alsoUnblock) {
+                    mailRepository.moveEmailsWithUndo(
+                        emailIds = listOf(singleEmailId),
+                        fromMailboxId = mailboxId,
+                        destination = Destination.Inbox,
+                        undoMessage = undoMessage,
+                    )
+                } else {
+                    mailRepository.markNotSpamWithUndo(
+                        mailboxId = mailboxId,
+                        threadId = threadId,
+                        undoMessage = undoMessage,
+                        unblockAccountId = if (alsoUnblock) target?.accountId else null,
+                        unblockSenderEmail = if (alsoUnblock) target?.senderEmail else null,
+                    )
+                }
             }.onSuccess {
                 _events.tryEmit(ThreadEvent.ActionCompleted(ThreadTriageAction.NOT_SPAM))
             }.onFailure { err ->
@@ -953,9 +1094,18 @@ class ThreadViewModel(
 
     fun markUnread() {
         hasMarkedReadForCurrentVisit = true
+        val singleEmailId = activeFocusedEmailId()
         viewModelScope.launch {
             runSuspendCatching {
-                mailRepository.markThreadUnreadWithUndo(mailboxId, threadId)
+                if (singleEmailId != null) {
+                    mailRepository.setEmailsKeywordsWithUndo(
+                        emailIds = listOf(singleEmailId),
+                        remove = listOf(Keyword.SEEN),
+                        undoMessage = "Marked as unread",
+                    )
+                } else {
+                    mailRepository.markThreadUnreadWithUndo(mailboxId, threadId)
+                }
             }.onSuccess {
                 _events.tryEmit(ThreadEvent.ActionCompleted(ThreadTriageAction.MARK_UNREAD))
             }.onFailure { err ->
@@ -966,14 +1116,25 @@ class ThreadViewModel(
 
     fun toggleFlag() {
         val currentlyFlagged = _uiState.value.isFlagged
+        val singleEmailId = activeFocusedEmailId()
         viewModelScope.launch {
             runSuspendCatching {
-                mailRepository.setThreadKeywords(
-                    mailboxId = mailboxId,
-                    threadId = threadId,
-                    add = if (!currentlyFlagged) listOf(Keyword.FLAGGED) else emptyList(),
-                    remove = if (currentlyFlagged) listOf(Keyword.FLAGGED) else emptyList(),
-                )
+                val add = if (!currentlyFlagged) listOf(Keyword.FLAGGED) else emptyList()
+                val remove = if (currentlyFlagged) listOf(Keyword.FLAGGED) else emptyList()
+                if (singleEmailId != null) {
+                    mailRepository.setKeywords(
+                        emailIds = listOf(singleEmailId),
+                        add = add,
+                        remove = remove,
+                    )
+                } else {
+                    mailRepository.setThreadKeywords(
+                        mailboxId = mailboxId,
+                        threadId = threadId,
+                        add = add,
+                        remove = remove,
+                    )
+                }
             }.onSuccess {
                 _uiState.update { state ->
                     state.copy(
@@ -1188,10 +1349,19 @@ class ThreadViewModel(
     }
 
     fun moveThread(destination: Destination) {
+        val singleEmailId = activeFocusedEmailId()
         _uiState.update { it.copy(activeSheet = null) }
         viewModelScope.launch {
             runSuspendCatching {
-                mailRepository.moveThreadWithUndo(mailboxId, threadId, destination)
+                if (singleEmailId != null) {
+                    mailRepository.moveEmailsWithUndo(
+                        emailIds = listOf(singleEmailId),
+                        fromMailboxId = mailboxId,
+                        destination = destination,
+                    )
+                } else {
+                    mailRepository.moveThreadWithUndo(mailboxId, threadId, destination)
+                }
             }.onSuccess {
                 _events.tryEmit(ThreadEvent.ActionCompleted(ThreadTriageAction.MOVE))
             }.onFailure { err ->
@@ -1205,6 +1375,7 @@ class ThreadViewModel(
         name: String,
         parentMailboxId: String? = null,
     ): Result<Unit> {
+        val singleEmailId = activeFocusedEmailId()
         val createdResult =
             runSuspendCatching {
                 mailRepository.createMailbox(
@@ -1216,7 +1387,15 @@ class ThreadViewModel(
         val created = createdResult.getOrElse { return Result.failure(it) }
         _uiState.update { it.copy(activeSheet = null) }
         runSuspendCatching {
-            mailRepository.moveThreadWithUndo(mailboxId, threadId, Destination.Mailbox(created.id))
+            if (singleEmailId != null) {
+                mailRepository.moveEmailsWithUndo(
+                    emailIds = listOf(singleEmailId),
+                    fromMailboxId = mailboxId,
+                    destination = Destination.Mailbox(created.id),
+                )
+            } else {
+                mailRepository.moveThreadWithUndo(mailboxId, threadId, Destination.Mailbox(created.id))
+            }
         }.onSuccess {
             _events.tryEmit(ThreadEvent.ActionCompleted(ThreadTriageAction.MOVE))
         }.onFailure { err ->
@@ -1452,6 +1631,7 @@ class ThreadViewModel(
             settingsRepository: SettingsRepository,
             threadId: String,
             mailboxId: String,
+            focusedEmailId: String? = null,
             initiallyActive: Boolean = true,
         ): ViewModelProvider.Factory =
             viewModelFactory {
@@ -1461,6 +1641,7 @@ class ThreadViewModel(
                         settingsRepository = settingsRepository,
                         threadId = threadId,
                         mailboxId = mailboxId,
+                        focusedEmailId = focusedEmailId,
                         initiallyActive = initiallyActive,
                     )
                 }
