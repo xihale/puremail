@@ -447,6 +447,17 @@ class NativeMailCoreGateway private constructor(
         directory: String,
     ): String = withIo { core.saveAttachmentFromFile(path, index.toUInt(), directory) }
 
+    override suspend fun saveAttachmentsFromFile(
+        path: String,
+        indices: List<Int>,
+        directory: String,
+    ): List<SavedAttachmentResult> =
+        withIo {
+            core
+                .saveAttachmentsFromFile(path, indices.map { it.toUInt() }, directory)
+                .map { it.toDomain() }
+        }
+
     override suspend fun readableImage(path: String): String? = withIo { core.readableImage(path) }
 
     override suspend fun saveAttachment(

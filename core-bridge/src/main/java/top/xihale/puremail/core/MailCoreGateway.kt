@@ -231,6 +231,27 @@ interface MailCoreGateway {
         directory: String,
     ): String
 
+    suspend fun saveAttachmentsFromFile(
+        path: String,
+        indices: List<Int>,
+        directory: String,
+    ): List<SavedAttachmentResult> =
+        indices.map { index ->
+            try {
+                SavedAttachmentResult(
+                    index = index,
+                    path = saveAttachmentFromFile(path = path, index = index, directory = directory),
+                )
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Throwable) {
+                SavedAttachmentResult(
+                    index = index,
+                    error = error.message ?: error::class.simpleName ?: "Unknown error",
+                )
+            }
+        }
+
     suspend fun readableImage(path: String): String?
 
     suspend fun saveAttachment(

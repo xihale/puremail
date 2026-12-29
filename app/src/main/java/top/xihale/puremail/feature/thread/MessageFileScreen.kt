@@ -1,6 +1,7 @@
 package top.xihale.puremail.feature.thread
 
 import android.content.ActivityNotFoundException
+import android.content.Context
 import android.util.Log
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -58,6 +59,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
@@ -115,6 +117,15 @@ fun MessageFileScreen(
     onOpenAttachment: (filePath: String, attachment: Attachment) -> Unit,
     modifier: Modifier = Modifier,
     settings: UserSettings = UserSettings(),
+    exportToDownloads: (context: Context, sourcePath: String, filename: String, mimeType: String) -> Result<*> =
+        { ctx, sourcePath, filename, mimeType ->
+            saveToDownloads(
+                context = ctx,
+                sourcePath = sourcePath,
+                filename = filename,
+                mimeType = mimeType,
+            )
+        },
 ) {
     val context = LocalContext.current
     val resources = LocalResources.current
@@ -666,45 +677,72 @@ fun MessageFileScreen(
                                                                 val (savedCount, failedCount) =
                                                                     withContext(Dispatchers.IO) {
                                                                         runDir.mkdirs()
+                                                                        val batchResult =
+                                                                            runSuspendCatching {
+                                                                                mailRepository.saveAttachmentsFromFile(
+                                                                                    path = filePath,
+                                                                                    indices = attachments.map { it.index },
+                                                                                    directory = runDir.absolutePath,
+                                                                                )
+                                                                            }
+                                                                        val extractedResults = batchResult.getOrNull()
+                                                                        if (extractedResults == null) {
+                                                                            batchResult.exceptionOrNull()?.let { err ->
+                                                                                Log.w(
+                                                                                    MESSAGE_FILE_TAG,
+                                                                                    "Failed to extract .eml attachments: ${err.message}",
+                                                                                    err,
+                                                                                )
+                                                                            }
+                                                                            return@withContext 0 to attachments.size
+                                                                        }
+                                                                        extractedResults.forEach { res ->
+                                                                            res.path
+                                                                                ?.takeIf { it.isNotBlank() }
+                                                                                ?.let { extractedFiles += File(it) }
+                                                                        }
+                                                                        val resultsByIndex =
+                                                                            extractedResults.associateBy { it.index }
                                                                         var savedTotal = 0
                                                                         var failedTotal = 0
                                                                         for (att in attachments) {
-                                                                            val extracted =
-                                                                                runSuspendCatching {
-                                                                                    mailRepository.saveAttachmentFromFile(
-                                                                                        path = filePath,
-                                                                                        index = att.index,
-                                                                                        directory = runDir.absolutePath,
-                                                                                    )
-                                                                                }
-                                                                            val extractedPath = extracted.getOrNull()
-                                                                            if (extractedPath.isNullOrBlank()) {
-                                                                                extracted.exceptionOrNull()?.let { err ->
-                                                                                    Log.w(
-                                                                                        MESSAGE_FILE_TAG,
-                                                                                        "Failed to extract .eml attachment ${att.filename}: ${err.message}",
-                                                                                        err,
-                                                                                    )
-                                                                                }
+                                                                            val result = resultsByIndex[att.index]
+                                                                            val extractedPath = result?.path
+                                                                            if (result == null ||
+                                                                                extractedPath.isNullOrBlank() ||
+                                                                                result.error != null
+                                                                            ) {
+                                                                                Log.w(
+                                                                                    MESSAGE_FILE_TAG,
+                                                                                    "Failed to extract .eml attachment ${att.filename}: ${result?.error ?: "missing result"}",
+                                                                                )
                                                                                 failedTotal++
                                                                                 continue
                                                                             }
-                                                                            extractedFiles += File(extractedPath)
-                                                                            saveToDownloads(
-                                                                                context = appContext,
-                                                                                sourcePath = extractedPath,
-                                                                                filename = att.filename,
-                                                                                mimeType = att.mimeType,
-                                                                            ).onSuccess {
-                                                                                savedTotal++
-                                                                            }.onFailure { err ->
-                                                                                Log.w(
-                                                                                    MESSAGE_FILE_TAG,
-                                                                                    "Failed to save .eml attachment ${att.filename} to Downloads: ${err.message}",
-                                                                                    err,
-                                                                                )
-                                                                                failedTotal++
-                                                                            }
+                                                                            val exported =
+                                                                                try {
+                                                                                    exportToDownloads(
+                                                                                        appContext,
+                                                                                        extractedPath,
+                                                                                        att.filename,
+                                                                                        att.mimeType,
+                                                                                    )
+                                                                                } catch (cancelled: CancellationException) {
+                                                                                    throw cancelled
+                                                                                } catch (err: Throwable) {
+                                                                                    Result.failure<Any>(err)
+                                                                                }
+                                                                            exported
+                                                                                .onSuccess {
+                                                                                    savedTotal++
+                                                                                }.onFailure { err ->
+                                                                                    Log.w(
+                                                                                        MESSAGE_FILE_TAG,
+                                                                                        "Failed to save .eml attachment ${att.filename} to Downloads: ${err.message}",
+                                                                                        err,
+                                                                                    )
+                                                                                    failedTotal++
+                                                                                }
                                                                         }
                                                                         savedTotal to failedTotal
                                                                     }

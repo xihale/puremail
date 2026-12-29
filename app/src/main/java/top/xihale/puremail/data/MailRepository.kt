@@ -2716,6 +2716,12 @@ class MailRepository(
         directory: String,
     ): String = withContext(ioDispatcher) { gateway.saveAttachmentFromFile(path, index, directory) }
 
+    suspend fun saveAttachmentsFromFile(
+        path: String,
+        indices: List<Int>,
+        directory: String,
+    ): List<SavedAttachmentResult> = withContext(ioDispatcher) { gateway.saveAttachmentsFromFile(path, indices, directory) }
+
     suspend fun readableImage(path: String): String? = withContext(ioDispatcher) { gateway.readableImage(path) }
 
     suspend fun saveAttachment(

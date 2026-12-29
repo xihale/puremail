@@ -1628,6 +1628,235 @@ fn saves_an_attachment_of_a_saved_message() {
 }
 
 #[test]
+fn saves_multiple_attachments_from_eml_file_preserving_order_and_isolating_missing() {
+    let directory =
+        std::env::temp_dir().join(format!("mail-sync-batch-eml-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let saved = directory.join("Bundle.eml");
+    std::fs::write(
+        &saved,
+        concat!(
+            "From: a@example.com\r\n",
+            "Subject: Bundle\r\n",
+            "MIME-Version: 1.0\r\n",
+            "Content-Type: multipart/mixed; boundary=\"b\"\r\n\r\n",
+            "--b\r\nContent-Type: text/plain\r\n\r\nBody\r\n",
+            "--b\r\nContent-Type: application/pdf; name=\"first.pdf\"\r\n",
+            "Content-Disposition: attachment; filename=\"first.pdf\"\r\n\r\n",
+            "%PDF-FIRST\r\n",
+            "--b\r\nContent-Type: text/plain; name=\"second.txt\"\r\n",
+            "Content-Disposition: attachment; filename=\"second.txt\"\r\n\r\n",
+            "SECOND-BODY\r\n",
+            "--b\r\nContent-Type: application/octet-stream; name=\"third.bin\"\r\n",
+            "Content-Disposition: attachment; filename=\"third.bin\"\r\n\r\n",
+            "THIRD-DATA\r\n",
+            "--b--\r\n",
+        ),
+    )
+    .unwrap();
+
+    // Empty request short-circuits cleanly.
+    assert!(
+        save_attachments_from_file(&saved, &[], &directory)
+            .unwrap()
+            .is_empty()
+    );
+
+    // Out-of-order, missing, and duplicate indices preserve exact requested order.
+    let outcomes = save_attachments_from_file(&saved, &[2, 99, 0, 2, 1], &directory).unwrap();
+    assert_eq!(outcomes.len(), 5);
+
+    let p2 = outcomes[0].as_ref().unwrap();
+    assert!(p2.ends_with("/third.bin"));
+    assert_eq!(std::fs::read(p2).unwrap(), b"THIRD-DATA");
+
+    assert!(matches!(outcomes[1], Err(Error::NotFound)));
+
+    let p0 = outcomes[2].as_ref().unwrap();
+    assert!(p0.ends_with("/first.pdf"));
+    assert_eq!(std::fs::read(p0).unwrap(), b"%PDF-FIRST");
+
+    let p2_dup = outcomes[3].as_ref().unwrap();
+    assert_eq!(p2_dup, p2);
+
+    let p1 = outcomes[4].as_ref().unwrap();
+    assert!(p1.ends_with("/second.txt"));
+    assert_eq!(std::fs::read(p1).unwrap(), b"SECOND-BODY");
+
+    // Top-level source file read failure propagates as Error::Storage.
+    let missing_file = directory.join("does-not-exist.eml");
+    assert!(matches!(
+        save_attachments_from_file(&missing_file, &[0], &directory),
+        Err(Error::Storage(_))
+    ));
+
+    std::fs::remove_dir_all(&directory).ok();
+}
+
+#[test]
+fn saves_multiple_attachments_from_tnef_file_in_single_pass() {
+    fn tnef_attr(level: u8, id: u32, data: &[u8]) -> Vec<u8> {
+        let mut bytes = vec![level];
+        bytes.extend(id.to_le_bytes());
+        bytes.extend((data.len() as u32).to_le_bytes());
+        bytes.extend(data);
+        let checksum = data
+            .iter()
+            .fold(0u16, |sum, &byte| sum.wrapping_add(byte.into()));
+        bytes.extend(checksum.to_le_bytes());
+        bytes
+    }
+
+    const REND_DATA: [u8; 14] = [1, 0, 0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0, 0, 0, 0, 0];
+    let mut raw = 0x223e_9f78u32.to_le_bytes().to_vec();
+    raw.extend(0x0101u16.to_le_bytes());
+    raw.extend(tnef_attr(1, 0x0008_9006, &[0, 0, 1, 0]));
+    raw.extend(tnef_attr(1, 0x0001_8004, b"TNEF Batch\0"));
+    raw.extend(tnef_attr(2, 0x0006_9002, &REND_DATA));
+    raw.extend(tnef_attr(2, 0x0001_8010, b"report.pdf\0"));
+    raw.extend(tnef_attr(2, 0x0006_800f, b"%PDF-TNEF"));
+    raw.extend(tnef_attr(2, 0x0006_9002, &REND_DATA));
+    raw.extend(tnef_attr(2, 0x0001_8010, b"notes.txt\0"));
+    raw.extend(tnef_attr(2, 0x0006_800f, b"hello tnef"));
+
+    let directory =
+        std::env::temp_dir().join(format!("mail-sync-batch-tnef-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let saved = directory.join("winmail.msg");
+    std::fs::write(&saved, &raw).unwrap();
+
+    let outcomes = save_attachments_from_file(&saved, &[1, 0, 4], &directory).unwrap();
+    assert_eq!(outcomes.len(), 3);
+
+    let p1 = outcomes[0].as_ref().unwrap();
+    assert!(p1.ends_with("/notes.txt"));
+    assert_eq!(std::fs::read(p1).unwrap(), b"hello tnef");
+
+    let p0 = outcomes[1].as_ref().unwrap();
+    assert!(p0.ends_with("/report.pdf"));
+    assert_eq!(std::fs::read(p0).unwrap(), b"%PDF-TNEF");
+
+    assert!(matches!(outcomes[2], Err(Error::NotFound)));
+
+    std::fs::remove_dir_all(&directory).ok();
+}
+
+#[cfg(unix)]
+#[test]
+fn save_attachments_from_file_isolates_symlink_error_while_extracting_valid_items() {
+    let directory =
+        std::env::temp_dir().join(format!("mail-sync-batch-sym-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let saved = directory.join("SymlinkCheck.eml");
+    std::fs::write(
+        &saved,
+        concat!(
+            "From: a@example.com\r\n",
+            "Subject: Symlink\r\n",
+            "MIME-Version: 1.0\r\n",
+            "Content-Type: multipart/mixed; boundary=\"s\"\r\n\r\n",
+            "--s\r\nContent-Type: text/plain\r\n\r\nHi\r\n",
+            "--s\r\nContent-Type: text/plain; name=\"blocked.txt\"\r\n",
+            "Content-Disposition: attachment; filename=\"blocked.txt\"\r\n\r\n",
+            "BLOCKED\r\n",
+            "--s\r\nContent-Type: text/plain; name=\"ok.txt\"\r\n",
+            "Content-Disposition: attachment; filename=\"ok.txt\"\r\n\r\n",
+            "ALLOWED\r\n",
+            "--s--\r\n",
+        ),
+    )
+    .unwrap();
+
+    let out_dir = directory.join("out");
+    let blocked_subdir = out_dir.join("SymlinkCheck-0");
+    std::fs::create_dir_all(&blocked_subdir).unwrap();
+    let outside = directory.join("outside.txt");
+    std::fs::write(&outside, b"original").unwrap();
+    std::os::unix::fs::symlink(&outside, blocked_subdir.join("blocked.txt")).unwrap();
+
+    let outcomes = save_attachments_from_file(&saved, &[0, 1], &out_dir).unwrap();
+    assert_eq!(outcomes.len(), 2);
+    assert!(matches!(outcomes[0], Err(Error::InvalidInput(_))));
+    assert_eq!(std::fs::read(&outside).unwrap(), b"original");
+
+    let ok_path = outcomes[1].as_ref().unwrap();
+    assert!(ok_path.ends_with("/ok.txt"));
+    assert_eq!(std::fs::read(ok_path).unwrap(), b"ALLOWED");
+
+    std::fs::remove_dir_all(&directory).ok();
+}
+
+#[test]
+fn benchmark_save_attachments_from_file_vs_sequential() {
+    use std::time::Instant;
+
+    let directory =
+        std::env::temp_dir().join(format!("mail-sync-batch-bench-{}", uuid::Uuid::new_v4()));
+    let seq_dir = directory.join("seq");
+    let batch_dir = directory.join("batch");
+    std::fs::create_dir_all(&seq_dir).unwrap();
+    std::fs::create_dir_all(&batch_dir).unwrap();
+
+    const COUNT: u32 = 12;
+    // 64 KiB of valid base64 chunks ("QUFB" = "AAA", etc.) => 256 KiB encoded (~192 KiB decoded) per attachment.
+    const CHUNK_REPEATS: usize = 64 * 1024;
+    let alphabet = [
+        "QUFB", "QkJC", "Q0ND", "RERE", "RUVF", "RkZG", "R0dH", "SEhI", "SUlJ", "SkpK", "S0tL",
+        "TExM",
+    ];
+    let mut eml = String::from(
+        "From: bench@example.com\r\nSubject: Bulk\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=\"bench\"\r\n\r\n--bench\r\nContent-Type: text/plain\r\n\r\nBody\r\n",
+    );
+    for idx in 0..COUNT {
+        let encoded = alphabet[(idx as usize) % alphabet.len()].repeat(CHUNK_REPEATS);
+        eml.push_str(&format!(
+            "--bench\r\nContent-Type: application/octet-stream; name=\"file-{idx}.bin\"\r\nContent-Disposition: attachment; filename=\"file-{idx}.bin\"\r\nContent-Transfer-Encoding: base64\r\n\r\n{encoded}\r\n"
+        ));
+    }
+    eml.push_str("--bench--\r\n");
+
+    let saved = directory.join("large-multi.eml");
+    std::fs::write(&saved, eml.as_bytes()).unwrap();
+    let file_size = eml.len();
+    let indices: Vec<u32> = (0..COUNT).collect();
+
+    let seq_start = Instant::now();
+    let mut seq_paths = Vec::with_capacity(COUNT as usize);
+    for &idx in &indices {
+        seq_paths.push(save_attachment_from_file(&saved, idx, &seq_dir).unwrap());
+    }
+    let seq_elapsed = seq_start.elapsed();
+
+    let batch_start = Instant::now();
+    let batch_outcomes = save_attachments_from_file(&saved, &indices, &batch_dir).unwrap();
+    let batch_elapsed = batch_start.elapsed();
+
+    assert_eq!(batch_outcomes.len(), COUNT as usize);
+    for (seq_path, batch_outcome) in seq_paths.iter().zip(batch_outcomes.iter()) {
+        let batch_path = batch_outcome.as_ref().unwrap();
+        assert_eq!(
+            std::fs::read(seq_path).unwrap(),
+            std::fs::read(batch_path).unwrap()
+        );
+    }
+
+    eprintln!(
+        "save_attachments_from_file benchmark ({COUNT} attachments, fixture={} KiB): sequential={:?} (reads={COUNT}, bytes_read={} KiB) vs batch={:?} (reads=1, bytes_read={} KiB)",
+        file_size / 1024,
+        seq_elapsed,
+        (file_size * COUNT as usize) / 1024,
+        batch_elapsed,
+        file_size / 1024,
+    );
+    assert!(
+        batch_elapsed < seq_elapsed,
+        "expected batch extraction ({batch_elapsed:?}) to be faster than sequential ({seq_elapsed:?})"
+    );
+
+    std::fs::remove_dir_all(&directory).ok();
+}
+
+#[test]
 fn cached_body_reads_do_not_wait_on_store_writer_lock() {
     use std::sync::Barrier;
     use std::time::Instant;
