@@ -610,4 +610,183 @@ class ComposeRichTextTest {
         assertTrue(ComposeRichText.isValidLinkDraftUrl("https://puremail.app"))
         assertTrue(ComposeRichText.isValidLinkDraftUrl("  https://puremail.app/docs  "))
     }
+
+    @Test
+    fun parseDraftPlainText_extractsChineseReplyQuotesAboveAndBelowSignature() {
+        val datedQuote = "在 2026年12月23日 14:15，Maya Chen <maya@studio.co> 写道：\n> 请查收附件。\n> 第二行"
+        val plainAbove = "收到，谢谢！\n\n-- \nAlex Rivera\n\nSent from PureMail\n\n$datedQuote"
+        val parsedAbove = ComposeRichText.parseDraftPlainText(plainAbove)
+        assertEquals("收到，谢谢！", parsedAbove.bodyMarkdown)
+        assertEquals("Alex Rivera", parsedAbove.signature)
+        assertEquals(SignaturePlacement.ABOVE_QUOTE, parsedAbove.signaturePlacement)
+        assertTrue(parsedAbove.includeSentFromFooter)
+        assertEquals(datedQuote, parsedAbove.quotedText)
+
+        val earlierQuote = "在较早的邮件中，Maya 写道：\n> 明天见"
+        val plainBelow = "好的\n\n$earlierQuote\n\n-- \nAlex Rivera\n\nSent from PureMail"
+        val parsedBelow = ComposeRichText.parseDraftPlainText(plainBelow)
+        assertEquals("好的", parsedBelow.bodyMarkdown)
+        assertEquals("Alex Rivera", parsedBelow.signature)
+        assertEquals(SignaturePlacement.BELOW_QUOTE, parsedBelow.signaturePlacement)
+        assertTrue(parsedBelow.includeSentFromFooter)
+        assertEquals(earlierQuote, parsedBelow.quotedText)
+    }
+
+    @Test
+    fun enterInsideColorSpan_handlesStartMiddleEndEmptyAndListPrefixes() {
+        val open = "{color:#1B66D8}"
+        val close = "{/color}"
+
+        // End of colored span -> new uncolored line
+        val coloredText = "${open}hello$close"
+        val endPos = open.length + "hello".length
+        val prevEnd = TextFieldValue(coloredText, TextRange(endPos))
+        val enterEnd = TextFieldValue(coloredText.substring(0, endPos) + "\n" + coloredText.substring(endPos), TextRange(endPos + 1))
+        val handledEnd = ComposeRichText.handleBodyEdit(prevEnd, enterEnd)
+        assertEquals("$coloredText\n", handledEnd.text)
+        assertEquals(TextRange(coloredText.length + 1), handledEnd.selection)
+
+        // Start of colored span -> moves colored span to next line, cursor inside content start
+        val startPos = open.length
+        val prevStart = TextFieldValue(coloredText, TextRange(startPos))
+        val enterStart = TextFieldValue(coloredText.substring(0, startPos) + "\n" + coloredText.substring(startPos), TextRange(startPos + 1))
+        val handledStart = ComposeRichText.handleBodyEdit(prevStart, enterStart)
+        assertEquals("\n$coloredText", handledStart.text)
+        assertEquals(TextRange(1 + open.length), handledStart.selection)
+
+        // Middle of colored span -> closes on first line and reopens on next line
+        val midPos = open.length + 3
+        val prevMid = TextFieldValue(coloredText, TextRange(midPos))
+        val enterMid = TextFieldValue(coloredText.substring(0, midPos) + "\n" + coloredText.substring(midPos), TextRange(midPos + 1))
+        val handledMid = ComposeRichText.handleBodyEdit(prevMid, enterMid)
+        assertEquals("${open}hel$close\n${open}lo$close", handledMid.text)
+        assertEquals(TextRange("${open}hel$close\n$open".length), handledMid.selection)
+
+        // Empty colored span -> removes empty color tags
+        val emptyText = "Hi $open$close"
+        val emptyPos = 3 + open.length
+        val prevEmpty = TextFieldValue(emptyText, TextRange(emptyPos))
+        val enterEmpty = TextFieldValue(emptyText.substring(0, emptyPos) + "\n" + emptyText.substring(emptyPos), TextRange(emptyPos + 1))
+        val handledEmpty = ComposeRichText.handleBodyEdit(prevEmpty, enterEmpty)
+        assertEquals("Hi \n", handledEmpty.text)
+        assertEquals(TextRange(4), handledEmpty.selection)
+
+        // Bullet list with colored span (middle split) -> keeps `- ` outside reopened tag
+        val bulletColored = "- ${open}hello$close"
+        val bulletMidPos = 2 + open.length + 3
+        val prevBulletMid = TextFieldValue(bulletColored, TextRange(bulletMidPos))
+        val enterBulletMid =
+            TextFieldValue(
+                bulletColored.substring(0, bulletMidPos) + "\n" + bulletColored.substring(bulletMidPos),
+                TextRange(bulletMidPos + 1),
+            )
+        val handledBulletMid = ComposeRichText.handleBodyEdit(prevBulletMid, enterBulletMid)
+        assertEquals("- ${open}hel$close\n- ${open}lo$close", handledBulletMid.text)
+        assertEquals(TextRange("- ${open}hel$close\n- $open".length), handledBulletMid.selection)
+
+        // Numbered list with colored span (end) -> advances to `2. ` on uncolored line
+        val numColored = "1. ${open}item$close"
+        val numEndPos = 3 + open.length + "item".length
+        val prevNumEnd = TextFieldValue(numColored, TextRange(numEndPos))
+        val enterNumEnd =
+            TextFieldValue(
+                numColored.substring(0, numEndPos) + "\n" + numColored.substring(numEndPos),
+                TextRange(numEndPos + 1),
+            )
+        val handledNumEnd = ComposeRichText.handleBodyEdit(prevNumEnd, enterNumEnd)
+        assertEquals("1. ${open}item$close\n2. ", handledNumEnd.text)
+        assertEquals(TextRange(handledNumEnd.text.length), handledNumEnd.selection)
+    }
+
+    @Test
+    fun applyTextColor_multilineWrapsPerNonBlankLinePreservesListPrefixesAndToggles() {
+        val plain = TextFieldValue("Line 1\n\nLine 2", TextRange(0, 14))
+        val blue = ComposeRichText.applyTextColor(plain, ComposeTextColor.BLUE)
+        assertEquals("{color:#1B66D8}Line 1{/color}\n\n{color:#1B66D8}Line 2{/color}", blue.text)
+
+        // Replacing with a different color updates each non-blank line
+        val coral = ComposeRichText.applyTextColor(blue, ComposeTextColor.CORAL)
+        assertEquals("{color:#CC3333}Line 1{/color}\n\n{color:#CC3333}Line 2{/color}", coral.text)
+
+        // Tapping the same color toggles off cleanly across all selected lines
+        val toggledOff = ComposeRichText.applyTextColor(coral, ComposeTextColor.CORAL)
+        assertEquals("Line 1\n\nLine 2", toggledOff.text)
+
+        // Clearing via DEFAULT removes color tags across lines
+        val cleared = ComposeRichText.applyTextColor(blue, ComposeTextColor.DEFAULT)
+        assertEquals("Line 1\n\nLine 2", cleared.text)
+
+        // List prefixes stay outside color tags
+        val list = TextFieldValue("- First\n2. Second\n- ", TextRange(0, 20))
+        val coloredList = ComposeRichText.applyTextColor(list, ComposeTextColor.TEAL)
+        assertEquals("- {color:#0F766E}First{/color}\n2. {color:#0F766E}Second{/color}\n- ", coloredList.text)
+
+        val uncoloredList = ComposeRichText.applyTextColor(coloredList, ComposeTextColor.TEAL)
+        assertEquals("- First\n2. Second\n- ", uncoloredList.text)
+    }
+
+    @Test
+    fun applyFormat_multilineInlineStylesWrapPerLinePreserveListPrefixesAndToggleOff() {
+        val base = TextFieldValue("Line 1\n\nLine 2", TextRange(0, 14))
+
+        val bold = ComposeRichText.applyFormat(base, ComposeFormatAction.BOLD)
+        assertEquals("**Line 1**\n\n**Line 2**", bold.text)
+        assertEquals("Line 1\n\nLine 2", ComposeRichText.applyFormat(bold, ComposeFormatAction.BOLD).text)
+
+        // Combining BOLD + ITALIC on multi-line selection and toggling each independently
+        val boldItalic = ComposeRichText.applyFormat(bold, ComposeFormatAction.ITALIC)
+        assertEquals("***Line 1***\n\n***Line 2***", boldItalic.text)
+        val backToBold = ComposeRichText.applyFormat(boldItalic, ComposeFormatAction.ITALIC)
+        assertEquals("**Line 1**\n\n**Line 2**", backToBold.text)
+
+        val italic = ComposeRichText.applyFormat(base, ComposeFormatAction.ITALIC)
+        assertEquals("*Line 1*\n\n*Line 2*", italic.text)
+        assertEquals("Line 1\n\nLine 2", ComposeRichText.applyFormat(italic, ComposeFormatAction.ITALIC).text)
+
+        val underline = ComposeRichText.applyFormat(base, ComposeFormatAction.UNDERLINE)
+        assertEquals("++Line 1++\n\n++Line 2++", underline.text)
+        assertEquals("Line 1\n\nLine 2", ComposeRichText.applyFormat(underline, ComposeFormatAction.UNDERLINE).text)
+
+        val strike = ComposeRichText.applyFormat(base, ComposeFormatAction.STRIKETHROUGH)
+        assertEquals("~~Line 1~~\n\n~~Line 2~~", strike.text)
+        assertEquals("Line 1\n\nLine 2", ComposeRichText.applyFormat(strike, ComposeFormatAction.STRIKETHROUGH).text)
+
+        // List prefixes stay outside inline delimiters
+        val list = TextFieldValue("- Item 1\n1. Item 2", TextRange(0, 18))
+        val boldList = ComposeRichText.applyFormat(list, ComposeFormatAction.BOLD)
+        assertEquals("- **Item 1**\n1. **Item 2**", boldList.text)
+        assertEquals("- Item 1\n1. Item 2", ComposeRichText.applyFormat(boldList, ComposeFormatAction.BOLD).text)
+    }
+
+    @Test
+    fun legacyMultilineMarkup_isRecognizedAndNormalizedInPlainTextAndHtml() {
+        val multilineColor = "{color:#1B66D8}Line 1\nLine 2{/color}"
+        assertTrue(ComposeRichText.hasRichFormatting(multilineColor))
+        assertEquals("Line 1\nLine 2", ComposeRichText.toPlainText(multilineColor))
+        val colorHtml = ComposeRichText.toHtml(multilineColor)
+        assertTrue(colorHtml.contains("""<span style="color:#1B66D8;">Line 1</span><br/><span style="color:#1B66D8;">Line 2</span>"""))
+        assertFalse(colorHtml.contains("{color:"))
+        assertFalse(colorHtml.contains("{/color}"))
+
+        val multilineBold = "**Line 1\nLine 2**"
+        assertTrue(ComposeRichText.hasRichFormatting(multilineBold))
+        assertEquals("Line 1\nLine 2", ComposeRichText.toPlainText(multilineBold))
+        val boldHtml = ComposeRichText.toHtml(multilineBold)
+        assertTrue(boldHtml.contains("<strong>Line 1</strong><br/><strong>Line 2</strong>"))
+        assertFalse(boldHtml.contains("**"))
+
+        val multilineMixed =
+            "*Italic 1\nItalic 2*\n\n++Under 1\nUnder 2++\n\n~~Strike 1\nStrike 2~~"
+        assertTrue(ComposeRichText.hasRichFormatting(multilineMixed))
+        assertEquals("Italic 1\nItalic 2\n\nUnder 1\nUnder 2\n\nStrike 1\nStrike 2", ComposeRichText.toPlainText(multilineMixed))
+        val mixedHtml = ComposeRichText.toHtml(multilineMixed)
+        assertTrue(mixedHtml.contains("<em>Italic 1</em><br/><em>Italic 2</em>"))
+        assertTrue(mixedHtml.contains("<u>Under 1</u><br/><u>Under 2</u>"))
+        assertTrue(mixedHtml.contains("<s>Strike 1</s><br/><s>Strike 2</s>"))
+
+        // Plain math prose with isolated `*` across lines is not falsely treated as rich formatting
+        val mathProse = "2 * 3 = 6\n4 * 5 = 20"
+        assertFalse(ComposeRichText.hasRichFormatting(mathProse))
+        assertEquals(mathProse, ComposeRichText.toPlainText(mathProse))
+    }
 }
