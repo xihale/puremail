@@ -15,6 +15,7 @@ import top.xihale.puremail.core.NewMessage
 import top.xihale.puremail.core.SendingSignals
 import top.xihale.puremail.core.StreamNotificationState
 import top.xihale.puremail.core.StreamRule
+import top.xihale.puremail.core.StreamRuleIndex
 import top.xihale.puremail.core.StreamScopeKind
 import top.xihale.puremail.data.UserSettings
 import java.time.Instant
@@ -1740,6 +1741,328 @@ class NotificationPolicyTest {
         assertFalse(
             "Expected Live Update promotion to be disabled when App Lock is on, got $lockedDecision",
             lockedDecision is NotificationDecision.PromotedLiveUpdate,
+        )
+    }
+
+    @Test
+    fun streamRuleIndexMatchesLinearRuleResolutionAcrossAllPrecedenceTiersAndGlobalBlockOverride() {
+        val settings = sampleSettings(quietHoursEnabled = false, digestEnabled = true)
+        val nowMs = 1_700_000_000_000L
+        val utc = TimeZone.getTimeZone("UTC")
+
+        val categoryRule =
+            StreamRule("r-cat", null, StreamScopeKind.CATEGORY, "updates", DeliveryMode.SILENT_IN_INBOX, 1.0)
+        val domainRule =
+            StreamRule("r-dom", null, StreamScopeKind.DOMAIN, "ci.example.com", DeliveryMode.SCHEDULED_DIGEST, 2.0)
+        val senderGlobal =
+            StreamRule("r-snd-g", null, StreamScopeKind.SENDER, "alerts@ci.example.com", DeliveryMode.INSTANT, 3.0)
+        val senderAccount =
+            StreamRule("r-snd-a", "acc-1", StreamScopeKind.SENDER, "alerts@ci.example.com", DeliveryMode.SILENT_IN_INBOX, 4.0)
+        val streamRule =
+            StreamRule("r-str", "acc-1", StreamScopeKind.STREAM, "sender:alerts@ci.example.com", DeliveryMode.INSTANT, 5.0)
+        val otherAccountRule =
+            StreamRule("r-other", "acc-2", StreamScopeKind.STREAM, "sender:alerts@ci.example.com", DeliveryMode.SILENT_IN_INBOX, 6.0)
+        val globalBlockRule =
+            StreamRule("r-blk-g", null, StreamScopeKind.SENDER, "  ALERTS@CI.EXAMPLE.COM ", DeliveryMode.BLOCK, 7.0)
+        val accountBlockRule =
+            StreamRule("r-blk-a2", "acc-2", StreamScopeKind.SENDER, "blocked@other.example", DeliveryMode.BLOCK, 8.0)
+
+        val ruleSets =
+            listOf(
+                emptyList(),
+                listOf(categoryRule, otherAccountRule),
+                listOf(categoryRule, domainRule),
+                listOf(categoryRule, domainRule, senderGlobal),
+                listOf(categoryRule, domainRule, senderGlobal, senderAccount),
+                listOf(categoryRule, domainRule, senderGlobal, senderAccount, streamRule, otherAccountRule),
+                // Global BLOCK must still win even when an account-scoped non-block SENDER and STREAM rule exist.
+                listOf(streamRule, senderAccount, globalBlockRule, domainRule, categoryRule),
+                listOf(accountBlockRule, categoryRule),
+            )
+
+        val messages =
+            listOf(
+                sampleMessage(
+                    id = "m-auto",
+                    accountId = "acc-1",
+                    fromEmail = "alerts@ci.example.com",
+                    category = Category.UPDATES,
+                    streamKey = "sender:alerts@ci.example.com",
+                    signals = SendingSignals(automated = true),
+                ),
+                sampleMessage(
+                    id = "m-human",
+                    accountId = "acc-1",
+                    fromEmail = "alerts@ci.example.com",
+                    category = Category.PRIMARY,
+                    streamKey = "sender:alerts@ci.example.com",
+                    signals = SendingSignals(automated = false),
+                ),
+                sampleMessage(
+                    id = "m-acc2",
+                    accountId = "acc-2",
+                    fromEmail = "blocked@other.example",
+                    category = Category.UPDATES,
+                    streamKey = "sender:blocked@other.example",
+                    signals = SendingSignals(automated = true),
+                ),
+                sampleMessage(
+                    id = "m-default-auto",
+                    accountId = "acc-1",
+                    fromEmail = "nobody@unmatched.example",
+                    category = Category.PROMOTIONS,
+                    streamKey = "sender:nobody@unmatched.example",
+                    signals = SendingSignals(automated = true),
+                ),
+                sampleMessage(
+                    id = "m-default-human",
+                    accountId = "acc-1",
+                    fromEmail = "friend@unmatched.example",
+                    category = Category.PRIMARY,
+                    streamKey = "sender:friend@unmatched.example",
+                    signals = SendingSignals(automated = false),
+                ),
+            )
+
+        for (rules in ruleSets) {
+            val index = StreamRuleIndex.from(rules)
+            for (msg in messages) {
+                val senderEmail = NotificationPolicy.senderEmailFor(msg.email)
+                val canonicalKey = NotificationPolicy.canonicalStreamKey(msg)
+
+                val linearOverride =
+                    NotificationPolicy.resolveDeliveryModeOverride(
+                        accountId = msg.email.accountId,
+                        streamKey = canonicalKey,
+                        senderEmail = senderEmail,
+                        category = msg.category,
+                        rules = rules,
+                    )
+                val indexedOverride =
+                    NotificationPolicy.resolveDeliveryModeOverride(
+                        accountId = msg.email.accountId,
+                        streamKey = canonicalKey,
+                        senderEmail = senderEmail,
+                        category = msg.category,
+                        ruleIndex = index,
+                    )
+                assertEquals(
+                    "Override mismatch for msg=${msg.email.id} rules=${rules.map { it.id }}",
+                    linearOverride,
+                    indexedOverride,
+                )
+
+                val linearDecision =
+                    NotificationPolicy.decideNotification(
+                        message = msg,
+                        settings = settings,
+                        streamState = null,
+                        nowMs = nowMs,
+                        currentHour = 12,
+                        sdkInt = 36,
+                        timeZone = utc,
+                        streamRules = rules,
+                    )
+                val indexedDecision =
+                    NotificationPolicy.decideNotification(
+                        message = msg,
+                        settings = settings,
+                        streamState = null,
+                        nowMs = nowMs,
+                        currentHour = 12,
+                        sdkInt = 36,
+                        timeZone = utc,
+                        streamRuleIndex = index,
+                    )
+                assertEquals(
+                    "Decision mismatch for msg=${msg.email.id} rules=${rules.map { it.id }}",
+                    linearDecision,
+                    indexedDecision,
+                )
+            }
+        }
+    }
+
+    @Test
+    fun streamRuleIndexRoutingBenchmark_outperformsLinearScanWithIdenticalOutputs() {
+        val settings = sampleSettings(quietHoursEnabled = false, digestEnabled = true)
+        val nowMs = 1_700_000_000_000L
+        val utc = TimeZone.getTimeZone("UTC")
+        val ruleCount = 300
+        val messageCount = 250
+
+        val rules =
+            (1..ruleCount).map { i ->
+                when (i % 5) {
+                    0 -> {
+                        StreamRule(
+                            id = "r-block-$i",
+                            accountId = if (i % 10 == 0) null else "acc-1",
+                            scopeKind = StreamScopeKind.SENDER,
+                            scopeValue = "blocked-$i@example.org",
+                            deliveryMode = DeliveryMode.BLOCK,
+                            updatedAt = i.toDouble(),
+                        )
+                    }
+
+                    1 -> {
+                        StreamRule(
+                            id = "r-stream-$i",
+                            accountId = "acc-1",
+                            scopeKind = StreamScopeKind.STREAM,
+                            scopeValue = "list:stream-$i.example.org",
+                            deliveryMode = DeliveryMode.SCHEDULED_DIGEST,
+                            updatedAt = i.toDouble(),
+                        )
+                    }
+
+                    2 -> {
+                        StreamRule(
+                            id = "r-sender-$i",
+                            accountId = null,
+                            scopeKind = StreamScopeKind.SENDER,
+                            scopeValue = "sender-$i@example.org",
+                            deliveryMode = DeliveryMode.INSTANT,
+                            updatedAt = i.toDouble(),
+                        )
+                    }
+
+                    3 -> {
+                        StreamRule(
+                            id = "r-domain-$i",
+                            accountId = null,
+                            scopeKind = StreamScopeKind.DOMAIN,
+                            scopeValue = "domain-$i.example.org",
+                            deliveryMode = DeliveryMode.SILENT_IN_INBOX,
+                            updatedAt = i.toDouble(),
+                        )
+                    }
+
+                    else -> {
+                        StreamRule(
+                            id = "r-other-$i",
+                            accountId = "acc-other",
+                            scopeKind = StreamScopeKind.STREAM,
+                            scopeValue = "list:other-$i.example.org",
+                            deliveryMode = DeliveryMode.SILENT_IN_INBOX,
+                            updatedAt = i.toDouble(),
+                        )
+                    }
+                }
+            }
+
+        val messages =
+            (1..messageCount).map { i ->
+                when (i % 4) {
+                    0 -> {
+                        sampleMessage(
+                            id = "bench-$i",
+                            accountId = "acc-1",
+                            fromEmail = "blocked-${((i * 5) % ruleCount).coerceAtLeast(5)}@example.org",
+                            streamKey = "list:stream-$i.example.org",
+                        )
+                    }
+
+                    1 -> {
+                        sampleMessage(
+                            id = "bench-$i",
+                            accountId = "acc-1",
+                            fromEmail = "bot-$i@domain-${((i % 50) * 5 + 3).coerceAtMost(ruleCount)}.example.org",
+                            streamKey = "list:unmatched-$i.example.org",
+                        )
+                    }
+
+                    2 -> {
+                        sampleMessage(
+                            id = "bench-$i",
+                            accountId = "acc-1",
+                            fromEmail = "sender-${((i % 50) * 5 + 2).coerceAtMost(ruleCount)}@example.org",
+                            streamKey = "list:unmatched-$i.example.org",
+                        )
+                    }
+
+                    else -> {
+                        sampleMessage(
+                            id = "bench-$i",
+                            accountId = "acc-1",
+                            fromEmail = "unmatched-$i@nowhere.example.org",
+                            streamKey = "list:unmatched-$i.example.org",
+                        )
+                    }
+                }
+            }
+
+        // Warm up JIT.
+        repeat(5) {
+            val warmupIndex = StreamRuleIndex.from(rules)
+            for (msg in messages) {
+                NotificationPolicy.decideNotification(
+                    message = msg,
+                    settings = settings,
+                    streamState = null,
+                    nowMs = nowMs,
+                    currentHour = 12,
+                    sdkInt = 36,
+                    timeZone = utc,
+                    streamRules = rules,
+                )
+                NotificationPolicy.decideNotification(
+                    message = msg,
+                    settings = settings,
+                    streamState = null,
+                    nowMs = nowMs,
+                    currentHour = 12,
+                    sdkInt = 36,
+                    timeZone = utc,
+                    streamRuleIndex = warmupIndex,
+                )
+            }
+        }
+
+        val iterations = 10
+        lateinit var linearOutputs: List<NotificationDecision>
+        val linearStart = System.nanoTime()
+        repeat(iterations) {
+            linearOutputs =
+                messages.map { msg ->
+                    NotificationPolicy.decideNotification(
+                        message = msg,
+                        settings = settings,
+                        streamState = null,
+                        nowMs = nowMs,
+                        currentHour = 12,
+                        sdkInt = 36,
+                        timeZone = utc,
+                        streamRules = rules,
+                    )
+                }
+        }
+        val linearNanos = System.nanoTime() - linearStart
+
+        lateinit var indexedOutputs: List<NotificationDecision>
+        val indexedStart = System.nanoTime()
+        repeat(iterations) {
+            val index = StreamRuleIndex.from(rules)
+            indexedOutputs =
+                messages.map { msg ->
+                    NotificationPolicy.decideNotification(
+                        message = msg,
+                        settings = settings,
+                        streamState = null,
+                        nowMs = nowMs,
+                        currentHour = 12,
+                        sdkInt = 36,
+                        timeZone = utc,
+                        streamRuleIndex = index,
+                    )
+                }
+        }
+        val indexedNanos = System.nanoTime() - indexedStart
+
+        assertEquals(linearOutputs, indexedOutputs)
+        assertTrue(
+            "Expected indexed routing (${indexedNanos / 1_000_000.0} ms) to be faster than linear scan (${linearNanos / 1_000_000.0} ms)",
+            indexedNanos < linearNanos,
         )
     }
 }

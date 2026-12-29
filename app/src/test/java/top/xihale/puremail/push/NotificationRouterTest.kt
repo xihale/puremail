@@ -567,4 +567,143 @@ class NotificationRouterTest {
             assertTrue(afterReenable.isEmpty())
             assertTrue(postedReminders.isEmpty())
         }
+
+    @Test
+    fun largeCoalescedBurstPreservesOrderDeduplicatesResetsAndPersistsBeforePosting() =
+        runTest {
+            val delegate = FakeMailCoreGateway(seedSampleData = false)
+            val eventOrder = mutableListOf<String>()
+            val persistedBurstSnapshots = mutableListOf<List<String>>()
+            var pendingQueue = emptyList<NewMessage>()
+
+            val observingGateway =
+                object : MailCoreGateway by delegate {
+                    override suspend fun pendingNotifications(accountId: String?): List<NewMessage> = pendingQueue
+
+                    override suspend fun persistNotificationRoutingBatch(
+                        streamStates: List<StreamNotificationState>,
+                        digestItems: List<DigestEnqueueItem>,
+                    ) {
+                        eventOrder += "batch_write"
+                        streamStates
+                            .firstOrNull { it.streamKey == "list:ci.example.test" }
+                            ?.let { persistedBurstSnapshots += it.burstEmailIds }
+                        delegate.persistNotificationRoutingBatch(streamStates, digestItems)
+                    }
+
+                    override suspend fun acknowledgeNotifications(emailIds: List<String>) {
+                        eventOrder += "acknowledge"
+                        pendingQueue = emptyList()
+                        delegate.acknowledgeNotifications(emailIds)
+                    }
+                }
+
+            // Seed 250 unrelated stream rules so per-batch StreamRuleIndex is exercised at scale.
+            for (idx in 1..250) {
+                delegate.setStreamRule(
+                    accountId = if (idx % 2 == 0) "acc-1" else null,
+                    scopeKind = StreamScopeKind.STREAM,
+                    scopeValue = "list:noise-$idx.example.test",
+                    deliveryMode = DeliveryMode.SCHEDULED_DIGEST,
+                )
+            }
+
+            val settingsRepo =
+                InMemorySettingsRepository(
+                    UserSettings(
+                        notificationsEnabled = true,
+                        notificationCategories = setOf(Category.PRIMARY, Category.UPDATES),
+                        notificationBurstWindowMinutes = 15,
+                    ),
+                )
+            val repo =
+                MailRepository(
+                    gateway = observingGateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settingsRepo,
+                    undoManager = UndoManager(backgroundScope),
+                    scope = backgroundScope,
+                )
+
+            var nowMs = 1_700_000_000_000L
+            val postedBursts = mutableListOf<NotificationDecision.CoalesceSummary>()
+            val router =
+                NotificationRouter(
+                    mailRepository = repo,
+                    settingsRepository = settingsRepo,
+                    hasNotificationPermission = { true },
+                    postRoutedMessage = { _, _, _, _ -> false },
+                    postCoalescedStream = { _, _, _, decision, _, _ ->
+                        eventOrder += "post_coalesced"
+                        postedBursts += decision
+                    },
+                    scheduleDigest = {},
+                    nowMsProvider = { nowMs },
+                )
+
+            // Batch 1: 250 unique messages with repeated IDs interleaved in the same pending batch
+            // to verify exact arrival order and O(1) in-batch deduplication.
+            pendingQueue =
+                buildList {
+                    for (idx in 1..250) {
+                        add(
+                            automatedMessage(
+                                id = "burst-$idx",
+                                subject = "CI Build #$idx",
+                                receivedAt = (nowMs + idx * 10L).toDouble(),
+                            ),
+                        )
+                        if (idx % 50 == 0) {
+                            add(
+                                automatedMessage(
+                                    id = "burst-${idx - 25}",
+                                    subject = "CI Build duplicate #$idx",
+                                    receivedAt = (nowMs + idx * 10L + 1L).toDouble(),
+                                ),
+                            )
+                        }
+                    }
+                }
+            router.processPendingNotifications("acc-1")
+
+            val expectedBatch1Ids = (1..250).map { "burst-$it" }
+            assertEquals(1, postedBursts.size)
+            assertEquals(expectedBatch1Ids, persistedBurstSnapshots.single())
+            val persistedBatch1 =
+                repo.streamNotificationStates(listOf(StreamStateKey("acc-1", "list:ci.example.test"))).single()
+            assertEquals(expectedBatch1Ids, persistedBatch1.burstEmailIds)
+            assertEquals(listOf("batch_write", "post_coalesced", "acknowledge"), eventOrder)
+
+            // Batch 2 (same burst window): continues existing burstEmailIds and deduplicates against prior batch.
+            eventOrder.clear()
+            nowMs += 60_000L
+            pendingQueue =
+                listOf(
+                    automatedMessage(id = "burst-10", subject = "Duplicate from batch 1", receivedAt = nowMs.toDouble()),
+                    automatedMessage(id = "burst-251", subject = "CI Build #251", receivedAt = (nowMs + 10L).toDouble()),
+                    automatedMessage(id = "burst-252", subject = "CI Build #252", receivedAt = (nowMs + 20L).toDouble()),
+                )
+            router.processPendingNotifications("acc-1")
+
+            val persistedBatch2 =
+                repo.streamNotificationStates(listOf(StreamStateKey("acc-1", "list:ci.example.test"))).single()
+            assertEquals(expectedBatch1Ids + listOf("burst-251", "burst-252"), persistedBatch2.burstEmailIds)
+            assertEquals(listOf("batch_write", "post_coalesced", "acknowledge"), eventOrder)
+
+            // Batch 3 (after burst window expires): resets burstEmailIds cleanly.
+            eventOrder.clear()
+            nowMs += 20 * 60_000L
+            pendingQueue =
+                listOf(
+                    automatedMessage(id = "fresh-1", subject = "Fresh #1", receivedAt = nowMs.toDouble()),
+                    automatedMessage(id = "fresh-2", subject = "Fresh #2", receivedAt = (nowMs + 10L).toDouble()),
+                    automatedMessage(id = "fresh-1", subject = "Fresh #1 dup", receivedAt = (nowMs + 20L).toDouble()),
+                )
+            router.processPendingNotifications("acc-1")
+
+            val persistedBatch3 =
+                repo.streamNotificationStates(listOf(StreamStateKey("acc-1", "list:ci.example.test"))).single()
+            assertEquals(listOf("fresh-1", "fresh-2"), persistedBatch3.burstEmailIds)
+            assertEquals(listOf("batch_write", "post_coalesced", "acknowledge"), eventOrder)
+        }
 }
