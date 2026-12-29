@@ -1074,6 +1074,8 @@
     <string name="account_reconnect_dialog_title">重新连接账号</string>
     <string name="account_reconnect_dialog_subtitle">请输入更新后的密码或应用专用密码，以验证 IMAP 与 SMTP 并恢复同步。</string>
     <string name="account_reconnect_password_label">新密码</string>
+    <string name="account_reconnect_smtp_password_label">SMTP 密码（可选）</string>
+    <string name="account_reconnect_smtp_password_hint">留空则保留当前 SMTP 密码。</string>
     <string name="account_reconnect_server_settings">服务器设置</string>
     <string name="account_section_profile">基本信息</string>
     <string name="account_auth_label">认证方式：%1$s</string>
@@ -1509,6 +1511,7 @@
     <string name="outbox_unknown_recipient">未知收件人</string>
     <string name="outbox_no_subject">（无主题）</string>
     <string name="outbox_action_reschedule">更改时间</string>
+    <string name="outbox_action_reconnect">重新连接</string>
     <string name="outbox_action_retry">重试</string>
     <string name="outbox_action_edit">编辑</string>
     <string name="outbox_action_cancel">取消</string>

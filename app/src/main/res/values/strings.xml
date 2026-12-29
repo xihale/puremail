@@ -1075,6 +1075,8 @@
     <string name="account_reconnect_dialog_title">Reconnect account</string>
     <string name="account_reconnect_dialog_subtitle">Enter your updated password or app password to verify IMAP and SMTP and resume syncing.</string>
     <string name="account_reconnect_password_label">New password</string>
+    <string name="account_reconnect_smtp_password_label">SMTP password (optional)</string>
+    <string name="account_reconnect_smtp_password_hint">Leave blank to keep your current SMTP password.</string>
     <string name="account_reconnect_server_settings">Server settings</string>
     <string name="account_section_profile">Profile</string>
     <string name="account_auth_label">Auth: %1$s</string>
@@ -1510,6 +1512,7 @@
     <string name="outbox_unknown_recipient">Unknown recipient</string>
     <string name="outbox_no_subject">(No subject)</string>
     <string name="outbox_action_reschedule">Reschedule</string>
+    <string name="outbox_action_reconnect">Reconnect</string>
     <string name="outbox_action_retry">Retry</string>
     <string name="outbox_action_edit">Edit</string>
     <string name="outbox_action_cancel">Cancel</string>
