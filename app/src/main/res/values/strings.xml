@@ -242,9 +242,22 @@
     <string name="compose_recipient_removed_snackbar">Removed %1$s</string>
     <string name="compose_attachment_preview_action">Preview</string>
     <string name="compose_attachment_preview_unavailable">Couldn\'t open attachment preview</string>
+    <string name="compose_attachment_image_size_action">Image size · %1$s</string>
     <string name="compose_attachment_remove_action">Remove attachment</string>
     <string name="compose_attachment_removed_snackbar">Removed %1$s</string>
     <string name="compose_attachment_unknown_type">Unknown file type</string>
+    <string name="compose_image_size_pill">Image size: %1$s</string>
+    <string name="compose_image_size_sheet_title">Image size</string>
+    <string name="compose_image_size_preset_actual">Actual</string>
+    <string name="compose_image_size_preset_large">Large</string>
+    <string name="compose_image_size_preset_medium">Medium</string>
+    <string name="compose_image_size_preset_small">Small</string>
+    <string name="compose_image_size_desc_actual">Original resolution</string>
+    <string name="compose_image_size_desc_large">Up to 2048 px</string>
+    <string name="compose_image_size_desc_medium">Up to 1280 px</string>
+    <string name="compose_image_size_desc_small">Up to 800 px</string>
+    <string name="compose_image_size_desc_recommended">%1$s · Recommended</string>
+    <string name="compose_image_size_over_limit">Over 25 MB limit</string>
     <string name="compose_format_bold">Bold</string>
     <string name="compose_format_italic">Italic</string>
     <string name="compose_format_underline">Underline</string>
@@ -1469,6 +1482,10 @@
     <plurals name="compose_attachments_summary">
         <item quantity="one">%1$d attachment · %2$s / 25 MB</item>
         <item quantity="other">%1$d attachments · %2$s / 25 MB</item>
+    </plurals>
+    <plurals name="compose_image_size_sheet_subtitle">
+        <item quantity="one">Applies to %1$d photo in this draft</item>
+        <item quantity="other">Applies to %1$d photos in this draft</item>
     </plurals>
     <plurals name="compose_attachments_staging_only_summary">
         <item quantity="one">%1$d attaching · %2$s / 25 MB</item>

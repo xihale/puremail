@@ -498,8 +498,21 @@ fun ComposeScreen(
     }
 
     inspectedAttachment?.let { target ->
+        val isCompressiblePhoto =
+            !target.attachment.isInline &&
+                ComposeImageCompressor.isCompressibleImageAttachment(
+                    filename = target.attachment.filename,
+                    mimeType = target.attachment.mimeType,
+                )
         AttachmentDetailSheet(
             inspected = target,
+            imageSizePreset = if (isCompressiblePhoto) state.imageSizePreset else null,
+            onOpenImageSize =
+                if (isCompressiblePhoto) {
+                    { viewModel.openImageSizeSheet() }
+                } else {
+                    null
+                },
             onPreview = {
                 val opened =
                     openStagedAttachmentExternally(
@@ -522,6 +535,14 @@ fun ComposeScreen(
                 viewModel.removeAttachment(target.attachment.path)
             },
             onDismiss = { inspectedAttachment = null },
+        )
+    }
+
+    state.imageSizeSheetState?.let { imageSizeSheet ->
+        ComposeImageSizeSheet(
+            sheetState = imageSizeSheet,
+            onSelectPreset = viewModel::selectImageSizePreset,
+            onDismiss = viewModel::dismissImageSizeSheet,
         )
     }
 
@@ -1438,6 +1459,9 @@ fun ComposeScreen(
                         },
                         onRemoveAttachment = viewModel::removeAttachment,
                         onCancelStagingAttachment = viewModel::cancelStagingAttachment,
+                        imageSizePreset = state.imageSizePreset,
+                        showImageSizePill = state.hasCompressibleImageAttachments,
+                        onOpenImageSizePicker = viewModel::openImageSizeSheet,
                         modifier =
                             Modifier
                                 .fillMaxWidth()
@@ -2558,6 +2582,9 @@ internal fun ComposeAttachmentSection(
     onRemoveAttachment: (String) -> Unit,
     onCancelStagingAttachment: (String) -> Unit,
     modifier: Modifier = Modifier,
+    imageSizePreset: ComposeImageSizePreset = ComposeImageSizePreset.ACTUAL,
+    showImageSizePill: Boolean = false,
+    onOpenImageSizePicker: () -> Unit = {},
 ) {
     val stagingProgressBytes by stagingProgressBytesFlow.collectAsStateWithLifecycle()
     val stagingBytes =
@@ -2602,16 +2629,40 @@ internal fun ComposeAttachmentSection(
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text(
-            text = summaryText,
-            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-            color =
-                if (isAttachmentsOverLimit) {
-                    MaterialTheme.colorScheme.error
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = summaryText,
+                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                color =
+                    if (isAttachmentsOverLimit) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                modifier = Modifier.weight(1f),
+            )
+            if (showImageSizePill) {
+                val presetLabel = composeImageSizePresetLabel(imageSizePreset)
+                Surface(
+                    onClick = onOpenImageSizePicker,
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                ) {
+                    Text(
+                        text = stringResource(R.string.compose_image_size_pill, presetLabel),
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    )
+                }
+            }
+        }
         FlowRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),

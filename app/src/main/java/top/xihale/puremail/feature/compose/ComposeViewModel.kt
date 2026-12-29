@@ -78,6 +78,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicReference
 
 internal const val MAX_COMPOSE_ATTACHMENT_BYTES = 26_214_400L // Matches core mail_model::MAX_ATTACHMENTS_BYTES (25 MiB)
+internal const val MAX_COMPRESSIBLE_IMAGE_STAGING_BYTES = 100L * 1024L * 1024L
 internal const val MAX_RECIPIENT_SUGGESTIONS = 8
 internal const val SUGGESTION_DEBOUNCE_MS = 150L
 
@@ -379,6 +380,24 @@ enum class PendingForgottenAttachmentAction {
 }
 
 @Immutable
+data class ComposeImageSizeOption(
+    val preset: ComposeImageSizePreset,
+    val totalAttachmentBytes: Long,
+    val isOverLimit: Boolean,
+    val isEstimated: Boolean = false,
+)
+
+@Immutable
+data class ComposeImageSizeSheetState(
+    val photoCount: Int,
+    val selectedPreset: ComposeImageSizePreset,
+    val recommendedPreset: ComposeImageSizePreset?,
+    val options: List<ComposeImageSizeOption>,
+    val isOverLimitRecovery: Boolean,
+    val isComputing: Boolean = false,
+)
+
+@Immutable
 data class ComposeUiState(
     val mode: ComposeMode = ComposeMode.NEW,
     val accounts: List<Account> = emptyList(),
@@ -413,6 +432,9 @@ data class ComposeUiState(
     val attachments: List<OutgoingAttachment> = emptyList(),
     val attachmentSizes: Map<String, Long> = emptyMap(),
     val stagingAttachments: List<StagingAttachment> = emptyList(),
+    val imageSizePreset: ComposeImageSizePreset = ComposeImageSizePreset.ACTUAL,
+    val imageSizeSheetState: ComposeImageSizeSheetState? = null,
+    val isApplyingImageSizePreset: Boolean = false,
     val missingAttachmentNames: List<String> = emptyList(),
     val isRetryingAttachments: Boolean = false,
     val inReplyToEmailId: String? = null,
@@ -450,6 +472,13 @@ data class ComposeUiState(
         get() = attachments.filterNot { it.isInline }
     val inlineAttachments: List<OutgoingAttachment>
         get() = attachments.filter { it.isInline }
+    val compressibleImageAttachmentCount: Int
+        get() =
+            regularAttachments.count {
+                ComposeImageCompressor.isCompressibleImageAttachment(it.filename, it.mimeType)
+            }
+    val hasCompressibleImageAttachments: Boolean
+        get() = compressibleImageAttachmentCount > 0
     val hasInlineImages: Boolean
         get() = blocks.any { it is ComposeBlock.InlineImage }
     val hasPendingInlineImages: Boolean
@@ -587,6 +616,7 @@ class ComposeViewModel(
     private var isInitialized = false
     private val sessionId: String = UUID.randomUUID().toString()
     private val sessionStagedPaths = ConcurrentHashMap.newKeySet<String>()
+    private val resizedVariantPaths = ConcurrentHashMap.newKeySet<String>()
     private val outboxStagedAttachmentPaths = ConcurrentHashMap.newKeySet<String>()
     private val stagingTasks = ConcurrentHashMap<String, ActiveStagingTask>()
     private val inlinePhotoStagingTasks = ConcurrentHashMap<String, ActiveStagingTask>()
@@ -595,6 +625,34 @@ class ComposeViewModel(
     private var nextUndoId: Long = 0L
     private var bypassPlaceholderGuardOnceForScheduleFingerprint: String? = null
     private var bypassPlaceholderGuardOnceForSendFingerprint: String? = null
+    private val compressibleImageRecords = ConcurrentHashMap<String, CompressibleImageRecord>()
+    private val variantPathToOriginalPath = ConcurrentHashMap<String, String>()
+    private val pendingOverLimitImages = ConcurrentHashMap<String, PendingOverLimitImage>()
+    private var imageSizeComputationJob: Job? = null
+    private var imageSizeApplyJob: Job? = null
+
+    private data class VariantFile(
+        val attachment: OutgoingAttachment,
+        val sizeBytes: Long,
+    )
+
+    private class CompressibleImageRecord(
+        val originalAttachment: OutgoingAttachment,
+        val originalSizeBytes: Long,
+    ) {
+        val variants: ConcurrentHashMap<ComposeImageSizePreset, VariantFile> =
+            ConcurrentHashMap<ComposeImageSizePreset, VariantFile>().apply {
+                put(
+                    ComposeImageSizePreset.ACTUAL,
+                    VariantFile(originalAttachment, originalSizeBytes),
+                )
+            }
+    }
+
+    private data class PendingOverLimitImage(
+        val attachment: OutgoingAttachment,
+        val sizeBytes: Long,
+    )
 
     private class ActiveStagingTask(
         val job: Job,
@@ -615,13 +673,17 @@ class ComposeViewModel(
 
     override fun onCleared() {
         suggestionJob?.cancel()
+        imageSizeComputationJob?.cancel()
+        imageSizeApplyJob?.cancel()
         val stagingPathsToDelete = cancelAndCollectActiveStagingPaths()
-        if (stagingPathsToDelete.isNotEmpty()) {
+        val state = _uiState.value
+        val unusedImagePaths = collectUnusedImageSizePaths(state.attachments)
+        val allImmediateCleanupPaths = stagingPathsToDelete + unusedImagePaths
+        if (allImmediateCleanupPaths.isNotEmpty()) {
             operationScope.launch(ioDispatcher) {
-                deletePartialStagingFiles(stagingPathsToDelete)
+                deletePartialStagingFiles(allImmediateCleanupPaths)
             }
         }
-        val state = _uiState.value
         val pendingOutboxOpId = state.outboxOpId
         if (pendingOutboxOpId != null && !outboxCommitHandedOffToUndo) {
             _uiState.update { it.copy(outboxOpId = null) }
@@ -3314,8 +3376,20 @@ class ComposeViewModel(
                     )
                 }
 
+                val isCompressibleImage =
+                    ComposeImageCompressor.isCompressibleImageAttachment(filename, mimeType)
+                val stagingCeilingBytes =
+                    if (isCompressibleImage) {
+                        MAX_COMPRESSIBLE_IMAGE_STAGING_BYTES
+                    } else {
+                        MAX_COMPOSE_ATTACHMENT_BYTES
+                    }
+
                 if (declaredSize != null &&
-                    (declaredSize > MAX_COMPOSE_ATTACHMENT_BYTES || _uiState.value.totalAttachmentBytes + declaredSize > MAX_COMPOSE_ATTACHMENT_BYTES)
+                    (
+                        declaredSize > stagingCeilingBytes ||
+                            (!isCompressibleImage && _uiState.value.totalAttachmentBytes + declaredSize > MAX_COMPOSE_ATTACHMENT_BYTES)
+                    )
                 ) {
                     finishStagingTask(stagingId)
                     addAttachments(
@@ -3351,8 +3425,8 @@ class ComposeViewModel(
                                     val read = input.read(buffer)
                                     if (read <= 0) break
                                     total += read
-                                    if (total > MAX_COMPOSE_ATTACHMENT_BYTES ||
-                                        _uiState.value.totalAttachmentBytes + total > MAX_COMPOSE_ATTACHMENT_BYTES
+                                    if (total > stagingCeilingBytes ||
+                                        (!isCompressibleImage && _uiState.value.totalAttachmentBytes + total > MAX_COMPOSE_ATTACHMENT_BYTES)
                                     ) {
                                         throw AttachmentTooLargeException()
                                     }
@@ -3507,16 +3581,32 @@ class ComposeViewModel(
         val acceptedSizes = mutableMapOf<String, Long>()
         val rejectedOversized = oversizedFilenames.toMutableList()
         val rejectedPathsToDelete = mutableListOf<String>()
+        val newlyHeldOverLimitImages = mutableListOf<PendingOverLimitImage>()
 
         for (attachment in deduped) {
             val sizeBytes = resolvedSizes[attachment.path]?.coerceAtLeast(0L) ?: 0L
-            if (sizeBytes > MAX_COMPOSE_ATTACHMENT_BYTES || runningTotal + sizeBytes > MAX_COMPOSE_ATTACHMENT_BYTES) {
-                rejectedOversized += attachment.filename
-                rejectedPathsToDelete += attachment.path
+            val isCompressible =
+                !attachment.isInline &&
+                    ComposeImageCompressor.isCompressibleImageAttachment(attachment.filename, attachment.mimeType)
+            val exceedsLimit =
+                sizeBytes > MAX_COMPOSE_ATTACHMENT_BYTES || runningTotal + sizeBytes > MAX_COMPOSE_ATTACHMENT_BYTES
+            if (exceedsLimit) {
+                if (isCompressible) {
+                    val held = PendingOverLimitImage(attachment = attachment, sizeBytes = sizeBytes)
+                    pendingOverLimitImages[attachment.path] = held
+                    newlyHeldOverLimitImages += held
+                    registerCompressibleImageRecord(attachment, sizeBytes)
+                } else {
+                    rejectedOversized += attachment.filename
+                    rejectedPathsToDelete += attachment.path
+                }
             } else {
                 runningTotal += sizeBytes
                 accepted += attachment
                 acceptedSizes[attachment.path] = sizeBytes
+                if (isCompressible) {
+                    registerCompressibleImageRecord(attachment, sizeBytes)
+                }
             }
         }
 
@@ -3534,7 +3624,7 @@ class ComposeViewModel(
                 unreadableFilenames = unreadableFilenames,
             )
 
-        if (accepted.isEmpty() && errorInfo == null) return
+        if (accepted.isEmpty() && errorInfo == null && newlyHeldOverLimitImages.isEmpty()) return
 
         _uiState.update { state ->
             val updatedAttachments = if (accepted.isNotEmpty()) state.attachments + accepted else state.attachments
@@ -3573,11 +3663,502 @@ class ComposeViewModel(
         }
         if (accepted.isNotEmpty()) {
             onDraftContentMutated()
-            val updatedAttachments = _uiState.value.attachments
+            val updatedState = _uiState.value
             viewModelScope.launch {
-                syncActiveStagedPaths(updatedAttachments)
+                syncActiveStagedPaths(updatedState.attachments)
+            }
+            val activePreset = updatedState.imageSizePreset
+            if (activePreset != ComposeImageSizePreset.ACTUAL &&
+                newlyHeldOverLimitImages.isEmpty() &&
+                accepted.any { !it.isInline && ComposeImageCompressor.isCompressibleImageAttachment(it.filename, it.mimeType) }
+            ) {
+                selectImageSizePreset(activePreset)
             }
         }
+        if (newlyHeldOverLimitImages.isNotEmpty()) {
+            viewModelScope.launch {
+                syncActiveStagedPaths(_uiState.value.attachments)
+            }
+            evaluateOverLimitRecovery()
+        }
+    }
+
+    fun openImageSizeSheet() {
+        val state = _uiState.value
+        val compressibleAttachments =
+            state.regularAttachments.filter {
+                ComposeImageCompressor.isCompressibleImageAttachment(it.filename, it.mimeType)
+            }
+        val pendingList = pendingOverLimitImages.values.toList()
+        if (compressibleAttachments.isEmpty() && pendingList.isEmpty()) return
+
+        val records = collectCompressibleRecords(compressibleAttachments, state.attachmentSizes, pendingList)
+        val nonCompressibleBytes = computeNonCompressibleBytes(state)
+        val isRecovery = pendingList.isNotEmpty()
+        val initialOptions =
+            buildInitialImageSizeOptions(
+                records = records,
+                nonCompressibleBytes = nonCompressibleBytes,
+            )
+        val currentRecommended =
+            if (isRecovery) {
+                findLargestFittingCompressedPreset(initialOptions)
+            } else {
+                null
+            }
+        val selectedPreset =
+            if (isRecovery && currentRecommended != null) {
+                currentRecommended
+            } else {
+                state.imageSizePreset
+            }
+
+        _uiState.update {
+            it.copy(
+                imageSizeSheetState =
+                    ComposeImageSizeSheetState(
+                        photoCount = records.size,
+                        selectedPreset = selectedPreset,
+                        recommendedPreset = currentRecommended,
+                        options = initialOptions,
+                        isOverLimitRecovery = isRecovery,
+                        isComputing = initialOptions.any { opt -> opt.isEstimated },
+                    ),
+            )
+        }
+
+        imageSizeComputationJob?.cancel()
+        imageSizeComputationJob =
+            viewModelScope.launch {
+                val exactOptions =
+                    withContext(ioDispatcher) {
+                        computeExactImageSizeOptions(
+                            records = records,
+                            nonCompressibleBytes = nonCompressibleBytes,
+                        )
+                    }
+                syncActiveStagedPaths(_uiState.value.attachments)
+                val recommended =
+                    if (isRecovery) {
+                        findLargestFittingCompressedPreset(exactOptions)
+                    } else {
+                        null
+                    }
+                _uiState.update { current ->
+                    val sheet = current.imageSizeSheetState ?: return@update current
+                    current.copy(
+                        imageSizeSheetState =
+                            sheet.copy(
+                                selectedPreset = if (isRecovery && recommended != null) recommended else sheet.selectedPreset,
+                                recommendedPreset = recommended,
+                                options = exactOptions,
+                                isComputing = false,
+                            ),
+                    )
+                }
+            }
+    }
+
+    fun selectImageSizePreset(preset: ComposeImageSizePreset) {
+        val state = _uiState.value
+        val compressibleAttachments =
+            state.regularAttachments.filter {
+                ComposeImageCompressor.isCompressibleImageAttachment(it.filename, it.mimeType)
+            }
+        val pendingSnapshot = pendingOverLimitImages.values.toList()
+        if (compressibleAttachments.isEmpty() && pendingSnapshot.isEmpty()) {
+            _uiState.update { it.copy(imageSizeSheetState = null) }
+            return
+        }
+
+        imageSizeComputationJob?.cancel()
+        imageSizeApplyJob?.cancel()
+
+        val records = collectCompressibleRecords(compressibleAttachments, state.attachmentSizes, pendingSnapshot)
+        _uiState.update {
+            it.copy(
+                imageSizeSheetState = null,
+                isApplyingImageSizePreset = true,
+            )
+        }
+
+        imageSizeApplyJob =
+            viewModelScope.launch {
+                val resolvedByOriginalPath =
+                    withContext(ioDispatcher) {
+                        records.associate { record ->
+                            record.originalAttachment.path to getOrCreateVariant(record, preset)
+                        }
+                    }
+
+                val latestState = _uiState.value
+                val updatedAttachments = mutableListOf<OutgoingAttachment>()
+                val updatedSizes = mutableMapOf<String, Long>()
+                val includedOriginalPaths = HashSet<String>()
+
+                for (att in latestState.attachments) {
+                    if (!att.isInline && ComposeImageCompressor.isCompressibleImageAttachment(att.filename, att.mimeType)) {
+                        val originalPath = variantPathToOriginalPath[att.path] ?: att.path
+                        val variant = resolvedByOriginalPath[originalPath]
+                        if (variant != null) {
+                            updatedAttachments += variant.attachment
+                            updatedSizes[variant.attachment.path] = variant.sizeBytes
+                            includedOriginalPaths += originalPath
+                        } else {
+                            updatedAttachments += att
+                            latestState.attachmentSizes[att.path]?.let { updatedSizes[att.path] = it }
+                        }
+                    } else {
+                        updatedAttachments += att
+                        latestState.attachmentSizes[att.path]?.let { updatedSizes[att.path] = it }
+                    }
+                }
+
+                for (pending in pendingSnapshot) {
+                    val originalPath = pending.attachment.path
+                    if (originalPath in includedOriginalPaths) continue
+                    val variant = resolvedByOriginalPath[originalPath]
+                    if (variant != null) {
+                        updatedAttachments += variant.attachment
+                        updatedSizes[variant.attachment.path] = variant.sizeBytes
+                        includedOriginalPaths += originalPath
+                    }
+                }
+
+                val newTotalBytes = updatedAttachments.sumOf { updatedSizes[it.path] ?: 0L }
+                if (newTotalBytes > MAX_COMPOSE_ATTACHMENT_BYTES) {
+                    _uiState.update { it.copy(isApplyingImageSizePreset = false) }
+                    if (pendingOverLimitImages.isNotEmpty()) {
+                        evaluateOverLimitRecovery()
+                    }
+                    return@launch
+                }
+
+                for (pending in pendingSnapshot) {
+                    pendingOverLimitImages.remove(pending.attachment.path)
+                }
+
+                _uiState.update { current ->
+                    val clearLimitError = current.errorResId in ATTACHMENT_LIMIT_ERROR_RES_IDS
+                    current.copy(
+                        attachments = updatedAttachments,
+                        attachmentSizes = updatedSizes,
+                        imageSizePreset = preset,
+                        imageSizeSheetState = null,
+                        isApplyingImageSizePreset = false,
+                        hasUnsavedChanges = true,
+                        draftSaveStatus = clearedDraftSaveStatus(current.draftSaveStatus),
+                        error = if (clearLimitError) null else current.error,
+                        errorResId = if (clearLimitError) null else current.errorResId,
+                        errorArg = if (clearLimitError) null else current.errorArg,
+                    )
+                }
+                syncActiveStagedPaths(updatedAttachments)
+                onDraftContentMutated()
+            }
+    }
+
+    fun dismissImageSizeSheet() {
+        imageSizeComputationJob?.cancel()
+        val hadPending = pendingOverLimitImages.isNotEmpty()
+        val discardedPaths = mutableListOf<String>()
+        if (hadPending) {
+            val snapshot = pendingOverLimitImages.values.toList()
+            pendingOverLimitImages.clear()
+            for (pending in snapshot) {
+                val originalPath = pending.attachment.path
+                discardedPaths += originalPath
+                val record = compressibleImageRecords.remove(originalPath)
+                record?.variants?.values?.forEach { variant ->
+                    variantPathToOriginalPath.remove(variant.attachment.path)
+                    if (variant.attachment.path != originalPath) {
+                        discardedPaths += variant.attachment.path
+                        resizedVariantPaths.remove(variant.attachment.path)
+                    }
+                }
+                sessionStagedPaths.remove(originalPath)
+            }
+        }
+        _uiState.update { it.copy(imageSizeSheetState = null) }
+        if (discardedPaths.isNotEmpty()) {
+            viewModelScope.launch(NonCancellable + ioDispatcher) {
+                deletePartialStagingFiles(discardedPaths)
+                syncActiveStagedPaths(_uiState.value.attachments)
+            }
+        }
+    }
+
+    private fun evaluateOverLimitRecovery() {
+        imageSizeComputationJob?.cancel()
+        imageSizeComputationJob =
+            viewModelScope.launch {
+                val state = _uiState.value
+                val compressibleAttachments =
+                    state.regularAttachments.filter {
+                        ComposeImageCompressor.isCompressibleImageAttachment(it.filename, it.mimeType)
+                    }
+                val pendingSnapshot = pendingOverLimitImages.values.toList()
+                if (pendingSnapshot.isEmpty()) return@launch
+
+                val records = collectCompressibleRecords(compressibleAttachments, state.attachmentSizes, pendingSnapshot)
+                val nonCompressibleBytes = computeNonCompressibleBytes(state)
+                val exactOptions =
+                    withContext(ioDispatcher) {
+                        computeExactImageSizeOptions(
+                            records = records,
+                            nonCompressibleBytes = nonCompressibleBytes,
+                        )
+                    }
+                syncActiveStagedPaths(_uiState.value.attachments)
+
+                val recommended = findLargestFittingCompressedPreset(exactOptions)
+                if (recommended == null) {
+                    val oversizedNames = pendingSnapshot.map { it.attachment.filename }
+                    val pathsToDelete = mutableListOf<String>()
+                    for (pending in pendingSnapshot) {
+                        val originalPath = pending.attachment.path
+                        pendingOverLimitImages.remove(originalPath)
+                        pathsToDelete += originalPath
+                        val record = compressibleImageRecords.remove(originalPath)
+                        record?.variants?.values?.forEach { variant ->
+                            variantPathToOriginalPath.remove(variant.attachment.path)
+                            if (variant.attachment.path != originalPath) {
+                                pathsToDelete += variant.attachment.path
+                                resizedVariantPaths.remove(variant.attachment.path)
+                            }
+                        }
+                        sessionStagedPaths.remove(originalPath)
+                    }
+                    if (pathsToDelete.isNotEmpty()) {
+                        withContext(NonCancellable + ioDispatcher) {
+                            deletePartialStagingFiles(pathsToDelete)
+                            syncActiveStagedPaths(_uiState.value.attachments)
+                        }
+                    }
+                    val errorInfo =
+                        buildAttachmentError(
+                            rejectedOversized = oversizedNames,
+                            unreadableFilenames = emptyList(),
+                        )
+                    _uiState.update { current ->
+                        current.copy(
+                            imageSizeSheetState = null,
+                            error = errorInfo?.message ?: current.error,
+                            errorResId = errorInfo?.resId ?: current.errorResId,
+                            errorArg = errorInfo?.arg ?: current.errorArg,
+                        )
+                    }
+                    return@launch
+                }
+
+                _uiState.update { current ->
+                    current.copy(
+                        imageSizeSheetState =
+                            ComposeImageSizeSheetState(
+                                photoCount = records.size,
+                                selectedPreset = recommended,
+                                recommendedPreset = recommended,
+                                options = exactOptions,
+                                isOverLimitRecovery = true,
+                                isComputing = false,
+                            ),
+                    )
+                }
+            }
+    }
+
+    private fun registerCompressibleImageRecord(
+        attachment: OutgoingAttachment,
+        sizeBytes: Long,
+    ): CompressibleImageRecord {
+        val existingOriginalPath = variantPathToOriginalPath[attachment.path]
+        if (existingOriginalPath != null) {
+            compressibleImageRecords[existingOriginalPath]?.let { return it }
+        }
+        return compressibleImageRecords.computeIfAbsent(attachment.path) {
+            variantPathToOriginalPath[attachment.path] = attachment.path
+            CompressibleImageRecord(
+                originalAttachment = attachment,
+                originalSizeBytes = sizeBytes.coerceAtLeast(0L),
+            )
+        }
+    }
+
+    private fun collectCompressibleRecords(
+        compressibleAttachments: List<OutgoingAttachment>,
+        attachmentSizes: Map<String, Long>,
+        pendingImages: List<PendingOverLimitImage>,
+    ): List<CompressibleImageRecord> {
+        val result = ArrayList<CompressibleImageRecord>(compressibleAttachments.size + pendingImages.size)
+        val seen = HashSet<String>()
+        for (att in compressibleAttachments) {
+            val size = attachmentSizes[att.path] ?: resolveAttachmentSize(att.path)
+            val record = registerCompressibleImageRecord(att, size)
+            if (seen.add(record.originalAttachment.path)) {
+                result += record
+            }
+        }
+        for (pending in pendingImages) {
+            val record = registerCompressibleImageRecord(pending.attachment, pending.sizeBytes)
+            if (seen.add(record.originalAttachment.path)) {
+                result += record
+            }
+        }
+        return result
+    }
+
+    private fun computeNonCompressibleBytes(state: ComposeUiState): Long =
+        state.attachments
+            .filter { att ->
+                att.isInline || !ComposeImageCompressor.isCompressibleImageAttachment(att.filename, att.mimeType)
+            }.sumOf { state.attachmentSizes[it.path] ?: 0L }
+
+    private fun buildInitialImageSizeOptions(
+        records: List<CompressibleImageRecord>,
+        nonCompressibleBytes: Long,
+    ): List<ComposeImageSizeOption> =
+        ComposeImageSizePreset.entries.map { preset ->
+            if (preset == ComposeImageSizePreset.ACTUAL) {
+                val total = nonCompressibleBytes + records.sumOf { it.originalSizeBytes }
+                ComposeImageSizeOption(
+                    preset = preset,
+                    totalAttachmentBytes = total,
+                    isOverLimit = total > MAX_COMPOSE_ATTACHMENT_BYTES,
+                    isEstimated = false,
+                )
+            } else {
+                var allCached = true
+                var imagesTotal = 0L
+                for (record in records) {
+                    val cached = record.variants[preset]
+                    if (cached != null && File(cached.attachment.path).isFile) {
+                        imagesTotal += cached.sizeBytes
+                    } else {
+                        allCached = false
+                        imagesTotal +=
+                            ComposeImageCompressor.estimateCompressedSizeBytes(
+                                sourceFile = File(record.originalAttachment.path),
+                                originalSizeBytes = record.originalSizeBytes,
+                                preset = preset,
+                            )
+                    }
+                }
+                val total = nonCompressibleBytes + imagesTotal
+                ComposeImageSizeOption(
+                    preset = preset,
+                    totalAttachmentBytes = total,
+                    isOverLimit = total > MAX_COMPOSE_ATTACHMENT_BYTES,
+                    isEstimated = !allCached,
+                )
+            }
+        }
+
+    private suspend fun computeExactImageSizeOptions(
+        records: List<CompressibleImageRecord>,
+        nonCompressibleBytes: Long,
+    ): List<ComposeImageSizeOption> =
+        ComposeImageSizePreset.entries.map { preset ->
+            currentCoroutineContext().ensureActive()
+            val imagesTotal =
+                if (preset == ComposeImageSizePreset.ACTUAL) {
+                    records.sumOf { it.originalSizeBytes }
+                } else {
+                    records.sumOf { record ->
+                        currentCoroutineContext().ensureActive()
+                        getOrCreateVariant(record, preset).sizeBytes
+                    }
+                }
+            val total = nonCompressibleBytes + imagesTotal
+            ComposeImageSizeOption(
+                preset = preset,
+                totalAttachmentBytes = total,
+                isOverLimit = total > MAX_COMPOSE_ATTACHMENT_BYTES,
+                isEstimated = false,
+            )
+        }
+
+    private fun findLargestFittingCompressedPreset(options: List<ComposeImageSizeOption>): ComposeImageSizePreset? =
+        ComposeImageSizePreset.COMPRESSED_PRESETS.firstOrNull { preset ->
+            val opt = options.firstOrNull { it.preset == preset }
+            opt != null && !opt.isOverLimit
+        }
+
+    private suspend fun getOrCreateVariant(
+        record: CompressibleImageRecord,
+        preset: ComposeImageSizePreset,
+    ): VariantFile {
+        if (preset == ComposeImageSizePreset.ACTUAL) {
+            return VariantFile(record.originalAttachment, record.originalSizeBytes)
+        }
+        val cached = record.variants[preset]
+        if (cached != null && File(cached.attachment.path).isFile) {
+            return cached
+        }
+        val stagingRoot =
+            attachmentCacheDir
+                ?: File(System.getProperty("java.io.tmpdir"), ComposeAttachmentStaging.DIR_COMPOSE_STAGING)
+        val destDir = ComposeAttachmentStaging.resizedImagesDir(stagingRoot)
+        val coroutineContext = currentCoroutineContext()
+        val result =
+            ComposeImageCompressor.compressImageAttachment(
+                sourceFile = File(record.originalAttachment.path),
+                originalFilename = record.originalAttachment.filename,
+                originalMimeType = record.originalAttachment.mimeType,
+                originalSizeBytes = record.originalSizeBytes,
+                preset = preset,
+                destDir = destDir,
+                checkCancelled = { coroutineContext.ensureActive() },
+            )
+        val variantAttachment =
+            OutgoingAttachment(
+                path = result.file.absolutePath,
+                filename = result.filename,
+                mimeType = result.mimeType,
+                contentId = record.originalAttachment.contentId,
+                isInline = false,
+            )
+        val variant = VariantFile(attachment = variantAttachment, sizeBytes = result.sizeBytes)
+        record.variants[preset] = variant
+        variantPathToOriginalPath[variantAttachment.path] = record.originalAttachment.path
+        if (result.wasReencoded && variantAttachment.path != record.originalAttachment.path) {
+            resizedVariantPaths += variantAttachment.path
+            sessionStagedPaths += variantAttachment.path
+        }
+        return variant
+    }
+
+    private fun collectUnusedImageSizePaths(activeAttachments: List<OutgoingAttachment>): List<String> {
+        val activePaths = activeAttachments.map { it.path }.toSet()
+        val toDelete = LinkedHashSet<String>()
+        for (pending in pendingOverLimitImages.values) {
+            if (pending.attachment.path !in activePaths) {
+                toDelete += pending.attachment.path
+            }
+        }
+        for (record in compressibleImageRecords.values) {
+            if (record.originalAttachment.path !in activePaths &&
+                ComposeAttachmentStaging.isManagedPath(record.originalAttachment.path, attachmentCacheDir)
+            ) {
+                toDelete += record.originalAttachment.path
+            }
+            for (variant in record.variants.values) {
+                if (variant.attachment.path != record.originalAttachment.path &&
+                    variant.attachment.path !in activePaths
+                ) {
+                    toDelete += variant.attachment.path
+                }
+            }
+        }
+        for (resizedPath in resizedVariantPaths) {
+            if (resizedPath !in activePaths) {
+                toDelete += resizedPath
+            }
+        }
+        pendingOverLimitImages.clear()
+        compressibleImageRecords.clear()
+        variantPathToOriginalPath.clear()
+        resizedVariantPaths.clear()
+        return toDelete.toList()
     }
 
     fun removeAttachment(path: String) {
@@ -4999,10 +5580,19 @@ class ComposeViewModel(
         val pendingUndoPath =
             (_uiState.value.pendingUndo as? ComposeUndoAction.RemovedAttachment)?.attachment?.path
         val inFlightPaths = activeInFlightStagingPaths()
+        val imageSizeTrackedPaths =
+            buildList {
+                pendingOverLimitImages.values.forEach { add(it.attachment.path) }
+                compressibleImageRecords.values.forEach { record ->
+                    add(record.originalAttachment.path)
+                    record.variants.values.forEach { add(it.attachment.path) }
+                }
+            }
         val paths =
-            buildList(attachments.size + inFlightPaths.size + if (pendingUndoPath != null) 1 else 0) {
+            buildList(attachments.size + inFlightPaths.size + imageSizeTrackedPaths.size + if (pendingUndoPath != null) 1 else 0) {
                 attachments.forEach { add(it.path) }
                 addAll(inFlightPaths)
+                addAll(imageSizeTrackedPaths)
                 if (pendingUndoPath != null) {
                     add(pendingUndoPath)
                 }
@@ -5045,13 +5635,34 @@ class ComposeViewModel(
     }
 
     private suspend fun cleanupStagedAttachments(attachments: List<OutgoingAttachment>) {
-        val pathsToDelete = (sessionStagedPaths.toSet() + attachments.map { it.path }).toSet()
+        imageSizeComputationJob?.cancel()
+        imageSizeApplyJob?.cancel()
+        val imageVariantPathsToDelete =
+            buildSet {
+                addAll(resizedVariantPaths)
+                pendingOverLimitImages.values.forEach { add(it.attachment.path) }
+                compressibleImageRecords.values.forEach { record ->
+                    record.variants.values.forEach { variant ->
+                        if (variant.attachment.path != record.originalAttachment.path) {
+                            add(variant.attachment.path)
+                        }
+                    }
+                }
+            }
+        val originalRecordPaths = compressibleImageRecords.keys.toSet()
+        val pathsToDelete =
+            (sessionStagedPaths.toSet() + attachments.map { it.path } + originalRecordPaths + imageVariantPathsToDelete).toSet()
         val outboxPathsToDelete = snapshotAndClearOutboxStagedPaths()
         sessionStagedPaths.clear()
+        resizedVariantPaths.clear()
+        pendingOverLimitImages.clear()
+        compressibleImageRecords.clear()
+        variantPathToOriginalPath.clear()
         ComposeAttachmentStaging.clearActivePaths(sessionId)
         withContext(ioDispatcher) {
             ComposeAttachmentStaging.deleteManagedFiles(pathsToDelete, attachmentCacheDir)
             deleteOutboxStagedFiles(outboxPathsToDelete)
+            deletePartialStagingFiles(imageVariantPathsToDelete)
         }
     }
 
