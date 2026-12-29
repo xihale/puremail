@@ -1518,3 +1518,176 @@ fn batch_insert_50_messages_bounds_reminder_sql_statements() {
         unrelated_surfaced_sql.len()
     );
 }
+
+#[test]
+fn surface_due_reminders_skips_writer_when_none_due_and_uses_covering_index() {
+    let (store, _dir, inbox) = setup();
+
+    // Verify EXPLAIN QUERY PLAN for the read-first guard uses COVERING INDEX reminder_pending.
+    {
+        let connection = store.read();
+        let mut stmt = connection
+            .prepare(&format!(
+                "EXPLAIN QUERY PLAN {}",
+                crate::reminders::HAS_DUE_REMINDER_SQL
+            ))
+            .unwrap();
+        let plan: Vec<String> = stmt
+            .query_map([10_000_i64], |row| row.get::<_, String>(3))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap();
+        assert!(
+            plan.iter()
+                .any(|line| line.contains("COVERING INDEX reminder_pending")),
+            "expected COVERING INDEX reminder_pending in query plan, got: {plan:?}"
+        );
+        assert!(
+            !plan.iter().any(|line| line.contains("SCAN reminder")),
+            "read-first guard must not full-scan reminder, got: {plan:?}"
+        );
+    }
+
+    // With no reminders at all, neither surface_due_reminders nor surface_due_reminders_with_details
+    // should open a write transaction.
+    let writes_before = store.write_transaction_count();
+    let (surfaced, mailboxes) = store.surface_due_reminders(10_000).unwrap();
+    assert!(surfaced.is_empty());
+    assert!(mailboxes.is_empty());
+    assert_eq!(
+        store.write_transaction_count(),
+        writes_before,
+        "surface_due_reminders with no reminders must not acquire a write transaction"
+    );
+
+    let (details, snoozes, mailboxes) = store.surface_due_reminders_with_details(10_000).unwrap();
+    assert!(details.is_empty());
+    assert!(snoozes.is_empty());
+    assert!(mailboxes.is_empty());
+    assert_eq!(
+        store.write_transaction_count(),
+        writes_before,
+        "surface_due_reminders_with_details with no reminders must not acquire a write transaction"
+    );
+
+    // Schedule a future reminder (not yet due at t=10_000).
+    let target = thread_with(&store, "Subject 3");
+    store.set_reminder(target.latest.id, 20_000).unwrap();
+
+    let writes_after_set = store.write_transaction_count();
+    let (surfaced, mailboxes) = store.surface_due_reminders(10_000).unwrap();
+    assert!(surfaced.is_empty());
+    assert!(mailboxes.is_empty());
+    assert_eq!(
+        store.write_transaction_count(),
+        writes_after_set,
+        "surface_due_reminders with only future reminders must not acquire a write transaction"
+    );
+
+    let (details, snoozes, mailboxes) = store.surface_due_reminders_with_details(10_000).unwrap();
+    assert!(details.is_empty());
+    assert!(snoozes.is_empty());
+    assert!(mailboxes.is_empty());
+    assert_eq!(
+        store.write_transaction_count(),
+        writes_after_set,
+        "surface_due_reminders_with_details with only future reminders must not acquire a write transaction"
+    );
+
+    // Once due at t=20_000, a single write transaction surfaces the reminder.
+    let (due, snooze_ids, changed) = store.surface_due_reminders_with_details(20_000).unwrap();
+    assert_eq!(due.len(), 1);
+    assert_eq!(due[0].email_id, target.latest.id);
+    assert_eq!(snooze_ids, vec![target.latest.id]);
+    assert!(changed.contains(&inbox));
+    assert_eq!(
+        store.write_transaction_count(),
+        writes_after_set + 1,
+        "due reminder should enter exactly one write transaction"
+    );
+
+    // While the surfaced reminder is still unnotified, surface_due_reminders_with_details
+    // returns it via the read-only fast path without incrementing write_transaction_count.
+    let writes_after_surface = store.write_transaction_count();
+    let (retry_due, retry_snoozes, retry_changed) =
+        store.surface_due_reminders_with_details(21_000).unwrap();
+    assert_eq!(retry_due.len(), 1);
+    assert_eq!(retry_due[0].email_id, target.latest.id);
+    assert!(retry_snoozes.is_empty());
+    assert!(retry_changed.is_empty());
+    assert_eq!(
+        store.write_transaction_count(),
+        writes_after_surface,
+        "unnotified retry must stay on the read-only fast path"
+    );
+
+    // surface_due_reminders also stays on the read-only fast path.
+    let (surfaced, mailboxes) = store.surface_due_reminders(21_000).unwrap();
+    assert!(surfaced.is_empty());
+    assert!(mailboxes.is_empty());
+    assert_eq!(store.write_transaction_count(), writes_after_surface);
+
+    // After acknowledgment, surface_due_reminders_with_details returns empty without a write tx.
+    store
+        .acknowledge_reminder_notifications(&[target.latest.id], 22_000)
+        .unwrap();
+    let writes_after_ack = store.write_transaction_count();
+    let (empty, snoozes, changed) = store.surface_due_reminders_with_details(23_000).unwrap();
+    assert!(empty.is_empty());
+    assert!(snoozes.is_empty());
+    assert!(changed.is_empty());
+    assert_eq!(store.write_transaction_count(), writes_after_ack);
+}
+
+#[test]
+fn surface_due_reminders_does_not_block_behind_writer_lock_when_none_due() {
+    use std::sync::{Arc, Barrier};
+    use std::time::{Duration, Instant};
+
+    let (store, _dir, _inbox) = setup();
+    let target = thread_with(&store, "Subject 3");
+    store.set_reminder(target.latest.id, 50_000).unwrap();
+    let store = Arc::new(store);
+
+    let hold_duration = Duration::from_millis(150);
+    let barrier = Arc::new(Barrier::new(2));
+    let store_for_holder = Arc::clone(&store);
+    let barrier_for_holder = Arc::clone(&barrier);
+    let holder = std::thread::spawn(move || {
+        store_for_holder.with_writer_lock(|| {
+            barrier_for_holder.wait();
+            std::thread::sleep(hold_duration);
+        });
+    });
+
+    barrier.wait();
+    let writes_before = store.write_transaction_count();
+    let started = Instant::now();
+    let (surfaced, mailboxes) = store.surface_due_reminders(10_000).unwrap();
+    let plain_elapsed = started.elapsed();
+
+    let details_started = Instant::now();
+    let (details, snoozes, detail_mailboxes) =
+        store.surface_due_reminders_with_details(10_000).unwrap();
+    let details_elapsed = details_started.elapsed();
+    holder.join().unwrap();
+
+    assert!(surfaced.is_empty());
+    assert!(mailboxes.is_empty());
+    assert!(details.is_empty());
+    assert!(snoozes.is_empty());
+    assert!(detail_mailboxes.is_empty());
+    assert_eq!(store.write_transaction_count(), writes_before);
+
+    eprintln!(
+        "[bench] surface_due_reminders under 150ms Store::writer hold: plain={plain_elapsed:?}, with_details={details_elapsed:?}"
+    );
+    assert!(
+        plain_elapsed < Duration::from_millis(50),
+        "surface_due_reminders blocked behind writer lock: {plain_elapsed:?}"
+    );
+    assert!(
+        details_elapsed < Duration::from_millis(50),
+        "surface_due_reminders_with_details blocked behind writer lock: {details_elapsed:?}"
+    );
+}

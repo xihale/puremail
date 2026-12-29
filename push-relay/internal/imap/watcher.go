@@ -27,14 +27,19 @@ import (
 )
 
 const (
-	defaultIdleRefresh  = 30 * time.Second // Keeps QQ Mail IDLE alive & guarantees <=30s catch-up
-	defaultPollInterval = 15 * time.Second // Fallback poll interval when server lacks IDLE
-	dialTimeout         = 15 * time.Second
-	stepTimeout         = 20 * time.Second
-	initialBackoff      = 2 * time.Second
-	maxBackoff          = 60 * time.Second
-	maxConcurrentWakeup = 4
+	defaultIdleRefresh      = 10 * time.Minute // Well below RFC 2177 Section 2's 29-minute IDLE refresh limit
+	defaultShortIdleRefresh = 30 * time.Second // Keeps QQ Mail IDLE alive & guarantees <=30s catch-up
+	// DefaultShortIdleRefresh is the default IDLE refresh ceiling for short-refresh hosts such as QQ Mail.
+	DefaultShortIdleRefresh = defaultShortIdleRefresh
+	defaultPollInterval     = 15 * time.Second // Fallback poll interval when server lacks IDLE
+	dialTimeout             = 15 * time.Second
+	stepTimeout             = 20 * time.Second
+	initialBackoff          = 2 * time.Second
+	maxBackoff              = 60 * time.Second
+	maxConcurrentWakeup     = 4
 )
+
+var defaultShortIdleHosts = []string{"qq.com", "foxmail.com"}
 
 var (
 	imapNetDialer = &net.Dialer{
@@ -106,13 +111,15 @@ type AccountWatcher interface {
 // strict greeting synchronization, hard command watchdogs, optional SOCKS5/HTTP proxy,
 // and automatic NOOP+STATUS fallback.
 type IDLEWatcher struct {
-	IdleRefresh    time.Duration
-	PollInterval   time.Duration
-	InitialBackoff time.Duration
-	MaxBackoff     time.Duration
-	DebugWriter    io.Writer
-	Proxy          ProxyConfig
-	RandFloat64    func() float64 // optional [0.0, 1.0) random source for tests; defaults to math/rand/v2.Float64
+	IdleRefresh      time.Duration
+	ShortIdleRefresh time.Duration
+	ShortIdleHosts   []string
+	PollInterval     time.Duration
+	InitialBackoff   time.Duration
+	MaxBackoff       time.Duration
+	DebugWriter      io.Writer
+	Proxy            ProxyConfig
+	RandFloat64      func() float64 // optional [0.0, 1.0) random source for tests; defaults to math/rand/v2.Float64
 
 	// sessionFunc optionally overrides runSession in unit tests.
 	sessionFunc func(
@@ -205,6 +212,51 @@ func validateTLSMode(mode string) (string, error) {
 	}
 }
 
+// isShortIdleHost reports whether host matches the built-in short-refresh host list
+// (qq.com, foxmail.com) or any operator-configured ShortIdleHosts pattern.
+func (w IDLEWatcher) isShortIdleHost(host string) bool {
+	normalized := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
+	if normalized == "" {
+		return false
+	}
+	for _, pat := range defaultShortIdleHosts {
+		if hostMatchesPattern(normalized, pat) {
+			return true
+		}
+	}
+	for _, raw := range w.ShortIdleHosts {
+		for _, pat := range splitHostPatterns(raw) {
+			if hostMatchesPattern(normalized, pat) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// resolveIdleRefresh selects the IDLE refresh ceiling for host.
+// When a caller sets an explicit positive IdleRefresh without ShortIdleRefresh or
+// ShortIdleHosts overrides, that explicit IdleRefresh is preserved for all hosts.
+// Otherwise, hosts matching defaultShortIdleHosts or ShortIdleHosts use the short
+// refresh interval (default 30s) and standard RFC 2177 hosts use the standard
+// refresh interval (default 10m).
+func (w IDLEWatcher) resolveIdleRefresh(host string) time.Duration {
+	if w.IdleRefresh > 0 && w.ShortIdleRefresh <= 0 && len(w.ShortIdleHosts) == 0 {
+		return w.IdleRefresh
+	}
+	standard := w.IdleRefresh
+	if standard <= 0 {
+		standard = defaultIdleRefresh
+	}
+	if w.isShortIdleHost(host) {
+		if w.ShortIdleRefresh > 0 {
+			return w.ShortIdleRefresh
+		}
+		return min(defaultShortIdleRefresh, standard)
+	}
+	return standard
+}
+
 // Watch connects to the IMAP server, waits for the greeting, logs in, checks post-auth
 // capabilities, enters IDLE (or 15s NOOP+STATUS polling if IDLE is unsupported), and
 // reconnects with exponential backoff until ctx is canceled.
@@ -228,10 +280,7 @@ func (w IDLEWatcher) Watch(ctx context.Context, spec AccountSpec, onWakeup Wakeu
 			port = 993
 		}
 	}
-	refreshInterval := w.IdleRefresh
-	if refreshInterval <= 0 {
-		refreshInterval = defaultIdleRefresh
-	}
+	refreshInterval := w.resolveIdleRefresh(spec.Host)
 	pollInterval := w.PollInterval
 	if pollInterval <= 0 {
 		pollInterval = defaultPollInterval
