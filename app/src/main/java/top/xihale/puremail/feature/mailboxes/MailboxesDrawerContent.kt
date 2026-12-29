@@ -98,6 +98,7 @@ import top.xihale.puremail.ui.icons.StarOutline
 import top.xihale.puremail.ui.icons.Sync
 import top.xihale.puremail.ui.icons.WarningAmber
 import top.xihale.puremail.ui.motion.PureMailMotion
+import top.xihale.puremail.util.sortCustomFoldersForTree
 
 /**
  * Material 3 Expressive Navigation Drawer listing Unified Inbox, collapsible
@@ -1039,33 +1040,5 @@ private fun sortMailboxesForTree(mailboxes: List<Mailbox>): List<Mailbox> {
     val custom = mailboxes.filter { it.role == null }
     if (custom.isEmpty()) return system
 
-    val customById = custom.associateBy { it.id }
-    val childrenByParent =
-        custom.groupBy { mb ->
-            mb.parentId?.takeIf { it in customById }
-        }
-    val orderedCustom = ArrayList<Mailbox>(custom.size)
-    val visited = HashSet<String>(custom.size)
-
-    fun visit(parentId: String?) {
-        val children =
-            childrenByParent[parentId]
-                .orEmpty()
-                .sortedBy { it.name.lowercase() }
-        for (child in children) {
-            if (visited.add(child.id)) {
-                orderedCustom += child
-                visit(child.id)
-            }
-        }
-    }
-
-    visit(null)
-    // Append any remaining folders in case of unexpected parent cycles.
-    custom
-        .filter { it.id !in visited }
-        .sortedBy { it.name.lowercase() }
-        .forEach { orderedCustom += it }
-
-    return system + orderedCustom
+    return system + sortCustomFoldersForTree(custom)
 }
