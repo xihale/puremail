@@ -198,6 +198,17 @@
         </receiver>
 
         <!-- Jetpack Glance Home Screen Inbox Widget -->
+        <activity
+            android:name=".widget.PureMailWidgetConfigActivity"
+            android:exported="true"
+            android:label="@string/widget_config_title"
+            android:theme="@style/Theme.PureMail"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
+
         <receiver
             android:name=".widget.PureMailInboxWidgetReceiver"
             android:exported="true"

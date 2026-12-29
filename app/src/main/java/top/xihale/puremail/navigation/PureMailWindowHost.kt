@@ -40,6 +40,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import top.xihale.puremail.core.ThreadScope
 import top.xihale.puremail.data.AppContainer
 import top.xihale.puremail.data.BootState
 import top.xihale.puremail.data.ThemePreference
@@ -71,6 +72,7 @@ object RouteLaunchState {
     var pendingComposePrefill: ComposeInitialParams? = null
 
     val pendingUndoSendReopen = MutableStateFlow<ComposeInitialParams?>(null)
+    val pendingMailboxScope = MutableStateFlow<ThreadScope?>(null)
 
     private val threadQueuesLock = Any()
     private val threadQueues =

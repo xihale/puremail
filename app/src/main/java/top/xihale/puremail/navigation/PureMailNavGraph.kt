@@ -37,6 +37,7 @@ import top.xihale.puremail.core.Category
 import top.xihale.puremail.core.InboxListItem
 import top.xihale.puremail.core.InboxRuleRunResult
 import top.xihale.puremail.core.OutgoingAttachment
+import top.xihale.puremail.core.ThreadScope
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SecretStore
 import top.xihale.puremail.data.SettingsRepository
@@ -289,7 +290,10 @@ sealed interface AppLaunchAction {
         val mailboxId: String? = null,
     ) : AppLaunchAction
 
-    data object OpenInbox : AppLaunchAction
+    data class OpenInbox(
+        val mailboxId: String? = null,
+        val accountId: String? = null,
+    ) : AppLaunchAction
 
     data object OpenOutbox : AppLaunchAction
 }
@@ -528,8 +532,18 @@ fun PureMailNavHost(
                 }
             }
 
-            AppLaunchAction.OpenInbox -> {
+            is AppLaunchAction.OpenInbox -> {
                 if (mailRepository.accounts.value.isNotEmpty()) {
+                    val targetMailboxId =
+                        action.mailboxId
+                            ?.takeIf { id -> mailRepository.mailboxes.value.any { it.id == id } }
+                    val targetScope =
+                        if (targetMailboxId != null) {
+                            ThreadScope.Mailbox(targetMailboxId)
+                        } else {
+                            ThreadScope.Unified
+                        }
+                    RouteLaunchState.pendingMailboxScope.value = targetScope
                     resetToRoot()
                 }
             }
