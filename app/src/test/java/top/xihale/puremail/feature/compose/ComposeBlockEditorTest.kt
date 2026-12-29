@@ -859,6 +859,207 @@ class ComposeBlockEditorTest {
             cacheDir.deleteRecursively()
         }
 
+    @Test
+    fun `insertInlinePhotoUris does not create staging directory on main thread before ioDispatcher runs`() =
+        runTest(testDispatcher) {
+            val cacheDir = createTempDirectory("compose-inline-no-main-mkdirs").toFile()
+            val photoFile = createTempPng(cacheDir, "lazy-dir.png")
+            val inlineDir = File(cacheDir, ComposeAttachmentStaging.SUBDIR_INLINE_IMAGES)
+            assertFalse("inline-images dir must not exist before test", inlineDir.exists())
+
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settings = InMemorySettingsRepository(UserSettings())
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+            repo.boot()
+            advanceUntilIdle()
+
+            val vm =
+                ComposeViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    initialParams = ComposeInitialParams(mode = ComposeMode.NEW),
+                    savedStateHandle = SavedStateHandle(),
+                    attachmentCacheDir = cacheDir,
+                    ioDispatcher = testDispatcher,
+                    attachmentUriReader = fakePhotoUriReader(photoFile),
+                )
+            advanceUntilIdle()
+
+            vm.insertInlinePhotoUris(listOf(Uri.fromFile(photoFile)))
+
+            // Immediately after insertInlinePhotoUris returns (before ioDispatcher runs),
+            // zero filesystem mkdirs() calls may have occurred on the calling main thread.
+            assertFalse(
+                "insertInlinePhotoUris must not call mkdirs() synchronously on the main thread",
+                inlineDir.exists(),
+            )
+
+            advanceUntilIdle()
+
+            assertTrue("inline-images dir should be created on ioDispatcher", inlineDir.exists())
+            assertEquals(1, vm.uiState.value.inlineAttachments.size)
+
+            cacheDir.deleteRecursively()
+        }
+
+    @Test
+    fun `insertInlinePhotoUris preserves exact input URI order under varying per-photo delays`() =
+        runTest(testDispatcher) {
+            val cacheDir = createTempDirectory("compose-inline-order").toFile()
+            val files =
+                listOf("first.png", "second.png", "third.png", "fourth.png").map { name ->
+                    createTempPng(cacheDir, name)
+                }
+            val delaysMs =
+                mapOf(
+                    "first.png" to 120L,
+                    "second.png" to 60L,
+                    "third.png" to 10L,
+                    "fourth.png" to 80L,
+                )
+            val reader =
+                object : ComposeAttachmentUriReader {
+                    override fun queryMetadata(uri: Uri): PickedAttachmentMetadata {
+                        val file = File(uri.path!!)
+                        Thread.sleep(delaysMs[file.name] ?: 0L)
+                        return PickedAttachmentMetadata(
+                            filename = file.name,
+                            mimeType = "image/png",
+                            declaredSizeBytes = file.length(),
+                        )
+                    }
+
+                    override fun openInputStream(uri: Uri): InputStream = File(uri.path!!).inputStream()
+                }
+
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settings = InMemorySettingsRepository(UserSettings())
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+            repo.boot()
+            advanceUntilIdle()
+
+            val vm =
+                ComposeViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    initialParams = ComposeInitialParams(mode = ComposeMode.NEW),
+                    savedStateHandle = SavedStateHandle(),
+                    attachmentCacheDir = cacheDir,
+                    ioDispatcher = Dispatchers.IO,
+                    attachmentUriReader = reader,
+                )
+            advanceUntilIdle()
+
+            vm.insertInlinePhotoUris(files.map { Uri.fromFile(it) })
+            val deadline = System.currentTimeMillis() + 5_000L
+            while (vm.uiState.value.hasPendingInlineImages && System.currentTimeMillis() < deadline) {
+                runCurrent()
+                Thread.sleep(10L)
+            }
+            advanceUntilIdle()
+
+            val imageBlocks =
+                vm.uiState.value.blocks
+                    .filterIsInstance<ComposeBlock.InlineImage>()
+            assertEquals(
+                listOf("first.png", "second.png", "third.png", "fourth.png"),
+                imageBlocks.map { it.filename },
+            )
+
+            cacheDir.deleteRecursively()
+        }
+
+    @Test
+    fun `insertInlinePhotoUris rejects excess photos in deterministic URI order and deletes rejected staged files`() =
+        runTest(testDispatcher) {
+            val cacheDir = createTempDirectory("compose-inline-budget-order").toFile()
+            val photo0 = createTempPng(cacheDir, "first.png")
+            val photo1 = createTempPng(cacheDir, "second.png")
+            val photo2 = createTempPng(cacheDir, "third.png")
+            val existingFile = File(cacheDir, "existing.bin").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+
+            // Earlier photos take longer to stage than later photos, yet budget must be
+            // allocated strictly in selection order (first.png and second.png fit, third.png rejected).
+            val delaysMs =
+                mapOf(
+                    "first.png" to 120L,
+                    "second.png" to 40L,
+                    "third.png" to 5L,
+                )
+            val reader =
+                object : ComposeAttachmentUriReader {
+                    override fun queryMetadata(uri: Uri): PickedAttachmentMetadata {
+                        val file = File(uri.path!!)
+                        Thread.sleep(delaysMs[file.name] ?: 0L)
+                        return PickedAttachmentMetadata(
+                            filename = file.name,
+                            mimeType = "image/png",
+                            declaredSizeBytes = file.length(),
+                        )
+                    }
+
+                    override fun openInputStream(uri: Uri): InputStream = File(uri.path!!).inputStream()
+                }
+
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settings = InMemorySettingsRepository(UserSettings())
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+            repo.boot()
+            advanceUntilIdle()
+
+            val vm =
+                ComposeViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    initialParams = ComposeInitialParams(mode = ComposeMode.NEW),
+                    savedStateHandle = SavedStateHandle(),
+                    attachmentCacheDir = cacheDir,
+                    ioDispatcher = Dispatchers.IO,
+                    attachmentUriReader = reader,
+                )
+            advanceUntilIdle()
+
+            val budgetForTwo = TINY_PNG_BYTES.size.toLong() * 2L
+            vm.addAttachments(
+                newAttachments =
+                    listOf(
+                        OutgoingAttachment(
+                            path = existingFile.absolutePath,
+                            filename = "existing.bin",
+                            mimeType = "application/octet-stream",
+                        ),
+                    ),
+                knownSizes = mapOf(existingFile.absolutePath to (MAX_COMPOSE_ATTACHMENT_BYTES - budgetForTwo)),
+            )
+
+            vm.insertInlinePhotoUris(listOf(Uri.fromFile(photo0), Uri.fromFile(photo1), Uri.fromFile(photo2)))
+            val deadline = System.currentTimeMillis() + 5_000L
+            while (vm.uiState.value.hasPendingInlineImages && System.currentTimeMillis() < deadline) {
+                runCurrent()
+                Thread.sleep(10L)
+            }
+            advanceUntilIdle()
+
+            val finalState = vm.uiState.value
+            val accepted = finalState.blocks.filterIsInstance<ComposeBlock.InlineImage>()
+            assertEquals(listOf("first.png", "second.png"), accepted.map { it.filename })
+            assertTrue(finalState.error != null || finalState.errorResId != null)
+            assertTrue(
+                "Expected rejected filename third.png to be reported in error",
+                finalState.error.orEmpty().contains("third.png") || finalState.errorArg.orEmpty().contains("third.png"),
+            )
+
+            val stagedFiles =
+                ComposeAttachmentStaging
+                    .inlineImagesDir(cacheDir)
+                    .listFiles()
+                    .orEmpty()
+            assertEquals("Rejected third.png staged file must be deleted from disk", 2, stagedFiles.size)
+            assertFalse(stagedFiles.any { it.name.contains("third.png") })
+
+            cacheDir.deleteRecursively()
+        }
+
     companion object {
         // Minimal valid 1x1 transparent PNG
         private val TINY_PNG_BYTES: ByteArray =
