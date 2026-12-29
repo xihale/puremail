@@ -164,6 +164,7 @@ import top.xihale.puremail.ui.components.ErrorState
 import top.xihale.puremail.ui.components.ExpressiveLoadingIndicator
 import top.xihale.puremail.ui.components.FullScreenExpressiveLoading
 import top.xihale.puremail.ui.components.InlineErrorBanner
+import top.xihale.puremail.ui.components.PermanentDeleteConfirmationDialog
 import top.xihale.puremail.ui.components.PureMailSnackbarHost
 import top.xihale.puremail.ui.components.StationeryDialog
 import top.xihale.puremail.ui.components.StationeryIconBadgeShape
@@ -1104,6 +1105,11 @@ fun MailboxScreen(
                                                             onOpenAttachment = onOpenAttachment,
                                                             onShowAttachments = onPinnedRowShowAttachments,
                                                             onCopyVerificationCode = onCopyVerificationCode,
+                                                            isPermanentDelete =
+                                                                viewModel.willDeletePermanently(
+                                                                    mailboxId = thread.mailboxId,
+                                                                    mailboxesSnapshot = mailboxes,
+                                                                ),
                                                         )
                                                     }
                                                 }
@@ -1274,6 +1280,11 @@ fun MailboxScreen(
                                                                 onReschedule = onRowReschedule,
                                                                 onUnsnooze = onRowUnsnooze,
                                                                 onSwipeAction = onRowSwipeAction,
+                                                                isPermanentDelete =
+                                                                    viewModel.willDeletePermanently(
+                                                                        mailboxId = thread.mailboxId,
+                                                                        mailboxesSnapshot = mailboxes,
+                                                                    ),
                                                             )
                                                         }
                                                     } else {
@@ -1304,6 +1315,11 @@ fun MailboxScreen(
                                                             onShowAttachments = onRowShowAttachments,
                                                             onCopyVerificationCode = onCopyVerificationCode,
                                                             modifier = itemModifier,
+                                                            isPermanentDelete =
+                                                                viewModel.willDeletePermanently(
+                                                                    mailboxId = thread.mailboxId,
+                                                                    mailboxesSnapshot = mailboxes,
+                                                                ),
                                                         )
                                                     }
                                                 }
@@ -1420,6 +1436,11 @@ fun MailboxScreen(
                                                                     fadeOutSpec = null,
                                                                 )
                                                             },
+                                                        isPermanentDelete =
+                                                            viewModel.permanentDeleteReasonForThreads(
+                                                                threads = item.threads,
+                                                                mailboxesSnapshot = mailboxes,
+                                                            ) != null,
                                                     )
                                                 }
                                             }
@@ -1639,6 +1660,12 @@ fun MailboxScreen(
                                 ) {
                                     Icon(Icons.Outlined.Archive, contentDescription = stringResource(R.string.inbox_action_archive))
                                 }
+                                val isSelectionPermanentDelete =
+                                    remember(uiState.selectedThreadKeys, uiState.allVisibleThreads, mailboxes) {
+                                        val selected =
+                                            uiState.allVisibleThreads.filter { it.key in uiState.selectedThreadKeys }
+                                        viewModel.permanentDeleteReasonForThreads(selected, mailboxes) != null
+                                    }
                                 IconButton(
                                     onClick = {
                                         haptics.reject()
@@ -1651,7 +1678,17 @@ fun MailboxScreen(
                                         }
                                     },
                                 ) {
-                                    Icon(Icons.Outlined.DeleteOutline, contentDescription = stringResource(R.string.inbox_action_delete))
+                                    Icon(
+                                        Icons.Outlined.DeleteOutline,
+                                        contentDescription =
+                                            stringResource(
+                                                if (isSelectionPermanentDelete) {
+                                                    R.string.delete_forever_action
+                                                } else {
+                                                    R.string.inbox_action_delete
+                                                },
+                                            ),
+                                    )
                                 }
                                 IconButton(
                                     onClick = {
@@ -2074,6 +2111,33 @@ fun MailboxScreen(
                     Text(text = stringResource(R.string.common_cancel))
                 }
             },
+        )
+    }
+
+    uiState.pendingPermanentDelete?.let { pending ->
+        PermanentDeleteConfirmationDialog(
+            count = pending.threads.size,
+            reason = pending.reason,
+            onConfirm = {
+                haptics.confirm()
+                val activeThread = activeDetailTarget as? DetailPaneTarget.Thread
+                if (activeThread != null &&
+                    pending.threads.any {
+                        it.threadId == activeThread.threadId && it.mailboxId == activeThread.mailboxId
+                    }
+                ) {
+                    lastAutoAdvancedFromTarget = null
+                    onClearDetail()
+                }
+                viewModel.confirmPermanentDelete { count ->
+                    if (count == 1) {
+                        resources.getString(R.string.delete_forever_snackbar_single)
+                    } else {
+                        resources.getQuantityString(R.plurals.delete_forever_snackbar_count, count, count)
+                    }
+                }
+            },
+            onDismiss = viewModel::dismissPermanentDeleteDialog,
         )
     }
 
@@ -2794,6 +2858,14 @@ internal fun moveUndoMessage(
                 resources.getString(R.string.inbox_undo_moved_to_trash)
             } else {
                 resources.getQuantityString(R.plurals.inbox_undo_moved_to_trash_count, count, count)
+            }
+        }
+
+        Destination.PermanentDelete -> {
+            if (count == 1) {
+                resources.getString(R.string.delete_forever_snackbar_single)
+            } else {
+                resources.getQuantityString(R.plurals.delete_forever_snackbar_count, count, count)
             }
         }
 

@@ -1881,4 +1881,102 @@ class MailRepositoryTest {
             assertFalse(settings.settings.value.backgroundSyncEnabled)
             assertEquals(3, reconcileCount)
         }
+
+    @Test
+    fun `permanentDeleteReason identifies Trash, Junk, and Trash-less accounts`() =
+        runTest {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val undo = UndoManager(backgroundScope)
+            val repo =
+                MailRepository(
+                    gateway = gateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = InMemorySettingsRepository(),
+                    undoManager = undo,
+                    scope = backgroundScope,
+                )
+            repo.boot(prefetchUi = false)
+
+            val allMailboxes = repo.mailboxes.value
+            val inbox = allMailboxes.first { it.role == MailboxRole.INBOX }
+            val trash = allMailboxes.first { it.accountId == inbox.accountId && it.role == MailboxRole.TRASH }
+            val junk = allMailboxes.first { it.accountId == inbox.accountId && it.role == MailboxRole.JUNK }
+
+            assertNull(repo.permanentDeleteReason(inbox.id))
+            assertFalse(repo.willDeletePermanently(inbox.id))
+            assertEquals(PermanentDeleteReason.TRASH_OR_JUNK, repo.permanentDeleteReason(trash.id))
+            assertEquals(PermanentDeleteReason.TRASH_OR_JUNK, repo.permanentDeleteReason(junk.id))
+            assertTrue(repo.willDeletePermanently(trash.id))
+
+            val withoutTrashSnapshot = allMailboxes.filterNot { it.accountId == inbox.accountId && it.role == MailboxRole.TRASH }
+            assertEquals(
+                PermanentDeleteReason.NO_TRASH_MAILBOX,
+                repo.permanentDeleteReason(inbox.id, withoutTrashSnapshot),
+            )
+            assertTrue(repo.willDeletePermanently(inbox.id, withoutTrashSnapshot))
+            assertEquals(
+                PermanentDeleteReason.NO_TRASH_MAILBOX,
+                repo.permanentDeleteReasonForMailboxes(listOf(trash.id, inbox.id), withoutTrashSnapshot),
+            )
+        }
+
+    @Test
+    fun `permanent delete emits brief non-undoable snackbar and rejects unconfirmed Trash expunge`() =
+        runTest {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val undo = UndoManager(backgroundScope)
+            val repo =
+                MailRepository(
+                    gateway = gateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = InMemorySettingsRepository(),
+                    undoManager = undo,
+                    scope = backgroundScope,
+                )
+            repo.boot(prefetchUi = false)
+
+            val inbox = repo.mailboxes.value.first { it.role == MailboxRole.INBOX }
+            val trash = repo.mailboxes.value.first { it.accountId == inbox.accountId && it.role == MailboxRole.TRASH }
+            val threads = gateway.listThreads(ThreadScope.Mailbox(inbox.id)).threads
+            val first = threads[0]
+            val second = threads[1]
+
+            // Move both to Trash first.
+            repo.moveThreadWithUndo(inbox.id, first.threadId, Destination.Trash, undoMessage = "Moved to Trash")
+            repo.moveThreadWithUndo(inbox.id, second.threadId, Destination.Trash, undoMessage = "Moved to Trash")
+
+            // Unconfirmed Destination.Trash from Trash must be rejected by the gateway.
+            val trashThreads = gateway.listThreads(ThreadScope.Mailbox(trash.id)).threads
+            assertTrue(
+                runCatching {
+                    repo.moveThreadWithUndo(trash.id, trashThreads.first().threadId, Destination.Trash)
+                }.isFailure,
+            )
+
+            // Confirmed Destination.PermanentDelete expunges and emits a non-undoable snackbar.
+            val relocation =
+                repo.moveThreadWithUndo(
+                    mailboxId = trash.id,
+                    threadId = trashThreads.first().threadId,
+                    destination = Destination.PermanentDelete,
+                    undoMessage = "Deleted forever",
+                )
+            assertNull(relocation.targetMailboxId)
+            assertEquals("Deleted forever", undo.activeEntry.value?.message)
+            assertNull(undo.activeEntry.value?.actionLabel)
+            assertFalse(undo.undo())
+
+            // Batch permanent delete also emits non-undoable snackbar.
+            val remainingTrash = gateway.listThreads(ThreadScope.Mailbox(trash.id)).threads
+            val batchRelocations =
+                repo.moveThreadsWithUndo(
+                    threads = remainingTrash,
+                    destination = Destination.PermanentDelete,
+                    undoMessage = "1 conversation deleted forever",
+                )
+            assertTrue(batchRelocations.all { it.targetMailboxId == null })
+            assertEquals("1 conversation deleted forever", undo.activeEntry.value?.message)
+            assertNull(undo.activeEntry.value?.actionLabel)
+            assertFalse(undo.undo())
+        }
 }

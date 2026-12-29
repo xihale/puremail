@@ -148,6 +148,7 @@ import top.xihale.puremail.ui.components.AdaptiveReaderMaxWidth
 import top.xihale.puremail.ui.components.ErrorState
 import top.xihale.puremail.ui.components.ExpressiveLoadingIndicator
 import top.xihale.puremail.ui.components.FullScreenExpressiveLoading
+import top.xihale.puremail.ui.components.PermanentDeleteConfirmationDialog
 import top.xihale.puremail.ui.components.PureMailSnackbarHost
 import top.xihale.puremail.ui.components.SemanticToggleRow
 import top.xihale.puremail.ui.components.StationeryDialog
@@ -251,6 +252,10 @@ fun ThreadScreen(
     val isInJunkMailbox =
         remember(mailboxes, mailboxId) {
             mailboxes.firstOrNull { it.id == mailboxId }?.role == MailboxRole.JUNK
+        }
+    val isPermanentDelete =
+        remember(mailboxes, mailboxId) {
+            viewModel.willDeletePermanently(mailboxes)
         }
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     var overflowExpanded by remember { mutableStateOf(false) }
@@ -419,10 +424,19 @@ fun ThreadScreen(
                     }
                     IconButton(
                         onClick = {
-                            viewModel.delete(resources.getString(R.string.inbox_undo_moved_to_trash))
+                            viewModel.delete(
+                                undoMessage = resources.getString(R.string.inbox_undo_moved_to_trash),
+                                permanentDeletedMessage = resources.getString(R.string.delete_forever_snackbar_single),
+                            )
                         },
                     ) {
-                        Icon(Icons.Outlined.DeleteOutline, contentDescription = stringResource(R.string.thread_cd_delete))
+                        Icon(
+                            Icons.Outlined.DeleteOutline,
+                            contentDescription =
+                                stringResource(
+                                    if (isPermanentDelete) R.string.delete_forever_action else R.string.thread_cd_delete,
+                                ),
+                        )
                     }
                     IconButton(onClick = viewModel::markUnread) {
                         Icon(Icons.Outlined.MarkEmailUnread, contentDescription = stringResource(R.string.thread_cd_mark_unread))
@@ -968,6 +982,20 @@ fun ThreadScreen(
         null -> {
             Unit
         }
+    }
+
+    val pendingPermanentDeleteReason = uiState.pendingPermanentDeleteReason
+    if (pendingPermanentDeleteReason != null) {
+        PermanentDeleteConfirmationDialog(
+            count = 1,
+            reason = pendingPermanentDeleteReason,
+            onConfirm = {
+                viewModel.confirmPermanentDelete(
+                    deletedMessage = resources.getString(R.string.delete_forever_snackbar_single),
+                )
+            },
+            onDismiss = viewModel::dismissPermanentDeleteDialog,
+        )
     }
 
     val pendingUnblock = uiState.pendingNotSpamUnblockTarget

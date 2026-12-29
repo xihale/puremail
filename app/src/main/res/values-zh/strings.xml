@@ -1359,6 +1359,13 @@
     <string name="mailbox_empty_trash_confirm">清空废纸篓</string>
     <string name="mailbox_empty_spam_confirm">清空垃圾邮件</string>
     <string name="mailbox_error_empty">无法清空文件夹</string>
+
+    <!-- Permanent Delete Confirmation -->
+    <string name="delete_forever_action">永久删除</string>
+    <string name="delete_forever_dialog_title">永久删除？</string>
+    <string name="delete_forever_dialog_message_single">此会话将被永久删除，且无法撤销。</string>
+    <string name="delete_forever_dialog_message_no_trash_single">此账号没有废纸篓文件夹。此会话将被永久删除，且无法撤销。</string>
+    <string name="delete_forever_snackbar_single">已永久删除</string>
     <string name="compose_queued_snackbar">正在发送…</string>
     <string name="compose_schedule_send_options">定时发送选项</string>
     <string name="schedule_send_title">定时发送</string>
@@ -1484,6 +1491,15 @@
     </plurals>
     <plurals name="inbox_undo_moved_to_trash_count">
         <item quantity="other">已将 %1$d 封会话移至回收站</item>
+    </plurals>
+    <plurals name="delete_forever_dialog_message_count">
+        <item quantity="other">%1$d 封会话将被永久删除，且无法撤销。</item>
+    </plurals>
+    <plurals name="delete_forever_dialog_message_no_trash_count">
+        <item quantity="other">此账号没有废纸篓文件夹。%1$d 封会话将被永久删除，且无法撤销。</item>
+    </plurals>
+    <plurals name="delete_forever_snackbar_count">
+        <item quantity="other">已永久删除 %1$d 封会话</item>
     </plurals>
     <plurals name="notif_burst_summary_text">
         <item quantity="other">%1$d 条更新 · %2$s</item>

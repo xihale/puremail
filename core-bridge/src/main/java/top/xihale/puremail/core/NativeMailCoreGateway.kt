@@ -1348,6 +1348,7 @@ private fun Destination.toFfi(): FfiDestination =
         Destination.Archive -> FfiDestination.Archive
         Destination.Junk -> FfiDestination.Junk
         Destination.Trash -> FfiDestination.Trash
+        Destination.PermanentDelete -> FfiDestination.PermanentDelete
     }
 
 private fun EmailMove.toFfi(): FfiEmailMove =

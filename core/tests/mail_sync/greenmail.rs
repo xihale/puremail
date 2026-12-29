@@ -235,7 +235,7 @@ async fn sends_syncs_reads_and_acts_on_a_real_server() {
         .move_thread(
             thread.mailbox_id,
             thread.thread_id,
-            Destination::Trash,
+            Destination::PermanentDelete,
             Duration::ZERO,
         )
         .unwrap();
@@ -288,7 +288,7 @@ async fn deleting_an_unopened_thread_removes_it_from_the_server() {
         .move_thread(
             thread.mailbox_id,
             thread.thread_id,
-            Destination::Trash,
+            Destination::PermanentDelete,
             Duration::ZERO,
         )
         .unwrap();

@@ -141,6 +141,15 @@ data class DraftSavedEvent(
 )
 
 /**
+ * Reason why deleting a thread from a given mailbox will permanently expunge it
+ * rather than moving it to a Trash folder.
+ */
+enum class PermanentDeleteReason {
+    TRASH_OR_JUNK,
+    NO_TRASH_MAILBOX,
+}
+
+/**
  * Reactive single source of truth over [MailCoreGateway], [SecretStore],
  * [SettingsRepository], and [UndoManager].
  */
@@ -1310,6 +1319,38 @@ class MailRepository(
         }
     }
 
+    fun permanentDeleteReason(
+        mailboxId: String,
+        mailboxesSnapshot: List<Mailbox> = mailboxes.value,
+    ): PermanentDeleteReason? {
+        val source = mailboxesSnapshot.firstOrNull { it.id == mailboxId } ?: return null
+        if (source.role == MailboxRole.TRASH || source.role == MailboxRole.JUNK) {
+            return PermanentDeleteReason.TRASH_OR_JUNK
+        }
+        val hasTrash = mailboxesSnapshot.any { it.accountId == source.accountId && it.role == MailboxRole.TRASH }
+        return if (hasTrash) null else PermanentDeleteReason.NO_TRASH_MAILBOX
+    }
+
+    fun permanentDeleteReasonForMailboxes(
+        mailboxIds: Collection<String>,
+        mailboxesSnapshot: List<Mailbox> = mailboxes.value,
+    ): PermanentDeleteReason? {
+        var foundTrashOrJunk = false
+        for (mailboxId in mailboxIds) {
+            when (permanentDeleteReason(mailboxId, mailboxesSnapshot)) {
+                PermanentDeleteReason.NO_TRASH_MAILBOX -> return PermanentDeleteReason.NO_TRASH_MAILBOX
+                PermanentDeleteReason.TRASH_OR_JUNK -> foundTrashOrJunk = true
+                null -> Unit
+            }
+        }
+        return if (foundTrashOrJunk) PermanentDeleteReason.TRASH_OR_JUNK else null
+    }
+
+    fun willDeletePermanently(
+        mailboxId: String,
+        mailboxesSnapshot: List<Mailbox> = mailboxes.value,
+    ): Boolean = permanentDeleteReason(mailboxId, mailboxesSnapshot) != null
+
     suspend fun moveThreadWithUndo(
         mailboxId: String,
         threadId: String,
@@ -1318,13 +1359,14 @@ class MailRepository(
         holdMs: Int = UndoManager.DEFAULT_HOLD_MS.toInt(),
     ): Relocation =
         withContext(ioDispatcher) {
-            val relocation = gateway.moveThread(mailboxId, threadId, destination, holdMs)
+            val effectiveHoldMs = if (destination == Destination.PermanentDelete) 0 else holdMs
+            val relocation = gateway.moveThread(mailboxId, threadId, destination, effectiveHoldMs)
             notifyEmailsHandled(relocation.emailIds)
             val targetId = relocation.targetMailboxId
             if (targetId != null && relocation.emailIds.isNotEmpty()) {
                 undoManager.enqueue(
                     message = undoMessage,
-                    holdMs = holdMs.toLong(),
+                    holdMs = effectiveHoldMs.toLong(),
                 ) {
                     withContext(ioDispatcher) {
                         gateway.moveEmails(
@@ -1335,6 +1377,8 @@ class MailRepository(
                         )
                     }
                 }
+            } else if (targetId == null && relocation.emailIds.isNotEmpty()) {
+                undoManager.enqueueMessage(message = undoMessage)
             }
             relocation
         }
@@ -1347,8 +1391,9 @@ class MailRepository(
     ): List<Relocation> =
         withContext(ioDispatcher) {
             if (threads.isEmpty()) return@withContext emptyList()
+            val effectiveHoldMs = if (destination == Destination.PermanentDelete) 0 else holdMs
             val keys = threads.map { ThreadKey(mailboxId = it.mailboxId, threadId = it.threadId) }
-            val relocations = gateway.moveThreads(keys, destination, holdMs)
+            val relocations = gateway.moveThreads(keys, destination, effectiveHoldMs)
             notifyEmailsHandled(relocations.flatMap { it.emailIds }.distinct())
             val undoMoves =
                 threads
@@ -1369,12 +1414,14 @@ class MailRepository(
             if (undoMoves.isNotEmpty()) {
                 undoManager.enqueue(
                     message = undoMessage,
-                    holdMs = holdMs.toLong(),
+                    holdMs = effectiveHoldMs.toLong(),
                 ) {
                     withContext(ioDispatcher) {
                         gateway.moveEmailsBatch(moves = undoMoves, holdMs = 0)
                     }
                 }
+            } else if (relocations.any { it.targetMailboxId == null && it.emailIds.isNotEmpty() }) {
+                undoManager.enqueueMessage(message = undoMessage)
             }
             relocations.map { Relocation(emailIds = it.emailIds, targetMailboxId = it.targetMailboxId) }
         }
@@ -2641,6 +2688,7 @@ class MailRepository(
         when (destination) {
             Destination.Archive -> "Archived"
             Destination.Trash -> "Moved to Trash"
+            Destination.PermanentDelete -> "Deleted forever"
             Destination.Junk -> "Moved to Junk"
             Destination.Inbox -> "Moved to Inbox"
             is Destination.Mailbox -> "Conversation moved"

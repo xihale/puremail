@@ -91,6 +91,7 @@ pub enum Destination {
     Archive,
     Junk,
     Trash,
+    PermanentDelete,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2146,11 +2147,18 @@ impl Engine {
             Destination::Trash
                 if matches!(from.role, Some(MailboxRole::Trash | MailboxRole::Junk)) =>
             {
-                None
+                return Err(Error::InvalidInput(
+                    "cannot move to trash from trash or junk; use permanent delete".into(),
+                ));
             }
-            Destination::Trash => tx
-                .mailbox_by_role(&from.account_id, MailboxRole::Trash)?
-                .map(|trash| trash.id),
+            Destination::Trash => Some(
+                tx.mailbox_by_role(&from.account_id, MailboxRole::Trash)?
+                    .ok_or_else(|| {
+                        Error::InvalidInput("no trash mailbox; use permanent delete".into())
+                    })?
+                    .id,
+            ),
+            Destination::PermanentDelete => None,
         })
     }
 

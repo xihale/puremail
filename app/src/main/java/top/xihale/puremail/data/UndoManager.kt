@@ -15,7 +15,7 @@ import java.util.concurrent.atomic.AtomicLong
 data class UndoEntry(
     val id: Long,
     val message: String,
-    val actionLabel: String = "Undo",
+    val actionLabel: String? = "Undo",
     val holdMs: Long = UndoManager.DEFAULT_HOLD_MS,
     val showProgress: Boolean = false,
 )
@@ -90,6 +90,45 @@ class UndoManager(
         return entry
     }
 
+    suspend fun enqueueMessage(
+        message: String,
+        holdMs: Long = BRIEF_MESSAGE_MS,
+    ): UndoEntry {
+        val entry =
+            UndoEntry(
+                id = idGenerator.getAndIncrement(),
+                message = message,
+                actionLabel = null,
+                holdMs = holdMs,
+                showProgress = false,
+            )
+
+        val previousCommit =
+            mutex.withLock {
+                val prev = pendingCommit
+                timerJob?.cancel()
+                pendingUndo = null
+                pendingCommit = null
+                _activeEntry.value = entry
+
+                timerJob =
+                    scope.launch {
+                        delay(holdMs)
+                        mutex.withLock {
+                            if (_activeEntry.value?.id == entry.id) {
+                                clearInternal()
+                            }
+                        }
+                    }
+                prev
+            }
+
+        if (previousCommit != null) {
+            scope.launch { runSuspendCatching { previousCommit() } }
+        }
+        return entry
+    }
+
     suspend fun undo(): Boolean {
         val undoAction =
             mutex.withLock {
@@ -139,5 +178,6 @@ class UndoManager(
 
     companion object {
         const val DEFAULT_HOLD_MS: Long = 5_000L
+        const val BRIEF_MESSAGE_MS: Long = 2_500L
     }
 }
