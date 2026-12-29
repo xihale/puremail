@@ -21,7 +21,9 @@ use mail_model::{
 use rusqlite::{Connection, Row, Transaction};
 
 pub use emails::{MessageLocation, ReplyContext};
-pub use inbox_rules::InboxRuleCandidate;
+pub use inbox_rules::{
+    INBOX_RULE_BATCH_SIZE, InboxMailboxTarget, InboxRuleBatchCandidate, InboxRuleCandidate,
+};
 pub use mailboxes::MailboxSyncState;
 pub use operations::{
     OperationRewrite, OutboxOperation, PendingOperation, ReleaseOutboxEditOutcome,

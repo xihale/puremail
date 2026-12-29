@@ -1204,6 +1204,74 @@ pub enum InboxRuleCondition {
     HasAttachment,
 }
 
+pub trait InboxRuleMessageView {
+    fn subject(&self) -> Option<&str>;
+    fn original_sender(&self) -> Option<&str>;
+    fn sender_addresses(&self) -> &[Address];
+    fn to_addresses(&self) -> &[Address];
+    fn cc_addresses(&self) -> &[Address];
+    fn has_attachment(&self) -> bool;
+}
+
+impl InboxRuleMessageView for ParsedHeaders {
+    fn subject(&self) -> Option<&str> {
+        self.subject.as_deref()
+    }
+
+    fn original_sender(&self) -> Option<&str> {
+        self.original_sender.as_deref()
+    }
+
+    fn sender_addresses(&self) -> &[Address] {
+        &self.from
+    }
+
+    fn to_addresses(&self) -> &[Address] {
+        &self.to
+    }
+
+    fn cc_addresses(&self) -> &[Address] {
+        &self.cc
+    }
+
+    fn has_attachment(&self) -> bool {
+        self.has_attachment
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct InboxRuleFieldMask {
+    pub need_from: bool,
+    pub need_to_or_cc: bool,
+    pub need_subject: bool,
+    pub need_has_attachment: bool,
+}
+
+impl InboxRuleFieldMask {
+    pub const ALL: Self = Self {
+        need_from: true,
+        need_to_or_cc: true,
+        need_subject: true,
+        need_has_attachment: true,
+    };
+
+    pub fn from_rules<'a>(rules: impl IntoIterator<Item = &'a InboxRule>) -> Self {
+        let mut mask = Self::default();
+        for rule in rules {
+            for condition in &rule.conditions {
+                match condition {
+                    InboxRuleCondition::FromContains { .. }
+                    | InboxRuleCondition::FromEquals { .. } => mask.need_from = true,
+                    InboxRuleCondition::ToOrCcContains { .. } => mask.need_to_or_cc = true,
+                    InboxRuleCondition::SubjectContains { .. } => mask.need_subject = true,
+                    InboxRuleCondition::HasAttachment => mask.need_has_attachment = true,
+                }
+            }
+        }
+        mask
+    }
+}
+
 impl InboxRuleCondition {
     pub fn normalized(&self) -> Option<InboxRuleCondition> {
         match self {
@@ -1236,19 +1304,25 @@ impl InboxRuleCondition {
     }
 
     pub fn matches(&self, headers: &ParsedHeaders) -> bool {
+        self.matches_view(headers)
+    }
+
+    pub fn matches_view<M: InboxRuleMessageView + ?Sized>(&self, message: &M) -> bool {
         match self {
             InboxRuleCondition::FromContains { value } => {
                 let needle = value.trim().to_lowercase();
                 if needle.is_empty() {
                     return false;
                 }
-                if headers
-                    .effective_sender()
+                if message
+                    .original_sender()
+                    .map(str::trim)
+                    .filter(|sender| !sender.is_empty())
                     .is_some_and(|sender| sender.to_lowercase().contains(&needle))
                 {
                     return true;
                 }
-                headers.from.iter().any(|address| {
+                message.sender_addresses().iter().any(|address| {
                     address.email.to_lowercase().contains(&needle)
                         || address
                             .name
@@ -1261,14 +1335,16 @@ impl InboxRuleCondition {
                 if needle.is_empty() {
                     return false;
                 }
-                if headers
-                    .effective_sender()
-                    .is_some_and(|sender| sender.trim().to_lowercase() == needle)
+                if message
+                    .original_sender()
+                    .map(str::trim)
+                    .filter(|sender| !sender.is_empty())
+                    .is_some_and(|sender| sender.to_lowercase() == needle)
                 {
                     return true;
                 }
-                headers
-                    .from
+                message
+                    .sender_addresses()
                     .iter()
                     .any(|address| address.email.trim().to_lowercase() == needle)
             }
@@ -1277,25 +1353,28 @@ impl InboxRuleCondition {
                 if needle.is_empty() {
                     return false;
                 }
-                headers.to.iter().chain(headers.cc.iter()).any(|address| {
+                let matches_addr = |address: &Address| {
                     address.email.to_lowercase().contains(&needle)
                         || address
                             .name
                             .as_deref()
                             .is_some_and(|name| name.to_lowercase().contains(&needle))
-                })
+                };
+                if message.to_addresses().iter().any(matches_addr) {
+                    return true;
+                }
+                message.cc_addresses().iter().any(matches_addr)
             }
             InboxRuleCondition::SubjectContains { value } => {
                 let needle = value.trim().to_lowercase();
                 if needle.is_empty() {
                     return false;
                 }
-                headers
-                    .subject
-                    .as_deref()
+                message
+                    .subject()
                     .is_some_and(|subject| subject.to_lowercase().contains(&needle))
             }
-            InboxRuleCondition::HasAttachment => headers.has_attachment,
+            InboxRuleCondition::HasAttachment => message.has_attachment(),
         }
     }
 }
@@ -1327,6 +1406,10 @@ pub struct InboxRule {
 
 impl InboxRule {
     pub fn matches(&self, headers: &ParsedHeaders) -> bool {
+        self.matches_view(headers)
+    }
+
+    pub fn matches_view<M: InboxRuleMessageView + ?Sized>(&self, message: &M) -> bool {
         if self.conditions.is_empty() {
             return false;
         }
@@ -1334,11 +1417,11 @@ impl InboxRule {
             InboxRuleMatchMode::All => self
                 .conditions
                 .iter()
-                .all(|condition| condition.matches(headers)),
+                .all(|condition| condition.matches_view(message)),
             InboxRuleMatchMode::Any => self
                 .conditions
                 .iter()
-                .any(|condition| condition.matches(headers)),
+                .any(|condition| condition.matches_view(message)),
         }
     }
 }

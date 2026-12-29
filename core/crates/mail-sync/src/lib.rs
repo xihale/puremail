@@ -1826,11 +1826,13 @@ impl Engine {
         let Some(rule) = self.store.get_inbox_rule(rule_id)? else {
             return Err(Error::NotFound);
         };
-        let candidates = self
-            .store
-            .inbox_messages_for_rules(rule.account_id.as_deref())?;
+        let account_scope = rule.account_id.clone();
         let (result, changed_mailboxes, affected_accounts) =
-            inbox_rules::execute_rules_on_candidates(&self.store, &[rule], &candidates)?;
+            inbox_rules::execute_rules_on_existing_inboxes(
+                &self.store,
+                &[rule],
+                account_scope.as_deref(),
+            )?;
         if !changed_mailboxes.is_empty() {
             self.events.mailboxes_changed(changed_mailboxes);
         }
@@ -1845,9 +1847,8 @@ impl Engine {
         if rules.is_empty() {
             return Ok(mail_model::InboxRuleRunResult::default());
         }
-        let candidates = self.store.inbox_messages_for_rules(None)?;
         let (result, changed_mailboxes, affected_accounts) =
-            inbox_rules::execute_rules_on_candidates(&self.store, &rules, &candidates)?;
+            inbox_rules::execute_rules_on_existing_inboxes(&self.store, &rules, None)?;
         if !changed_mailboxes.is_empty() {
             self.events.mailboxes_changed(changed_mailboxes);
         }
