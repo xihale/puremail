@@ -1510,3 +1510,57 @@ fn email_body_and_meta_stay_consistent_across_lifecycle_and_cascade() {
 
     std::fs::remove_dir_all(&dir).ok();
 }
+
+#[test]
+fn fetch_location_with_size_returns_persisted_email_size() {
+    let (store, dir) = store();
+    store.insert_account(&account("alice")).unwrap();
+    store
+        .replace_mailboxes("alice", &[mailbox("INBOX", MailboxRole::Inbox)])
+        .unwrap();
+    let inbox = store
+        .mailbox_by_role("alice", MailboxRole::Inbox)
+        .unwrap()
+        .unwrap()
+        .id;
+    let expected_size: u32 = 21_500_000;
+    store
+        .insert_messages(
+            "alice",
+            inbox,
+            &[FetchedMessage {
+                uid: 77,
+                flags: Flags::default(),
+                internal_date: Some(1_700_000_000_000),
+                size: expected_size,
+                headers: ParsedHeaders {
+                    message_id: Some("<large@example.com>".into()),
+                    subject: Some("Large attachment".into()),
+                    ..ParsedHeaders::default()
+                },
+            }],
+        )
+        .unwrap();
+    let threads = store
+        .list_threads(
+            mail_model::ThreadScope::Mailbox(inbox),
+            &mail_model::ThreadFilter::default(),
+            None,
+            None,
+            10,
+        )
+        .unwrap()
+        .threads;
+    let email_id = store.thread_email_ids(inbox, threads[0].thread_id).unwrap()[0];
+
+    let (remote_name, uid, size) = store.fetch_location_with_size(email_id).unwrap();
+    assert_eq!(remote_name, "INBOX");
+    assert_eq!(uid, 77);
+    assert_eq!(size, u64::from(expected_size));
+    assert_eq!(
+        store.fetch_location(email_id).unwrap(),
+        ("INBOX".to_owned(), 77)
+    );
+
+    std::fs::remove_dir_all(&dir).ok();
+}
