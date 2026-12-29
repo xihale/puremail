@@ -92,6 +92,7 @@ data class PureMailWidgetSnapshot(
     val displayTitle: String = "",
     val accountSubtitle: String = "",
     val appWidgetId: Int = AppWidgetManager.INVALID_APPWIDGET_ID,
+    val isInboxScope: Boolean = true,
 ) {
     fun isEffectivelySyncing(nowEpochMillis: Long = System.currentTimeMillis()): Boolean {
         if (!isSyncing) return false
@@ -305,7 +306,7 @@ object PureMailWidgetUpdater {
             locale = activeLocale,
             scopeConfig = scopeConfig,
             appWidgetId = appWidgetId,
-            unifiedTitle = localizedContext.getString(R.string.widget_inbox_title),
+            unifiedTitle = localizedContext.getString(R.string.widget_config_all_inboxes_title),
             mailboxNameResolver = { mailbox -> mailboxDisplayName(mailbox, localizedResources) },
             scopedTitleFormatter = { accountLabel, folderLabel ->
                 localizedContext.getString(R.string.widget_scoped_title_format, accountLabel, folderLabel)
@@ -410,6 +411,7 @@ object PureMailWidgetUpdater {
                     mailboxId = scopeConfig.mailboxId,
                     displayTitle = customTitle.ifEmpty { unifiedTitle },
                     appWidgetId = appWidgetId,
+                    isInboxScope = scopeConfig.scopeType == WidgetScopeType.UNIFIED,
                 )
             }
         }
@@ -457,6 +459,7 @@ object PureMailWidgetUpdater {
         val resolvedMailboxId: String?
         val resolvedDisplayTitle: String
         val resolvedAccountSubtitle: String
+        val resolvedIsInboxScope: Boolean
 
         if (scopeConfig.scopeType == WidgetScopeType.MAILBOX) {
             val targetMailbox =
@@ -483,6 +486,7 @@ object PureMailWidgetUpdater {
                     displayTitle = customTitle,
                     accountSubtitle = "",
                     appWidgetId = appWidgetId,
+                    isInboxScope = false,
                 )
             }
             resolvedScope = ThreadScope.Mailbox(targetMailbox.id)
@@ -500,6 +504,7 @@ object PureMailWidgetUpdater {
                     )
                 }
             resolvedAccountSubtitle = targetAccount.email.trim()
+            resolvedIsInboxScope = targetMailbox.role == MailboxRole.INBOX
         } else {
             resolvedScope = ThreadScope.Unified
             unreadCount =
@@ -511,6 +516,7 @@ object PureMailWidgetUpdater {
             resolvedMailboxId = null
             resolvedDisplayTitle = customTitle.ifEmpty { unifiedTitle }
             resolvedAccountSubtitle = ""
+            resolvedIsInboxScope = true
         }
 
         val threadsResult = runSuspendCatching { listThreads(resolvedScope, MAX_WIDGET_THREADS) }
@@ -533,6 +539,7 @@ object PureMailWidgetUpdater {
                 displayTitle = resolvedDisplayTitle,
                 accountSubtitle = resolvedAccountSubtitle,
                 appWidgetId = appWidgetId,
+                isInboxScope = resolvedIsInboxScope,
             )
         }
         val threads = threadsResult.getOrDefault(emptyList())
@@ -566,6 +573,7 @@ object PureMailWidgetUpdater {
             displayTitle = resolvedDisplayTitle,
             accountSubtitle = resolvedAccountSubtitle,
             appWidgetId = appWidgetId,
+            isInboxScope = resolvedIsInboxScope,
         )
     }
 
