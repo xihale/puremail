@@ -440,10 +440,12 @@ fun editorialMicroLabelStyle(): TextStyle =
     )
 
 @Composable
-fun stationeryTextFieldColors(): TextFieldColors =
+fun stationeryTextFieldColors(
+    containerColor: Color = thingsNestedInputContainerColor(),
+): TextFieldColors =
     OutlinedTextFieldDefaults.colors(
-        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        focusedContainerColor = containerColor,
+        unfocusedContainerColor = containerColor,
         unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
         focusedBorderColor = MaterialTheme.colorScheme.primary,
     )

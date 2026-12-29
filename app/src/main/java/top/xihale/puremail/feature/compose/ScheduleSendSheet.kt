@@ -35,6 +35,7 @@ import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.FutureDateTimePickerDialogs
 import top.xihale.puremail.ui.components.FutureTimeValidationMode
 import top.xihale.puremail.ui.components.StationeryModalBottomSheet
+import top.xihale.puremail.ui.components.editorialHairlineColor
 import top.xihale.puremail.ui.components.rememberStationerySheetState
 import top.xihale.puremail.ui.icons.CalendarMonth
 import top.xihale.puremail.ui.icons.Schedule
@@ -314,7 +315,8 @@ fun ScheduleSendSheet(
 
             HorizontalDivider(
                 modifier = Modifier.padding(vertical = 8.dp),
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                thickness = 0.5.dp,
+                color = editorialHairlineColor(subtle = true),
             )
 
             Row(

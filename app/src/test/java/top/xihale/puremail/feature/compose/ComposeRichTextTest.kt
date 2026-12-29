@@ -759,6 +759,112 @@ class ComposeRichTextTest {
     }
 
     @Test
+    fun inlineDelimiterToggle_preservesStarParityEmptyPairsAndInnerUnwrapping() {
+        // Star-parity on collapsed empty pairs: ** <-> empty, ****** <-> **** (italic off) / ** (bold off)
+        val emptyItalic = ComposeRichText.applyFormat(TextFieldValue("Hi ", TextRange(3)), ComposeFormatAction.ITALIC)
+        assertEquals("Hi **", emptyItalic.text)
+        assertEquals(TextRange(4), emptyItalic.selection)
+        val removedItalic = ComposeRichText.applyFormat(emptyItalic, ComposeFormatAction.ITALIC)
+        assertEquals("Hi ", removedItalic.text)
+        assertEquals(TextRange(3), removedItalic.selection)
+
+        val emptyBold = ComposeRichText.applyFormat(TextFieldValue("Hi ", TextRange(3)), ComposeFormatAction.BOLD)
+        assertEquals("Hi ****", emptyBold.text)
+        assertEquals(TextRange(5), emptyBold.selection)
+        // Toggling italic inside **** wraps to ****** rather than stripping outer bold stars
+        val emptyBoldItalic = ComposeRichText.applyFormat(emptyBold, ComposeFormatAction.ITALIC)
+        assertEquals("Hi ******", emptyBoldItalic.text)
+        assertEquals(TextRange(6), emptyBoldItalic.selection)
+        val backToEmptyBold = ComposeRichText.applyFormat(emptyBoldItalic, ComposeFormatAction.ITALIC)
+        assertEquals("Hi ****", backToEmptyBold.text)
+        assertEquals(TextRange(5), backToEmptyBold.selection)
+        val backToEmptyItalic = ComposeRichText.applyFormat(emptyBoldItalic, ComposeFormatAction.BOLD)
+        assertEquals("Hi **", backToEmptyItalic.text)
+        assertEquals(TextRange(4), backToEmptyItalic.selection)
+
+        // Symmetric delimiter collapsed empty pairs (++ and ~~)
+        val emptyUnder = ComposeRichText.applyFormat(TextFieldValue("a", TextRange(1)), ComposeFormatAction.UNDERLINE)
+        assertEquals("a++++", emptyUnder.text)
+        assertEquals(TextRange(3), emptyUnder.selection)
+        val removedUnder = ComposeRichText.applyFormat(emptyUnder, ComposeFormatAction.UNDERLINE)
+        assertEquals("a", removedUnder.text)
+        assertEquals(TextRange(1), removedUnder.selection)
+
+        val emptyStrike = ComposeRichText.applyFormat(TextFieldValue("a", TextRange(1)), ComposeFormatAction.STRIKETHROUGH)
+        assertEquals("a~~~~", emptyStrike.text)
+        assertEquals(TextRange(3), emptyStrike.selection)
+        val removedStrike = ComposeRichText.applyFormat(emptyStrike, ComposeFormatAction.STRIKETHROUGH)
+        assertEquals("a", removedStrike.text)
+        assertEquals(TextRange(1), removedStrike.selection)
+
+        // Star-parity on selected text inside ***word***
+        val boldItalicSelected = TextFieldValue("***word***", TextRange(3, 7))
+        val stripItalicOnly = ComposeRichText.applyFormat(boldItalicSelected, ComposeFormatAction.ITALIC)
+        assertEquals("**word**", stripItalicOnly.text)
+        assertEquals(TextRange(2, 6), stripItalicOnly.selection)
+        val stripBoldOnly = ComposeRichText.applyFormat(boldItalicSelected, ComposeFormatAction.BOLD)
+        assertEquals("*word*", stripBoldOnly.text)
+        assertEquals(TextRange(1, 5), stripBoldOnly.selection)
+
+        // Inner delimiter unwrapping when delimiters are included in selection
+        val innerBold = ComposeRichText.applyFormat(TextFieldValue("Hi **word**!", TextRange(3, 11)), ComposeFormatAction.BOLD)
+        assertEquals("Hi word!", innerBold.text)
+        assertEquals(TextRange(3, 7), innerBold.selection)
+        val innerUnder = ComposeRichText.applyFormat(TextFieldValue("Hi ++word++!", TextRange(3, 11)), ComposeFormatAction.UNDERLINE)
+        assertEquals("Hi word!", innerUnder.text)
+        assertEquals(TextRange(3, 7), innerUnder.selection)
+    }
+
+    @Test
+    fun listToggle_clampsCursorOnEmptyLinesSingleLineSelectionsAndListSwitching() {
+        // Empty line bullet and numbered toggle
+        val emptyBullet = ComposeRichText.applyFormat(TextFieldValue("", TextRange(0)), ComposeFormatAction.BULLET_LIST)
+        assertEquals("- ", emptyBullet.text)
+        assertEquals(TextRange(2), emptyBullet.selection)
+        val emptyBulletOff = ComposeRichText.applyFormat(emptyBullet, ComposeFormatAction.BULLET_LIST)
+        assertEquals("", emptyBulletOff.text)
+        assertEquals(TextRange(0), emptyBulletOff.selection)
+
+        val emptyNumbered = ComposeRichText.applyFormat(TextFieldValue("", TextRange(0)), ComposeFormatAction.NUMBERED_LIST)
+        assertEquals("1. ", emptyNumbered.text)
+        assertEquals(TextRange(3), emptyNumbered.selection)
+        val emptyNumberedOff = ComposeRichText.applyFormat(emptyNumbered, ComposeFormatAction.NUMBERED_LIST)
+        assertEquals("", emptyNumberedOff.text)
+        assertEquals(TextRange(0), emptyNumberedOff.selection)
+
+        // Cursor at prefix start on second line clamps to lineStart when removing list prefix
+        val secondLineBullet = TextFieldValue("Header\n- item", TextRange(7))
+        val removedSecondBullet = ComposeRichText.applyFormat(secondLineBullet, ComposeFormatAction.BULLET_LIST)
+        assertEquals("Header\nitem", removedSecondBullet.text)
+        assertEquals(TextRange(7), removedSecondBullet.selection)
+
+        val secondLineNumbered = TextFieldValue("Header\n1. item", TextRange(8))
+        val removedSecondNumbered = ComposeRichText.applyFormat(secondLineNumbered, ComposeFormatAction.NUMBERED_LIST)
+        assertEquals("Header\nitem", removedSecondNumbered.text)
+        assertEquals(TextRange(7), removedSecondNumbered.selection)
+
+        // Single-line selection expands to lineStart and clamps end
+        val singleSelected = TextFieldValue("Header\nitem", TextRange(7, 11))
+        val singleBulleted = ComposeRichText.applyFormat(singleSelected, ComposeFormatAction.BULLET_LIST)
+        assertEquals("Header\n- item", singleBulleted.text)
+        assertEquals(TextRange(7, 13), singleBulleted.selection)
+
+        // Multiline mixed list switching between bullet and numbered preserves selection bounds
+        val mixed = TextFieldValue("- Alpha\nBeta\n3. Gamma", TextRange(2, 18))
+        val allBulleted = ComposeRichText.applyFormat(mixed, ComposeFormatAction.BULLET_LIST)
+        assertEquals("- Alpha\n- Beta\n- Gamma", allBulleted.text)
+        assertEquals(TextRange(0, 19), allBulleted.selection)
+
+        val allNumbered = ComposeRichText.applyFormat(allBulleted, ComposeFormatAction.NUMBERED_LIST)
+        assertEquals("1. Alpha\n2. Beta\n3. Gamma", allNumbered.text)
+        assertEquals(TextRange(0, 22), allNumbered.selection)
+
+        val clearedNumbered = ComposeRichText.applyFormat(allNumbered, ComposeFormatAction.NUMBERED_LIST)
+        assertEquals("Alpha\nBeta\nGamma", clearedNumbered.text)
+        assertEquals(TextRange(0, 13), clearedNumbered.selection)
+    }
+
+    @Test
     fun legacyMultilineMarkup_isRecognizedAndNormalizedInPlainTextAndHtml() {
         val multilineColor = "{color:#1B66D8}Line 1\nLine 2{/color}"
         assertTrue(ComposeRichText.hasRichFormatting(multilineColor))

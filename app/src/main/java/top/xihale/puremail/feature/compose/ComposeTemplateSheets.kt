@@ -13,14 +13,12 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -50,6 +48,7 @@ import top.xihale.puremail.ui.components.StationeryCompactChipHitTarget
 import top.xihale.puremail.ui.components.StationeryDialog
 import top.xihale.puremail.ui.components.StationeryInputShape
 import top.xihale.puremail.ui.components.StationeryModalBottomSheet
+import top.xihale.puremail.ui.components.StationeryPaperCard
 import top.xihale.puremail.ui.components.StationeryPillButton
 import top.xihale.puremail.ui.components.StationerySheetTitle
 import top.xihale.puremail.ui.components.TemplateBodyPreview
@@ -57,9 +56,9 @@ import top.xihale.puremail.ui.components.TemplateFormDialog
 import top.xihale.puremail.ui.components.TemplatePlaceholderChipsRow
 import top.xihale.puremail.ui.components.TemplatePreviewHeader
 import top.xihale.puremail.ui.components.TemplateSearchBar
-import top.xihale.puremail.ui.components.editorialHairlineColor
 import top.xihale.puremail.ui.components.filterEmailTemplates
 import top.xihale.puremail.ui.components.stationeryTextFieldColors
+import top.xihale.puremail.ui.components.thingsSheetItemContainerColor
 import top.xihale.puremail.ui.icons.BookmarkAdd
 import top.xihale.puremail.ui.icons.Description
 
@@ -187,22 +186,17 @@ internal fun TemplatesPickerSheet(
                         Modifier
                             .fillMaxWidth()
                             .heightIn(max = 380.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                     contentPadding = PaddingValues(bottom = 16.dp),
                 ) {
-                    itemsIndexed(
+                    items(
                         items = filteredTemplates,
-                        key = { _, item -> item.id },
-                    ) { index, template ->
+                        key = { item -> item.id },
+                    ) { template ->
                         TemplatePickerRow(
                             template = template,
                             onClick = { dismiss { onSelectTemplate(template) } },
                         )
-                        if (index < filteredTemplates.lastIndex) {
-                            HorizontalDivider(
-                                color = editorialHairlineColor(),
-                                thickness = 1.dp,
-                            )
-                        }
                     }
                 }
             }
@@ -219,29 +213,33 @@ private fun TemplatePickerRow(
         remember(template.subject, template.body) {
             TemplatePlaceholders.extract(template.subject, template.body)
         }
-    Column(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .clickable(role = Role.Button, onClick = onClick)
-                .padding(vertical = 14.dp, horizontal = 4.dp),
+    StationeryPaperCard(
+        onClick = onClick,
+        containerColor = thingsSheetItemContainerColor(),
+        modifier = Modifier.fillMaxWidth(),
     ) {
-        TemplatePreviewHeader(
-            title = template.title,
-            subject = template.subject,
-            subjectTopSpacing = 2.dp,
-        )
-        if (template.body.isNotBlank()) {
-            Spacer(modifier = Modifier.height(4.dp))
-            TemplateBodyPreview(
-                body = template.body,
-                maxLines = 2,
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+        ) {
+            TemplatePreviewHeader(
+                title = template.title,
+                subject = template.subject,
+                subjectTopSpacing = 2.dp,
             )
-        }
-        if (placeholders.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(8.dp))
-            TemplatePlaceholderChipsRow(placeholders = placeholders)
+            if (template.body.isNotBlank()) {
+                Spacer(modifier = Modifier.height(4.dp))
+                TemplateBodyPreview(
+                    body = template.body,
+                    maxLines = 2,
+                )
+            }
+            if (placeholders.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(8.dp))
+                TemplatePlaceholderChipsRow(placeholders = placeholders)
+            }
         }
     }
 }

@@ -55,6 +55,8 @@ import top.xihale.puremail.feature.settings.EditorSectionCard
 import top.xihale.puremail.feature.settings.InboxRuleMissingFolderWarningBanner
 import top.xihale.puremail.feature.settings.InboxRuleValidationErrorBanner
 import top.xihale.puremail.feature.settings.SignatureFormatButton
+import top.xihale.puremail.feature.thread.ReplyToMismatchLevel
+import top.xihale.puremail.feature.thread.ReplyToMismatchSummary
 import top.xihale.puremail.feature.thread.SenderSecurityWarningStrip
 import top.xihale.puremail.feature.thread.ThreadFindBar
 import top.xihale.puremail.ui.icons.CloudSync
@@ -564,9 +566,13 @@ class AccessibilityPrimitivesSemanticsTest {
             MaterialTheme {
                 SenderSecurityWarningStrip(
                     from = listOf(Address("Bank", "alerts@bank.example")),
-                    replyTo = listOf(Address("Other", "phish@other.example")),
+                    replyToMismatch =
+                        ReplyToMismatchSummary(
+                            level = ReplyToMismatchLevel.CROSS_DOMAIN,
+                            primaryAddress = Address("Other", "phish@other.example"),
+                            additionalMismatchCount = 0,
+                        ),
                     authFailed = true,
-                    replyToMismatch = true,
                     detailsExpanded = expanded,
                     onToggleDetails = {
                         toggleClicks++

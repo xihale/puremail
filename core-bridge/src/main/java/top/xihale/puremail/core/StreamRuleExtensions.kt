@@ -23,8 +23,8 @@ private fun String?.normalizeAccountId(): String? = this?.trim()?.takeIf { it.is
  *   even when an account-scoped non-block `SENDER` rule exists.
  */
 class StreamRuleIndex private constructor(
-    private val accountRules: Map<String, EnumMap<StreamScopeKind, Map<String, StreamRule>>>,
-    private val globalRules: EnumMap<StreamScopeKind, Map<String, StreamRule>>,
+    private val accountRules: Map<String, Map<StreamScopeKind, Map<String, StreamRule>>>,
+    private val globalRules: Map<StreamScopeKind, Map<String, StreamRule>>,
     private val globalBlockedSenders: Set<String>,
     private val accountBlockedSenders: Map<String, Set<String>>,
 ) {
@@ -62,7 +62,7 @@ class StreamRuleIndex private constructor(
         val EMPTY: StreamRuleIndex =
             StreamRuleIndex(
                 accountRules = emptyMap(),
-                globalRules = EnumMap(StreamScopeKind::class.java),
+                globalRules = emptyMap(),
                 globalBlockedSenders = emptySet(),
                 accountBlockedSenders = emptyMap(),
             )
@@ -100,10 +100,9 @@ class StreamRuleIndex private constructor(
                 }
             }
 
-            @Suppress("UNCHECKED_CAST")
             return StreamRuleIndex(
-                accountRules = accountRules as Map<String, EnumMap<StreamScopeKind, Map<String, StreamRule>>>,
-                globalRules = globalRules as EnumMap<StreamScopeKind, Map<String, StreamRule>>,
+                accountRules = accountRules,
+                globalRules = globalRules,
                 globalBlockedSenders = globalBlockedSenders,
                 accountBlockedSenders = accountBlockedSenders,
             )

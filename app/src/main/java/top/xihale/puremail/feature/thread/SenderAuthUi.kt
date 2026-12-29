@@ -1,7 +1,10 @@
 package top.xihale.puremail.feature.thread
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -20,9 +23,15 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -36,6 +45,42 @@ import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.StationeryIconBadgeShape
 import top.xihale.puremail.ui.components.StationeryMinTouchTarget
 import top.xihale.puremail.ui.components.politeLiveRegion
+import top.xihale.puremail.ui.components.thingsOnTodayYellowContainerColor
+import top.xihale.puremail.ui.components.thingsTodayYellowContainerColor
+import top.xihale.puremail.ui.components.thingsTodayYellowTextColor
+import top.xihale.puremail.ui.icons.ExpandMore
+import top.xihale.puremail.ui.motion.PureMailMotion
+
+enum class ReplyToMismatchLevel {
+    NONE,
+    SAME_DOMAIN,
+    CROSS_DOMAIN,
+}
+
+@Immutable
+internal data class ReplyToMismatchSummary(
+    val level: ReplyToMismatchLevel,
+    val primaryAddress: Address?,
+    val additionalMismatchCount: Int,
+) {
+    val isCrossDomain: Boolean
+        get() = level == ReplyToMismatchLevel.CROSS_DOMAIN
+
+    val isSameDomain: Boolean
+        get() = level == ReplyToMismatchLevel.SAME_DOMAIN
+
+    val hasAnyMismatch: Boolean
+        get() = level != ReplyToMismatchLevel.NONE
+
+    companion object {
+        val None =
+            ReplyToMismatchSummary(
+                level = ReplyToMismatchLevel.NONE,
+                primaryAddress = null,
+                additionalMismatchCount = 0,
+            )
+    }
+}
 
 internal fun isMailingListMessage(
     listId: String?,
@@ -45,26 +90,112 @@ internal fun isMailingListMessage(
     return streamKey?.startsWith("list:", ignoreCase = true) == true
 }
 
-internal fun hasReplyToMismatch(
+internal fun extractEmailDomain(email: String): String? {
+    val normalized = email.trim().lowercase()
+    val atIndex = normalized.lastIndexOf('@')
+    if (atIndex <= 0 || atIndex == normalized.lastIndex) return null
+    val domain = normalized.substring(atIndex + 1).trimEnd('.')
+    return domain.takeIf { it.isNotEmpty() }
+}
+
+internal fun analyzeReplyToMismatch(
     from: List<Address>,
     replyTo: List<Address>,
     listId: String? = null,
     streamKey: String? = null,
-): Boolean {
-    if (replyTo.isEmpty() || from.isEmpty()) return false
-    if (isMailingListMessage(listId, streamKey)) return false
+): ReplyToMismatchSummary {
+    if (replyTo.isEmpty() || from.isEmpty()) return ReplyToMismatchSummary.None
+    if (isMailingListMessage(listId, streamKey)) return ReplyToMismatchSummary.None
+
     val fromEmails =
         from
             .map { it.email.trim().lowercase() }
             .filter { it.isNotEmpty() }
             .toSet()
-    if (fromEmails.isEmpty()) return false
-    val replyToEmails =
+    if (fromEmails.isEmpty()) return ReplyToMismatchSummary.None
+
+    val fromDomains = fromEmails.mapNotNull(::extractEmailDomain).toSet()
+    val mismatched =
         replyTo
-            .map { it.email.trim().lowercase() }
-            .filter { it.isNotEmpty() }
-    if (replyToEmails.isEmpty()) return false
-    return replyToEmails.any { it !in fromEmails }
+            .filter { address ->
+                val normalized = address.email.trim().lowercase()
+                normalized.isNotEmpty() && normalized !in fromEmails
+            }.distinctBy { it.email.trim().lowercase() }
+    if (mismatched.isEmpty()) return ReplyToMismatchSummary.None
+
+    val (crossDomain, sameDomain) =
+        mismatched.partition { address ->
+            val domain = extractEmailDomain(address.email)
+            domain == null || domain !in fromDomains
+        }
+
+    return if (crossDomain.isNotEmpty()) {
+        ReplyToMismatchSummary(
+            level = ReplyToMismatchLevel.CROSS_DOMAIN,
+            primaryAddress = crossDomain.first(),
+            additionalMismatchCount = mismatched.size - 1,
+        )
+    } else {
+        ReplyToMismatchSummary(
+            level = ReplyToMismatchLevel.SAME_DOMAIN,
+            primaryAddress = sameDomain.first(),
+            additionalMismatchCount = sameDomain.size - 1,
+        )
+    }
+}
+
+internal fun classifyReplyToMismatch(
+    from: List<Address>,
+    replyTo: List<Address>,
+    listId: String? = null,
+    streamKey: String? = null,
+): ReplyToMismatchLevel =
+    analyzeReplyToMismatch(
+        from = from,
+        replyTo = replyTo,
+        listId = listId,
+        streamKey = streamKey,
+    ).level
+
+internal fun hasReplyToMismatch(
+    from: List<Address>,
+    replyTo: List<Address>,
+    listId: String? = null,
+    streamKey: String? = null,
+): Boolean =
+    classifyReplyToMismatch(
+        from = from,
+        replyTo = replyTo,
+        listId = listId,
+        streamKey = streamKey,
+    ) == ReplyToMismatchLevel.CROSS_DOMAIN
+
+internal fun formatMismatchedReplyToTarget(
+    primaryAddress: Address?,
+    additionalMismatchCount: Int,
+    formatWithAdditional: (primaryEmail: String, additionalCount: Int) -> String,
+): String {
+    val primaryEmail = primaryAddress?.email?.trim().orEmpty()
+    if (primaryEmail.isEmpty()) return ""
+    return if (additionalMismatchCount > 0) {
+        formatWithAdditional(primaryEmail, additionalMismatchCount)
+    } else {
+        primaryEmail
+    }
+}
+
+@Composable
+internal fun rememberFormattedMismatchedReplyToTarget(
+    primaryAddress: Address?,
+    additionalMismatchCount: Int,
+): String {
+    val primaryEmail = primaryAddress?.email?.trim().orEmpty()
+    if (primaryEmail.isEmpty()) return ""
+    return if (additionalMismatchCount > 0) {
+        stringResource(R.string.reply_to_additional_addresses_format, primaryEmail, additionalMismatchCount)
+    } else {
+        primaryEmail
+    }
 }
 
 internal fun hasSenderAuthFailure(senderAuth: SenderAuth?): Boolean {
@@ -77,8 +208,9 @@ internal fun hasSenderAuthFailure(senderAuth: SenderAuth?): Boolean {
 @Composable
 internal fun ReplyToHeaderRow(
     replyTo: List<Address>,
-    isMismatch: Boolean,
+    mismatchLevel: ReplyToMismatchLevel,
 ) {
+    val showCautionPill = mismatchLevel == ReplyToMismatchLevel.CROSS_DOMAIN
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.Top,
@@ -94,11 +226,14 @@ internal fun ReplyToHeaderRow(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.width(68.dp),
         )
-        if (isMismatch) {
+        if (showCautionPill) {
+            val containerColor = thingsTodayYellowContainerColor()
+            val contentColor = thingsOnTodayYellowContainerColor()
+            val accentColor = thingsTodayYellowTextColor()
             Surface(
                 shape = RoundedCornerShape(8.dp),
-                color = MaterialTheme.colorScheme.errorContainer,
-                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                color = containerColor,
+                contentColor = contentColor,
                 modifier = Modifier.weight(1f, fill = false),
             ) {
                 Row(
@@ -109,7 +244,7 @@ internal fun ReplyToHeaderRow(
                     Icon(
                         imageVector = Icons.Rounded.Warning,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.error,
+                        tint = accentColor,
                         modifier = Modifier.size(14.dp),
                     )
                     Text(
@@ -119,7 +254,7 @@ internal fun ReplyToHeaderRow(
                                 fontSize = 13.sp,
                                 lineHeight = 18.sp,
                             ),
-                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        color = contentColor,
                     )
                 }
             }
@@ -186,9 +321,15 @@ internal fun SenderAuthHeaderRows(senderAuth: SenderAuth) {
 
     val isFailed = hasSenderAuthFailure(senderAuth)
     val isVerified = !isFailed && senderAuth.verdict == AuthVerdict.VERIFIED
-    val securityColor =
+    val securityIconTint =
         when {
             isFailed -> MaterialTheme.colorScheme.error
+            isVerified -> MaterialTheme.colorScheme.tertiary
+            else -> MaterialTheme.colorScheme.onSurfaceVariant
+        }
+    val securityTextColor =
+        when {
+            isFailed -> MaterialTheme.colorScheme.onSurface
             isVerified -> MaterialTheme.colorScheme.tertiary
             else -> MaterialTheme.colorScheme.onSurfaceVariant
         }
@@ -201,26 +342,7 @@ internal fun SenderAuthHeaderRows(senderAuth: SenderAuth) {
     val securityText =
         when {
             isFailed -> {
-                val reasons =
-                    buildList {
-                        if (senderAuth.spf == AuthStatus.FAIL) {
-                            add(stringResource(R.string.thread_auth_reason_spf_fail))
-                        }
-                        if (senderAuth.dkim == AuthStatus.FAIL) {
-                            add(stringResource(R.string.thread_auth_reason_dkim_fail))
-                        }
-                        if (senderAuth.dmarc == AuthStatus.FAIL) {
-                            add(stringResource(R.string.thread_auth_reason_dmarc_fail))
-                        }
-                    }
-                if (reasons.isNotEmpty()) {
-                    stringResource(
-                        R.string.thread_auth_failed_with_reasons,
-                        reasons.joinToString(", "),
-                    )
-                } else {
-                    stringResource(R.string.thread_auth_failed)
-                }
+                stringResource(R.string.thread_auth_failed)
             }
 
             isVerified -> {
@@ -235,6 +357,35 @@ internal fun SenderAuthHeaderRows(senderAuth: SenderAuth) {
                 stringResource(R.string.thread_auth_unverified)
             }
         }
+    val technicalFailureDetails =
+        if (isFailed) {
+            val reasons =
+                buildList {
+                    if (senderAuth.spf == AuthStatus.FAIL) {
+                        add(stringResource(R.string.thread_auth_reason_spf_fail))
+                    }
+                    if (senderAuth.dkim == AuthStatus.FAIL) {
+                        add(stringResource(R.string.thread_auth_reason_dkim_fail))
+                    }
+                    if (senderAuth.dmarc == AuthStatus.FAIL) {
+                        add(stringResource(R.string.thread_auth_reason_dmarc_fail))
+                    }
+                }
+            if (reasons.isNotEmpty()) {
+                reasons.joinToString(", ")
+            } else {
+                stringResource(R.string.thread_auth_technical_details_fallback)
+            }
+        } else {
+            null
+        }
+    var showTechnicalDetails by remember(senderAuth) { mutableStateOf(false) }
+    val technicalDetailsChevronRotation by
+        animateFloatAsState(
+            targetValue = if (showTechnicalDetails) 180f else 0f,
+            animationSpec = PureMailMotion.noBounceSpatialSpec(),
+            label = "technicalDetailsChevronRotation",
+        )
 
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -251,27 +402,76 @@ internal fun SenderAuthHeaderRows(senderAuth: SenderAuth) {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.width(68.dp),
         )
-        Row(
+        Column(
             modifier = Modifier.weight(1f),
-            verticalAlignment = Alignment.Top,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Icon(
-                imageVector = securityIcon,
-                contentDescription = null,
-                tint = securityColor,
-                modifier = Modifier.padding(top = 2.dp).size(14.dp),
-            )
-            Text(
-                text = securityText,
-                style =
-                    MaterialTheme.typography.bodySmall.copy(
-                        fontSize = 13.sp,
-                        lineHeight = 18.sp,
-                    ),
-                color = securityColor,
-                modifier = Modifier.weight(1f),
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(
+                    imageVector = securityIcon,
+                    contentDescription = null,
+                    tint = securityIconTint,
+                    modifier = Modifier.padding(top = 2.dp).size(14.dp),
+                )
+                Text(
+                    text = securityText,
+                    style =
+                        MaterialTheme.typography.bodySmall.copy(
+                            fontSize = 13.sp,
+                            lineHeight = 18.sp,
+                        ),
+                    color = securityTextColor,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            if (technicalFailureDetails != null) {
+                Row(
+                    modifier =
+                        Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable { showTechnicalDetails = !showTechnicalDetails }
+                            .padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.thread_auth_technical_details),
+                        style =
+                            MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = FontWeight.Medium,
+                            ),
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    Icon(
+                        imageVector = Icons.Outlined.ExpandMore,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier =
+                            Modifier
+                                .size(16.dp)
+                                .graphicsLayer { rotationZ = technicalDetailsChevronRotation },
+                    )
+                }
+                AnimatedVisibility(
+                    visible = showTechnicalDetails,
+                    enter = PureMailMotion.expandEnter(),
+                    exit = PureMailMotion.shrinkExit(),
+                ) {
+                    Text(
+                        text = technicalFailureDetails,
+                        style =
+                            MaterialTheme.typography.labelMedium.copy(
+                                lineHeight = 16.sp,
+                            ),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 2.dp),
+                    )
+                }
+            }
         }
     }
 }
@@ -279,12 +479,12 @@ internal fun SenderAuthHeaderRows(senderAuth: SenderAuth) {
 @Composable
 internal fun SenderSecurityWarningStrip(
     from: List<Address>,
-    replyTo: List<Address>,
+    replyToMismatch: ReplyToMismatchSummary,
     authFailed: Boolean,
-    replyToMismatch: Boolean,
     detailsExpanded: Boolean,
     onToggleDetails: () -> Unit,
     modifier: Modifier = Modifier,
+    onReportSpam: (() -> Unit)? = null,
 ) {
     val fromEmail =
         from
@@ -292,20 +492,20 @@ internal fun SenderSecurityWarningStrip(
             ?.email
             ?.trim()
             .orEmpty()
-    val replyToEmail =
-        replyTo
-            .firstOrNull()
-            ?.email
-            ?.trim()
-            .orEmpty()
+    val replyToTarget =
+        rememberFormattedMismatchedReplyToTarget(
+            primaryAddress = replyToMismatch.primaryAddress,
+            additionalMismatchCount = replyToMismatch.additionalMismatchCount,
+        )
+    val showCrossDomainReplyTo = replyToMismatch.isCrossDomain && replyToTarget.isNotEmpty() && fromEmail.isNotEmpty()
     val warningMessage =
         when {
-            replyToMismatch && authFailed && replyToEmail.isNotEmpty() && fromEmail.isNotEmpty() -> {
-                stringResource(R.string.thread_security_warning_both, replyToEmail, fromEmail)
+            showCrossDomainReplyTo && authFailed -> {
+                stringResource(R.string.thread_security_warning_both, replyToTarget, fromEmail)
             }
 
-            replyToMismatch && replyToEmail.isNotEmpty() && fromEmail.isNotEmpty() -> {
-                stringResource(R.string.thread_security_warning_reply_to, replyToEmail, fromEmail)
+            showCrossDomainReplyTo -> {
+                stringResource(R.string.thread_security_warning_reply_to, replyToTarget, fromEmail)
             }
 
             authFailed && fromEmail.isNotEmpty() -> {
@@ -317,28 +517,52 @@ internal fun SenderSecurityWarningStrip(
             }
         }
 
+    val containerColor =
+        if (authFailed) {
+            MaterialTheme.colorScheme.errorContainer
+        } else {
+            thingsTodayYellowContainerColor()
+        }
+    val contentColor =
+        if (authFailed) {
+            MaterialTheme.colorScheme.onErrorContainer
+        } else {
+            thingsOnTodayYellowContainerColor()
+        }
+    val iconTint =
+        if (authFailed) {
+            MaterialTheme.colorScheme.error
+        } else {
+            thingsTodayYellowTextColor()
+        }
+    val showReportSpam = authFailed && onReportSpam != null
+    val detailsActionColor =
+        when {
+            showReportSpam -> MaterialTheme.colorScheme.onSurfaceVariant
+            authFailed -> MaterialTheme.colorScheme.error
+            else -> thingsTodayYellowTextColor()
+        }
+
     Surface(
         shape = StationeryIconBadgeShape,
-        color = MaterialTheme.colorScheme.errorContainer,
-        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+        color = containerColor,
+        contentColor = contentColor,
         modifier =
             modifier
                 .fillMaxWidth()
                 .heightIn(min = StationeryMinTouchTarget),
     ) {
-        Row(
+        Column(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    .padding(start = 12.dp, end = 8.dp, top = 10.dp, bottom = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Row(
                 modifier =
                     Modifier
-                        .weight(1f)
-                        .padding(vertical = 4.dp)
+                        .fillMaxWidth()
                         .politeLiveRegion(mergeDescendants = true),
                 verticalAlignment = Alignment.Top,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -346,7 +570,7 @@ internal fun SenderSecurityWarningStrip(
                 Icon(
                     imageVector = Icons.Rounded.Warning,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.error,
+                    tint = iconTint,
                     modifier = Modifier.padding(top = 1.dp).size(18.dp),
                 )
                 Text(
@@ -356,30 +580,52 @@ internal fun SenderSecurityWarningStrip(
                             fontSize = 13.sp,
                             lineHeight = 18.sp,
                         ),
-                    color = MaterialTheme.colorScheme.onErrorContainer,
+                    color = contentColor,
                     modifier = Modifier.weight(1f),
                 )
             }
-            TextButton(
-                onClick = onToggleDetails,
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                modifier = Modifier.heightIn(min = StationeryMinTouchTarget),
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text =
-                        stringResource(
-                            if (detailsExpanded) {
-                                R.string.thread_security_hide_details
-                            } else {
-                                R.string.thread_security_view_details
-                            },
-                        ),
-                    style =
-                        MaterialTheme.typography.labelMedium.copy(
-                            fontWeight = FontWeight.Medium,
-                        ),
-                    color = MaterialTheme.colorScheme.error,
-                )
+                if (showReportSpam) {
+                    TextButton(
+                        onClick = onReportSpam,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                        modifier = Modifier.heightIn(min = StationeryMinTouchTarget),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.spam_action_report),
+                            style =
+                                MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = FontWeight.Medium,
+                                ),
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
+                TextButton(
+                    onClick = onToggleDetails,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                    modifier = Modifier.heightIn(min = StationeryMinTouchTarget),
+                ) {
+                    Text(
+                        text =
+                            stringResource(
+                                if (detailsExpanded) {
+                                    R.string.thread_security_hide_details
+                                } else {
+                                    R.string.thread_security_view_details
+                                },
+                            ),
+                        style =
+                            MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = FontWeight.Medium,
+                            ),
+                        color = detailsActionColor,
+                    )
+                }
             }
         }
     }

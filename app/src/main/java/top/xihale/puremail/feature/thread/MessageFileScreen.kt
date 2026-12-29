@@ -474,8 +474,8 @@ fun MessageFileScreen(
                                         }
 
                                         val effectiveSenderAuth = saved.senderAuth ?: saved.body.senderAuth
-                                        val isReplyToMismatch =
-                                            hasReplyToMismatch(
+                                        val replyToMismatch =
+                                            analyzeReplyToMismatch(
                                                 from = saved.from,
                                                 replyTo = saved.replyTo,
                                                 listId = saved.listId,
@@ -507,7 +507,7 @@ fun MessageFileScreen(
                                                     if (saved.replyTo.isNotEmpty()) {
                                                         ReplyToHeaderRow(
                                                             replyTo = saved.replyTo,
-                                                            isMismatch = isReplyToMismatch,
+                                                            mismatchLevel = replyToMismatch.level,
                                                         )
                                                     }
                                                     if (saved.to.isNotEmpty()) {
@@ -542,12 +542,11 @@ fun MessageFileScreen(
                                             }
                                         }
 
-                                        if (isSenderAuthFailed || isReplyToMismatch) {
+                                        if (isSenderAuthFailed || replyToMismatch.isCrossDomain) {
                                             SenderSecurityWarningStrip(
                                                 from = saved.from,
-                                                replyTo = saved.replyTo,
+                                                replyToMismatch = replyToMismatch,
                                                 authFailed = isSenderAuthFailed,
-                                                replyToMismatch = isReplyToMismatch,
                                                 detailsExpanded = showRecipients,
                                                 onToggleDetails = { showRecipients = !showRecipients },
                                             )
