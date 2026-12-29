@@ -565,6 +565,7 @@ object PureMailWidgetUpdater {
         localeTag: String,
         customTitle: String,
         appWidgetId: Int,
+        isInboxScope: Boolean = true,
     ): PureMailWidgetSnapshot =
         PureMailWidgetSnapshot(
             isLocked = false,
@@ -581,6 +582,7 @@ object PureMailWidgetUpdater {
             displayTitle = customTitle,
             accountSubtitle = "",
             appWidgetId = appWidgetId,
+            isInboxScope = isInboxScope,
         )
 
     internal fun resolveLockedSnapshotOrNull(
