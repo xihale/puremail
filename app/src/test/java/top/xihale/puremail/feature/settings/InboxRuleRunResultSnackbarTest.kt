@@ -13,6 +13,7 @@ import org.junit.Test
 import top.xihale.puremail.R
 import top.xihale.puremail.core.InboxRuleRunResult
 import top.xihale.puremail.core.InboxRuleUndoEntry
+import top.xihale.puremail.core.MailCoreException
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class InboxRuleRunResultSnackbarTest {
@@ -22,6 +23,8 @@ class InboxRuleRunResultSnackbarTest {
             R.string.inbox_rules_run_none_matched to "No messages matched",
             R.string.inbox_rules_undo to "Undo",
             R.string.inbox_rules_run_undone to "Rule run undone",
+            R.string.inbox_rules_undo_failed to "Failed to undo rule changes",
+            R.string.error_storage to "Storage error",
         )
 
     private fun resolveString(resId: Int): String = strings.getValue(resId)
@@ -152,7 +155,7 @@ class InboxRuleRunResultSnackbarTest {
         }
 
     @Test
-    fun `showInboxRuleRunResultSnackbar suppresses confirmation when undo fails`() =
+    fun `showInboxRuleRunResultSnackbar shows mapped error snackbar when undo fails`() =
         runTest {
             val snackbarHostState = SnackbarHostState()
             val undoEntries = listOf(sampleUndoEntry())
@@ -166,7 +169,7 @@ class InboxRuleRunResultSnackbarTest {
                 resolveQuantityString = ::resolveQuantityString,
                 onUndo = {
                     undoCalled = true
-                    Result.failure(IllegalStateException("undo failed"))
+                    Result.failure(MailCoreException.Storage("storage: sqlite busy"))
                 },
             )
             advanceUntilIdle()
@@ -179,6 +182,41 @@ class InboxRuleRunResultSnackbarTest {
             advanceUntilIdle()
 
             assertEquals(true, undoCalled)
-            assertNull(snackbarHostState.currentSnackbarData)
+            val errorSnackbar = snackbarHostState.currentSnackbarData
+            assertNotNull(errorSnackbar)
+            assertEquals("Storage error", errorSnackbar?.visuals?.message)
+            assertNull(errorSnackbar?.visuals?.actionLabel)
+            assertEquals(SnackbarDuration.Short, errorSnackbar?.visuals?.duration)
+
+            errorSnackbar?.dismiss()
+            advanceUntilIdle()
+        }
+
+    @Test
+    fun `showInboxRuleRunResultSnackbar uses fallback undo error for unknown failure`() =
+        runTest {
+            val snackbarHostState = SnackbarHostState()
+            val undoEntries = listOf(sampleUndoEntry())
+
+            showInboxRuleRunResultSnackbar(
+                scope = this,
+                snackbarHostState = snackbarHostState,
+                result = InboxRuleRunResult(matchedCount = 1, undoEntries = undoEntries),
+                resolveString = ::resolveString,
+                resolveQuantityString = ::resolveQuantityString,
+                onUndo = { Result.failure(IllegalStateException("raw internal failure")) },
+            )
+            advanceUntilIdle()
+
+            snackbarHostState.currentSnackbarData?.performAction()
+            advanceUntilIdle()
+
+            val errorSnackbar = snackbarHostState.currentSnackbarData
+            assertNotNull(errorSnackbar)
+            assertEquals("Failed to undo rule changes", errorSnackbar?.visuals?.message)
+            assertEquals(SnackbarDuration.Short, errorSnackbar?.visuals?.duration)
+
+            errorSnackbar?.dismiss()
+            advanceUntilIdle()
         }
 }

@@ -6,6 +6,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -20,15 +21,19 @@ import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import top.xihale.puremail.R
 import top.xihale.puremail.core.Account
 import top.xihale.puremail.core.Authentication
 import top.xihale.puremail.core.FakeMailCoreGateway
 import top.xihale.puremail.core.InboxRule
 import top.xihale.puremail.core.InboxRuleAction
 import top.xihale.puremail.core.InboxRuleCondition
+import top.xihale.puremail.core.InboxRuleInput
 import top.xihale.puremail.core.InboxRuleMatchMode
 import top.xihale.puremail.core.InboxRuleRunResult
 import top.xihale.puremail.core.InboxRuleUndoEntry
+import top.xihale.puremail.core.MailCoreException
+import top.xihale.puremail.core.MailCoreGateway
 import top.xihale.puremail.core.Mailbox
 import top.xihale.puremail.core.MailboxRole
 import top.xihale.puremail.core.Security
@@ -38,6 +43,7 @@ import top.xihale.puremail.data.InMemorySettingsRepository
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.UndoManager
 import top.xihale.puremail.feature.mailboxes.mailboxHierarchicalDisplayName
+import top.xihale.puremail.util.UserFacingError
 
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class InboxRulesViewModelTest {
@@ -416,4 +422,225 @@ class InboxRulesViewModelTest {
             factory.create(OtherViewModel::class.java, CreationExtras.Empty)
         }
     }
+
+    @Test
+    fun `saveAndRunRule persists updated draft before running rule`() =
+        runTest(testDispatcher) {
+            val callOrder = mutableListOf<String>()
+            val delegate = FakeMailCoreGateway()
+            val trackingGateway =
+                object : MailCoreGateway by delegate {
+                    override suspend fun updateInboxRule(
+                        id: String,
+                        input: InboxRuleInput,
+                    ): InboxRule {
+                        callOrder += "update:${input.name}"
+                        return delegate.updateInboxRule(id, input)
+                    }
+
+                    override suspend fun runInboxRule(id: String): InboxRuleRunResult {
+                        callOrder += "run:$id"
+                        return InboxRuleRunResult(matchedCount = 4, updatedCount = 4, movedCount = 4)
+                    }
+                }
+            val repo =
+                MailRepository(
+                    gateway = trackingGateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = InMemorySettingsRepository(),
+                    undoManager = UndoManager(repoScope),
+                    scope = repoScope,
+                )
+            val viewModel = InboxRulesViewModel(repo)
+            advanceUntilIdle()
+
+            val created =
+                viewModel
+                    .saveRule(
+                        existingRuleId = null,
+                        draft =
+                            InboxRuleDraft(
+                                name = "Receipts",
+                                conditions = listOf(InboxRuleConditionDraft(1, InboxRuleConditionType.FROM_CONTAINS, "stripe.com")),
+                                archiveEnabled = true,
+                            ),
+                    ).getOrThrow()
+                    .first
+
+            val editedDraft =
+                InboxRuleDraft.fromRule(created).copy(
+                    name = "Stripe Receipts",
+                    markAsReadEnabled = true,
+                )
+            val (saved, runResult) = viewModel.saveAndRunRule(created.id, editedDraft).getOrThrow()
+
+            assertEquals("Stripe Receipts", saved.name)
+            assertTrue(saved.actions.contains(InboxRuleAction.MarkAsRead))
+            assertEquals(4, runResult.matchedCount)
+            assertEquals(listOf("update:Stripe Receipts", "run:${created.id}"), callOrder)
+            assertFalse(viewModel.uiState.value.isSaving)
+            assertFalse(viewModel.uiState.value.isRunning)
+        }
+
+    @Test
+    fun `saveAndRunRule aborts before running when update fails and emits mapped error`() =
+        runTest(testDispatcher) {
+            var runCalled = false
+            val delegate = FakeMailCoreGateway()
+            val failingGateway =
+                object : MailCoreGateway by delegate {
+                    override suspend fun updateInboxRule(
+                        id: String,
+                        input: InboxRuleInput,
+                    ): InboxRule = throw MailCoreException.Storage("storage: disk full token=secret123")
+
+                    override suspend fun runInboxRule(id: String): InboxRuleRunResult {
+                        runCalled = true
+                        return InboxRuleRunResult()
+                    }
+                }
+            val repo =
+                MailRepository(
+                    gateway = failingGateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = InMemorySettingsRepository(),
+                    undoManager = UndoManager(repoScope),
+                    scope = repoScope,
+                )
+            val viewModel = InboxRulesViewModel(repo)
+            advanceUntilIdle()
+
+            val errors = mutableListOf<UserFacingError>()
+            val collector = launch { viewModel.errors.collect { errors += it } }
+            advanceUntilIdle()
+
+            val validDraft =
+                InboxRuleDraft(
+                    name = "Updated",
+                    conditions = listOf(InboxRuleConditionDraft(1, InboxRuleConditionType.HAS_ATTACHMENT)),
+                    archiveEnabled = true,
+                )
+            val result = viewModel.saveAndRunRule("rule-1", validDraft)
+            advanceUntilIdle()
+
+            assertTrue(result.isFailure)
+            assertFalse(runCalled)
+            assertEquals(listOf(R.string.error_storage), errors.map { it.messageRes })
+            assertTrue(errors.first().formatArgs.isEmpty())
+            assertFalse(
+                errors
+                    .first()
+                    .diagnosticDetail
+                    .orEmpty()
+                    .contains("secret123"),
+            )
+
+            collector.cancel()
+        }
+
+    @Test
+    fun `all rule operations map failures through UserFacingErrorMapper and emit reorder resync`() =
+        runTest(testDispatcher) {
+            val delegate = FakeMailCoreGateway()
+            var listError: Throwable? = null
+            var createError: Throwable? = null
+            var toggleError: Throwable? = null
+            var reorderError: Throwable? = null
+            var runError: Throwable? = null
+            var runAllError: Throwable? = null
+            var deleteError: Throwable? = null
+            var undoError: Throwable? = null
+
+            val failingGateway =
+                object : MailCoreGateway by delegate {
+                    override suspend fun listInboxRules(accountId: String?): List<InboxRule> = listError?.let { throw it } ?: delegate.listInboxRules(accountId)
+
+                    override suspend fun createInboxRule(input: InboxRuleInput): InboxRule = createError?.let { throw it } ?: delegate.createInboxRule(input)
+
+                    override suspend fun setInboxRuleEnabled(
+                        id: String,
+                        enabled: Boolean,
+                    ): InboxRule = toggleError?.let { throw it } ?: delegate.setInboxRuleEnabled(id, enabled)
+
+                    override suspend fun reorderInboxRules(orderedIds: List<String>): List<InboxRule> = reorderError?.let { throw it } ?: delegate.reorderInboxRules(orderedIds)
+
+                    override suspend fun runInboxRule(id: String): InboxRuleRunResult = runError?.let { throw it } ?: delegate.runInboxRule(id)
+
+                    override suspend fun runAllInboxRules(): InboxRuleRunResult = runAllError?.let { throw it } ?: delegate.runAllInboxRules()
+
+                    override suspend fun deleteInboxRule(id: String): Boolean = deleteError?.let { throw it } ?: delegate.deleteInboxRule(id)
+
+                    override suspend fun undoInboxRuleRun(entries: List<InboxRuleUndoEntry>): Int = undoError?.let { throw it } ?: delegate.undoInboxRuleRun(entries)
+                }
+
+            val repo =
+                MailRepository(
+                    gateway = failingGateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = InMemorySettingsRepository(),
+                    undoManager = UndoManager(repoScope),
+                    scope = repoScope,
+                )
+            val viewModel = InboxRulesViewModel(repo)
+            advanceUntilIdle()
+
+            val errors = mutableListOf<UserFacingError>()
+            var reorderFailureCount = 0
+            val errorCollector = launch { viewModel.errors.collect { errors += it } }
+            val reorderCollector = launch { viewModel.reorderFailedEvents.collect { reorderFailureCount++ } }
+            advanceUntilIdle()
+
+            listError = IllegalStateException("raw refresh error")
+            viewModel.refresh()
+            advanceUntilIdle()
+
+            toggleError = IllegalStateException("raw toggle error")
+            viewModel.toggleRule("r1", enabled = false)
+            advanceUntilIdle()
+
+            reorderError = IllegalStateException("raw reorder error")
+            viewModel.reorderRules(listOf("r2", "r1"))
+            advanceUntilIdle()
+
+            runAllError = MailCoreException.Server("server: imap error")
+            assertTrue(viewModel.runAllRules().isFailure)
+
+            runError = IllegalStateException("raw run error")
+            assertTrue(viewModel.runRule("r1").isFailure)
+
+            deleteError = IllegalStateException("raw delete error")
+            assertTrue(viewModel.deleteRule("r1").isFailure)
+
+            undoError = MailCoreException.Auth()
+            assertTrue(viewModel.undoRuleRun(emptyList()).isFailure)
+
+            createError = MailCoreException.Network("network: offline")
+            val draft =
+                InboxRuleDraft(
+                    name = "Alerts",
+                    conditions = listOf(InboxRuleConditionDraft(1, InboxRuleConditionType.HAS_ATTACHMENT)),
+                    archiveEnabled = true,
+                )
+            assertTrue(viewModel.saveRule(existingRuleId = null, draft = draft).isFailure)
+            advanceUntilIdle()
+
+            assertEquals(1, reorderFailureCount)
+            assertEquals(
+                listOf(
+                    R.string.inbox_rules_load_failed,
+                    R.string.inbox_rules_toggle_failed,
+                    R.string.inbox_rules_reorder_failed,
+                    R.string.error_server,
+                    R.string.inbox_rules_run_failed,
+                    R.string.inbox_rules_delete_failed,
+                    R.string.error_auth,
+                    R.string.error_network,
+                ),
+                errors.map { it.messageRes },
+            )
+            assertTrue(errors.all { it.formatArgs.isEmpty() })
+
+            errorCollector.cancel()
+            reorderCollector.cancel()
+        }
 }
