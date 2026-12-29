@@ -1270,6 +1270,10 @@ impl Engine {
         self.store.list_pinned_threads(scope, filter, category)
     }
 
+    pub fn starred_thread_count(&self) -> Result<u32> {
+        self.store.starred_thread_count()
+    }
+
     pub fn get_burst_bundle(
         &self,
         account_id: &str,

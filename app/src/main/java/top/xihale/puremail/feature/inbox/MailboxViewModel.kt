@@ -174,6 +174,7 @@ class MailboxViewModel(
     val accounts: StateFlow<List<Account>> = mailRepository.accounts
     val accountAvatars: StateFlow<Map<String, String>> = mailRepository.accountAvatars
     val mailboxes: StateFlow<List<Mailbox>> = mailRepository.mailboxes
+    val starredCount: StateFlow<Int> = mailRepository.starredCount
     val snoozedCount: StateFlow<Int> = mailRepository.snoozedCount
     val syncStates: StateFlow<Map<String, SyncStatus>> = mailRepository.syncStates
     val authRequiredAccountIds: StateFlow<Set<String>> = mailRepository.authRequiredAccountIds
@@ -192,8 +193,15 @@ class MailboxViewModel(
             if (!categoriesEnabled) return@combine false
             when (scope) {
                 is ThreadScope.Unified -> true
+
                 is ThreadScope.Mailbox -> mailboxRoles[scope.mailboxId] == MailboxRole.INBOX
-                is ThreadScope.Snoozed -> false
+
+                is ThreadScope.UnifiedStarred,
+                is ThreadScope.UnifiedSent,
+                is ThreadScope.UnifiedDrafts,
+                is ThreadScope.UnifiedAllMail,
+                is ThreadScope.Snoozed,
+                -> false
             }
         }.distinctUntilChanged()
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
@@ -216,7 +224,13 @@ class MailboxViewModel(
                         mailboxAccounts[scope.mailboxId]?.let { listOf(it) }.orEmpty()
                     }
 
-                    is ThreadScope.Unified, is ThreadScope.Snoozed -> {
+                    is ThreadScope.Unified,
+                    is ThreadScope.UnifiedStarred,
+                    is ThreadScope.UnifiedSent,
+                    is ThreadScope.UnifiedDrafts,
+                    is ThreadScope.UnifiedAllMail,
+                    is ThreadScope.Snoozed,
+                    -> {
                         if (accountIds.isNotEmpty()) {
                             accountIds
                         } else {
@@ -299,7 +313,12 @@ class MailboxViewModel(
                             ?.remoteUnfetchedUnread ?: 0
                     }
 
-                    is ThreadScope.Snoozed -> {
+                    is ThreadScope.UnifiedStarred,
+                    is ThreadScope.UnifiedSent,
+                    is ThreadScope.UnifiedDrafts,
+                    is ThreadScope.UnifiedAllMail,
+                    is ThreadScope.Snoozed,
+                    -> {
                         0
                     }
                 }
@@ -467,8 +486,35 @@ class MailboxViewModel(
                 scope.mailboxId in changedIds
             }
 
-            is ThreadScope.Snoozed -> {
+            is ThreadScope.Snoozed,
+            is ThreadScope.UnifiedStarred,
+            is ThreadScope.UnifiedAllMail,
+            -> {
                 true
+            }
+
+            is ThreadScope.UnifiedSent -> {
+                val knownMailboxes = mailboxes.value
+                if (knownMailboxes.isEmpty()) return true
+                val sentIds =
+                    knownMailboxes
+                        .asSequence()
+                        .filter { it.role == MailboxRole.SENT }
+                        .mapTo(HashSet()) { it.id }
+                val knownIds = knownMailboxes.mapTo(HashSet()) { it.id }
+                changedIds.any { id -> id in sentIds || id !in knownIds }
+            }
+
+            is ThreadScope.UnifiedDrafts -> {
+                val knownMailboxes = mailboxes.value
+                if (knownMailboxes.isEmpty()) return true
+                val draftIds =
+                    knownMailboxes
+                        .asSequence()
+                        .filter { it.role == MailboxRole.DRAFTS }
+                        .mapTo(HashSet()) { it.id }
+                val knownIds = knownMailboxes.mapTo(HashSet()) { it.id }
+                changedIds.any { id -> id in draftIds || id !in knownIds }
             }
 
             is ThreadScope.Unified -> {
@@ -576,7 +622,14 @@ class MailboxViewModel(
         val targetScope = _uiState.value.scope
         val accountId =
             when (targetScope) {
-                is ThreadScope.Unified, is ThreadScope.Snoozed -> null
+                is ThreadScope.Unified,
+                is ThreadScope.UnifiedStarred,
+                is ThreadScope.UnifiedSent,
+                is ThreadScope.UnifiedDrafts,
+                is ThreadScope.UnifiedAllMail,
+                is ThreadScope.Snoozed,
+                -> null
+
                 is ThreadScope.Mailbox -> mailboxes.value.firstOrNull { it.id == targetScope.mailboxId }?.accountId
             }
         performRefresh(accountId)
@@ -802,13 +855,30 @@ class MailboxViewModel(
         val targetMailboxes =
             when (targetScope) {
                 is ThreadScope.Mailbox -> mailboxes.value.filter { it.id == targetScope.mailboxId }
+
                 is ThreadScope.Unified -> mailboxes.value.filter { it.role == MailboxRole.INBOX }
+
+                is ThreadScope.UnifiedSent -> mailboxes.value.filter { it.role == MailboxRole.SENT }
+
+                is ThreadScope.UnifiedDrafts -> mailboxes.value.filter { it.role == MailboxRole.DRAFTS }
+
+                is ThreadScope.UnifiedStarred,
+                is ThreadScope.UnifiedAllMail,
+                -> mailboxes.value.filter { it.role != MailboxRole.TRASH && it.role != MailboxRole.JUNK }
+
                 is ThreadScope.Snoozed -> emptyList()
             }
         val targetMailboxIds =
             when (targetScope) {
                 is ThreadScope.Mailbox -> listOf(targetScope.mailboxId)
-                is ThreadScope.Unified -> targetMailboxes.map { it.id }
+
+                is ThreadScope.Unified,
+                is ThreadScope.UnifiedStarred,
+                is ThreadScope.UnifiedSent,
+                is ThreadScope.UnifiedDrafts,
+                is ThreadScope.UnifiedAllMail,
+                -> targetMailboxes.map { it.id }
+
                 is ThreadScope.Snoozed -> emptyList()
             }
         if (targetMailboxIds.isEmpty()) {
@@ -1268,7 +1338,12 @@ class MailboxViewModel(
                     ?: emptyList()
             }
 
-            is ThreadScope.Snoozed -> {
+            is ThreadScope.UnifiedStarred,
+            is ThreadScope.UnifiedSent,
+            is ThreadScope.UnifiedDrafts,
+            is ThreadScope.UnifiedAllMail,
+            is ThreadScope.Snoozed,
+            -> {
                 emptyList()
             }
         }
@@ -1283,7 +1358,12 @@ class MailboxViewModel(
                 mailboxes.value.firstOrNull { it.id == scope.mailboxId }?.role == MailboxRole.INBOX
             }
 
-            is ThreadScope.Snoozed -> {
+            is ThreadScope.UnifiedStarred,
+            is ThreadScope.UnifiedSent,
+            is ThreadScope.UnifiedDrafts,
+            is ThreadScope.UnifiedAllMail,
+            is ThreadScope.Snoozed,
+            -> {
                 false
             }
         }
@@ -1303,7 +1383,14 @@ class MailboxViewModel(
         val scopedAccountId =
             when (val scope = _uiState.value.scope) {
                 is ThreadScope.Mailbox -> mailboxes.value.firstOrNull { it.id == scope.mailboxId }?.accountId
-                is ThreadScope.Unified, is ThreadScope.Snoozed -> null
+
+                is ThreadScope.Unified,
+                is ThreadScope.UnifiedStarred,
+                is ThreadScope.UnifiedSent,
+                is ThreadScope.UnifiedDrafts,
+                is ThreadScope.UnifiedAllMail,
+                is ThreadScope.Snoozed,
+                -> null
             }
         return mailRepository.defaultBurstBundleConfig(scopedAccountId)
     }
@@ -1320,7 +1407,13 @@ class MailboxViewModel(
                 "$key:0"
             }
 
-            is ThreadScope.Unified, is ThreadScope.Mailbox -> {
+            is ThreadScope.Unified,
+            is ThreadScope.UnifiedStarred,
+            is ThreadScope.UnifiedSent,
+            is ThreadScope.UnifiedDrafts,
+            is ThreadScope.UnifiedAllMail,
+            is ThreadScope.Mailbox,
+            -> {
                 val key = lastThread.lastReceivedAt.toLong()
                 "$key:${Long.MAX_VALUE}"
             }
@@ -1333,7 +1426,14 @@ class MailboxViewModel(
     ): Double =
         when (scope) {
             is ThreadScope.Snoozed -> headThreads.maxOf { it.remindAt ?: it.lastReceivedAt }
-            is ThreadScope.Unified, is ThreadScope.Mailbox -> headThreads.minOf { it.lastReceivedAt }
+
+            is ThreadScope.Unified,
+            is ThreadScope.UnifiedStarred,
+            is ThreadScope.UnifiedSent,
+            is ThreadScope.UnifiedDrafts,
+            is ThreadScope.UnifiedAllMail,
+            is ThreadScope.Mailbox,
+            -> headThreads.minOf { it.lastReceivedAt }
         }
 
     private fun isOlderThanOrAtHeadBoundary(
@@ -1346,7 +1446,14 @@ class MailboxViewModel(
                 is InboxListItem.SingleThread -> {
                     when (scope) {
                         is ThreadScope.Snoozed -> item.thread.remindAt ?: item.thread.lastReceivedAt
-                        is ThreadScope.Unified, is ThreadScope.Mailbox -> item.thread.lastReceivedAt
+
+                        is ThreadScope.Unified,
+                        is ThreadScope.UnifiedStarred,
+                        is ThreadScope.UnifiedSent,
+                        is ThreadScope.UnifiedDrafts,
+                        is ThreadScope.UnifiedAllMail,
+                        is ThreadScope.Mailbox,
+                        -> item.thread.lastReceivedAt
                     }
                 }
 
@@ -1356,7 +1463,14 @@ class MailboxViewModel(
             }
         return when (scope) {
             is ThreadScope.Snoozed -> itemKey >= headBoundaryKey
-            is ThreadScope.Unified, is ThreadScope.Mailbox -> itemKey <= headBoundaryKey
+
+            is ThreadScope.Unified,
+            is ThreadScope.UnifiedStarred,
+            is ThreadScope.UnifiedSent,
+            is ThreadScope.UnifiedDrafts,
+            is ThreadScope.UnifiedAllMail,
+            is ThreadScope.Mailbox,
+            -> itemKey <= headBoundaryKey
         }
     }
 

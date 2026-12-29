@@ -550,11 +550,22 @@ data class ThreadRelocation(
 sealed class ThreadScope {
     data object Unified : ThreadScope()
 
+    data object UnifiedStarred : ThreadScope()
+
+    data object UnifiedSent : ThreadScope()
+
+    data object UnifiedDrafts : ThreadScope()
+
+    data object UnifiedAllMail : ThreadScope()
+
     data class Mailbox(
         val mailboxId: String,
     ) : ThreadScope()
 
     data object Snoozed : ThreadScope()
+
+    val isCrossAccount: Boolean
+        get() = this !is Mailbox
 }
 
 data class ThreadFilter(

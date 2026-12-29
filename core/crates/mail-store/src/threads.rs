@@ -269,7 +269,12 @@ pub(crate) fn refresh_threads(transaction: &Transaction, thread_ids: &HashSet<i6
 fn parse_cursor(scope: ThreadScope, cursor: Option<&str>) -> (i64, i64) {
     let default = match scope {
         ThreadScope::Snoozed => (i64::MIN, i64::MIN),
-        ThreadScope::Unified | ThreadScope::Mailbox(_) => (i64::MAX, i64::MAX),
+        ThreadScope::Unified
+        | ThreadScope::UnifiedStarred
+        | ThreadScope::UnifiedSent
+        | ThreadScope::UnifiedDrafts
+        | ThreadScope::UnifiedAllMail
+        | ThreadScope::Mailbox(_) => (i64::MAX, i64::MAX),
     };
     cursor
         .and_then(|value| value.split_once(':'))
@@ -334,9 +339,35 @@ fn with_filtered_statement<T>(
     }
 }
 
+fn scope_requires_mailbox_join(scope: ThreadScope) -> bool {
+    matches!(
+        scope,
+        ThreadScope::UnifiedStarred
+            | ThreadScope::UnifiedSent
+            | ThreadScope::UnifiedDrafts
+            | ThreadScope::UnifiedAllMail
+    )
+}
+
 fn scope_predicate(scope: ThreadScope) -> (&'static str, i64) {
     match scope {
         ThreadScope::Unified => ("mt.unified = 1 AND mt.remind_at IS NULL", 0),
+        ThreadScope::UnifiedStarred => (
+            "mt.is_flagged = 1 AND (m.role IS NULL OR m.role NOT IN ('trash', 'junk')) AND mt.rowid = (SELECT mt2.rowid FROM mailbox_thread mt2 JOIN mailbox m2 ON m2.id = mt2.mailbox_id WHERE mt2.thread_id = mt.thread_id AND mt2.is_flagged = 1 AND (m2.role IS NULL OR m2.role NOT IN ('trash', 'junk')) ORDER BY mt2.unified DESC, mt2.last_received_at DESC, mt2.rowid DESC LIMIT 1)",
+            0,
+        ),
+        ThreadScope::UnifiedSent => (
+            "m.role = 'sent' AND mt.rowid = (SELECT mt2.rowid FROM mailbox_thread mt2 JOIN mailbox m2 ON m2.id = mt2.mailbox_id WHERE mt2.thread_id = mt.thread_id AND m2.role = 'sent' ORDER BY mt2.last_received_at DESC, mt2.rowid DESC LIMIT 1)",
+            0,
+        ),
+        ThreadScope::UnifiedDrafts => (
+            "m.role = 'drafts' AND mt.rowid = (SELECT mt2.rowid FROM mailbox_thread mt2 JOIN mailbox m2 ON m2.id = mt2.mailbox_id WHERE mt2.thread_id = mt.thread_id AND m2.role = 'drafts' ORDER BY mt2.last_received_at DESC, mt2.rowid DESC LIMIT 1)",
+            0,
+        ),
+        ThreadScope::UnifiedAllMail => (
+            "(m.role IS NULL OR m.role NOT IN ('trash', 'junk')) AND mt.rowid = (SELECT mt2.rowid FROM mailbox_thread mt2 JOIN mailbox m2 ON m2.id = mt2.mailbox_id WHERE mt2.thread_id = mt.thread_id AND (m2.role IS NULL OR m2.role NOT IN ('trash', 'junk')) ORDER BY mt2.unified DESC, mt2.last_received_at DESC, mt2.rowid DESC LIMIT 1)",
+            0,
+        ),
         ThreadScope::Mailbox(mailbox_id) => (
             "mt.mailbox_id = ?1 AND (mt.unified = 0 OR mt.remind_at IS NULL)",
             mailbox_id,
@@ -354,7 +385,12 @@ fn cursor_and_order(scope: ThreadScope) -> (&'static str, &'static str) {
             "(mt.remind_at > ?2 OR (mt.remind_at = ?2 AND mt.rowid > ?3))",
             "ORDER BY mt.remind_at ASC, mt.rowid ASC",
         ),
-        ThreadScope::Unified | ThreadScope::Mailbox(_) => (
+        ThreadScope::Unified
+        | ThreadScope::UnifiedStarred
+        | ThreadScope::UnifiedSent
+        | ThreadScope::UnifiedDrafts
+        | ThreadScope::UnifiedAllMail
+        | ThreadScope::Mailbox(_) => (
             "(mt.last_received_at < ?2 OR (mt.last_received_at = ?2 AND mt.rowid < ?3))",
             "ORDER BY mt.last_received_at DESC, mt.rowid DESC",
         ),
@@ -462,8 +498,15 @@ fn build_thread_list_query(
         None => "",
     };
     let filter_sql = filter_sql(filter, &mut values);
-    let pinned_exclusion_sql = if exclude_pinned_inbox {
+    let pinned_exclusion_sql = if exclude_pinned_inbox
+        && matches!(scope, ThreadScope::Unified | ThreadScope::Mailbox(_))
+    {
         "\n               AND NOT (mt.unified = 1 AND mt.is_pinned = 1)"
+    } else {
+        ""
+    };
+    let mailbox_join_sql = if scope_requires_mailbox_join(scope) {
+        "\n         JOIN mailbox m ON m.id = mt.mailbox_id"
     } else {
         ""
     };
@@ -476,7 +519,7 @@ fn build_thread_list_query(
         "SELECT mt.rowid, mt.thread_id, mt.mailbox_id, mt.message_count, mt.unread_count, mt.is_flagged,
            mt.is_pinned, mt.pinned_at, mt.has_attachment, mt.last_received_at, mt.category, mt.remind_at,
            mt.reminded, mt.reminder_kind, mt.bypass_signals, {extra_projection}{SCOPED_EMAIL_COLUMNS}
-         FROM mailbox_thread mt
+         FROM mailbox_thread mt{mailbox_join_sql}
          JOIN email e ON e.id = mt.latest_email_id
          LEFT JOIN email_mailbox em ON em.mailbox_id = mt.mailbox_id AND em.email_id = e.id
          WHERE {scope_filter}
@@ -513,7 +556,17 @@ fn unread_categories_query(
     let (scope_filter, scope_value) = scope_predicate(scope);
     let mut values: Vec<Box<dyn ToSql>> = match scope {
         ThreadScope::Mailbox(_) => vec![Box::new(scope_value)],
-        ThreadScope::Unified | ThreadScope::Snoozed => Vec::new(),
+        ThreadScope::Unified
+        | ThreadScope::UnifiedStarred
+        | ThreadScope::UnifiedSent
+        | ThreadScope::UnifiedDrafts
+        | ThreadScope::UnifiedAllMail
+        | ThreadScope::Snoozed => Vec::new(),
+    };
+    let mailbox_join_sql = if scope_requires_mailbox_join(scope) {
+        " JOIN mailbox m ON m.id = mt.mailbox_id"
+    } else {
+        ""
     };
     let mut unread_filter = filter.clone();
     unread_filter.unread = true;
@@ -528,7 +581,7 @@ fn unread_categories_query(
         .iter()
         .map(|category| {
             format!(
-                "EXISTS (SELECT 1 FROM mailbox_thread mt WHERE {scope_filter} AND {filter_sql} AND mt.category = {})",
+                "EXISTS (SELECT 1 FROM mailbox_thread mt{mailbox_join_sql} WHERE {scope_filter} AND {filter_sql} AND mt.category = {})",
                 category.code()
             )
         })
@@ -640,13 +693,18 @@ impl Store {
         filter: &ThreadFilter,
         category: Option<Category>,
     ) -> Result<Vec<ThreadSummary>> {
-        if scope == ThreadScope::Snoozed {
+        if !matches!(scope, ThreadScope::Unified | ThreadScope::Mailbox(_)) {
             return Ok(Vec::new());
         }
         let (scope_filter, scope_value) = scope_predicate(scope);
         let mut values: Vec<Box<dyn ToSql>> = match scope {
             ThreadScope::Mailbox(_) => vec![Box::new(scope_value)],
-            ThreadScope::Unified | ThreadScope::Snoozed => Vec::new(),
+            ThreadScope::Unified
+            | ThreadScope::UnifiedStarred
+            | ThreadScope::UnifiedSent
+            | ThreadScope::UnifiedDrafts
+            | ThreadScope::UnifiedAllMail
+            | ThreadScope::Snoozed => Vec::new(),
         };
         let category_sql = match category {
             Some(category) => {
@@ -683,6 +741,21 @@ impl Store {
             })?;
         hydrate_thread_attachments(&connection, &mut threads)?;
         Ok(threads)
+    }
+
+    pub fn starred_thread_count(&self) -> Result<u32> {
+        let connection = self.read();
+        connection
+            .prepare_cached(
+                "SELECT COUNT(DISTINCT mt.thread_id)
+                 FROM mailbox_thread mt
+                 JOIN mailbox m ON m.id = mt.mailbox_id
+                 WHERE mt.is_flagged = 1
+                   AND (m.role IS NULL OR m.role NOT IN ('trash', 'junk'))",
+            )
+            .storage()?
+            .query_row([], |row| row.get(0))
+            .storage()
     }
 
     pub fn thread_summaries_by_ids(
@@ -853,6 +926,27 @@ impl Store {
         let peeked_row = if has_more { entries.pop() } else { None };
 
         hydrate_thread_attachments(&connection, entries.iter_mut().map(|e| &mut e.thread))?;
+
+        if scope_requires_mailbox_join(scope) {
+            let raw_thread_count = entries.len() as u32;
+            let next_cursor = has_more
+                .then(|| entries.last().map(|entry| format_cursor(entry.cursor_pos)))
+                .flatten();
+            let items = entries
+                .into_iter()
+                .map(|entry| InboxListItem::SingleThread {
+                    thread: Box::new(entry.thread),
+                })
+                .collect();
+            return Ok((
+                InboxListPage {
+                    items,
+                    next_cursor,
+                    raw_thread_count,
+                },
+                false,
+            ));
+        }
 
         let window_ms = config.window_ms.max(60_000);
         let min_threads = config.min_threads.max(2) as usize;

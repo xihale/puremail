@@ -855,6 +855,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_set_threads_keywords(
     ): Int
+    external fun uniffi_mail_ffi_checksum_method_mailcore_starred_thread_count(
+    ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_stream_notification_states(
     ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_subscribe(
@@ -1119,6 +1121,8 @@ external fun uniffi_mail_ffi_fn_method_mailcore_set_stream_rule(`ptr`: Long,`acc
 external fun uniffi_mail_ffi_fn_method_mailcore_set_thread_keywords(`ptr`: Long,`mailboxId`: RustBuffer.ByValue,`threadId`: RustBuffer.ByValue,`add`: RustBuffer.ByValue,`remove`: RustBuffer.ByValue,
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_set_threads_keywords(`ptr`: Long,`threads`: RustBuffer.ByValue,`add`: RustBuffer.ByValue,`remove`: RustBuffer.ByValue,
+): Long
+external fun uniffi_mail_ffi_fn_method_mailcore_starred_thread_count(`ptr`: Long,
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_stream_notification_states(`ptr`: Long,`keys`: RustBuffer.ByValue,
 ): Long
@@ -1568,6 +1572,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_set_threads_keywords() != 9906) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_mail_ffi_checksum_method_mailcore_starred_thread_count() != 60451) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_stream_notification_states() != 29126) {
@@ -2677,6 +2684,8 @@ public interface MailCoreInterface {
     suspend fun `setThreadKeywords`(`mailboxId`: kotlin.String, `threadId`: kotlin.String, `add`: List<Keyword>, `remove`: List<Keyword>)
     
     suspend fun `setThreadsKeywords`(`threads`: List<ThreadKey>, `add`: List<Keyword>, `remove`: List<Keyword>): List<kotlin.String>
+    
+    suspend fun `starredThreadCount`(): kotlin.UInt
     
     suspend fun `streamNotificationStates`(`keys`: List<StreamStateKey>): List<StreamNotificationState>
     
@@ -4755,6 +4764,27 @@ open class MailCore: Disposable, AutoCloseable, MailCoreInterface
         { future -> UniffiLib.ffi_mail_ffi_rust_future_free_rust_buffer(future) },
         // lift function
         { FfiConverterSequenceString.lift(it) },
+        // Error FFI converter
+        CoreException.ErrorHandler,
+    )
+    }
+
+    
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `starredThreadCount`() : kotlin.UInt {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_mail_ffi_fn_method_mailcore_starred_thread_count(
+                uniffiHandle,
+                
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_mail_ffi_rust_future_poll_u32(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_mail_ffi_rust_future_complete_u32(future, continuation) },
+        { future -> UniffiLib.ffi_mail_ffi_rust_future_free_u32(future) },
+        // lift function
+        { FfiConverterUInt.lift(it) },
         // Error FFI converter
         CoreException.ErrorHandler,
     )
@@ -9470,6 +9500,18 @@ sealed class ThreadScope {
     object Unified : ThreadScope()
     
     
+    object UnifiedStarred : ThreadScope()
+    
+    
+    object UnifiedSent : ThreadScope()
+    
+    
+    object UnifiedDrafts : ThreadScope()
+    
+    
+    object UnifiedAllMail : ThreadScope()
+    
+    
     data class Mailbox(
         val `mailboxId`: kotlin.String) : ThreadScope()
         
@@ -9499,16 +9541,44 @@ public object FfiConverterTypeThreadScope : FfiConverterRustBuffer<ThreadScope>{
     override fun read(buf: ByteBuffer): ThreadScope {
         return when(buf.getInt()) {
             1 -> ThreadScope.Unified
-            2 -> ThreadScope.Mailbox(
+            2 -> ThreadScope.UnifiedStarred
+            3 -> ThreadScope.UnifiedSent
+            4 -> ThreadScope.UnifiedDrafts
+            5 -> ThreadScope.UnifiedAllMail
+            6 -> ThreadScope.Mailbox(
                 FfiConverterString.read(buf),
                 )
-            3 -> ThreadScope.Snoozed
+            7 -> ThreadScope.Snoozed
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
         }
     }
 
     override fun allocationSize(value: ThreadScope) = when(value) {
         is ThreadScope.Unified -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is ThreadScope.UnifiedStarred -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is ThreadScope.UnifiedSent -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is ThreadScope.UnifiedDrafts -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is ThreadScope.UnifiedAllMail -> {
             // Add the size for the Int that specifies the variant plus the size needed for all fields
             (
                 4UL
@@ -9535,13 +9605,29 @@ public object FfiConverterTypeThreadScope : FfiConverterRustBuffer<ThreadScope>{
                 buf.putInt(1)
                 Unit
             }
-            is ThreadScope.Mailbox -> {
+            is ThreadScope.UnifiedStarred -> {
                 buf.putInt(2)
+                Unit
+            }
+            is ThreadScope.UnifiedSent -> {
+                buf.putInt(3)
+                Unit
+            }
+            is ThreadScope.UnifiedDrafts -> {
+                buf.putInt(4)
+                Unit
+            }
+            is ThreadScope.UnifiedAllMail -> {
+                buf.putInt(5)
+                Unit
+            }
+            is ThreadScope.Mailbox -> {
+                buf.putInt(6)
                 FfiConverterString.write(value.`mailboxId`, buf)
                 Unit
             }
             is ThreadScope.Snoozed -> {
-                buf.putInt(3)
+                buf.putInt(7)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }

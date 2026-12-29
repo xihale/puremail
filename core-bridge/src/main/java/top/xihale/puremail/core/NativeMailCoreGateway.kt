@@ -325,6 +325,8 @@ class NativeMailCoreGateway private constructor(
                 ).map { it.toDomain() }
         }
 
+    override suspend fun starredThreadCount(): Int = withIo { core.starredThreadCount().toInt() }
+
     override suspend fun getBurstBundle(
         accountId: String,
         mailboxId: String,
@@ -1441,6 +1443,10 @@ private fun FfiThreadRelocation.toDomain(): ThreadRelocation =
 private fun ThreadScope.toFfi(): FfiThreadScope =
     when (this) {
         ThreadScope.Unified -> FfiThreadScope.Unified
+        ThreadScope.UnifiedStarred -> FfiThreadScope.UnifiedStarred
+        ThreadScope.UnifiedSent -> FfiThreadScope.UnifiedSent
+        ThreadScope.UnifiedDrafts -> FfiThreadScope.UnifiedDrafts
+        ThreadScope.UnifiedAllMail -> FfiThreadScope.UnifiedAllMail
         is ThreadScope.Mailbox -> FfiThreadScope.Mailbox(mailboxId)
         ThreadScope.Snoozed -> FfiThreadScope.Snoozed
     }

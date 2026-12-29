@@ -192,6 +192,9 @@ class MailRepository(
     private val _mailboxes = MutableStateFlow<List<Mailbox>>(emptyList())
     val mailboxes: StateFlow<List<Mailbox>> = _mailboxes.asStateFlow()
 
+    private val _starredCount = MutableStateFlow(0)
+    val starredCount: StateFlow<Int> = _starredCount.asStateFlow()
+
     private val _snoozedCount = MutableStateFlow(0)
     val snoozedCount: StateFlow<Int> = _snoozedCount.asStateFlow()
 
@@ -333,6 +336,10 @@ class MailRepository(
                                 async {
                                     runSuspendCatching { gateway.listOutbox(null) }.getOrDefault(emptyList())
                                 }
+                            val starredDeferred =
+                                async {
+                                    runSuspendCatching { gateway.starredThreadCount() }.getOrDefault(0)
+                                }
                             val snoozedDeferred =
                                 async {
                                     runSuspendCatching { gateway.pendingReminders().size }.getOrDefault(0)
@@ -405,6 +412,7 @@ class MailRepository(
                             val loadedMailboxes = mailboxesDeferred.await()
                             updateMailboxesIfCurrent(bootGeneration, loadedMailboxes)
                             updateOutboxSnapshot(outboxDeferred.await())
+                            _starredCount.value = starredDeferred.await()
                             _snoozedCount.value = snoozedDeferred.await()
                             localDraftsDeferred.await()
                             val prefetched = initialPageDeferred?.await()
@@ -708,6 +716,9 @@ class MailRepository(
                 }.getOrNull() ?: return
 
         val effectiveMailboxes = updateMailboxesIfCurrent(startGeneration, updatedMailboxes)
+        _starredCount.value =
+            runSuspendCatching { gateway.starredThreadCount() }
+                .getOrDefault(_starredCount.value)
         _snoozedCount.value =
             runSuspendCatching { gateway.pendingReminders().size }
                 .getOrDefault(_snoozedCount.value)
@@ -1922,6 +1933,9 @@ class MailRepository(
     // --- Reminders ---
 
     private suspend fun refreshSnoozedCount() {
+        _starredCount.value =
+            runSuspendCatching { gateway.starredThreadCount() }
+                .getOrDefault(_starredCount.value)
         _snoozedCount.value =
             runSuspendCatching { gateway.pendingReminders().size }
                 .getOrDefault(_snoozedCount.value)

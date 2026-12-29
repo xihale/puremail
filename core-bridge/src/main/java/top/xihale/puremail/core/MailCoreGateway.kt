@@ -150,6 +150,8 @@ interface MailCoreGateway {
         category: Category? = null,
     ): List<ThreadSummary> = emptyList()
 
+    suspend fun starredThreadCount(): Int = 0
+
     suspend fun getBurstBundle(
         accountId: String,
         mailboxId: String,

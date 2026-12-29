@@ -1317,8 +1317,30 @@ impl From<mail_model::ThreadRelocation> for ThreadRelocation {
 #[derive(Debug, Clone, uniffi::Enum)]
 pub enum ThreadScope {
     Unified,
+    UnifiedStarred,
+    UnifiedSent,
+    UnifiedDrafts,
+    UnifiedAllMail,
     Mailbox { mailbox_id: String },
     Snoozed,
+}
+
+impl TryFrom<ThreadScope> for mail_model::ThreadScope {
+    type Error = CoreError;
+
+    fn try_from(scope: ThreadScope) -> CoreResult<Self> {
+        Ok(match scope {
+            ThreadScope::Unified => mail_model::ThreadScope::Unified,
+            ThreadScope::UnifiedStarred => mail_model::ThreadScope::UnifiedStarred,
+            ThreadScope::UnifiedSent => mail_model::ThreadScope::UnifiedSent,
+            ThreadScope::UnifiedDrafts => mail_model::ThreadScope::UnifiedDrafts,
+            ThreadScope::UnifiedAllMail => mail_model::ThreadScope::UnifiedAllMail,
+            ThreadScope::Mailbox { mailbox_id } => {
+                mail_model::ThreadScope::Mailbox(parse_id(&mailbox_id)?)
+            }
+            ThreadScope::Snoozed => mail_model::ThreadScope::Snoozed,
+        })
+    }
 }
 
 #[derive(Debug, Clone, Default, uniffi::Record)]
@@ -2245,13 +2267,7 @@ impl MailCore {
         limit: u32,
     ) -> CoreResult<ThreadPage> {
         let filter = mail_model::ThreadFilter::try_from(filter)?;
-        let scope = match scope {
-            ThreadScope::Unified => mail_model::ThreadScope::Unified,
-            ThreadScope::Mailbox { mailbox_id } => {
-                mail_model::ThreadScope::Mailbox(parse_id(&mailbox_id)?)
-            }
-            ThreadScope::Snoozed => mail_model::ThreadScope::Snoozed,
-        };
+        let scope = mail_model::ThreadScope::try_from(scope)?;
         let page = self
             .blocking(move |engine| {
                 engine.list_threads(
@@ -2307,13 +2323,7 @@ impl MailCore {
         filter: ThreadFilter,
     ) -> CoreResult<Vec<Category>> {
         let filter = mail_model::ThreadFilter::try_from(filter)?;
-        let scope = match scope {
-            ThreadScope::Unified => mail_model::ThreadScope::Unified,
-            ThreadScope::Mailbox { mailbox_id } => {
-                mail_model::ThreadScope::Mailbox(parse_id(&mailbox_id)?)
-            }
-            ThreadScope::Snoozed => mail_model::ThreadScope::Snoozed,
-        };
+        let scope = mail_model::ThreadScope::try_from(scope)?;
         Ok(convert_all(
             self.blocking(move |engine| engine.unread_categories(scope, &filter))
                 .await?,
@@ -2330,13 +2340,7 @@ impl MailCore {
         config: BurstBundleConfig,
     ) -> CoreResult<InboxListPage> {
         let filter = mail_model::ThreadFilter::try_from(filter)?;
-        let scope = match scope {
-            ThreadScope::Unified => mail_model::ThreadScope::Unified,
-            ThreadScope::Mailbox { mailbox_id } => {
-                mail_model::ThreadScope::Mailbox(parse_id(&mailbox_id)?)
-            }
-            ThreadScope::Snoozed => mail_model::ThreadScope::Snoozed,
-        };
+        let scope = mail_model::ThreadScope::try_from(scope)?;
         let config = mail_model::BurstBundleConfig::from(config);
         let page = self
             .blocking(move |engine| {
@@ -2364,19 +2368,17 @@ impl MailCore {
         category: Option<Category>,
     ) -> CoreResult<Vec<ThreadSummary>> {
         let filter = mail_model::ThreadFilter::try_from(filter)?;
-        let scope = match scope {
-            ThreadScope::Unified => mail_model::ThreadScope::Unified,
-            ThreadScope::Mailbox { mailbox_id } => {
-                mail_model::ThreadScope::Mailbox(parse_id(&mailbox_id)?)
-            }
-            ThreadScope::Snoozed => mail_model::ThreadScope::Snoozed,
-        };
+        let scope = mail_model::ThreadScope::try_from(scope)?;
         Ok(convert_all(
             self.blocking(move |engine| {
                 engine.list_pinned_threads(scope, &filter, category.map(Into::into))
             })
             .await?,
         ))
+    }
+
+    pub async fn starred_thread_count(&self) -> CoreResult<u32> {
+        self.blocking(|engine| engine.starred_thread_count()).await
     }
 
     pub async fn get_burst_bundle(
