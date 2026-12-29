@@ -143,15 +143,12 @@ class BackupManagerTest {
             val dstManager = BackupManager(dstRepo, dstSettings, dstSecrets)
 
             // Preview check
-            val preview = dstManager.previewBackup(ByteArrayInputStream(backupBytes), "my-strong-passphrase")
-            assertEquals(1, preview.schemaVersion)
+            val archive = dstManager.decryptArchive(ByteArrayInputStream(backupBytes), "my-strong-passphrase")
+            val preview = dstManager.buildPreview(archive)
             assertEquals(1_765_900_000_000L, preview.exportedAtEpochMs)
             assertEquals(2, preview.accountCount)
-            assertEquals(1, preview.passwordAccountCount)
             assertEquals(1, preview.oauthAccountCount)
             assertTrue(preview.includesCredentials)
-            assertEquals(listOf("alex.mercer@soluce.io"), preview.oauthAccounts.map { it.email })
-            assertEquals(Authentication.GOOGLE, preview.oauthAccounts.single().authentication)
 
             // Import check
             val result =
@@ -164,7 +161,8 @@ class BackupManagerTest {
 
             assertEquals(1, result.importedCount)
             assertEquals(0, result.skippedCount)
-            assertEquals(listOf("alex.mercer@soluce.io"), result.oauthAccountsNeedingReauth)
+            assertEquals(listOf("alex.mercer@soluce.io"), result.oauthHints.map { it.email })
+            assertEquals(Authentication.GOOGLE, result.oauthHints.single().authentication)
             assertTrue(result.errors.isEmpty())
 
             // Newly minted UUID != old "acc-1"
@@ -200,7 +198,7 @@ class BackupManagerTest {
         }
 
     @Test
-    fun `previewBackup reports includesCredentials false when exported without credentials`() =
+    fun `buildPreview reports includesCredentials false when exported without credentials`() =
         runTest {
             val gateway = FakeMailCoreGateway(seedSampleData = true)
             val secrets = InMemorySecretStore(mapOf("acc-1" to "top-secret"))
@@ -216,7 +214,8 @@ class BackupManagerTest {
                     out.toByteArray()
                 }
 
-            val preview = manager.previewBackup(ByteArrayInputStream(bytes), "pass123")
+            val archive = manager.decryptArchive(ByteArrayInputStream(bytes), "pass123")
+            val preview = manager.buildPreview(archive)
             assertFalse(preview.includesCredentials)
         }
 
@@ -523,7 +522,7 @@ class BackupManagerTest {
             val archive = dstManager.decryptArchive(ByteArrayInputStream(backupBytes), "batch-pass")
             val preview = dstManager.buildPreview(archive)
             assertEquals(5, preview.accountCount)
-            assertEquals(5, preview.passwordAccountCount)
+            assertEquals(0, preview.oauthAccountCount)
             assertTrue(preview.includesCredentials)
 
             val result = dstManager.importBackup(archive, ConflictPolicy.OVERWRITE)

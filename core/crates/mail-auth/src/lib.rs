@@ -5,6 +5,10 @@ pub mod oauth;
 pub use http::{agent as http_agent, ensure_tls_provider};
 pub mod server;
 
+use std::future::{Future, poll_fn};
+use std::pin::Pin;
+use std::sync::Arc;
+use std::task::Poll;
 use std::time::Duration;
 
 use mail_model::{Error, Result, Security, ServerConfig, ServerEndpoint};
@@ -61,6 +65,13 @@ fn endpoint((host, port, security): (&str, u16, Security)) -> ServerEndpoint {
 }
 
 pub async fn discover(email: &str) -> Result<ServerConfig> {
+    discover_with(email, fetch).await
+}
+
+async fn discover_with<F>(email: &str, fetcher: F) -> Result<ServerConfig>
+where
+    F: Fn(&str) -> Option<String> + Send + Sync + 'static,
+{
     let (local_part, domain) = email
         .trim()
         .rsplit_once('@')
@@ -86,16 +97,8 @@ pub async fn discover(email: &str) -> Result<ServerConfig> {
         urls.push(url.into());
     }
     urls.push(format!("https://autoconfig.thunderbird.net/v1.1/{domain}"));
-    for url in urls {
-        let body = tokio::task::spawn_blocking(move || fetch(&url))
-            .await
-            .ok()
-            .flatten();
-        if let Some(config) =
-            body.and_then(|xml| parse_autoconfig(&xml, email, local_part, &domain))
-        {
-            return Ok(config);
-        }
+    if let Some(config) = probe_autoconfig(urls, email, local_part, &domain, fetcher).await {
+        return Ok(config);
     }
     Ok(ServerConfig {
         imap: ServerEndpoint {
@@ -111,6 +114,47 @@ pub async fn discover(email: &str) -> Result<ServerConfig> {
         username: email.to_owned(),
         smtp_username: None,
     })
+}
+
+async fn probe_autoconfig<F>(
+    urls: Vec<String>,
+    email: &str,
+    local_part: &str,
+    domain: &str,
+    fetcher: F,
+) -> Option<ServerConfig>
+where
+    F: Fn(&str) -> Option<String> + Send + Sync + 'static,
+{
+    let fetcher = Arc::new(fetcher);
+    let mut handles: Vec<_> = urls
+        .into_iter()
+        .map(|url| {
+            let fetcher = Arc::clone(&fetcher);
+            tokio::task::spawn_blocking(move || fetcher(&url))
+        })
+        .collect();
+
+    while !handles.is_empty() {
+        let (index, result) = poll_fn(|cx| {
+            for (index, handle) in handles.iter_mut().enumerate() {
+                if let Poll::Ready(result) = Pin::new(handle).poll(cx) {
+                    return Poll::Ready((index, result));
+                }
+            }
+            Poll::Pending
+        })
+        .await;
+        handles.remove(index);
+        if let Some(config) = result
+            .ok()
+            .flatten()
+            .and_then(|xml| parse_autoconfig(&xml, email, local_part, domain))
+        {
+            return Some(config);
+        }
+    }
+    None
 }
 
 fn fetch(url: &str) -> Option<String> {

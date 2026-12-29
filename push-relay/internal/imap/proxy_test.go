@@ -4,11 +4,16 @@ package imap
 import (
 	"bufio"
 	"context"
+	"encoding/binary"
+	"errors"
 	"io"
 	"net"
+	"net/netip"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestProxyConfigHostRouting(t *testing.T) {
@@ -325,4 +330,572 @@ func TestProxyValidateSanitizesCredentialsInURLError(t *testing.T) {
 	if strings.Contains(err.Error(), "supersecretpassword") {
 		t.Fatalf("Validate error leaked proxy credentials: %q", err.Error())
 	}
+}
+
+// newMockDNSResolver starts an in-process UDP DNS server answering A and AAAA
+// queries from records so ProxyConfig.DialContext exercises ResolveAndValidateHost.
+func newMockDNSResolver(tb testing.TB, records map[string][]netip.Addr) *net.Resolver {
+	tb.Helper()
+	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		tb.Fatalf("listen mock dns: %v", err)
+	}
+	tb.Cleanup(func() {
+		_ = pc.Close()
+	})
+
+	go func() {
+		buf := make([]byte, 1500)
+		for {
+			n, addr, err := pc.ReadFrom(buf)
+			if err != nil {
+				return
+			}
+			resp := buildMockDNSResponse(buf[:n], records)
+			if resp != nil {
+				_, _ = pc.WriteTo(resp, addr)
+			}
+		}
+	}()
+
+	dnsAddr := pc.LocalAddr().String()
+	return &net.Resolver{
+		PreferGo: true,
+		Dial: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "udp", dnsAddr)
+		},
+	}
+}
+
+func buildMockDNSResponse(query []byte, records map[string][]netip.Addr) []byte {
+	if len(query) < 17 {
+		return nil
+	}
+	offset := 12
+	var labels []string
+	for offset < len(query) {
+		l := int(query[offset])
+		offset++
+		if l == 0 {
+			break
+		}
+		if offset+l > len(query) {
+			return nil
+		}
+		labels = append(labels, strings.ToLower(string(query[offset:offset+l])))
+		offset += l
+	}
+	if offset+4 > len(query) {
+		return nil
+	}
+	qtype := binary.BigEndian.Uint16(query[offset : offset+2])
+	qEnd := offset + 4
+	host := strings.Join(labels, ".")
+
+	var answers []netip.Addr
+	for _, ip := range records[host] {
+		if qtype == 1 && ip.Is4() {
+			answers = append(answers, ip)
+		} else if qtype == 28 && ip.Is6() {
+			answers = append(answers, ip)
+		}
+	}
+
+	resp := make([]byte, 0, qEnd+len(answers)*28)
+	resp = append(resp, query[0], query[1], 0x81, 0x80, 0x00, 0x01)
+	resp = binary.BigEndian.AppendUint16(resp, uint16(len(answers)))
+	resp = append(resp, 0x00, 0x00, 0x00, 0x00)
+	resp = append(resp, query[12:qEnd]...)
+	for _, ip := range answers {
+		resp = append(resp, 0xc0, 0x0c)
+		resp = binary.BigEndian.AppendUint16(resp, qtype)
+		resp = binary.BigEndian.AppendUint16(resp, 1)
+		resp = binary.BigEndian.AppendUint32(resp, 60)
+		if ip.Is4() {
+			b := ip.As4()
+			resp = binary.BigEndian.AppendUint16(resp, 4)
+			resp = append(resp, b[:]...)
+		} else {
+			b := ip.As16()
+			resp = binary.BigEndian.AppendUint16(resp, 16)
+			resp = append(resp, b[:]...)
+		}
+	}
+	return resp
+}
+
+type mockProxyStats struct {
+	mu          sync.Mutex
+	attempts    []string
+	activeConns atomic.Int32
+	closedBlack atomic.Int32
+}
+
+func (s *mockProxyStats) recordAttempt(target string) {
+	s.mu.Lock()
+	s.attempts = append(s.attempts, target)
+	s.mu.Unlock()
+}
+
+func (s *mockProxyStats) snapshotAttempts() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]string, len(s.attempts))
+	copy(out, s.attempts)
+	return out
+}
+
+// startMockSOCKS5Proxy starts a local SOCKS5 proxy that blackholes any target IP
+// in blackholed (blocking until the client closes the socket) and succeeds for all
+// other targets by sending banner after the CONNECT reply.
+func startMockSOCKS5Proxy(
+	tb testing.TB,
+	blackholed map[string]bool,
+	banner string,
+	onTunnel func(conn net.Conn, targetIP string),
+) (string, *mockProxyStats) {
+	tb.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		tb.Fatalf("listen mock socks5: %v", err)
+	}
+	tb.Cleanup(func() {
+		_ = ln.Close()
+	})
+
+	stats := &mockProxyStats{}
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			stats.activeConns.Add(1)
+			go func(c net.Conn) {
+				defer func() {
+					_ = c.Close()
+					stats.activeConns.Add(-1)
+				}()
+				// Read greeting: VER, NMETHODS, METHODS...
+				var hdr [2]byte
+				if _, err := io.ReadFull(c, hdr[:]); err != nil {
+					return
+				}
+				methods := make([]byte, hdr[1])
+				if _, err := io.ReadFull(c, methods); err != nil {
+					return
+				}
+				if _, err := c.Write([]byte{0x05, 0x00}); err != nil {
+					return
+				}
+				// Read CONNECT request: VER, CMD, RSV, ATYP
+				var reqHdr [4]byte
+				if _, err := io.ReadFull(c, reqHdr[:]); err != nil {
+					return
+				}
+				var targetIP string
+				switch reqHdr[3] {
+				case 0x01:
+					var b [4]byte
+					if _, err := io.ReadFull(c, b[:]); err != nil {
+						return
+					}
+					targetIP = netip.AddrFrom4(b).String()
+				case 0x04:
+					var b [16]byte
+					if _, err := io.ReadFull(c, b[:]); err != nil {
+						return
+					}
+					targetIP = netip.AddrFrom16(b).String()
+				default:
+					return
+				}
+				var portBuf [2]byte
+				if _, err := io.ReadFull(c, portBuf[:]); err != nil {
+					return
+				}
+				stats.recordAttempt(targetIP)
+
+				if blackholed[targetIP] {
+					// Hang until client aborts/closes the connection.
+					_, _ = io.Copy(io.Discard, c)
+					stats.closedBlack.Add(1)
+					return
+				}
+
+				if _, err := c.Write([]byte{0x05, 0x00, 0x00, 0x01, 127, 0, 0, 1, 0, 0}); err != nil {
+					return
+				}
+				if onTunnel != nil {
+					onTunnel(c, targetIP)
+					return
+				}
+				if banner != "" {
+					_, _ = io.WriteString(c, banner)
+				}
+				_, _ = io.Copy(io.Discard, c)
+			}(conn)
+		}
+	}()
+	return ln.Addr().String(), stats
+}
+
+// startMockHTTPProxy starts a local HTTP CONNECT proxy that blackholes any target IP
+// in blackholed (blocking until the client closes the socket) and succeeds for all
+// other targets by sending banner after 200 Connection Established.
+func startMockHTTPProxy(
+	tb testing.TB,
+	blackholed map[string]bool,
+	banner string,
+) (string, *mockProxyStats) {
+	tb.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		tb.Fatalf("listen mock http proxy: %v", err)
+	}
+	tb.Cleanup(func() {
+		_ = ln.Close()
+	})
+
+	stats := &mockProxyStats{}
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			stats.activeConns.Add(1)
+			go func(c net.Conn) {
+				defer func() {
+					_ = c.Close()
+					stats.activeConns.Add(-1)
+				}()
+				br := bufio.NewReader(c)
+				reqLine, err := br.ReadString('\n')
+				if err != nil {
+					return
+				}
+				fields := strings.Fields(reqLine)
+				if len(fields) < 2 || fields[0] != "CONNECT" {
+					return
+				}
+				for {
+					line, err := br.ReadString('\n')
+					if err != nil || line == "\r\n" {
+						break
+					}
+				}
+				targetHost, _, err := net.SplitHostPort(fields[1])
+				if err != nil {
+					return
+				}
+				stats.recordAttempt(targetHost)
+
+				if blackholed[targetHost] {
+					_, _ = io.Copy(io.Discard, br)
+					stats.closedBlack.Add(1)
+					return
+				}
+
+				_, _ = io.WriteString(c, "HTTP/1.1 200 Connection Established\r\n\r\n"+banner)
+				_, _ = io.Copy(io.Discard, br)
+			}(conn)
+		}
+	}()
+	return ln.Addr().String(), stats
+}
+
+func TestProxyDialContextBlackholedPrimaryFailover(t *testing.T) {
+	blackV4 := netip.MustParseAddr("93.184.216.1")
+	healthyV4 := netip.MustParseAddr("93.184.216.2")
+	healthyV6 := netip.MustParseAddr("2606:4700:4700::1111")
+
+	cases := []struct {
+		name      string
+		scheme    string
+		ips       []netip.Addr
+		blackhole string
+		wantWinIP string
+	}{
+		{
+			name:      "socks5_ipv4_to_ipv4",
+			scheme:    "socks5h",
+			ips:       []netip.Addr{blackV4, healthyV4},
+			blackhole: blackV4.String(),
+			wantWinIP: healthyV4.String(),
+		},
+		{
+			name:      "socks5_ipv4_to_ipv6",
+			scheme:    "socks5h",
+			ips:       []netip.Addr{blackV4, healthyV6},
+			blackhole: blackV4.String(),
+			wantWinIP: healthyV6.String(),
+		},
+		{
+			name:      "http_connect_ipv4_to_ipv4",
+			scheme:    "http",
+			ips:       []netip.Addr{blackV4, healthyV4},
+			blackhole: blackV4.String(),
+			wantWinIP: healthyV4.String(),
+		},
+		{
+			name:      "http_connect_ipv4_to_ipv6",
+			scheme:    "http",
+			ips:       []netip.Addr{blackV4, healthyV6},
+			blackhole: blackV4.String(),
+			wantWinIP: healthyV6.String(),
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			resolver := newMockDNSResolver(t, map[string][]netip.Addr{
+				"imap.failover.example": tc.ips,
+			})
+			black := map[string]bool{tc.blackhole: true}
+
+			var proxyAddr string
+			var stats *mockProxyStats
+			if tc.scheme == "http" {
+				proxyAddr, stats = startMockHTTPProxy(t, black, "OK")
+			} else {
+				proxyAddr, stats = startMockSOCKS5Proxy(t, black, "OK", nil)
+			}
+
+			cfg := ProxyConfig{
+				ProxyURL: tc.scheme + "://" + proxyAddr,
+				Resolver: resolver,
+			}
+
+			start := time.Now()
+			conn, usedProxy, err := cfg.DialContext(context.Background(), "imap.failover.example:993")
+			elapsed := time.Since(start)
+			if err != nil {
+				t.Fatalf("DialContext failed: %v", err)
+			}
+			defer conn.Close()
+
+			if !usedProxy {
+				t.Fatal("expected usedProxy=true")
+			}
+			if elapsed >= time.Second {
+				t.Fatalf("expected failover in <1s, took %v", elapsed)
+			}
+
+			buf := make([]byte, 2)
+			if _, err := io.ReadFull(conn, buf); err != nil || string(buf) != "OK" {
+				t.Fatalf("expected OK over tunnel, got %q (err=%v)", buf, err)
+			}
+
+			attempts := stats.snapshotAttempts()
+			if len(attempts) < 2 || attempts[0] != tc.blackhole || attempts[1] != tc.wantWinIP {
+				t.Fatalf("unexpected proxy attempt sequence: got %v, want [%s, %s]", attempts, tc.blackhole, tc.wantWinIP)
+			}
+
+			deadline := time.Now().Add(time.Second)
+			for time.Now().Before(deadline) && stats.closedBlack.Load() == 0 {
+				time.Sleep(5 * time.Millisecond)
+			}
+			if stats.closedBlack.Load() == 0 {
+				t.Fatal("expected blackholed losing proxy socket to be closed cleanly")
+			}
+		})
+	}
+}
+
+func TestProxyDialContextIPv4IPv6InterleavingFailover(t *testing.T) {
+	blackV4a := netip.MustParseAddr("93.184.216.10")
+	blackV4b := netip.MustParseAddr("93.184.216.11")
+	healthyV6 := netip.MustParseAddr("2606:4700:4700::1001")
+
+	resolver := newMockDNSResolver(t, map[string][]netip.Addr{
+		"dual.failover.example": {blackV4a, blackV4b, healthyV6},
+	})
+	black := map[string]bool{
+		blackV4a.String(): true,
+		blackV4b.String(): true,
+	}
+	proxyAddr, stats := startMockSOCKS5Proxy(t, black, "OK", nil)
+
+	cfg := ProxyConfig{
+		ProxyURL: "socks5h://" + proxyAddr,
+		Resolver: resolver,
+	}
+
+	start := time.Now()
+	conn, usedProxy, err := cfg.DialContext(context.Background(), "dual.failover.example:993")
+	elapsed := time.Since(start)
+	if err != nil {
+		t.Fatalf("DialContext failed: %v", err)
+	}
+	defer conn.Close()
+
+	if !usedProxy {
+		t.Fatal("expected usedProxy=true")
+	}
+	// RFC 8305 interleaving places healthyV6 second (after blackV4a, before blackV4b),
+	// so failover succeeds after one fallbackDelay (~300ms) rather than two (~600ms).
+	if elapsed >= 550*time.Millisecond {
+		t.Fatalf("expected interleaved IPv6 failover after single 300ms delay, took %v", elapsed)
+	}
+	attempts := stats.snapshotAttempts()
+	if len(attempts) < 2 || attempts[0] != blackV4a.String() || attempts[1] != healthyV6.String() {
+		t.Fatalf("expected interleaved attempt order [%s %s], got %v", blackV4a, healthyV6, attempts)
+	}
+}
+
+func TestProxyDialContextMidHandshakeCancellation(t *testing.T) {
+	cases := []struct {
+		name   string
+		scheme string
+	}{
+		{name: "socks5", scheme: "socks5h"},
+		{name: "http_connect", scheme: "http"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ln, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatalf("listen: %v", err)
+			}
+			defer ln.Close()
+
+			accepted := make(chan struct{})
+			serverClosed := make(chan struct{})
+			go func() {
+				c, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				close(accepted)
+				defer func() {
+					_ = c.Close()
+					close(serverClosed)
+				}()
+				// Stall indefinitely without sending handshake response until client closes.
+				_, _ = io.Copy(io.Discard, c)
+			}()
+
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+
+			go func() {
+				<-accepted
+				time.Sleep(15 * time.Millisecond)
+				cancel()
+			}()
+
+			cfg := ProxyConfig{
+				ProxyURL: tc.scheme + "://" + ln.Addr().String(),
+			}
+
+			start := time.Now()
+			conn, usedProxy, err := cfg.DialContext(ctx, "93.184.216.34:993")
+			elapsed := time.Since(start)
+			if err == nil {
+				if conn != nil {
+					_ = conn.Close()
+				}
+				t.Fatal("expected error when canceling mid-handshake")
+			}
+			if !usedProxy {
+				t.Fatal("expected usedProxy=true")
+			}
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("expected context.Canceled, got %v", err)
+			}
+			if elapsed >= 100*time.Millisecond {
+				t.Fatalf("expected handshake cancellation in <100ms, took %v", elapsed)
+			}
+
+			select {
+			case <-serverClosed:
+			case <-time.After(500 * time.Millisecond):
+				t.Fatal("expected proxy socket to close promptly after cancellation")
+			}
+		})
+	}
+}
+
+func TestProxyDialContextSharedTimeoutBudget(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	defer ln.Close()
+
+	go func() {
+		c, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		_, _ = io.Copy(io.Discard, c)
+	}()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 80*time.Millisecond)
+	defer cancel()
+
+	cfg := ProxyConfig{
+		ProxyURL: "socks5h://" + ln.Addr().String(),
+	}
+
+	start := time.Now()
+	conn, usedProxy, err := cfg.DialContext(ctx, "93.184.216.34:993")
+	elapsed := time.Since(start)
+	if err == nil {
+		if conn != nil {
+			_ = conn.Close()
+		}
+		t.Fatal("expected deadline exceeded error")
+	}
+	if !usedProxy {
+		t.Fatal("expected usedProxy=true")
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected context.DeadlineExceeded, got %v", err)
+	}
+	if elapsed >= 300*time.Millisecond {
+		t.Fatalf("expected handshake to respect caller deadline (~80ms), took %v", elapsed)
+	}
+}
+
+func BenchmarkProxyDialContextBlackholedPrimaryFailover(b *testing.B) {
+	blackV4 := netip.MustParseAddr("93.184.216.1")
+	healthyV6 := netip.MustParseAddr("2606:4700:4700::1111")
+	resolver := newMockDNSResolver(b, map[string][]netip.Addr{
+		"bench.proxy.example": {blackV4, healthyV6},
+	})
+	black := map[string]bool{blackV4.String(): true}
+
+	b.Run("socks5", func(b *testing.B) {
+		proxyAddr, _ := startMockSOCKS5Proxy(b, black, "OK", nil)
+		cfg := ProxyConfig{
+			ProxyURL: "socks5h://" + proxyAddr,
+			Resolver: resolver,
+		}
+		for b.Loop() {
+			conn, _, err := cfg.DialContext(context.Background(), "bench.proxy.example:993")
+			if err != nil {
+				b.Fatalf("DialContext failed: %v", err)
+			}
+			_ = conn.Close()
+		}
+	})
+
+	b.Run("http_connect", func(b *testing.B) {
+		proxyAddr, _ := startMockHTTPProxy(b, black, "OK")
+		cfg := ProxyConfig{
+			ProxyURL: "http://" + proxyAddr,
+			Resolver: resolver,
+		}
+		for b.Loop() {
+			conn, _, err := cfg.DialContext(context.Background(), "bench.proxy.example:993")
+			if err != nil {
+				b.Fatalf("DialContext failed: %v", err)
+			}
+			_ = conn.Close()
+		}
+	})
 }

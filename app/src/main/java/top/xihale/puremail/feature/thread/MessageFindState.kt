@@ -3,6 +3,7 @@ package top.xihale.puremail.feature.thread
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -15,6 +16,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
@@ -55,6 +57,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -491,6 +494,44 @@ fun rememberFindHighlightedText(
         onMatchCountChanged = onMatchCountChanged,
         scanDispatcher = scanDispatcher,
     )
+}
+
+/**
+ * Renders a selectable plain-text message body with in-message find match highlighting
+ * and match-count reporting.
+ */
+@Composable
+internal fun PlainTextFindBody(
+    text: String,
+    findQuery: String,
+    activeMatchIndex: Int,
+    onFindMatchCountChanged: ((Int) -> Unit)?,
+    modifier: Modifier = Modifier,
+    contentPadding: PaddingValues = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+) {
+    val highlightedPlainText =
+        rememberFindHighlightedText(
+            text = text,
+            query = findQuery,
+            activeMatchIndex = activeMatchIndex,
+            onMatchCountChanged = onFindMatchCountChanged,
+        )
+    SelectionContainer(
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .padding(contentPadding),
+    ) {
+        Text(
+            text = highlightedPlainText,
+            style =
+                MaterialTheme.typography.bodyMedium.copy(
+                    fontSize = 15.5.sp,
+                    lineHeight = 24.sp,
+                ),
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+    }
 }
 
 internal suspend fun collectDebouncedFindQueries(

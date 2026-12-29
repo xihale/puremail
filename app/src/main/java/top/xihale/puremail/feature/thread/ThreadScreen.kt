@@ -2726,29 +2726,12 @@ internal fun MessageCard(
                                             onFindMatchCountChanged = onFindMatchCountChanged,
                                         )
                                     } else if (showPlainTextFallback && loadedBody.text.isNotBlank()) {
-                                        val highlightedPlainText =
-                                            rememberFindHighlightedText(
-                                                text = loadedBody.text,
-                                                query = findQuery,
-                                                activeMatchIndex = activeFindMatchIndex,
-                                                onMatchCountChanged = onFindMatchCountChanged,
-                                            )
-                                        SelectionContainer(
-                                            modifier =
-                                                Modifier
-                                                    .fillMaxWidth()
-                                                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                                        ) {
-                                            Text(
-                                                text = highlightedPlainText,
-                                                style =
-                                                    MaterialTheme.typography.bodyMedium.copy(
-                                                        fontSize = 15.5.sp,
-                                                        lineHeight = 24.sp,
-                                                    ),
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                            )
-                                        }
+                                        PlainTextFindBody(
+                                            text = loadedBody.text,
+                                            findQuery = findQuery,
+                                            activeMatchIndex = activeFindMatchIndex,
+                                            onFindMatchCountChanged = onFindMatchCountChanged,
+                                        )
                                     } else {
                                         HtmlBodyWebView(
                                             html = html,
@@ -2763,29 +2746,12 @@ internal fun MessageCard(
                                         )
                                     }
                                 } else {
-                                    val highlightedPlainText =
-                                        rememberFindHighlightedText(
-                                            text = loadedBody.text,
-                                            query = findQuery,
-                                            activeMatchIndex = activeFindMatchIndex,
-                                            onMatchCountChanged = onFindMatchCountChanged,
-                                        )
-                                    SelectionContainer(
-                                        modifier =
-                                            Modifier
-                                                .fillMaxWidth()
-                                                .padding(horizontal = 16.dp, vertical = 14.dp),
-                                    ) {
-                                        Text(
-                                            text = highlightedPlainText,
-                                            style =
-                                                MaterialTheme.typography.bodyMedium.copy(
-                                                    fontSize = 15.5.sp,
-                                                    lineHeight = 24.sp,
-                                                ),
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                        )
-                                    }
+                                    PlainTextFindBody(
+                                        text = loadedBody.text,
+                                        findQuery = findQuery,
+                                        activeMatchIndex = activeFindMatchIndex,
+                                        onFindMatchCountChanged = onFindMatchCountChanged,
+                                    )
                                 }
 
                                 if (!loadedBody.calendar.isNullOrBlank()) {

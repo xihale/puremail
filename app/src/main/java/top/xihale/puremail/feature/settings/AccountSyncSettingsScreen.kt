@@ -87,42 +87,10 @@ import top.xihale.puremail.ui.icons.Folder
 import top.xihale.puremail.ui.icons.Inbox
 import top.xihale.puremail.ui.icons.NotificationsOff
 import top.xihale.puremail.ui.icons.Schedule
+import top.xihale.puremail.util.sortCustomFoldersForTree
 
 internal val SYNC_PERIOD_PRESETS: List<Int> = listOf(1, 7, 14, 30, 90, 180, 365, 0)
 private const val MAX_CUSTOM_FOLDER_INDENT_DEPTH = 3
-
-internal fun sortCustomFoldersForTree(customFolders: List<Mailbox>): List<Mailbox> {
-    if (customFolders.size <= 1) return customFolders
-    val customById = customFolders.associateBy { it.id }
-    val childrenByParent =
-        customFolders.groupBy { mb ->
-            mb.parentId?.takeIf { it in customById }
-        }
-    val ordered = ArrayList<Mailbox>(customFolders.size)
-    val visited = HashSet<String>(customFolders.size)
-
-    fun visit(parentId: String?) {
-        val children =
-            childrenByParent[parentId]
-                .orEmpty()
-                .sortedBy { it.name.lowercase() }
-        for (child in children) {
-            if (visited.add(child.id)) {
-                ordered += child
-                visit(child.id)
-            }
-        }
-    }
-
-    visit(null)
-    // Append any remaining folders in case of unexpected parent cycles.
-    customFolders
-        .filter { it.id !in visited }
-        .sortedBy { it.name.lowercase() }
-        .forEach { ordered += it }
-
-    return ordered
-}
 
 @Composable
 internal fun formatSyncPeriodLabel(days: Int): String =
