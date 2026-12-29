@@ -18,6 +18,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -34,6 +35,7 @@ import kotlinx.serialization.Serializable
 import top.xihale.puremail.R
 import top.xihale.puremail.core.Category
 import top.xihale.puremail.core.InboxListItem
+import top.xihale.puremail.core.InboxRuleRunResult
 import top.xihale.puremail.core.OutgoingAttachment
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SecretStore
@@ -78,6 +80,7 @@ import top.xihale.puremail.feature.settings.SettingsViewModel
 import top.xihale.puremail.feature.settings.StorageSettingsScreen
 import top.xihale.puremail.feature.settings.TemplatesSettingsScreen
 import top.xihale.puremail.feature.settings.rememberBackupImportController
+import top.xihale.puremail.feature.settings.showInboxRuleRunResultSnackbar
 import top.xihale.puremail.feature.thread.MessageFileScreen
 import top.xihale.puremail.feature.thread.ThreadNavQueue
 import top.xihale.puremail.feature.thread.ThreadPagerScreen
@@ -90,6 +93,7 @@ import top.xihale.puremail.ui.components.PureMailLogo
 import top.xihale.puremail.ui.components.PureMailSnackbarHost
 import top.xihale.puremail.ui.components.ScheduledSendSnackbarVisuals
 import top.xihale.puremail.ui.components.isTwoPaneLayout
+import top.xihale.puremail.util.runSuspendCatching
 import java.io.File
 
 /**
@@ -540,6 +544,19 @@ fun PureMailNavHost(
     }
 
     val rootSnackbarHostState = remember { SnackbarHostState() }
+    val rootSnackbarScope = rememberCoroutineScope()
+    val rootResources = LocalResources.current
+    val onShowInboxRuleRunResult: (InboxRuleRunResult) -> Unit = { result ->
+        showInboxRuleRunResultSnackbar(
+            scope = rootSnackbarScope,
+            snackbarHostState = rootSnackbarHostState,
+            resources = rootResources,
+            result = result,
+            onUndo = { entries ->
+                runSuspendCatching { mailRepository.undoInboxRuleRun(entries) }
+            },
+        )
+    }
     RootSendConfirmationEffect(
         mailRepository = mailRepository,
         settingsRepository = settingsRepository,
@@ -588,6 +605,7 @@ fun PureMailNavHost(
                         navigateBack()
                     }
                 },
+                onShowInboxRuleRunResult = onShowInboxRuleRunResult,
             )
         }
 
@@ -708,6 +726,7 @@ fun PureMailRouteContent(
     onReconcileDetailThread: ((ThreadQueueItem?) -> Unit)? = null,
     onRegisterTwoPaneTriageHandler: (((ThreadQueueItem) -> Unit)?) -> Unit = {},
     onTwoPaneTriageCompleted: ((ThreadQueueItem) -> Unit)? = null,
+    onShowInboxRuleRunResult: ((InboxRuleRunResult) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val resolvedDiagnosticLogStore =
@@ -1211,6 +1230,7 @@ fun PureMailRouteContent(
                     onEditRule = { ruleId ->
                         onNavigate(Route.SettingsInboxRuleEditor(ruleId = ruleId))
                     },
+                    onShowRunResult = onShowInboxRuleRunResult,
                 )
             }
 
@@ -1223,6 +1243,7 @@ fun PureMailRouteContent(
                     prefillSender = route.prefillSender,
                     prefillSubject = route.prefillSubject,
                     prefillHasAttachment = route.prefillHasAttachment,
+                    onShowRunResult = onShowInboxRuleRunResult,
                 )
             }
 
