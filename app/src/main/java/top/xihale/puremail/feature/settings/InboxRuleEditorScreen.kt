@@ -1,5 +1,6 @@
 package top.xihale.puremail.feature.settings
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -57,6 +58,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.launch
 import top.xihale.puremail.R
 import top.xihale.puremail.core.InboxRuleMatchMode
+import top.xihale.puremail.core.InboxRuleRunResult
 import top.xihale.puremail.core.Mailbox
 import top.xihale.puremail.core.MailboxRole
 import top.xihale.puremail.data.MailRepository
@@ -87,6 +89,7 @@ fun InboxRuleEditorScreen(
     prefillSender: String? = null,
     prefillSubject: String? = null,
     prefillHasAttachment: Boolean = false,
+    onShowRunResult: ((InboxRuleRunResult) -> Unit)? = null,
     viewModel: InboxRulesViewModel =
         viewModel(factory = InboxRulesViewModel.factory(mailRepository)),
 ) {
@@ -119,16 +122,63 @@ fun InboxRuleEditorScreen(
             },
         )
     }
+    var initialDraft by remember(ruleId) { mutableStateOf(draft) }
     var initializedFromExisting by remember(ruleId) { mutableStateOf(existingRule != null) }
     var nextConditionId by remember(ruleId) { mutableIntStateOf(draft.conditions.size + 10) }
     var validationError by remember { mutableStateOf<InboxRuleValidationError?>(null) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var showDiscardConfirm by remember { mutableStateOf(false) }
+
+    val isBusy = state.isSaving || state.isRunning
+    val hasUnsavedChanges = draft != initialDraft
+
+    val handleNavigateBack: () -> Unit = {
+        when {
+            isBusy -> Unit
+            hasUnsavedChanges -> showDiscardConfirm = true
+            else -> onNavigateBack()
+        }
+    }
+
+    val emitRunResult: (InboxRuleRunResult) -> Unit = { result ->
+        if (onShowRunResult != null) {
+            onShowRunResult(result)
+        } else {
+            showInboxRuleRunResultSnackbar(
+                scope = scope,
+                snackbarHostState = snackbarHostState,
+                resources = resources,
+                result = result,
+                onUndo = viewModel::undoRuleRun,
+                showUndoErrorSnackbar = false,
+            )
+        }
+    }
+
+    BackHandler(enabled = isBusy) {
+        // Prevent dismissing while a save or rule run is in progress.
+    }
+    BackHandler(enabled = hasUnsavedChanges && !isBusy) {
+        showDiscardConfirm = true
+    }
 
     LaunchedEffect(existingRule) {
         if (ruleId != null && existingRule != null && !initializedFromExisting) {
-            draft = InboxRuleDraft.fromRule(existingRule)
-            nextConditionId = draft.conditions.size + 10
+            val loadedDraft = InboxRuleDraft.fromRule(existingRule)
+            draft = loadedDraft
+            initialDraft = loadedDraft
+            nextConditionId = loadedDraft.conditions.size + 10
             initializedFromExisting = true
+        }
+    }
+
+    LaunchedEffect(viewModel, snackbarHostState) {
+        viewModel.errors.collect { error ->
+            snackbarHostState.currentSnackbarData?.dismiss()
+            snackbarHostState.showSnackbar(
+                message = error.resolve(resources),
+                duration = SnackbarDuration.Short,
+            )
         }
     }
 
@@ -162,6 +212,21 @@ fun InboxRuleEditorScreen(
         )
     }
 
+    if (showDiscardConfirm) {
+        ConfirmDialog(
+            title = stringResource(R.string.inbox_rules_editor_discard_title),
+            message = stringResource(R.string.inbox_rules_editor_discard_message),
+            confirmLabel = stringResource(R.string.inbox_rules_editor_discard_confirm),
+            dismissLabel = stringResource(R.string.inbox_rules_editor_discard_keep),
+            isDestructive = true,
+            onConfirm = {
+                showDiscardConfirm = false
+                onNavigateBack()
+            },
+            onDismiss = { showDiscardConfirm = false },
+        )
+    }
+
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.surface,
@@ -178,7 +243,10 @@ fun InboxRuleEditorScreen(
                     )
                 },
                 navigationIcon = {
-                    IconButton(onClick = onNavigateBack) {
+                    IconButton(
+                        enabled = !isBusy,
+                        onClick = handleNavigateBack,
+                    ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                             contentDescription = stringResource(R.string.settings_back),
@@ -187,7 +255,10 @@ fun InboxRuleEditorScreen(
                 },
                 actions = {
                     if (ruleId != null) {
-                        IconButton(onClick = { showDeleteConfirm = true }) {
+                        IconButton(
+                            enabled = !isBusy,
+                            onClick = { showDeleteConfirm = true },
+                        ) {
                             Icon(
                                 imageVector = Icons.Rounded.DeleteOutline,
                                 contentDescription = stringResource(R.string.inbox_rules_editor_delete),
@@ -195,7 +266,7 @@ fun InboxRuleEditorScreen(
                         }
                     }
                     TextButton(
-                        enabled = !state.isSaving,
+                        enabled = !isBusy,
                         onClick = {
                             val err = draft.validate(state.availableMailboxIds)
                             if (err != null) {
@@ -208,20 +279,9 @@ fun InboxRuleEditorScreen(
                                     .saveRule(existingRuleId = ruleId, draft = draft)
                                     .onSuccess { (_, runResult) ->
                                         if (runResult != null) {
-                                            showInboxRuleRunResultSnackbar(
-                                                scope = scope,
-                                                snackbarHostState = snackbarHostState,
-                                                resources = resources,
-                                                result = runResult,
-                                                onUndo = viewModel::undoRuleRun,
-                                            )
+                                            emitRunResult(runResult)
                                         }
                                         onNavigateBack()
-                                    }.onFailure {
-                                        snackbarHostState.showSnackbar(
-                                            message = resources.getString(R.string.inbox_rules_save_failed),
-                                            duration = SnackbarDuration.Short,
-                                        )
                                     }
                             }
                         },
@@ -607,23 +667,45 @@ fun InboxRuleEditorScreen(
                     } else {
                         Spacer(modifier = Modifier.height(4.dp))
                         OutlinedButton(
-                            enabled = !state.isRunning,
+                            enabled = !isBusy,
                             onClick = {
-                                scope.launch {
-                                    viewModel.runRule(ruleId).onSuccess { result ->
-                                        showInboxRuleRunResultSnackbar(
-                                            scope = scope,
-                                            snackbarHostState = snackbarHostState,
-                                            resources = resources,
-                                            result = result,
-                                            onUndo = viewModel::undoRuleRun,
-                                        )
+                                if (hasUnsavedChanges) {
+                                    val err = draft.validate(state.availableMailboxIds)
+                                    if (err != null) {
+                                        validationError = err
+                                        return@OutlinedButton
+                                    }
+                                    validationError = null
+                                    scope.launch {
+                                        viewModel
+                                            .saveAndRunRule(existingRuleId = ruleId, draft = draft)
+                                            .onSuccess { (savedRule, result) ->
+                                                val cleanDraft = InboxRuleDraft.fromRule(savedRule)
+                                                draft = cleanDraft
+                                                initialDraft = cleanDraft
+                                                nextConditionId = cleanDraft.conditions.size + 10
+                                                emitRunResult(result)
+                                            }
+                                    }
+                                } else {
+                                    scope.launch {
+                                        viewModel.runRule(ruleId).onSuccess { result ->
+                                            emitRunResult(result)
+                                        }
                                     }
                                 }
                             },
                             modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Text(stringResource(R.string.inbox_rules_editor_run_existing))
+                            Text(
+                                stringResource(
+                                    if (hasUnsavedChanges) {
+                                        R.string.inbox_rules_editor_save_and_run_existing
+                                    } else {
+                                        R.string.inbox_rules_editor_run_existing
+                                    },
+                                ),
+                            )
                         }
                     }
                 }
