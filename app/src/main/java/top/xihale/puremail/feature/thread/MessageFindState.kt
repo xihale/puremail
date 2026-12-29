@@ -41,6 +41,9 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -50,9 +53,13 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -74,6 +81,7 @@ import top.xihale.puremail.theme.FindHighlightInactiveBackgroundDark
 import top.xihale.puremail.theme.FindHighlightInactiveBackgroundLight
 import top.xihale.puremail.ui.components.editorialHairlineColor
 import top.xihale.puremail.ui.components.politeLiveRegion
+import kotlin.math.roundToInt
 
 internal const val FIND_QUERY_DEBOUNCE_MS = 150L
 
@@ -133,18 +141,43 @@ class MessageFindState(
         private set
 
     private var messageOrder: List<String> by mutableStateOf(initialMessageOrder)
-    private val matchCounts = mutableStateMapOf<String, Int>()
+    private val modelMatchCounts = mutableStateMapOf<String, Int>()
+    private val liveMatchCounts = mutableStateMapOf<String, Int>()
     private var activeGlobalIndex: Int by mutableIntStateOf(-1)
+    private var pendingRestoredActiveIndex: Int = -1
+
+    internal val savedActiveGlobalIndex: Int
+        get() = if (pendingRestoredActiveIndex >= 0) pendingRestoredActiveIndex else activeGlobalIndex
+
+    private fun effectiveCountFor(messageId: String): Int = liveMatchCounts[messageId] ?: modelMatchCounts[messageId] ?: 0
+
+    private fun orderedMessageIds(): List<String> =
+        if (messageOrder.isNotEmpty()) {
+            messageOrder
+        } else {
+            buildList {
+                addAll(modelMatchCounts.keys)
+                for (key in liveMatchCounts.keys) {
+                    if (key !in modelMatchCounts) {
+                        add(key)
+                    }
+                }
+            }
+        }
 
     val totalMatches: Int by derivedStateOf {
-        if (messageOrder.isEmpty()) {
-            matchCounts.values.sum()
-        } else {
-            messageOrder.sumOf { id -> matchCounts[id] ?: 0 }
-        }
+        orderedMessageIds().sumOf { id -> effectiveCountFor(id) }
     }
 
     val hasMatches: Boolean by derivedStateOf { totalMatches > 0 }
+
+    val activeMatchNumber: Int by derivedStateOf {
+        if (totalMatches > 0 && activeGlobalIndex in 0 until totalMatches) {
+            activeGlobalIndex + 1
+        } else {
+            0
+        }
+    }
 
     val activeLocation: ActiveFindMatch? by derivedStateOf {
         val total = totalMatches
@@ -152,10 +185,10 @@ class MessageFindState(
         if (total <= 0 || target !in 0 until total) {
             return@derivedStateOf null
         }
-        val orderedIds = if (messageOrder.isNotEmpty()) messageOrder else matchCounts.keys.toList()
+        val orderedIds = orderedMessageIds()
         var remaining = target
         for (id in orderedIds) {
-            val count = matchCounts[id] ?: 0
+            val count = effectiveCountFor(id)
             if (count <= 0) continue
             if (remaining < count) {
                 return@derivedStateOf ActiveFindMatch(messageId = id, localIndex = remaining)
@@ -179,6 +212,8 @@ class MessageFindState(
         query.isNotBlank() && totalMatches == 0
     }
 
+    fun matchCountFor(messageId: String): Int = effectiveCountFor(messageId)
+
     fun activeMatchIndexFor(messageId: String): Int {
         val active = activeLocation ?: return -1
         return if (active.messageId == messageId) active.localIndex else -1
@@ -194,15 +229,19 @@ class MessageFindState(
     fun close() {
         isOpen = false
         query = ""
-        matchCounts.clear()
+        modelMatchCounts.clear()
+        liveMatchCounts.clear()
         activeGlobalIndex = -1
+        pendingRestoredActiveIndex = -1
     }
 
     fun updateQuery(newQuery: String) {
         if (newQuery == query) return
         query = newQuery
-        matchCounts.clear()
+        modelMatchCounts.clear()
+        liveMatchCounts.clear()
         activeGlobalIndex = -1
+        pendingRestoredActiveIndex = -1
     }
 
     fun updateMessageOrder(order: List<String>) {
@@ -210,9 +249,45 @@ class MessageFindState(
         messageOrder = order
         if (order.isNotEmpty()) {
             val validIds = order.toSet()
-            val staleKeys = matchCounts.keys.filter { it !in validIds }
-            for (key in staleKeys) {
-                matchCounts.remove(key)
+            val staleModelKeys = modelMatchCounts.keys.filter { it !in validIds }
+            for (key in staleModelKeys) {
+                modelMatchCounts.remove(key)
+            }
+            val staleLiveKeys = liveMatchCounts.keys.filter { it !in validIds }
+            for (key in staleLiveKeys) {
+                liveMatchCounts.remove(key)
+            }
+        }
+        clampActiveIndex()
+    }
+
+    fun updateModelMatchCounts(counts: Map<String, Int>) {
+        val normalized =
+            buildMap {
+                for ((id, count) in counts) {
+                    val safeCount = count.coerceAtLeast(0)
+                    if (safeCount > 0) {
+                        put(id, safeCount)
+                    }
+                }
+            }
+        val validIds = messageOrder.takeIf { it.isNotEmpty() }?.toSet()
+        val filtered =
+            if (validIds != null) {
+                normalized.filterKeys { it in validIds }
+            } else {
+                normalized
+            }
+        if (modelMatchCounts.size == filtered.size && filtered.all { (k, v) -> modelMatchCounts[k] == v }) {
+            return
+        }
+        val staleKeys = modelMatchCounts.keys.filter { it !in filtered }
+        for (key in staleKeys) {
+            modelMatchCounts.remove(key)
+        }
+        for ((id, count) in filtered) {
+            if (modelMatchCounts[id] != count) {
+                modelMatchCounts[id] = count
             }
         }
         clampActiveIndex()
@@ -223,17 +298,18 @@ class MessageFindState(
         count: Int,
     ) {
         val safeCount = count.coerceAtLeast(0)
-        if (safeCount == 0) {
-            if (matchCounts.containsKey(messageId)) {
-                matchCounts.remove(messageId)
+        if (safeCount == 0 && !modelMatchCounts.containsKey(messageId)) {
+            if (liveMatchCounts.containsKey(messageId)) {
+                liveMatchCounts.remove(messageId)
             }
         } else {
-            matchCounts[messageId] = safeCount
+            liveMatchCounts[messageId] = safeCount
         }
         clampActiveIndex()
     }
 
     fun nextMatch() {
+        pendingRestoredActiveIndex = -1
         val total = totalMatches
         if (total <= 0) {
             activeGlobalIndex = -1
@@ -248,6 +324,7 @@ class MessageFindState(
     }
 
     fun previousMatch() {
+        pendingRestoredActiveIndex = -1
         val total = totalMatches
         if (total <= 0) {
             activeGlobalIndex = -1
@@ -263,6 +340,25 @@ class MessageFindState(
 
     private fun clampActiveIndex() {
         val total = totalMatches
+        if (pendingRestoredActiveIndex >= 0) {
+            activeGlobalIndex =
+                when {
+                    total <= 0 -> {
+                        -1
+                    }
+
+                    total > pendingRestoredActiveIndex -> {
+                        val restored = pendingRestoredActiveIndex
+                        pendingRestoredActiveIndex = -1
+                        restored
+                    }
+
+                    else -> {
+                        total - 1
+                    }
+                }
+            return
+        }
         activeGlobalIndex =
             when {
                 total <= 0 -> -1
@@ -271,13 +367,79 @@ class MessageFindState(
                 else -> activeGlobalIndex
             }
     }
+
+    companion object {
+        internal fun restore(
+            isOpen: Boolean,
+            query: String,
+            activeGlobalIndex: Int,
+            initialMessageOrder: List<String> = emptyList(),
+        ): MessageFindState =
+            MessageFindState(initialMessageOrder = initialMessageOrder).apply {
+                this.isOpen = isOpen
+                this.query = query
+                this.activeGlobalIndex = if (isOpen && query.isNotBlank()) activeGlobalIndex else -1
+                this.pendingRestoredActiveIndex =
+                    if (isOpen && query.isNotBlank() && activeGlobalIndex >= 0) {
+                        activeGlobalIndex
+                    } else {
+                        -1
+                    }
+            }
+    }
 }
+
+internal fun messageFindStateSaver(
+    initialMessageOrder: List<String> = emptyList(),
+): Saver<MessageFindState, Any> =
+    listSaver(
+        save = { state ->
+            listOf(
+                state.isOpen,
+                state.query,
+                state.savedActiveGlobalIndex,
+            )
+        },
+        restore = { restored ->
+            MessageFindState.restore(
+                isOpen = restored.getOrNull(0) as? Boolean ?: false,
+                query = restored.getOrNull(1) as? String ?: "",
+                activeGlobalIndex = restored.getOrNull(2) as? Int ?: -1,
+                initialMessageOrder = initialMessageOrder,
+            )
+        },
+    )
 
 @Composable
 fun rememberMessageFindState(
     key: Any? = Unit,
     initialMessageOrder: List<String> = emptyList(),
-): MessageFindState = remember(key) { MessageFindState(initialMessageOrder = initialMessageOrder) }
+): MessageFindState =
+    rememberSaveable(
+        key,
+        saver = messageFindStateSaver(initialMessageOrder = initialMessageOrder),
+    ) {
+        MessageFindState(initialMessageOrder = initialMessageOrder)
+    }
+
+internal fun computeFindMatchScrollOffsetPx(
+    matchOffsetInItemPx: Int,
+    topMarginPx: Int,
+): Int = (matchOffsetInItemPx - topMarginPx).coerceAtLeast(0)
+
+internal fun shouldScrollToFindMatch(
+    itemOffsetPx: Int?,
+    matchOffsetInItemPx: Int,
+    viewportHeightPx: Int,
+    topMarginPx: Int,
+    bottomMarginPx: Int,
+): Boolean {
+    if (itemOffsetPx == null || viewportHeightPx <= 0) return true
+    val matchViewportY = itemOffsetPx + matchOffsetInItemPx
+    val minVisibleY = topMarginPx.coerceAtLeast(0)
+    val maxVisibleY = (viewportHeightPx - bottomMarginPx.coerceAtLeast(0)).coerceAtLeast(minVisibleY + 1)
+    return matchViewportY !in minVisibleY..maxVisibleY
+}
 
 /**
  * Finds all non-overlapping case-insensitive occurrences of [query] in [text].
@@ -427,6 +589,12 @@ fun highlightMatches(
         activeTextColor = activeTextColor,
     )
 
+@Immutable
+internal data class FindHighlightedText(
+    val text: AnnotatedString,
+    val ranges: List<IntRange>,
+)
+
 /**
  * Scans [source] for [query] once per `(source, query)` pair off the main thread on
  * [scanDispatcher], cancels in-flight scans when inputs change, reports `ranges.size` via
@@ -434,13 +602,13 @@ fun highlightMatches(
  * match span when [activeMatchIndex] changes.
  */
 @Composable
-fun rememberFindHighlightedText(
+internal fun rememberFindHighlightedTextWithRanges(
     source: AnnotatedString,
     query: String,
     activeMatchIndex: Int,
     onMatchCountChanged: ((Int) -> Unit)? = null,
     scanDispatcher: CoroutineDispatcher = Dispatchers.Default,
-): AnnotatedString {
+): FindHighlightedText {
     val currentOnMatchCountChanged by rememberUpdatedState(onMatchCountChanged)
     val highlightColors = rememberFindHighlightColors()
     val scanResult = remember(source, query) { mutableStateOf<List<IntRange>?>(null) }
@@ -466,27 +634,47 @@ fun rememberFindHighlightedText(
             )
         }
 
-    return remember(
-        baseHighlighted,
-        ranges,
-        activeMatchIndex,
-        highlightColors.activeBackground,
-        highlightColors.activeText,
-    ) {
-        applyActiveHighlight(
-            baseHighlighted = baseHighlighted,
-            ranges = ranges,
-            activeMatchIndex = activeMatchIndex,
-            activeHighlightColor = highlightColors.activeBackground,
-            activeTextColor = highlightColors.activeText,
-        )
+    val highlighted =
+        remember(
+            baseHighlighted,
+            ranges,
+            activeMatchIndex,
+            highlightColors.activeBackground,
+            highlightColors.activeText,
+        ) {
+            applyActiveHighlight(
+                baseHighlighted = baseHighlighted,
+                ranges = ranges,
+                activeMatchIndex = activeMatchIndex,
+                activeHighlightColor = highlightColors.activeBackground,
+                activeTextColor = highlightColors.activeText,
+            )
+        }
+    return remember(highlighted, ranges) {
+        FindHighlightedText(text = highlighted, ranges = ranges)
     }
 }
 
+@Composable
+fun rememberFindHighlightedText(
+    source: AnnotatedString,
+    query: String,
+    activeMatchIndex: Int,
+    onMatchCountChanged: ((Int) -> Unit)? = null,
+    scanDispatcher: CoroutineDispatcher = Dispatchers.Default,
+): AnnotatedString =
+    rememberFindHighlightedTextWithRanges(
+        source = source,
+        query = query,
+        activeMatchIndex = activeMatchIndex,
+        onMatchCountChanged = onMatchCountChanged,
+        scanDispatcher = scanDispatcher,
+    ).text
+
 /**
- * Renders a selectable plain-text message body with in-message find match highlighting
- * and match-count reporting. Scanning and span construction are offloaded to
- * [rememberFindHighlightedText].
+ * Renders a selectable plain-text message body with in-message find match highlighting,
+ * match-count reporting, and active match vertical offset reporting. Scanning and span
+ * construction are offloaded to [rememberFindHighlightedTextWithRanges].
  */
 @Composable
 internal fun PlainTextFindBody(
@@ -496,14 +684,33 @@ internal fun PlainTextFindBody(
     onFindMatchCountChanged: ((Int) -> Unit)?,
     modifier: Modifier = Modifier,
     contentPadding: PaddingValues = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+    onActiveMatchOffsetChanged: ((Int) -> Unit)? = null,
 ) {
-    val highlightedPlainText =
-        rememberFindHighlightedText(
-            text = text,
+    val source = remember(text) { AnnotatedString(text) }
+    val highlighted =
+        rememberFindHighlightedTextWithRanges(
+            source = source,
             query = findQuery,
             activeMatchIndex = activeMatchIndex,
             onMatchCountChanged = onFindMatchCountChanged,
         )
+    var textLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
+    val currentOnActiveMatchOffsetChanged by rememberUpdatedState(onActiveMatchOffsetChanged)
+    val density = LocalDensity.current
+    val topPaddingPx =
+        with(density) {
+            contentPadding.calculateTopPadding().roundToPx()
+        }
+
+    LaunchedEffect(activeMatchIndex, highlighted.ranges, textLayoutResult, topPaddingPx) {
+        val layout = textLayoutResult ?: return@LaunchedEffect
+        val range = highlighted.ranges.getOrNull(activeMatchIndex) ?: return@LaunchedEffect
+        val safeOffset = range.first.coerceIn(0, layout.layoutInput.text.length)
+        val line = layout.getLineForOffset(safeOffset)
+        val matchTopPx = topPaddingPx + layout.getLineTop(line).roundToInt()
+        currentOnActiveMatchOffsetChanged?.invoke(matchTopPx)
+    }
+
     SelectionContainer(
         modifier =
             modifier
@@ -511,13 +718,14 @@ internal fun PlainTextFindBody(
                 .padding(contentPadding),
     ) {
         Text(
-            text = highlightedPlainText,
+            text = highlighted.text,
             style =
                 MaterialTheme.typography.bodyMedium.copy(
                     fontSize = 15.5.sp,
                     lineHeight = 24.sp,
                 ),
             color = MaterialTheme.colorScheme.onSurface,
+            onTextLayout = { textLayoutResult = it },
         )
     }
 }
@@ -598,6 +806,8 @@ fun ThreadFindBar(
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
     windowInsets: WindowInsets = TopAppBarDefaults.windowInsets,
+    placeholderText: String = stringResource(R.string.thread_find_hint),
+    counterContentDescription: String? = null,
 ) {
     val focusRequester = remember { FocusRequester() }
     val textFieldState = rememberTextFieldState(initialText = query)
@@ -661,7 +871,7 @@ fun ThreadFindBar(
                 ) {
                     if (!hasInputText) {
                         Text(
-                            text = stringResource(R.string.thread_find_hint),
+                            text = placeholderText,
                             style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -716,6 +926,24 @@ fun ThreadFindBar(
                 }
 
                 if (counterLabel.isNotEmpty()) {
+                    val resolvedCounterDescription =
+                        counterContentDescription
+                            ?: if (isZeroMatches) {
+                                stringResource(R.string.thread_find_no_matches)
+                            } else {
+                                val parts = counterLabel.split('/')
+                                val activeNumber = parts.getOrNull(0)?.toIntOrNull()
+                                val totalNumber = parts.getOrNull(1)?.toIntOrNull()
+                                if (activeNumber != null && totalNumber != null && totalNumber > 0) {
+                                    stringResource(
+                                        R.string.thread_find_match_position_cd,
+                                        activeNumber,
+                                        totalNumber,
+                                    )
+                                } else {
+                                    counterLabel
+                                }
+                            }
                     Text(
                         text = counterLabel,
                         style =
@@ -732,7 +960,10 @@ fun ThreadFindBar(
                         modifier =
                             Modifier
                                 .padding(horizontal = 6.dp)
-                                .politeLiveRegion(),
+                                .politeLiveRegion()
+                                .semantics {
+                                    contentDescription = resolvedCounterDescription
+                                },
                     )
                 }
 

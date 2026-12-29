@@ -646,10 +646,14 @@
     <string name="thread_menu_find_in_thread">Find in thread</string>
     <string name="thread_menu_find_in_message">Find in message</string>
     <string name="thread_find_hint">Find in message</string>
+    <string name="thread_find_in_thread_hint">Find in thread</string>
     <string name="thread_find_close">Close find</string>
     <string name="thread_find_clear">Clear search</string>
     <string name="thread_find_previous">Previous match</string>
     <string name="thread_find_next">Next match</string>
+    <string name="thread_find_no_matches">No matches</string>
+    <string name="thread_find_match_position_cd">Match %1$d of %2$d</string>
+    <string name="thread_folded_earlier_messages_with_matches">%1$s · %2$s</string>
     <string name="thread_menu_export_source">Export message source (.eml)</string>
     <string name="thread_loading_conversation">Loading conversation…</string>
     <string name="thread_loading_body">Loading message…</string>
@@ -2071,6 +2075,10 @@
     <plurals name="thread_folded_earlier_messages">
         <item quantity="one">%1$d earlier message</item>
         <item quantity="other">%1$d earlier messages</item>
+    </plurals>
+    <plurals name="thread_find_match_count">
+        <item quantity="one">%1$d match</item>
+        <item quantity="other">%1$d matches</item>
     </plurals>
     <plurals name="settings_appearance_preview_lines_count">
         <item quantity="one">%1$d line</item>

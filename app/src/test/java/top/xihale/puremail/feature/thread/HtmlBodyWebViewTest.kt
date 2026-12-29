@@ -665,4 +665,23 @@ class HtmlBodyWebViewTest {
         assertTrue(js.contains("bgEl.style.removeProperty('background-color')"))
         assertTrue(js.contains("bgEl.style.removeProperty('box-shadow')"))
     }
+
+    @Test
+    fun findMatchOffsetHelpers_parseCssPxAndBuildTreeWalkerJs() {
+        assertEquals(0, parseFindMatchOffsetCssPx("0"))
+        assertEquals(184, parseFindMatchOffsetCssPx("184.4"))
+        assertEquals(185, parseFindMatchOffsetCssPx("\"184.6\""))
+        assertNull(parseFindMatchOffsetCssPx("-1"))
+        assertNull(parseFindMatchOffsetCssPx("null"))
+        assertNull(parseFindMatchOffsetCssPx("undefined"))
+        assertNull(parseFindMatchOffsetCssPx("NaN"))
+        assertNull(parseFindMatchOffsetCssPx(null))
+
+        val js = buildFindMatchOffsetJs(query = "receipt \"#1\"", targetMatchIndex = 2)
+        assertTrue(js.contains("createTreeWalker"))
+        assertTrue(js.contains("createRange"))
+        assertTrue(js.contains("getBoundingClientRect"))
+        assertTrue(js.contains("targetIndex = 2"))
+        assertTrue(js.contains("\\\"#1\\\""))
+    }
 }

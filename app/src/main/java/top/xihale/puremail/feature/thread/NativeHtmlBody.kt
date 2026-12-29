@@ -8,6 +8,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -15,11 +16,13 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.LinkInteractionListener
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.fromHtml
 import androidx.compose.ui.text.style.TextDecoration
@@ -29,6 +32,7 @@ import androidx.core.net.toUri
 import top.xihale.puremail.R
 import top.xihale.puremail.ui.components.StationeryDialog
 import top.xihale.puremail.ui.components.StationeryDialogDismissButton
+import kotlin.math.roundToInt
 
 /**
  * Native Compose renderer for simple rich-text HTML emails (zero WebView overhead).
@@ -45,6 +49,7 @@ fun NativeHtmlBody(
     findQuery: String = "",
     activeMatchIndex: Int = -1,
     onFindMatchCountChanged: ((Int) -> Unit)? = null,
+    onActiveMatchOffsetChanged: ((Int) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val linkColor = MaterialTheme.colorScheme.primary
@@ -100,13 +105,26 @@ fun NativeHtmlBody(
             parsed
         }
 
-    val displayAnnotatedText =
-        rememberFindHighlightedText(
+    val highlighted =
+        rememberFindHighlightedTextWithRanges(
             source = annotatedText,
             query = findQuery,
             activeMatchIndex = activeMatchIndex,
             onMatchCountChanged = onFindMatchCountChanged,
         )
+    var textLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
+    val currentOnActiveMatchOffsetChanged by rememberUpdatedState(onActiveMatchOffsetChanged)
+    val density = LocalDensity.current
+    val topPaddingPx = with(density) { 14.dp.roundToPx() }
+
+    LaunchedEffect(activeMatchIndex, highlighted.ranges, textLayoutResult, topPaddingPx) {
+        val layout = textLayoutResult ?: return@LaunchedEffect
+        val range = highlighted.ranges.getOrNull(activeMatchIndex) ?: return@LaunchedEffect
+        val safeOffset = range.first.coerceIn(0, layout.layoutInput.text.length)
+        val line = layout.getLineForOffset(safeOffset)
+        val matchTopPx = topPaddingPx + layout.getLineTop(line).roundToInt()
+        currentOnActiveMatchOffsetChanged?.invoke(matchTopPx)
+    }
 
     SelectionContainer(
         modifier =
@@ -115,13 +133,14 @@ fun NativeHtmlBody(
                 .padding(horizontal = 16.dp, vertical = 14.dp),
     ) {
         Text(
-            text = displayAnnotatedText,
+            text = highlighted.text,
             style =
                 MaterialTheme.typography.bodyMedium.copy(
                     fontSize = 15.5.sp,
                     lineHeight = 24.sp,
                 ),
             color = MaterialTheme.colorScheme.onSurface,
+            onTextLayout = { textLayoutResult = it },
         )
     }
 

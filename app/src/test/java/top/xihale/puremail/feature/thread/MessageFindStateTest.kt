@@ -542,4 +542,106 @@ class MessageFindStateTest {
             optimizedThreadNanos < baselineThreadNanos,
         )
     }
+
+    @Test
+    fun modelAndLiveMatchCounts_reconcileWithLivePrecedenceAndPreserveOffScreenCounts() {
+        val state = MessageFindState(initialMessageOrder = listOf("msg-1", "msg-2", "msg-3"))
+        state.open()
+        state.updateQuery("invoice")
+
+        // Model counts index collapsed/folded/off-screen messages immediately.
+        state.updateModelMatchCounts(mapOf("msg-1" to 2, "msg-2" to 1, "msg-3" to 3))
+        assertEquals(6, state.totalMatches)
+        assertEquals(2, state.matchCountFor("msg-1"))
+        assertEquals(1, state.matchCountFor("msg-2"))
+        assertEquals(3, state.matchCountFor("msg-3"))
+        assertEquals("1/6", state.counterLabel)
+        assertEquals(1, state.activeMatchNumber)
+
+        // Live renderer count overrides model count for that card while keeping off-screen counts intact.
+        state.updateMatchCount("msg-1", 4)
+        assertEquals(8, state.totalMatches)
+        assertEquals(4, state.matchCountFor("msg-1"))
+        assertEquals(1, state.matchCountFor("msg-2"))
+        assertEquals(3, state.matchCountFor("msg-3"))
+
+        // Updating model counts again still preserves the live override for msg-1.
+        state.updateModelMatchCounts(mapOf("msg-1" to 2, "msg-2" to 2, "msg-3" to 3))
+        assertEquals(9, state.totalMatches)
+        assertEquals(4, state.matchCountFor("msg-1"))
+        assertEquals(2, state.matchCountFor("msg-2"))
+    }
+
+    @Test
+    fun messageFindStateSaver_roundTripsOpenQueryAndActiveIndexAcrossIncrementalCounts() {
+        val original = MessageFindState(initialMessageOrder = listOf("msg-1", "msg-2", "msg-3"))
+        original.open()
+        original.updateQuery("receipt")
+        original.updateModelMatchCounts(mapOf("msg-1" to 2, "msg-2" to 2, "msg-3" to 2))
+        // Advance to 5th match (index 4 -> msg-3 localIndex 0)
+        repeat(4) { original.nextMatch() }
+        assertEquals("5/6", original.counterLabel)
+        assertEquals(ActiveFindMatch("msg-3", 0), original.activeLocation)
+
+        val saver = messageFindStateSaver(initialMessageOrder = emptyList())
+        val saved =
+            with(saver) {
+                androidx.compose.runtime.saveable
+                    .SaverScope { true }
+                    .save(original)
+            }
+        val restored = saver.restore(saved!!)!!
+
+        assertTrue(restored.isOpen)
+        assertEquals("receipt", restored.query)
+
+        // Message order arrives first, then partial counts arrive incrementally.
+        restored.updateMessageOrder(listOf("msg-1", "msg-2", "msg-3"))
+        restored.updateModelMatchCounts(mapOf("msg-1" to 2))
+        // Clamped temporarily to available matches, but pending restored index is still tracked.
+        assertEquals("2/2", restored.counterLabel)
+
+        // Once remaining messages finish indexing, the saved 5th match is restored.
+        restored.updateModelMatchCounts(mapOf("msg-1" to 2, "msg-2" to 2, "msg-3" to 2))
+        assertEquals("5/6", restored.counterLabel)
+        assertEquals(ActiveFindMatch("msg-3", 0), restored.activeLocation)
+    }
+
+    @Test
+    fun computeFindMatchScrollOffsetPx_andShouldScrollToFindMatch() {
+        assertEquals(0, computeFindMatchScrollOffsetPx(matchOffsetInItemPx = 10, topMarginPx = 48))
+        assertEquals(202, computeFindMatchScrollOffsetPx(matchOffsetInItemPx = 250, topMarginPx = 48))
+        assertEquals(0, computeFindMatchScrollOffsetPx(matchOffsetInItemPx = -5, topMarginPx = 24))
+
+        // Match already comfortably inside visible band -> no scroll needed.
+        assertFalse(
+            shouldScrollToFindMatch(
+                itemOffsetPx = 20,
+                matchOffsetInItemPx = 100,
+                viewportHeightPx = 800,
+                topMarginPx = 48,
+                bottomMarginPx = 96,
+            ),
+        )
+        // Match clipped near top below find bar -> scroll needed.
+        assertTrue(
+            shouldScrollToFindMatch(
+                itemOffsetPx = -80,
+                matchOffsetInItemPx = 100,
+                viewportHeightPx = 800,
+                topMarginPx = 48,
+                bottomMarginPx = 96,
+            ),
+        )
+        // Match near bottom edge -> scroll needed.
+        assertTrue(
+            shouldScrollToFindMatch(
+                itemOffsetPx = 640,
+                matchOffsetInItemPx = 100,
+                viewportHeightPx = 800,
+                topMarginPx = 48,
+                bottomMarginPx = 96,
+            ),
+        )
+    }
 }

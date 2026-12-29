@@ -47,6 +47,8 @@ import top.xihale.puremail.feature.thread.ThreadDisplayItem
 import top.xihale.puremail.feature.thread.ThreadEvent
 import top.xihale.puremail.feature.thread.ThreadTriageAction
 import top.xihale.puremail.feature.thread.ThreadViewModel
+import top.xihale.puremail.feature.thread.countBodyFindMatches
+import top.xihale.puremail.feature.thread.extractSearchableBodyText
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
@@ -2531,4 +2533,173 @@ class ThreadViewModelTest {
                 emlTempDir.deleteRecursively()
             }
         }
+
+    @Test
+    fun threadFindIndexesFoldedAndCollapsedMessagesWithoutMarkingReadOrExpanding() =
+        runTest {
+            val testDispatcher = StandardTestDispatcher(testScheduler)
+            val baseGateway = FakeMailCoreGateway(seedSampleData = false)
+            val emails =
+                listOf(
+                    EmailSummary(
+                        id = "find-1",
+                        accountId = "acc-1",
+                        threadId = "thread-find-1",
+                        from = listOf(Address("Alice", "alice@example.com")),
+                        to = listOf(Address("Me", "me@example.com")),
+                        subject = "Quarterly budget",
+                        preview = "Initial budget",
+                        receivedAt = 1_700_000_001_000.0,
+                        isSeen = true,
+                    ),
+                    EmailSummary(
+                        id = "find-2",
+                        accountId = "acc-1",
+                        threadId = "thread-find-1",
+                        from = listOf(Address("Bob", "bob@example.com")),
+                        to = listOf(Address("Me", "me@example.com")),
+                        subject = "Re: Quarterly budget",
+                        preview = "Middle 1",
+                        receivedAt = 1_700_000_002_000.0,
+                        isSeen = true,
+                    ),
+                    EmailSummary(
+                        id = "find-3",
+                        accountId = "acc-1",
+                        threadId = "thread-find-1",
+                        from = listOf(Address("Carol", "carol@example.com")),
+                        to = listOf(Address("Me", "me@example.com")),
+                        subject = "Re: Quarterly budget",
+                        preview = "Middle 2",
+                        receivedAt = 1_700_000_003_000.0,
+                        isSeen = true,
+                    ),
+                    EmailSummary(
+                        id = "find-4",
+                        accountId = "acc-1",
+                        threadId = "thread-find-1",
+                        from = listOf(Address("Eve", "eve@example.com")),
+                        to = listOf(Address("Me", "me@example.com")),
+                        subject = "Re: Quarterly budget",
+                        preview = "Middle 3",
+                        receivedAt = 1_700_000_004_000.0,
+                        isSeen = true,
+                    ),
+                    EmailSummary(
+                        id = "find-5",
+                        accountId = "acc-1",
+                        threadId = "thread-find-1",
+                        from = listOf(Address("Dave", "dave@example.com")),
+                        to = listOf(Address("Me", "me@example.com")),
+                        subject = "Re: Quarterly budget",
+                        preview = "Latest",
+                        receivedAt = 1_700_000_005_000.0,
+                        isSeen = true,
+                    ),
+                )
+            val bodiesById =
+                mapOf(
+                    "find-1" to RenderedBody(text = "No hits in message one.", html = null, hasRemoteContent = false),
+                    "find-2" to RenderedBody(text = "", html = "<p>First invoice and second INVOICE inside folded cluster.</p>", hasRemoteContent = false),
+                    "find-3" to RenderedBody(text = "Zero matches in folded message three.", html = null, hasRemoteContent = false),
+                    "find-4" to RenderedBody(text = "Zero matches in folded message four.", html = null, hasRemoteContent = false),
+                    "find-5" to RenderedBody(text = "Latest invoice summary.", html = null, hasRemoteContent = false),
+                )
+            val keywordUpdates = mutableListOf<String>()
+            val gateway =
+                object : MailCoreGateway by baseGateway {
+                    override suspend fun threadEmails(
+                        threadId: String,
+                        contextMailboxId: String?,
+                    ): List<EmailSummary> = emails
+
+                    override suspend fun body(emailId: String): RenderedBody = bodiesById[emailId] ?: error("Unknown email $emailId")
+
+                    override suspend fun setKeywords(
+                        emailIds: List<String>,
+                        add: List<Keyword>,
+                        remove: List<Keyword>,
+                    ) {
+                        keywordUpdates.addAll(emailIds)
+                    }
+                }
+            val settings = InMemorySettingsRepository()
+            val repo =
+                MailRepository(
+                    gateway = gateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settings,
+                    undoManager = UndoManager(scope = backgroundScope),
+                    scope = backgroundScope,
+                    ioDispatcher = testDispatcher,
+                )
+            repo.boot(prefetchUi = false)
+
+            val vm =
+                ThreadViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    threadId = "thread-find-1",
+                    mailboxId = "1",
+                    ioDispatcher = testDispatcher,
+                )
+            advanceUntilIdle()
+
+            // Initial state: middle read run (find-2, find-3, find-4) is folded; only latest (find-5) is expanded.
+            assertEquals(setOf("find-5"), vm.uiState.value.expandedEmailIds)
+            assertFalse(vm.uiState.value.isMiddleRunUnfolded)
+            assertTrue(
+                vm.uiState.value.displayItems
+                    .any { it is ThreadDisplayItem.FoldedMessages },
+            )
+
+            // Activate find query -> loads missing bodies in background and indexes all messages.
+            vm.updateFindQuery("invoice")
+            advanceUntilIdle()
+
+            val indexedState = vm.uiState.value
+            assertEquals("invoice", indexedState.findQuery)
+            assertEquals(mapOf("find-2" to 2, "find-5" to 1), indexedState.findMatchCounts)
+            // Indexing must NOT auto-expand collapsed/folded cards or trigger read-state keyword writes.
+            assertEquals(setOf("find-5"), indexedState.expandedEmailIds)
+            assertFalse(indexedState.isMiddleRunUnfolded)
+            assertTrue(keywordUpdates.isEmpty())
+
+            // Navigating to match inside folded message find-2 unfolds cluster and expands ONLY find-2.
+            vm.revealMessageForFind("find-2")
+            advanceUntilIdle()
+
+            val revealedState = vm.uiState.value
+            assertTrue(revealedState.isMiddleRunUnfolded)
+            assertEquals(setOf("find-5", "find-2"), revealedState.expandedEmailIds)
+            assertFalse("find-1" in revealedState.expandedEmailIds)
+            assertFalse("find-3" in revealedState.expandedEmailIds)
+            assertFalse("find-4" in revealedState.expandedEmailIds)
+
+            // Clearing query clears counts cleanly.
+            vm.updateFindQuery("")
+            advanceUntilIdle()
+            assertEquals("", vm.uiState.value.findQuery)
+            assertTrue(
+                vm.uiState.value.findMatchCounts
+                    .isEmpty(),
+            )
+        }
+
+    @Test
+    fun extractSearchableBodyTextAndCountBodyFindMatchesHandlesPlainAndHtmlBodies() {
+        val plainBody = RenderedBody(text = "Order receipt #1 and RECEIPT #2", html = null, hasRemoteContent = false)
+        assertEquals("Order receipt #1 and RECEIPT #2", extractSearchableBodyText(plainBody))
+        assertEquals(2, countBodyFindMatches(plainBody, "receipt"))
+        assertEquals(0, countBodyFindMatches(plainBody, "   "))
+
+        val htmlOnlyBody =
+            RenderedBody(
+                text = "",
+                html = "<html><head><style>.receipt { color: red; }</style></head><body><p>Your <b>Receipt</b> is ready.</p></body></html>",
+                hasRemoteContent = false,
+            )
+        // Style tag text must not be counted; only visible body text matches.
+        assertEquals(1, countBodyFindMatches(htmlOnlyBody, "receipt"))
+    }
 }
