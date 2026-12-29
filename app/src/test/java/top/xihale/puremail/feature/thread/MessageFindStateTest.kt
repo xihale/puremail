@@ -1,17 +1,26 @@
 package top.xihale.puremail.feature.thread
 
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.system.measureNanoTime
 
 class MessageFindStateTest {
     @Test
@@ -185,5 +194,352 @@ class MessageFindStateTest {
         assertEquals(32, highlightSpans[1].end)
         assertEquals(activeBg, highlightSpans[1].item.background)
         assertEquals(activeFg, highlightSpans[1].item.color)
+    }
+
+    @Test
+    fun highlightMatchesWithPrecomputedRanges_matchesQueryOverloadAndPreservesLinks() {
+        val url = "https://example.com/invoice"
+        val source =
+            buildAnnotatedString {
+                append("Open ")
+                withLink(LinkAnnotation.Url(url)) {
+                    append("Invoice")
+                }
+                append(" #1 and invoice #2")
+            }
+        val inactiveBg = Color(0x88FFE082)
+        val activeBg = Color(0xFFFFB300)
+        val activeFg = Color(0xFF1C1B1F)
+
+        val ranges = findMatchRanges(source.text, "invoice")
+        assertEquals(listOf(5 until 12, 20 until 27), ranges)
+
+        val fromRanges =
+            highlightMatches(
+                source = source,
+                ranges = ranges,
+                activeMatchIndex = 0,
+                inactiveHighlightColor = inactiveBg,
+                activeHighlightColor = activeBg,
+                activeTextColor = activeFg,
+            )
+        val fromQuery =
+            highlightMatches(
+                source = source,
+                query = "invoice",
+                activeMatchIndex = 0,
+                inactiveHighlightColor = inactiveBg,
+                activeHighlightColor = activeBg,
+                activeTextColor = activeFg,
+            )
+
+        assertEquals(fromQuery, fromRanges)
+        assertEquals(1, fromRanges.getLinkAnnotations(0, fromRanges.length).size)
+        assertSame(
+            source,
+            highlightMatches(
+                source = source,
+                ranges = emptyList(),
+                activeMatchIndex = 0,
+                inactiveHighlightColor = inactiveBg,
+                activeHighlightColor = activeBg,
+                activeTextColor = activeFg,
+            ),
+        )
+    }
+
+    @Test
+    fun buildInactiveHighlightsAndApplyActiveHighlight_layersSingleSpanAndPreservesLinks() {
+        val url = "https://example.com/receipt"
+        val source =
+            buildAnnotatedString {
+                append("View ")
+                withLink(LinkAnnotation.Url(url)) {
+                    withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
+                        append("Receipt")
+                    }
+                }
+                append(" or download receipt PDF")
+            }
+        val inactiveBg = Color(0x88FFE082)
+        val activeBg = Color(0xFFFFB300)
+        val activeFg = Color(0xFF1C1B1F)
+
+        val ranges = findMatchRanges(source.text, "receipt")
+        val base = buildInactiveHighlights(source, ranges, inactiveBg)
+
+        // Base contains existing bold span + 2 inactive highlight spans
+        assertEquals(source.spanStyles.size + 2, base.spanStyles.size)
+
+        // Inactive card (-1) returns the exact cached base instance with zero extra allocations
+        val noActive = applyActiveHighlight(base, ranges, -1, activeBg, activeFg)
+        assertSame(base, noActive)
+
+        // Stepping to match 0 adds exactly one active span on top of base
+        val step0 = applyActiveHighlight(base, ranges, 0, activeBg, activeFg)
+        assertEquals(base.spanStyles.size + 1, step0.spanStyles.size)
+        val step0Active = step0.spanStyles.last()
+        assertEquals(5, step0Active.start)
+        assertEquals(12, step0Active.end)
+        assertEquals(activeBg, step0Active.item.background)
+        assertEquals(activeFg, step0Active.item.color)
+
+        // Stepping to match 1 adds exactly one active span on top of the same cached base
+        val step1 = applyActiveHighlight(base, ranges, 1, activeBg, activeFg)
+        assertEquals(base.spanStyles.size + 1, step1.spanStyles.size)
+        val step1Active = step1.spanStyles.last()
+        assertEquals(25, step1Active.start)
+        assertEquals(32, step1Active.end)
+        assertEquals(activeBg, step1Active.item.background)
+        assertEquals(activeFg, step1Active.item.color)
+
+        // LinkAnnotation stays completely intact after layering
+        val links = step1.getLinkAnnotations(0, step1.length)
+        assertEquals(1, links.size)
+        assertEquals(url, (links.first().item as LinkAnnotation.Url).url)
+        assertEquals(5, links.first().start)
+        assertEquals(12, links.first().end)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun collectDebouncedFindQueries_debouncesRapidTypingAndDispatchesClearImmediately() =
+        runTest {
+            val inputs = MutableSharedFlow<String>(extraBufferCapacity = 16)
+            var activeQuery = ""
+            val dispatched = mutableListOf<String>()
+
+            val job =
+                launch {
+                    collectDebouncedFindQueries(
+                        textFlow = inputs,
+                        currentQuery = { activeQuery },
+                        onDispatchQuery = { next ->
+                            activeQuery = next
+                            dispatched.add(next)
+                        },
+                        debounceMillis = FIND_QUERY_DEBOUNCE_MS,
+                    )
+                }
+            runCurrent()
+
+            // Rapid keystrokes collapse into a single debounced dispatch after 150 ms
+            inputs.emit("r")
+            advanceTimeBy(50L)
+            inputs.emit("re")
+            advanceTimeBy(50L)
+            inputs.emit("rec")
+            advanceTimeBy(149L)
+            runCurrent()
+            assertTrue(dispatched.isEmpty())
+
+            advanceTimeBy(1L)
+            runCurrent()
+            assertEquals(listOf("rec"), dispatched)
+
+            // Clearing dispatches empty query immediately without waiting 150 ms
+            inputs.emit("")
+            runCurrent()
+            assertEquals(listOf("rec", ""), dispatched)
+
+            // Typing then clearing before 150 ms cancels the pending debounced query
+            inputs.emit("inv")
+            advanceTimeBy(80L)
+            inputs.emit("")
+            advanceTimeBy(200L)
+            runCurrent()
+            assertEquals(listOf("rec", ""), dispatched)
+
+            job.cancel()
+        }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun flushOrAdvanceFindQuery_flushesPendingQueryImmediatelyAndAdvancesWhenSynced() =
+        runTest {
+            val inputs = MutableSharedFlow<String>(extraBufferCapacity = 16)
+            var activeQuery = ""
+            val dispatched = mutableListOf<String>()
+            var nextCalls = 0
+
+            val job =
+                launch {
+                    collectDebouncedFindQueries(
+                        textFlow = inputs,
+                        currentQuery = { activeQuery },
+                        onDispatchQuery = { next ->
+                            activeQuery = next
+                            dispatched.add(next)
+                        },
+                        debounceMillis = FIND_QUERY_DEBOUNCE_MS,
+                    )
+                }
+            runCurrent()
+
+            inputs.emit("invoice")
+            advanceTimeBy(40L)
+            runCurrent()
+            assertTrue(dispatched.isEmpty())
+
+            // IME Search flushes pending query immediately without calling onNext
+            val flushed =
+                flushOrAdvanceFindQuery(
+                    inputText = "invoice",
+                    currentQuery = activeQuery,
+                    hasMatches = true,
+                    onDispatchQuery = { next ->
+                        activeQuery = next
+                        dispatched.add(next)
+                    },
+                    onNext = { nextCalls += 1 },
+                )
+            assertTrue(flushed)
+            assertEquals(listOf("invoice"), dispatched)
+            assertEquals(0, nextCalls)
+
+            // When the 150 ms debounce timer finishes, it must not double-emit
+            advanceTimeBy(200L)
+            runCurrent()
+            assertEquals(listOf("invoice"), dispatched)
+
+            // Pressing IME Search again when synced advances to next match
+            val flushedAgain =
+                flushOrAdvanceFindQuery(
+                    inputText = "invoice",
+                    currentQuery = activeQuery,
+                    hasMatches = true,
+                    onDispatchQuery = { next ->
+                        activeQuery = next
+                        dispatched.add(next)
+                    },
+                    onNext = { nextCalls += 1 },
+                )
+            assertFalse(flushedAgain)
+            assertEquals(1, nextCalls)
+
+            job.cancel()
+        }
+
+    @Test
+    fun benchmark_cachedRangeActiveOverlayBeatsBaselineDoubleScanOnLongBodyAndThread() {
+        val paragraph =
+            "Quarterly receipt summary for order #48219: please keep this receipt for accounting " +
+                "and reimbursement verification across all engineering departments.\n"
+        val longBodyText =
+            buildString(52_000) {
+                while (length < 50_000) {
+                    append(paragraph)
+                }
+            }
+        val longSource = AnnotatedString(longBodyText)
+        val query = "receipt"
+        val inactiveBg = Color(0x88FFE082)
+        val activeBg = Color(0xFFFFB300)
+        val activeFg = Color(0xFF1C1B1F)
+        val steps = 40
+
+        // Warm up JIT
+        val warmupRanges = findMatchRanges(longSource.text, query)
+        val warmupBase = buildInactiveHighlights(longSource, warmupRanges, inactiveBg)
+        repeat(5) { step ->
+            highlightMatches(longSource, query, step, inactiveBg, activeBg, activeFg)
+            applyActiveHighlight(warmupBase, warmupRanges, step, activeBg, activeFg)
+        }
+
+        // Single 50 KB message: baseline double-scan vs cached-base single-span overlay
+        var baselineCheckSum = 0
+        val baselineSingleMsgNanos =
+            measureNanoTime {
+                repeat(steps) { step ->
+                    val count = findMatchRanges(longSource.text, query).size
+                    val highlighted = highlightMatches(longSource, query, step % count, inactiveBg, activeBg, activeFg)
+                    baselineCheckSum += highlighted.spanStyles.size
+                }
+            }
+
+        var optimizedCheckSum = 0
+        val precomputedRanges = findMatchRanges(longSource.text, query)
+        val cachedBase = buildInactiveHighlights(longSource, precomputedRanges, inactiveBg)
+        val optimizedSingleMsgNanos =
+            measureNanoTime {
+                repeat(steps) { step ->
+                    val highlighted =
+                        applyActiveHighlight(
+                            baseHighlighted = cachedBase,
+                            ranges = precomputedRanges,
+                            activeMatchIndex = step % precomputedRanges.size,
+                            activeHighlightColor = activeBg,
+                            activeTextColor = activeFg,
+                        )
+                    optimizedCheckSum += highlighted.spanStyles.size
+                }
+            }
+
+        // 10-message thread: baseline re-evaluates all 10 cards per step vs isolated active card only
+        val threadBodies =
+            List(10) { idx ->
+                AnnotatedString(
+                    buildString(6_000) {
+                        append("Message #$idx header.\n")
+                        while (length < 5_000) {
+                            append(paragraph)
+                        }
+                    },
+                )
+            }
+        val threadRanges = threadBodies.map { findMatchRanges(it.text, query) }
+        val threadBases =
+            threadBodies.mapIndexed { idx, body ->
+                buildInactiveHighlights(body, threadRanges[idx], inactiveBg)
+            }
+
+        val baselineThreadNanos =
+            measureNanoTime {
+                repeat(steps) { step ->
+                    val activeCard = step % threadBodies.size
+                    threadBodies.forEachIndexed { idx, body ->
+                        val localIdx = if (idx == activeCard) step % threadRanges[idx].size else -1
+                        findMatchRanges(body.text, query).size
+                        highlightMatches(body, query, localIdx, inactiveBg, activeBg, activeFg)
+                    }
+                }
+            }
+
+        val optimizedThreadNanos =
+            measureNanoTime {
+                repeat(steps) { step ->
+                    val activeCard = step % threadBodies.size
+                    applyActiveHighlight(
+                        baseHighlighted = threadBases[activeCard],
+                        ranges = threadRanges[activeCard],
+                        activeMatchIndex = step % threadRanges[activeCard].size,
+                        activeHighlightColor = activeBg,
+                        activeTextColor = activeFg,
+                    )
+                }
+            }
+
+        println(
+            "ThreadFindBenchmark 50KB ($steps steps, ${precomputedRanges.size} matches): " +
+                "baseline=${baselineSingleMsgNanos / 1_000_000.0} ms, " +
+                "optimized=${optimizedSingleMsgNanos / 1_000_000.0} ms",
+        )
+        println(
+            "ThreadFindBenchmark 10-msg thread ($steps steps): " +
+                "baseline=${baselineThreadNanos / 1_000_000.0} ms, " +
+                "optimized=${optimizedThreadNanos / 1_000_000.0} ms",
+        )
+
+        assertTrue(precomputedRanges.size > 100)
+        assertTrue(baselineCheckSum > 0)
+        assertTrue(optimizedCheckSum > 0)
+        assertTrue(
+            "Expected cached single-span overlay ($optimizedSingleMsgNanos ns) to be faster than baseline ($baselineSingleMsgNanos ns)",
+            optimizedSingleMsgNanos < baselineSingleMsgNanos,
+        )
+        assertTrue(
+            "Expected isolated card overlay ($optimizedThreadNanos ns) to be faster than 10-card baseline ($baselineThreadNanos ns)",
+            optimizedThreadNanos < baselineThreadNanos,
+        )
     }
 }

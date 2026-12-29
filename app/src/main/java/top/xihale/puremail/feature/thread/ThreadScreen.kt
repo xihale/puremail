@@ -89,6 +89,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -970,6 +971,28 @@ fun ThreadScreen(
                                                     isOwnAccountEmail = viewModel::isOwnAccountEmail,
                                                 )
                                             }
+                                        val activeFindQuery by
+                                            remember(findState) {
+                                                derivedStateOf {
+                                                    if (findState.isOpen) findState.query else ""
+                                                }
+                                            }
+                                        val activeFindMatchIndex by
+                                            remember(findState, email.id) {
+                                                derivedStateOf {
+                                                    if (findState.isOpen) {
+                                                        findState.activeMatchIndexFor(email.id)
+                                                    } else {
+                                                        -1
+                                                    }
+                                                }
+                                            }
+                                        val onCardFindMatchCountChanged =
+                                            remember(findState, email.id) {
+                                                { count: Int ->
+                                                    findState.updateMatchCount(email.id, count)
+                                                }
+                                            }
 
                                         MessageCard(
                                             email = email,
@@ -1085,16 +1108,9 @@ fun ThreadScreen(
                                                     null
                                                 },
                                             onRetryBody = { viewModel.retryBody(email.id) },
-                                            findQuery = if (findState.isOpen) findState.query else "",
-                                            activeFindMatchIndex =
-                                                if (findState.isOpen) {
-                                                    findState.activeMatchIndexFor(email.id)
-                                                } else {
-                                                    -1
-                                                },
-                                            onFindMatchCountChanged = { count ->
-                                                findState.updateMatchCount(email.id, count)
-                                            },
+                                            findQuery = activeFindQuery,
+                                            activeFindMatchIndex = activeFindMatchIndex,
+                                            onFindMatchCountChanged = onCardFindMatchCountChanged,
                                             onFindInMessage = { findState.open() },
                                         )
                                     }
@@ -2710,34 +2726,13 @@ internal fun MessageCard(
                                             onFindMatchCountChanged = onFindMatchCountChanged,
                                         )
                                     } else if (showPlainTextFallback && loadedBody.text.isNotBlank()) {
-                                        val plainMatchCount =
-                                            remember(loadedBody.text, findQuery) {
-                                                if (findQuery.isBlank()) {
-                                                    0
-                                                } else {
-                                                    findMatchRanges(loadedBody.text, findQuery).size
-                                                }
-                                            }
-                                        LaunchedEffect(findQuery, plainMatchCount) {
-                                            onFindMatchCountChanged(plainMatchCount)
-                                        }
-                                        val highlightColors = rememberFindHighlightColors()
                                         val highlightedPlainText =
-                                            remember(
-                                                loadedBody.text,
-                                                findQuery,
-                                                activeFindMatchIndex,
-                                                highlightColors,
-                                            ) {
-                                                highlightMatches(
-                                                    text = loadedBody.text,
-                                                    query = findQuery,
-                                                    activeMatchIndex = activeFindMatchIndex,
-                                                    inactiveHighlightColor = highlightColors.inactiveBackground,
-                                                    activeHighlightColor = highlightColors.activeBackground,
-                                                    activeTextColor = highlightColors.activeText,
-                                                )
-                                            }
+                                            rememberFindHighlightedText(
+                                                text = loadedBody.text,
+                                                query = findQuery,
+                                                activeMatchIndex = activeFindMatchIndex,
+                                                onMatchCountChanged = onFindMatchCountChanged,
+                                            )
                                         SelectionContainer(
                                             modifier =
                                                 Modifier
@@ -2768,34 +2763,13 @@ internal fun MessageCard(
                                         )
                                     }
                                 } else {
-                                    val plainMatchCount =
-                                        remember(loadedBody.text, findQuery) {
-                                            if (findQuery.isBlank()) {
-                                                0
-                                            } else {
-                                                findMatchRanges(loadedBody.text, findQuery).size
-                                            }
-                                        }
-                                    LaunchedEffect(findQuery, plainMatchCount) {
-                                        onFindMatchCountChanged(plainMatchCount)
-                                    }
-                                    val highlightColors = rememberFindHighlightColors()
                                     val highlightedPlainText =
-                                        remember(
-                                            loadedBody.text,
-                                            findQuery,
-                                            activeFindMatchIndex,
-                                            highlightColors,
-                                        ) {
-                                            highlightMatches(
-                                                text = loadedBody.text,
-                                                query = findQuery,
-                                                activeMatchIndex = activeFindMatchIndex,
-                                                inactiveHighlightColor = highlightColors.inactiveBackground,
-                                                activeHighlightColor = highlightColors.activeBackground,
-                                                activeTextColor = highlightColors.activeText,
-                                            )
-                                        }
+                                        rememberFindHighlightedText(
+                                            text = loadedBody.text,
+                                            query = findQuery,
+                                            activeMatchIndex = activeFindMatchIndex,
+                                            onMatchCountChanged = onFindMatchCountChanged,
+                                        )
                                     SelectionContainer(
                                         modifier =
                                             Modifier

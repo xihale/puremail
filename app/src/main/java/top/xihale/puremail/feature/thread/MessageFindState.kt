@@ -55,7 +55,16 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.withContext
 import top.xihale.puremail.R
+
+internal const val FIND_QUERY_DEBOUNCE_MS = 150L
 
 /**
  * Location of the active search match within a single message of a thread or `.eml` viewer.
@@ -279,6 +288,90 @@ fun findMatchRanges(
 }
 
 /**
+ * Layers background highlight [SpanStyle] spans over precomputed match [ranges] in [source]
+ * while keeping all existing styles and [androidx.compose.ui.text.LinkAnnotation] spans intact.
+ */
+fun highlightMatches(
+    source: AnnotatedString,
+    ranges: List<IntRange>,
+    activeMatchIndex: Int,
+    inactiveHighlightColor: Color,
+    activeHighlightColor: Color,
+    activeTextColor: Color = Color.Unspecified,
+): AnnotatedString {
+    if (ranges.isEmpty() || source.isEmpty()) return source
+
+    val inactiveStyle = SpanStyle(background = inactiveHighlightColor)
+    val activeStyle =
+        SpanStyle(
+            background = activeHighlightColor,
+            color = activeTextColor,
+        )
+    return buildAnnotatedString {
+        append(source)
+        ranges.forEachIndexed { index, range ->
+            addStyle(
+                style = if (index == activeMatchIndex) activeStyle else inactiveStyle,
+                start = range.first,
+                end = range.last + 1,
+            )
+        }
+    }
+}
+
+/**
+ * Builds a base [AnnotatedString] with inactive highlight [SpanStyle] spans for all [ranges]
+ * while keeping all existing styles and [androidx.compose.ui.text.LinkAnnotation] spans intact.
+ */
+fun buildInactiveHighlights(
+    source: AnnotatedString,
+    ranges: List<IntRange>,
+    inactiveHighlightColor: Color,
+): AnnotatedString {
+    if (ranges.isEmpty() || source.isEmpty()) return source
+
+    val inactiveStyle = SpanStyle(background = inactiveHighlightColor)
+    return buildAnnotatedString {
+        append(source)
+        for (range in ranges) {
+            addStyle(
+                style = inactiveStyle,
+                start = range.first,
+                end = range.last + 1,
+            )
+        }
+    }
+}
+
+/**
+ * Layers only the single active match [SpanStyle] onto a cached [baseHighlighted]
+ * [AnnotatedString] without rescanning text or rebuilding inactive highlight spans.
+ */
+fun applyActiveHighlight(
+    baseHighlighted: AnnotatedString,
+    ranges: List<IntRange>,
+    activeMatchIndex: Int,
+    activeHighlightColor: Color,
+    activeTextColor: Color = Color.Unspecified,
+): AnnotatedString {
+    if (activeMatchIndex !in ranges.indices || baseHighlighted.isEmpty()) return baseHighlighted
+
+    val activeRange = ranges[activeMatchIndex]
+    return buildAnnotatedString {
+        append(baseHighlighted)
+        addStyle(
+            style =
+                SpanStyle(
+                    background = activeHighlightColor,
+                    color = activeTextColor,
+                ),
+            start = activeRange.first,
+            end = activeRange.last + 1,
+        )
+    }
+}
+
+/**
  * Layers background highlight [SpanStyle] spans over all case-insensitive occurrences of [query]
  * in [source] while keeping all existing styles and [androidx.compose.ui.text.LinkAnnotation]
  * spans intact.
@@ -293,28 +386,14 @@ fun highlightMatches(
 ): AnnotatedString {
     if (query.isBlank() || source.isEmpty()) return source
     val ranges = findMatchRanges(source.text, query)
-    if (ranges.isEmpty()) return source
-
-    return buildAnnotatedString {
-        append(source)
-        ranges.forEachIndexed { index, range ->
-            val isActive = index == activeMatchIndex
-            val style =
-                if (isActive) {
-                    SpanStyle(
-                        background = activeHighlightColor,
-                        color = activeTextColor,
-                    )
-                } else {
-                    SpanStyle(background = inactiveHighlightColor)
-                }
-            addStyle(
-                style = style,
-                start = range.first,
-                end = range.last + 1,
-            )
-        }
-    }
+    return highlightMatches(
+        source = source,
+        ranges = ranges,
+        activeMatchIndex = activeMatchIndex,
+        inactiveHighlightColor = inactiveHighlightColor,
+        activeHighlightColor = activeHighlightColor,
+        activeTextColor = activeTextColor,
+    )
 }
 
 /**
@@ -338,6 +417,121 @@ fun highlightMatches(
     )
 
 /**
+ * Scans [source] for [query] once per `(source, query)` pair off the main thread on
+ * [scanDispatcher], cancels in-flight scans when inputs change, reports `ranges.size` via
+ * [onMatchCountChanged], caches inactive highlight spans, and layers only the single active
+ * match span when [activeMatchIndex] changes.
+ */
+@Composable
+fun rememberFindHighlightedText(
+    source: AnnotatedString,
+    query: String,
+    activeMatchIndex: Int,
+    onMatchCountChanged: ((Int) -> Unit)? = null,
+    scanDispatcher: CoroutineDispatcher = Dispatchers.Default,
+): AnnotatedString {
+    val currentOnMatchCountChanged by rememberUpdatedState(onMatchCountChanged)
+    val highlightColors = rememberFindHighlightColors()
+    val scanResult = remember(source, query) { mutableStateOf<List<IntRange>?>(null) }
+
+    LaunchedEffect(source, query, scanDispatcher) {
+        val computed =
+            if (query.isBlank() || source.isEmpty()) {
+                emptyList()
+            } else {
+                withContext(scanDispatcher) { findMatchRanges(source.text, query) }
+            }
+        scanResult.value = computed
+        currentOnMatchCountChanged?.invoke(computed.size)
+    }
+
+    val ranges = scanResult.value ?: emptyList()
+    val baseHighlighted =
+        remember(source, ranges, highlightColors.inactiveBackground) {
+            buildInactiveHighlights(
+                source = source,
+                ranges = ranges,
+                inactiveHighlightColor = highlightColors.inactiveBackground,
+            )
+        }
+
+    return remember(
+        baseHighlighted,
+        ranges,
+        activeMatchIndex,
+        highlightColors.activeBackground,
+        highlightColors.activeText,
+    ) {
+        applyActiveHighlight(
+            baseHighlighted = baseHighlighted,
+            ranges = ranges,
+            activeMatchIndex = activeMatchIndex,
+            activeHighlightColor = highlightColors.activeBackground,
+            activeTextColor = highlightColors.activeText,
+        )
+    }
+}
+
+/**
+ * Plain-text convenience overload of [rememberFindHighlightedText].
+ */
+@Composable
+fun rememberFindHighlightedText(
+    text: String,
+    query: String,
+    activeMatchIndex: Int,
+    onMatchCountChanged: ((Int) -> Unit)? = null,
+    scanDispatcher: CoroutineDispatcher = Dispatchers.Default,
+): AnnotatedString {
+    val source = remember(text) { AnnotatedString(text) }
+    return rememberFindHighlightedText(
+        source = source,
+        query = query,
+        activeMatchIndex = activeMatchIndex,
+        onMatchCountChanged = onMatchCountChanged,
+        scanDispatcher = scanDispatcher,
+    )
+}
+
+internal suspend fun collectDebouncedFindQueries(
+    textFlow: Flow<String>,
+    currentQuery: () -> String,
+    onDispatchQuery: (String) -> Unit,
+    debounceMillis: Long = FIND_QUERY_DEBOUNCE_MS,
+) {
+    textFlow
+        .distinctUntilChanged()
+        .collectLatest { currentText ->
+            if (currentText == currentQuery()) return@collectLatest
+            if (currentText.isEmpty()) {
+                onDispatchQuery("")
+            } else {
+                delay(debounceMillis)
+                if (currentText != currentQuery()) {
+                    onDispatchQuery(currentText)
+                }
+            }
+        }
+}
+
+internal fun flushOrAdvanceFindQuery(
+    inputText: String,
+    currentQuery: String,
+    hasMatches: Boolean,
+    onDispatchQuery: (String) -> Unit,
+    onNext: () -> Unit,
+): Boolean {
+    if (inputText != currentQuery) {
+        onDispatchQuery(inputText)
+        return true
+    }
+    if (hasMatches) {
+        onNext()
+    }
+    return false
+}
+
+/**
  * Material 3 inline top find bar replacing the screen's `TopAppBar` while find mode is active.
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -359,21 +553,30 @@ fun ThreadFindBar(
     val textFieldState = rememberTextFieldState(initialText = query)
     val currentQuery by rememberUpdatedState(query)
     val currentOnQueryChange by rememberUpdatedState(onQueryChange)
+    var lastDispatchedQuery by remember { mutableStateOf(query) }
+    val hasInputText by remember(textFieldState) {
+        derivedStateOf { textFieldState.text.isNotEmpty() }
+    }
     LaunchedEffect(Unit) {
         runCatching { focusRequester.requestFocus() }
     }
     LaunchedEffect(query) {
-        if (textFieldState.text.toString() != query) {
+        if (query != lastDispatchedQuery && textFieldState.text.toString() != query) {
             textFieldState.setTextAndPlaceCursorAtEnd(query)
         }
+        lastDispatchedQuery = query
     }
     LaunchedEffect(textFieldState) {
-        snapshotFlow { textFieldState.text.toString() }
-            .collect { currentText ->
-                if (currentText != currentQuery) {
-                    currentOnQueryChange(currentText)
+        collectDebouncedFindQueries(
+            textFlow = snapshotFlow { textFieldState.text.toString() },
+            currentQuery = { currentQuery },
+            onDispatchQuery = { dispatched ->
+                if (dispatched != lastDispatchedQuery || dispatched != currentQuery) {
+                    lastDispatchedQuery = dispatched
+                    currentOnQueryChange(dispatched)
                 }
-            }
+            },
+        )
     }
 
     Surface(
@@ -406,7 +609,7 @@ fun ThreadFindBar(
                             .padding(horizontal = 4.dp),
                     contentAlignment = Alignment.CenterStart,
                 ) {
-                    if (query.isEmpty()) {
+                    if (!hasInputText) {
                         Text(
                             text = stringResource(R.string.thread_find_hint),
                             style = MaterialTheme.typography.bodyLarge,
@@ -425,9 +628,16 @@ fun ThreadFindBar(
                         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                         onKeyboardAction = {
-                            if (hasMatches) {
-                                onNext()
-                            }
+                            flushOrAdvanceFindQuery(
+                                inputText = textFieldState.text.toString(),
+                                currentQuery = currentQuery,
+                                hasMatches = hasMatches,
+                                onDispatchQuery = { dispatched ->
+                                    lastDispatchedQuery = dispatched
+                                    currentOnQueryChange(dispatched)
+                                },
+                                onNext = onNext,
+                            )
                         },
                         modifier =
                             Modifier
@@ -436,8 +646,16 @@ fun ThreadFindBar(
                     )
                 }
 
-                if (query.isNotEmpty()) {
-                    IconButton(onClick = onClearQuery) {
+                if (hasInputText) {
+                    IconButton(
+                        onClick = {
+                            lastDispatchedQuery = ""
+                            if (textFieldState.text.isNotEmpty()) {
+                                textFieldState.setTextAndPlaceCursorAtEnd("")
+                            }
+                            onClearQuery()
+                        },
+                    ) {
                         Icon(
                             imageVector = Icons.Rounded.Close,
                             contentDescription = stringResource(R.string.thread_find_clear),

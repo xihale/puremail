@@ -591,34 +591,15 @@ fun MessageFileScreen(
                                             showPlainTextFallback &&
                                             saved.body.text.isNotBlank()
                                         ) {
-                                            val plainMatchCount =
-                                                remember(saved.body.text, activeFindQuery) {
-                                                    if (activeFindQuery.isBlank()) {
-                                                        0
-                                                    } else {
-                                                        findMatchRanges(saved.body.text, activeFindQuery).size
-                                                    }
-                                                }
-                                            LaunchedEffect(activeFindQuery, plainMatchCount) {
-                                                findState.updateMatchCount(filePath, plainMatchCount)
-                                            }
-                                            val highlightColors = rememberFindHighlightColors()
                                             val highlightedPlainText =
-                                                remember(
-                                                    saved.body.text,
-                                                    activeFindQuery,
-                                                    activeFindMatchIndex,
-                                                    highlightColors,
-                                                ) {
-                                                    highlightMatches(
-                                                        text = saved.body.text,
-                                                        query = activeFindQuery,
-                                                        activeMatchIndex = activeFindMatchIndex,
-                                                        inactiveHighlightColor = highlightColors.inactiveBackground,
-                                                        activeHighlightColor = highlightColors.activeBackground,
-                                                        activeTextColor = highlightColors.activeText,
-                                                    )
-                                                }
+                                                rememberFindHighlightedText(
+                                                    text = saved.body.text,
+                                                    query = activeFindQuery,
+                                                    activeMatchIndex = activeFindMatchIndex,
+                                                    onMatchCountChanged = { count ->
+                                                        findState.updateMatchCount(filePath, count)
+                                                    },
+                                                )
                                             SelectionContainer(modifier = Modifier.fillMaxWidth()) {
                                                 Text(
                                                     text = highlightedPlainText,

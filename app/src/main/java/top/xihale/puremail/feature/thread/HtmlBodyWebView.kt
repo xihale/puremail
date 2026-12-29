@@ -109,29 +109,13 @@ fun HtmlBodyWebView(
 ) {
     val currentOnFindMatchCountChanged by rememberUpdatedState(onFindMatchCountChanged)
     if (html.isNullOrBlank()) {
-        val matchCount =
-            remember(plainText, findQuery) {
-                if (findQuery.isBlank()) {
-                    0
-                } else {
-                    findMatchRanges(plainText, findQuery).size
-                }
-            }
-        LaunchedEffect(findQuery, matchCount) {
-            currentOnFindMatchCountChanged?.invoke(matchCount)
-        }
-        val highlightColors = rememberFindHighlightColors()
         val highlightedText =
-            remember(plainText, findQuery, activeMatchIndex, highlightColors) {
-                highlightMatches(
-                    text = plainText,
-                    query = findQuery,
-                    activeMatchIndex = activeMatchIndex,
-                    inactiveHighlightColor = highlightColors.inactiveBackground,
-                    activeHighlightColor = highlightColors.activeBackground,
-                    activeTextColor = highlightColors.activeText,
-                )
-            }
+            rememberFindHighlightedText(
+                text = plainText,
+                query = findQuery,
+                activeMatchIndex = activeMatchIndex,
+                onMatchCountChanged = onFindMatchCountChanged,
+            )
         SelectionContainer(
             modifier =
                 modifier
