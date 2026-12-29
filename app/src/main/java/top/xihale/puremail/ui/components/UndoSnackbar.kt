@@ -86,17 +86,17 @@ fun UndoSnackbarEffect(
                 else -> entry.message
             }
         val actionLabel =
-            if (entry.actionLabel == "Undo") {
-                resources.getString(R.string.inbox_undo)
-            } else {
-                entry.actionLabel
+            when (entry.actionLabel) {
+                null -> null
+                "Undo" -> resources.getString(R.string.inbox_undo)
+                else -> entry.actionLabel
             }
         val result =
             snackbarHostState.showSnackbar(
                 UndoSnackbarVisuals(
                     message = message,
                     actionLabel = actionLabel,
-                    duration = SnackbarDuration.Indefinite,
+                    duration = if (actionLabel == null) SnackbarDuration.Short else SnackbarDuration.Indefinite,
                     showProgress = entry.showProgress,
                 ),
             )

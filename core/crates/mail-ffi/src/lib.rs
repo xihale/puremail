@@ -1142,6 +1142,7 @@ pub enum Destination {
     Archive,
     Junk,
     Trash,
+    PermanentDelete,
 }
 
 impl Destination {
@@ -1154,6 +1155,7 @@ impl Destination {
             Destination::Archive => mail_sync::Destination::Archive,
             Destination::Junk => mail_sync::Destination::Junk,
             Destination::Trash => mail_sync::Destination::Trash,
+            Destination::PermanentDelete => mail_sync::Destination::PermanentDelete,
         })
     }
 }

@@ -19,6 +19,7 @@ import top.xihale.puremail.core.Category
 import top.xihale.puremail.core.CoreEvent
 import top.xihale.puremail.core.DeliveryMode
 import top.xihale.puremail.core.Destination
+import top.xihale.puremail.core.Draft
 import top.xihale.puremail.core.EmailMove
 import top.xihale.puremail.core.EmailSummary
 import top.xihale.puremail.core.FakeMailCoreGateway
@@ -27,7 +28,9 @@ import top.xihale.puremail.core.InboxListPage
 import top.xihale.puremail.core.Keyword
 import top.xihale.puremail.core.MailCoreException
 import top.xihale.puremail.core.MailCoreGateway
+import top.xihale.puremail.core.Mailbox
 import top.xihale.puremail.core.MailboxRole
+import top.xihale.puremail.core.OutboxStatus
 import top.xihale.puremail.core.Relocation
 import top.xihale.puremail.core.ReminderKind
 import top.xihale.puremail.core.StreamScopeKind
@@ -2226,5 +2229,331 @@ class MailboxViewModelTest {
                     .none { it.key in targetKeys },
             )
             assertEquals(R.string.thread_error_update_pin, vm.uiState.value.errorMessageRes)
+        }
+
+    @Test
+    fun `swipe delete in Trash requires confirmation and cancel keeps thread intact`() =
+        runTest {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settings = InMemorySettingsRepository()
+            val undo = UndoManager(backgroundScope)
+            val repo =
+                MailRepository(
+                    gateway = gateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settings,
+                    undoManager = undo,
+                    scope = backgroundScope,
+                )
+            repo.boot(prefetchUi = false)
+
+            val inbox = repo.mailboxes.value.first { it.role == MailboxRole.INBOX }
+            val trash = repo.mailboxes.value.first { it.accountId == inbox.accountId && it.role == MailboxRole.TRASH }
+            val inboxThread = gateway.listThreads(ThreadScope.Mailbox(inbox.id)).threads.first()
+            gateway.moveThread(inbox.id, inboxThread.threadId, Destination.Trash, 0)
+
+            val vm = MailboxViewModel(repo, settings, initialScope = ThreadScope.Mailbox(trash.id))
+            advanceUntilIdle()
+            val trashThread =
+                vm.uiState.value.threads
+                    .first()
+
+            vm.performSwipeAction(trashThread, SwipeAction.DELETE)
+            advanceUntilIdle()
+
+            val pending = vm.uiState.value.pendingPermanentDelete
+            assertNotNull(pending)
+            assertEquals(listOf(trashThread), pending!!.threads)
+            assertEquals(top.xihale.puremail.data.PermanentDeleteReason.TRASH_OR_JUNK, pending.reason)
+            assertTrue(
+                vm.uiState.value.threads
+                    .any { it.key == trashThread.key },
+            )
+
+            // Dismissing keeps the thread untouched.
+            vm.dismissPermanentDeleteDialog()
+            assertNull(vm.uiState.value.pendingPermanentDelete)
+            assertTrue(
+                vm.uiState.value.threads
+                    .any { it.key == trashThread.key },
+            )
+            assertTrue(gateway.listThreads(ThreadScope.Mailbox(trash.id)).threads.any { it.key == trashThread.key })
+
+            // Re-trigger and confirm expunges permanently and emits non-undoable snackbar.
+            vm.performSwipeAction(trashThread, SwipeAction.DELETE)
+            vm.confirmPermanentDelete { "Deleted forever" }
+            advanceUntilIdle()
+
+            assertNull(vm.uiState.value.pendingPermanentDelete)
+            assertTrue(
+                vm.uiState.value.threads
+                    .none { it.key == trashThread.key },
+            )
+            assertTrue(gateway.listThreads(ThreadScope.Mailbox(trash.id)).threads.none { it.key == trashThread.key })
+            assertEquals("Deleted forever", undo.activeEntry.value?.message)
+            assertNull(undo.activeEntry.value?.actionLabel)
+        }
+
+    @Test
+    fun `batchDelete in Spam requires confirmation and normal Inbox delete skips dialog`() =
+        runTest {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settings = InMemorySettingsRepository()
+            val undo = UndoManager(backgroundScope)
+            val repo =
+                MailRepository(
+                    gateway = gateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settings,
+                    undoManager = undo,
+                    scope = backgroundScope,
+                )
+            repo.boot(prefetchUi = false)
+
+            val inbox = repo.mailboxes.value.first { it.role == MailboxRole.INBOX }
+            val junk = repo.mailboxes.value.first { it.accountId == inbox.accountId && it.role == MailboxRole.JUNK }
+
+            // Normal Inbox delete moves to Trash immediately with Undo snackbar and no dialog.
+            val inboxVm = MailboxViewModel(repo, settings, initialScope = ThreadScope.Mailbox(inbox.id))
+            advanceUntilIdle()
+            val normalThread =
+                inboxVm.uiState.value.threads
+                    .first()
+            inboxVm.performSwipeAction(normalThread, SwipeAction.DELETE, deleteUndoMessage = "Moved to Trash")
+            advanceUntilIdle()
+            assertNull(inboxVm.uiState.value.pendingPermanentDelete)
+            assertEquals("Moved to Trash", undo.activeEntry.value?.message)
+            assertEquals("Undo", undo.activeEntry.value?.actionLabel)
+
+            val remainingInboxThreads = gateway.listThreads(ThreadScope.Mailbox(inbox.id)).threads
+            gateway.moveThread(inbox.id, remainingInboxThreads[0].threadId, Destination.Junk, 0)
+            gateway.moveThread(inbox.id, remainingInboxThreads[1].threadId, Destination.Junk, 0)
+
+            // Batch delete in Spam opens confirmation dialog with exact count and keeps selection on cancel.
+            val junkVm = MailboxViewModel(repo, settings, initialScope = ThreadScope.Mailbox(junk.id))
+            advanceUntilIdle()
+            val spamThreads =
+                junkVm.uiState.value.threads
+                    .take(2)
+            spamThreads.forEach { junkVm.toggleSelection(it.key) }
+
+            junkVm.batchDelete()
+            advanceUntilIdle()
+
+            val pending = junkVm.uiState.value.pendingPermanentDelete
+            assertNotNull(pending)
+            assertEquals(2, pending!!.threads.size)
+            assertEquals(top.xihale.puremail.data.PermanentDeleteReason.TRASH_OR_JUNK, pending.reason)
+            assertEquals(2, junkVm.uiState.value.selectedThreadKeys.size)
+
+            junkVm.confirmPermanentDelete { count -> "$count conversations deleted forever" }
+            advanceUntilIdle()
+
+            assertNull(junkVm.uiState.value.pendingPermanentDelete)
+            assertTrue(
+                junkVm.uiState.value.selectedThreadKeys
+                    .isEmpty(),
+            )
+            assertTrue(
+                junkVm.uiState.value.threads
+                    .isEmpty(),
+            )
+            assertEquals("2 conversations deleted forever", undo.activeEntry.value?.message)
+            assertNull(undo.activeEntry.value?.actionLabel)
+        }
+
+    @Test
+    fun `deleteThread in Trash-less account prompts with NO_TRASH_MAILBOX reason`() =
+        runTest {
+            val baseGateway = FakeMailCoreGateway(seedSampleData = true)
+            val trashlessGateway =
+                object : MailCoreGateway by baseGateway {
+                    override suspend fun listMailboxes(accountId: String?): List<Mailbox> = baseGateway.listMailboxes(accountId).filterNot { it.role == MailboxRole.TRASH }
+                }
+            val settings = InMemorySettingsRepository()
+            val undo = UndoManager(backgroundScope)
+            val repo =
+                MailRepository(
+                    gateway = trashlessGateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settings,
+                    undoManager = undo,
+                    scope = backgroundScope,
+                )
+            repo.boot(prefetchUi = false)
+
+            val inbox = repo.mailboxes.value.first { it.role == MailboxRole.INBOX }
+            val vm = MailboxViewModel(repo, settings, initialScope = ThreadScope.Mailbox(inbox.id))
+            advanceUntilIdle()
+            val target =
+                vm.uiState.value.threads
+                    .first()
+
+            assertTrue(vm.willDeletePermanently(inbox.id))
+            vm.deleteThread(target)
+            advanceUntilIdle()
+
+            val pending = vm.uiState.value.pendingPermanentDelete
+            assertNotNull(pending)
+            assertEquals(top.xihale.puremail.data.PermanentDeleteReason.NO_TRASH_MAILBOX, pending!!.reason)
+            assertTrue(
+                vm.uiState.value.threads
+                    .any { it.key == target.key },
+            )
+
+            vm.confirmPermanentDelete { "Deleted forever" }
+            advanceUntilIdle()
+
+            assertNull(vm.uiState.value.pendingPermanentDelete)
+            assertTrue(
+                vm.uiState.value.threads
+                    .none { it.key == target.key },
+            )
+            assertEquals("Deleted forever", undo.activeEntry.value?.message)
+            assertNull(undo.activeEntry.value?.actionLabel)
+        }
+
+    @Test
+    fun mailboxBannerStatePrioritizesAllSevenStatesAndSuppressesDuplicateInlineError() =
+        runTest {
+            val baseGateway = FakeMailCoreGateway(seedSampleData = true)
+            var failSyncNow = false
+            val injectRemoteUnfetchedUnread = 3
+            val gateway =
+                object : MailCoreGateway by baseGateway {
+                    override fun syncNow(accountId: String?) {
+                        if (failSyncNow) {
+                            throw MailCoreException.Network("Temporary refresh failure")
+                        }
+                        baseGateway.syncNow(accountId)
+                    }
+
+                    override suspend fun listMailboxes(accountId: String?) =
+                        baseGateway.listMailboxes(accountId).map { mailbox ->
+                            if (mailbox.role == MailboxRole.INBOX) {
+                                mailbox.copy(remoteUnfetchedUnread = injectRemoteUnfetchedUnread)
+                            } else {
+                                mailbox
+                            }
+                        }
+                }
+            val settings = InMemorySettingsRepository()
+            val undoManager = UndoManager(scope = backgroundScope, defaultHoldMs = 5_000L)
+            val repo =
+                MailRepository(
+                    gateway = gateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settings,
+                    undoManager = undoManager,
+                    scope = backgroundScope,
+                    ioDispatcher = kotlinx.coroutines.test.StandardTestDispatcher(testScheduler),
+                )
+            repo.boot()
+            val accounts = repo.accounts.value
+            assertTrue(accounts.size >= 2)
+            accounts.forEach { acc ->
+                baseGateway.emitEvent(CoreEvent.SecretChanged(acc.id, "token-${acc.id}"))
+            }
+            runCurrent()
+            val firstAccountId = accounts[0].id
+            val secondAccountId = accounts[1].id
+
+            val vm = MailboxViewModel(repo, settings)
+            val bannerCollector = backgroundScope.launch { vm.mailboxBannerState.collect {} }
+            advanceUntilIdle()
+
+            // 7. RemoteUnread appears when no higher-priority condition is active.
+            assertEquals(
+                MailboxBannerState.RemoteUnread(count = 3 * accounts.size),
+                vm.mailboxBannerState.value,
+            )
+
+            // 6. EmptyMailboxAction appears in a non-empty Trash folder.
+            val trashMailbox =
+                repo.mailboxes.value.first { it.accountId == firstAccountId && it.role == MailboxRole.TRASH }
+            val inboxThread =
+                vm.uiState.value.threads
+                    .first { it.accountId == firstAccountId }
+            vm.performSwipeAction(inboxThread, SwipeAction.DELETE)
+            advanceUntilIdle()
+            vm.selectScope(ThreadScope.Mailbox(trashMailbox.id))
+            advanceUntilIdle()
+            assertEquals(
+                MailboxBannerState.EmptyMailboxAction(MailboxRole.TRASH),
+                vm.mailboxBannerState.value,
+            )
+
+            // 5. Offline overrides EmptyMailboxAction.
+            baseGateway.emitEvent(CoreEvent.SyncState(firstAccountId, SyncStatus.Offline))
+            runCurrent()
+            assertEquals(MailboxBannerState.Offline, vm.mailboxBannerState.value)
+
+            // 4. InlineError (from a failed manual refresh with visible threads) overrides Offline.
+            failSyncNow = true
+            vm.refresh()
+            advanceUntilIdle()
+            assertEquals(
+                MailboxBannerState.InlineError(message = null, messageRes = R.string.error_network),
+                vm.mailboxBannerState.value,
+            )
+
+            // 3. SyncError suppresses duplicate InlineError (only SyncError is emitted).
+            baseGateway.emitEvent(
+                CoreEvent.SyncState(
+                    firstAccountId,
+                    SyncStatus.Failed(SyncErrorKind.NETWORK, "Server unreachable"),
+                ),
+            )
+            runCurrent()
+            assertEquals(
+                MailboxBannerState.SyncError(firstAccountId, R.string.error_network),
+                vm.mailboxBannerState.value,
+            )
+
+            // 2. FailedSend overrides SyncError and InlineError.
+            val failedOutbox =
+                baseGateway.enqueueFakeOutbox(
+                    draft =
+                        Draft(
+                            accountId = firstAccountId,
+                            to = listOf(Address(email = "bob@example.com")),
+                            subject = "Failed send",
+                        ),
+                    status = OutboxStatus.FAILED,
+                    lastError = "SMTP rejected",
+                )
+            repo.refreshOutbox()
+            advanceUntilIdle()
+            assertEquals(
+                MailboxBannerState.FailedSend(count = 1),
+                vm.mailboxBannerState.value,
+            )
+
+            // 1. AuthRequired takes highest priority over FailedSend, SyncError, and InlineError.
+            baseGateway.emitEvent(CoreEvent.AuthRequired(firstAccountId))
+            runCurrent()
+            assertEquals(
+                MailboxBannerState.AuthRequired(firstAccountId),
+                vm.mailboxBannerState.value,
+            )
+
+            // Clearing FailedSend while AuthRequired and InlineError remain still suppresses InlineError.
+            repo.cancelOutboxMessage(failedOutbox.id)
+            advanceUntilIdle()
+            assertEquals(
+                MailboxBannerState.AuthRequired(firstAccountId),
+                vm.mailboxBannerState.value,
+            )
+
+            // Switching to Unified where secondAccountId is healthy still prioritizes firstAccountId AuthRequired.
+            vm.selectScope(ThreadScope.Unified)
+            advanceUntilIdle()
+            assertEquals(
+                MailboxBannerState.AuthRequired(firstAccountId),
+                vm.mailboxBannerState.value,
+            )
+            assertTrue(secondAccountId != firstAccountId)
+
+            bannerCollector.cancel()
         }
 }

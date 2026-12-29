@@ -197,6 +197,8 @@
     <string name="compose_close">Close</string>
     <string name="compose_attach_file">Attach file</string>
     <string name="compose_insert_photo">Insert photo</string>
+    <string name="compose_inline_photo_processing">Preparing photo…</string>
+    <string name="compose_cancel_inline_photo">Cancel photo</string>
     <string name="compose_remove_inline_photo">Remove photo</string>
     <string name="compose_resize_inline_photo">Resize photo</string>
     <string name="compose_inline_image_size_small">Small</string>
@@ -431,6 +433,24 @@
     <string name="inbox_empty_title">All caught up</string>
     <string name="inbox_empty_filtered_subtitle">Try adjusting or clearing your active filters.</string>
     <string name="inbox_empty_subtitle">Pull down to check for new messages.</string>
+    <string name="mailbox_empty_trash_title">Trash is empty</string>
+    <string name="mailbox_empty_trash_subtitle">Messages you delete will appear here until you empty Trash.</string>
+    <string name="mailbox_empty_junk_title">No spam messages</string>
+    <string name="mailbox_empty_junk_subtitle">Messages marked as spam will appear here.</string>
+    <string name="mailbox_empty_drafts_title">No drafts</string>
+    <string name="mailbox_empty_drafts_subtitle">Messages you start composing and save will appear here.</string>
+    <string name="mailbox_empty_sent_title">No sent messages</string>
+    <string name="mailbox_empty_sent_subtitle">Messages you send will appear here.</string>
+    <string name="mailbox_empty_archive_title">Archive is empty</string>
+    <string name="mailbox_empty_archive_subtitle">Conversations you archive will appear here.</string>
+    <string name="mailbox_empty_flagged_title">No starred messages</string>
+    <string name="mailbox_empty_flagged_subtitle">Messages you star will appear here for quick access.</string>
+    <string name="mailbox_empty_all_title">No messages yet</string>
+    <string name="mailbox_empty_all_subtitle">Messages across your folders will appear here.</string>
+    <string name="mailbox_empty_custom_title">%1$s is empty</string>
+    <string name="mailbox_empty_custom_subtitle">Messages you move to %1$s will appear here.</string>
+    <string name="mailbox_empty_custom_fallback_title">This folder is empty</string>
+    <string name="mailbox_empty_custom_fallback_subtitle">Messages you move here will appear in this folder.</string>
     <string name="inbox_empty_remote_unread_title">No synced unread messages</string>
     <string name="inbox_remote_unread_sync_action">Sync</string>
     <string name="inbox_sync_banner_auth_required">Sign-in required · Reconnect to sync</string>
@@ -871,6 +891,8 @@
     <string name="settings_notifications_account_active">Active</string>
     <string name="settings_notifications_account_muted">Muted</string>
     <string name="settings_notifications_account_channels_cd">System notification channel settings</string>
+    <string name="settings_notifications_category_toggle_cd">Toggle notifications for %1$s</string>
+    <string name="settings_notifications_account_toggle_cd">Toggle notifications for %1$s</string>
     <string name="settings_notifications_channel_primary_subtitle">Sound &amp; vibration · High priority</string>
     <string name="settings_notifications_channel_transactions_subtitle">Sound &amp; vibration · Default</string>
     <string name="settings_notifications_channel_customize_subtitle">Customize sound &amp; vibration</string>
@@ -1337,6 +1359,13 @@
     <string name="mailbox_empty_trash_confirm">Empty Trash</string>
     <string name="mailbox_empty_spam_confirm">Empty Spam</string>
     <string name="mailbox_error_empty">Could not empty folder</string>
+
+    <!-- Permanent Delete Confirmation -->
+    <string name="delete_forever_action">Delete forever</string>
+    <string name="delete_forever_dialog_title">Delete forever?</string>
+    <string name="delete_forever_dialog_message_single">This conversation will be permanently deleted. This action cannot be undone.</string>
+    <string name="delete_forever_dialog_message_no_trash_single">This account has no Trash folder. This conversation will be permanently deleted. This action cannot be undone.</string>
+    <string name="delete_forever_snackbar_single">Deleted forever</string>
     <string name="compose_queued_snackbar">Sending…</string>
     <string name="compose_schedule_send_options">Schedule send options</string>
     <string name="schedule_send_title">Schedule send</string>
@@ -1488,6 +1517,18 @@
     <plurals name="inbox_undo_moved_to_trash_count">
         <item quantity="one">%1$d moved to Trash</item>
         <item quantity="other">%1$d moved to Trash</item>
+    </plurals>
+    <plurals name="delete_forever_dialog_message_count">
+        <item quantity="one">%1$d conversation will be permanently deleted. This action cannot be undone.</item>
+        <item quantity="other">%1$d conversations will be permanently deleted. This action cannot be undone.</item>
+    </plurals>
+    <plurals name="delete_forever_dialog_message_no_trash_count">
+        <item quantity="one">This account has no Trash folder. %1$d conversation will be permanently deleted. This action cannot be undone.</item>
+        <item quantity="other">This account has no Trash folder. %1$d conversations will be permanently deleted. This action cannot be undone.</item>
+    </plurals>
+    <plurals name="delete_forever_snackbar_count">
+        <item quantity="one">%1$d conversation deleted forever</item>
+        <item quantity="other">%1$d conversations deleted forever</item>
     </plurals>
     <plurals name="notif_burst_summary_text">
         <item quantity="one">%1$d update · %2$s</item>
@@ -1745,21 +1786,36 @@
     <string name="inbox_rules_editor_value_placeholder">Enter value</string>
     <string name="inbox_rules_editor_actions_section">Actions</string>
     <string name="inbox_rules_editor_choose_folder">Choose folder</string>
+    <string name="inbox_rules_editor_select_account_first">Select an account first</string>
+    <string name="inbox_rules_editor_move_requires_account">Move to folder requires a specific account. Select an account above first.</string>
+    <string name="inbox_rules_editor_reselect_folder_prompt">Choose a destination folder for the selected account.</string>
     <string name="inbox_rules_editor_no_folders">No custom folders available</string>
     <string name="inbox_rules_editor_options_section">Options</string>
     <string name="inbox_rules_editor_stop_processing">Stop processing more rules</string>
     <string name="inbox_rules_editor_stop_processing_subtitle">Skip lower-priority rules when this rule matches</string>
     <string name="inbox_rules_editor_run_on_save">Also run on existing Inbox messages</string>
     <string name="inbox_rules_editor_run_existing">Run on existing Inbox</string>
+    <string name="inbox_rules_editor_save_and_run_existing">Save &amp; run on existing Inbox</string>
     <string name="inbox_rules_editor_save">Save</string>
     <string name="inbox_rules_editor_delete">Delete rule</string>
     <string name="inbox_rules_editor_delete_title">Delete inbox rule?</string>
     <string name="inbox_rules_editor_delete_message">Delete \"%1$s\"? Incoming mail will no longer be processed by this rule.</string>
+    <string name="inbox_rules_editor_discard_title">Discard unsaved changes?</string>
+    <string name="inbox_rules_editor_discard_message">Your edits to this inbox rule have not been saved yet.</string>
+    <string name="inbox_rules_editor_discard_keep">Keep editing</string>
+    <string name="inbox_rules_editor_discard_confirm">Discard</string>
     <string name="inbox_rules_editor_validation_name">Enter a rule name.</string>
     <string name="inbox_rules_editor_validation_conditions">Add at least one valid condition.</string>
     <string name="inbox_rules_editor_validation_actions">Select at least one action.</string>
     <string name="inbox_rules_editor_validation_folder">Choose a destination folder for Move to folder.</string>
+    <string name="inbox_rules_editor_validation_account_required">Choose a specific account to use Move to folder.</string>
+    <string name="inbox_rules_load_failed">Failed to load inbox rules</string>
     <string name="inbox_rules_save_failed">Failed to save rule</string>
+    <string name="inbox_rules_toggle_failed">Failed to update rule</string>
+    <string name="inbox_rules_reorder_failed">Failed to reorder rules</string>
+    <string name="inbox_rules_run_failed">Failed to run inbox rule</string>
+    <string name="inbox_rules_delete_failed">Failed to delete rule</string>
+    <string name="inbox_rules_undo_failed">Failed to undo rule changes</string>
     <string name="inbox_rules_run_none_matched">No existing Inbox messages matched</string>
     <string name="inbox_rules_run_undone">Rule changes undone</string>
     <string name="inbox_rules_run_skipped_missing_folder">Skipped move because the target folder no longer exists</string>
@@ -1784,10 +1840,17 @@
     <string name="account_sync_period_summary_1_day">Last 1 day</string>
     <string name="account_sync_period_summary_1_year">Last 1 year</string>
     <string name="account_sync_period_summary_days" tools:ignore="PluralsCandidate">Last %1$d days</string>
+    <string name="account_sync_period_retention_note">Shortening the sync period keeps already downloaded emails on this device.</string>
+    <string name="account_sync_period_syncing">%1$s · Syncing…</string>
+    <string name="account_sync_period_updated">Sync period updated</string>
+    <string name="account_sync_all_confirm_title">Sync all mail?</string>
+    <string name="account_sync_all_confirm_message">Syncing all mail downloads your full mailbox history from the server. This may use significant network data and device storage.</string>
+    <string name="account_sync_all_confirm_action">Sync all mail</string>
     <string name="account_sync_folders_section">Folders</string>
     <string name="account_sync_folders_description">Choose which folders stay updated in the background and trigger new-mail alerts.</string>
     <string name="account_sync_folders_empty">No custom folders</string>
     <string name="account_sync_folder_inbox_status">Always synced · Alerts on</string>
+    <string name="account_sync_folder_inbox_status_muted">Always synced · Account muted</string>
     <string name="account_sync_folder_inbox_locked">Inbox is always synced</string>
     <string name="account_sync_folder_status_sync_alerts">Background sync · Alerts on</string>
     <string name="account_sync_folder_status_sync_muted">Background sync · Alerts off</string>
@@ -1795,6 +1858,9 @@
     <string name="account_sync_folder_toggle_sync_cd">Toggle background sync for %1$s</string>
     <string name="account_sync_folder_toggle_alerts_cd">Toggle new-mail alerts for %1$s</string>
     <string name="account_sync_folder_alerts_disabled_cd">Enable background sync to turn on alerts for %1$s</string>
+    <string name="account_sync_account_unavailable_title">Account unavailable</string>
+    <string name="account_sync_account_unavailable_message">This account is no longer available. Return to the accounts list to manage your remaining accounts.</string>
+    <string name="account_sync_account_unavailable_action">Back to accounts</string>
     <string name="account_sync_error_update_failed">Failed to update sync settings</string>
     <string name="thread_menu_expand_all">Expand all</string>
     <string name="thread_menu_collapse_all">Collapse all</string>

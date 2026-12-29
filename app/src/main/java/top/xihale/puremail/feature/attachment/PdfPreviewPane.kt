@@ -78,6 +78,7 @@ import kotlinx.coroutines.withContext
 import top.xihale.puremail.R
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.ExpressiveLoadingIndicator
+import top.xihale.puremail.ui.components.thingsNestedInputContainerColor
 import top.xihale.puremail.ui.components.thingsPaperBorder
 import top.xihale.puremail.ui.icons.ErrorOutline
 import top.xihale.puremail.ui.icons.ZoomOut
@@ -509,7 +510,7 @@ internal fun PdfPreviewPane(
             Surface(
                 onClick = zoomPanState::resetZoom,
                 shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                color = thingsNestedInputContainerColor(),
                 contentColor = MaterialTheme.colorScheme.onSurface,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f)),
                 shadowElevation = 4.dp,
@@ -610,7 +611,7 @@ private fun PdfPageItem(
                                 Modifier
                                     .size(48.dp)
                                     .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.surfaceContainerLowest)
+                                    .background(thingsNestedInputContainerColor())
                                     .border(
                                         width = 1.dp,
                                         color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),

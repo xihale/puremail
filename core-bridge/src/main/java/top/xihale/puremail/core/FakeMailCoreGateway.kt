@@ -1991,10 +1991,16 @@ class FakeMailCoreGateway(
 
             Destination.Trash -> {
                 if (fromMb?.role == MailboxRole.TRASH || fromMb?.role == MailboxRole.JUNK) {
-                    null
-                } else {
-                    mailboxes.firstOrNull { it.accountId == fromMb?.accountId && it.role == MailboxRole.TRASH }?.id
+                    throw MailCoreException.InvalidInput(
+                        "cannot move to trash from trash or junk; use permanent delete",
+                    )
                 }
+                mailboxes.firstOrNull { it.accountId == fromMb?.accountId && it.role == MailboxRole.TRASH }?.id
+                    ?: throw MailCoreException.InvalidInput("no trash mailbox; use permanent delete")
+            }
+
+            Destination.PermanentDelete -> {
+                null
             }
         }
 

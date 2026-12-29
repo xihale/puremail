@@ -1,8 +1,21 @@
-use mail_model::{Error, InboxRuleAction, InboxRuleCondition, InboxRuleInput, InboxRuleMatchMode};
+use mail_model::{
+    Error, InboxRuleAction, InboxRuleCondition, InboxRuleInput, InboxRuleMatchMode, MailboxRole,
+    RemoteMailbox,
+};
 use rusqlite::Connection;
 
 use crate::test_support::{account, store};
 use crate::{MIGRATIONS, Store, migrate_with};
+
+fn remote_mailbox(name: &str, role: Option<MailboxRole>, selectable: bool) -> RemoteMailbox {
+    RemoteMailbox {
+        remote_name: name.into(),
+        name: name.into(),
+        depth: 0,
+        role,
+        selectable,
+    }
+}
 
 fn sample_input(name: &str, account_id: Option<&str>) -> InboxRuleInput {
     InboxRuleInput {
@@ -138,6 +151,174 @@ fn inbox_rule_crud_priority_reorder_toggle_and_scoping() {
     assert!(store.delete_inbox_rule(r2.id).unwrap());
     assert!(!store.delete_inbox_rule(r2.id).unwrap());
     assert!(store.get_inbox_rule(r2.id).unwrap().is_none());
+
+    drop(store);
+    std::fs::remove_dir_all(&directory).ok();
+}
+
+#[test]
+fn inbox_rule_move_target_validation_enforces_account_scope() {
+    let (store, directory) = store();
+    store.insert_account(&account("acc-1")).unwrap();
+    store.insert_account(&account("acc-2")).unwrap();
+
+    store
+        .replace_mailboxes(
+            "acc-1",
+            &[
+                remote_mailbox("INBOX", Some(MailboxRole::Inbox), true),
+                remote_mailbox("Receipts", None, true),
+                remote_mailbox("FolderGroup", None, false),
+            ],
+        )
+        .unwrap();
+    store
+        .replace_mailboxes(
+            "acc-2",
+            &[
+                remote_mailbox("INBOX", Some(MailboxRole::Inbox), true),
+                remote_mailbox("Work", None, true),
+            ],
+        )
+        .unwrap();
+
+    let acc1_mailboxes = store.list_mailboxes(Some("acc-1")).unwrap();
+    let acc1_inbox = acc1_mailboxes
+        .iter()
+        .find(|m| m.role == Some(MailboxRole::Inbox))
+        .unwrap()
+        .id;
+    let acc1_receipts = acc1_mailboxes
+        .iter()
+        .find(|m| m.remote_name == "Receipts")
+        .unwrap()
+        .id;
+    let acc1_unselectable = acc1_mailboxes
+        .iter()
+        .find(|m| m.remote_name == "FolderGroup")
+        .unwrap()
+        .id;
+
+    let acc2_work = store
+        .list_mailboxes(Some("acc-2"))
+        .unwrap()
+        .into_iter()
+        .find(|m| m.remote_name == "Work")
+        .unwrap()
+        .id;
+
+    // Foreign-account folder is rejected on create.
+    let mut foreign = sample_input("Foreign move", Some("acc-1"));
+    foreign.actions = vec![InboxRuleAction::MoveToFolder {
+        mailbox_id: acc2_work,
+    }];
+    assert!(matches!(
+        store.create_inbox_rule(&foreign, 1_000),
+        Err(Error::InvalidInput(_))
+    ));
+
+    // All-accounts move rule is rejected when multiple accounts exist.
+    let mut all_accounts_move = sample_input("All accounts move", None);
+    all_accounts_move.actions = vec![InboxRuleAction::MoveToFolder {
+        mailbox_id: acc1_receipts,
+    }];
+    assert!(matches!(
+        store.create_inbox_rule(&all_accounts_move, 1_000),
+        Err(Error::InvalidInput(_))
+    ));
+
+    // Inbox, non-selectable, and missing targets are rejected.
+    for invalid_id in [acc1_inbox, acc1_unselectable, 999_999] {
+        let mut invalid = sample_input("Invalid target", Some("acc-1"));
+        invalid.actions = vec![InboxRuleAction::MoveToFolder {
+            mailbox_id: invalid_id,
+        }];
+        assert!(matches!(
+            store.create_inbox_rule(&invalid, 1_000),
+            Err(Error::InvalidInput(_))
+        ));
+    }
+
+    // Valid same-account target succeeds.
+    let mut valid = sample_input("Receipts", Some("acc-1"));
+    valid.actions = vec![InboxRuleAction::MoveToFolder {
+        mailbox_id: acc1_receipts,
+    }];
+    let created = store.create_inbox_rule(&valid, 2_000).unwrap();
+
+    // Update rejecting foreign-account folder and all-accounts move.
+    let mut update_foreign = sample_input("Receipts", Some("acc-2"));
+    update_foreign.actions = vec![InboxRuleAction::MoveToFolder {
+        mailbox_id: acc1_receipts,
+    }];
+    assert!(matches!(
+        store.update_inbox_rule(created.id, &update_foreign, 3_000),
+        Err(Error::InvalidInput(_))
+    ));
+
+    let mut update_all_accounts = sample_input("Receipts", None);
+    update_all_accounts.actions = vec![InboxRuleAction::MoveToFolder {
+        mailbox_id: acc1_receipts,
+    }];
+    assert!(matches!(
+        store.update_inbox_rule(created.id, &update_all_accounts, 3_000),
+        Err(Error::InvalidInput(_))
+    ));
+
+    // Update to valid acc-2 folder succeeds.
+    let mut update_valid = sample_input("Work", Some("acc-2"));
+    update_valid.actions = vec![InboxRuleAction::MoveToFolder {
+        mailbox_id: acc2_work,
+    }];
+    let updated = store
+        .update_inbox_rule(created.id, &update_valid, 4_000)
+        .unwrap();
+    assert_eq!(updated.account_id.as_deref(), Some("acc-2"));
+    assert_eq!(
+        updated.actions,
+        vec![InboxRuleAction::MoveToFolder {
+            mailbox_id: acc2_work,
+        }]
+    );
+
+    drop(store);
+    std::fs::remove_dir_all(&directory).ok();
+}
+
+#[test]
+fn inbox_rule_move_target_allows_single_account_unscoped_rule() {
+    let (store, directory) = store();
+    store.insert_account(&account("acc-1")).unwrap();
+    store
+        .replace_mailboxes(
+            "acc-1",
+            &[
+                remote_mailbox("INBOX", Some(MailboxRole::Inbox), true),
+                remote_mailbox("Receipts", None, true),
+            ],
+        )
+        .unwrap();
+    let receipts_id = store
+        .list_mailboxes(Some("acc-1"))
+        .unwrap()
+        .into_iter()
+        .find(|m| m.remote_name == "Receipts")
+        .unwrap()
+        .id;
+
+    let mut single_account_move = sample_input("Single account receipts", None);
+    single_account_move.actions = vec![InboxRuleAction::MoveToFolder {
+        mailbox_id: receipts_id,
+    }];
+    let created = store
+        .create_inbox_rule(&single_account_move, 1_000)
+        .unwrap();
+    assert_eq!(
+        created.actions,
+        vec![InboxRuleAction::MoveToFolder {
+            mailbox_id: receipts_id,
+        }]
+    );
 
     drop(store);
     std::fs::remove_dir_all(&directory).ok();

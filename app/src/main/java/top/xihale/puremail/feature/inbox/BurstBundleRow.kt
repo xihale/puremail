@@ -72,6 +72,7 @@ fun BurstBundleRow(
     onSwipeAction: (SwipeAction) -> Unit,
     modifier: Modifier = Modifier,
     isActiveDetail: Boolean = false,
+    isPermanentDelete: Boolean = false,
 ) {
     val haptics = rememberPureMailHaptics(enabled = hapticsEnabled)
 
@@ -97,11 +98,13 @@ fun BurstBundleRow(
                         startToEndAction = swipeRightAction,
                         endToStartAction = swipeLeftAction,
                         isUnread = bundle.unreadCount > 0,
+                        isPermanentDelete = isPermanentDelete,
                     )
                 }
             }
         },
         modifier = modifier,
+        isPermanentDelete = isPermanentDelete,
     ) { customActionsModifier ->
         BurstBundleCardContent(
             bundle = bundle,
