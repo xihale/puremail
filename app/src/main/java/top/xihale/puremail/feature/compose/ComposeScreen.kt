@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.content.res.Resources
 import android.net.Uri
 import android.provider.ContactsContract
 import androidx.activity.compose.BackHandler
@@ -48,6 +49,7 @@ import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -142,6 +144,8 @@ import top.xihale.puremail.feature.inbox.formatFileSize
 import top.xihale.puremail.feature.inbox.resolveUse24HourClock
 import top.xihale.puremail.feature.remind.RemindSheet
 import top.xihale.puremail.feature.remind.RemindSheetMode
+import top.xihale.puremail.feature.thread.ReplyToMismatchLevel
+import top.xihale.puremail.feature.thread.rememberFormattedMismatchedReplyToTarget
 import top.xihale.puremail.theme.LocalIs24HourClock
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.AccountAvatar
@@ -161,10 +165,14 @@ import top.xihale.puremail.ui.components.StationeryMinTouchTarget
 import top.xihale.puremail.ui.components.StationeryPaperCard
 import top.xihale.puremail.ui.components.StationeryPillButton
 import top.xihale.puremail.ui.components.StationeryTileShape
+import top.xihale.puremail.ui.components.editorialHairlineColor
 import top.xihale.puremail.ui.components.horizontalCutoutPadding
 import top.xihale.puremail.ui.components.rememberSyncedTextFieldState
+import top.xihale.puremail.ui.components.thingsOnTodayYellowContainerColor
 import top.xihale.puremail.ui.components.thingsPaperBorder
 import top.xihale.puremail.ui.components.thingsPaperShadowElevation
+import top.xihale.puremail.ui.components.thingsTodayYellowContainerColor
+import top.xihale.puremail.ui.components.thingsTodayYellowTextColor
 import top.xihale.puremail.ui.components.toggleButtonSemantics
 import top.xihale.puremail.ui.icons.Alarm
 import top.xihale.puremail.ui.icons.AttachFile
@@ -642,7 +650,7 @@ fun ComposeScreen(
     if (state.pendingSendConfirmation) {
         ConfirmDialog(
             title = stringResource(R.string.confirm_action_send_title),
-            message = stringResource(R.string.confirm_action_send_message),
+            message = formatSendConfirmationMessage(state = state, resources = resources),
             confirmLabel = stringResource(R.string.confirm_action_send_button),
             icon = Icons.AutoMirrored.Rounded.Send,
             isDestructive = false,
@@ -940,6 +948,26 @@ fun ComposeScreen(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
+                        } else if (state.isApplyingImageSizePreset) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(12.dp),
+                                    strokeWidth = 1.75.dp,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    trackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.20f),
+                                    strokeCap = StrokeCap.Round,
+                                )
+                                Text(
+                                    text = stringResource(R.string.compose_status_resizing_photos),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         } else if (state.draftSaveStatus != DraftSaveStatus.IDLE) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -974,7 +1002,7 @@ fun ComposeScreen(
                 actions = {
                     ComposeTopBarActions(
                         discardEnabled = !state.isSending && !state.isLoading && state.hasContentOrDraft,
-                        sendControlsEnabled = !state.isSubmitting && !state.isLoading && !state.isStagingAttachments,
+                        sendControlsEnabled = !state.isSubmitting && !state.isLoading && !state.isProcessingAttachments,
                         isSending = state.isSending,
                         hasFollowUpReminder = state.followUpAtMillis != null,
                         onDiscard = { showDiscardDialog = true },
@@ -1262,11 +1290,10 @@ fun ComposeScreen(
                     ) {
                         state.replyToRedirectNotice?.let { notice ->
                             val replyToLabel =
-                                notice.replyToAddresses
-                                    .firstOrNull()
-                                    ?.email
-                                    ?.trim()
-                                    .orEmpty()
+                                rememberFormattedMismatchedReplyToTarget(
+                                    primaryAddress = notice.primaryMismatchedAddress ?: notice.replyToAddresses.firstOrNull(),
+                                    additionalMismatchCount = notice.additionalMismatchCount,
+                                )
                             val fromLabel =
                                 notice.originalFromAddresses
                                     .firstOrNull()
@@ -1274,10 +1301,35 @@ fun ComposeScreen(
                                     ?.trim()
                                     .orEmpty()
                             if (replyToLabel.isNotEmpty() && fromLabel.isNotEmpty()) {
+                                val isCrossDomain = notice.mismatchLevel == ReplyToMismatchLevel.CROSS_DOMAIN
+                                val containerColor =
+                                    if (isCrossDomain) {
+                                        thingsTodayYellowContainerColor()
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainer
+                                    }
+                                val contentColor =
+                                    if (isCrossDomain) {
+                                        thingsOnTodayYellowContainerColor()
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
+                                val iconTint =
+                                    if (isCrossDomain) {
+                                        thingsTodayYellowTextColor()
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
+                                val actionColor =
+                                    if (isCrossDomain) {
+                                        thingsTodayYellowTextColor()
+                                    } else {
+                                        MaterialTheme.colorScheme.primary
+                                    }
                                 Surface(
                                     shape = StationeryIconBadgeShape,
-                                    color = MaterialTheme.colorScheme.errorContainer,
-                                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                                    color = containerColor,
+                                    contentColor = contentColor,
                                     modifier =
                                         Modifier
                                             .fillMaxWidth()
@@ -1292,9 +1344,9 @@ fun ComposeScreen(
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Rounded.Warning,
+                                            imageVector = if (isCrossDomain) Icons.Rounded.Warning else Icons.Outlined.Info,
                                             contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.error,
+                                            tint = iconTint,
                                             modifier = Modifier.size(16.dp),
                                         )
                                         Text(
@@ -1305,7 +1357,7 @@ fun ComposeScreen(
                                                     fromLabel,
                                                 ),
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onErrorContainer,
+                                            color = contentColor,
                                             modifier = Modifier.weight(1f),
                                         )
                                         TextButton(
@@ -1319,7 +1371,7 @@ fun ComposeScreen(
                                                     MaterialTheme.typography.labelMedium.copy(
                                                         fontWeight = FontWeight.Medium,
                                                     ),
-                                                color = MaterialTheme.colorScheme.error,
+                                                color = actionColor,
                                             )
                                         }
                                     }
@@ -1550,6 +1602,7 @@ fun ComposeScreen(
                         onCancelStagingAttachment = viewModel::cancelStagingAttachment,
                         imageSizePreset = state.imageSizePreset,
                         showImageSizePill = state.hasCompressibleImageAttachments,
+                        isApplyingImageSizePreset = state.isApplyingImageSizePreset,
                         onOpenImageSizePicker = viewModel::openImageSizeSheet,
                         modifier =
                             Modifier
@@ -2351,7 +2404,7 @@ internal fun ContactsPermissionBanner(
         color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
         border =
             BorderStroke(
-                width = 1.dp,
+                width = 0.5.dp,
                 color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
             ),
         modifier = modifier.fillMaxWidth(),
@@ -2673,6 +2726,7 @@ internal fun ComposeAttachmentSection(
     modifier: Modifier = Modifier,
     imageSizePreset: ComposeImageSizePreset = ComposeImageSizePreset.ACTUAL,
     showImageSizePill: Boolean = false,
+    isApplyingImageSizePreset: Boolean = false,
     onOpenImageSizePicker: () -> Unit = {},
 ) {
     val stagingProgressBytes by stagingProgressBytesFlow.collectAsStateWithLifecycle()
@@ -2738,17 +2792,40 @@ internal fun ComposeAttachmentSection(
                 val presetLabel = composeImageSizePresetLabel(imageSizePreset)
                 Surface(
                     onClick = onOpenImageSizePicker,
+                    enabled = !isApplyingImageSizePreset,
                     shape = CircleShape,
                     color = MaterialTheme.colorScheme.surfaceContainer,
                     contentColor = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
                 ) {
-                    Text(
-                        text = stringResource(R.string.compose_image_size_pill, presetLabel),
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.compose_image_size_pill, presetLabel),
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                        )
+                        if (isApplyingImageSizePreset) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(14.dp),
+                                strokeWidth = 1.75.dp,
+                                color = MaterialTheme.colorScheme.primary,
+                                trackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.20f),
+                                strokeCap = StrokeCap.Round,
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.ExpandMore,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -2891,11 +2968,7 @@ internal fun InlineImageBlockCard(
         Surface(
             shape = RoundedCornerShape(16.dp),
             color = MaterialTheme.colorScheme.surfaceContainerLow,
-            border =
-                BorderStroke(
-                    width = 1.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
-                ),
+            border = thingsPaperBorder(),
             modifier = Modifier.fillMaxWidth(block.displaySize.widthFraction),
         ) {
             Box(modifier = Modifier.fillMaxWidth()) {
@@ -3026,11 +3099,7 @@ internal fun PendingInlineImageBlockCard(
         Surface(
             shape = RoundedCornerShape(16.dp),
             color = MaterialTheme.colorScheme.surfaceContainerLow,
-            border =
-                BorderStroke(
-                    width = 1.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
-                ),
+            border = thingsPaperBorder(),
             modifier = Modifier.fillMaxWidth(block.displaySize.widthFraction),
         ) {
             Box(
@@ -3156,7 +3225,8 @@ internal fun ComposeAccessoryBar(
                         },
                     )
                     HorizontalDivider(
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                        thickness = 0.5.dp,
+                        color = editorialHairlineColor(subtle = true),
                     )
                 }
             }
@@ -3414,5 +3484,59 @@ internal fun FormatToggleButton(
                 content()
             }
         }
+    }
+}
+
+private const val MAX_SEND_CONFIRM_TO_RECIPIENTS = 2
+
+internal fun formatSendConfirmationMessage(
+    state: ComposeUiState,
+    resources: Resources,
+): String {
+    val lines = mutableListOf<String>()
+    if (state.to.isNotEmpty()) {
+        val visibleRecipients = state.to.take(MAX_SEND_CONFIRM_TO_RECIPIENTS).joinToString(", ") { it.email }
+        val remainingCount = state.to.size - MAX_SEND_CONFIRM_TO_RECIPIENTS
+        val toSummary =
+            if (remainingCount > 0) {
+                resources.getString(
+                    R.string.confirm_action_send_recipients_more,
+                    visibleRecipients,
+                    remainingCount,
+                )
+            } else {
+                visibleRecipients
+            }
+        lines += resources.getString(R.string.confirm_action_send_to, toSummary)
+    }
+    if (state.cc.isNotEmpty()) {
+        lines +=
+            resources.getQuantityString(
+                R.plurals.confirm_action_send_cc_count,
+                state.cc.size,
+                state.cc.size,
+            )
+    }
+    if (state.bcc.isNotEmpty()) {
+        lines +=
+            resources.getQuantityString(
+                R.plurals.confirm_action_send_bcc_count,
+                state.bcc.size,
+                state.bcc.size,
+            )
+    }
+    val resolvedSubject = state.subject.trim().ifEmpty { resources.getString(R.string.no_subject) }
+    lines += resources.getString(R.string.confirm_action_send_subject, resolvedSubject)
+    val attachmentCount = state.regularAttachments.size
+    if (attachmentCount > 0) {
+        lines +=
+            resources.getQuantityString(
+                R.plurals.confirm_action_send_attachments_count,
+                attachmentCount,
+                attachmentCount,
+            )
+    }
+    return lines.joinToString("\n").ifBlank {
+        resources.getString(R.string.confirm_action_send_message)
     }
 }

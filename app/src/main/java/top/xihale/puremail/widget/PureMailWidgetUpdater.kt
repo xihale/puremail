@@ -92,6 +92,7 @@ data class PureMailWidgetSnapshot(
     val displayTitle: String = "",
     val accountSubtitle: String = "",
     val appWidgetId: Int = AppWidgetManager.INVALID_APPWIDGET_ID,
+    val isInboxScope: Boolean = true,
 ) {
     fun isEffectivelySyncing(nowEpochMillis: Long = System.currentTimeMillis()): Boolean {
         if (!isSyncing) return false
@@ -305,7 +306,7 @@ object PureMailWidgetUpdater {
             locale = activeLocale,
             scopeConfig = scopeConfig,
             appWidgetId = appWidgetId,
-            unifiedTitle = localizedContext.getString(R.string.widget_inbox_title),
+            unifiedTitle = localizedContext.getString(R.string.widget_config_all_inboxes_title),
             mailboxNameResolver = { mailbox -> mailboxDisplayName(mailbox, localizedResources) },
             scopedTitleFormatter = { accountLabel, folderLabel ->
                 localizedContext.getString(R.string.widget_scoped_title_format, accountLabel, folderLabel)
@@ -410,6 +411,7 @@ object PureMailWidgetUpdater {
                     mailboxId = scopeConfig.mailboxId,
                     displayTitle = customTitle.ifEmpty { unifiedTitle },
                     appWidgetId = appWidgetId,
+                    isInboxScope = scopeConfig.scopeType == WidgetScopeType.UNIFIED,
                 )
             }
         }
@@ -417,20 +419,11 @@ object PureMailWidgetUpdater {
         val accounts = readAccounts()
         if (accounts.isEmpty()) {
             return if (scopeConfig.scopeType == WidgetScopeType.MAILBOX) {
-                PureMailWidgetSnapshot(
-                    isLocked = false,
+                unavailableScopeSnapshot(
                     hasAccounts = false,
-                    unreadCount = 0,
-                    threads = emptyList(),
-                    useDynamicColor = settings.dynamicColor,
-                    pureDark = settings.pureDark,
-                    loadStatus = WidgetLoadStatus.SCOPE_UNAVAILABLE,
+                    settings = settings,
                     localeTag = localeTag,
-                    scopeType = WidgetScopeType.MAILBOX,
-                    accountId = null,
-                    mailboxId = null,
-                    displayTitle = customTitle,
-                    accountSubtitle = "",
+                    customTitle = customTitle,
                     appWidgetId = appWidgetId,
                 )
             } else {
@@ -457,6 +450,7 @@ object PureMailWidgetUpdater {
         val resolvedMailboxId: String?
         val resolvedDisplayTitle: String
         val resolvedAccountSubtitle: String
+        val resolvedIsInboxScope: Boolean
 
         if (scopeConfig.scopeType == WidgetScopeType.MAILBOX) {
             val targetMailbox =
@@ -468,21 +462,13 @@ object PureMailWidgetUpdater {
                     accounts.firstOrNull { it.id == mb.accountId }
                 }
             if (targetMailbox == null || targetAccount == null) {
-                return PureMailWidgetSnapshot(
-                    isLocked = false,
+                return unavailableScopeSnapshot(
                     hasAccounts = true,
-                    unreadCount = 0,
-                    threads = emptyList(),
-                    useDynamicColor = settings.dynamicColor,
-                    pureDark = settings.pureDark,
-                    loadStatus = WidgetLoadStatus.SCOPE_UNAVAILABLE,
+                    settings = settings,
                     localeTag = localeTag,
-                    scopeType = WidgetScopeType.MAILBOX,
-                    accountId = null,
-                    mailboxId = null,
-                    displayTitle = customTitle,
-                    accountSubtitle = "",
+                    customTitle = customTitle,
                     appWidgetId = appWidgetId,
+                    isInboxScope = false,
                 )
             }
             resolvedScope = ThreadScope.Mailbox(targetMailbox.id)
@@ -500,6 +486,7 @@ object PureMailWidgetUpdater {
                     )
                 }
             resolvedAccountSubtitle = targetAccount.email.trim()
+            resolvedIsInboxScope = targetMailbox.role == MailboxRole.INBOX
         } else {
             resolvedScope = ThreadScope.Unified
             unreadCount =
@@ -511,6 +498,7 @@ object PureMailWidgetUpdater {
             resolvedMailboxId = null
             resolvedDisplayTitle = customTitle.ifEmpty { unifiedTitle }
             resolvedAccountSubtitle = ""
+            resolvedIsInboxScope = true
         }
 
         val threadsResult = runSuspendCatching { listThreads(resolvedScope, MAX_WIDGET_THREADS) }
@@ -533,6 +521,7 @@ object PureMailWidgetUpdater {
                 displayTitle = resolvedDisplayTitle,
                 accountSubtitle = resolvedAccountSubtitle,
                 appWidgetId = appWidgetId,
+                isInboxScope = resolvedIsInboxScope,
             )
         }
         val threads = threadsResult.getOrDefault(emptyList())
@@ -566,8 +555,33 @@ object PureMailWidgetUpdater {
             displayTitle = resolvedDisplayTitle,
             accountSubtitle = resolvedAccountSubtitle,
             appWidgetId = appWidgetId,
+            isInboxScope = resolvedIsInboxScope,
         )
     }
+
+    private fun unavailableScopeSnapshot(
+        hasAccounts: Boolean,
+        settings: UserSettings,
+        localeTag: String,
+        customTitle: String,
+        appWidgetId: Int,
+    ): PureMailWidgetSnapshot =
+        PureMailWidgetSnapshot(
+            isLocked = false,
+            hasAccounts = hasAccounts,
+            unreadCount = 0,
+            threads = emptyList(),
+            useDynamicColor = settings.dynamicColor,
+            pureDark = settings.pureDark,
+            loadStatus = WidgetLoadStatus.SCOPE_UNAVAILABLE,
+            localeTag = localeTag,
+            scopeType = WidgetScopeType.MAILBOX,
+            accountId = null,
+            mailboxId = null,
+            displayTitle = customTitle,
+            accountSubtitle = "",
+            appWidgetId = appWidgetId,
+        )
 
     internal fun resolveLockedSnapshotOrNull(
         settingsLoaded: Boolean,
@@ -668,6 +682,46 @@ object PureMailWidgetUpdater {
         context: Context,
         nowEpochMillis: Long = System.currentTimeMillis(),
     ) {
+        updateActiveWidgetSnapshots(
+            context = context,
+            reloadOnLoadError = true,
+            failureLogLabel = "Widget offline notice update",
+        ) { snapshot ->
+            applyOfflineNoticeState(
+                snapshot = snapshot,
+                nowEpochMillis = nowEpochMillis,
+            )
+        }
+    }
+
+    /**
+     * Marks active [PureMailInboxWidget] snapshots with [isSyncing] so manual refresh taps can
+     * render immediate progress feedback before [SyncWorker] completes and pushes a fresh snapshot.
+     */
+    suspend fun setSyncingState(
+        context: Context,
+        isSyncing: Boolean,
+        nowEpochMillis: Long = System.currentTimeMillis(),
+    ) {
+        updateActiveWidgetSnapshots(
+            context = context,
+            reloadOnLoadError = false,
+            failureLogLabel = "Widget syncing state update",
+        ) { snapshot ->
+            applySyncingState(
+                snapshot = snapshot,
+                isSyncing = isSyncing,
+                nowEpochMillis = nowEpochMillis,
+            )
+        }
+    }
+
+    private suspend fun updateActiveWidgetSnapshots(
+        context: Context,
+        reloadOnLoadError: Boolean,
+        failureLogLabel: String,
+        transform: (PureMailWidgetSnapshot) -> PureMailWidgetSnapshot,
+    ) {
         val appContext = context.applicationContext
         runSuspendCatching {
             val manager = GlanceAppWidgetManager(appContext)
@@ -686,7 +740,7 @@ object PureMailWidgetUpdater {
                 val appWidgetId = runCatching { manager.getAppWidgetId(glanceId) }.getOrDefault(AppWidgetManager.INVALID_APPWIDGET_ID)
                 val decoded = decodeSnapshot(currentEncoded)
                 val baseSnapshot =
-                    if (decoded != null && decoded.loadStatus != WidgetLoadStatus.LOAD_ERROR) {
+                    if (decoded != null && (!reloadOnLoadError || decoded.loadStatus != WidgetLoadStatus.LOAD_ERROR)) {
                         decoded
                     } else {
                         loadWidgetSnapshot(
@@ -695,11 +749,7 @@ object PureMailWidgetUpdater {
                             appWidgetId = appWidgetId,
                         )
                     }
-                val updatedSnapshot =
-                    applyOfflineNoticeState(
-                        snapshot = baseSnapshot,
-                        nowEpochMillis = nowEpochMillis,
-                    )
+                val updatedSnapshot = transform(baseSnapshot)
                 val encoded = encodeSnapshot(updatedSnapshot)
                 if (currentEncoded == encoded) continue
 
@@ -710,59 +760,7 @@ object PureMailWidgetUpdater {
                 widget.update(appContext, glanceId)
             }
         }.onFailure { err ->
-            Log.w(TAG, "Widget offline notice update failed (${err::class.simpleName})", err)
-        }
-    }
-
-    /**
-     * Marks active [PureMailInboxWidget] snapshots with [isSyncing] so manual refresh taps can
-     * render immediate progress feedback before [SyncWorker] completes and pushes a fresh snapshot.
-     */
-    suspend fun setSyncingState(
-        context: Context,
-        isSyncing: Boolean,
-        nowEpochMillis: Long = System.currentTimeMillis(),
-    ) {
-        val appContext = context.applicationContext
-        runSuspendCatching {
-            val manager = GlanceAppWidgetManager(appContext)
-            val glanceIds = manager.getGlanceIds(PureMailInboxWidget::class.java)
-            if (glanceIds.isEmpty()) return
-
-            val widget = PureMailInboxWidget()
-
-            for (glanceId in glanceIds) {
-                val prefs =
-                    runSuspendCatching {
-                        getAppWidgetState(appContext, PreferencesGlanceStateDefinition, glanceId)
-                    }.getOrNull()
-                val currentEncoded = prefs?.get(KEY_SNAPSHOT_JSON)
-                val scopeConfig = prefs?.let(::readScopeConfig) ?: WidgetScopeConfig.Unified
-                val appWidgetId = runCatching { manager.getAppWidgetId(glanceId) }.getOrDefault(AppWidgetManager.INVALID_APPWIDGET_ID)
-                val baseSnapshot =
-                    decodeSnapshot(currentEncoded)
-                        ?: loadWidgetSnapshot(
-                            context = appContext,
-                            scopeConfig = scopeConfig,
-                            appWidgetId = appWidgetId,
-                        )
-                val updatedSnapshot =
-                    applySyncingState(
-                        snapshot = baseSnapshot,
-                        isSyncing = isSyncing,
-                        nowEpochMillis = nowEpochMillis,
-                    )
-                val encoded = encodeSnapshot(updatedSnapshot)
-                if (currentEncoded == encoded) continue
-
-                updateAppWidgetState(appContext, glanceId) { statePrefs ->
-                    statePrefs[KEY_SNAPSHOT_JSON] = encoded
-                    statePrefs[KEY_REVISION] = (statePrefs[KEY_REVISION] ?: 0) + 1
-                }
-                widget.update(appContext, glanceId)
-            }
-        }.onFailure { err ->
-            Log.w(TAG, "Widget syncing state update failed (${err::class.simpleName})", err)
+            Log.w(TAG, "$failureLogLabel failed (${err::class.simpleName})", err)
         }
     }
 

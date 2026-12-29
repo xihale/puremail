@@ -1009,6 +1009,9 @@ fun PureMailRouteContent(
                             ),
                         )
                     },
+                    onReconnectAccount = { accountId ->
+                        onNavigate(Route.SettingsAccountDetail(accountId = accountId))
+                    },
                 )
             }
 

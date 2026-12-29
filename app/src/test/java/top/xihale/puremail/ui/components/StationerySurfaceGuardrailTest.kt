@@ -5,11 +5,18 @@ import org.junit.Test
 import java.io.File
 
 /**
- * Static source guardrails enforcing `DESIGN.md` §1 & §4 paper-on-tray surface and border rules:
+ * Static source guardrails enforcing `DESIGN.md` §1, §2 & §4 paper-on-tray surface, token,
+ * divider, and border rules:
  * - Feature screens must not reference `surfaceContainerLowest` directly (it resolves to `#000000`
  *   in Pure Dark mode); use shared theme-aware helpers in `EditorialStationery.kt` instead.
- * - Feature screens must not apply raw `BorderStroke(1.dp, ...)` on cards; use `StationeryPaperCard`
- *   or `thingsPaperBorder()` instead.
+ * - Feature screens must not apply raw `BorderStroke(1.dp, ...)` on `Surface` or card calls; use
+ *   `StationeryPaperCard` or `thingsPaperBorder()` instead.
+ * - Feature screens must not hardcode raw `Color(0x...)` literals; define semantic tokens in
+ *   `theme/Color.kt` instead.
+ * - Feature screens must not use 1dp or `outlineVariant` `HorizontalDivider` calls; use `0.5.dp`
+ *   `editorialHairlineColor(subtle = true)` or spaced `StationeryPaperCard` rows instead.
+ * - `stationeryTextFieldColors()` must default to `thingsNestedInputContainerColor()` rather than
+ *   hardcoding `surfaceContainerLow`.
  */
 class StationerySurfaceGuardrailTest {
     @Test
@@ -63,8 +70,8 @@ class StationerySurfaceGuardrailTest {
 
         val rawSurfaceVariantBorderRegex =
             Regex("""BorderStroke\s*\(\s*(?:width\s*=\s*)?1\.dp\s*,[^)]*surfaceVariant""")
-        val cardCallRegex =
-            Regex("""\b(?:Card|OutlinedCard|ElevatedCard|StationeryPaperCard)\s*\(""")
+        val surfaceOrCardCallRegex =
+            Regex("""\b(?:Surface|Card|OutlinedCard|ElevatedCard|StationeryPaperCard)\s*\(""")
         val oneDpBorderRegex =
             Regex("""BorderStroke\s*\(\s*(?:width\s*=\s*)?1\.dp\b""")
 
@@ -80,22 +87,157 @@ class StationerySurfaceGuardrailTest {
                     if (rawSurfaceVariantBorderRegex.containsMatchIn(codeLine)) {
                         violations += "$relativePath:${index + 1}: ${codeLine.trim()}"
                     }
-                    if (cardCallRegex.containsMatchIn(codeLine)) {
+                    if (surfaceOrCardCallRegex.containsMatchIn(codeLine)) {
                         val windowEnd = minOf(codeLines.size, index + 12)
                         val windowText = codeLines.subList(index, windowEnd).joinToString(" ")
                         if (oneDpBorderRegex.containsMatchIn(windowText)) {
-                            violations += "$relativePath:${index + 1}: card call uses raw 1.dp BorderStroke"
+                            violations += "$relativePath:${index + 1}: Surface/card call uses raw 1.dp BorderStroke"
                         }
                     }
                 }
             }
 
         assertTrue(
-            "Found raw BorderStroke(1.dp, ...) on cards in feature screens; use StationeryPaperCard " +
-                "and thingsPaperBorder() instead:\n" +
+            "Found raw BorderStroke(1.dp, ...) on Surface or card calls in feature screens; use " +
+                "StationeryPaperCard and thingsPaperBorder() instead:\n" +
                 violations.joinToString(separator = "\n"),
             violations.isEmpty(),
         )
+    }
+
+    @Test
+    fun featureScreensDoNotUseRawHexColorLiterals() {
+        val mainSourceRoot = resolveMainSourceRoot()
+        val featureRoot = File(mainSourceRoot, "top/xihale/puremail/feature")
+        assertTrue("Expected feature source directory at ${featureRoot.path}", featureRoot.isDirectory)
+
+        val rawHexColorRegex = Regex("""\bColor\s*\(\s*0x[0-9a-fA-F_]+""")
+        val violations = mutableListOf<String>()
+
+        featureRoot
+            .walkTopDown()
+            .filter { it.isFile && it.extension == "kt" }
+            .forEach { file ->
+                val relativePath = file.relativeTo(mainSourceRoot).invariantSeparatorsPath
+                val codeLines = stripComments(file.readLines())
+                codeLines.forEachIndexed { index, codeLine ->
+                    if (rawHexColorRegex.containsMatchIn(codeLine)) {
+                        violations += "$relativePath:${index + 1}: ${codeLine.trim()}"
+                    }
+                }
+            }
+
+        assertTrue(
+            "Found raw Color(0x...) literals in feature screens; define named semantic tokens in " +
+                "top/xihale/puremail/theme/Color.kt instead:\n" +
+                violations.joinToString(separator = "\n"),
+            violations.isEmpty(),
+        )
+    }
+
+    @Test
+    fun featureScreensDoNotUse1dpOrOutlineVariantHorizontalDividers() {
+        val mainSourceRoot = resolveMainSourceRoot()
+        val featureRoot = File(mainSourceRoot, "top/xihale/puremail/feature")
+        assertTrue("Expected feature source directory at ${featureRoot.path}", featureRoot.isDirectory)
+
+        val dividerCallRegex = Regex("""\bHorizontalDivider\s*\(""")
+        val oneDpRegex = Regex("""\b1\.dp\b""")
+        val outlineVariantRegex = Regex("""\boutlineVariant\b""")
+        val violations = mutableListOf<String>()
+
+        featureRoot
+            .walkTopDown()
+            .filter { it.isFile && it.extension == "kt" }
+            .forEach { file ->
+                val relativePath = file.relativeTo(mainSourceRoot).invariantSeparatorsPath
+                val codeLines = stripComments(file.readLines())
+                codeLines.forEachIndexed { index, codeLine ->
+                    val match = dividerCallRegex.find(codeLine) ?: return@forEachIndexed
+                    val callArgs = extractBalancedCallArguments(codeLines, index, match.range.last)
+                    if (oneDpRegex.containsMatchIn(callArgs) || outlineVariantRegex.containsMatchIn(callArgs)) {
+                        violations += "$relativePath:${index + 1}: HorizontalDivider uses 1.dp or outlineVariant"
+                    }
+                }
+            }
+
+        assertTrue(
+            "Found 1.dp or outlineVariant HorizontalDivider calls in feature screens; use 0.5.dp " +
+                "editorialHairlineColor(subtle = true) or spaced StationeryPaperCard rows instead:\n" +
+                violations.joinToString(separator = "\n"),
+            violations.isEmpty(),
+        )
+    }
+
+    @Test
+    fun stationeryTextFieldColorsUsesThingsNestedInputContainerColor() {
+        val mainSourceRoot = resolveMainSourceRoot()
+        val stationeryPath = "top/xihale/puremail/ui/components/EditorialStationery.kt"
+        val stationeryFile = File(mainSourceRoot, stationeryPath)
+        assertTrue(
+            "Expected EditorialStationery.kt at ${stationeryFile.path}",
+            stationeryFile.isFile,
+        )
+
+        val codeLines = stripComments(stationeryFile.readLines())
+        val startIndex = codeLines.indexOfFirst { it.contains("fun stationeryTextFieldColors(") }
+        assertTrue(
+            "Expected fun stationeryTextFieldColors(...) in $stationeryPath",
+            startIndex >= 0,
+        )
+
+        val endIndex =
+            ((startIndex + 1) until codeLines.size)
+                .firstOrNull { idx ->
+                    val trimmed = codeLines[idx].trimStart()
+                    trimmed.startsWith("@Composable") || trimmed.startsWith("fun ")
+                } ?: codeLines.size
+        val functionBody = codeLines.subList(startIndex, endIndex).joinToString("\n")
+
+        assertTrue(
+            "Expected stationeryTextFieldColors() to default containerColor to thingsNestedInputContainerColor():\n$functionBody",
+            Regex("""containerColor\s*:\s*Color\s*=\s*thingsNestedInputContainerColor\s*\(\s*\)""")
+                .containsMatchIn(functionBody),
+        )
+        assertTrue(
+            "Expected stationeryTextFieldColors() to assign focusedContainerColor = containerColor:\n$functionBody",
+            Regex("""focusedContainerColor\s*=\s*containerColor\b""").containsMatchIn(functionBody),
+        )
+        assertTrue(
+            "Expected stationeryTextFieldColors() to assign unfocusedContainerColor = containerColor:\n$functionBody",
+            Regex("""unfocusedContainerColor\s*=\s*containerColor\b""").containsMatchIn(functionBody),
+        )
+        assertTrue(
+            "Expected stationeryTextFieldColors() not to hardcode surfaceContainerLow:\n$functionBody",
+            !Regex("""\bsurfaceContainerLow\b""").containsMatchIn(functionBody),
+        )
+    }
+
+    private fun extractBalancedCallArguments(
+        codeLines: List<String>,
+        startLine: Int,
+        openParenIndex: Int,
+    ): String {
+        val out = StringBuilder()
+        var depth = 0
+        for (lineIdx in startLine until codeLines.size) {
+            val line = codeLines[lineIdx]
+            val startCol = if (lineIdx == startLine) openParenIndex else 0
+            for (col in startCol until line.length) {
+                val ch = line[col]
+                if (ch == '(') {
+                    depth++
+                } else if (ch == ')') {
+                    depth--
+                }
+                out.append(ch)
+                if (depth == 0) {
+                    return out.toString()
+                }
+            }
+            out.append(' ')
+        }
+        return out.toString()
     }
 
     private fun resolveMainSourceRoot(): File {

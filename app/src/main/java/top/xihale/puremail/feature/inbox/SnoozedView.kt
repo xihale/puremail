@@ -206,6 +206,7 @@ internal fun SnoozedThreadCard(
     previewLines: Int = SettingsRepository.DEFAULT_PREVIEW_LINES,
     isActiveDetail: Boolean = false,
     isPermanentDelete: Boolean = false,
+    requiresConfirmation: (SwipeAction) -> Boolean = { false },
 ) {
     val haptics = rememberPureMailHaptics(enabled = hapticsEnabled)
     val densityMetrics = resolveInboxListDensityMetrics(density = density, previewLines = previewLines)
@@ -280,6 +281,7 @@ internal fun SnoozedThreadCard(
         },
         modifier = modifier.padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.xs),
         isPermanentDelete = isPermanentDelete,
+        requiresConfirmation = requiresConfirmation,
     ) { customActionsModifier ->
         StationeryPaperCard(
             containerColor = containerColor,

@@ -27,16 +27,20 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import top.xihale.puremail.R
+import top.xihale.puremail.core.Address
 import top.xihale.puremail.core.DeliveryMode
 import top.xihale.puremail.core.FakeMailCoreGateway
 import top.xihale.puremail.core.MailCoreException
 import top.xihale.puremail.core.MailCoreGateway
+import top.xihale.puremail.core.OutgoingAttachment
 import top.xihale.puremail.core.StreamScopeKind
 import top.xihale.puremail.data.AccountIdentity
 import top.xihale.puremail.data.InMemorySecretStore
 import top.xihale.puremail.data.InMemorySettingsRepository
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.UndoManager
+import top.xihale.puremail.feature.compose.ComposeUiState
+import top.xihale.puremail.feature.compose.formatSendConfirmationMessage
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -437,5 +441,101 @@ class SettingsConfirmDialogsAndFeedbackTest {
 
         composeRule.onNodeWithText(deletedToast).assertIsDisplayed()
         assertTrue(repo.templates.value.isEmpty())
+    }
+
+    @Test
+    fun composeSettings_confirmBeforeSendingSubtitleClarifiesActiveUndoSendDelay() {
+        val gateway = FakeMailCoreGateway(seedSampleData = true)
+        val settings = InMemorySettingsRepository()
+        val repo =
+            MailRepository(
+                gateway = gateway,
+                secretStore = InMemorySecretStore(),
+                settingsRepository = settings,
+                undoManager = UndoManager(appScope),
+                scope = appScope,
+                ioDispatcher = Dispatchers.Unconfined,
+            )
+        runBlocking { repo.boot() }
+        val vm = SettingsViewModel(repo, settings)
+
+        composeRule.setContent {
+            MaterialTheme {
+                ComposeSettingsScreen(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    onNavigateBack = {},
+                    viewModel = vm,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val delayLabel = context.resources.getQuantityString(R.plurals.settings_undo_send_seconds, 5, 5)
+        val subtitleWithUndo =
+            context.getString(R.string.settings_reading_confirm_send_subtitle_with_undo, delayLabel)
+        val subtitlePlain = context.getString(R.string.settings_reading_confirm_send_subtitle)
+
+        composeRule.onNodeWithText(subtitleWithUndo).performScrollTo().assertIsDisplayed()
+
+        runBlocking { settings.setUndoSendDelaySeconds(0) }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(subtitlePlain).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText(subtitleWithUndo).assertDoesNotExist()
+    }
+
+    @Test
+    fun composeSendConfirmationMessage_formatsRecipientsSubjectAndRegularAttachments() {
+        val fullState =
+            ComposeUiState(
+                to =
+                    listOf(
+                        Address("Alice", "alice@example.com"),
+                        Address("Bob", "bob@example.com"),
+                        Address("Carol", "carol@example.com"),
+                    ),
+                cc = listOf(Address("Dave", "dave@example.com")),
+                bcc =
+                    listOf(
+                        Address("Eve", "eve@example.com"),
+                        Address("Frank", "frank@example.com"),
+                    ),
+                subject = "Quarterly Update",
+                attachments =
+                    listOf(
+                        OutgoingAttachment(
+                            filename = "report.pdf",
+                            mimeType = "application/pdf",
+                            path = "/tmp/report.pdf",
+                            isInline = false,
+                        ),
+                        OutgoingAttachment(
+                            filename = "inline.png",
+                            mimeType = "image/png",
+                            path = "/tmp/inline.png",
+                            isInline = true,
+                        ),
+                    ),
+            )
+        val formattedFull = formatSendConfirmationMessage(fullState, context.resources)
+        assertTrue(formattedFull.contains("alice@example.com, bob@example.com"))
+        assertTrue(formattedFull.contains("+1 more"))
+        assertTrue(formattedFull.contains("Cc: 1 recipient"))
+        assertTrue(formattedFull.contains("Bcc: 2 recipients"))
+        assertTrue(formattedFull.contains("Subject: Quarterly Update"))
+        assertTrue(formattedFull.contains("Attachments: 1 file"))
+
+        val minimalState =
+            ComposeUiState(
+                to = listOf(Address(null, "solo@example.com")),
+                subject = "   ",
+            )
+        val formattedMinimal = formatSendConfirmationMessage(minimalState, context.resources)
+        assertTrue(formattedMinimal.contains("To: solo@example.com"))
+        assertTrue(formattedMinimal.contains(context.getString(R.string.no_subject)))
+        assertFalse(formattedMinimal.contains("Cc:"))
+        assertFalse(formattedMinimal.contains("Bcc:"))
+        assertFalse(formattedMinimal.contains("Attachments:"))
     }
 }

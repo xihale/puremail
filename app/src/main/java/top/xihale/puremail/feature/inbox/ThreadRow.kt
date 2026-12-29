@@ -176,6 +176,7 @@ fun ThreadRow(
     onCopyVerificationCode: ((String) -> Unit)? = null,
     isPermanentDelete: Boolean = false,
     showMessageCountBadge: Boolean = true,
+    requiresConfirmation: (SwipeAction) -> Boolean = { false },
 ) {
     val haptics = rememberPureMailHaptics(enabled = hapticsEnabled)
 
@@ -201,6 +202,7 @@ fun ThreadRow(
         },
         modifier = modifier,
         isPermanentDelete = isPermanentDelete,
+        requiresConfirmation = requiresConfirmation,
     ) { customActionsModifier ->
         ThreadRowContent(
             thread = thread,
