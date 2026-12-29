@@ -1,7 +1,6 @@
 package top.xihale.puremail.feature.settings
 
 import android.content.res.Resources
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,6 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -75,6 +75,9 @@ import top.xihale.puremail.ui.components.AdaptiveCenteredBox
 import top.xihale.puremail.ui.components.AdaptiveFormMaxWidth
 import top.xihale.puremail.ui.components.EmptyState
 import top.xihale.puremail.ui.components.PureMailSnackbarHost
+import top.xihale.puremail.ui.components.StationeryMinTouchTarget
+import top.xihale.puremail.ui.components.StationeryPaperCard
+import top.xihale.puremail.ui.components.thingsPaperShadowElevation
 import top.xihale.puremail.ui.icons.DragIndicator
 import top.xihale.puremail.ui.icons.Tune
 import top.xihale.puremail.ui.icons.WarningAmber
@@ -348,7 +351,7 @@ fun InboxRulesSettingsScreen(
 }
 
 @Composable
-private fun InboxRuleCard(
+internal fun InboxRuleCard(
     rule: InboxRule,
     conditionSummary: String,
     actionSummary: String,
@@ -365,12 +368,9 @@ private fun InboxRuleCard(
     val toggleDescription = stringResource(R.string.inbox_rules_toggle_description, rule.name)
     val reorderDescription = stringResource(R.string.inbox_rules_reorder_handle)
 
-    Surface(
+    StationeryPaperCard(
         onClick = onClick,
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceVariant),
-        shadowElevation = if (isDragging) 6.dp else 1.dp,
+        shadowElevation = if (isDragging) 6.dp else thingsPaperShadowElevation(),
         modifier =
             Modifier
                 .fillMaxWidth()
@@ -385,15 +385,20 @@ private fun InboxRuleCard(
                 },
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
-            verticalAlignment = Alignment.Top,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = 4.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Box(
                 modifier =
                     Modifier
-                        .padding(top = 2.dp)
-                        .semantics { contentDescription = reorderDescription }
+                        .sizeIn(
+                            minWidth = StationeryMinTouchTarget,
+                            minHeight = StationeryMinTouchTarget,
+                        ).semantics { contentDescription = reorderDescription }
                         .pointerInput(rule.id) {
                             detectDragGesturesAfterLongPress(
                                 onDragStart = { onDragStart() },
@@ -405,6 +410,7 @@ private fun InboxRuleCard(
                                 },
                             )
                         },
+                contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     imageVector = Icons.Rounded.DragIndicator,

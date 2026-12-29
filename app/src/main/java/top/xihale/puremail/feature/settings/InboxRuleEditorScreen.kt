@@ -1,7 +1,6 @@
 package top.xihale.puremail.feature.settings
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,7 +26,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -72,6 +70,9 @@ import top.xihale.puremail.ui.components.AdaptiveFormMaxWidth
 import top.xihale.puremail.ui.components.ConfirmDialog
 import top.xihale.puremail.ui.components.PureMailSnackbarHost
 import top.xihale.puremail.ui.components.SemanticToggleRow
+import top.xihale.puremail.ui.components.StationeryCheckboxRow
+import top.xihale.puremail.ui.components.StationeryPaperCard
+import top.xihale.puremail.ui.components.StationeryTextField
 import top.xihale.puremail.ui.components.politeLiveRegion
 import top.xihale.puremail.ui.icons.DeleteOutline
 import top.xihale.puremail.ui.icons.ExpandMore
@@ -357,7 +358,7 @@ fun InboxRuleEditorScreen(
                 }
 
                 // Rule name
-                OutlinedTextField(
+                StationeryTextField(
                     value = draft.name,
                     onValueChange = { value ->
                         draft = draft.copy(name = value)
@@ -787,10 +788,7 @@ internal fun EditorSectionCard(
     title: String,
     content: @Composable () -> Unit,
 ) {
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceVariant),
+    StationeryPaperCard(
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(
@@ -866,7 +864,7 @@ private fun ConditionEditorRow(
             }
         }
         if (condition.type != InboxRuleConditionType.HAS_ATTACHMENT) {
-            OutlinedTextField(
+            StationeryTextField(
                 value = condition.value,
                 onValueChange = onValueChange,
                 placeholder = { Text(stringResource(R.string.inbox_rules_editor_value_placeholder)) },
@@ -890,23 +888,14 @@ private fun conditionTypeLabel(type: InboxRuleConditionType): String =
     )
 
 @Composable
-private fun ActionToggleRow(
+internal fun ActionToggleRow(
     label: String,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
 ) {
-    SemanticToggleRow(
+    StationeryCheckboxRow(
+        label = label,
         checked = checked,
         onCheckedChange = onCheckedChange,
-        role = Role.Checkbox,
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.weight(1f),
-        )
-    }
+    )
 }

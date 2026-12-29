@@ -111,8 +111,10 @@ import top.xihale.puremail.ui.components.StationeryTextField
 import top.xihale.puremail.ui.components.StationeryTileShape
 import top.xihale.puremail.ui.components.rememberSyncedTextFieldState
 import top.xihale.puremail.ui.components.stationeryTextFieldColors
+import top.xihale.puremail.ui.components.thingsNestedInputContainerColor
 import top.xihale.puremail.ui.components.thingsPaperBorder
 import top.xihale.puremail.ui.components.thingsPaperShadowElevation
+import top.xihale.puremail.ui.components.thingsSegmentedActivePillContainerColor
 import top.xihale.puremail.ui.components.toggleButtonSemantics
 import top.xihale.puremail.ui.icons.AlternateEmail
 import top.xihale.puremail.ui.icons.DeleteOutline
@@ -590,7 +592,7 @@ fun IdentitySettingsScreen(
                         }
                     Surface(
                         shape = StationeryInputShape,
-                        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                        color = thingsNestedInputContainerColor(),
                         border = thingsPaperBorder(),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
@@ -756,7 +758,7 @@ internal fun SignatureFormatButton(
 }
 
 @Composable
-private fun SignaturePlacementSegmentedControl(
+internal fun SignaturePlacementSegmentedControl(
     selectedPlacement: SignaturePlacement,
     onSelectPlacement: (SignaturePlacement) -> Unit,
 ) {
@@ -782,7 +784,7 @@ private fun SignaturePlacementSegmentedControl(
                     shape = CircleShape,
                     color =
                         if (isSelected) {
-                            MaterialTheme.colorScheme.surfaceContainerLowest
+                            thingsSegmentedActivePillContainerColor()
                         } else {
                             Color.Transparent
                         },
@@ -790,7 +792,7 @@ private fun SignaturePlacementSegmentedControl(
                     modifier =
                         Modifier
                             .weight(1f)
-                            .heightIn(min = 44.dp)
+                            .heightIn(min = StationeryMinTouchTarget)
                             .selectable(
                                 selected = isSelected,
                                 role = Role.RadioButton,
