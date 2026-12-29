@@ -66,6 +66,45 @@ fn thread_mailbox_ids(transaction: &Transaction, thread_ids: &HashSet<i64>) -> R
     Ok(result)
 }
 
+const REMINDER_SYNC_CHUNK_SIZE: usize = 500;
+
+pub(crate) fn sync_email_mailbox_reminder_state(
+    transaction: &Transaction,
+    email_ids: &[i64],
+) -> Result<()> {
+    if email_ids.is_empty() {
+        return Ok(());
+    }
+    for chunk in email_ids.chunks(REMINDER_SYNC_CHUNK_SIZE) {
+        let id_list = placeholders(chunk.len());
+        transaction
+            .prepare(&format!(
+                "UPDATE email_mailbox
+                 SET
+                   is_snoozed = COALESCE(
+                     (SELECT CASE WHEN r.surfaced_at IS NULL THEN 1 ELSE 0 END
+                      FROM reminder r
+                      WHERE r.email_id = email_mailbox.email_id),
+                     0
+                   ),
+                   effective_ts = max(
+                     (SELECT e.received_at FROM email e WHERE e.id = email_mailbox.email_id),
+                     COALESCE(
+                       (SELECT CASE WHEN r.surfaced_at IS NOT NULL THEN r.remind_at END
+                        FROM reminder r
+                        WHERE r.email_id = email_mailbox.email_id),
+                       0
+                     )
+                   )
+                 WHERE email_id IN ({id_list})"
+            ))
+            .storage()?
+            .execute(params_from_iter(chunk))
+            .storage()?;
+    }
+    Ok(())
+}
+
 fn remove_thread_reminders(transaction: &Transaction, thread_id: i64) -> Result<Vec<i64>> {
     transaction
         .prepare_cached(
@@ -153,7 +192,7 @@ pub(crate) fn bind_pending_follow_up_in_tx(
     if has_newer_non_self_reply(transaction, thread_id, email_id, account_email)? {
         return Ok(false);
     }
-    remove_thread_reminders(transaction, thread_id)?;
+    let mut affected_emails = remove_thread_reminders(transaction, thread_id)?;
     transaction
         .prepare_cached(
             "INSERT INTO reminder (email_id, remind_at, kind, cancel_on_reply)
@@ -162,6 +201,8 @@ pub(crate) fn bind_pending_follow_up_in_tx(
         .storage()?
         .execute(params![email_id, remind_at])
         .storage()?;
+    affected_emails.push(email_id);
+    sync_email_mailbox_reminder_state(transaction, &affected_emails)?;
     Ok(true)
 }
 
@@ -269,8 +310,9 @@ impl Store {
         let cancel_on_reply = kind == ReminderKind::FollowUp;
         self.write(|transaction| {
             let threads = thread_ids_of(transaction, &[email_id])?;
+            let mut affected_emails = Vec::new();
             for thread_id in &threads {
-                remove_thread_reminders(transaction, *thread_id)?;
+                affected_emails.extend(remove_thread_reminders(transaction, *thread_id)?);
             }
             transaction
                 .execute(
@@ -284,6 +326,8 @@ impl Store {
                     ],
                 )
                 .storage()?;
+            affected_emails.push(email_id);
+            sync_email_mailbox_reminder_state(transaction, &affected_emails)?;
             refresh_threads(transaction, &threads)?;
             mailboxes_of(transaction, &thread_email_ids(transaction, &threads)?)
         })
@@ -325,7 +369,7 @@ impl Store {
                 if has_newer_non_self_reply(transaction, thread_id, email_id, &account_email)? {
                     return Ok(Vec::new());
                 }
-                remove_thread_reminders(transaction, thread_id)?;
+                let mut affected_emails = remove_thread_reminders(transaction, thread_id)?;
                 transaction
                     .execute(
                         "INSERT INTO reminder (email_id, remind_at, kind, cancel_on_reply)
@@ -333,6 +377,8 @@ impl Store {
                         params![email_id, remind_at],
                     )
                     .storage()?;
+                affected_emails.push(email_id);
+                sync_email_mailbox_reminder_state(transaction, &affected_emails)?;
                 let threads = HashSet::from([thread_id]);
                 refresh_threads(transaction, &threads)?;
                 return thread_mailbox_ids(transaction, &threads);
@@ -359,6 +405,7 @@ impl Store {
                 .into_iter()
                 .collect();
             let email_ids = remove_thread_reminders(transaction, thread_id)?;
+            sync_email_mailbox_reminder_state(transaction, &email_ids)?;
             refresh_threads(transaction, &threads)?;
             mailboxes.extend(mailboxes_of(
                 transaction,
@@ -444,6 +491,7 @@ impl Store {
                     .filter(|(_, kind)| kind != ReminderKind::FollowUp.as_str())
                     .map(|(id, _)| *id)
                     .collect();
+                sync_email_mailbox_reminder_state(transaction, &email_ids)?;
                 let threads = thread_ids_of(transaction, &email_ids)?;
                 refresh_threads(transaction, &threads)?;
                 let mut mailboxes: HashSet<i64> =

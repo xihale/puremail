@@ -446,7 +446,7 @@ const UNTHREADED_FILTER_COLUMNS: FilterColumns = FilterColumns {
     account_id: "e.account_id",
     pinned: "em.is_pinned != 0",
     has_attachment: "e.has_attachment != 0",
-    since_ts: UNTHREADED_EFFECTIVE_TS,
+    since_ts: "em.effective_ts",
     thread_id: "e.thread_id",
     category: "COALESCE(e.category, 0)",
 };
@@ -561,21 +561,14 @@ fn build_filter_sql(
     }
 }
 
-const UNTHREADED_EFFECTIVE_TS: &str =
-    "max(e.received_at, COALESCE(CASE WHEN r.surfaced_at IS NOT NULL THEN r.remind_at END, 0))";
-const UNTHREADED_PINNED_AT: &str = "CASE WHEN em.is_pinned != 0 THEN COALESCE((SELECT mt_pin.pinned_at FROM mailbox_thread mt_pin WHERE mt_pin.mailbox_id = em.mailbox_id AND mt_pin.thread_id = e.thread_id), e.received_at) ELSE NULL END";
-const UNTHREADED_MUTED_STATE: &str = "(SELECT mt_muted.is_muted FROM mailbox_thread mt_muted WHERE mt_muted.mailbox_id = em.mailbox_id AND mt_muted.thread_id = e.thread_id)";
-
 fn unthreaded_scope_predicate(scope: ThreadScope) -> (&'static str, i64) {
     match scope {
         ThreadScope::Unified => (
-            "m.role = 'inbox' AND (r.email_id IS NULL OR r.surfaced_at IS NOT NULL) AND \
-             (SELECT mt_muted.is_muted FROM mailbox_thread mt_muted \
-              WHERE mt_muted.mailbox_id = em.mailbox_id AND mt_muted.thread_id = e.thread_id) = 0",
+            "em.unified = 1 AND em.is_snoozed = 0 AND em.is_muted = 0",
             0,
         ),
         ThreadScope::UnifiedStarred => (
-            "em.is_flagged = 1 AND (m.role IS NULL OR m.role NOT IN ('trash', 'junk')) AND em.mailbox_id = (SELECT em2.mailbox_id FROM email_mailbox em2 JOIN mailbox m2 ON m2.id = em2.mailbox_id WHERE em2.email_id = em.email_id AND em2.is_flagged = 1 AND (m2.role IS NULL OR m2.role NOT IN ('trash', 'junk')) ORDER BY COALESCE(m2.role = 'inbox', 0) DESC, em2.mailbox_id DESC LIMIT 1)",
+            "em.is_flagged = 1 AND (m.role IS NULL OR m.role NOT IN ('trash', 'junk')) AND em.mailbox_id = (SELECT em2.mailbox_id FROM email_mailbox em2 JOIN mailbox m2 ON m2.id = em2.mailbox_id WHERE em2.email_id = em.email_id AND em2.is_flagged = 1 AND (m2.role IS NULL OR m2.role NOT IN ('trash', 'junk')) ORDER BY em2.unified DESC, em2.mailbox_id DESC LIMIT 1)",
             0,
         ),
         ThreadScope::UnifiedSent => (
@@ -587,33 +580,29 @@ fn unthreaded_scope_predicate(scope: ThreadScope) -> (&'static str, i64) {
             0,
         ),
         ThreadScope::UnifiedAllMail => (
-            "(m.role IS NULL OR m.role NOT IN ('trash', 'junk')) AND em.mailbox_id = (SELECT em2.mailbox_id FROM email_mailbox em2 JOIN mailbox m2 ON m2.id = em2.mailbox_id WHERE em2.email_id = em.email_id AND (m2.role IS NULL OR m2.role NOT IN ('trash', 'junk')) ORDER BY COALESCE(m2.role = 'inbox', 0) DESC, em2.mailbox_id DESC LIMIT 1)",
+            "(m.role IS NULL OR m.role NOT IN ('trash', 'junk')) AND em.mailbox_id = (SELECT em2.mailbox_id FROM email_mailbox em2 JOIN mailbox m2 ON m2.id = em2.mailbox_id WHERE em2.email_id = em.email_id AND (m2.role IS NULL OR m2.role NOT IN ('trash', 'junk')) ORDER BY em2.unified DESC, em2.mailbox_id DESC LIMIT 1)",
             0,
         ),
         ThreadScope::Mailbox(mailbox_id) => (
-            "em.mailbox_id = ?1 AND (COALESCE(m.role = 'inbox', 0) = 0 OR r.email_id IS NULL OR r.surfaced_at IS NOT NULL) AND \
-             (SELECT mt_muted2.is_muted FROM mailbox_thread mt_muted2 \
-              WHERE mt_muted2.mailbox_id = em.mailbox_id AND mt_muted2.thread_id = e.thread_id) = 0",
+            "em.mailbox_id = ?1 AND em.is_muted = 0 AND (em.unified = 0 OR em.is_snoozed = 0)",
             mailbox_id,
         ),
         ThreadScope::Snoozed => (
-            "r.email_id IS NOT NULL AND r.surfaced_at IS NULL AND em.mailbox_id = (SELECT em2.mailbox_id FROM email_mailbox em2 JOIN mailbox m2 ON m2.id = em2.mailbox_id WHERE em2.email_id = em.email_id ORDER BY COALESCE(m2.role = 'inbox', 0) DESC, em2.mailbox_id ASC LIMIT 1)",
+            "em.is_snoozed = 1 AND r.email_id IS NOT NULL AND r.surfaced_at IS NULL AND em.mailbox_id = (SELECT em2.mailbox_id FROM email_mailbox em2 WHERE em2.email_id = em.email_id ORDER BY em2.unified DESC, em2.mailbox_id ASC LIMIT 1)",
             0,
         ),
         ThreadScope::Muted => (
-            "(SELECT mt_muted3.is_muted FROM mailbox_thread mt_muted3 \
-              WHERE mt_muted3.mailbox_id = em.mailbox_id AND mt_muted3.thread_id = e.thread_id) = 1 \
-             AND (m.role IS NULL OR m.role NOT IN ('trash', 'junk'))",
+            "em.is_muted = 1 AND (m.role IS NULL OR m.role NOT IN ('trash', 'junk'))",
             0,
         ),
     }
 }
 
-fn unthreaded_cursor_and_order(scope: ThreadScope) -> (String, String) {
+fn unthreaded_cursor_and_order(scope: ThreadScope) -> (&'static str, &'static str) {
     match scope {
         ThreadScope::Snoozed => (
-            "(r.remind_at > ?2 OR (r.remind_at = ?2 AND e.id > ?3))".to_owned(),
-            "ORDER BY r.remind_at ASC, e.id ASC".to_owned(),
+            "(r.remind_at > ?2 OR (r.remind_at = ?2 AND e.id > ?3))",
+            "ORDER BY r.remind_at ASC, e.id ASC",
         ),
         ThreadScope::Unified
         | ThreadScope::UnifiedStarred
@@ -622,10 +611,8 @@ fn unthreaded_cursor_and_order(scope: ThreadScope) -> (String, String) {
         | ThreadScope::UnifiedAllMail
         | ThreadScope::Muted
         | ThreadScope::Mailbox(_) => (
-            format!(
-                "({UNTHREADED_EFFECTIVE_TS} < ?2 OR ({UNTHREADED_EFFECTIVE_TS} = ?2 AND e.id < ?3))"
-            ),
-            format!("ORDER BY {UNTHREADED_EFFECTIVE_TS} DESC, e.id DESC"),
+            "(em.effective_ts, em.email_id) < (?2, ?3)",
+            "ORDER BY em.effective_ts DESC, em.email_id DESC",
         ),
     }
 }
@@ -659,7 +646,12 @@ fn build_unthreaded_list_query(
     let pinned_exclusion_sql = if exclude_pinned_inbox
         && matches!(scope, ThreadScope::Unified | ThreadScope::Mailbox(_))
     {
-        "\n               AND NOT (COALESCE(m.role = 'inbox', 0) = 1 AND em.is_pinned = 1)"
+        "\n               AND NOT (em.unified = 1 AND em.is_pinned = 1)"
+    } else {
+        ""
+    };
+    let mailbox_join_sql = if scope_requires_mailbox_join(scope) {
+        "\n         CROSS JOIN mailbox m ON m.id = em.mailbox_id"
     } else {
         ""
     };
@@ -670,7 +662,7 @@ fn build_unthreaded_list_query(
     };
     let sql = format!(
         "SELECT e.id, e.thread_id, em.mailbox_id, 1, (1 - em.is_seen), em.is_flagged,
-           em.is_pinned, {UNTHREADED_PINNED_AT}, {UNTHREADED_MUTED_STATE}, e.has_attachment, {UNTHREADED_EFFECTIVE_TS},
+           em.is_pinned, em.pinned_at, em.is_muted, e.has_attachment, em.effective_ts,
            COALESCE(e.category, 0),
            CASE WHEN r.surfaced_at IS NULL THEN r.remind_at ELSE NULL END,
            CASE WHEN r.surfaced_at IS NOT NULL AND (r.kind = 'follow_up' OR em.is_seen = 0) THEN 1 ELSE 0 END,
@@ -681,9 +673,8 @@ fn build_unthreaded_list_query(
            END,
            COALESCE(e.bypass_signals, 0) | (CASE WHEN em.is_flagged != 0 OR em.is_answered != 0 THEN 16 ELSE 0 END),
            {extra_projection}{SCOPED_EMAIL_COLUMNS}
-         FROM email_mailbox em
+         FROM email_mailbox em{mailbox_join_sql}
          JOIN email e ON e.id = em.email_id
-         JOIN mailbox m ON m.id = em.mailbox_id
          LEFT JOIN reminder r ON r.email_id = e.id
          WHERE {scope_filter}
            AND {filter_sql}{category_sql}{pinned_exclusion_sql}
@@ -892,6 +883,77 @@ fn list_inbox_items_query_from_pos_with_grouping(
     }
 }
 
+fn list_pinned_threads_query_with_grouping(
+    scope: ThreadScope,
+    filter: &ThreadFilter,
+    category: Option<Category>,
+    group_by_thread: bool,
+) -> (String, Vec<Box<dyn ToSql>>) {
+    let grouping = QueryGrouping::from_grouped(group_by_thread);
+    let (scope_filter, scope_value) = match grouping {
+        QueryGrouping::Threaded => scope_predicate(scope),
+        QueryGrouping::Unthreaded => unthreaded_scope_predicate(scope),
+    };
+    let mut values: Vec<Box<dyn ToSql>> = match scope {
+        ThreadScope::Mailbox(_) => vec![Box::new(scope_value)],
+        ThreadScope::Unified
+        | ThreadScope::UnifiedStarred
+        | ThreadScope::UnifiedSent
+        | ThreadScope::UnifiedDrafts
+        | ThreadScope::UnifiedAllMail
+        | ThreadScope::Snoozed
+        | ThreadScope::Muted => Vec::new(),
+    };
+    let category_col = grouping.filter_columns().category;
+    let category_sql = match category {
+        Some(category) => {
+            let index = values.len() + 1;
+            values.push(Box::new(category.code()));
+            format!("\n           AND {category_col} = ?{index}")
+        }
+        None => String::new(),
+    };
+    let filter_sql = build_filter_sql(grouping, filter, &mut values);
+    let sql = match grouping {
+        QueryGrouping::Threaded => format!(
+            "SELECT mt.thread_id, mt.mailbox_id, mt.message_count, mt.unread_count, mt.is_flagged,
+               mt.is_pinned, mt.pinned_at, mt.is_muted, mt.has_attachment, mt.last_received_at, mt.category,
+               mt.remind_at, mt.reminded, mt.reminder_kind, mt.bypass_signals, {SCOPED_EMAIL_COLUMNS}
+             FROM mailbox_thread mt
+             JOIN email e ON e.id = mt.latest_email_id
+             LEFT JOIN email_mailbox em ON em.mailbox_id = mt.mailbox_id AND em.email_id = e.id
+             WHERE {scope_filter}
+               AND mt.unified = 1
+               AND mt.is_pinned = 1
+               AND {filter_sql}{category_sql}
+             ORDER BY mt.pinned_at DESC, mt.rowid DESC"
+        ),
+        QueryGrouping::Unthreaded => format!(
+            "SELECT e.thread_id, em.mailbox_id, 1, (1 - em.is_seen), em.is_flagged,
+               em.is_pinned, em.pinned_at, em.is_muted, e.has_attachment,
+               em.effective_ts, COALESCE(e.category, 0),
+               CASE WHEN r.surfaced_at IS NULL THEN r.remind_at ELSE NULL END,
+               CASE WHEN r.surfaced_at IS NOT NULL AND (r.kind = 'follow_up' OR em.is_seen = 0) THEN 1 ELSE 0 END,
+               CASE
+                 WHEN r.surfaced_at IS NULL THEN r.kind
+                 WHEN r.surfaced_at IS NOT NULL AND (r.kind = 'follow_up' OR em.is_seen = 0) THEN r.kind
+                 ELSE NULL
+               END,
+               COALESCE(e.bypass_signals, 0) | (CASE WHEN em.is_flagged != 0 OR em.is_answered != 0 THEN 16 ELSE 0 END),
+               {SCOPED_EMAIL_COLUMNS}
+             FROM email_mailbox em
+             JOIN email e ON e.id = em.email_id
+             LEFT JOIN reminder r ON r.email_id = e.id
+             WHERE {scope_filter}
+               AND em.unified = 1
+               AND em.is_pinned = 1
+               AND {filter_sql}{category_sql}
+             ORDER BY em.pinned_at DESC, em.email_id DESC"
+        ),
+    };
+    (sql, values)
+}
+
 impl Store {
     pub fn unread_categories(
         &self,
@@ -1002,68 +1064,8 @@ impl Store {
             return Ok(Vec::new());
         }
         let grouping = QueryGrouping::from_grouped(group_by_thread);
-        let (scope_filter, scope_value) = match grouping {
-            QueryGrouping::Threaded => scope_predicate(scope),
-            QueryGrouping::Unthreaded => unthreaded_scope_predicate(scope),
-        };
-        let mut values: Vec<Box<dyn ToSql>> = match scope {
-            ThreadScope::Mailbox(_) => vec![Box::new(scope_value)],
-            ThreadScope::Unified
-            | ThreadScope::UnifiedStarred
-            | ThreadScope::UnifiedSent
-            | ThreadScope::UnifiedDrafts
-            | ThreadScope::UnifiedAllMail
-            | ThreadScope::Snoozed
-            | ThreadScope::Muted => Vec::new(),
-        };
-        let category_col = grouping.filter_columns().category;
-        let category_sql = match category {
-            Some(category) => {
-                let index = values.len() + 1;
-                values.push(Box::new(category.code()));
-                format!("\n           AND {category_col} = ?{index}")
-            }
-            None => String::new(),
-        };
-        let filter_sql = build_filter_sql(grouping, filter, &mut values);
-        let sql = match grouping {
-            QueryGrouping::Threaded => format!(
-                "SELECT mt.thread_id, mt.mailbox_id, mt.message_count, mt.unread_count, mt.is_flagged,
-                   mt.is_pinned, mt.pinned_at, mt.is_muted, mt.has_attachment, mt.last_received_at, mt.category,
-                   mt.remind_at, mt.reminded, mt.reminder_kind, mt.bypass_signals, {SCOPED_EMAIL_COLUMNS}
-                 FROM mailbox_thread mt
-                 JOIN email e ON e.id = mt.latest_email_id
-                 LEFT JOIN email_mailbox em ON em.mailbox_id = mt.mailbox_id AND em.email_id = e.id
-                 WHERE {scope_filter}
-                   AND mt.unified = 1
-                   AND mt.is_pinned = 1
-                   AND {filter_sql}{category_sql}
-                 ORDER BY mt.pinned_at DESC, mt.rowid DESC"
-            ),
-            QueryGrouping::Unthreaded => format!(
-                "SELECT e.thread_id, em.mailbox_id, 1, (1 - em.is_seen), em.is_flagged,
-                   em.is_pinned, {UNTHREADED_PINNED_AT} AS pinned_at, {UNTHREADED_MUTED_STATE}, e.has_attachment,
-                   {UNTHREADED_EFFECTIVE_TS}, COALESCE(e.category, 0),
-                   CASE WHEN r.surfaced_at IS NULL THEN r.remind_at ELSE NULL END,
-                   CASE WHEN r.surfaced_at IS NOT NULL AND (r.kind = 'follow_up' OR em.is_seen = 0) THEN 1 ELSE 0 END,
-                   CASE
-                     WHEN r.surfaced_at IS NULL THEN r.kind
-                     WHEN r.surfaced_at IS NOT NULL AND (r.kind = 'follow_up' OR em.is_seen = 0) THEN r.kind
-                     ELSE NULL
-                   END,
-                   COALESCE(e.bypass_signals, 0) | (CASE WHEN em.is_flagged != 0 OR em.is_answered != 0 THEN 16 ELSE 0 END),
-                   {SCOPED_EMAIL_COLUMNS}
-                 FROM email_mailbox em
-                 JOIN email e ON e.id = em.email_id
-                 JOIN mailbox m ON m.id = em.mailbox_id
-                 LEFT JOIN reminder r ON r.email_id = e.id
-                 WHERE {scope_filter}
-                   AND m.role = 'inbox'
-                   AND em.is_pinned = 1
-                   AND {filter_sql}{category_sql}
-                 ORDER BY pinned_at DESC, e.id DESC"
-            ),
-        };
+        let (sql, values) =
+            list_pinned_threads_query_with_grouping(scope, filter, category, group_by_thread);
         let connection = self.read();
         let mut threads: Vec<ThreadSummary> =
             with_filtered_statement(&connection, filter, &sql, |statement| {
@@ -1940,6 +1942,18 @@ impl WriteTx<'_> {
                 ))
                 .storage()?
                 .execute(params_from_iter(mt_values.iter()))
+                .storage()?;
+
+            let mut em_values: Vec<Box<dyn ToSql>> = Vec::with_capacity(chunk.len() + 1);
+            em_values.push(Box::new(muted_flag));
+            let em_in_list = bound_list(chunk, &mut em_values);
+            self.transaction
+                .prepare(&format!(
+                    "UPDATE email_mailbox SET is_muted = ?1
+                     WHERE email_id IN (SELECT id FROM email WHERE thread_id IN ({em_in_list}))"
+                ))
+                .storage()?
+                .execute(params_from_iter(em_values.iter()))
                 .storage()?;
 
             let mut lookup_values: Vec<Box<dyn ToSql>> = Vec::with_capacity(chunk.len());

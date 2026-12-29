@@ -7550,3 +7550,881 @@ fn unthreaded_pinned_and_filtered_queries_operate_per_message() {
     assert_eq!(grouped_pinned.len(), 1);
     assert_eq!(grouped_pinned[0].message_count, 2);
 }
+
+#[test]
+fn unthreaded_email_mailbox_denormalized_columns_stay_consistent_across_mutations() {
+    let (store, _directory, inbox, _trash) = setup();
+    store
+        .insert_mailbox(
+            "alice",
+            &RemoteMailbox {
+                remote_name: "Archive".into(),
+                name: "Archive".into(),
+                depth: 0,
+                role: Some(MailboxRole::Archive),
+                selectable: true,
+            },
+        )
+        .unwrap();
+    let archive = store
+        .mailbox_by_role("alice", MailboxRole::Archive)
+        .unwrap()
+        .unwrap()
+        .id;
+
+    let read_cols = |mailbox_id: i64, email_id: i64| -> (i64, i64, i64, i64, Option<i64>) {
+        let conn = store.read();
+        conn.query_row(
+            "SELECT effective_ts, unified, is_muted, is_snoozed, pinned_at
+             FROM email_mailbox
+             WHERE mailbox_id = ?1 AND email_id = ?2",
+            rusqlite::params![mailbox_id, email_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+        )
+        .unwrap()
+    };
+
+    // 1. Ingest into INBOX (one pinned, one normal) and Archive.
+    let mut m1 = message(1, "m1@x", &[], 1_000, false);
+    m1.flags.pinned = true;
+    let m2 = message(2, "m2@x", &[], 2_000, false);
+    let m3 = message(3, "m3@x", &[], 3_000, false);
+    store.insert_messages("alice", inbox, &[m1, m2]).unwrap();
+    store.insert_messages("alice", archive, &[m3]).unwrap();
+
+    let e1 = store
+        .email_id_by_message_id("alice", inbox, "m1@x")
+        .unwrap()
+        .unwrap();
+    let e2 = store
+        .email_id_by_message_id("alice", inbox, "m2@x")
+        .unwrap()
+        .unwrap();
+    let e3 = store
+        .email_id_by_message_id("alice", archive, "m3@x")
+        .unwrap()
+        .unwrap();
+
+    let (eff1, uni1, muted1, snoozed1, pin1) = read_cols(inbox, e1);
+    assert_eq!((eff1, uni1, muted1, snoozed1), (1_000, 1, 0, 0));
+    assert!(pin1.is_some());
+    assert_eq!(read_cols(inbox, e2), (2_000, 1, 0, 0, None));
+    assert_eq!(read_cols(archive, e3), (3_000, 0, 0, 0, None));
+
+    // 2. Flag updates: unpin e1 via update_flags_with_pinned(sync_pinned=true) and pin e2 via set_keywords.
+    store
+        .update_flags_with_pinned(inbox, &[(1, Flags::default())], true)
+        .unwrap();
+    assert_eq!(read_cols(inbox, e1).4, None);
+
+    store
+        .set_keywords(&[e2], &[mail_model::Keyword::Pinned], &[])
+        .unwrap();
+    let pin2 = read_cols(inbox, e2).4;
+    assert!(pin2.is_some());
+
+    // Re-updating flags with sync_pinned=false preserves pinned_at.
+    let seen_only = Flags {
+        seen: true,
+        ..Flags::default()
+    };
+    store
+        .update_flags_with_pinned(inbox, &[(2, seen_only)], false)
+        .unwrap();
+    assert_eq!(read_cols(inbox, e2).4, pin2);
+
+    // Unpinning via set_keywords clears pinned_at.
+    store
+        .set_keywords(&[e2], &[], &[mail_model::Keyword::Pinned])
+        .unwrap();
+    assert_eq!(read_cols(inbox, e2).4, None);
+
+    // 3. Muting and unmuting a thread updates email_mailbox.is_muted, and new replies inherit is_muted = 1.
+    let t2 = store.email_thread_id(e2).unwrap().unwrap();
+    store
+        .write_tx(|tx| tx.set_threads_muted(&[t2], true, Some(5_000)))
+        .unwrap();
+    assert_eq!(read_cols(inbox, e2).2, 1);
+
+    let reply_to_muted = message(4, "m2-reply@x", &["m2@x"], 4_000, false);
+    store
+        .insert_messages("alice", inbox, &[reply_to_muted])
+        .unwrap();
+    let e4 = store
+        .email_id_by_message_id("alice", inbox, "m2-reply@x")
+        .unwrap()
+        .unwrap();
+    assert_eq!(read_cols(inbox, e4).2, 1);
+
+    store
+        .write_tx(|tx| tx.unmute_threads_for_emails(&[e2]))
+        .unwrap();
+    assert_eq!(read_cols(inbox, e2).2, 0);
+    assert_eq!(read_cols(inbox, e4).2, 0);
+
+    // 4. Snoozing and reminder surfacing update is_snoozed and effective_ts.
+    store.set_reminder(e1, 10_000).unwrap();
+    assert_eq!(read_cols(inbox, e1), (1_000, 1, 0, 1, None));
+
+    store.surface_due_reminders(10_500).unwrap();
+    assert_eq!(read_cols(inbox, e1), (10_000, 1, 0, 0, None));
+
+    let t1 = store.email_thread_id(e1).unwrap().unwrap();
+    store.clear_thread_reminders(t1).unwrap();
+    assert_eq!(read_cols(inbox, e1), (1_000, 1, 0, 0, None));
+
+    // 5. Moving emails updates unified while preserving effective_ts, is_muted, is_snoozed, pinned_at.
+    store
+        .set_keywords(&[e1], &[mail_model::Keyword::Pinned], &[])
+        .unwrap();
+    let e1_pin = read_cols(inbox, e1).4;
+    store.move_emails(&[e1], inbox, Some(archive)).unwrap();
+    assert_eq!(read_cols(archive, e1), (1_000, 0, 0, 0, e1_pin));
+
+    store.move_emails(&[e1], archive, Some(inbox)).unwrap();
+    assert_eq!(read_cols(inbox, e1), (1_000, 1, 0, 0, e1_pin));
+
+    // 6. Mailbox role changes keep email_mailbox.unified synchronized.
+    store
+        .insert_mailbox(
+            "alice",
+            &RemoteMailbox {
+                remote_name: "Archive".into(),
+                name: "Archive".into(),
+                depth: 0,
+                role: Some(MailboxRole::Inbox),
+                selectable: true,
+            },
+        )
+        .unwrap();
+    assert_eq!(read_cols(archive, e3).1, 1);
+
+    store
+        .replace_mailboxes(
+            "alice",
+            &[
+                RemoteMailbox {
+                    remote_name: "INBOX".into(),
+                    name: "INBOX".into(),
+                    depth: 0,
+                    role: Some(MailboxRole::Inbox),
+                    selectable: true,
+                },
+                RemoteMailbox {
+                    remote_name: "Archive".into(),
+                    name: "Archive".into(),
+                    depth: 0,
+                    role: Some(MailboxRole::Archive),
+                    selectable: true,
+                },
+            ],
+        )
+        .unwrap();
+    assert_eq!(read_cols(archive, e3).1, 0);
+}
+
+#[test]
+fn unthreaded_all_eight_scopes_functional_parity_and_pagination() {
+    let (store, _dir) = crate::test_support::store();
+    store
+        .insert_account(&crate::test_support::account("alice"))
+        .unwrap();
+    store
+        .replace_mailboxes(
+            "alice",
+            &[
+                RemoteMailbox {
+                    remote_name: "INBOX".into(),
+                    name: "INBOX".into(),
+                    depth: 0,
+                    role: Some(MailboxRole::Inbox),
+                    selectable: true,
+                },
+                RemoteMailbox {
+                    remote_name: "Archive".into(),
+                    name: "Archive".into(),
+                    depth: 0,
+                    role: Some(MailboxRole::Archive),
+                    selectable: true,
+                },
+                RemoteMailbox {
+                    remote_name: "Sent".into(),
+                    name: "Sent".into(),
+                    depth: 0,
+                    role: Some(MailboxRole::Sent),
+                    selectable: true,
+                },
+                RemoteMailbox {
+                    remote_name: "Drafts".into(),
+                    name: "Drafts".into(),
+                    depth: 0,
+                    role: Some(MailboxRole::Drafts),
+                    selectable: true,
+                },
+                RemoteMailbox {
+                    remote_name: "Trash".into(),
+                    name: "Trash".into(),
+                    depth: 0,
+                    role: Some(MailboxRole::Trash),
+                    selectable: true,
+                },
+            ],
+        )
+        .unwrap();
+    let inbox = store
+        .mailbox_by_role("alice", MailboxRole::Inbox)
+        .unwrap()
+        .unwrap()
+        .id;
+    let archive = store
+        .mailbox_by_role("alice", MailboxRole::Archive)
+        .unwrap()
+        .unwrap()
+        .id;
+    let sent = store
+        .mailbox_by_role("alice", MailboxRole::Sent)
+        .unwrap()
+        .unwrap()
+        .id;
+    let drafts = store
+        .mailbox_by_role("alice", MailboxRole::Drafts)
+        .unwrap()
+        .unwrap()
+        .id;
+    let trash = store
+        .mailbox_by_role("alice", MailboxRole::Trash)
+        .unwrap()
+        .unwrap()
+        .id;
+
+    let mut m_inbox_1 = message(1, "i1@x", &[], 1_000, false);
+    m_inbox_1.flags.flagged = true;
+    let mut m_inbox_2 = message(2, "i2@x", &["i1@x"], 2_000, false);
+    m_inbox_2.flags.flagged = true;
+    let m_snoozed = message(3, "snoozed@x", &[], 3_000, false);
+    let m_muted = message(4, "muted@x", &[], 4_000, false);
+    let m_surfaced = message(5, "surfaced@x", &[], 1_500, false);
+    let m_tie_a = message(6, "tie-a@x", &[], 2_500, false);
+    let m_tie_b = message(7, "tie-b@x", &[], 2_500, false);
+
+    store
+        .insert_messages(
+            "alice",
+            inbox,
+            &[
+                m_inbox_1.clone(),
+                m_inbox_2,
+                m_snoozed,
+                m_muted,
+                m_surfaced,
+                m_tie_a,
+                m_tie_b,
+            ],
+        )
+        .unwrap();
+    // Duplicate m_inbox_1 into Archive (should deduplicate preferring inbox!)
+    let mut m_dup_archive = m_inbox_1;
+    m_dup_archive.uid = 10;
+    let m_archive_only = message(11, "arch@x", &[], 3_500, false);
+    store
+        .insert_messages("alice", archive, &[m_dup_archive, m_archive_only])
+        .unwrap();
+    store
+        .insert_messages("alice", sent, &[message(20, "sent@x", &[], 5_000, false)])
+        .unwrap();
+    store
+        .insert_messages(
+            "alice",
+            drafts,
+            &[message(30, "draft@x", &[], 6_000, false)],
+        )
+        .unwrap();
+    let mut m_trash = message(40, "trash@x", &[], 7_000, false);
+    m_trash.flags.flagged = true;
+    store.insert_messages("alice", trash, &[m_trash]).unwrap();
+
+    let e_i1 = store
+        .email_id_by_message_id("alice", inbox, "i1@x")
+        .unwrap()
+        .unwrap();
+    let e_i2 = store
+        .email_id_by_message_id("alice", inbox, "i2@x")
+        .unwrap()
+        .unwrap();
+    let e_snoozed = store
+        .email_id_by_message_id("alice", inbox, "snoozed@x")
+        .unwrap()
+        .unwrap();
+    let e_muted = store
+        .email_id_by_message_id("alice", inbox, "muted@x")
+        .unwrap()
+        .unwrap();
+    let e_surfaced = store
+        .email_id_by_message_id("alice", inbox, "surfaced@x")
+        .unwrap()
+        .unwrap();
+    let e_tie_a = store
+        .email_id_by_message_id("alice", inbox, "tie-a@x")
+        .unwrap()
+        .unwrap();
+    let e_tie_b = store
+        .email_id_by_message_id("alice", inbox, "tie-b@x")
+        .unwrap()
+        .unwrap();
+    let e_arch = store
+        .email_id_by_message_id("alice", archive, "arch@x")
+        .unwrap()
+        .unwrap();
+    let e_sent = store
+        .email_id_by_message_id("alice", sent, "sent@x")
+        .unwrap()
+        .unwrap();
+    let e_draft = store
+        .email_id_by_message_id("alice", drafts, "draft@x")
+        .unwrap()
+        .unwrap();
+
+    // Snooze e_snoozed (active) and surface e_surfaced at 9_000.
+    store.set_reminder(e_snoozed, 20_000).unwrap();
+    store.set_reminder(e_surfaced, 9_000).unwrap();
+    store.surface_due_reminders(9_500).unwrap();
+
+    // Mute e_muted.
+    let t_muted = store.email_thread_id(e_muted).unwrap().unwrap();
+    store
+        .write_tx(|tx| tx.set_threads_muted(&[t_muted], true, Some(8_000)))
+        .unwrap();
+
+    // Helper to collect all pages with small page size = 2.
+    let collect_all = |scope: ThreadScope| -> Vec<(i64, i64, i64)> {
+        let mut cursor: Option<String> = None;
+        let mut rows = Vec::new();
+        loop {
+            let page = store
+                .list_threads_with_grouping(
+                    scope,
+                    &ThreadFilter::default(),
+                    None,
+                    cursor.as_deref(),
+                    2,
+                    false,
+                )
+                .unwrap();
+            for t in &page.threads {
+                rows.push((t.latest.id, t.mailbox_id, t.last_received_at));
+            }
+            if page.next_cursor.is_none() {
+                break;
+            }
+            cursor = page.next_cursor;
+        }
+        rows
+    };
+
+    // 1. Unified Inbox: excludes snoozed and muted, orders surfaced (9000) first, tie-breaks 2500 by email_id DESC.
+    let expected_inbox = vec![
+        (e_surfaced, inbox, 9_000),
+        (e_tie_b, inbox, 2_500),
+        (e_tie_a, inbox, 2_500),
+        (e_i2, inbox, 2_000),
+        (e_i1, inbox, 1_000),
+    ];
+    assert_eq!(collect_all(ThreadScope::Unified), expected_inbox);
+
+    // 2. Single Mailbox (INBOX): identical to Unified here.
+    assert_eq!(collect_all(ThreadScope::Mailbox(inbox)), expected_inbox);
+
+    // 3. Single Mailbox (Archive): contains archive copy of e_i1 and e_arch.
+    assert_eq!(
+        collect_all(ThreadScope::Mailbox(archive)),
+        vec![(e_arch, archive, 3_500), (e_i1, archive, 1_000)]
+    );
+
+    // 4. UnifiedStarred: excludes trash, deduplicates e_i1 preferring inbox.
+    assert_eq!(
+        collect_all(ThreadScope::UnifiedStarred),
+        vec![(e_i2, inbox, 2_000), (e_i1, inbox, 1_000)]
+    );
+
+    // 5. UnifiedSent
+    assert_eq!(
+        collect_all(ThreadScope::UnifiedSent),
+        vec![(e_sent, sent, 5_000)]
+    );
+
+    // 6. UnifiedDrafts
+    assert_eq!(
+        collect_all(ThreadScope::UnifiedDrafts),
+        vec![(e_draft, drafts, 6_000)]
+    );
+
+    // 7. UnifiedAllMail: excludes trash, deduplicates e_i1 preferring inbox, orders by effective_ts DESC.
+    assert_eq!(
+        collect_all(ThreadScope::UnifiedAllMail),
+        vec![
+            (e_surfaced, inbox, 9_000),
+            (e_draft, drafts, 6_000),
+            (e_sent, sent, 5_000),
+            (e_muted, inbox, 4_000),
+            (e_arch, archive, 3_500),
+            (e_snoozed, inbox, 3_000),
+            (e_tie_b, inbox, 2_500),
+            (e_tie_a, inbox, 2_500),
+            (e_i2, inbox, 2_000),
+            (e_i1, inbox, 1_000),
+        ]
+    );
+
+    // 8. Snoozed: only active snoozed email.
+    assert_eq!(
+        collect_all(ThreadScope::Snoozed),
+        vec![(e_snoozed, inbox, 3_000)]
+    );
+
+    // 9. Muted: only muted email.
+    assert_eq!(
+        collect_all(ThreadScope::Muted),
+        vec![(e_muted, inbox, 4_000)]
+    );
+}
+
+#[test]
+fn unthreaded_query_plans_use_email_mailbox_indexes_without_temp_btree_or_mailbox_thread() {
+    let (store, _dir) = crate::test_support::store();
+    store
+        .insert_account(&crate::test_support::account("alice"))
+        .unwrap();
+    store
+        .replace_mailboxes(
+            "alice",
+            &[
+                RemoteMailbox {
+                    remote_name: "INBOX".into(),
+                    name: "INBOX".into(),
+                    depth: 0,
+                    role: Some(MailboxRole::Inbox),
+                    selectable: true,
+                },
+                RemoteMailbox {
+                    remote_name: "Archive".into(),
+                    name: "Archive".into(),
+                    depth: 0,
+                    role: Some(MailboxRole::Archive),
+                    selectable: true,
+                },
+                RemoteMailbox {
+                    remote_name: "Trash".into(),
+                    name: "Trash".into(),
+                    depth: 0,
+                    role: Some(MailboxRole::Trash),
+                    selectable: true,
+                },
+            ],
+        )
+        .unwrap();
+    let inbox = store
+        .mailbox_by_role("alice", MailboxRole::Inbox)
+        .unwrap()
+        .unwrap()
+        .id;
+    let archive = store
+        .mailbox_by_role("alice", MailboxRole::Archive)
+        .unwrap()
+        .unwrap()
+        .id;
+
+    let mut inbox_msgs = Vec::new();
+    for i in 1..=200_u32 {
+        let mut msg = message(i, &format!("m{i}@x"), &[], i64::from(i) * 1_000, false);
+        if i % 10 == 0 {
+            msg.flags.flagged = true;
+        }
+        inbox_msgs.push(msg);
+    }
+    store.insert_messages("alice", inbox, &inbox_msgs).unwrap();
+    let arch_msgs: Vec<_> = (201..=250_u32)
+        .map(|i| message(i, &format!("a{i}@x"), &[], i64::from(i) * 1_000, false))
+        .collect();
+    store.insert_messages("alice", archive, &arch_msgs).unwrap();
+
+    // Mute a few threads so Muted scope has rows.
+    let muted_e = store
+        .email_id_by_message_id("alice", inbox, "m5@x")
+        .unwrap()
+        .unwrap();
+    let muted_t = store.email_thread_id(muted_e).unwrap().unwrap();
+    store
+        .write_tx(|tx| tx.set_threads_muted(&[muted_t], true, Some(500_000)))
+        .unwrap();
+
+    // Run ANALYZE so SQLite has realistic statistics.
+    store
+        .write_tx(|tx| {
+            tx.transaction.execute_batch("ANALYZE;").storage()?;
+            Ok(())
+        })
+        .unwrap();
+
+    let explain = |sql: &str, values: &[Box<dyn ToSql>]| -> String {
+        let conn = store.read();
+        let mut stmt = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+        let rows: Vec<String> = stmt
+            .query_map(params_from_iter(values.iter()), |row| {
+                row.get::<_, String>(3)
+            })
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect();
+        rows.join("\n")
+    };
+
+    let list_cases = [
+        (
+            "Unified Inbox (page 1)",
+            ThreadScope::Unified,
+            None,
+            "email_mailbox_unified_inbox_idx",
+        ),
+        (
+            "Unified Inbox (page 2)",
+            ThreadScope::Unified,
+            Some("150000:150"),
+            "email_mailbox_unified_inbox_idx",
+        ),
+        (
+            "Single INBOX (page 1)",
+            ThreadScope::Mailbox(inbox),
+            None,
+            "email_mailbox_by_date_idx",
+        ),
+        (
+            "Single INBOX (page 2)",
+            ThreadScope::Mailbox(inbox),
+            Some("150000:150"),
+            "email_mailbox_by_date_idx",
+        ),
+        (
+            "UnifiedAllMail",
+            ThreadScope::UnifiedAllMail,
+            None,
+            "email_mailbox_by_effective_ts_idx",
+        ),
+        (
+            "UnifiedStarred",
+            ThreadScope::UnifiedStarred,
+            None,
+            "email_mailbox_flagged_by_date_idx",
+        ),
+        (
+            "Muted",
+            ThreadScope::Muted,
+            None,
+            "email_mailbox_muted_by_date_idx",
+        ),
+    ];
+
+    for (label, scope, cursor, expected_idx) in list_cases {
+        let (sql, values) = list_threads_query_with_grouping(
+            scope,
+            &ThreadFilter::default(),
+            None,
+            cursor,
+            50,
+            false,
+        );
+        assert!(
+            !sql.contains("mailbox_thread"),
+            "{label} SQL unexpectedly references mailbox_thread:\n{sql}"
+        );
+        let plan = explain(&sql, &values);
+        assert!(
+            !plan.contains("USE TEMP B-TREE FOR ORDER BY"),
+            "{label} unexpectedly used temp B-tree for ORDER BY:\n{plan}"
+        );
+        assert!(
+            !plan.contains("mailbox_thread"),
+            "{label} plan unexpectedly touched mailbox_thread:\n{plan}"
+        );
+        assert!(
+            plan.contains(expected_idx),
+            "{label} plan did not use expected index {expected_idx}:\n{plan}"
+        );
+    }
+
+    let pinned_cases = [
+        (
+            "Pinned Unified Inbox",
+            ThreadScope::Unified,
+            "email_mailbox_unified_pinned_idx",
+        ),
+        (
+            "Pinned Single INBOX",
+            ThreadScope::Mailbox(inbox),
+            "email_mailbox_mailbox_pinned_idx",
+        ),
+    ];
+
+    for (label, scope, expected_idx) in pinned_cases {
+        let (sql, values) =
+            list_pinned_threads_query_with_grouping(scope, &ThreadFilter::default(), None, false);
+        assert!(
+            !sql.contains("mailbox_thread"),
+            "{label} SQL unexpectedly references mailbox_thread:\n{sql}"
+        );
+        let plan = explain(&sql, &values);
+        assert!(
+            !plan.contains("USE TEMP B-TREE FOR ORDER BY"),
+            "{label} unexpectedly used temp B-tree for ORDER BY:\n{plan}"
+        );
+        assert!(
+            !plan.contains("mailbox_thread"),
+            "{label} plan unexpectedly touched mailbox_thread:\n{plan}"
+        );
+        assert!(
+            plan.contains(expected_idx),
+            "{label} plan did not use expected index {expected_idx}:\n{plan}"
+        );
+    }
+}
+
+#[test]
+#[ignore = "benchmark"]
+fn benchmark_unthreaded_list_and_pinned_20k_emails() {
+    let (store, _dir) = crate::test_support::store();
+    for acc in ["alice", "bob"] {
+        store
+            .insert_account(&crate::test_support::account(acc))
+            .unwrap();
+        store
+            .replace_mailboxes(
+                acc,
+                &[
+                    RemoteMailbox {
+                        remote_name: "INBOX".into(),
+                        name: "INBOX".into(),
+                        depth: 0,
+                        role: Some(MailboxRole::Inbox),
+                        selectable: true,
+                    },
+                    RemoteMailbox {
+                        remote_name: "Archive".into(),
+                        name: "Archive".into(),
+                        depth: 0,
+                        role: Some(MailboxRole::Archive),
+                        selectable: true,
+                    },
+                    RemoteMailbox {
+                        remote_name: "Sent".into(),
+                        name: "Sent".into(),
+                        depth: 0,
+                        role: Some(MailboxRole::Sent),
+                        selectable: true,
+                    },
+                    RemoteMailbox {
+                        remote_name: "Trash".into(),
+                        name: "Trash".into(),
+                        depth: 0,
+                        role: Some(MailboxRole::Trash),
+                        selectable: true,
+                    },
+                ],
+            )
+            .unwrap();
+    }
+
+    let alice_inbox = store
+        .mailbox_by_role("alice", MailboxRole::Inbox)
+        .unwrap()
+        .unwrap()
+        .id;
+    let alice_archive = store
+        .mailbox_by_role("alice", MailboxRole::Archive)
+        .unwrap()
+        .unwrap()
+        .id;
+    let bob_inbox = store
+        .mailbox_by_role("bob", MailboxRole::Inbox)
+        .unwrap()
+        .unwrap()
+        .id;
+    let bob_archive = store
+        .mailbox_by_role("bob", MailboxRole::Archive)
+        .unwrap()
+        .unwrap()
+        .id;
+
+    // Seed 20,000 emails across 10,000 threads (2 messages per thread), 2 accounts, 8 mailboxes.
+    store
+        .write_tx(|tx| {
+            let mut insert_thread = tx
+                .transaction
+                .prepare("INSERT INTO thread (id, account_id, root, is_muted) VALUES (?1, ?2, ?3, ?4)")
+                .storage()?;
+            let mut insert_email = tx
+                .transaction
+                .prepare(
+                    "INSERT INTO email (id, account_id, thread_id, subject, from_json, to_json, cc_json, reply_to_json, received_at, is_seen, is_flagged)
+                     VALUES (?1, ?2, ?3, ?4, '[]', '[]', '[]', '[]', ?5, ?6, ?7)",
+                )
+                .storage()?;
+            let mut insert_em = tx
+                .transaction
+                .prepare(
+                    "INSERT INTO email_mailbox (mailbox_id, email_id, uid, is_seen, is_flagged, is_answered, is_draft, is_pinned, effective_ts, unified, is_muted, is_snoozed, pinned_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, 0, 0, 0, ?6, ?7, ?8, 0, NULL)",
+                )
+                .storage()?;
+
+            for t in 1..=10_000_i64 {
+                let is_alice = t <= 5_000;
+                let acc = if is_alice { "alice" } else { "bob" };
+                let is_muted = i64::from(t % 100 == 0);
+                insert_thread
+                    .execute(rusqlite::params![t, acc, format!("t{t}@x"), is_muted])
+                    .storage()?;
+                let in_inbox = t % 4 != 0;
+                let mailbox_id = match (is_alice, in_inbox) {
+                    (true, true) => alice_inbox,
+                    (true, false) => alice_archive,
+                    (false, true) => bob_inbox,
+                    (false, false) => bob_archive,
+                };
+                let unified = i64::from(in_inbox);
+                for offset in 0..2_i64 {
+                    let email_id = (t - 1) * 2 + offset + 1;
+                    let ts = 1_700_000_000_000_i64 + email_id * 1_000;
+                    let is_seen = i64::from(email_id % 3 != 0);
+                    let is_flagged = i64::from(email_id % 50 == 0);
+                    insert_email
+                        .execute(rusqlite::params![
+                            email_id,
+                            acc,
+                            t,
+                            format!("Subject {email_id}"),
+                            ts,
+                            is_seen,
+                            is_flagged,
+                        ])
+                        .storage()?;
+                    insert_em
+                        .execute(rusqlite::params![
+                            mailbox_id,
+                            email_id,
+                            email_id,
+                            is_seen,
+                            is_flagged,
+                            ts,
+                            unified,
+                            is_muted,
+                        ])
+                        .storage()?;
+                }
+            }
+            tx.transaction.execute_batch("ANALYZE;").storage()?;
+            Ok(())
+        })
+        .unwrap();
+
+    fn median_ms(mut f: impl FnMut()) -> f64 {
+        for _ in 0..5 {
+            f();
+        }
+        let mut samples = Vec::with_capacity(21);
+        for _ in 0..21 {
+            let start = std::time::Instant::now();
+            f();
+            samples.push(start.elapsed().as_secs_f64() * 1000.0);
+        }
+        samples.sort_by(|a, b| a.total_cmp(b));
+        samples[samples.len() / 2]
+    }
+
+    let unified_ms = median_ms(|| {
+        let page = store
+            .list_threads_with_grouping(
+                ThreadScope::Unified,
+                &ThreadFilter::default(),
+                None,
+                None,
+                50,
+                false,
+            )
+            .unwrap();
+        assert_eq!(page.threads.len(), 50);
+    });
+    let single_inbox_ms = median_ms(|| {
+        let page = store
+            .list_threads_with_grouping(
+                ThreadScope::Mailbox(alice_inbox),
+                &ThreadFilter::default(),
+                None,
+                None,
+                50,
+                false,
+            )
+            .unwrap();
+        assert_eq!(page.threads.len(), 50);
+    });
+    let all_mail_ms = median_ms(|| {
+        let page = store
+            .list_threads_with_grouping(
+                ThreadScope::UnifiedAllMail,
+                &ThreadFilter::default(),
+                None,
+                None,
+                50,
+                false,
+            )
+            .unwrap();
+        assert_eq!(page.threads.len(), 50);
+    });
+    let starred_ms = median_ms(|| {
+        let page = store
+            .list_threads_with_grouping(
+                ThreadScope::UnifiedStarred,
+                &ThreadFilter::default(),
+                None,
+                None,
+                50,
+                false,
+            )
+            .unwrap();
+        assert_eq!(page.threads.len(), 50);
+    });
+    let muted_ms = median_ms(|| {
+        let page = store
+            .list_threads_with_grouping(
+                ThreadScope::Muted,
+                &ThreadFilter::default(),
+                None,
+                None,
+                50,
+                false,
+            )
+            .unwrap();
+        assert_eq!(page.threads.len(), 50);
+    });
+    let pinned_zero_ms = median_ms(|| {
+        let pinned = store
+            .list_pinned_threads_with_grouping(
+                ThreadScope::Unified,
+                &ThreadFilter::default(),
+                None,
+                false,
+            )
+            .unwrap();
+        assert!(pinned.is_empty());
+    });
+
+    println!(
+        "20k-email unthreaded medians (ms): Unified={unified_ms:.3}, SingleInbox={single_inbox_ms:.3}, UnifiedAllMail={all_mail_ms:.3}, UnifiedStarred={starred_ms:.3}, Muted={muted_ms:.3}, PinnedZero={pinned_zero_ms:.3}"
+    );
+    assert!(
+        unified_ms < 1.0,
+        "expected unthreaded Unified Inbox median < 1.0 ms, got {unified_ms:.3} ms"
+    );
+    assert!(
+        pinned_zero_ms < 0.2,
+        "expected unthreaded pinned inbox (0 pinned) median < 0.2 ms, got {pinned_zero_ms:.3} ms"
+    );
+}

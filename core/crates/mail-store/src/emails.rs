@@ -289,6 +289,8 @@ impl Store {
                 .optional()
                 .storage()?
                 .flatten();
+            let unified = i64::from(mailbox_role.as_deref() == Some("inbox"));
+            let now_ms = now_millis();
             let wakes_snoozed = !matches!(
                 mailbox_role.as_deref(),
                 Some("trash" | "junk" | "drafts")
@@ -324,8 +326,21 @@ impl Store {
                 .storage()?;
             let mut link_mailbox = transaction
                 .prepare_cached(
-                    "INSERT INTO email_mailbox (mailbox_id, email_id, uid, is_seen, is_flagged, is_answered, is_draft, is_pinned)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                    "INSERT INTO email_mailbox (
+                       mailbox_id, email_id, uid, is_seen, is_flagged, is_answered, is_draft, is_pinned,
+                       effective_ts, unified, is_muted, is_snoozed, pinned_at
+                     )
+                     SELECT
+                       ?1, e.id, ?3, ?4, ?5, ?6, ?7, ?8,
+                       max(e.received_at, COALESCE(CASE WHEN r.surfaced_at IS NOT NULL THEN r.remind_at END, 0)),
+                       ?9,
+                       t.is_muted,
+                       CASE WHEN r.email_id IS NOT NULL AND r.surfaced_at IS NULL THEN 1 ELSE 0 END,
+                       ?10
+                     FROM email e
+                     JOIN thread t ON t.id = e.thread_id
+                     LEFT JOIN reminder r ON r.email_id = e.id
+                     WHERE e.id = ?2
                      ON CONFLICT (mailbox_id, email_id) DO UPDATE SET
                        uid = CASE
                          WHEN email_mailbox.uid IS NULL OR excluded.uid > email_mailbox.uid
@@ -357,6 +372,16 @@ impl Store {
                            AND excluded.is_pinned != 0
                          THEN 1
                          ELSE email_mailbox.is_pinned
+                       END,
+                       effective_ts = excluded.effective_ts,
+                       unified = excluded.unified,
+                       is_muted = excluded.is_muted,
+                       is_snoozed = excluded.is_snoozed,
+                       pinned_at = CASE
+                         WHEN (email_mailbox.uid IS NULL OR excluded.uid >= email_mailbox.uid)
+                           AND excluded.is_pinned != 0
+                         THEN COALESCE(email_mailbox.pinned_at, excluded.pinned_at)
+                         ELSE email_mailbox.pinned_at
                        END",
                 )
                 .storage()?;
@@ -442,6 +467,7 @@ impl Store {
                     deleted: false,
                     ..message.flags
                 };
+                let pinned_at = flags.pinned.then_some(now_ms);
                 link_mailbox
                     .execute(params![
                         mailbox_id,
@@ -452,6 +478,8 @@ impl Store {
                         flags.answered,
                         flags.draft,
                         flags.pinned,
+                        unified,
+                        pinned_at,
                     ])
                     .storage()?;
                 if kept_older_duplicate {
@@ -491,17 +519,20 @@ impl Store {
         sync_pinned: bool,
     ) -> Result<bool> {
         self.write(|transaction| {
+            let now_ms = now_millis();
             let mut changed_email_ids = Vec::new();
             let sql = if sync_pinned {
                 "UPDATE email_mailbox
-                 SET is_seen = ?3, is_flagged = ?4, is_answered = ?5, is_draft = ?6, is_pinned = ?7
+                 SET is_seen = ?3, is_flagged = ?4, is_answered = ?5, is_draft = ?6, is_pinned = ?7,
+                     pinned_at = CASE WHEN ?7 != 0 THEN COALESCE(pinned_at, ?8) ELSE NULL END
                  WHERE mailbox_id = ?1 AND uid = ?2
                    AND (is_seen != ?3 OR is_flagged != ?4 OR is_answered != ?5 OR is_draft != ?6 OR is_pinned != ?7)
                  RETURNING email_id"
             } else {
                 "UPDATE email_mailbox
                  SET is_seen = ?3, is_flagged = ?4, is_answered = ?5, is_draft = ?6,
-                     is_pinned = CASE WHEN ?7 != 0 THEN 1 ELSE is_pinned END
+                     is_pinned = CASE WHEN ?7 != 0 THEN 1 ELSE is_pinned END,
+                     pinned_at = CASE WHEN ?7 != 0 THEN COALESCE(pinned_at, ?8) ELSE pinned_at END
                  WHERE mailbox_id = ?1 AND uid = ?2
                    AND (is_seen != ?3 OR is_flagged != ?4 OR is_answered != ?5 OR is_draft != ?6
                         OR (?7 != 0 AND is_pinned = 0))
@@ -523,6 +554,7 @@ impl Store {
                             incoming.answered,
                             incoming.draft,
                             incoming.pinned,
+                            now_ms,
                         ],
                         |row| row.get::<_, i64>(0),
                     )
@@ -1348,8 +1380,9 @@ fn wake_snoozed_thread_on_reply(
         .iter()
         .any(|addr| addr.email.trim().eq_ignore_ascii_case(account_email.trim()));
 
+    let mut affected_reminder_emails = Vec::new();
     if !is_self_sender {
-        transaction
+        let deleted: Vec<i64> = transaction
             .prepare_cached(
                 "DELETE FROM reminder
                  WHERE cancel_on_reply = 1
@@ -1358,11 +1391,17 @@ fn wake_snoozed_thread_on_reply(
                      WHERE thread_id = ?1
                        AND id != ?2
                        AND (received_at < ?3 OR (received_at = ?3 AND id < ?2))
-                   )",
+                   )
+                 RETURNING email_id",
             )
             .storage()?
-            .execute(params![thread_id, new_email_id, new_received_at])
+            .query_map(params![thread_id, new_email_id, new_received_at], |row| {
+                row.get(0)
+            })
+            .storage()?
+            .collect::<rusqlite::Result<_>>()
             .storage()?;
+        affected_reminder_emails.extend(deleted);
     }
 
     let has_older_pending_snooze: bool = transaction
@@ -1383,18 +1422,26 @@ fn wake_snoozed_thread_on_reply(
         })
         .storage()?;
     if !has_older_pending_snooze {
+        crate::reminders::sync_email_mailbox_reminder_state(
+            transaction,
+            &affected_reminder_emails,
+        )?;
         return Ok(());
     }
-    transaction
+    let deleted_snoozes: Vec<i64> = transaction
         .prepare_cached(
             "DELETE FROM reminder
              WHERE surfaced_at IS NULL
                AND cancel_on_reply = 0
-               AND email_id IN (SELECT id FROM email WHERE thread_id = ?1)",
+               AND email_id IN (SELECT id FROM email WHERE thread_id = ?1)
+             RETURNING email_id",
         )
         .storage()?
-        .execute([thread_id])
+        .query_map([thread_id], |row| row.get(0))
+        .storage()?
+        .collect::<rusqlite::Result<_>>()
         .storage()?;
+    affected_reminder_emails.extend(deleted_snoozes);
     transaction
         .prepare_cached(
             "INSERT INTO reminder (email_id, remind_at, surfaced_at, kind, cancel_on_reply)
@@ -1408,6 +1455,8 @@ fn wake_snoozed_thread_on_reply(
         .storage()?
         .execute(params![new_email_id, new_received_at])
         .storage()?;
+    affected_reminder_emails.push(new_email_id);
+    crate::reminders::sync_email_mailbox_reminder_state(transaction, &affected_reminder_emails)?;
     Ok(())
 }
 
@@ -1654,6 +1703,7 @@ fn set_keywords_tx(
     if email_ids.is_empty() {
         return Ok((Vec::new(), Vec::new()));
     }
+    let now_ms = now_millis();
     let mut touched_emails = HashSet::new();
     let changes = add
         .iter()
@@ -1664,20 +1714,55 @@ fn set_keywords_tx(
         let mut mailbox_deltas: HashMap<i64, i64> = HashMap::new();
         for chunk in email_ids.chunks(SQLITE_IN_CHUNK_SIZE) {
             let id_list = placeholders(chunk.len());
-            let changed_links: Vec<(i64, i64)> = transaction
-                .prepare(&format!(
-                    "UPDATE email_mailbox SET {column} = ?1
-                     WHERE {column} != ?1 AND email_id IN ({id_list})
-                     RETURNING mailbox_id, email_id"
-                ))
-                .storage()?
-                .query_map(
-                    params_from_iter(std::iter::once(value as i64).chain(chunk.iter().copied())),
-                    |row| Ok((row.get(0)?, row.get(1)?)),
-                )
-                .storage()?
-                .collect::<rusqlite::Result<_>>()
-                .storage()?;
+            let changed_links: Vec<(i64, i64)> = if keyword == Keyword::Pinned {
+                if value {
+                    transaction
+                        .prepare(&format!(
+                            "UPDATE email_mailbox SET is_pinned = 1, pinned_at = COALESCE(pinned_at, ?1)
+                             WHERE is_pinned != 1 AND email_id IN ({id_list})
+                             RETURNING mailbox_id, email_id"
+                        ))
+                        .storage()?
+                        .query_map(
+                            params_from_iter(std::iter::once(now_ms).chain(chunk.iter().copied())),
+                            |row| Ok((row.get(0)?, row.get(1)?)),
+                        )
+                        .storage()?
+                        .collect::<rusqlite::Result<_>>()
+                        .storage()?
+                } else {
+                    transaction
+                        .prepare(&format!(
+                            "UPDATE email_mailbox SET is_pinned = 0, pinned_at = NULL
+                             WHERE is_pinned != 0 AND email_id IN ({id_list})
+                             RETURNING mailbox_id, email_id"
+                        ))
+                        .storage()?
+                        .query_map(params_from_iter(chunk.iter().copied()), |row| {
+                            Ok((row.get(0)?, row.get(1)?))
+                        })
+                        .storage()?
+                        .collect::<rusqlite::Result<_>>()
+                        .storage()?
+                }
+            } else {
+                transaction
+                    .prepare(&format!(
+                        "UPDATE email_mailbox SET {column} = ?1
+                         WHERE {column} != ?1 AND email_id IN ({id_list})
+                         RETURNING mailbox_id, email_id"
+                    ))
+                    .storage()?
+                    .query_map(
+                        params_from_iter(
+                            std::iter::once(value as i64).chain(chunk.iter().copied()),
+                        ),
+                        |row| Ok((row.get(0)?, row.get(1)?)),
+                    )
+                    .storage()?
+                    .collect::<rusqlite::Result<_>>()
+                    .storage()?
+            };
             if keyword == Keyword::Seen && !changed_links.is_empty() {
                 let delta = if value { -1 } else { 1 };
                 for (mailbox_id, _) in &changed_links {
@@ -1729,26 +1814,35 @@ fn move_emails_tx(
     if email_ids.is_empty() {
         return Ok(Vec::new());
     }
-    let mut sources: Vec<(MessageLocation, Flags)> = Vec::new();
+    struct MovedEmail {
+        location: MessageLocation,
+        flags: Flags,
+        effective_ts: i64,
+        is_muted: i64,
+        is_snoozed: i64,
+        pinned_at: Option<i64>,
+    }
+    let mut sources: Vec<MovedEmail> = Vec::new();
     for chunk in email_ids.chunks(SQLITE_IN_CHUNK_SIZE) {
         let id_list = placeholders(chunk.len());
         let mut statement = transaction
             .prepare(&format!(
                 "DELETE FROM email_mailbox WHERE mailbox_id = ? AND email_id IN ({id_list})
-                 RETURNING email_id, uid, is_seen, is_flagged, is_answered, is_draft, is_pinned"
+                 RETURNING email_id, uid, is_seen, is_flagged, is_answered, is_draft, is_pinned,
+                   effective_ts, is_muted, is_snoozed, pinned_at"
             ))
             .storage()?;
         let rows = statement
             .query_map(
                 params_from_iter(std::iter::once(from_mailbox_id).chain(chunk.iter().copied())),
                 |row| {
-                    Ok((
-                        MessageLocation {
+                    Ok(MovedEmail {
+                        location: MessageLocation {
                             email_id: row.get(0)?,
                             mailbox_id: from_mailbox_id,
                             uid: row.get(1)?,
                         },
-                        Flags {
+                        flags: Flags {
                             seen: row.get(2)?,
                             flagged: row.get(3)?,
                             answered: row.get(4)?,
@@ -1756,7 +1850,11 @@ fn move_emails_tx(
                             deleted: false,
                             pinned: row.get(6)?,
                         },
-                    ))
+                        effective_ts: row.get(7)?,
+                        is_muted: row.get(8)?,
+                        is_snoozed: row.get(9)?,
+                        pinned_at: row.get(10)?,
+                    })
                 },
             )
             .storage()?;
@@ -1765,30 +1863,42 @@ fn move_emails_tx(
         }
     }
     let moved = sources.len() as i64;
-    let moved_unread = sources.iter().filter(|(_, flags)| !flags.seen).count() as i64;
+    let moved_unread = sources.iter().filter(|m| !m.flags.seen).count() as i64;
     adjust_counts(transaction, from_mailbox_id, -moved, -moved_unread)?;
-    let moved_ids: Vec<i64> = sources
-        .iter()
-        .map(|(location, _)| location.email_id)
-        .collect();
+    let moved_ids: Vec<i64> = sources.iter().map(|m| m.location.email_id).collect();
     match to_mailbox_id {
         Some(target) => {
+            let target_unified: i64 = transaction
+                .prepare_cached("SELECT COALESCE(role = 'inbox', 0) FROM mailbox WHERE id = ?1")
+                .storage()?
+                .query_row([target], |row| row.get(0))
+                .optional()
+                .storage()?
+                .unwrap_or(0);
             let mut link = transaction
                 .prepare_cached(
-                    "INSERT INTO email_mailbox (mailbox_id, email_id, uid, is_seen, is_flagged, is_answered, is_draft, is_pinned)
-                     VALUES (?1, ?2, NULL, ?3, ?4, ?5, ?6, ?7)
+                    "INSERT INTO email_mailbox (
+                       mailbox_id, email_id, uid, is_seen, is_flagged, is_answered, is_draft, is_pinned,
+                       effective_ts, unified, is_muted, is_snoozed, pinned_at
+                     )
+                     VALUES (?1, ?2, NULL, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
                      ON CONFLICT DO NOTHING",
                 )
                 .storage()?;
-            for (location, flags) in &sources {
+            for moved_email in &sources {
                 link.execute(params![
                     target,
-                    location.email_id,
-                    flags.seen,
-                    flags.flagged,
-                    flags.answered,
-                    flags.draft,
-                    flags.pinned,
+                    moved_email.location.email_id,
+                    moved_email.flags.seen,
+                    moved_email.flags.flagged,
+                    moved_email.flags.answered,
+                    moved_email.flags.draft,
+                    moved_email.flags.pinned,
+                    moved_email.effective_ts,
+                    target_unified,
+                    moved_email.is_muted,
+                    moved_email.is_snoozed,
+                    moved_email.pinned_at,
                 ])
                 .storage()?;
             }
@@ -1797,7 +1907,7 @@ fn move_emails_tx(
         }
         None => remove_orphans(transaction, &moved_ids)?,
     }
-    Ok(sources.into_iter().map(|(location, _)| location).collect())
+    Ok(sources.into_iter().map(|m| m.location).collect())
 }
 
 fn remove_orphans(transaction: &Transaction, email_ids: &[i64]) -> Result<()> {

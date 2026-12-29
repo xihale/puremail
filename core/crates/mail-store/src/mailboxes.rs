@@ -179,6 +179,18 @@ impl Store {
                     .storage()?;
                 remember.execute([&mailbox.remote_name]).storage()?;
             }
+            if changed > 0 {
+                transaction
+                    .prepare_cached(
+                        "UPDATE email_mailbox
+                         SET unified = COALESCE((SELECT m.role = 'inbox' FROM mailbox m WHERE m.id = email_mailbox.mailbox_id), 0)
+                         WHERE mailbox_id IN (SELECT id FROM mailbox WHERE account_id = ?1)
+                           AND unified != COALESCE((SELECT m.role = 'inbox' FROM mailbox m WHERE m.id = email_mailbox.mailbox_id), 0)",
+                    )
+                    .storage()?
+                    .execute([account_id])
+                    .storage()?;
+            }
             let stale_mailbox_ids: Vec<i64> = {
                 let mut select_stale = transaction
                     .prepare_cached(
@@ -380,7 +392,7 @@ impl Store {
                     ],
                 )
                 .storage()?;
-            transaction
+            let mailbox = transaction
                 .query_row(
                     &format!(
                         "SELECT {MAILBOX_COLUMNS} FROM mailbox m
@@ -389,7 +401,16 @@ impl Store {
                     params![account_id, remote_mailbox.remote_name],
                     mailbox_from_row,
                 )
-                .storage()
+                .storage()?;
+            let unified = i64::from(mailbox.role == Some(MailboxRole::Inbox));
+            transaction
+                .prepare_cached(
+                    "UPDATE email_mailbox SET unified = ?2 WHERE mailbox_id = ?1 AND unified != ?2",
+                )
+                .storage()?
+                .execute(params![mailbox.id, unified])
+                .storage()?;
+            Ok(mailbox)
         })
     }
 

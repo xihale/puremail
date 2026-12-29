@@ -1500,3 +1500,99 @@ fn migration_0055_preserves_existing_rows_and_backfills_sender_auth_on_save_body
     drop(store);
     std::fs::remove_dir_all(&directory).ok();
 }
+
+#[test]
+fn migration_0057_backfills_email_mailbox_denormalized_columns_and_creates_indexes() {
+    let directory = std::env::temp_dir().join(format!("mail-store-mig57-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&directory);
+    std::fs::create_dir_all(&directory).unwrap();
+    let path = directory.join("mail.db");
+
+    {
+        let connection = Connection::open(&path).unwrap();
+        migrate_with(&connection, &MIGRATIONS[..56]).unwrap();
+        connection
+            .execute_batch(
+                r#"INSERT INTO account (id, email, display_name, username, imap_host, imap_port, imap_security, smtp_host, smtp_port, smtp_security, color, created_at)
+                     VALUES ('a', 'a@x.org', 'A', 'a', 'h', 993, 'tls', 'h', 465, 'tls', 0, 0);
+                   INSERT INTO mailbox (id, account_id, remote_name, name, role) VALUES
+                     (1, 'a', 'INBOX', 'INBOX', 'inbox'),
+                     (2, 'a', 'Archive', 'Archive', 'archive');
+                   INSERT INTO thread (id, account_id, root, is_muted) VALUES
+                     (1, 'a', 't1', 0),
+                     (2, 'a', 't2', 1),
+                     (3, 'a', 't3', 0),
+                     (4, 'a', 't4', 0),
+                     (5, 'a', 't5', 0);
+                   INSERT INTO email (id, account_id, thread_id, subject, from_json, to_json, cc_json, reply_to_json, received_at) VALUES
+                     (10, 'a', 1, 'Pinned with mt.pinned_at', '[]', '[]', '[]', '[]', 1000),
+                     (11, 'a', 2, 'Muted', '[]', '[]', '[]', '[]', 2000),
+                     (12, 'a', 3, 'Snoozed', '[]', '[]', '[]', '[]', 3000),
+                     (13, 'a', 4, 'Surfaced reminder', '[]', '[]', '[]', '[]', 4000),
+                     (14, 'a', 5, 'Pinned fallback received_at', '[]', '[]', '[]', '[]', 5000);
+                   INSERT INTO reminder (email_id, remind_at, surfaced_at, kind, cancel_on_reply) VALUES
+                     (12, 9000, NULL, 'snooze', 0),
+                     (13, 8500, 8600, 'snooze', 0);
+                   INSERT INTO email_mailbox (mailbox_id, email_id, uid, is_pinned) VALUES
+                     (1, 10, 1, 1),
+                     (1, 11, 2, 0),
+                     (2, 11, 3, 0),
+                     (1, 12, 4, 0),
+                     (1, 13, 5, 0),
+                     (1, 14, 6, 1);
+                   INSERT INTO mailbox_thread (mailbox_id, thread_id, account_id, unified, latest_email_id, last_received_at, message_count, unread_count, is_flagged, is_pinned, pinned_at, is_muted, has_attachment, category) VALUES
+                     (1, 1, 'a', 1, 10, 1000, 1, 0, 0, 1, 7777, 0, 0, 0),
+                     (1, 2, 'a', 1, 11, 2000, 1, 0, 0, 0, NULL, 1, 0, 0),
+                     (2, 2, 'a', 0, 11, 2000, 1, 0, 0, 0, NULL, 1, 0, 0),
+                     (1, 3, 'a', 1, 12, 3000, 1, 0, 0, 0, NULL, 0, 0, 0),
+                     (1, 4, 'a', 1, 13, 8500, 1, 0, 0, 0, NULL, 0, 0, 0),
+                     (1, 5, 'a', 1, 14, 5000, 1, 0, 0, 1, NULL, 0, 0, 0);"#,
+            )
+            .unwrap();
+    }
+
+    let store = Store::open(&path).unwrap();
+    let conn = store.read();
+
+    let row = |mailbox_id: i64, email_id: i64| -> (i64, i64, i64, i64, Option<i64>) {
+        conn.query_row(
+            "SELECT effective_ts, unified, is_muted, is_snoozed, pinned_at
+             FROM email_mailbox
+             WHERE mailbox_id = ?1 AND email_id = ?2",
+            rusqlite::params![mailbox_id, email_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+        )
+        .unwrap()
+    };
+
+    assert_eq!(row(1, 10), (1000, 1, 0, 0, Some(7777)));
+    assert_eq!(row(1, 11), (2000, 1, 1, 0, None));
+    assert_eq!(row(2, 11), (2000, 0, 1, 0, None));
+    assert_eq!(row(1, 12), (3000, 1, 0, 1, None));
+    assert_eq!(row(1, 13), (8500, 1, 0, 0, None));
+    assert_eq!(row(1, 14), (5000, 1, 0, 0, Some(5000)));
+
+    for expected_index in [
+        "email_mailbox_unified_inbox_idx",
+        "email_mailbox_by_date_idx",
+        "email_mailbox_by_effective_ts_idx",
+        "email_mailbox_flagged_by_date_idx",
+        "email_mailbox_muted_by_date_idx",
+        "email_mailbox_unified_pinned_idx",
+        "email_mailbox_mailbox_pinned_idx",
+        "email_mailbox_dedup_idx",
+    ] {
+        let exists: bool = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = ?1)",
+                [expected_index],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(exists, "missing expected index {expected_index}");
+    }
+
+    drop(conn);
+    drop(store);
+    std::fs::remove_dir_all(&directory).ok();
+}
