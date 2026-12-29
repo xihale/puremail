@@ -89,6 +89,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("migrations/0056_muted_threads.sql"),
     include_str!("migrations/0057_mailbox_thread_role_indexes.sql"),
     include_str!("migrations/0058_email_bodystructure.sql"),
+    include_str!("migrations/0059_email_mailbox_unthreaded_indexes.sql"),
 ];
 
 pub struct Store {
