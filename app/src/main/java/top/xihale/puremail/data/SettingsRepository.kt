@@ -51,6 +51,12 @@ enum class AutoAdvanceBehavior {
     BACK_TO_LIST,
 }
 
+@Serializable
+enum class DefaultReplyAction {
+    REPLY,
+    REPLY_ALL,
+}
+
 enum class TimeFormatPreference {
     SYSTEM,
     H12,
@@ -210,6 +216,7 @@ data class UserSettings(
     val swipeLeft: SwipeAction = SwipeAction.ARCHIVE,
     val swipeRight: SwipeAction = SwipeAction.MARK_READ,
     val autoAdvance: AutoAdvanceBehavior = AutoAdvanceBehavior.BACK_TO_LIST,
+    val defaultReplyAction: DefaultReplyAction = DefaultReplyAction.REPLY,
     val undoSendDelaySeconds: Int = 5,
     // Security & Privacy
     val appLockEnabled: Boolean = false,
@@ -625,6 +632,8 @@ interface SettingsRepository {
 
     suspend fun setAutoAdvance(behavior: AutoAdvanceBehavior) = update { it.copy(autoAdvance = behavior) }
 
+    suspend fun setDefaultReplyAction(action: DefaultReplyAction) = update { it.copy(defaultReplyAction = action) }
+
     suspend fun setUndoSendDelaySeconds(seconds: Int) =
         update {
             it.copy(undoSendDelaySeconds = seconds.coerceIn(0, 30))
@@ -797,12 +806,20 @@ interface SettingsRepository {
 
 private val Context.settingsDataStore: DataStore<Preferences> by preferencesDataStore(name = "puremail_settings")
 
-class DataStoreSettingsRepository(
-    context: Context,
+class DataStoreSettingsRepository internal constructor(
+    private val dataStore: DataStore<Preferences>,
     scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
     private val clock: () -> Long = System::currentTimeMillis,
 ) : SettingsRepository {
-    private val dataStore = context.applicationContext.settingsDataStore
+    constructor(
+        context: Context,
+        scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+        clock: () -> Long = System::currentTimeMillis,
+    ) : this(
+        dataStore = context.applicationContext.settingsDataStore,
+        scope = scope,
+        clock = clock,
+    )
 
     private val json = SettingsRepository.settingsJson
 

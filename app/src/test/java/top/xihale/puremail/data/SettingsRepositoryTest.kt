@@ -1,5 +1,7 @@
 package top.xihale.puremail.data
 
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -9,6 +11,8 @@ import org.junit.Test
 import top.xihale.puremail.core.Category
 import top.xihale.puremail.ui.components.SyncBatteryWarning
 import top.xihale.puremail.ui.components.SyncIntervalOptions
+import java.io.File
+import java.nio.file.Files
 
 class SettingsRepositoryTest {
     @Test
@@ -462,5 +466,49 @@ class SettingsRepositoryTest {
             // Corrupted or imported out-of-range previewLines is clamped to 0..3 during decode
             assertEquals(0, SettingsRepository.decodeUserSettings("""{"previewLines":-3}""").previewLines)
             assertEquals(3, SettingsRepository.decodeUserSettings("""{"previewLines":42}""").previewLines)
+        }
+
+    @Test
+    fun `defaultReplyAction defaults to REPLY, persists in DataStore, and decodes legacy JSON cleanly`() =
+        runTest {
+            val repo = InMemorySettingsRepository()
+            assertEquals(DefaultReplyAction.REPLY, repo.settings.value.defaultReplyAction)
+
+            repo.setDefaultReplyAction(DefaultReplyAction.REPLY_ALL)
+            assertEquals(DefaultReplyAction.REPLY_ALL, repo.settings.value.defaultReplyAction)
+
+            val encoded =
+                SettingsRepository.settingsJson.encodeToString(
+                    UserSettings.serializer(),
+                    repo.settings.value,
+                )
+            val decoded = SettingsRepository.decodeUserSettings(encoded)
+            assertEquals(DefaultReplyAction.REPLY_ALL, decoded.defaultReplyAction)
+
+            val legacyDecoded = SettingsRepository.decodeUserSettings("""{"pureDark":true}""")
+            assertEquals(DefaultReplyAction.REPLY, legacyDecoded.defaultReplyAction)
+
+            val tempDir = Files.createTempDirectory("settings-repo-test").toFile()
+            try {
+                val dataStoreFile = File(tempDir, "user_settings.preferences_pb")
+                val dataStore =
+                    PreferenceDataStoreFactory.create(
+                        scope = backgroundScope,
+                        produceFile = { dataStoreFile },
+                    )
+                val persistedRepo = DataStoreSettingsRepository(dataStore = dataStore, scope = backgroundScope)
+                persistedRepo.isLoaded.first { it }
+                assertEquals(DefaultReplyAction.REPLY, persistedRepo.settings.value.defaultReplyAction)
+
+                persistedRepo.setDefaultReplyAction(DefaultReplyAction.REPLY_ALL)
+                persistedRepo.settings.first { it.defaultReplyAction == DefaultReplyAction.REPLY_ALL }
+                assertEquals(DefaultReplyAction.REPLY_ALL, persistedRepo.settings.value.defaultReplyAction)
+
+                persistedRepo.setDefaultReplyAction(DefaultReplyAction.REPLY)
+                persistedRepo.settings.first { it.defaultReplyAction == DefaultReplyAction.REPLY }
+                assertEquals(DefaultReplyAction.REPLY, persistedRepo.settings.value.defaultReplyAction)
+            } finally {
+                tempDir.deleteRecursively()
+            }
         }
 }

@@ -28,6 +28,7 @@ import top.xihale.puremail.core.SyncStatus
 import top.xihale.puremail.data.AccountIdentity
 import top.xihale.puremail.data.AutoAdvanceBehavior
 import top.xihale.puremail.data.BodyPrefetchPolicy
+import top.xihale.puremail.data.DefaultReplyAction
 import top.xihale.puremail.data.InboxDensity
 import top.xihale.puremail.data.MailDeliveryMode
 import top.xihale.puremail.data.MailRepository
@@ -312,6 +313,10 @@ class SettingsViewModel(
 
     fun setAutoAdvance(behavior: AutoAdvanceBehavior) {
         viewModelScope.launch { settingsRepository.setAutoAdvance(behavior) }
+    }
+
+    fun setDefaultReplyAction(action: DefaultReplyAction) {
+        viewModelScope.launch { settingsRepository.setDefaultReplyAction(action) }
     }
 
     fun setUndoSendDelaySeconds(seconds: Int) {
