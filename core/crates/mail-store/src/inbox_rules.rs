@@ -1,12 +1,35 @@
+use std::cell::{Cell, OnceCell};
 use std::collections::HashSet;
 
 use mail_model::{
-    Address, Error, InboxRule, InboxRuleAction, InboxRuleCondition, InboxRuleInput,
-    InboxRuleMatchMode, ParsedHeaders, Result,
+    Address, Error, InboxRule, InboxRuleAction, InboxRuleCondition, InboxRuleFieldMask,
+    InboxRuleInput, InboxRuleMatchMode, InboxRuleMessageView, ParsedHeaders, Result,
 };
 use rusqlite::{OptionalExtension, Row, params};
 
 use crate::{StorageResult, Store};
+
+pub const INBOX_RULE_BATCH_SIZE: usize = 500;
+
+pub(crate) const INBOX_RULE_CANDIDATES_BATCH_SQL: &str = "SELECT
+        e.id,
+        CASE WHEN ?4 != 0 THEN e.subject ELSE NULL END,
+        CASE WHEN ?5 != 0 THEN e.from_json ELSE NULL END,
+        CASE WHEN ?5 != 0 THEN e.original_sender ELSE NULL END,
+        CASE WHEN ?6 != 0 THEN e.to_json ELSE NULL END,
+        CASE WHEN ?6 != 0 THEN e.cc_json ELSE NULL END,
+        CASE WHEN ?7 != 0 THEN e.has_attachment ELSE 0 END
+     FROM email_mailbox em
+     JOIN email e ON e.id = em.email_id
+     WHERE em.mailbox_id = ?1 AND em.email_id > ?2
+     ORDER BY em.email_id ASC
+     LIMIT ?3";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InboxMailboxTarget {
+    pub mailbox_id: i64,
+    pub account_id: String,
+}
 
 #[derive(Debug, Clone)]
 pub struct InboxRuleCandidate {
@@ -14,6 +37,84 @@ pub struct InboxRuleCandidate {
     pub account_id: String,
     pub mailbox_id: i64,
     pub headers: ParsedHeaders,
+}
+
+#[derive(Debug)]
+pub struct InboxRuleBatchCandidate {
+    pub email_id: i64,
+    pub subject: Option<String>,
+    pub original_sender: Option<String>,
+    pub has_attachment: bool,
+    from_json: Option<String>,
+    to_json: Option<String>,
+    cc_json: Option<String>,
+    from_parsed: OnceCell<Vec<Address>>,
+    to_parsed: OnceCell<Vec<Address>>,
+    cc_parsed: OnceCell<Vec<Address>>,
+    json_parses: Cell<usize>,
+}
+
+impl InboxRuleBatchCandidate {
+    pub fn json_parse_count(&self) -> usize {
+        self.json_parses.get()
+    }
+
+    fn into_candidate(self, account_id: String, mailbox_id: i64) -> InboxRuleCandidate {
+        let from = self.sender_addresses().to_vec();
+        let to = self.to_addresses().to_vec();
+        let cc = self.cc_addresses().to_vec();
+        InboxRuleCandidate {
+            email_id: self.email_id,
+            account_id,
+            mailbox_id,
+            headers: ParsedHeaders {
+                subject: self.subject,
+                from,
+                to,
+                cc,
+                original_sender: self.original_sender,
+                has_attachment: self.has_attachment,
+                ..ParsedHeaders::default()
+            },
+        }
+    }
+}
+
+fn parse_optional_addresses(json: Option<&str>, counter: &Cell<usize>) -> Vec<Address> {
+    let Some(raw) = json else {
+        return Vec::new();
+    };
+    counter.set(counter.get() + 1);
+    serde_json::from_str(raw).unwrap_or_default()
+}
+
+impl InboxRuleMessageView for InboxRuleBatchCandidate {
+    fn subject(&self) -> Option<&str> {
+        self.subject.as_deref()
+    }
+
+    fn original_sender(&self) -> Option<&str> {
+        self.original_sender.as_deref()
+    }
+
+    fn sender_addresses(&self) -> &[Address] {
+        self.from_parsed
+            .get_or_init(|| parse_optional_addresses(self.from_json.as_deref(), &self.json_parses))
+    }
+
+    fn to_addresses(&self) -> &[Address] {
+        self.to_parsed
+            .get_or_init(|| parse_optional_addresses(self.to_json.as_deref(), &self.json_parses))
+    }
+
+    fn cc_addresses(&self) -> &[Address] {
+        self.cc_parsed
+            .get_or_init(|| parse_optional_addresses(self.cc_json.as_deref(), &self.json_parses))
+    }
+
+    fn has_attachment(&self) -> bool {
+        self.has_attachment
+    }
 }
 
 fn normalize_optional(value: Option<&str>) -> Option<String> {
@@ -46,29 +147,19 @@ fn row_to_inbox_rule(row: &Row<'_>) -> rusqlite::Result<InboxRule> {
     })
 }
 
-fn parse_addresses(json: &str) -> Vec<Address> {
-    serde_json::from_str(json).unwrap_or_default()
-}
-
-fn row_to_candidate(row: &Row<'_>) -> rusqlite::Result<InboxRuleCandidate> {
-    let from_json: String = row.get(4)?;
-    let to_json: String = row.get(5)?;
-    let cc_json: String = row.get(6)?;
-    let original_sender: Option<String> = row.get(7)?;
-    let has_attachment = row.get::<_, i64>(8)? != 0;
-    Ok(InboxRuleCandidate {
+fn row_to_batch_candidate(row: &Row<'_>) -> rusqlite::Result<InboxRuleBatchCandidate> {
+    Ok(InboxRuleBatchCandidate {
         email_id: row.get(0)?,
-        account_id: row.get(1)?,
-        mailbox_id: row.get(2)?,
-        headers: ParsedHeaders {
-            subject: row.get(3)?,
-            from: parse_addresses(&from_json),
-            to: parse_addresses(&to_json),
-            cc: parse_addresses(&cc_json),
-            original_sender,
-            has_attachment,
-            ..ParsedHeaders::default()
-        },
+        subject: row.get(1)?,
+        from_json: row.get(2)?,
+        original_sender: row.get(3)?,
+        to_json: row.get(4)?,
+        cc_json: row.get(5)?,
+        has_attachment: row.get::<_, i64>(6)? != 0,
+        from_parsed: OnceCell::new(),
+        to_parsed: OnceCell::new(),
+        cc_parsed: OnceCell::new(),
+        json_parses: Cell::new(0),
     })
 }
 
@@ -363,27 +454,29 @@ impl Store {
         })
     }
 
-    pub fn inbox_messages_for_rules(
+    pub fn inbox_mailboxes_for_rules(
         &self,
         account_id: Option<&str>,
-    ) -> Result<Vec<InboxRuleCandidate>> {
+    ) -> Result<Vec<InboxMailboxTarget>> {
         let connection = self.read();
         let scoped = normalize_optional(account_id);
         match scoped {
             Some(account_id) => {
                 let mut statement = connection
                     .prepare_cached(
-                        "SELECT e.id, e.account_id, em.mailbox_id, e.subject,
-                                e.from_json, e.to_json, e.cc_json, e.original_sender, e.has_attachment
-                         FROM email e
-                         JOIN email_mailbox em ON em.email_id = e.id
-                         JOIN mailbox m ON m.id = em.mailbox_id
-                         WHERE m.role = 'inbox' AND e.account_id = ?1
-                         ORDER BY e.received_at DESC, e.id DESC",
+                        "SELECT id, account_id
+                         FROM mailbox
+                         WHERE role = 'inbox' AND account_id = ?1
+                         ORDER BY id ASC",
                     )
                     .storage()?;
                 statement
-                    .query_map([account_id], row_to_candidate)
+                    .query_map([account_id], |row| {
+                        Ok(InboxMailboxTarget {
+                            mailbox_id: row.get(0)?,
+                            account_id: row.get(1)?,
+                        })
+                    })
                     .storage()?
                     .collect::<rusqlite::Result<_>>()
                     .storage()
@@ -391,22 +484,87 @@ impl Store {
             None => {
                 let mut statement = connection
                     .prepare_cached(
-                        "SELECT e.id, e.account_id, em.mailbox_id, e.subject,
-                                e.from_json, e.to_json, e.cc_json, e.original_sender, e.has_attachment
-                         FROM email e
-                         JOIN email_mailbox em ON em.email_id = e.id
-                         JOIN mailbox m ON m.id = em.mailbox_id
-                         WHERE m.role = 'inbox'
-                         ORDER BY e.received_at DESC, e.id DESC",
+                        "SELECT id, account_id
+                         FROM mailbox
+                         WHERE role = 'inbox'
+                         ORDER BY id ASC",
                     )
                     .storage()?;
                 statement
-                    .query_map([], row_to_candidate)
+                    .query_map([], |row| {
+                        Ok(InboxMailboxTarget {
+                            mailbox_id: row.get(0)?,
+                            account_id: row.get(1)?,
+                        })
+                    })
                     .storage()?
                     .collect::<rusqlite::Result<_>>()
                     .storage()
             }
         }
+    }
+
+    pub fn inbox_rule_candidates_batch(
+        &self,
+        mailbox_id: i64,
+        after_email_id: i64,
+        limit: usize,
+        field_mask: InboxRuleFieldMask,
+    ) -> Result<Vec<InboxRuleBatchCandidate>> {
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+        let limit_i64 = i64::try_from(limit).unwrap_or(i64::MAX);
+        let connection = self.read();
+        let mut statement = connection
+            .prepare_cached(INBOX_RULE_CANDIDATES_BATCH_SQL)
+            .storage()?;
+        statement
+            .query_map(
+                params![
+                    mailbox_id,
+                    after_email_id,
+                    limit_i64,
+                    i64::from(field_mask.need_subject),
+                    i64::from(field_mask.need_from),
+                    i64::from(field_mask.need_to_or_cc),
+                    i64::from(field_mask.need_has_attachment),
+                ],
+                row_to_batch_candidate,
+            )
+            .storage()?
+            .collect::<rusqlite::Result<_>>()
+            .storage()
+    }
+
+    pub fn inbox_messages_for_rules(
+        &self,
+        account_id: Option<&str>,
+    ) -> Result<Vec<InboxRuleCandidate>> {
+        let inboxes = self.inbox_mailboxes_for_rules(account_id)?;
+        let mut all = Vec::new();
+        for inbox in inboxes {
+            let mut cursor = 0_i64;
+            loop {
+                let batch = self.inbox_rule_candidates_batch(
+                    inbox.mailbox_id,
+                    cursor,
+                    INBOX_RULE_BATCH_SIZE,
+                    InboxRuleFieldMask::ALL,
+                )?;
+                let count = batch.len();
+                if let Some(last) = batch.last() {
+                    cursor = last.email_id;
+                }
+                for row in batch {
+                    all.push(row.into_candidate(inbox.account_id.clone(), inbox.mailbox_id));
+                }
+                if count < INBOX_RULE_BATCH_SIZE {
+                    break;
+                }
+            }
+        }
+        Ok(all)
     }
 }
 
