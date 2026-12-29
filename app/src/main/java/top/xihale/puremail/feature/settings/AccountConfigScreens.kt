@@ -2,6 +2,7 @@ package top.xihale.puremail.feature.settings
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -45,7 +47,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -60,12 +61,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -97,10 +100,12 @@ import top.xihale.puremail.ui.components.InsertLinkDialog
 import top.xihale.puremail.ui.components.SectionCard
 import top.xihale.puremail.ui.components.SectionHeader
 import top.xihale.puremail.ui.components.SectionItem
+import top.xihale.puremail.ui.components.SemanticToggleRow
 import top.xihale.puremail.ui.components.SettingsSubpageTopBar
 import top.xihale.puremail.ui.components.StationeryDialog
 import top.xihale.puremail.ui.components.StationeryIconBadgeShape
 import top.xihale.puremail.ui.components.StationeryInputShape
+import top.xihale.puremail.ui.components.StationeryMinTouchTarget
 import top.xihale.puremail.ui.components.StationeryPaperCard
 import top.xihale.puremail.ui.components.StationeryTextField
 import top.xihale.puremail.ui.components.StationeryTileShape
@@ -108,6 +113,7 @@ import top.xihale.puremail.ui.components.rememberSyncedTextFieldState
 import top.xihale.puremail.ui.components.stationeryTextFieldColors
 import top.xihale.puremail.ui.components.thingsPaperBorder
 import top.xihale.puremail.ui.components.thingsPaperShadowElevation
+import top.xihale.puremail.ui.components.toggleButtonSemantics
 import top.xihale.puremail.ui.icons.AlternateEmail
 import top.xihale.puremail.ui.icons.DeleteOutline
 import top.xihale.puremail.ui.icons.FormatBold
@@ -534,6 +540,7 @@ fun IdentitySettingsScreen(
                         text = stringResource(R.string.account_section_signature),
                         style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.semantics { heading() },
                     )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -636,29 +643,24 @@ fun IdentitySettingsScreen(
                         text = stringResource(R.string.account_placement_replies_title),
                         style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.semantics { heading() },
                     )
                     SignaturePlacementSegmentedControl(
                         selectedPlacement = signaturePlacement,
                         onSelectPlacement = { signaturePlacement = it },
                     )
-                    Row(
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                    SemanticToggleRow(
+                        checked = includeOnReplies,
+                        onCheckedChange = { includeOnReplies = it },
+                        role = Role.Switch,
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
                     ) {
                         Text(
                             text = stringResource(R.string.account_signature_include_on_replies),
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.weight(1f),
-                        )
-                        Spacer(modifier = Modifier.width(OpenMailboxSpacing.sm))
-                        Switch(
-                            checked = includeOnReplies,
-                            onCheckedChange = { includeOnReplies = it },
                         )
                     }
                 }
@@ -677,14 +679,14 @@ fun IdentitySettingsScreen(
                         text = stringResource(R.string.account_section_footer),
                         style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.semantics { heading() },
                     )
-                    Row(
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                    SemanticToggleRow(
+                        checked = state.settings.sentFromFooter,
+                        onCheckedChange = viewModel::setSentFromFooter,
+                        role = Role.Switch,
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
                     ) {
                         Column(
                             modifier = Modifier.weight(1f),
@@ -701,11 +703,6 @@ fun IdentitySettingsScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        Spacer(modifier = Modifier.width(OpenMailboxSpacing.sm))
-                        Switch(
-                            checked = state.settings.sentFromFooter,
-                            onCheckedChange = viewModel::setSentFromFooter,
-                        )
                     }
                 }
             }
@@ -716,35 +713,44 @@ fun IdentitySettingsScreen(
 }
 
 @Composable
-private fun SignatureFormatButton(
+internal fun SignatureFormatButton(
     icon: ImageVector,
     contentDescription: String,
     active: Boolean,
     onClick: () -> Unit,
 ) {
-    Surface(
-        onClick = onClick,
-        shape = StationeryIconBadgeShape,
-        color =
-            if (active) {
-                MaterialTheme.colorScheme.primaryContainer
-            } else {
-                MaterialTheme.colorScheme.surfaceContainerHigh
-            },
-        contentColor =
-            if (active) {
-                MaterialTheme.colorScheme.onPrimaryContainer
-            } else {
-                MaterialTheme.colorScheme.onSurfaceVariant
-            },
-        modifier = Modifier.size(40.dp),
+    Box(
+        modifier =
+            Modifier
+                .sizeIn(minWidth = StationeryMinTouchTarget, minHeight = StationeryMinTouchTarget)
+                .clip(StationeryIconBadgeShape)
+                .clickable(role = Role.Button, onClick = onClick)
+                .toggleButtonSemantics(active),
+        contentAlignment = Alignment.Center,
     ) {
-        Box(contentAlignment = Alignment.Center) {
-            Icon(
-                imageVector = icon,
-                contentDescription = contentDescription,
-                modifier = Modifier.size(20.dp),
-            )
+        Surface(
+            shape = StationeryIconBadgeShape,
+            color =
+                if (active) {
+                    MaterialTheme.colorScheme.primaryContainer
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerHigh
+                },
+            contentColor =
+                if (active) {
+                    MaterialTheme.colorScheme.onPrimaryContainer
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+            modifier = Modifier.size(40.dp),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = contentDescription,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
         }
     }
 }
@@ -1309,27 +1315,21 @@ fun ServersSettingsScreen(
                         modifier = Modifier.fillMaxWidth(),
                     )
 
-                    Row(
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                    SemanticToggleRow(
+                        checked = useSeparateSmtpCredentials,
+                        onCheckedChange = { enabled ->
+                            useSeparateSmtpCredentials = enabled
+                            viewModel.clearConnectionDiagnostics()
+                        },
+                        role = Role.Switch,
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
                     ) {
                         Text(
                             text = stringResource(R.string.account_separate_smtp_credentials),
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.weight(1f),
-                        )
-                        Spacer(modifier = Modifier.width(OpenMailboxSpacing.sm))
-                        Switch(
-                            checked = useSeparateSmtpCredentials,
-                            onCheckedChange = { enabled ->
-                                useSeparateSmtpCredentials = enabled
-                                viewModel.clearConnectionDiagnostics()
-                            },
                         )
                     }
 

@@ -2,7 +2,9 @@ package top.xihale.puremail.feature.compose
 
 import android.content.Context
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasProgressBarRangeInfo
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -108,5 +110,31 @@ class ComposeBlockEditorUiTest {
 
         composeRule.onNodeWithContentDescription(resString(R.string.compose_remove_inline_photo)).performClick()
         assertTrue(removed)
+    }
+
+    @Test
+    fun pendingInlineImageBlockCard_displaysLoadingIndicatorLabelAndCancelControl() {
+        var cancelled = false
+        val block =
+            ComposeBlock.PendingInlineImage(
+                id = "pending-1",
+                filename = "portrait.jpg",
+                displaySize = InlineImageDisplaySize.MEDIUM,
+            )
+
+        composeRule.setContent {
+            MaterialTheme {
+                PendingInlineImageBlockCard(
+                    block = block,
+                    onCancel = { cancelled = true },
+                )
+            }
+        }
+
+        composeRule.onNode(hasProgressBarRangeInfo(ProgressBarRangeInfo.Indeterminate)).assertIsDisplayed()
+        composeRule.onNodeWithText(resString(R.string.compose_inline_photo_processing)).assertIsDisplayed()
+        composeRule.onNodeWithText("portrait.jpg").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription(resString(R.string.compose_cancel_inline_photo)).assertIsDisplayed().performClick()
+        assertTrue(cancelled)
     }
 }

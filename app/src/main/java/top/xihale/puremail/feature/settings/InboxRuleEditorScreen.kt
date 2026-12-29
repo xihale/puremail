@@ -1,5 +1,6 @@
 package top.xihale.puremail.feature.settings
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,7 +20,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -35,7 +35,6 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -52,6 +51,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -60,6 +62,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.launch
 import top.xihale.puremail.R
 import top.xihale.puremail.core.InboxRuleMatchMode
+import top.xihale.puremail.core.InboxRuleRunResult
 import top.xihale.puremail.core.Mailbox
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.feature.mailboxes.mailboxHierarchicalDisplayName
@@ -68,6 +71,8 @@ import top.xihale.puremail.ui.components.AdaptiveCenteredBox
 import top.xihale.puremail.ui.components.AdaptiveFormMaxWidth
 import top.xihale.puremail.ui.components.ConfirmDialog
 import top.xihale.puremail.ui.components.PureMailSnackbarHost
+import top.xihale.puremail.ui.components.SemanticToggleRow
+import top.xihale.puremail.ui.components.politeLiveRegion
 import top.xihale.puremail.ui.icons.DeleteOutline
 import top.xihale.puremail.ui.icons.ExpandMore
 import top.xihale.puremail.ui.icons.WarningAmber
@@ -87,6 +92,7 @@ fun InboxRuleEditorScreen(
     prefillSender: String? = null,
     prefillSubject: String? = null,
     prefillHasAttachment: Boolean = false,
+    onShowRunResult: ((InboxRuleRunResult) -> Unit)? = null,
     viewModel: InboxRulesViewModel =
         viewModel(factory = InboxRulesViewModel.factory(mailRepository)),
 ) {
@@ -119,15 +125,52 @@ fun InboxRuleEditorScreen(
             },
         )
     }
+    var initialDraft by remember(ruleId) { mutableStateOf(draft) }
     var initializedFromExisting by remember(ruleId) { mutableStateOf(existingRule != null) }
     var nextConditionId by remember(ruleId) { mutableIntStateOf(draft.conditions.size + 10) }
     var validationError by remember { mutableStateOf<InboxRuleValidationError?>(null) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var showDiscardConfirm by remember { mutableStateOf(false) }
+
+    val isBusy = state.isSaving || state.isRunning
+    val hasUnsavedChanges = draft != initialDraft
+
+    val handleNavigateBack: () -> Unit = {
+        when {
+            isBusy -> Unit
+            hasUnsavedChanges -> showDiscardConfirm = true
+            else -> onNavigateBack()
+        }
+    }
+
+    val emitRunResult: (InboxRuleRunResult) -> Unit = { result ->
+        if (onShowRunResult != null) {
+            onShowRunResult(result)
+        } else {
+            showInboxRuleRunResultSnackbar(
+                scope = scope,
+                snackbarHostState = snackbarHostState,
+                resources = resources,
+                result = result,
+                onUndo = viewModel::undoRuleRun,
+                showUndoErrorSnackbar = false,
+            )
+        }
+    }
+
+    BackHandler(enabled = isBusy) {
+        // Prevent dismissing while a save or rule run is in progress.
+    }
+    BackHandler(enabled = hasUnsavedChanges && !isBusy) {
+        showDiscardConfirm = true
+    }
 
     LaunchedEffect(existingRule) {
         if (ruleId != null && existingRule != null && !initializedFromExisting) {
-            draft = InboxRuleDraft.fromRule(existingRule)
-            nextConditionId = draft.conditions.size + 10
+            val loadedDraft = InboxRuleDraft.fromRule(existingRule)
+            draft = loadedDraft
+            initialDraft = loadedDraft
+            nextConditionId = loadedDraft.conditions.size + 10
             initializedFromExisting = true
         }
     }
@@ -137,6 +180,16 @@ fun InboxRuleEditorScreen(
         draft.accountId?.trim()?.takeIf { it.isNotEmpty() }
             ?: state.accounts.singleOrNull()?.id
     val requiresSpecificAccountForMove = state.accounts.size > 1 && effectiveAccountId == null
+
+    LaunchedEffect(viewModel, snackbarHostState) {
+        viewModel.errors.collect { error ->
+            snackbarHostState.currentSnackbarData?.dismiss()
+            snackbarHostState.showSnackbar(
+                message = error.resolve(resources),
+                duration = SnackbarDuration.Short,
+            )
+        }
+    }
     val selectableFolders: List<Mailbox> =
         remember(state.mailboxes, effectiveAccountId, requiresSpecificAccountForMove) {
             if (requiresSpecificAccountForMove) {
@@ -173,6 +226,21 @@ fun InboxRuleEditorScreen(
         )
     }
 
+    if (showDiscardConfirm) {
+        ConfirmDialog(
+            title = stringResource(R.string.inbox_rules_editor_discard_title),
+            message = stringResource(R.string.inbox_rules_editor_discard_message),
+            confirmLabel = stringResource(R.string.inbox_rules_editor_discard_confirm),
+            dismissLabel = stringResource(R.string.inbox_rules_editor_discard_keep),
+            isDestructive = true,
+            onConfirm = {
+                showDiscardConfirm = false
+                onNavigateBack()
+            },
+            onDismiss = { showDiscardConfirm = false },
+        )
+    }
+
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.surface,
@@ -189,7 +257,10 @@ fun InboxRuleEditorScreen(
                     )
                 },
                 navigationIcon = {
-                    IconButton(onClick = onNavigateBack) {
+                    IconButton(
+                        enabled = !isBusy,
+                        onClick = handleNavigateBack,
+                    ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                             contentDescription = stringResource(R.string.settings_back),
@@ -198,7 +269,10 @@ fun InboxRuleEditorScreen(
                 },
                 actions = {
                     if (ruleId != null) {
-                        IconButton(onClick = { showDeleteConfirm = true }) {
+                        IconButton(
+                            enabled = !isBusy,
+                            onClick = { showDeleteConfirm = true },
+                        ) {
                             Icon(
                                 imageVector = Icons.Rounded.DeleteOutline,
                                 contentDescription = stringResource(R.string.inbox_rules_editor_delete),
@@ -206,7 +280,7 @@ fun InboxRuleEditorScreen(
                         }
                     }
                     TextButton(
-                        enabled = !state.isSaving,
+                        enabled = !isBusy,
                         onClick = {
                             val resolvedDraft = draft.resolveAccountForSave(state.accounts)
                             val err =
@@ -225,20 +299,9 @@ fun InboxRuleEditorScreen(
                                     .saveRule(existingRuleId = ruleId, draft = resolvedDraft)
                                     .onSuccess { (_, runResult) ->
                                         if (runResult != null) {
-                                            showInboxRuleRunResultSnackbar(
-                                                scope = scope,
-                                                snackbarHostState = snackbarHostState,
-                                                resources = resources,
-                                                result = runResult,
-                                                onUndo = viewModel::undoRuleRun,
-                                            )
+                                            emitRunResult(runResult)
                                         }
                                         onNavigateBack()
-                                    }.onFailure {
-                                        snackbarHostState.showSnackbar(
-                                            message = resources.getString(R.string.inbox_rules_save_failed),
-                                            duration = SnackbarDuration.Short,
-                                        )
                                     }
                             }
                         },
@@ -279,37 +342,18 @@ fun InboxRuleEditorScreen(
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 validationError?.let { error ->
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.errorContainer,
-                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.WarningAmber,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Text(
-                                text =
-                                    stringResource(
-                                        when (error) {
-                                            InboxRuleValidationError.EMPTY_NAME -> R.string.inbox_rules_editor_validation_name
-                                            InboxRuleValidationError.NO_VALID_CONDITIONS -> R.string.inbox_rules_editor_validation_conditions
-                                            InboxRuleValidationError.NO_ACTIONS -> R.string.inbox_rules_editor_validation_actions
-                                            InboxRuleValidationError.MISSING_MOVE_FOLDER -> R.string.inbox_rules_editor_validation_folder
-                                            InboxRuleValidationError.MOVE_REQUIRES_ACCOUNT -> R.string.inbox_rules_editor_validation_account_required
-                                        },
-                                    ),
-                                style = MaterialTheme.typography.bodySmall,
-                            )
-                        }
-                    }
+                    InboxRuleValidationErrorBanner(
+                        message =
+                            stringResource(
+                                when (error) {
+                                    InboxRuleValidationError.EMPTY_NAME -> R.string.inbox_rules_editor_validation_name
+                                    InboxRuleValidationError.NO_VALID_CONDITIONS -> R.string.inbox_rules_editor_validation_conditions
+                                    InboxRuleValidationError.NO_ACTIONS -> R.string.inbox_rules_editor_validation_actions
+                                    InboxRuleValidationError.MISSING_MOVE_FOLDER -> R.string.inbox_rules_editor_validation_folder
+                                    InboxRuleValidationError.MOVE_REQUIRES_ACCOUNT -> R.string.inbox_rules_editor_validation_account_required
+                                },
+                            ),
+                    )
                 }
 
                 // Rule name
@@ -495,28 +539,7 @@ fun InboxRuleEditorScreen(
                                 else -> null
                             }
                         if (moveWarningText != null) {
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = MaterialTheme.colorScheme.errorContainer,
-                                contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.WarningAmber,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                    Text(
-                                        text = moveWarningText,
-                                        style = MaterialTheme.typography.bodySmall,
-                                    )
-                                }
-                            }
+                            InboxRuleMissingFolderWarningBanner(message = moveWarningText)
                         }
 
                         var folderMenuExpanded by remember { mutableStateOf(false) }
@@ -612,9 +635,11 @@ fun InboxRuleEditorScreen(
 
                 // Options section
                 EditorSectionCard(title = stringResource(R.string.inbox_rules_editor_options_section)) {
-                    Row(
+                    SemanticToggleRow(
+                        checked = draft.stopProcessing,
+                        onCheckedChange = { checked -> draft = draft.copy(stopProcessing = checked) },
+                        role = Role.Switch,
                         modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
@@ -629,10 +654,6 @@ fun InboxRuleEditorScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        Switch(
-                            checked = draft.stopProcessing,
-                            onCheckedChange = { checked -> draft = draft.copy(stopProcessing = checked) },
-                        )
                     }
 
                     if (ruleId == null) {
@@ -644,23 +665,51 @@ fun InboxRuleEditorScreen(
                     } else {
                         Spacer(modifier = Modifier.height(4.dp))
                         OutlinedButton(
-                            enabled = !state.isRunning,
+                            enabled = !isBusy,
                             onClick = {
-                                scope.launch {
-                                    viewModel.runRule(ruleId).onSuccess { result ->
-                                        showInboxRuleRunResultSnackbar(
-                                            scope = scope,
-                                            snackbarHostState = snackbarHostState,
-                                            resources = resources,
-                                            result = result,
-                                            onUndo = viewModel::undoRuleRun,
+                                if (hasUnsavedChanges) {
+                                    val resolvedDraft = draft.resolveAccountForSave(state.accounts)
+                                    val err =
+                                        resolvedDraft.validate(
+                                            mailboxesById = mailboxesById,
+                                            accountCount = state.accounts.size,
+                                            singleAccountId = state.accounts.singleOrNull()?.id,
                                         )
+                                    if (err != null) {
+                                        validationError = err
+                                        return@OutlinedButton
+                                    }
+                                    validationError = null
+                                    scope.launch {
+                                        viewModel
+                                            .saveAndRunRule(existingRuleId = ruleId, draft = resolvedDraft)
+                                            .onSuccess { (savedRule, result) ->
+                                                val cleanDraft = InboxRuleDraft.fromRule(savedRule)
+                                                draft = cleanDraft
+                                                initialDraft = cleanDraft
+                                                nextConditionId = cleanDraft.conditions.size + 10
+                                                emitRunResult(result)
+                                            }
+                                    }
+                                } else {
+                                    scope.launch {
+                                        viewModel.runRule(ruleId).onSuccess { result ->
+                                            emitRunResult(result)
+                                        }
                                     }
                                 }
                             },
                             modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Text(stringResource(R.string.inbox_rules_editor_run_existing))
+                            Text(
+                                stringResource(
+                                    if (hasUnsavedChanges) {
+                                        R.string.inbox_rules_editor_save_and_run_existing
+                                    } else {
+                                        R.string.inbox_rules_editor_run_existing
+                                    },
+                                ),
+                            )
                         }
                     }
                 }
@@ -670,7 +719,71 @@ fun InboxRuleEditorScreen(
 }
 
 @Composable
-private fun EditorSectionCard(
+internal fun InboxRuleValidationErrorBanner(
+    message: String,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.errorContainer,
+        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .politeLiveRegion(mergeDescendants = true),
+    ) {
+        Row(
+            modifier = Modifier.padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.WarningAmber,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+            )
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+    }
+}
+
+@Composable
+internal fun InboxRuleMissingFolderWarningBanner(
+    message: String,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.errorContainer,
+        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .politeLiveRegion(mergeDescendants = true),
+    ) {
+        Row(
+            modifier = Modifier.padding(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.WarningAmber,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+            )
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+    }
+}
+
+@Composable
+internal fun EditorSectionCard(
     title: String,
     content: @Composable () -> Unit,
 ) {
@@ -689,6 +802,7 @@ private fun EditorSectionCard(
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.semantics { heading() },
             )
             content()
         }
@@ -781,15 +895,13 @@ private fun ActionToggleRow(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
 ) {
-    Row(
+    SemanticToggleRow(
+        checked = checked,
+        onCheckedChange = onCheckedChange,
+        role = Role.Checkbox,
         modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Checkbox(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-        )
         Text(
             text = label,
             style = MaterialTheme.typography.bodyMedium,

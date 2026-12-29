@@ -37,7 +37,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -54,6 +53,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -71,6 +71,7 @@ import top.xihale.puremail.push.isNotificationPermissionGranted
 import top.xihale.puremail.push.openAppNotificationSettings
 import top.xihale.puremail.push.requestIgnoreBatteryOptimizations
 import top.xihale.puremail.theme.OpenMailboxSpacing
+import top.xihale.puremail.ui.components.SemanticToggleRow
 import top.xihale.puremail.ui.components.StationeryIconBadgeShape
 import top.xihale.puremail.ui.components.StationeryTileShape
 import top.xihale.puremail.ui.components.SyncIntervalOptions
@@ -421,18 +422,19 @@ fun PermissionSetupScreen(
                 )
 
                 SetupPaperCard(selected = false) {
-                    Row(
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    if (notificationsEnabled) {
-                                        notificationsEnabled = false
-                                    } else {
-                                        requestNotificationOptIn()
-                                    }
-                                }.padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.lg),
-                        verticalAlignment = Alignment.CenterVertically,
+                    SemanticToggleRow(
+                        checked = notificationsEnabled,
+                        onCheckedChange = { checked ->
+                            if (checked) {
+                                requestNotificationOptIn()
+                            } else {
+                                notificationsEnabled = false
+                            }
+                        },
+                        role = Role.Switch,
+                        modifier = Modifier.fillMaxWidth(),
+                        contentPadding = PaddingValues(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.lg),
+                        horizontalArrangement = Arrangement.Start,
                     ) {
                         SetupIconWell(
                             icon = Icons.Rounded.NotificationsActive,
@@ -465,16 +467,6 @@ fun PermissionSetupScreen(
                             }
                         }
                         Spacer(modifier = Modifier.width(OpenMailboxSpacing.sm))
-                        Switch(
-                            checked = notificationsEnabled,
-                            onCheckedChange = { checked ->
-                                if (checked) {
-                                    requestNotificationOptIn()
-                                } else {
-                                    notificationsEnabled = false
-                                }
-                            },
-                        )
                     }
                 }
 
