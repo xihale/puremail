@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -21,6 +22,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -62,6 +65,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -86,6 +90,7 @@ import top.xihale.puremail.ui.components.SectionHeader
 import top.xihale.puremail.ui.components.SectionItem
 import top.xihale.puremail.ui.components.SettingsSubpageTopBar
 import top.xihale.puremail.ui.components.StationeryDialog
+import top.xihale.puremail.ui.components.StationeryDialogConfirmButton
 import top.xihale.puremail.ui.components.StationeryDialogDismissButton
 import top.xihale.puremail.ui.components.StationeryMinTouchTarget
 import top.xihale.puremail.ui.components.StationeryTextField
@@ -98,6 +103,8 @@ import top.xihale.puremail.ui.icons.NotificationsActive
 import top.xihale.puremail.ui.icons.NotificationsOff
 import top.xihale.puremail.ui.icons.Sync
 import top.xihale.puremail.ui.icons.Tune
+import top.xihale.puremail.ui.icons.Visibility
+import top.xihale.puremail.ui.icons.VisibilityOff
 
 /**
  * Accounts list settings screen showing all connected accounts, default badge,
@@ -274,6 +281,7 @@ fun AccountDetailSettingsScreen(
     }
     var showRemoveDialog by remember { mutableStateOf(false) }
     var showNotificationChannelsDialog by remember { mutableStateOf(false) }
+    var showReconnectPasswordDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(state.pendingReauthRequest) {
         val req = state.pendingReauthRequest ?: return@LaunchedEffect
@@ -317,11 +325,39 @@ fun AccountDetailSettingsScreen(
         )
     }
 
+    if (showReconnectPasswordDialog && account != null) {
+        ReconnectPasswordDialog(
+            account = account,
+            isBusy = state.isBusy,
+            errorText = state.errorRes?.let { stringResource(it) } ?: state.error,
+            onClearError = viewModel::clearStatusAndError,
+            onConfirm = { password ->
+                viewModel.reconnectWithPassword(account, password) {
+                    showReconnectPasswordDialog = false
+                }
+            },
+            onOpenServers = {
+                showReconnectPasswordDialog = false
+                viewModel.clearStatusAndError()
+                onOpenServers(account.id)
+            },
+            onDismiss = {
+                showReconnectPasswordDialog = false
+                viewModel.clearStatusAndError()
+            },
+        )
+    }
+
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     val snackbarHostState = remember { SnackbarHostState() }
 
     SettingsFeedbackHost(
-        state = state,
+        state =
+            if (showReconnectPasswordDialog) {
+                state.copy(error = null, errorRes = null)
+            } else {
+                state
+            },
         snackbarHostState = snackbarHostState,
         onClearFeedback = viewModel::clearStatusAndError,
     )
@@ -396,13 +432,27 @@ fun AccountDetailSettingsScreen(
                                 color = MaterialTheme.colorScheme.onErrorContainer,
                             )
                             Text(
-                                text = stringResource(R.string.account_auth_expired_subtitle),
+                                text =
+                                    stringResource(
+                                        if (account.authentication == Authentication.PASSWORD) {
+                                            R.string.account_auth_expired_password_subtitle
+                                        } else {
+                                            R.string.account_auth_expired_subtitle
+                                        },
+                                    ),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onErrorContainer,
                             )
                         }
                         FilledTonalButton(
-                            onClick = { viewModel.beginReauthorize(account.id) },
+                            onClick = {
+                                if (account.authentication == Authentication.PASSWORD) {
+                                    viewModel.clearStatusAndError()
+                                    showReconnectPasswordDialog = true
+                                } else {
+                                    viewModel.beginReauthorize(account.id)
+                                }
+                            },
                             enabled = !state.isBusy,
                             shape = CircleShape,
                         ) {
@@ -788,6 +838,151 @@ internal fun AccountNotificationChannelsDialog(
         confirmButton = {
             StationeryDialogDismissButton(onClick = onDismiss) {
                 Text(stringResource(R.string.settings_close))
+            }
+        },
+    )
+}
+
+@Composable
+internal fun ReconnectPasswordDialog(
+    account: Account,
+    isBusy: Boolean,
+    errorText: String?,
+    onClearError: () -> Unit,
+    onConfirm: (String) -> Unit,
+    onOpenServers: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var password by rememberSaveable(account.id) { mutableStateOf("") }
+    var passwordVisible by rememberSaveable(account.id) { mutableStateOf(false) }
+
+    StationeryDialog(
+        onDismissRequest = {
+            if (!isBusy) onDismiss()
+        },
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = stringResource(R.string.account_reconnect_dialog_title),
+                    style = MaterialTheme.typography.headlineSmall,
+                )
+                Text(
+                    text = account.email,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md)) {
+                Text(
+                    text = stringResource(R.string.account_reconnect_dialog_subtitle),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                StationeryTextField(
+                    value = password,
+                    onValueChange = { updated ->
+                        password = updated
+                        if (errorText != null) {
+                            onClearError()
+                        }
+                    },
+                    label = { Text(stringResource(R.string.account_reconnect_password_label)) },
+                    singleLine = true,
+                    enabled = !isBusy,
+                    isError = errorText != null,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    obfuscationMode =
+                        if (passwordVisible) {
+                            TextObfuscationMode.Visible
+                        } else {
+                            TextObfuscationMode.Hidden
+                        },
+                    trailingIcon = {
+                        IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                            Icon(
+                                imageVector =
+                                    if (passwordVisible) {
+                                        Icons.Rounded.VisibilityOff
+                                    } else {
+                                        Icons.Rounded.Visibility
+                                    },
+                                contentDescription =
+                                    stringResource(
+                                        if (passwordVisible) {
+                                            R.string.account_hide_password_cd
+                                        } else {
+                                            R.string.account_show_password_cd
+                                        },
+                                    ),
+                            )
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (!errorText.isNullOrBlank()) {
+                    Surface(
+                        shape = MaterialTheme.shapes.medium,
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(OpenMailboxSpacing.sm),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ErrorOutline,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = errorText,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                            )
+                        }
+                    }
+                }
+                TextButton(
+                    onClick = onOpenServers,
+                    enabled = !isBusy,
+                    shape = CircleShape,
+                    contentPadding = PaddingValues(horizontal = OpenMailboxSpacing.sm, vertical = OpenMailboxSpacing.xs),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Dns,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(OpenMailboxSpacing.xs))
+                    Text(stringResource(R.string.account_reconnect_server_settings))
+                }
+            }
+        },
+        dismissButton = {
+            StationeryDialogDismissButton(
+                onClick = onDismiss,
+                enabled = !isBusy,
+            ) {
+                Text(stringResource(R.string.settings_cancel))
+            }
+        },
+        confirmButton = {
+            StationeryDialogConfirmButton(
+                onClick = { onConfirm(password) },
+                enabled = !isBusy && password.isNotBlank(),
+            ) {
+                if (isBusy) {
+                    ExpressiveLoadingIndicator(
+                        size = 18.dp,
+                        color = MaterialTheme.colorScheme.onPrimary,
+                    )
+                } else {
+                    Text(stringResource(R.string.account_badge_reconnect))
+                }
             }
         },
     )

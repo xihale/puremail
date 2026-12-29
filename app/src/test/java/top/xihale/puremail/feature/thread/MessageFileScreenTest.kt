@@ -4,11 +4,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -361,5 +363,79 @@ class MessageFileScreenTest {
 
         composeRule.onNodeWithText("Recovered EML").assertIsDisplayed()
         composeRule.onNodeWithText("Recovered body").assertIsDisplayed()
+    }
+
+    @Test
+    fun findBar_opensFromOverflowMenuCountsMatchesClearsQueryAndCloses() {
+        val saved =
+            SavedMessage(
+                subject = "Order Confirmation",
+                from = listOf(Address(name = "Billing", email = "billing@acme.io")),
+                to = listOf(Address(name = "Alex Chen", email = "alex@acme.io")),
+                cc = emptyList(),
+                date = 1_792_143_720_000L,
+                body =
+                    RenderedBody(
+                        text = "Receipt #1042 confirmed. Keep this receipt for your records.",
+                    ),
+            )
+        val repo = createRepository { saved }
+
+        composeRule.setContent {
+            PureMailTheme {
+                MessageFileScreen(
+                    mailRepository = repo,
+                    filePath = "/tmp/find-test.eml",
+                    onBack = {},
+                    onOpenAttachment = { _, _ -> },
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("More options").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Find in message").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        // Find bar replaces TopAppBar
+        composeRule.onNodeWithContentDescription("Close find").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Print").assertDoesNotExist()
+
+        // Enter query with 2 case-insensitive matches
+        composeRule.onNode(hasSetTextAction()).performTextInput("receipt")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("1/2").assertIsDisplayed()
+
+        // Step forward and wrap around
+        composeRule.onNodeWithContentDescription("Next match").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("2/2").assertIsDisplayed()
+
+        composeRule.onNodeWithContentDescription("Next match").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("1/2").assertIsDisplayed()
+
+        // Step backward wraps to last match
+        composeRule.onNodeWithContentDescription("Previous match").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("2/2").assertIsDisplayed()
+
+        // Clear query resets counter
+        composeRule.onNodeWithContentDescription("Clear search").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("2/2").assertDoesNotExist()
+        composeRule.onNodeWithText("Find in message").assertIsDisplayed()
+
+        // Zero-match query displays 0/0
+        composeRule.onNode(hasSetTextAction()).performTextInput("nonexistent")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("0/0").assertIsDisplayed()
+
+        // Closing find bar restores TopAppBar
+        composeRule.onNodeWithContentDescription("Close find").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("Close find").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("Print").assertIsDisplayed()
     }
 }

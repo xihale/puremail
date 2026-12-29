@@ -20,7 +20,6 @@ import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 import top.xihale.puremail.core.Account
 import top.xihale.puremail.core.Mailbox
-import top.xihale.puremail.core.MailboxRole
 import top.xihale.puremail.core.NewMessage
 import top.xihale.puremail.data.TimeFormatPreference
 import top.xihale.puremail.data.UserSettings
@@ -104,11 +103,7 @@ object PureMailWidgetObserver {
                             .map { Unit },
                         mailboxes
                             .map { list ->
-                                list
-                                    .asSequence()
-                                    .filter { it.role == MailboxRole.INBOX }
-                                    .map { it.id to it.unreadCount.coerceAtLeast(0) }
-                                    .toList()
+                                list.map { Triple(it.id, it.name, it.unreadCount.coerceAtLeast(0)) }
                             }.distinctUntilChanged()
                             .drop(1)
                             .map { Unit },

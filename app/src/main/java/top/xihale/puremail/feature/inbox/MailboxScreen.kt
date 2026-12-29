@@ -154,6 +154,7 @@ import top.xihale.puremail.feature.remind.RemindSheetMode
 import top.xihale.puremail.feature.thread.ThreadNavQueue
 import top.xihale.puremail.feature.thread.ThreadQueueItem
 import top.xihale.puremail.feature.thread.resolveTwoPaneAutoAdvance
+import top.xihale.puremail.navigation.RouteLaunchState
 import top.xihale.puremail.theme.LocalIs24HourClock
 import top.xihale.puremail.theme.LocalReduceMotion
 import top.xihale.puremail.theme.OpenMailboxSpacing
@@ -633,6 +634,12 @@ fun MailboxScreen(
             onClearDetail()
         }
         viewModel.selectScope(scope)
+    }
+    val pendingExternalScope by RouteLaunchState.pendingMailboxScope.collectAsStateWithLifecycle()
+    LaunchedEffect(pendingExternalScope) {
+        val targetScope = pendingExternalScope ?: return@LaunchedEffect
+        RouteLaunchState.pendingMailboxScope.value = null
+        selectScopeAndClearDetail(targetScope)
     }
     val selectCategoryAndClearDetail: (Category) -> Unit = { category ->
         if (category != uiState.selectedCategory) {

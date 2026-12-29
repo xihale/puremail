@@ -28,6 +28,7 @@ import top.xihale.puremail.core.SyncStatus
 import top.xihale.puremail.data.AccountIdentity
 import top.xihale.puremail.data.AutoAdvanceBehavior
 import top.xihale.puremail.data.BodyPrefetchPolicy
+import top.xihale.puremail.data.DefaultReplyAction
 import top.xihale.puremail.data.InboxDensity
 import top.xihale.puremail.data.MailDeliveryMode
 import top.xihale.puremail.data.MailRepository
@@ -312,6 +313,10 @@ class SettingsViewModel(
 
     fun setAutoAdvance(behavior: AutoAdvanceBehavior) {
         viewModelScope.launch { settingsRepository.setAutoAdvance(behavior) }
+    }
+
+    fun setDefaultReplyAction(action: DefaultReplyAction) {
+        viewModelScope.launch { settingsRepository.setDefaultReplyAction(action) }
     }
 
     fun setUndoSendDelaySeconds(seconds: Int) {
@@ -621,6 +626,55 @@ class SettingsViewModel(
             }.onFailure { err ->
                 Log.w(TAG, "Failed to complete reauthorization: ${err.message}", err)
                 val mapped = UserFacingErrorMapper.map(err, fallbackRes = R.string.settings_error_reauth)
+                transientState.update {
+                    it.copy(
+                        isBusy = false,
+                        error = null,
+                        errorRes = mapped.messageRes,
+                    )
+                }
+            }
+        }
+    }
+
+    fun reconnectWithPassword(
+        account: Account,
+        password: String,
+        onSuccess: () -> Unit = {},
+    ) {
+        if (password.isBlank() || transientState.value.isBusy || transientState.value.isTestingConnection) return
+        val servers =
+            ServerConfig(
+                imap = account.imap,
+                smtp = account.smtp,
+                username = account.username,
+                smtpUsername = account.smtpUsername,
+            )
+        viewModelScope.launch {
+            transientState.update {
+                it.copy(isBusy = true, error = null, errorRes = null, statusMessageRes = null, statusMessageArg = null)
+            }
+            runSuspendCatching {
+                mailRepository.updateServers(
+                    accountId = account.id,
+                    servers = servers,
+                    secret = password,
+                    smtpSecret = null,
+                )
+            }.onSuccess {
+                transientState.update {
+                    it.copy(
+                        isBusy = false,
+                        statusMessageRes = R.string.settings_status_account_reconnected,
+                        statusMessageArg = null,
+                        error = null,
+                        errorRes = null,
+                    )
+                }
+                onSuccess()
+            }.onFailure { err ->
+                Log.w(TAG, "Failed to reconnect password account: ${err.message}", err)
+                val mapped = UserFacingErrorMapper.map(err, fallbackRes = R.string.settings_error_reconnect_password)
                 transientState.update {
                     it.copy(
                         isBusy = false,

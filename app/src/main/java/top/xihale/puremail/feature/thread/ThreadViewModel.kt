@@ -1,6 +1,7 @@
 package top.xihale.puremail.feature.thread
 
 import android.util.Log
+import androidx.annotation.PluralsRes
 import androidx.annotation.StringRes
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
@@ -11,6 +12,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -83,6 +85,13 @@ sealed interface ThreadEvent {
         @StringRes val resId: Int,
         val categoryArg: Category? = null,
         val formatArg: String? = null,
+        val formatArgs: List<Any> = emptyList(),
+    ) : ThreadEvent
+
+    data class ShowPluralRes(
+        @PluralsRes val resId: Int,
+        val quantity: Int,
+        val formatArgs: List<Any> = emptyList(),
     ) : ThreadEvent
 
     data class ShareSourceFile(
@@ -206,6 +215,7 @@ data class ThreadUiState(
     val isLoading: Boolean = true,
     val isPreparingPrint: Boolean = false,
     val isExportingSource: Boolean = false,
+    val savingAllAttachmentsEmailIds: Set<String> = emptySet(),
     val errorMessage: String? = null,
     @StringRes val errorMessageRes: Int? = null,
     val activeSheet: ThreadSheet? = null,
@@ -252,6 +262,7 @@ class ThreadViewModel(
     private var expandAllJob: Job? = null
     private var printJob: Job? = null
     private var exportSourceJob: Job? = null
+    private val saveAllAttachmentsJobs = mutableMapOf<String, Job>()
     private var isPageActive: Boolean = initiallyActive
     private var hasMarkedReadForCurrentVisit: Boolean = false
     private var pendingPermanentDeletedMessage: String = "Deleted forever"
@@ -1312,6 +1323,128 @@ class ThreadViewModel(
                     _uiState.update { it.copy(isExportingSource = false) }
                 }
             }
+    }
+
+    fun saveAllAttachments(
+        emailId: String,
+        tempDirectory: String,
+        exportToDownloads: suspend (sourcePath: String, filename: String, mimeType: String) -> Result<String>,
+    ) {
+        if (saveAllAttachmentsJobs[emailId]?.isActive == true || emailId in _uiState.value.savingAllAttachmentsEmailIds) {
+            return
+        }
+        val attachments =
+            _uiState.value.bodies[emailId]
+                ?.attachments
+                .orEmpty()
+        if (attachments.isEmpty()) return
+
+        _uiState.update { state ->
+            state.copy(savingAllAttachmentsEmailIds = state.savingAllAttachmentsEmailIds + emailId)
+        }
+        val job =
+            viewModelScope.launch {
+                val runDir = File(tempDirectory, "${emailId}_${System.nanoTime()}")
+                val extractedFiles = mutableListOf<File>()
+                try {
+                    val outcome =
+                        runSuspendCatching {
+                            withContext(ioDispatcher) {
+                                runDir.mkdirs()
+                                val extractedResults =
+                                    mailRepository.saveAttachments(
+                                        emailId = emailId,
+                                        indices = attachments.map { it.index },
+                                        directory = runDir.absolutePath,
+                                    )
+                                extractedResults.forEach { res ->
+                                    res.path?.takeIf { it.isNotBlank() }?.let { extractedFiles += File(it) }
+                                }
+                                val resultsByIndex = extractedResults.associateBy { it.index }
+                                var savedCount = 0
+                                var failedCount = 0
+                                for (attachment in attachments) {
+                                    val result = resultsByIndex[attachment.index]
+                                    val extractedPath = result?.path
+                                    if (result == null || extractedPath.isNullOrBlank() || result.error != null) {
+                                        failedCount++
+                                        continue
+                                    }
+                                    val exported =
+                                        try {
+                                            exportToDownloads(
+                                                extractedPath,
+                                                attachment.filename,
+                                                attachment.mimeType,
+                                            )
+                                        } catch (cancelled: CancellationException) {
+                                            throw cancelled
+                                        } catch (err: Throwable) {
+                                            Result.failure(err)
+                                        }
+                                    exported
+                                        .onSuccess {
+                                            savedCount++
+                                        }.onFailure { err ->
+                                            Log.w(
+                                                TAG,
+                                                "Failed to save attachment ${attachment.filename} to Downloads: ${err.message}",
+                                                err,
+                                            )
+                                            failedCount++
+                                        }
+                                }
+                                savedCount to failedCount
+                            }
+                        }
+
+                    outcome
+                        .onSuccess { (savedCount, failedCount) ->
+                            when {
+                                savedCount > 0 && failedCount == 0 -> {
+                                    _events.tryEmit(
+                                        ThreadEvent.ShowPluralRes(
+                                            resId = R.plurals.attach_saved_all_to_downloads,
+                                            quantity = savedCount,
+                                            formatArgs = listOf(savedCount),
+                                        ),
+                                    )
+                                }
+
+                                savedCount > 0 && failedCount > 0 -> {
+                                    _events.tryEmit(
+                                        ThreadEvent.ShowPluralRes(
+                                            resId = R.plurals.attach_saved_all_partial,
+                                            quantity = savedCount,
+                                            formatArgs = listOf(savedCount, failedCount),
+                                        ),
+                                    )
+                                }
+
+                                else -> {
+                                    _events.tryEmit(
+                                        ThreadEvent.ShowMessageRes(
+                                            resId = R.string.attach_error_save_all_failed,
+                                        ),
+                                    )
+                                }
+                            }
+                        }.onFailure { err ->
+                            Log.w(TAG, "Batch attachment save failed for email $emailId: ${err.message}", err)
+                            emitError(err, R.string.attach_error_save_all_failed)
+                        }
+                } finally {
+                    withContext(NonCancellable + ioDispatcher) {
+                        extractedFiles.forEach { file -> runCatching { file.delete() } }
+                        runCatching { runDir.deleteRecursively() }
+                    }
+                    saveAllAttachmentsJobs.remove(emailId)
+                    _uiState.update { state ->
+                        state.copy(savingAllAttachmentsEmailIds = state.savingAllAttachmentsEmailIds - emailId)
+                    }
+                }
+            }
+        saveAllAttachmentsJobs[emailId] = job
     }
 
     fun printMessage(emailId: String) {

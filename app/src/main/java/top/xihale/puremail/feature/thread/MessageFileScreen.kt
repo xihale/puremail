@@ -2,6 +2,7 @@ package top.xihale.puremail.feature.thread
 
 import android.content.ActivityNotFoundException
 import android.util.Log
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.animateFloatAsState
@@ -22,8 +23,10 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -55,7 +58,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import top.xihale.puremail.R
 import top.xihale.puremail.core.Attachment
 import top.xihale.puremail.core.SavedMessage
@@ -80,6 +86,9 @@ import top.xihale.puremail.ui.icons.HideImage
 import top.xihale.puremail.ui.icons.Print
 import top.xihale.puremail.ui.motion.PureMailMotion
 import top.xihale.puremail.util.UserFacingErrorMapper
+import top.xihale.puremail.util.runSuspendCatching
+import top.xihale.puremail.util.saveToDownloads
+import java.io.File
 
 private sealed interface MessageFileUiState {
     data object Loading : MessageFileUiState
@@ -128,7 +137,13 @@ fun MessageFileScreen(
     var renderMode by remember(filePath) { mutableStateOf(HtmlRenderMode.CLEAN) }
     var showPlainTextFallback by remember(filePath) { mutableStateOf(false) }
     var overflowExpanded by remember(filePath) { mutableStateOf(false) }
+    var isSavingAllAttachments by remember(filePath) { mutableStateOf(false) }
     var retryCount by remember(filePath) { mutableIntStateOf(0) }
+    val findState = rememberMessageFindState(key = filePath, initialMessageOrder = listOf(filePath))
+
+    BackHandler(enabled = findState.isOpen) {
+        findState.close()
+    }
 
     LaunchedEffect(filePath, retryCount) {
         isLoading = true
@@ -163,99 +178,130 @@ fun MessageFileScreen(
         containerColor = MaterialTheme.colorScheme.surface,
         snackbarHost = { PureMailSnackbarHost(hostState = snackbarHostState) },
         topBar = {
-            TopAppBar(
-                scrollBehavior = scrollBehavior,
-                title = {
-                    Text(
-                        text = stringResource(R.string.thread_message_title),
-                        style = MaterialTheme.typography.titleLarge,
-                    )
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                            contentDescription = stringResource(R.string.thread_cd_back),
+            if (findState.isOpen) {
+                ThreadFindBar(
+                    query = findState.query,
+                    counterLabel = findState.counterLabel,
+                    hasMatches = findState.hasMatches,
+                    isZeroMatches = findState.isZeroMatches,
+                    onQueryChange = findState::updateQuery,
+                    onClearQuery = { findState.updateQuery("") },
+                    onPrevious = findState::previousMatch,
+                    onNext = findState::nextMatch,
+                    onClose = findState::close,
+                )
+            } else {
+                TopAppBar(
+                    scrollBehavior = scrollBehavior,
+                    title = {
+                        Text(
+                            text = stringResource(R.string.thread_message_title),
+                            style = MaterialTheme.typography.titleLarge,
                         )
-                    }
-                },
-                actions = {
-                    if (loadedMessage != null) {
-                        val hasHtml = !loadedMessage.body.html.isNullOrBlank()
-                        val hasRenderModeOption = hasHtml
-                        val hasPlainTextOption = hasHtml && loadedMessage.body.text.isNotBlank()
-                        val hasTranslateOption = loadedMessage.body.text.isNotBlank() || hasHtml
-                        val hasOverflowOptions = hasRenderModeOption || hasPlainTextOption || hasTranslateOption
-
-                        IconButton(
-                            onClick = {
-                                val printableSubject =
-                                    loadedMessage.subject.ifBlank {
-                                        resources.getString(R.string.thread_no_subject)
-                                    }
-                                val printableMessages =
-                                    listOf(
-                                        PrintableMessage(
-                                            subject = loadedMessage.subject,
-                                            from = loadedMessage.from,
-                                            to = loadedMessage.to,
-                                            cc = loadedMessage.cc,
-                                            receivedAt = loadedMessage.date?.toDouble() ?: 0.0,
-                                            htmlBody = loadedMessage.body.html,
-                                            textBody = loadedMessage.body.text,
-                                        ),
-                                    )
-                                printController.print(
-                                    jobTitle = printableSubject,
-                                    messages = printableMessages,
-                                    allowRemoteImages = allowRemoteImages,
-                                    timeFormat = settings.timeFormat,
-                                    is24HourSystem = is24HourSystem,
-                                )
-                            },
-                        ) {
+                    },
+                    navigationIcon = {
+                        IconButton(onClick = onBack) {
                             Icon(
-                                imageVector = Icons.Outlined.Print,
-                                contentDescription = stringResource(R.string.thread_menu_print),
+                                imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                                contentDescription = stringResource(R.string.thread_cd_back),
                             )
                         }
+                    },
+                    actions = {
+                        if (loadedMessage != null) {
+                            val hasHtml = !loadedMessage.body.html.isNullOrBlank()
+                            val hasFindOption = loadedMessage.body.text.isNotBlank() || hasHtml
+                            val hasRenderModeOption = hasHtml
+                            val hasPlainTextOption = hasHtml && loadedMessage.body.text.isNotBlank()
+                            val hasTranslateOption = loadedMessage.body.text.isNotBlank() || hasHtml
+                            val hasOverflowOptions =
+                                hasFindOption || hasRenderModeOption || hasPlainTextOption || hasTranslateOption
 
-                        if (hasOverflowOptions) {
-                            Box {
-                                IconButton(onClick = { overflowExpanded = true }) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.MoreVert,
-                                        contentDescription = stringResource(R.string.thread_cd_more_options),
+                            IconButton(
+                                onClick = {
+                                    val printableSubject =
+                                        loadedMessage.subject.ifBlank {
+                                            resources.getString(R.string.thread_no_subject)
+                                        }
+                                    val printableMessages =
+                                        listOf(
+                                            PrintableMessage(
+                                                subject = loadedMessage.subject,
+                                                from = loadedMessage.from,
+                                                to = loadedMessage.to,
+                                                cc = loadedMessage.cc,
+                                                receivedAt = loadedMessage.date?.toDouble() ?: 0.0,
+                                                htmlBody = loadedMessage.body.html,
+                                                textBody = loadedMessage.body.text,
+                                            ),
+                                        )
+                                    printController.print(
+                                        jobTitle = printableSubject,
+                                        messages = printableMessages,
+                                        allowRemoteImages = allowRemoteImages,
+                                        timeFormat = settings.timeFormat,
+                                        is24HourSystem = is24HourSystem,
                                     )
-                                }
-                                DropdownMenu(
-                                    expanded = overflowExpanded,
-                                    onDismissRequest = { overflowExpanded = false },
-                                ) {
-                                    MessageReaderMenuItems(
-                                        hasRenderModeOption = hasRenderModeOption,
-                                        hasPlainTextOption = hasPlainTextOption,
-                                        hasTranslateOption = hasTranslateOption,
-                                        renderMode = renderMode,
-                                        showPlainTextFallback = showPlainTextFallback,
-                                        subject = loadedMessage.subject,
-                                        bodyText = loadedMessage.body.text,
-                                        bodyHtml = loadedMessage.body.html,
-                                        onDismissMenu = { overflowExpanded = false },
-                                        onRenderModeChange = { renderMode = it },
-                                        onShowPlainTextFallbackChange = { showPlainTextFallback = it },
-                                    )
+                                },
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Print,
+                                    contentDescription = stringResource(R.string.thread_menu_print),
+                                )
+                            }
+
+                            if (hasOverflowOptions) {
+                                Box {
+                                    IconButton(onClick = { overflowExpanded = true }) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.MoreVert,
+                                            contentDescription = stringResource(R.string.thread_cd_more_options),
+                                        )
+                                    }
+                                    DropdownMenu(
+                                        expanded = overflowExpanded,
+                                        onDismissRequest = { overflowExpanded = false },
+                                    ) {
+                                        if (hasFindOption) {
+                                            DropdownMenuItem(
+                                                text = { Text(stringResource(R.string.thread_menu_find_in_message)) },
+                                                leadingIcon = {
+                                                    Icon(
+                                                        imageVector = Icons.Outlined.Search,
+                                                        contentDescription = null,
+                                                    )
+                                                },
+                                                onClick = {
+                                                    overflowExpanded = false
+                                                    findState.open()
+                                                },
+                                            )
+                                        }
+                                        MessageReaderMenuItems(
+                                            hasRenderModeOption = hasRenderModeOption,
+                                            hasPlainTextOption = hasPlainTextOption,
+                                            hasTranslateOption = hasTranslateOption,
+                                            renderMode = renderMode,
+                                            showPlainTextFallback = showPlainTextFallback,
+                                            subject = loadedMessage.subject,
+                                            bodyText = loadedMessage.body.text,
+                                            bodyHtml = loadedMessage.body.html,
+                                            onDismissMenu = { overflowExpanded = false },
+                                            onRenderModeChange = { renderMode = it },
+                                            onShowPlainTextFallbackChange = { showPlainTextFallback = it },
+                                        )
+                                    }
                                 }
                             }
                         }
-                    }
-                },
-                colors =
-                    TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                    ),
-            )
+                    },
+                    colors =
+                        TopAppBarDefaults.topAppBarColors(
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                        ),
+                )
+            }
         },
         modifier = modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
     ) { innerPadding ->
@@ -504,14 +550,49 @@ fun MessageFileScreen(
                                             }
                                         }
 
+                                        val activeFindQuery = if (findState.isOpen) findState.query else ""
+                                        val activeFindMatchIndex =
+                                            if (findState.isOpen) {
+                                                findState.activeMatchIndexFor(filePath)
+                                            } else {
+                                                -1
+                                            }
                                         if (
                                             !saved.body.html.isNullOrBlank() &&
                                             showPlainTextFallback &&
                                             saved.body.text.isNotBlank()
                                         ) {
+                                            val plainMatchCount =
+                                                remember(saved.body.text, activeFindQuery) {
+                                                    if (activeFindQuery.isBlank()) {
+                                                        0
+                                                    } else {
+                                                        findMatchRanges(saved.body.text, activeFindQuery).size
+                                                    }
+                                                }
+                                            LaunchedEffect(activeFindQuery, plainMatchCount) {
+                                                findState.updateMatchCount(filePath, plainMatchCount)
+                                            }
+                                            val highlightColors = rememberFindHighlightColors()
+                                            val highlightedPlainText =
+                                                remember(
+                                                    saved.body.text,
+                                                    activeFindQuery,
+                                                    activeFindMatchIndex,
+                                                    highlightColors,
+                                                ) {
+                                                    highlightMatches(
+                                                        text = saved.body.text,
+                                                        query = activeFindQuery,
+                                                        activeMatchIndex = activeFindMatchIndex,
+                                                        inactiveHighlightColor = highlightColors.inactiveBackground,
+                                                        activeHighlightColor = highlightColors.activeBackground,
+                                                        activeTextColor = highlightColors.activeText,
+                                                    )
+                                                }
                                             SelectionContainer(modifier = Modifier.fillMaxWidth()) {
                                                 Text(
-                                                    text = saved.body.text,
+                                                    text = highlightedPlainText,
                                                     style =
                                                         MaterialTheme.typography.bodyMedium.copy(
                                                             fontSize = 15.5.sp,
@@ -527,10 +608,114 @@ fun MessageFileScreen(
                                                 allowRemoteImages = allowRemoteImages,
                                                 renderMode = renderMode,
                                                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                                                findQuery = activeFindQuery,
+                                                activeMatchIndex = activeFindMatchIndex,
+                                                onFindMatchCountChanged = { count ->
+                                                    findState.updateMatchCount(filePath, count)
+                                                },
                                             )
                                         }
 
                                         if (saved.body.attachments.isNotEmpty()) {
+                                            if (saved.body.attachments.size >= 2) {
+                                                MessageAttachmentsHeader(
+                                                    attachments = saved.body.attachments,
+                                                    isSavingAll = isSavingAllAttachments,
+                                                    onSaveAll = {
+                                                        if (isSavingAllAttachments) return@MessageAttachmentsHeader
+                                                        isSavingAllAttachments = true
+                                                        val appContext = context.applicationContext
+                                                        val attachments = saved.body.attachments
+                                                        coroutineScope.launch {
+                                                            val runDir =
+                                                                File(
+                                                                    appContext.cacheDir,
+                                                                    "eml_attachments_bulk_save/${System.nanoTime()}",
+                                                                )
+                                                            val extractedFiles = mutableListOf<File>()
+                                                            try {
+                                                                val (savedCount, failedCount) =
+                                                                    withContext(Dispatchers.IO) {
+                                                                        runDir.mkdirs()
+                                                                        var savedTotal = 0
+                                                                        var failedTotal = 0
+                                                                        for (att in attachments) {
+                                                                            val extracted =
+                                                                                runSuspendCatching {
+                                                                                    mailRepository.saveAttachmentFromFile(
+                                                                                        path = filePath,
+                                                                                        index = att.index,
+                                                                                        directory = runDir.absolutePath,
+                                                                                    )
+                                                                                }
+                                                                            val extractedPath = extracted.getOrNull()
+                                                                            if (extractedPath.isNullOrBlank()) {
+                                                                                extracted.exceptionOrNull()?.let { err ->
+                                                                                    Log.w(
+                                                                                        MESSAGE_FILE_TAG,
+                                                                                        "Failed to extract .eml attachment ${att.filename}: ${err.message}",
+                                                                                        err,
+                                                                                    )
+                                                                                }
+                                                                                failedTotal++
+                                                                                continue
+                                                                            }
+                                                                            extractedFiles += File(extractedPath)
+                                                                            saveToDownloads(
+                                                                                context = appContext,
+                                                                                sourcePath = extractedPath,
+                                                                                filename = att.filename,
+                                                                                mimeType = att.mimeType,
+                                                                            ).onSuccess {
+                                                                                savedTotal++
+                                                                            }.onFailure { err ->
+                                                                                Log.w(
+                                                                                    MESSAGE_FILE_TAG,
+                                                                                    "Failed to save .eml attachment ${att.filename} to Downloads: ${err.message}",
+                                                                                    err,
+                                                                                )
+                                                                                failedTotal++
+                                                                            }
+                                                                        }
+                                                                        savedTotal to failedTotal
+                                                                    }
+                                                                val feedback =
+                                                                    when {
+                                                                        savedCount > 0 && failedCount == 0 -> {
+                                                                            resources.getQuantityString(
+                                                                                R.plurals.attach_saved_all_to_downloads,
+                                                                                savedCount,
+                                                                                savedCount,
+                                                                            )
+                                                                        }
+
+                                                                        savedCount > 0 && failedCount > 0 -> {
+                                                                            resources.getQuantityString(
+                                                                                R.plurals.attach_saved_all_partial,
+                                                                                savedCount,
+                                                                                savedCount,
+                                                                                failedCount,
+                                                                            )
+                                                                        }
+
+                                                                        else -> {
+                                                                            resources.getString(
+                                                                                R.string.attach_error_save_all_failed,
+                                                                            )
+                                                                        }
+                                                                    }
+                                                                snackbarHostState.showSnackbar(feedback)
+                                                            } finally {
+                                                                withContext(NonCancellable + Dispatchers.IO) {
+                                                                    extractedFiles.forEach { file -> runCatching { file.delete() } }
+                                                                    runCatching { runDir.deleteRecursively() }
+                                                                }
+                                                                isSavingAllAttachments = false
+                                                            }
+                                                        }
+                                                    },
+                                                )
+                                            }
                                             LazyRow(
                                                 horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
                                             ) {

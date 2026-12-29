@@ -90,6 +90,7 @@ import top.xihale.puremail.core.DeliveryMode
 import top.xihale.puremail.core.StreamRule
 import top.xihale.puremail.core.StreamScopeKind
 import top.xihale.puremail.data.AutoAdvanceBehavior
+import top.xihale.puremail.data.DefaultReplyAction
 import top.xihale.puremail.data.InboxDensity
 import top.xihale.puremail.data.MailDeliveryMode
 import top.xihale.puremail.data.MailRepository
@@ -157,6 +158,8 @@ import top.xihale.puremail.ui.icons.NotificationsActive
 import top.xihale.puremail.ui.icons.NotificationsOff
 import top.xihale.puremail.ui.icons.Palette
 import top.xihale.puremail.ui.icons.Quickreply
+import top.xihale.puremail.ui.icons.Reply
+import top.xihale.puremail.ui.icons.ReplyAll
 import top.xihale.puremail.ui.icons.Schedule
 import top.xihale.puremail.ui.icons.StarOutline
 import top.xihale.puremail.ui.icons.SwipeLeft
@@ -859,6 +862,7 @@ fun ReadingSettingsScreen(
     var pickingSwipeLeft by remember { mutableStateOf(false) }
     var pickingSwipeRight by remember { mutableStateOf(false) }
     var pickingAutoAdvance by remember { mutableStateOf(false) }
+    var pickingDefaultReplyAction by remember { mutableStateOf(false) }
     var pickingUndoSendDelay by remember { mutableStateOf(false) }
     var managingTrustedImageSenders by remember { mutableStateOf(false) }
 
@@ -894,6 +898,17 @@ fun ReadingSettingsScreen(
                 pickingAutoAdvance = false
             },
             onDismiss = { pickingAutoAdvance = false },
+        )
+    }
+
+    if (pickingDefaultReplyAction) {
+        DefaultReplyActionPickerDialog(
+            selected = settings.defaultReplyAction,
+            onSelect = { action ->
+                viewModel.setDefaultReplyAction(action)
+                pickingDefaultReplyAction = false
+            },
+            onDismiss = { pickingDefaultReplyAction = false },
         )
     }
 
@@ -1049,11 +1064,25 @@ fun ReadingSettingsScreen(
 
             SectionHeader(stringResource(R.string.settings_reading_section_sending))
             SectionCard(
-                itemCount = 2,
+                itemCount = 3,
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             ) { index ->
                 when (index) {
                     0 -> {
+                        SectionItem(
+                            title = stringResource(R.string.settings_reading_default_reply_action),
+                            subtitle = settings.defaultReplyAction.displayLabel(),
+                            icon =
+                                if (settings.defaultReplyAction == DefaultReplyAction.REPLY_ALL) {
+                                    Icons.AutoMirrored.Outlined.ReplyAll
+                                } else {
+                                    Icons.AutoMirrored.Outlined.Reply
+                                },
+                            onClick = { pickingDefaultReplyAction = true },
+                        )
+                    }
+
+                    1 -> {
                         SectionItem(
                             title = stringResource(R.string.settings_reading_undo_send),
                             subtitle = undoSendDelayLabel(settings.undoSendDelaySeconds),
@@ -1329,6 +1358,29 @@ private fun AutoAdvanceBehavior.displayLabel(): String =
         AutoAdvanceBehavior.NEWER -> stringResource(R.string.settings_auto_advance_newer)
         AutoAdvanceBehavior.OLDER -> stringResource(R.string.settings_auto_advance_older)
         AutoAdvanceBehavior.BACK_TO_LIST -> stringResource(R.string.settings_auto_advance_back_to_list)
+    }
+
+@Composable
+private fun DefaultReplyActionPickerDialog(
+    selected: DefaultReplyAction,
+    onSelect: (DefaultReplyAction) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    SingleChoicePickerDialog(
+        title = stringResource(R.string.settings_reading_default_reply_action_dialog),
+        options = DefaultReplyAction.entries,
+        selected = selected,
+        optionLabel = { action -> action.displayLabel() },
+        onSelect = onSelect,
+        onDismiss = onDismiss,
+    )
+}
+
+@Composable
+private fun DefaultReplyAction.displayLabel(): String =
+    when (this) {
+        DefaultReplyAction.REPLY -> stringResource(R.string.settings_default_reply_action_reply)
+        DefaultReplyAction.REPLY_ALL -> stringResource(R.string.settings_default_reply_action_reply_all)
     }
 
 private val UNDO_SEND_DELAY_OPTIONS = listOf(0, 5, 10, 20, 30)
