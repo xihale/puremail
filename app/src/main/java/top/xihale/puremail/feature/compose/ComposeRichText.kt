@@ -205,6 +205,19 @@ object ComposeRichText {
     internal val LINK_REGEX = Regex("""\[([^\]]+)\]\((https?://[^\s)]+)\)""")
     internal val NUMBERED_LINE_PREFIX_REGEX = Regex("""^(\d+)\. """)
 
+    internal fun numberedListPrefixLength(
+        text: CharSequence,
+        lineStart: Int,
+        lineEnd: Int,
+    ): Int {
+        var i = lineStart
+        while (i < lineEnd && text[i] in '0'..'9') {
+            i++
+        }
+        if (i == lineStart || i + 1 >= lineEnd) return 0
+        return if (text[i] == '.' && text[i + 1] == ' ') (i + 2) - lineStart else 0
+    }
+
     fun activeFormats(value: TextFieldValue): ActiveFormatState {
         val text = value.text
         val cursor = value.selection.min.coerceIn(0, text.length)
@@ -214,15 +227,29 @@ object ComposeRichText {
                 .let { if (it < 0 || cursor == 0) 0 else it + 1 }
         val lineEnd = text.indexOf('\n', lineStart).let { if (it < 0) text.length else it }
         val currentLine = text.substring(lineStart, lineEnd)
+        val lineCursor = cursor - lineStart
         val isBullet = currentLine.startsWith("- ")
-        val isNumbered = NUMBERED_LINE_PREFIX_REGEX.containsMatchIn(currentLine)
+        val isNumbered =
+            currentLine.isNotEmpty() &&
+                currentLine[0] in '0'..'9' &&
+                numberedListPrefixLength(currentLine, 0, currentLine.length) > 0
 
-        val isBoldItalic = isInsideBoldItalic(text, cursor)
-        val isBold = isBoldItalic || isInsideBold(text, cursor)
-        val isItalic = isBoldItalic || isInsideSingleAsterisk(text, cursor)
-        val isUnderline = isInsideDoubleCharDelimiter(text, cursor, '+', UNDERLINE_REGEX)
-        val isStrikethrough = isInsideDoubleCharDelimiter(text, cursor, '~', STRIKETHROUGH_REGEX)
-        val textColor = activeTextColor(text, cursor)
+        val hasAsterisk = currentLine.indexOf('*') >= 0
+        val isBoldItalic = hasAsterisk && isInsideBoldItalic(currentLine, lineCursor)
+        val isBold = isBoldItalic || (hasAsterisk && isInsideBold(currentLine, lineCursor))
+        val isItalic = isBoldItalic || (hasAsterisk && isInsideSingleAsterisk(currentLine, lineCursor))
+        val isUnderline =
+            currentLine.indexOf('+') >= 0 &&
+                isInsideDoubleCharDelimiter(currentLine, lineCursor, '+', UNDERLINE_REGEX)
+        val isStrikethrough =
+            currentLine.indexOf('~') >= 0 &&
+                isInsideDoubleCharDelimiter(currentLine, lineCursor, '~', STRIKETHROUGH_REGEX)
+        val textColor =
+            if (currentLine.indexOf('{') >= 0) {
+                activeTextColor(currentLine, lineCursor)
+            } else {
+                ComposeTextColor.DEFAULT
+            }
         return ActiveFormatState(
             isBold = isBold,
             isItalic = isItalic,
@@ -1979,6 +2006,11 @@ internal data class ComposeMarkdownSpan(
     val style: SpanStyle,
 )
 
+internal data class ComposeMarkdownTransformPlan(
+    val edits: List<ComposeMarkdownEdit>,
+    val spans: List<ComposeMarkdownSpan>,
+)
+
 internal data class ComposeMarkdownOutput(
     val text: String,
     val edits: List<ComposeMarkdownEdit>,
@@ -2025,11 +2057,11 @@ class ComposeMarkdownOutputTransformation(
     private val bulletStyle = SpanStyle(color = linkColor, fontWeight = FontWeight.Bold)
 
     override fun TextFieldBuffer.transformOutput() {
-        val output = computeOutput(originalText.toString())
-        for (edit in output.edits) {
+        val plan = computeTransformPlan(originalText.toString())
+        for (edit in plan.edits) {
             replace(edit.start, edit.end, edit.replacement)
         }
-        for (span in output.spans) {
+        for (span in plan.spans) {
             if (span.start < span.end) {
                 addStyle(span.style, span.start, span.end)
             }
@@ -2037,8 +2069,24 @@ class ComposeMarkdownOutputTransformation(
     }
 
     internal fun computeOutput(raw: String): ComposeMarkdownOutput {
+        val plan = computeTransformPlan(raw)
+        if (plan.edits.isEmpty()) {
+            return ComposeMarkdownOutput(raw, plan.edits, plan.spans)
+        }
+        val out = StringBuilder(raw)
+        for (edit in plan.edits) {
+            out.replace(edit.start, edit.end, edit.replacement)
+        }
+        return ComposeMarkdownOutput(
+            text = out.toString(),
+            edits = plan.edits,
+            spans = plan.spans,
+        )
+    }
+
+    internal fun computeTransformPlan(raw: String): ComposeMarkdownTransformPlan {
         if (raw.isEmpty()) {
-            return ComposeMarkdownOutput(raw, emptyList(), emptyList())
+            return EMPTY_PLAN
         }
 
         val hasAsterisk = raw.indexOf('*') >= 0
@@ -2047,9 +2095,9 @@ class ComposeMarkdownOutputTransformation(
         val hasBrace = raw.indexOf('{') >= 0
         val hasBracket = raw.indexOf('[') >= 0
         val hasBullet = raw.startsWith("- ") || raw.indexOf("\n- ") >= 0
-        val hasDotSpace = raw.indexOf(". ") >= 0
-        if (!hasAsterisk && !hasPlus && !hasTilde && !hasBrace && !hasBracket && !hasBullet && !hasDotSpace) {
-            return ComposeMarkdownOutput(raw, emptyList(), emptyList())
+        val hasNumbered = hasNumberedListLine(raw)
+        if (!hasAsterisk && !hasPlus && !hasTilde && !hasBrace && !hasBracket && !hasBullet && !hasNumbered) {
+            return EMPTY_PLAN
         }
 
         val boldItalicMatches = if (hasAsterisk) ComposeRichText.BOLD_ITALIC_REGEX.findAll(raw).toList() else emptyList()
@@ -2060,73 +2108,83 @@ class ComposeMarkdownOutputTransformation(
         val colorMatches = if (hasBrace) ComposeRichText.COLOR_REGEX.findAll(raw).toList() else emptyList()
         val linkMatches = if (hasBracket) ComposeRichText.LINK_REGEX.findAll(raw).toList() else emptyList()
 
-        val hidden = BooleanArray(raw.length)
+        val hasHiddenDelimiters =
+            boldItalicMatches.isNotEmpty() ||
+                boldMatches.isNotEmpty() ||
+                italicMatches.isNotEmpty() ||
+                underlineMatches.isNotEmpty() ||
+                strikeMatches.isNotEmpty() ||
+                colorMatches.isNotEmpty()
+
+        val hidden = if (hasHiddenDelimiters) BooleanArray(raw.length) else null
         val spans = mutableListOf<Triple<Int, Int, SpanStyle>>()
 
-        for (m in boldItalicMatches) {
-            val s = m.range.first
-            val e = m.range.last + 1
-            hidden[s] = true
-            hidden[s + 1] = true
-            hidden[s + 2] = true
-            hidden[e - 3] = true
-            hidden[e - 2] = true
-            hidden[e - 1] = true
-            spans.add(Triple(s + 3, e - 3, boldItalicStyle))
-        }
-        for (m in boldMatches) {
-            val s = m.range.first
-            val e = m.range.last + 1
-            if (!hidden[s] && !hidden[e - 1]) {
+        if (hidden != null) {
+            for (m in boldItalicMatches) {
+                val s = m.range.first
+                val e = m.range.last + 1
                 hidden[s] = true
                 hidden[s + 1] = true
+                hidden[s + 2] = true
+                hidden[e - 3] = true
                 hidden[e - 2] = true
                 hidden[e - 1] = true
-                spans.add(Triple(s + 2, e - 2, boldStyle))
+                spans.add(Triple(s + 3, e - 3, boldItalicStyle))
             }
-        }
-        for (m in italicMatches) {
-            val s = m.range.first
-            val e = m.range.last + 1
-            if (!hidden[s] && !hidden[e - 1]) {
-                hidden[s] = true
-                hidden[e - 1] = true
-                spans.add(Triple(s + 1, e - 1, italicStyle))
+            for (m in boldMatches) {
+                val s = m.range.first
+                val e = m.range.last + 1
+                if (!hidden[s] && !hidden[e - 1]) {
+                    hidden[s] = true
+                    hidden[s + 1] = true
+                    hidden[e - 2] = true
+                    hidden[e - 1] = true
+                    spans.add(Triple(s + 2, e - 2, boldStyle))
+                }
             }
-        }
-        for (m in underlineMatches) {
-            val s = m.range.first
-            val e = m.range.last + 1
-            if (!hidden[s] && !hidden[e - 1]) {
-                hidden[s] = true
-                hidden[s + 1] = true
-                hidden[e - 2] = true
-                hidden[e - 1] = true
-                spans.add(Triple(s + 2, e - 2, underlineStyle))
+            for (m in italicMatches) {
+                val s = m.range.first
+                val e = m.range.last + 1
+                if (!hidden[s] && !hidden[e - 1]) {
+                    hidden[s] = true
+                    hidden[e - 1] = true
+                    spans.add(Triple(s + 1, e - 1, italicStyle))
+                }
             }
-        }
-        for (m in strikeMatches) {
-            val s = m.range.first
-            val e = m.range.last + 1
-            if (!hidden[s] && !hidden[e - 1]) {
-                hidden[s] = true
-                hidden[s + 1] = true
-                hidden[e - 2] = true
-                hidden[e - 1] = true
-                spans.add(Triple(s + 2, e - 2, strikethroughStyle))
+            for (m in underlineMatches) {
+                val s = m.range.first
+                val e = m.range.last + 1
+                if (!hidden[s] && !hidden[e - 1]) {
+                    hidden[s] = true
+                    hidden[s + 1] = true
+                    hidden[e - 2] = true
+                    hidden[e - 1] = true
+                    spans.add(Triple(s + 2, e - 2, underlineStyle))
+                }
             }
-        }
-        for (m in colorMatches) {
-            val s = m.range.first
-            val e = m.range.last + 1
-            val contentGroup = m.groups[2] ?: continue
-            val cs = contentGroup.range.first
-            val ce = contentGroup.range.last + 1
-            for (i in s until cs) hidden[i] = true
-            for (i in ce until e) hidden[i] = true
-            val resolvedColor = ComposeTextColor.fromHex(m.groupValues[1])
-            if (resolvedColor != ComposeTextColor.DEFAULT && cs < ce) {
-                spans.add(Triple(cs, ce, SpanStyle(color = resolvedColor.swatchColor(isDarkTheme))))
+            for (m in strikeMatches) {
+                val s = m.range.first
+                val e = m.range.last + 1
+                if (!hidden[s] && !hidden[e - 1]) {
+                    hidden[s] = true
+                    hidden[s + 1] = true
+                    hidden[e - 2] = true
+                    hidden[e - 1] = true
+                    spans.add(Triple(s + 2, e - 2, strikethroughStyle))
+                }
+            }
+            for (m in colorMatches) {
+                val s = m.range.first
+                val e = m.range.last + 1
+                val contentGroup = m.groups[2] ?: continue
+                val cs = contentGroup.range.first
+                val ce = contentGroup.range.last + 1
+                for (i in s until cs) hidden[i] = true
+                for (i in ce until e) hidden[i] = true
+                val resolvedColor = ComposeTextColor.fromHex(m.groupValues[1])
+                if (resolvedColor != ComposeTextColor.DEFAULT && cs < ce) {
+                    spans.add(Triple(cs, ce, SpanStyle(color = resolvedColor.swatchColor(isDarkTheme))))
+                }
             }
         }
         for (m in linkMatches) {
@@ -2142,9 +2200,9 @@ class ComposeMarkdownOutputTransformation(
             }
         }
 
-        // Detect `- ` bullets and `1. ` numbered prefixes at line starts
-        val bulletIndices = if (hasBullet) mutableSetOf<Int>() else null
-        if (bulletIndices != null || hasDotSpace) {
+        // Detect `- ` bullets and `1. ` numbered prefixes at line starts without per-line substrings
+        val bulletIndices = if (hasBullet) ArrayList<Int>() else null
+        if (bulletIndices != null || hasNumbered) {
             var linePos = 0
             while (linePos < raw.length) {
                 val nextNl = raw.indexOf('\n', linePos)
@@ -2152,11 +2210,10 @@ class ComposeMarkdownOutputTransformation(
                 if (bulletIndices != null && raw.startsWith("- ", startIndex = linePos)) {
                     bulletIndices.add(linePos)
                     spans.add(Triple(linePos, linePos + 1, bulletStyle))
-                } else if (hasDotSpace) {
-                    val lineSlice = raw.substring(linePos, lineEnd)
-                    val numMatch = ComposeRichText.NUMBERED_LINE_PREFIX_REGEX.find(lineSlice)
-                    if (numMatch != null) {
-                        spans.add(Triple(linePos, linePos + numMatch.value.length - 1, bulletStyle))
+                } else if (hasNumbered) {
+                    val prefixLen = ComposeRichText.numberedListPrefixLength(raw, linePos, lineEnd)
+                    if (prefixLen > 0) {
+                        spans.add(Triple(linePos, linePos + prefixLen - 1, bulletStyle))
                     }
                 }
                 if (nextNl < 0) break
@@ -2164,43 +2221,59 @@ class ComposeMarkdownOutputTransformation(
             }
         }
 
-        // Build transformed string + offset map for span styles
-        val origToTrans = IntArray(raw.length + 1)
-        val out = StringBuilder(raw.length)
-        var tIdx = 0
-        for (i in raw.indices) {
-            origToTrans[i] = tIdx
-            if (!hidden[i]) {
-                out.append(if (bulletIndices != null && i in bulletIndices) '•' else raw[i])
-                tIdx++
+        val origToTrans: IntArray?
+        val transformedLength: Int
+        if (hidden != null) {
+            val map = IntArray(raw.length + 1)
+            var tIdx = 0
+            for (i in raw.indices) {
+                map[i] = tIdx
+                if (!hidden[i]) {
+                    tIdx++
+                }
             }
+            map[raw.length] = tIdx
+            origToTrans = map
+            transformedLength = tIdx
+        } else {
+            origToTrans = null
+            transformedLength = raw.length
         }
-        origToTrans[raw.length] = tIdx
 
-        val edits = ArrayList<ComposeMarkdownEdit>()
-        var runStart = -1
-        for (i in raw.indices) {
-            if (hidden[i]) {
-                if (runStart < 0) runStart = i
-            } else if (runStart >= 0) {
-                edits.add(ComposeMarkdownEdit(runStart, i, ""))
-                runStart = -1
+        val edits: List<ComposeMarkdownEdit> =
+            if (hidden == null && (bulletIndices == null || bulletIndices.isEmpty())) {
+                emptyList()
+            } else {
+                val editList = ArrayList<ComposeMarkdownEdit>()
+                if (hidden != null) {
+                    var runStart = -1
+                    for (i in raw.indices) {
+                        if (hidden[i]) {
+                            if (runStart < 0) runStart = i
+                        } else if (runStart >= 0) {
+                            editList.add(ComposeMarkdownEdit(runStart, i, ""))
+                            runStart = -1
+                        }
+                    }
+                    if (runStart >= 0) {
+                        editList.add(ComposeMarkdownEdit(runStart, raw.length, ""))
+                    }
+                }
+                if (bulletIndices != null) {
+                    for (pos in bulletIndices) {
+                        editList.add(ComposeMarkdownEdit(pos, pos + 1, "•"))
+                    }
+                }
+                editList.sortByDescending { it.start }
+                editList
             }
-        }
-        if (runStart >= 0) {
-            edits.add(ComposeMarkdownEdit(runStart, raw.length, ""))
-        }
-        if (bulletIndices != null) {
-            for (pos in bulletIndices) {
-                edits.add(ComposeMarkdownEdit(pos, pos + 1, "•"))
-            }
-        }
-        edits.sortByDescending { it.start }
 
-        val transformedSpans = ArrayList<ComposeMarkdownSpan>()
+        val transformedSpans = ArrayList<ComposeMarkdownSpan>(spans.size)
         for ((origStart, origEnd, style) in spans) {
-            val ts = origToTrans[origStart.coerceIn(0, raw.length)]
-            val te = origToTrans[origEnd.coerceIn(0, raw.length)]
+            val clampedStart = origStart.coerceIn(0, raw.length)
+            val clampedEnd = origEnd.coerceIn(0, raw.length)
+            val ts = origToTrans?.get(clampedStart) ?: clampedStart
+            val te = origToTrans?.get(clampedEnd) ?: clampedEnd
             if (ts < te) {
                 transformedSpans.add(ComposeMarkdownSpan(ts, te, style))
             }
@@ -2208,22 +2281,45 @@ class ComposeMarkdownOutputTransformation(
 
         // Dim any remaining unmatched `*` markers so empty `**` / `*` pairs stay unobtrusive
         if (hasAsterisk) {
-            var idx = 0
-            while (idx < raw.length) {
-                if (!hidden[idx] && raw[idx] == '*') {
-                    val ts = origToTrans[idx]
-                    if (ts < tIdx) {
+            var idx = raw.indexOf('*')
+            while (idx >= 0) {
+                if (hidden == null || !hidden[idx]) {
+                    val ts = origToTrans?.get(idx) ?: idx
+                    if (ts < transformedLength) {
                         transformedSpans.add(ComposeMarkdownSpan(ts, ts + 1, markerStyle))
                     }
                 }
-                idx++
+                idx = raw.indexOf('*', idx + 1)
             }
         }
 
-        return ComposeMarkdownOutput(
-            text = out.toString(),
+        return ComposeMarkdownTransformPlan(
             edits = edits,
             spans = transformedSpans,
         )
+    }
+
+    private fun hasNumberedListLine(raw: String): Boolean {
+        var linePos = 0
+        val len = raw.length
+        while (linePos < len) {
+            if (raw[linePos] in '0'..'9') {
+                var i = linePos + 1
+                while (i < len && raw[i] in '0'..'9') {
+                    i++
+                }
+                if (i + 1 < len && raw[i] == '.' && raw[i + 1] == ' ') {
+                    return true
+                }
+            }
+            val nextNl = raw.indexOf('\n', linePos)
+            if (nextNl < 0) break
+            linePos = nextNl + 1
+        }
+        return false
+    }
+
+    private companion object {
+        val EMPTY_PLAN = ComposeMarkdownTransformPlan(emptyList(), emptyList())
     }
 }
