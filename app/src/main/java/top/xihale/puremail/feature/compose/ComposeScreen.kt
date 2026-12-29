@@ -161,6 +161,7 @@ import top.xihale.puremail.ui.components.StationeryMinTouchTarget
 import top.xihale.puremail.ui.components.StationeryPaperCard
 import top.xihale.puremail.ui.components.StationeryPillButton
 import top.xihale.puremail.ui.components.StationeryTileShape
+import top.xihale.puremail.ui.components.editorialHairlineColor
 import top.xihale.puremail.ui.components.horizontalCutoutPadding
 import top.xihale.puremail.ui.components.rememberSyncedTextFieldState
 import top.xihale.puremail.ui.components.thingsPaperBorder
@@ -2351,7 +2352,7 @@ internal fun ContactsPermissionBanner(
         color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
         border =
             BorderStroke(
-                width = 1.dp,
+                width = 0.5.dp,
                 color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
             ),
         modifier = modifier.fillMaxWidth(),
@@ -2891,11 +2892,7 @@ internal fun InlineImageBlockCard(
         Surface(
             shape = RoundedCornerShape(16.dp),
             color = MaterialTheme.colorScheme.surfaceContainerLow,
-            border =
-                BorderStroke(
-                    width = 1.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
-                ),
+            border = thingsPaperBorder(),
             modifier = Modifier.fillMaxWidth(block.displaySize.widthFraction),
         ) {
             Box(modifier = Modifier.fillMaxWidth()) {
@@ -3026,11 +3023,7 @@ internal fun PendingInlineImageBlockCard(
         Surface(
             shape = RoundedCornerShape(16.dp),
             color = MaterialTheme.colorScheme.surfaceContainerLow,
-            border =
-                BorderStroke(
-                    width = 1.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
-                ),
+            border = thingsPaperBorder(),
             modifier = Modifier.fillMaxWidth(block.displaySize.widthFraction),
         ) {
             Box(
@@ -3156,7 +3149,8 @@ internal fun ComposeAccessoryBar(
                         },
                     )
                     HorizontalDivider(
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                        thickness = 0.5.dp,
+                        color = editorialHairlineColor(subtle = true),
                     )
                 }
             }
