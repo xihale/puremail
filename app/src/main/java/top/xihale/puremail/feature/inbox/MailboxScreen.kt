@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -194,7 +195,6 @@ import top.xihale.puremail.ui.icons.MarkEmailRead
 import top.xihale.puremail.ui.icons.MarkEmailUnread
 import top.xihale.puremail.ui.icons.PushPin
 import top.xihale.puremail.ui.icons.ReportGmailerrorred
-import top.xihale.puremail.ui.icons.Schedule
 import top.xihale.puremail.ui.icons.SelectAll
 import top.xihale.puremail.ui.icons.StarOutline
 import top.xihale.puremail.ui.motion.PureMailMotion
@@ -853,248 +853,16 @@ fun MailboxScreen(
                                 )
                             }
 
-                            val emptyableRole =
-                                currentMailbox?.role?.takeIf {
-                                    it == MailboxRole.TRASH || it == MailboxRole.JUNK
-                                }
-                            val showEmptyMailboxBanner =
-                                emptyableRole != null &&
-                                    !uiState.isLoading &&
-                                    !isFilterActive &&
-                                    (uiState.threads.isNotEmpty() || currentMailbox.totalCount > 0)
-                            AnimatedVisibility(
-                                visible = showEmptyMailboxBanner,
-                                enter = PureMailMotion.expandEnter(),
-                                exit = PureMailMotion.shrinkExit(),
-                            ) {
-                                val isTrash = emptyableRole == MailboxRole.TRASH
-                                Surface(
-                                    color = MaterialTheme.colorScheme.surfaceContainer,
-                                    shape = StationeryIconBadgeShape,
-                                    modifier =
-                                        Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = OpenMailboxSpacing.md, vertical = OpenMailboxSpacing.xs),
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        modifier =
-                                            Modifier
-                                                .fillMaxWidth()
-                                                .padding(
-                                                    start = OpenMailboxSpacing.md,
-                                                    end = OpenMailboxSpacing.xs,
-                                                    top = 4.dp,
-                                                    bottom = 4.dp,
-                                                ),
-                                    ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
-                                            modifier = Modifier.weight(1f),
-                                        ) {
-                                            Icon(
-                                                imageVector =
-                                                    if (isTrash) {
-                                                        Icons.Outlined.DeleteOutline
-                                                    } else {
-                                                        Icons.Outlined.ReportGmailerrorred
-                                                    },
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.size(18.dp),
-                                            )
-                                            Text(
-                                                text =
-                                                    stringResource(
-                                                        if (isTrash) {
-                                                            R.string.mailbox_empty_trash_banner_message
-                                                        } else {
-                                                            R.string.mailbox_empty_spam_banner_message
-                                                        },
-                                                    ),
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 2,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                        }
-                                        TextButton(
-                                            onClick = viewModel::openEmptyMailboxDialog,
-                                            enabled = !uiState.isEmptyingMailbox,
-                                        ) {
-                                            Text(
-                                                text =
-                                                    stringResource(
-                                                        when {
-                                                            uiState.isEmptyingMailbox -> R.string.mailbox_emptying_action
-                                                            isTrash -> R.string.mailbox_empty_trash_now_action
-                                                            else -> R.string.mailbox_empty_spam_now_action
-                                                        },
-                                                    ),
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color =
-                                                    if (uiState.isEmptyingMailbox) {
-                                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                                    } else {
-                                                        MaterialTheme.colorScheme.error
-                                                    },
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-
-                            AnimatedVisibility(
-                                visible = failedSendCount > 0,
-                                enter = PureMailMotion.expandEnter(),
-                                exit = PureMailMotion.shrinkExit(),
-                            ) {
-                                Surface(
-                                    color = MaterialTheme.colorScheme.errorContainer,
-                                    shape = StationeryIconBadgeShape,
-                                    modifier =
-                                        Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = OpenMailboxSpacing.md, vertical = OpenMailboxSpacing.xs),
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        modifier =
-                                            Modifier
-                                                .fillMaxWidth()
-                                                .padding(start = OpenMailboxSpacing.md, end = OpenMailboxSpacing.xs, top = 4.dp, bottom = 4.dp),
-                                    ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
-                                            modifier = Modifier.weight(1f),
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Outlined.ErrorOutline,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.onErrorContainer,
-                                                modifier = Modifier.size(18.dp),
-                                            )
-                                            Text(
-                                                text =
-                                                    if (failedSendCount == 1) {
-                                                        stringResource(R.string.inbox_send_failed_banner_single)
-                                                    } else {
-                                                        pluralStringResource(R.plurals.inbox_send_failed_banner_multiple, failedSendCount, failedSendCount)
-                                                    },
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = MaterialTheme.colorScheme.onErrorContainer,
-                                                maxLines = 2,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                        }
-                                        TextButton(
-                                            onClick = onOpenOutbox,
-                                        ) {
-                                            Text(
-                                                text = stringResource(R.string.inbox_send_failed_view_outbox),
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = MaterialTheme.colorScheme.onErrorContainer,
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-
-                            val scopedUnfetchedUnread =
-                                when (val scope = uiState.scope) {
-                                    is ThreadScope.Unified -> mailboxes.filter { it.role == MailboxRole.INBOX }.sumOf { it.remoteUnfetchedUnread }
-                                    is ThreadScope.Mailbox -> mailboxes.firstOrNull { it.id == scope.mailboxId && it.role == MailboxRole.INBOX }?.remoteUnfetchedUnread ?: 0
-                                    is ThreadScope.Snoozed -> 0
-                                }
-                            val showRemoteUnreadBanner =
-                                !uiState.isLoading &&
-                                    !isFilterActive &&
-                                    uiState.allVisibleThreads.isNotEmpty() &&
-                                    scopedUnfetchedUnread > 0
-                            AnimatedVisibility(
-                                visible = showRemoteUnreadBanner,
-                                enter = PureMailMotion.expandEnter(),
-                                exit = PureMailMotion.shrinkExit(),
-                            ) {
-                                Surface(
-                                    color = MaterialTheme.colorScheme.secondaryContainer,
-                                    shape = StationeryIconBadgeShape,
-                                    modifier =
-                                        Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = OpenMailboxSpacing.md, vertical = OpenMailboxSpacing.xs),
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        modifier =
-                                            Modifier
-                                                .fillMaxWidth()
-                                                .padding(start = OpenMailboxSpacing.md, end = OpenMailboxSpacing.xs, top = 4.dp, bottom = 4.dp),
-                                    ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
-                                            modifier = Modifier.weight(1f),
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Outlined.Inbox,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                                modifier = Modifier.size(16.dp),
-                                            )
-                                            Text(
-                                                text = pluralStringResource(R.plurals.inbox_remote_unread_banner, scopedUnfetchedUnread, scopedUnfetchedUnread),
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                        }
-                                        TextButton(
-                                            onClick = { viewModel.refresh() },
-                                            enabled = !uiState.isRefreshing,
-                                        ) {
-                                            Text(
-                                                text =
-                                                    stringResource(
-                                                        if (uiState.isRefreshing) R.string.drawer_sync_syncing else R.string.inbox_remote_unread_sync_action,
-                                                    ),
-                                                style = MaterialTheme.typography.labelMedium,
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-
-                            InboxSyncStatusBanner(
+                            MailboxStatusBannerSlot(
                                 viewModel = viewModel,
                                 isRefreshing = uiState.isRefreshing,
+                                isEmptyingMailbox = uiState.isEmptyingMailbox,
                                 onRetry = { viewModel.refresh() },
+                                onDismissInlineError = viewModel::clearError,
                                 onReconnectAccount = onReconnectAccount,
+                                onOpenOutbox = onOpenOutbox,
+                                onEmptyMailbox = viewModel::openEmptyMailboxDialog,
                             )
-
-                            AnimatedVisibility(
-                                visible = resolvedError != null && uiState.allVisibleThreads.isNotEmpty(),
-                                enter = PureMailMotion.expandEnter(),
-                                exit = PureMailMotion.shrinkExit(),
-                            ) {
-                                InlineErrorBanner(
-                                    message = resolvedError.orEmpty(),
-                                    onRetry = { viewModel.refresh() },
-                                    onDismiss = viewModel::clearError,
-                                    isRetrying = uiState.isRefreshing,
-                                    modifier =
-                                        Modifier.padding(
-                                            horizontal = OpenMailboxSpacing.md,
-                                            vertical = OpenMailboxSpacing.xs,
-                                        ),
-                                )
-                            }
 
                             PullToRefreshBox(
                                 isRefreshing = uiState.isRefreshing,
@@ -1781,39 +1549,34 @@ fun MailboxScreen(
                                                 onAction = viewModel::loadOlderExplicitly,
                                                 modifier = Modifier.fillMaxSize(),
                                             )
-                                        } else if (uiState.scope is ThreadScope.Snoozed && !isFilterActive) {
+                                        } else if (isFilterActive) {
                                             EmptyState(
-                                                icon = Icons.Outlined.Schedule,
-                                                title = stringResource(R.string.snoozed_empty_title),
-                                                subtitle = stringResource(R.string.snoozed_empty_subtitle),
+                                                icon = Icons.Outlined.Inbox,
+                                                title = stringResource(R.string.inbox_empty_filtered_title),
+                                                subtitle = stringResource(R.string.inbox_empty_filtered_subtitle),
+                                                actionLabel = stringResource(R.string.inbox_clear_filters),
+                                                onAction = viewModel::clearFilter,
                                                 modifier = Modifier.fillMaxSize(),
                                             )
                                         } else {
+                                            val emptySpec =
+                                                resolveMailboxEmptyState(
+                                                    scope = uiState.scope,
+                                                    mailboxRole = currentMailbox?.role,
+                                                    mailboxName = currentMailbox?.name,
+                                                )
+                                            val emptyTitle =
+                                                emptySpec.folderDisplayName?.let { name ->
+                                                    stringResource(emptySpec.titleRes, name)
+                                                } ?: stringResource(emptySpec.titleRes)
+                                            val emptySubtitle =
+                                                emptySpec.folderDisplayName?.let { name ->
+                                                    stringResource(emptySpec.subtitleRes, name)
+                                                } ?: stringResource(emptySpec.subtitleRes)
                                             EmptyState(
-                                                icon = Icons.Outlined.Inbox,
-                                                title =
-                                                    stringResource(
-                                                        if (isFilterActive) {
-                                                            R.string.inbox_empty_filtered_title
-                                                        } else {
-                                                            R.string.inbox_empty_title
-                                                        },
-                                                    ),
-                                                subtitle =
-                                                    stringResource(
-                                                        if (isFilterActive) {
-                                                            R.string.inbox_empty_filtered_subtitle
-                                                        } else {
-                                                            R.string.inbox_empty_subtitle
-                                                        },
-                                                    ),
-                                                actionLabel =
-                                                    if (isFilterActive) {
-                                                        stringResource(R.string.inbox_clear_filters)
-                                                    } else {
-                                                        null
-                                                    },
-                                                onAction = if (isFilterActive) viewModel::clearFilter else null,
+                                                icon = emptySpec.icon,
+                                                title = emptyTitle,
+                                                subtitle = emptySubtitle,
                                                 modifier = Modifier.fillMaxSize(),
                                             )
                                         }
@@ -2461,124 +2224,245 @@ private fun MailboxDrawerHost(
 }
 
 /**
- * Isolates [MailboxViewModel.inboxSyncBannerState] collection so background sync ticks
- * never recompose [MailboxScreen] or the inbox thread list.
+ * Single priority status banner slot above [PullToRefreshBox].
+ *
+ * Isolates [MailboxViewModel.mailboxBannerState] collection so background sync updates
+ * never recompose [MailboxScreen] or the thread list, and guarantees at most one banner
+ * is displayed at a time with smooth [PureMailMotion] transitions honoring [LocalReduceMotion].
  */
 @Composable
-private fun InboxSyncStatusBanner(
+private fun MailboxStatusBannerSlot(
     viewModel: MailboxViewModel,
     isRefreshing: Boolean,
+    isEmptyingMailbox: Boolean,
     onRetry: () -> Unit,
+    onDismissInlineError: () -> Unit,
     onReconnectAccount: (String) -> Unit,
+    onOpenOutbox: () -> Unit,
+    onEmptyMailbox: () -> Unit,
 ) {
-    val bannerState by viewModel.inboxSyncBannerState.collectAsStateWithLifecycle()
-    var lastVisibleState by remember { mutableStateOf<InboxSyncBannerState?>(null) }
-    if (bannerState !is InboxSyncBannerState.None) {
+    val bannerState by viewModel.mailboxBannerState.collectAsStateWithLifecycle()
+    var lastVisibleState by remember { mutableStateOf<MailboxBannerState?>(null) }
+    if (bannerState !is MailboxBannerState.None) {
         lastVisibleState = bannerState
     }
 
     AnimatedVisibility(
-        visible = bannerState !is InboxSyncBannerState.None,
+        visible = bannerState !is MailboxBannerState.None,
         enter = PureMailMotion.expandEnter(),
         exit = PureMailMotion.shrinkExit(),
     ) {
         val displayed = lastVisibleState ?: return@AnimatedVisibility
-        val isOffline = displayed is InboxSyncBannerState.Offline
-        val containerColor =
-            if (isOffline) {
-                MaterialTheme.colorScheme.surfaceContainerHigh
-            } else {
-                MaterialTheme.colorScheme.errorContainer
-            }
-        val contentColor =
-            if (isOffline) {
-                MaterialTheme.colorScheme.onSurfaceVariant
-            } else {
-                MaterialTheme.colorScheme.onErrorContainer
-            }
-        val actionColor =
-            if (isOffline) {
-                MaterialTheme.colorScheme.primary
-            } else {
-                MaterialTheme.colorScheme.error
-            }
-        val icon = if (isOffline) Icons.Outlined.CloudOff else Icons.Outlined.ErrorOutline
-        val message =
-            when (displayed) {
-                is InboxSyncBannerState.AuthRequired -> stringResource(R.string.inbox_sync_banner_auth_required)
-                is InboxSyncBannerState.SyncError -> stringResource(displayed.messageRes)
-                InboxSyncBannerState.Offline -> stringResource(R.string.inbox_sync_banner_offline)
-                InboxSyncBannerState.None -> ""
-            }
-        val actionLabel =
-            when (displayed) {
-                is InboxSyncBannerState.AuthRequired -> {
-                    stringResource(R.string.inbox_sync_banner_reconnect)
-                }
-
-                is InboxSyncBannerState.SyncError, InboxSyncBannerState.Offline -> {
-                    stringResource(
-                        if (isRefreshing) R.string.drawer_sync_syncing else R.string.thread_retry,
+        val effectsSpec = PureMailMotion.fastEffectsSpec<Float>()
+        AnimatedContent(
+            targetState = displayed,
+            transitionSpec = { fadeIn(effectsSpec) togetherWith fadeOut(effectsSpec) },
+            contentKey = { it::class },
+            label = "mailbox_status_banner_slot",
+        ) { state ->
+            when (state) {
+                is MailboxBannerState.InlineError -> {
+                    val resolvedMessage =
+                        state.message?.takeIf { it.isNotBlank() }
+                            ?: state.messageRes?.let { stringResource(it) }
+                            ?: ""
+                    InlineErrorBanner(
+                        message = resolvedMessage,
+                        onRetry = onRetry,
+                        onDismiss = onDismissInlineError,
+                        isRetrying = isRefreshing,
+                        modifier =
+                            Modifier.padding(
+                                horizontal = OpenMailboxSpacing.md,
+                                vertical = OpenMailboxSpacing.xs,
+                            ),
                     )
                 }
 
-                InboxSyncBannerState.None -> {
-                    ""
+                is MailboxBannerState.AuthRequired -> {
+                    MailboxStatusBannerCard(
+                        containerColor = MaterialTheme.colorScheme.errorContainer,
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                        actionColor = MaterialTheme.colorScheme.error,
+                        icon = Icons.Outlined.ErrorOutline,
+                        message = stringResource(R.string.inbox_sync_banner_auth_required),
+                        actionLabel = stringResource(R.string.inbox_sync_banner_reconnect),
+                        actionEnabled = true,
+                        onAction = { onReconnectAccount(state.accountId) },
+                    )
+                }
+
+                is MailboxBannerState.FailedSend -> {
+                    MailboxStatusBannerCard(
+                        containerColor = MaterialTheme.colorScheme.errorContainer,
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                        actionColor = MaterialTheme.colorScheme.onErrorContainer,
+                        icon = Icons.Outlined.ErrorOutline,
+                        message =
+                            if (state.count == 1) {
+                                stringResource(R.string.inbox_send_failed_banner_single)
+                            } else {
+                                pluralStringResource(R.plurals.inbox_send_failed_banner_multiple, state.count, state.count)
+                            },
+                        actionLabel = stringResource(R.string.inbox_send_failed_view_outbox),
+                        actionEnabled = true,
+                        maxLines = 2,
+                        onAction = onOpenOutbox,
+                    )
+                }
+
+                is MailboxBannerState.SyncError -> {
+                    MailboxStatusBannerCard(
+                        containerColor = MaterialTheme.colorScheme.errorContainer,
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                        actionColor = MaterialTheme.colorScheme.error,
+                        icon = Icons.Outlined.ErrorOutline,
+                        message = stringResource(state.messageRes),
+                        actionLabel =
+                            stringResource(
+                                if (isRefreshing) R.string.drawer_sync_syncing else R.string.thread_retry,
+                            ),
+                        actionEnabled = !isRefreshing,
+                        onAction = onRetry,
+                    )
+                }
+
+                MailboxBannerState.Offline -> {
+                    MailboxStatusBannerCard(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        actionColor = MaterialTheme.colorScheme.primary,
+                        icon = Icons.Outlined.CloudOff,
+                        message = stringResource(R.string.inbox_sync_banner_offline),
+                        actionLabel =
+                            stringResource(
+                                if (isRefreshing) R.string.drawer_sync_syncing else R.string.thread_retry,
+                            ),
+                        actionEnabled = !isRefreshing,
+                        onAction = onRetry,
+                    )
+                }
+
+                is MailboxBannerState.EmptyMailboxAction -> {
+                    val isTrash = state.role == MailboxRole.TRASH
+                    MailboxStatusBannerCard(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        actionColor =
+                            if (isEmptyingMailbox) {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            } else {
+                                MaterialTheme.colorScheme.error
+                            },
+                        icon =
+                            if (isTrash) {
+                                Icons.Outlined.DeleteOutline
+                            } else {
+                                Icons.Outlined.ReportGmailerrorred
+                            },
+                        message =
+                            stringResource(
+                                if (isTrash) {
+                                    R.string.mailbox_empty_trash_banner_message
+                                } else {
+                                    R.string.mailbox_empty_spam_banner_message
+                                },
+                            ),
+                        actionLabel =
+                            stringResource(
+                                when {
+                                    isEmptyingMailbox -> R.string.mailbox_emptying_action
+                                    isTrash -> R.string.mailbox_empty_trash_now_action
+                                    else -> R.string.mailbox_empty_spam_now_action
+                                },
+                            ),
+                        actionEnabled = !isEmptyingMailbox,
+                        maxLines = 2,
+                        onAction = onEmptyMailbox,
+                    )
+                }
+
+                is MailboxBannerState.RemoteUnread -> {
+                    MailboxStatusBannerCard(
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        actionColor = MaterialTheme.colorScheme.primary,
+                        icon = Icons.Outlined.Inbox,
+                        message = pluralStringResource(R.plurals.inbox_remote_unread_banner, state.count, state.count),
+                        actionLabel =
+                            stringResource(
+                                if (isRefreshing) R.string.drawer_sync_syncing else R.string.inbox_remote_unread_sync_action,
+                            ),
+                        actionEnabled = !isRefreshing,
+                        onAction = onRetry,
+                    )
+                }
+
+                MailboxBannerState.None -> {
+                    Unit
                 }
             }
-        val actionEnabled = displayed is InboxSyncBannerState.AuthRequired || !isRefreshing
-        val onAction: () -> Unit =
-            when (displayed) {
-                is InboxSyncBannerState.AuthRequired -> ({ onReconnectAccount(displayed.accountId) })
-                is InboxSyncBannerState.SyncError, InboxSyncBannerState.Offline -> onRetry
-                InboxSyncBannerState.None -> ({})
-            }
+        }
+    }
+}
 
-        Surface(
-            color = containerColor,
-            shape = StationeryIconBadgeShape,
+@Composable
+private fun MailboxStatusBannerCard(
+    containerColor: Color,
+    contentColor: Color,
+    actionColor: Color,
+    icon: ImageVector,
+    message: String,
+    actionLabel: String,
+    actionEnabled: Boolean,
+    onAction: () -> Unit,
+    maxLines: Int = 1,
+) {
+    Surface(
+        color = containerColor,
+        shape = StationeryIconBadgeShape,
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = OpenMailboxSpacing.md, vertical = OpenMailboxSpacing.xs),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = OpenMailboxSpacing.md, vertical = OpenMailboxSpacing.xs),
+                    .padding(start = OpenMailboxSpacing.md, end = OpenMailboxSpacing.xs, top = 4.dp, bottom = 4.dp),
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(start = OpenMailboxSpacing.md, end = OpenMailboxSpacing.xs, top = 4.dp, bottom = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+                modifier = Modifier.weight(1f),
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = contentColor,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Text(
-                        text = message,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = contentColor,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                TextButton(
-                    onClick = onAction,
-                    enabled = actionEnabled,
-                    colors = ButtonDefaults.textButtonColors(contentColor = actionColor),
-                ) {
-                    Text(
-                        text = actionLabel,
-                        style = MaterialTheme.typography.labelMedium,
-                    )
-                }
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = contentColor,
+                    modifier = Modifier.size(18.dp),
+                )
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = contentColor,
+                    maxLines = maxLines,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            TextButton(
+                onClick = onAction,
+                enabled = actionEnabled,
+                colors = ButtonDefaults.textButtonColors(contentColor = actionColor),
+                modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
+            ) {
+                Text(
+                    text = actionLabel,
+                    style = MaterialTheme.typography.labelMedium,
+                )
             }
         }
     }

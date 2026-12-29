@@ -19,6 +19,7 @@ import top.xihale.puremail.core.Category
 import top.xihale.puremail.core.CoreEvent
 import top.xihale.puremail.core.DeliveryMode
 import top.xihale.puremail.core.Destination
+import top.xihale.puremail.core.Draft
 import top.xihale.puremail.core.EmailMove
 import top.xihale.puremail.core.EmailSummary
 import top.xihale.puremail.core.FakeMailCoreGateway
@@ -29,6 +30,7 @@ import top.xihale.puremail.core.MailCoreException
 import top.xihale.puremail.core.MailCoreGateway
 import top.xihale.puremail.core.Mailbox
 import top.xihale.puremail.core.MailboxRole
+import top.xihale.puremail.core.OutboxStatus
 import top.xihale.puremail.core.Relocation
 import top.xihale.puremail.core.ReminderKind
 import top.xihale.puremail.core.StreamScopeKind

@@ -1,7 +1,6 @@
 package top.xihale.puremail.feature.settings
 
 import android.content.res.Resources
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,6 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -27,6 +27,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -65,13 +66,18 @@ import top.xihale.puremail.core.InboxRule
 import top.xihale.puremail.core.InboxRuleAction
 import top.xihale.puremail.core.InboxRuleCondition
 import top.xihale.puremail.core.InboxRuleMatchMode
+import top.xihale.puremail.core.InboxRuleRunResult
 import top.xihale.puremail.core.Mailbox
 import top.xihale.puremail.data.MailRepository
+import top.xihale.puremail.feature.mailboxes.mailboxHierarchicalDisplayName
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.AdaptiveCenteredBox
 import top.xihale.puremail.ui.components.AdaptiveFormMaxWidth
 import top.xihale.puremail.ui.components.EmptyState
 import top.xihale.puremail.ui.components.PureMailSnackbarHost
+import top.xihale.puremail.ui.components.StationeryMinTouchTarget
+import top.xihale.puremail.ui.components.StationeryPaperCard
+import top.xihale.puremail.ui.components.thingsPaperShadowElevation
 import top.xihale.puremail.ui.icons.DragIndicator
 import top.xihale.puremail.ui.icons.Tune
 import top.xihale.puremail.ui.icons.WarningAmber
@@ -89,6 +95,7 @@ fun InboxRulesSettingsScreen(
     onCreateRule: () -> Unit,
     onEditRule: (ruleId: String) -> Unit,
     modifier: Modifier = Modifier,
+    onShowRunResult: ((InboxRuleRunResult) -> Unit)? = null,
     viewModel: InboxRulesViewModel =
         viewModel(factory = InboxRulesViewModel.factory(mailRepository)),
 ) {
@@ -107,8 +114,25 @@ fun InboxRulesSettingsScreen(
         }
     }
 
+    LaunchedEffect(viewModel) {
+        viewModel.reorderFailedEvents.collect {
+            if (draggingRuleId == null) {
+                localRules = viewModel.uiState.value.rules
+            }
+        }
+    }
+
+    LaunchedEffect(viewModel, snackbarHostState) {
+        viewModel.errors.collect { error ->
+            snackbarHostState.currentSnackbarData?.dismiss()
+            snackbarHostState.showSnackbar(
+                message = error.resolve(resources),
+                duration = SnackbarDuration.Short,
+            )
+        }
+    }
+
     val mailboxesById = remember(state.mailboxes) { state.mailboxes.associateBy { it.id } }
-    val availableMailboxIds = remember(mailboxesById) { mailboxesById.keys }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -136,13 +160,18 @@ fun InboxRulesSettingsScreen(
                         onClick = {
                             scope.launch {
                                 viewModel.runAllRules().onSuccess { result ->
-                                    showInboxRuleRunResultSnackbar(
-                                        scope = scope,
-                                        snackbarHostState = snackbarHostState,
-                                        resources = resources,
-                                        result = result,
-                                        onUndo = viewModel::undoRuleRun,
-                                    )
+                                    if (onShowRunResult != null) {
+                                        onShowRunResult(result)
+                                    } else {
+                                        showInboxRuleRunResultSnackbar(
+                                            scope = scope,
+                                            snackbarHostState = snackbarHostState,
+                                            resources = resources,
+                                            result = result,
+                                            onUndo = viewModel::undoRuleRun,
+                                            showUndoErrorSnackbar = false,
+                                        )
+                                    }
                                 }
                             }
                         },
@@ -246,7 +275,11 @@ fun InboxRulesSettingsScreen(
                         key = { _, rule -> rule.id },
                     ) { index, rule ->
                         val isDragging = draggingRuleId == rule.id
-                        val hasMissingFolder = rule.hasMissingTargetFolder(availableMailboxIds)
+                        val hasMissingFolder =
+                            rule.hasMissingTargetFolder(
+                                mailboxesById = mailboxesById,
+                                accountCount = state.accounts.size,
+                            )
                         val conditionSummary = formatRuleConditionsSummary(rule, resources)
                         val actionSummary = formatRuleActionsSummary(rule, mailboxesById, resources)
 
@@ -318,7 +351,7 @@ fun InboxRulesSettingsScreen(
 }
 
 @Composable
-private fun InboxRuleCard(
+internal fun InboxRuleCard(
     rule: InboxRule,
     conditionSummary: String,
     actionSummary: String,
@@ -335,12 +368,9 @@ private fun InboxRuleCard(
     val toggleDescription = stringResource(R.string.inbox_rules_toggle_description, rule.name)
     val reorderDescription = stringResource(R.string.inbox_rules_reorder_handle)
 
-    Surface(
+    StationeryPaperCard(
         onClick = onClick,
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceVariant),
-        shadowElevation = if (isDragging) 6.dp else 1.dp,
+        shadowElevation = if (isDragging) 6.dp else thingsPaperShadowElevation(),
         modifier =
             Modifier
                 .fillMaxWidth()
@@ -355,15 +385,20 @@ private fun InboxRuleCard(
                 },
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
-            verticalAlignment = Alignment.Top,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = 4.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Box(
                 modifier =
                     Modifier
-                        .padding(top = 2.dp)
-                        .semantics { contentDescription = reorderDescription }
+                        .sizeIn(
+                            minWidth = StationeryMinTouchTarget,
+                            minHeight = StationeryMinTouchTarget,
+                        ).semantics { contentDescription = reorderDescription }
                         .pointerInput(rule.id) {
                             detectDragGesturesAfterLongPress(
                                 onDragStart = { onDragStart() },
@@ -375,6 +410,7 @@ private fun InboxRuleCard(
                                 },
                             )
                         },
+                contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     imageVector = Icons.Rounded.DragIndicator,
@@ -491,8 +527,9 @@ internal fun formatRuleActionsSummary(
             for (action in rule.actions) {
                 when (action) {
                     is InboxRuleAction.MoveToFolder -> {
-                        val folderName = mailboxesById[action.mailboxId]?.name
-                        if (folderName != null) {
+                        val mailbox = mailboxesById[action.mailboxId]
+                        if (mailbox != null) {
+                            val folderName = mailboxHierarchicalDisplayName(mailbox, mailboxesById, resources)
                             add(resources.getString(R.string.inbox_rules_action_move_to, folderName))
                         } else {
                             add(resources.getString(R.string.inbox_rules_action_move_to_missing))
