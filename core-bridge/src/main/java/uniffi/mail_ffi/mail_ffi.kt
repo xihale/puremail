@@ -827,6 +827,8 @@ external fun uniffi_mail_ffi_checksum_method_mailcore_save_attachment_from_file(
 ): Int
 external fun uniffi_mail_ffi_checksum_method_mailcore_save_attachments(
 ): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_save_attachments_from_file(
+): Int
 external fun uniffi_mail_ffi_checksum_method_mailcore_save_draft(
 ): Int
 external fun uniffi_mail_ffi_checksum_method_mailcore_save_source(
@@ -1107,6 +1109,8 @@ external fun uniffi_mail_ffi_fn_method_mailcore_save_attachment(`ptr`: Long,`ema
 external fun uniffi_mail_ffi_fn_method_mailcore_save_attachment_from_file(`ptr`: Long,`path`: RustBuffer.ByValue,`index`: Int,`directory`: RustBuffer.ByValue,
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_save_attachments(`ptr`: Long,`emailId`: RustBuffer.ByValue,`indices`: RustBuffer.ByValue,`directory`: RustBuffer.ByValue,
+): Long
+external fun uniffi_mail_ffi_fn_method_mailcore_save_attachments_from_file(`ptr`: Long,`path`: RustBuffer.ByValue,`indices`: RustBuffer.ByValue,`directory`: RustBuffer.ByValue,
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_save_draft(`ptr`: Long,`draft`: RustBuffer.ByValue,
 ): Long
@@ -1558,6 +1562,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_save_attachments() != 30869) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_mail_ffi_checksum_method_mailcore_save_attachments_from_file() != 40019) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_save_draft() != 14425) {
@@ -2705,6 +2712,8 @@ public interface MailCoreInterface {
     suspend fun `saveAttachmentFromFile`(`path`: kotlin.String, `index`: kotlin.UInt, `directory`: kotlin.String): kotlin.String
     
     suspend fun `saveAttachments`(`emailId`: kotlin.String, `indices`: List<kotlin.UInt>, `directory`: kotlin.String): List<SavedAttachmentResult>
+    
+    suspend fun `saveAttachmentsFromFile`(`path`: kotlin.String, `indices`: List<kotlin.UInt>, `directory`: kotlin.String): List<SavedAttachmentResult>
     
     suspend fun `saveDraft`(`draft`: Draft)
     
@@ -4527,6 +4536,27 @@ open class MailCore: Disposable, AutoCloseable, MailCoreInterface
             UniffiLib.uniffi_mail_ffi_fn_method_mailcore_save_attachments(
                 uniffiHandle,
                 FfiConverterString.lower(`emailId`),FfiConverterSequenceUInt.lower(`indices`),FfiConverterString.lower(`directory`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_mail_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_mail_ffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_mail_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterSequenceTypeSavedAttachmentResult.lift(it) },
+        // Error FFI converter
+        CoreException.ErrorHandler,
+    )
+    }
+
+    
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `saveAttachmentsFromFile`(`path`: kotlin.String, `indices`: List<kotlin.UInt>, `directory`: kotlin.String) : List<SavedAttachmentResult> {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_mail_ffi_fn_method_mailcore_save_attachments_from_file(
+                uniffiHandle,
+                FfiConverterString.lower(`path`),FfiConverterSequenceUInt.lower(`indices`),FfiConverterString.lower(`directory`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_mail_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },

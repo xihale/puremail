@@ -409,4 +409,24 @@ class FakeMailCoreGatewayTest {
             assertEquals(1, preferredCustom.size)
             assertEquals(custom.id, preferredCustom.first().mailboxId)
         }
+
+    @Test
+    fun saveAttachmentsFromFileReturnsResultForEachRequestedIndex() =
+        runTest {
+            val gateway = FakeMailCoreGateway(seedSampleData = false)
+            val results =
+                gateway.saveAttachmentsFromFile(
+                    path = "/tmp/sample.eml",
+                    indices = listOf(2, 0, 1),
+                    directory = "/tmp/out",
+                )
+            assertEquals(
+                listOf(
+                    SavedAttachmentResult(index = 2, path = "/tmp/out/attachment-2.bin"),
+                    SavedAttachmentResult(index = 0, path = "/tmp/out/attachment-0.bin"),
+                    SavedAttachmentResult(index = 1, path = "/tmp/out/attachment-1.bin"),
+                ),
+                results,
+            )
+        }
 }

@@ -1400,6 +1400,18 @@ class FakeMailCoreGateway(
         directory: String,
     ): String = "$directory/attachment-$index.bin"
 
+    override suspend fun saveAttachmentsFromFile(
+        path: String,
+        indices: List<Int>,
+        directory: String,
+    ): List<SavedAttachmentResult> =
+        indices.map { index ->
+            SavedAttachmentResult(
+                index = index,
+                path = "$directory/attachment-$index.bin",
+            )
+        }
+
     override suspend fun readableImage(path: String): String? = path
 
     override suspend fun saveAttachment(

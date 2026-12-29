@@ -3530,6 +3530,45 @@ pub fn save_attachment_from_file(path: &Path, index: u32, directory: &Path) -> R
     write_contained_file(directory, &subdir, &filename, &bytes)
 }
 
+pub fn save_attachments_from_file(
+    path: &Path,
+    indices: &[u32],
+    directory: &Path,
+) -> Result<Vec<Result<String>>> {
+    if indices.is_empty() {
+        return Ok(Vec::new());
+    }
+    let raw = std::fs::read(path).map_err(|error| Error::Storage(error.to_string()))?;
+    let mut seen = HashSet::with_capacity(indices.len());
+    let mut unique_indices = Vec::with_capacity(indices.len());
+    for &index in indices {
+        if seen.insert(index) {
+            unique_indices.push(index);
+        }
+    }
+    let extracted = mail_mime::attachments(&raw, &unique_indices);
+    let stem = path
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let safe_stem = safe_file_name(&stem);
+    let mut outcomes = HashMap::with_capacity(unique_indices.len());
+    for (index, item) in unique_indices.into_iter().zip(extracted) {
+        let outcome = match item {
+            Some((filename, bytes)) => {
+                let subdir = format!("{safe_stem}-{index}");
+                write_contained_file(directory, &subdir, &filename, &bytes)
+            }
+            None => Err(Error::NotFound),
+        };
+        outcomes.insert(index, outcome);
+    }
+    Ok(indices
+        .iter()
+        .map(|index| outcomes.get(index).cloned().unwrap_or(Err(Error::NotFound)))
+        .collect())
+}
+
 pub fn read_message_file(path: &Path) -> Result<mail_model::SavedMessage> {
     let raw = std::fs::read(path).map_err(|error| Error::Storage(error.to_string()))?;
     mail_mime::read_message(&raw)

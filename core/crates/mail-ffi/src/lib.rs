@@ -2767,6 +2767,37 @@ impl MailCore {
         .await
     }
 
+    pub async fn save_attachments_from_file(
+        &self,
+        path: String,
+        indices: Vec<u32>,
+        directory: String,
+    ) -> CoreResult<Vec<SavedAttachmentResult>> {
+        let directory = validated_directory(&directory)?;
+        let requested = indices.clone();
+        let outcomes = self
+            .blocking(move |_| {
+                mail_sync::save_attachments_from_file(Path::new(&path), &indices, &directory)
+            })
+            .await?;
+        Ok(requested
+            .into_iter()
+            .zip(outcomes)
+            .map(|(index, outcome)| match outcome {
+                Ok(path) => SavedAttachmentResult {
+                    index,
+                    path: Some(path),
+                    error: None,
+                },
+                Err(error) => SavedAttachmentResult {
+                    index,
+                    path: None,
+                    error: Some(error.to_string()),
+                },
+            })
+            .collect())
+    }
+
     pub async fn readable_image(&self, path: String) -> CoreResult<Option<String>> {
         self.blocking(move |_| mail_sync::readable_image(Path::new(&path)))
             .await
@@ -3630,6 +3661,88 @@ mod tests {
         assert_eq!(reopened.key, key);
         drop(reopened);
 
+        std::fs::remove_dir_all(&base).ok();
+    }
+
+    #[test]
+    fn save_attachments_from_file_maps_results_and_isolates_errors() {
+        let base = std::env::temp_dir().join(format!(
+            "mail-ffi-batch-file-{}-{}",
+            std::process::id(),
+            mail_model::now_millis()
+        ));
+        std::fs::create_dir_all(&base).unwrap();
+        let profile = base.join("profile");
+        let out_dir = base.join("out");
+        std::fs::create_dir_all(&out_dir).unwrap();
+        let eml_path = base.join("multi.eml");
+        std::fs::write(
+            &eml_path,
+            concat!(
+                "From: a@example.com\r\n",
+                "Subject: Multi\r\n",
+                "MIME-Version: 1.0\r\n",
+                "Content-Type: multipart/mixed; boundary=\"m\"\r\n\r\n",
+                "--m\r\nContent-Type: text/plain\r\n\r\nHi\r\n",
+                "--m\r\nContent-Type: text/plain; name=\"a.txt\"\r\n",
+                "Content-Disposition: attachment; filename=\"a.txt\"\r\n\r\n",
+                "ALPHA\r\n",
+                "--m\r\nContent-Type: text/plain; name=\"b.txt\"\r\n",
+                "Content-Disposition: attachment; filename=\"b.txt\"\r\n\r\n",
+                "BETA\r\n",
+                "--m--\r\n",
+            ),
+        )
+        .unwrap();
+
+        let core = MailCore::open(profile.to_string_lossy().into_owned()).unwrap();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+
+        let results = rt
+            .block_on(core.save_attachments_from_file(
+                eml_path.to_string_lossy().into_owned(),
+                vec![1, 9, 0],
+                out_dir.to_string_lossy().into_owned(),
+            ))
+            .unwrap();
+        assert_eq!(results.len(), 3);
+        assert_eq!(results[0].index, 1);
+        assert!(results[0].error.is_none());
+        assert_eq!(
+            std::fs::read(results[0].path.as_deref().unwrap()).unwrap(),
+            b"BETA"
+        );
+        assert_eq!(results[1].index, 9);
+        assert!(results[1].path.is_none());
+        assert!(results[1].error.is_some());
+        assert_eq!(results[2].index, 0);
+        assert!(results[2].error.is_none());
+        assert_eq!(
+            std::fs::read(results[2].path.as_deref().unwrap()).unwrap(),
+            b"ALPHA"
+        );
+
+        // Invalid directory is rejected at the FFI boundary.
+        assert!(
+            rt.block_on(core.save_attachments_from_file(
+                eml_path.to_string_lossy().into_owned(),
+                vec![0],
+                String::new(),
+            ))
+            .is_err()
+        );
+
+        // Missing source file propagates as a top-level error.
+        assert!(
+            rt.block_on(core.save_attachments_from_file(
+                base.join("missing.eml").to_string_lossy().into_owned(),
+                vec![0],
+                out_dir.to_string_lossy().into_owned(),
+            ))
+            .is_err()
+        );
+
+        drop(core);
         std::fs::remove_dir_all(&base).ok();
     }
 }

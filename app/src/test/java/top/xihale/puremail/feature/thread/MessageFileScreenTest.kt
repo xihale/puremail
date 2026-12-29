@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -14,15 +15,20 @@ import androidx.compose.ui.test.performTextInput
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import top.xihale.puremail.core.Address
+import top.xihale.puremail.core.Attachment
 import top.xihale.puremail.core.FakeMailCoreGateway
 import top.xihale.puremail.core.MailCoreGateway
 import top.xihale.puremail.core.RenderedBody
+import top.xihale.puremail.core.SavedAttachmentResult
 import top.xihale.puremail.core.SavedMessage
 import top.xihale.puremail.data.InMemorySecretStore
 import top.xihale.puremail.data.InMemorySettingsRepository
@@ -32,6 +38,7 @@ import top.xihale.puremail.data.UndoManager
 import top.xihale.puremail.data.UserSettings
 import top.xihale.puremail.feature.inbox.formatFullDateTime
 import top.xihale.puremail.theme.PureMailTheme
+import java.io.File
 import java.io.IOException
 
 @RunWith(RobolectricTestRunner::class)
@@ -40,11 +47,31 @@ class MessageFileScreenTest {
     @get:Rule
     val composeRule = createComposeRule()
 
-    private fun createRepository(onReadMessageFile: suspend (String) -> SavedMessage): MailRepository {
+    private fun createRepository(
+        onSaveAttachmentFromFile: (suspend (String, Int, String) -> String)? = null,
+        onSaveAttachmentsFromFile: (suspend (String, List<Int>, String) -> List<SavedAttachmentResult>)? = null,
+        onReadMessageFile: suspend (String) -> SavedMessage,
+    ): MailRepository {
         val delegate = FakeMailCoreGateway(seedSampleData = false)
         val gateway =
             object : MailCoreGateway by delegate {
                 override suspend fun readMessageFile(path: String): SavedMessage = onReadMessageFile(path)
+
+                override suspend fun saveAttachmentFromFile(
+                    path: String,
+                    index: Int,
+                    directory: String,
+                ): String =
+                    onSaveAttachmentFromFile?.invoke(path, index, directory)
+                        ?: delegate.saveAttachmentFromFile(path, index, directory)
+
+                override suspend fun saveAttachmentsFromFile(
+                    path: String,
+                    indices: List<Int>,
+                    directory: String,
+                ): List<SavedAttachmentResult> =
+                    onSaveAttachmentsFromFile?.invoke(path, indices, directory)
+                        ?: delegate.saveAttachmentsFromFile(path, indices, directory)
             }
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         return MailRepository(
@@ -449,5 +476,227 @@ class MessageFileScreenTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("Close find").assertDoesNotExist()
         composeRule.onNodeWithContentDescription("Print").assertIsDisplayed()
+    }
+
+    @Test
+    fun saveAllAttachments_dispatchesSingleBatchShowsSuccessSnackbarAndCleansTempFiles() {
+        val attachments =
+            listOf(
+                Attachment(index = 0, filename = "quote.pdf", mimeType = "application/pdf", size = 1024.0),
+                Attachment(index = 1, filename = "notes.txt", mimeType = "text/plain", size = 512.0),
+                Attachment(index = 2, filename = "deck.pptx", mimeType = "application/octet-stream", size = 2048.0),
+            )
+        val saved =
+            SavedMessage(
+                subject = "Quarterly Package",
+                from = listOf(Address(name = "Elena Vance", email = "elena@acme.io")),
+                to = listOf(Address(name = "Alex Chen", email = "alex@acme.io")),
+                cc = emptyList(),
+                date = 1_792_143_720_000L,
+                body = RenderedBody(text = "See attached files.", attachments = attachments),
+            )
+
+        var singleCalls = 0
+        val batchCalls = mutableListOf<Pair<String, List<Int>>>()
+        var capturedRunDir: File? = null
+        val createdTempFiles = mutableListOf<File>()
+        val exportedFilenames = mutableListOf<String>()
+
+        val repo =
+            createRepository(
+                onSaveAttachmentFromFile = { _, _, _ ->
+                    singleCalls++
+                    error("single saveAttachmentFromFile must not be called by Save All")
+                },
+                onSaveAttachmentsFromFile = { path, indices, directory ->
+                    batchCalls += path to indices
+                    capturedRunDir = File(directory)
+                    indices.map { idx ->
+                        val file = File(directory, "bundle-$idx/${attachments[idx].filename}")
+                        file.parentFile?.mkdirs()
+                        file.writeText("payload-$idx")
+                        createdTempFiles += file
+                        SavedAttachmentResult(index = idx, path = file.absolutePath)
+                    }
+                },
+            ) { saved }
+
+        composeRule.setContent {
+            PureMailTheme {
+                MessageFileScreen(
+                    mailRepository = repo,
+                    filePath = "/tmp/package.eml",
+                    onBack = {},
+                    onOpenAttachment = { _, _ -> },
+                    exportToDownloads = { _, sourcePath, filename, _ ->
+                        assertTrue("Expected extracted file to exist during export", File(sourcePath).exists())
+                        exportedFilenames += filename
+                        Result.success(filename)
+                    },
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Save all").performScrollTo().performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule
+                .onAllNodes(hasText("Saved 3 attachments to Downloads"))
+                .fetchSemanticsNodes()
+                .isNotEmpty()
+        }
+        composeRule.onNodeWithText("Saved 3 attachments to Downloads").assertIsDisplayed()
+
+        // Advance past snackbar auto-dismissal so the finally block cleans up temp files.
+        composeRule.mainClock.advanceTimeBy(5_000)
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            capturedRunDir?.exists() == false
+        }
+        composeRule.waitForIdle()
+
+        assertEquals(0, singleCalls)
+        assertEquals(listOf("/tmp/package.eml" to listOf(0, 1, 2)), batchCalls)
+        assertEquals(listOf("quote.pdf", "notes.txt", "deck.pptx"), exportedFilenames)
+        assertTrue(createdTempFiles.all { !it.exists() })
+        assertFalse(capturedRunDir!!.exists())
+    }
+
+    @Test
+    fun saveAllAttachments_partialFailureIsolatesErrorsShowsPartialSnackbarAndCleansTempFiles() {
+        val attachments =
+            listOf(
+                Attachment(index = 0, filename = "ok.pdf", mimeType = "application/pdf", size = 1024.0),
+                Attachment(index = 1, filename = "missing.bin", mimeType = "application/octet-stream", size = 512.0),
+                Attachment(index = 2, filename = "export-fail.txt", mimeType = "text/plain", size = 256.0),
+            )
+        val saved =
+            SavedMessage(
+                subject = "Partial Package",
+                from = listOf(Address(name = "Elena Vance", email = "elena@acme.io")),
+                to = listOf(Address(name = "Alex Chen", email = "alex@acme.io")),
+                cc = emptyList(),
+                date = 1_792_143_720_000L,
+                body = RenderedBody(text = "Partial extraction test.", attachments = attachments),
+            )
+
+        var batchCallCount = 0
+        var capturedRunDir: File? = null
+        val createdTempFiles = mutableListOf<File>()
+        val exportedFilenames = mutableListOf<String>()
+
+        val repo =
+            createRepository(
+                onSaveAttachmentsFromFile = { _, indices, directory ->
+                    batchCallCount++
+                    capturedRunDir = File(directory)
+                    indices.map { idx ->
+                        if (idx == 1) {
+                            SavedAttachmentResult(index = idx, path = null, error = "not found")
+                        } else {
+                            val file = File(directory, "partial-$idx/${attachments[idx].filename}")
+                            file.parentFile?.mkdirs()
+                            file.writeText("data-$idx")
+                            createdTempFiles += file
+                            SavedAttachmentResult(index = idx, path = file.absolutePath)
+                        }
+                    }
+                },
+            ) { saved }
+
+        composeRule.setContent {
+            PureMailTheme {
+                MessageFileScreen(
+                    mailRepository = repo,
+                    filePath = "/tmp/partial.eml",
+                    onBack = {},
+                    onOpenAttachment = { _, _ -> },
+                    exportToDownloads = { _, _, filename, _ ->
+                        exportedFilenames += filename
+                        if (filename == "export-fail.txt") {
+                            Result.failure<String>(IOException("Disk full"))
+                        } else {
+                            Result.success(filename)
+                        }
+                    },
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Save all").performScrollTo().performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule
+                .onAllNodes(hasText("Saved 1 attachment to Downloads (2 failed)"))
+                .fetchSemanticsNodes()
+                .isNotEmpty()
+        }
+        composeRule.onNodeWithText("Saved 1 attachment to Downloads (2 failed)").assertIsDisplayed()
+
+        composeRule.mainClock.advanceTimeBy(5_000)
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            capturedRunDir?.exists() == false
+        }
+        composeRule.waitForIdle()
+
+        assertEquals(1, batchCallCount)
+        assertEquals(listOf("ok.pdf", "export-fail.txt"), exportedFilenames)
+        assertTrue(createdTempFiles.all { !it.exists() })
+        assertFalse(capturedRunDir!!.exists())
+    }
+
+    @Test
+    fun saveAllAttachments_topLevelBatchErrorShowsFailureSnackbarAndCleansTempDirectory() {
+        val attachments =
+            listOf(
+                Attachment(index = 0, filename = "a.pdf", mimeType = "application/pdf", size = 1024.0),
+                Attachment(index = 1, filename = "b.pdf", mimeType = "application/pdf", size = 2048.0),
+            )
+        val saved =
+            SavedMessage(
+                subject = "Broken File",
+                from = listOf(Address(name = "Elena Vance", email = "elena@acme.io")),
+                to = listOf(Address(name = "Alex Chen", email = "alex@acme.io")),
+                cc = emptyList(),
+                date = 1_792_143_720_000L,
+                body = RenderedBody(text = "Source file vanished.", attachments = attachments),
+            )
+
+        var capturedRunDir: File? = null
+        val repo =
+            createRepository(
+                onSaveAttachmentsFromFile = { _, _, directory ->
+                    capturedRunDir = File(directory)
+                    throw IOException("Source .eml disappeared")
+                },
+            ) { saved }
+
+        composeRule.setContent {
+            PureMailTheme {
+                MessageFileScreen(
+                    mailRepository = repo,
+                    filePath = "/tmp/missing.eml",
+                    onBack = {},
+                    onOpenAttachment = { _, _ -> },
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Save all").performScrollTo().performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule
+                .onAllNodes(hasText("Failed to save attachments to Downloads"))
+                .fetchSemanticsNodes()
+                .isNotEmpty()
+        }
+        composeRule.onNodeWithText("Failed to save attachments to Downloads").assertIsDisplayed()
+
+        composeRule.mainClock.advanceTimeBy(5_000)
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            capturedRunDir?.exists() == false
+        }
+        composeRule.waitForIdle()
+
+        assertFalse(capturedRunDir!!.exists())
     }
 }
