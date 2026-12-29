@@ -770,6 +770,7 @@ private fun WidgetThreadRow(
                         context = context,
                         threadId = item.threadId,
                         mailboxId = item.mailboxId,
+                        focusedEmailId = item.focusedEmailId,
                     ),
                 ).padding(horizontal = 4.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,

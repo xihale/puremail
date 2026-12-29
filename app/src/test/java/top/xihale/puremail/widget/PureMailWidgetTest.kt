@@ -1258,6 +1258,180 @@ class PureMailWidgetTest {
             jobs.forEach { it.cancel() }
         }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun widgetObserverReactsToConversationViewToggle() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val settingsLoaded = MutableStateFlow(true)
+            val settings = MutableStateFlow(UserSettings(appLockEnabled = false, conversationView = true))
+            val isBooted = MutableStateFlow(true)
+            val accounts = MutableStateFlow<List<Account>>(emptyList())
+            val mailboxes = MutableStateFlow<List<Mailbox>>(emptyList())
+            val mailboxChanges = MutableSharedFlow<Set<String>>(extraBufferCapacity = 16)
+            val newMailEvents = MutableSharedFlow<List<NewMessage>>(extraBufferCapacity = 16)
+            var updateCount = 0
+
+            val jobs =
+                PureMailWidgetObserver.start(
+                    scope = backgroundScope,
+                    dispatcher = dispatcher,
+                    settingsLoaded = settingsLoaded,
+                    settings = settings,
+                    isBooted = isBooted,
+                    accounts = accounts,
+                    mailboxes = mailboxes,
+                    mailboxChanges = mailboxChanges,
+                    newMailEvents = newMailEvents,
+                    requestUpdate = { updateCount++ },
+                )
+
+            runCurrent()
+            assertEquals(0, updateCount)
+
+            settings.value = settings.value.copy(conversationView = false)
+            runCurrent()
+            assertEquals(1, updateCount)
+
+            settings.value = settings.value.copy(conversationView = true)
+            runCurrent()
+            assertEquals(2, updateCount)
+
+            jobs.forEach { it.cancel() }
+        }
+
+    @Test
+    fun buildWidgetSnapshotPopulatesFocusedEmailIdOnlyWhenConversationViewDisabled() =
+        runTest {
+            val account =
+                Account(
+                    id = "acc-1",
+                    email = "me@example.com",
+                    displayName = "Me",
+                    username = "me@example.com",
+                    smtpUsername = null,
+                    imap = ServerEndpoint("imap.example.com", 993, Security.TLS),
+                    smtp = ServerEndpoint("smtp.example.com", 465, Security.TLS),
+                    color = 0L,
+                    authentication = Authentication.PASSWORD,
+                )
+            val inbox =
+                Mailbox(
+                    id = "mb-1",
+                    accountId = "acc-1",
+                    name = "INBOX",
+                    depth = 0,
+                    role = MailboxRole.INBOX,
+                    unreadCount = 2,
+                )
+            val threadA =
+                ThreadSummary(
+                    key = "mb-1:email:e-2",
+                    threadId = "t-201",
+                    accountId = "acc-1",
+                    mailboxId = "mb-1",
+                    latest =
+                        EmailSummary(
+                            id = "e-2",
+                            accountId = "acc-1",
+                            threadId = "t-201",
+                            subject = "Sibling 2",
+                            from = listOf(Address("Alice", "alice@example.com")),
+                            receivedAt = 1_700_000_000_000.0,
+                            preview = "Second",
+                        ),
+                    messageCount = 1,
+                    unreadCount = 1,
+                    isFlagged = false,
+                    hasAttachment = false,
+                    lastReceivedAt = 1_700_000_000_000.0,
+                    category = Category.PRIMARY,
+                )
+            val threadB =
+                threadA.copy(
+                    key = "mb-1:email:e-1",
+                    latest = threadA.latest.copy(id = "e-1", subject = "Sibling 1"),
+                )
+
+            val unthreadedSnapshot =
+                PureMailWidgetUpdater.buildWidgetSnapshot(
+                    settingsLoaded = true,
+                    settings = UserSettings(appLockEnabled = false, conversationView = false),
+                    isBooted = true,
+                    bootRepository = {},
+                    readAccounts = { listOf(account) },
+                    readMailboxes = { listOf(inbox) },
+                    listInboxThreads = { listOf(threadA, threadB) },
+                    is24Hour = true,
+                    yesterdayLabel = "Yesterday",
+                    unknownSender = "Unknown",
+                    noSubject = "(No subject)",
+                    nowInstant = Instant.ofEpochMilli(1_700_000_000_000L),
+                    zoneId = ZoneId.of("UTC"),
+                    locale = Locale.US,
+                )
+            assertEquals(listOf("e-2", "e-1"), unthreadedSnapshot.threads.map { it.focusedEmailId })
+
+            val groupedSnapshot =
+                PureMailWidgetUpdater.buildWidgetSnapshot(
+                    settingsLoaded = true,
+                    settings = UserSettings(appLockEnabled = false, conversationView = true),
+                    isBooted = true,
+                    bootRepository = {},
+                    readAccounts = { listOf(account) },
+                    readMailboxes = { listOf(inbox) },
+                    listInboxThreads = { listOf(threadA) },
+                    is24Hour = true,
+                    yesterdayLabel = "Yesterday",
+                    unknownSender = "Unknown",
+                    noSubject = "(No subject)",
+                    nowInstant = Instant.ofEpochMilli(1_700_000_000_000L),
+                    zoneId = ZoneId.of("UTC"),
+                    locale = Locale.US,
+                )
+            assertEquals(listOf<String?>(null), groupedSnapshot.threads.map { it.focusedEmailId })
+        }
+
+    @Test
+    fun decodeSnapshotDefaultsFocusedEmailIdToNullForLegacyThreadItemJson() {
+        val legacyJson =
+            """{"isLocked":false,"hasAccounts":true,"unreadCount":1,"threads":[{"threadId":"t-1","mailboxId":"m-1","sender":"Alice","subject":"Hello","timestampLabel":"09:00","isUnread":true}],"useDynamicColor":false,"pureDark":false}"""
+        val decoded = PureMailWidgetUpdater.decodeSnapshot(legacyJson)
+        assertNotNull(decoded)
+        assertEquals(1, decoded!!.threads.size)
+        assertNull(decoded.threads.single().focusedEmailId)
+    }
+
+    @Test
+    fun buildOpenThreadUriStringDistinguishesSiblingEmailsAndPreservesLegacyGroupedUri() {
+        val groupedUri =
+            PureMailWidgetIntents.buildOpenThreadUriString(
+                mailboxId = "mb-1",
+                threadId = "t-201",
+                focusedEmailId = null,
+                encode = { it },
+            )
+        assertEquals("puremail-widget://thread/mb-1/t-201", groupedUri)
+
+        val sibling1Uri =
+            PureMailWidgetIntents.buildOpenThreadUriString(
+                mailboxId = "mb-1",
+                threadId = "t-201",
+                focusedEmailId = "e-101",
+                encode = { it },
+            )
+        val sibling2Uri =
+            PureMailWidgetIntents.buildOpenThreadUriString(
+                mailboxId = "mb-1",
+                threadId = "t-201",
+                focusedEmailId = "e-102",
+                encode = { it },
+            )
+        assertEquals("puremail-widget://thread/mb-1/t-201/e-101", sibling1Uri)
+        assertEquals("puremail-widget://thread/mb-1/t-201/e-102", sibling2Uri)
+        assertFalse(sibling1Uri == sibling2Uri)
+    }
+
     @Test
     fun inferEmailProviderMatchesKnownProvidersAndCustomImap() {
         fun accountWith(

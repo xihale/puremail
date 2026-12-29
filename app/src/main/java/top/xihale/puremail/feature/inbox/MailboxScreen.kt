@@ -2237,43 +2237,48 @@ fun MailboxScreen(
     }
 
     pendingActionConfirmation?.let { pending ->
+        val useMessageCopy = !settings.conversationView
         val title =
             if (pending.usePluralCountCopy) {
                 pluralStringResource(
-                    if (pending.isDelete) {
-                        R.plurals.confirm_action_delete_count_title
-                    } else {
-                        R.plurals.confirm_action_archive_count_title
+                    when {
+                        pending.isDelete && useMessageCopy -> R.plurals.confirm_action_delete_messages_count_title
+                        pending.isDelete -> R.plurals.confirm_action_delete_count_title
+                        useMessageCopy -> R.plurals.confirm_action_archive_messages_count_title
+                        else -> R.plurals.confirm_action_archive_count_title
                     },
                     pending.count,
                     pending.count,
                 )
             } else {
                 stringResource(
-                    if (pending.isDelete) {
-                        R.string.confirm_action_delete_title
-                    } else {
-                        R.string.confirm_action_archive_title
+                    when {
+                        pending.isDelete && useMessageCopy -> R.string.confirm_action_delete_message_title
+                        pending.isDelete -> R.string.confirm_action_delete_title
+                        useMessageCopy -> R.string.confirm_action_archive_message_title
+                        else -> R.string.confirm_action_archive_title
                     },
                 )
             }
         val message =
             if (pending.usePluralCountCopy) {
                 pluralStringResource(
-                    if (pending.isDelete) {
-                        R.plurals.confirm_action_delete_count_message
-                    } else {
-                        R.plurals.confirm_action_archive_count_message
+                    when {
+                        pending.isDelete && useMessageCopy -> R.plurals.confirm_action_delete_messages_count_message
+                        pending.isDelete -> R.plurals.confirm_action_delete_count_message
+                        useMessageCopy -> R.plurals.confirm_action_archive_messages_count_message
+                        else -> R.plurals.confirm_action_archive_count_message
                     },
                     pending.count,
                     pending.count,
                 )
             } else {
                 stringResource(
-                    if (pending.isDelete) {
-                        R.string.confirm_action_delete_message
-                    } else {
-                        R.string.confirm_action_archive_message
+                    when {
+                        pending.isDelete && useMessageCopy -> R.string.confirm_action_delete_message_body
+                        pending.isDelete -> R.string.confirm_action_delete_message
+                        useMessageCopy -> R.string.confirm_action_archive_message_body
+                        else -> R.string.confirm_action_archive_message
                     },
                 )
             }

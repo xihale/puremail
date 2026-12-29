@@ -488,4 +488,54 @@ class BurstDigestViewModelTest {
                 store.clear()
             }
         }
+
+    @Test
+    fun `markAllRead in unthreaded mode marks only member latest emails read and preserves unread siblings`() =
+        runTest(testDispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = false)
+            val inboxId = seedBurstInbox(gateway, count = 2)
+            val accountId = gateway.listMailboxes().first { it.id == inboxId }.accountId
+            // Add an older unread sibling in thread t-ci-0 so thread t-ci-0 has two unread messages.
+            gateway.seedEmail(
+                mailboxId = inboxId,
+                category = Category.UPDATES,
+                email =
+                    EmailSummary(
+                        id = "ci-0-sibling",
+                        accountId = accountId,
+                        threadId = "t-ci-0",
+                        subject = "[pipeline] Build #0",
+                        from = listOf(Address("Build System", "noreply@builds.example.org")),
+                        receivedAt = 1_699_999_900_000.0,
+                        preview = "Earlier sibling",
+                        isSeen = false,
+                    ),
+            )
+            val settings = InMemorySettingsRepository()
+            settings.setConversationView(false)
+            val undo = UndoManager(backgroundScope)
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, undo, backgroundScope, testDispatcher)
+            repo.boot()
+            advanceUntilIdle()
+
+            val vm =
+                BurstDigestViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    accountId = accountId,
+                    mailboxId = inboxId,
+                    streamKey = "sender:noreply@builds.example.org",
+                    bundleId = "burst:$accountId:$inboxId:sender:noreply@builds.example.org:1700000000000",
+                    initialMemberThreadIds = listOf("t-ci-0", "t-ci-1"),
+                    ioDispatcher = testDispatcher,
+                )
+            advanceUntilIdle()
+
+            vm.markAllRead(undoMessage = "Marked as read")
+            advanceUntilIdle()
+
+            val thread0Emails = gateway.threadEmails("t-ci-0", contextMailboxId = inboxId).associateBy { it.id }
+            assertTrue(thread0Emails.getValue("ci-0").isSeen)
+            assertFalse(thread0Emails.getValue("ci-0-sibling").isSeen)
+        }
 }

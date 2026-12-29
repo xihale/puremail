@@ -1898,8 +1898,8 @@ class MailRepository(
         }
 
     /**
-     * Moves a thread from Junk back to [Destination.Inbox] and optionally unblocks [unblockSenderEmail],
-     * registering a single reversible [UndoManager] entry.
+     * Moves a thread (or specific [emailIds] when provided) from Junk back to [Destination.Inbox]
+     * and optionally unblocks [unblockSenderEmail], registering a single reversible [UndoManager] entry.
      */
     suspend fun markNotSpamWithUndo(
         mailboxId: String,
@@ -1908,8 +1908,19 @@ class MailRepository(
         unblockAccountId: String? = null,
         unblockSenderEmail: String? = null,
         holdMs: Int = UndoManager.DEFAULT_HOLD_MS.toInt(),
+        emailIds: List<String>? = null,
     ) = withContext(ioDispatcher) {
-        val relocation = gateway.moveThread(mailboxId, threadId, Destination.Inbox, holdMs)
+        val targetEmailIds = emailIds?.filter { it.isNotBlank() }?.distinct()
+        val relocation =
+            if (targetEmailIds != null) {
+                if (targetEmailIds.isEmpty()) {
+                    Relocation(emailIds = emptyList(), targetMailboxId = null)
+                } else {
+                    gateway.moveEmails(targetEmailIds, mailboxId, Destination.Inbox, holdMs)
+                }
+            } else {
+                gateway.moveThread(mailboxId, threadId, Destination.Inbox, holdMs)
+            }
         val normalizedSender = unblockSenderEmail?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
         val normalizedAccountId = unblockAccountId?.trim()?.takeIf { it.isNotEmpty() }
         val removedRules =

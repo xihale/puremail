@@ -245,7 +245,8 @@ class MainActivity : FragmentActivity() {
             NotificationHelper.ACTION_OPEN_THREAD -> {
                 val threadId = intent.getStringExtra(NotificationHelper.EXTRA_THREAD_ID) ?: return
                 val mailboxId = intent.getStringExtra(NotificationHelper.EXTRA_MAILBOX_ID) ?: return
-                pendingAction.value = AppLaunchAction.OpenThread(threadId, mailboxId)
+                val emailId = intent.getStringExtra(NotificationHelper.EXTRA_EMAIL_ID)?.takeIf { it.isNotBlank() }
+                pendingAction.value = AppLaunchAction.OpenThread(threadId, mailboxId, emailId)
             }
 
             NotificationHelper.ACTION_REPLY_EMAIL -> {

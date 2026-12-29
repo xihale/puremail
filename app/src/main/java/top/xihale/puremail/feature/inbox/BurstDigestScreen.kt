@@ -288,9 +288,16 @@ fun BurstDigestScreen(
         enabled = shouldShowDigestUndoSnackbar(showBackButton),
     )
 
+    val focusSingleMessage = !settings.conversationView
     val queueItems =
-        remember(memberThreads) {
-            memberThreads.map { ThreadQueueItem(threadId = it.threadId, mailboxId = it.mailboxId) }
+        remember(memberThreads, focusSingleMessage) {
+            memberThreads.map {
+                ThreadQueueItem(
+                    threadId = it.threadId,
+                    mailboxId = it.mailboxId,
+                    focusedEmailId = if (focusSingleMessage) it.latest.id else null,
+                )
+            }
         }
     val retryLabel = stringResource(R.string.error_action_retry)
 
@@ -618,6 +625,7 @@ fun BurstDigestScreen(
                             density = settings.inboxDensity,
                             previewLines = settings.previewLines,
                             onOpenThread = onOpenThread,
+                            focusSingleMessage = focusSingleMessage,
                         )
                     }
                 }
@@ -627,9 +635,21 @@ fun BurstDigestScreen(
 
     if (pendingArchiveConfirmation && memberThreads.isNotEmpty()) {
         val count = memberThreads.size
+        val titleRes =
+            if (settings.conversationView) {
+                R.plurals.confirm_action_archive_count_title
+            } else {
+                R.plurals.confirm_action_archive_messages_count_title
+            }
+        val messageRes =
+            if (settings.conversationView) {
+                R.plurals.confirm_action_archive_count_message
+            } else {
+                R.plurals.confirm_action_archive_messages_count_message
+            }
         ConfirmDialog(
-            title = pluralStringResource(R.plurals.confirm_action_archive_count_title, count, count),
-            message = pluralStringResource(R.plurals.confirm_action_archive_count_message, count, count),
+            title = pluralStringResource(titleRes, count, count),
+            message = pluralStringResource(messageRes, count, count),
             confirmLabel = stringResource(R.string.confirm_action_archive_button),
             icon = Icons.Outlined.Archive,
             isDestructive = false,
@@ -690,14 +710,38 @@ internal object BurstDigestActions {
         onConfirmHaptic: () -> Unit,
         onBack: () -> Unit,
         onClearThreads: () -> Unit,
+        conversationView: Boolean = true,
     ): BurstDigestActionOutcome {
         if (memberThreads.isEmpty()) return BurstDigestActionOutcome.Success(confirmed = false)
         return runSuspendCatching {
-            mailRepository.moveThreadsWithUndo(
-                threads = memberThreads,
-                destination = Destination.Archive,
-                undoMessage = archiveUndoMessage,
-            )
+            if (conversationView) {
+                mailRepository.moveThreadsWithUndo(
+                    threads = memberThreads,
+                    destination = Destination.Archive,
+                    undoMessage = archiveUndoMessage,
+                )
+            } else {
+                val byMailbox =
+                    memberThreads.groupBy(
+                        keySelector = { it.mailboxId },
+                        valueTransform = { it.latest.id },
+                    )
+                if (byMailbox.size == 1) {
+                    val (fromMailboxId, emailIds) = byMailbox.entries.first()
+                    mailRepository.moveEmailsWithUndo(
+                        emailIds = emailIds.distinct(),
+                        fromMailboxId = fromMailboxId,
+                        destination = Destination.Archive,
+                        undoMessage = archiveUndoMessage,
+                    )
+                } else {
+                    mailRepository.moveEmailGroupsWithUndo(
+                        emailIdsByMailbox = byMailbox.mapValues { (_, ids) -> ids.distinct() },
+                        destination = Destination.Archive,
+                        undoMessage = archiveUndoMessage,
+                    )
+                }
+            }
         }.fold(
             onSuccess = {
                 onConfirmHaptic()
@@ -800,6 +844,7 @@ internal fun LazyListScope.burstDigestThreadItems(
     queueItems: List<ThreadQueueItem>,
     timeFormat: TimeFormatPreference,
     onOpenThread: (threadId: String, mailboxId: String, queue: ThreadNavQueue) -> Unit,
+    focusSingleMessage: Boolean = false,
     density: InboxDensity = InboxDensity.DEFAULT,
     previewLines: Int = SettingsRepository.DEFAULT_PREVIEW_LINES,
 ) {
@@ -808,14 +853,16 @@ internal fun LazyListScope.burstDigestThreadItems(
         key = { _, thread -> "digest_thread_${thread.key}" },
         contentType = { _, _ -> "digest_thread" },
     ) { index, thread ->
+        val selectedFocusedEmailId = if (focusSingleMessage) thread.latest.id else null
         val onRowClick =
-            remember(thread.threadId, thread.mailboxId, queueItems, onOpenThread) {
+            remember(thread.threadId, thread.mailboxId, selectedFocusedEmailId, queueItems, onOpenThread) {
                 {
                     val queue =
                         ThreadNavQueue.fromItems(
                             items = queueItems,
                             selectedThreadId = thread.threadId,
                             selectedMailboxId = thread.mailboxId,
+                            selectedFocusedEmailId = selectedFocusedEmailId,
                         )
                     onOpenThread(thread.threadId, thread.mailboxId, queue)
                 }

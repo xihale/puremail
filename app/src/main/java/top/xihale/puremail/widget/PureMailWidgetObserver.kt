@@ -37,6 +37,7 @@ object PureMailWidgetObserver {
         val dynamicColor: Boolean,
         val pureDark: Boolean,
         val timeFormat: TimeFormatPreference,
+        val conversationView: Boolean,
         val localeTag: String,
     ) {
         companion object {
@@ -48,6 +49,7 @@ object PureMailWidgetObserver {
                 dynamicColor = settings.dynamicColor,
                 pureDark = settings.pureDark,
                 timeFormat = settings.timeFormat,
+                conversationView = settings.conversationView,
                 localeTag = localeTag,
             )
         }

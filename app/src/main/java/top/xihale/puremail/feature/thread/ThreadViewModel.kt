@@ -44,6 +44,7 @@ import top.xihale.puremail.core.RenderedBody
 import top.xihale.puremail.core.StreamRule
 import top.xihale.puremail.core.StreamScopeKind
 import top.xihale.puremail.core.ThreadReminder
+import top.xihale.puremail.core.ThreadScope
 import top.xihale.puremail.core.UnsubscribeOutcome
 import top.xihale.puremail.core.resolveEffectiveRule
 import top.xihale.puremail.data.MailRepository
@@ -395,13 +396,7 @@ class ThreadViewModel(
                             val pinnedDeferred =
                                 async {
                                     runSuspendCatching {
-                                        mailRepository.gateway
-                                            .threadSummariesByIds(
-                                                threadIds = listOf(threadId),
-                                                accountId = null,
-                                                preferredMailboxId = mailboxId,
-                                            ).firstOrNull()
-                                            ?.isPinned == true
+                                        fetchIsPinned(activeFocusedEmailId())
                                     }.getOrDefault(false)
                                 }
                             val mutedDeferred =
@@ -583,6 +578,7 @@ class ThreadViewModel(
         nextExpanded
             .filter { it !in updatedState.bodies && it !in updatedState.loadingBodyIds }
             .forEach { emailId -> loadBody(emailId) }
+        refreshPinState()
     }
 
     fun expandAll() {
@@ -786,19 +782,31 @@ class ThreadViewModel(
         }
     }
 
+    private suspend fun fetchIsPinned(singleEmailId: String?): Boolean =
+        if (singleEmailId != null) {
+            mailRepository.gateway
+                .listPinnedThreads(
+                    scope = ThreadScope.Mailbox(mailboxId),
+                    groupByThread = false,
+                ).any { it.latest.id == singleEmailId }
+        } else {
+            mailRepository.gateway
+                .threadSummariesByIds(
+                    threadIds = listOf(threadId),
+                    accountId = null,
+                    preferredMailboxId = mailboxId,
+                ).firstOrNull()
+                ?.isPinned == true
+        }
+
     fun refreshPinState() {
+        val singleEmailId = activeFocusedEmailId()
         viewModelScope.launch {
             val (pinned, muted) =
                 withContext(ioDispatcher) {
                     val pinnedValue =
                         runSuspendCatching {
-                            mailRepository.gateway
-                                .threadSummariesByIds(
-                                    threadIds = listOf(threadId),
-                                    accountId = null,
-                                    preferredMailboxId = mailboxId,
-                                ).firstOrNull()
-                                ?.isPinned == true
+                            fetchIsPinned(singleEmailId)
                         }.getOrNull()
                     val mutedValue =
                         runSuspendCatching {
@@ -1136,6 +1144,7 @@ class ThreadViewModel(
                         undoMessage = undoMessage,
                         unblockAccountId = if (alsoUnblock) target?.accountId else null,
                         unblockSenderEmail = if (alsoUnblock) target?.senderEmail else null,
+                        emailIds = singleEmailId?.let(::listOf),
                     )
                 }
             }.onSuccess {

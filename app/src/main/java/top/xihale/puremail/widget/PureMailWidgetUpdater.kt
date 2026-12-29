@@ -71,6 +71,7 @@ data class WidgetThreadItem(
     val subject: String,
     val timestampLabel: String,
     val isUnread: Boolean,
+    val focusedEmailId: String? = null,
 )
 
 @Serializable
@@ -295,6 +296,7 @@ object PureMailWidgetUpdater {
                     .listThreads(
                         scope = scope,
                         limit = limit,
+                        groupByThread = settings.conversationView,
                     ).threads
             },
             is24Hour = is24Hour,
@@ -537,6 +539,7 @@ object PureMailWidgetUpdater {
                     nowInstant = nowInstant,
                     zoneId = zoneId,
                     locale = locale,
+                    focusedEmailId = if (settings.conversationView) null else thread.latest.id,
                 )
             }
 
@@ -565,7 +568,7 @@ object PureMailWidgetUpdater {
         localeTag: String,
         customTitle: String,
         appWidgetId: Int,
-        isInboxScope: Boolean = true,
+        isInboxScope: Boolean = false,
     ): PureMailWidgetSnapshot =
         PureMailWidgetSnapshot(
             isLocked = false,
@@ -825,6 +828,7 @@ object PureMailWidgetUpdater {
         nowInstant: Instant,
         zoneId: ZoneId,
         locale: Locale = Locale.getDefault(),
+        focusedEmailId: String? = null,
     ): WidgetThreadItem {
         val sender =
             thread.latest.from
@@ -855,6 +859,7 @@ object PureMailWidgetUpdater {
             subject = subject,
             timestampLabel = timestampLabel,
             isUnread = thread.unreadCount > 0,
+            focusedEmailId = focusedEmailId?.takeIf { it.isNotBlank() },
         )
     }
 
