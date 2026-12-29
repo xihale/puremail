@@ -33,6 +33,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Person
@@ -1102,6 +1103,44 @@ fun ReadingSettingsScreen(
                                     }
                                 }
                             },
+                        )
+                    }
+                }
+            }
+
+            SectionHeader(stringResource(R.string.settings_reading_section_confirmations))
+            SectionCard(
+                itemCount = 3,
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            ) { index ->
+                when (index) {
+                    0 -> {
+                        SectionSwitchItem(
+                            title = stringResource(R.string.settings_reading_confirm_delete_title),
+                            subtitle = stringResource(R.string.settings_reading_confirm_delete_subtitle),
+                            icon = Icons.Outlined.DeleteOutline,
+                            checked = settings.confirmBeforeDeleting,
+                            onCheckedChange = viewModel::setConfirmBeforeDeleting,
+                        )
+                    }
+
+                    1 -> {
+                        SectionSwitchItem(
+                            title = stringResource(R.string.settings_reading_confirm_archive_title),
+                            subtitle = stringResource(R.string.settings_reading_confirm_archive_subtitle),
+                            icon = Icons.Outlined.Archive,
+                            checked = settings.confirmBeforeArchiving,
+                            onCheckedChange = viewModel::setConfirmBeforeArchiving,
+                        )
+                    }
+
+                    else -> {
+                        SectionSwitchItem(
+                            title = stringResource(R.string.settings_reading_confirm_send_title),
+                            subtitle = stringResource(R.string.settings_reading_confirm_send_subtitle),
+                            icon = Icons.AutoMirrored.Rounded.Send,
+                            checked = settings.confirmBeforeSending,
+                            onCheckedChange = viewModel::setConfirmBeforeSending,
                         )
                     }
                 }

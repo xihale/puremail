@@ -864,6 +864,22 @@
     <string name="settings_reading_device_contacts_subtitle_permission_needed">需要授予通讯录读取权限以启用通讯录联想</string>
     <string name="settings_reading_device_contacts_subtitle_open_settings">前往系统应用设置授予通讯录权限</string>
     <string name="settings_reading_device_contacts_subtitle_disabled">仅联想已同步邮件中的历史联系人</string>
+    <string name="settings_reading_section_confirmations">操作确认</string>
+    <string name="settings_reading_confirm_delete_title">删除前确认</string>
+    <string name="settings_reading_confirm_delete_subtitle">将邮件移至废纸篓前询问确认</string>
+    <string name="settings_reading_confirm_archive_title">归档前确认</string>
+    <string name="settings_reading_confirm_archive_subtitle">将邮件移出收件箱前询问确认</string>
+    <string name="settings_reading_confirm_send_title">发送前确认</string>
+    <string name="settings_reading_confirm_send_subtitle">发送邮件前询问确认</string>
+    <string name="confirm_action_delete_title">要删除会话吗？</string>
+    <string name="confirm_action_delete_message">要将此会话移至废纸篓吗？</string>
+    <string name="confirm_action_delete_button">删除</string>
+    <string name="confirm_action_archive_title">要归档会话吗？</string>
+    <string name="confirm_action_archive_message">要将此会话移出收件箱吗？</string>
+    <string name="confirm_action_archive_button">归档</string>
+    <string name="confirm_action_send_title">要发送邮件吗？</string>
+    <string name="confirm_action_send_message">确定要立即发送这封邮件吗？</string>
+    <string name="confirm_action_send_button">发送</string>
     <string name="settings_notifications_quiet_start_dialog">免打扰开始时间</string>
     <string name="settings_notifications_quiet_end_dialog">免打扰结束时间</string>
     <string name="settings_notifications_section_delivery">推送与接收</string>
@@ -1562,6 +1578,18 @@
     </plurals>
     <plurals name="settings_undo_send_seconds">
         <item quantity="other">%1$d 秒</item>
+    </plurals>
+    <plurals name="confirm_action_delete_count_title">
+        <item quantity="other">要删除 %1$d 个会话吗？</item>
+    </plurals>
+    <plurals name="confirm_action_delete_count_message">
+        <item quantity="other">要将所选的 %1$d 个会话移至废纸篓吗？</item>
+    </plurals>
+    <plurals name="confirm_action_archive_count_title">
+        <item quantity="other">要归档 %1$d 个会话吗？</item>
+    </plurals>
+    <plurals name="confirm_action_archive_count_message">
+        <item quantity="other">要将所选的 %1$d 个会话移出收件箱吗？</item>
     </plurals>
     <plurals name="settings_reading_trusted_image_senders_count">
         <item quantity="other">%1$d 位受信任发件人</item>

@@ -211,6 +211,9 @@ data class UserSettings(
     val swipeRight: SwipeAction = SwipeAction.MARK_READ,
     val autoAdvance: AutoAdvanceBehavior = AutoAdvanceBehavior.BACK_TO_LIST,
     val undoSendDelaySeconds: Int = 5,
+    val confirmBeforeDeleting: Boolean = false,
+    val confirmBeforeArchiving: Boolean = false,
+    val confirmBeforeSending: Boolean = false,
     // Security & Privacy
     val appLockEnabled: Boolean = false,
     val appLockTimeoutSeconds: Int = 0,
@@ -629,6 +632,12 @@ interface SettingsRepository {
         update {
             it.copy(undoSendDelaySeconds = seconds.coerceIn(0, 30))
         }
+
+    suspend fun setConfirmBeforeDeleting(enabled: Boolean) = update { it.copy(confirmBeforeDeleting = enabled) }
+
+    suspend fun setConfirmBeforeArchiving(enabled: Boolean) = update { it.copy(confirmBeforeArchiving = enabled) }
+
+    suspend fun setConfirmBeforeSending(enabled: Boolean) = update { it.copy(confirmBeforeSending = enabled) }
 
     // Virtual Burst Bundles & Legacy Per-Stream Delivery Cadence (migrated to SQLite StreamRule on boot)
     suspend fun unbundleBurst(

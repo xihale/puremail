@@ -47,6 +47,7 @@ import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -458,6 +459,7 @@ fun ComposeScreen(
                 pendingLinkDraft == null &&
                 state.pendingPlaceholderDispatch == null &&
                 state.pendingForgottenAttachmentAction == null &&
+                !state.pendingSendConfirmation &&
                 inspectedRecipient == null &&
                 inspectedAttachment == null &&
                 closeBlockReason == null &&
@@ -633,6 +635,18 @@ fun ComposeScreen(
             },
             onDismiss = viewModel::confirmForgottenAttachmentPrompt,
             onDismissRequest = viewModel::dismissForgottenAttachmentPrompt,
+        )
+    }
+
+    if (state.pendingSendConfirmation) {
+        ConfirmDialog(
+            title = stringResource(R.string.confirm_action_send_title),
+            message = stringResource(R.string.confirm_action_send_message),
+            confirmLabel = stringResource(R.string.confirm_action_send_button),
+            icon = Icons.AutoMirrored.Rounded.Send,
+            isDestructive = false,
+            onConfirm = viewModel::confirmSendPrompt,
+            onDismiss = viewModel::dismissSendPrompt,
         )
     }
 

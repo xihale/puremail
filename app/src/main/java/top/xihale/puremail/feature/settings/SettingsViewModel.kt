@@ -318,6 +318,18 @@ class SettingsViewModel(
         viewModelScope.launch { settingsRepository.setUndoSendDelaySeconds(seconds) }
     }
 
+    fun setConfirmBeforeDeleting(enabled: Boolean) {
+        viewModelScope.launch { settingsRepository.setConfirmBeforeDeleting(enabled) }
+    }
+
+    fun setConfirmBeforeArchiving(enabled: Boolean) {
+        viewModelScope.launch { settingsRepository.setConfirmBeforeArchiving(enabled) }
+    }
+
+    fun setConfirmBeforeSending(enabled: Boolean) {
+        viewModelScope.launch { settingsRepository.setConfirmBeforeSending(enabled) }
+    }
+
     fun setSentFromFooter(enabled: Boolean) {
         viewModelScope.launch { settingsRepository.setSentFromFooter(enabled) }
     }

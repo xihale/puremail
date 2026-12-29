@@ -463,4 +463,43 @@ class SettingsRepositoryTest {
             assertEquals(0, SettingsRepository.decodeUserSettings("""{"previewLines":-3}""").previewLines)
             assertEquals(3, SettingsRepository.decodeUserSettings("""{"previewLines":42}""").previewLines)
         }
+
+    @Test
+    fun `action confirmation toggles default to false, persist, round-trip JSON, and reset`() =
+        runTest {
+            val repo = InMemorySettingsRepository()
+
+            assertFalse(repo.settings.value.confirmBeforeDeleting)
+            assertFalse(repo.settings.value.confirmBeforeArchiving)
+            assertFalse(repo.settings.value.confirmBeforeSending)
+
+            repo.setConfirmBeforeDeleting(true)
+            repo.setConfirmBeforeArchiving(true)
+            repo.setConfirmBeforeSending(true)
+
+            val updated = repo.settings.value
+            assertTrue(updated.confirmBeforeDeleting)
+            assertTrue(updated.confirmBeforeArchiving)
+            assertTrue(updated.confirmBeforeSending)
+
+            val encoded =
+                SettingsRepository.settingsJson.encodeToString(
+                    UserSettings.serializer(),
+                    updated,
+                )
+            val decoded = SettingsRepository.decodeUserSettings(encoded)
+            assertTrue(decoded.confirmBeforeDeleting)
+            assertTrue(decoded.confirmBeforeArchiving)
+            assertTrue(decoded.confirmBeforeSending)
+
+            val legacyDecoded = SettingsRepository.decodeUserSettings("""{"undoSendDelaySeconds":10}""")
+            assertFalse(legacyDecoded.confirmBeforeDeleting)
+            assertFalse(legacyDecoded.confirmBeforeArchiving)
+            assertFalse(legacyDecoded.confirmBeforeSending)
+
+            repo.resetAll()
+            assertFalse(repo.settings.value.confirmBeforeDeleting)
+            assertFalse(repo.settings.value.confirmBeforeArchiving)
+            assertFalse(repo.settings.value.confirmBeforeSending)
+        }
 }
