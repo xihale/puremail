@@ -15,6 +15,7 @@ import java.util.UUID
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.roundToLong
 
 /**
  * User-selectable size presets for regular photo attachments in Compose.
@@ -79,6 +80,18 @@ internal object ComposeImageCompressor {
         val wasReencoded: Boolean,
     )
 
+    data class MultiPresetCompressionResult(
+        val results: Map<ComposeImageSizePreset, CompressedImageResult>,
+        val orientedWidth: Int? = null,
+        val orientedHeight: Int? = null,
+    )
+
+    @Volatile
+    internal var onFullDecodeObserver: (() -> Unit)? = null
+
+    @Volatile
+    internal var onHeaderProbeObserver: (() -> Unit)? = null
+
     /**
      * Returns true for raster photo attachments (JPEG, PNG, WebP, HEIC/HEIF) that can safely be
      * downscaled and JPEG-recompressed. Excludes non-image files, animated GIFs, and SVGs.
@@ -116,6 +129,45 @@ internal object ComposeImageCompressor {
         destDir: File,
         checkCancelled: () -> Unit = {},
     ): CompressedImageResult {
+        val batch =
+            compressImageAttachmentPresets(
+                sourceFile = sourceFile,
+                originalFilename = originalFilename,
+                originalMimeType = originalMimeType,
+                originalSizeBytes = originalSizeBytes,
+                presets = listOf(preset),
+                destDir = destDir,
+                checkCancelled = checkCancelled,
+            )
+        return batch.results[preset]
+            ?: CompressedImageResult(
+                file = sourceFile,
+                filename = originalFilename,
+                mimeType = originalMimeType,
+                sizeBytes = originalSizeBytes.takeIf { it > 0L } ?: sourceFile.length().coerceAtLeast(0L),
+                wasReencoded = false,
+            )
+    }
+
+    /**
+     * Single-pass multi-preset compression for [sourceFile] without ever modifying [sourceFile].
+     * Reads EXIF orientation once, probes image bounds once, decodes the bitmap once at the
+     * sample size required for the largest requested compressed preset, orients the decoded bitmap
+     * once, and progressively scales down from largest to smallest preset (recycling each
+     * intermediate bitmap as soon as it is no longer needed).
+     *
+     * On cancellation or error, all temporary files created during this pass are deleted before
+     * rethrowing.
+     */
+    fun compressImageAttachmentPresets(
+        sourceFile: File,
+        originalFilename: String,
+        originalMimeType: String,
+        originalSizeBytes: Long,
+        presets: Collection<ComposeImageSizePreset>,
+        destDir: File,
+        checkCancelled: () -> Unit = {},
+    ): MultiPresetCompressionResult {
         checkCancelled()
         val effectiveOriginalSize = originalSizeBytes.takeIf { it > 0L } ?: sourceFile.length().coerceAtLeast(0L)
         val originalResult =
@@ -127,90 +179,139 @@ internal object ComposeImageCompressor {
                 wasReencoded = false,
             )
 
-        val maxDimensionPx = preset.maxDimensionPx ?: return originalResult
-        val jpegQuality = preset.jpegQuality ?: return originalResult
+        val results = LinkedHashMap<ComposeImageSizePreset, CompressedImageResult>()
+        if (ComposeImageSizePreset.ACTUAL in presets) {
+            results[ComposeImageSizePreset.ACTUAL] = originalResult
+        }
+
+        val sortedCompressedPresets =
+            presets
+                .asSequence()
+                .filter { it.maxDimensionPx != null && it.jpegQuality != null }
+                .distinct()
+                .sortedByDescending { it.maxDimensionPx!! }
+                .toList()
+
+        if (sortedCompressedPresets.isEmpty()) {
+            return MultiPresetCompressionResult(results = results)
+        }
+
+        fun fallbackRemaining(
+            orientedWidth: Int? = null,
+            orientedHeight: Int? = null,
+        ): MultiPresetCompressionResult {
+            for (preset in sortedCompressedPresets) {
+                results.putIfAbsent(preset, originalResult)
+            }
+            return MultiPresetCompressionResult(
+                results = results,
+                orientedWidth = orientedWidth,
+                orientedHeight = orientedHeight,
+            )
+        }
 
         if (!sourceFile.isFile || effectiveOriginalSize <= 0L) {
-            return originalResult
+            return fallbackRemaining()
         }
         if (!isCompressibleImageAttachment(originalFilename, originalMimeType)) {
-            return originalResult
+            return fallbackRemaining()
         }
 
         val reopenable: () -> InputStream? = {
             runCatching { FileInputStream(sourceFile) }.getOrNull()
         }
-        val orientation = readExifOrientationFromFactory(reopenable) ?: return originalResult
+        val orientation = readExifOrientationFromFactory(reopenable) ?: return fallbackRemaining()
         checkCancelled()
-        val bounds = probeImageBounds(reopenable) ?: return originalResult
+        val bounds = probeImageBounds(reopenable) ?: return fallbackRemaining()
         checkCancelled()
 
         val origWidth = bounds.outWidth
         val origHeight = bounds.outHeight
         if (origWidth <= 0 || origHeight <= 0) {
-            return originalResult
+            return fallbackRemaining()
         }
 
         val swapsAxes = orientationSwapsDimensions(orientation)
         val orientedOrigWidth = if (swapsAxes) origHeight else origWidth
         val orientedOrigHeight = if (swapsAxes) origWidth else origHeight
 
+        val largestMaxDimensionPx = sortedCompressedPresets.first().maxDimensionPx!!
         val sampleSize =
             computeInSampleSize(
                 orientedWidth = orientedOrigWidth,
                 orientedHeight = orientedOrigHeight,
-                maxDimensionPx = maxDimensionPx,
+                maxDimensionPx = largestMaxDimensionPx,
             )
         val decodeOpts =
             BitmapFactory.Options().apply {
                 inSampleSize = sampleSize
             }
-        val decodedStream = reopenable() ?: return originalResult
+        val decodedStream = reopenable() ?: return fallbackRemaining(orientedOrigWidth, orientedOrigHeight)
+        onFullDecodeObserver?.invoke()
         var bitmap =
             runCatching {
                 decodedStream.use { stream ->
                     BitmapFactory.decodeStream(stream, null, decodeOpts)
                 }
-            }.getOrNull() ?: return originalResult
+            }.getOrNull() ?: return fallbackRemaining(orientedOrigWidth, orientedOrigHeight)
 
         destDir.mkdirs()
         val cleanName = sanitizeAttachmentFilename(originalFilename)
         val outputFilename = outputJpegFilename(cleanName)
-        var targetFile: File? = null
+        val createdFiles = ArrayList<File>(sortedCompressedPresets.size)
+        var inProgressFile: File? = null
+        var currentOrientation = orientation
         try {
-            checkCancelled()
-            val combinedMatrix =
-                buildCombinedTransformMatrix(
-                    srcWidth = bitmap.width,
-                    srcHeight = bitmap.height,
-                    orientation = orientation,
-                    maxDimensionPx = maxDimensionPx,
-                )
-            if (combinedMatrix != null) {
-                val transformed = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, combinedMatrix, true)
-                if (transformed !== bitmap) {
-                    bitmap.recycle()
-                    bitmap = transformed
+            for (preset in sortedCompressedPresets) {
+                checkCancelled()
+                val maxDimensionPx = preset.maxDimensionPx!!
+                val jpegQuality = preset.jpegQuality!!
+                val combinedMatrix =
+                    buildCombinedTransformMatrix(
+                        srcWidth = bitmap.width,
+                        srcHeight = bitmap.height,
+                        orientation = currentOrientation,
+                        maxDimensionPx = maxDimensionPx,
+                    )
+                if (combinedMatrix != null) {
+                    val transformed = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, combinedMatrix, true)
+                    if (transformed !== bitmap) {
+                        bitmap.recycle()
+                        bitmap = transformed
+                    }
+                }
+                currentOrientation = ExifInterface.ORIENTATION_NORMAL
+                checkCancelled()
+
+                val candidateFile = File(destDir, "${preset.name.lowercase(Locale.ROOT)}-${UUID.randomUUID()}-$outputFilename")
+                inProgressFile = candidateFile
+                val writtenBytes = compressBitmapToFile(bitmap, candidateFile, jpegQuality)
+                checkCancelled()
+                if (writtenBytes == null || writtenBytes >= effectiveOriginalSize) {
+                    runCatching { candidateFile.delete() }
+                    inProgressFile = null
+                    results[preset] = originalResult
+                } else {
+                    createdFiles += candidateFile
+                    inProgressFile = null
+                    results[preset] =
+                        CompressedImageResult(
+                            file = candidateFile,
+                            filename = outputFilename,
+                            mimeType = "image/jpeg",
+                            sizeBytes = writtenBytes,
+                            wasReencoded = true,
+                        )
                 }
             }
-            checkCancelled()
-
-            val candidateFile = File(destDir, "${preset.name.lowercase(Locale.ROOT)}-${UUID.randomUUID()}-$outputFilename")
-            targetFile = candidateFile
-            val writtenBytes = compressBitmapToFile(bitmap, candidateFile, jpegQuality)
-            if (writtenBytes == null || writtenBytes >= effectiveOriginalSize) {
-                runCatching { candidateFile.delete() }
-                return originalResult
-            }
-            return CompressedImageResult(
-                file = candidateFile,
-                filename = outputFilename,
-                mimeType = "image/jpeg",
-                sizeBytes = writtenBytes,
-                wasReencoded = true,
+            return MultiPresetCompressionResult(
+                results = results,
+                orientedWidth = orientedOrigWidth,
+                orientedHeight = orientedOrigHeight,
             )
         } catch (t: Throwable) {
-            targetFile?.let { file -> runCatching { file.delete() } }
+            inProgressFile?.let { file -> runCatching { file.delete() } }
+            createdFiles.forEach { file -> runCatching { file.delete() } }
             throw t
         } finally {
             if (!bitmap.isRecycled) {
@@ -220,8 +321,47 @@ internal object ComposeImageCompressor {
     }
 
     /**
-     * Fast, header-only size estimate for displaying immediate preview totals in the image size
-     * picker while exact compressed variants are computed off the main thread.
+     * Pure in-memory size estimate for displaying immediate preview totals in the image size
+     * picker on the main thread without performing any file I/O or bitmap header decodes.
+     * Uses cached image dimensions when available, otherwise falls back to preset area heuristics.
+     */
+    fun estimateCompressedSizeBytesInMemory(
+        originalSizeBytes: Long,
+        preset: ComposeImageSizePreset,
+        cachedWidth: Int? = null,
+        cachedHeight: Int? = null,
+    ): Long {
+        val effectiveOriginal = originalSizeBytes.coerceAtLeast(0L)
+        val maxDimensionPx = preset.maxDimensionPx ?: return effectiveOriginal
+        val quality = preset.jpegQuality ?: return effectiveOriginal
+        if (effectiveOriginal <= 0L) return 0L
+
+        val areaFactor =
+            if (cachedWidth != null && cachedHeight != null && cachedWidth > 0 && cachedHeight > 0) {
+                val longestEdge = max(cachedWidth, cachedHeight)
+                val scale = if (longestEdge > maxDimensionPx) maxDimensionPx.toDouble() / longestEdge.toDouble() else 1.0
+                scale * scale
+            } else {
+                when (preset) {
+                    ComposeImageSizePreset.LARGE -> 0.65
+                    ComposeImageSizePreset.MEDIUM -> 0.40
+                    ComposeImageSizePreset.SMALL -> 0.20
+                    ComposeImageSizePreset.ACTUAL -> 1.0
+                }
+            }
+        val qualityFactor =
+            when (quality) {
+                in 85..100 -> 0.85
+                in 78..84 -> 0.65
+                else -> 0.45
+            }
+        val estimated = (effectiveOriginal.toDouble() * areaFactor * qualityFactor).roundToLong().coerceAtLeast(1L)
+        return min(effectiveOriginal, estimated)
+    }
+
+    /**
+     * Header-only size estimate that probes image bounds from disk. Do not invoke on the main thread;
+     * use [estimateCompressedSizeBytesInMemory] for immediate main-thread previews.
      */
     fun estimateCompressedSizeBytes(
         sourceFile: File,
@@ -229,8 +369,7 @@ internal object ComposeImageCompressor {
         preset: ComposeImageSizePreset,
     ): Long {
         val effectiveOriginal = originalSizeBytes.coerceAtLeast(0L)
-        val maxDimensionPx = preset.maxDimensionPx ?: return effectiveOriginal
-        val quality = preset.jpegQuality ?: return effectiveOriginal
+        if (preset.maxDimensionPx == null || preset.jpegQuality == null) return effectiveOriginal
         if (effectiveOriginal <= 0L || !sourceFile.isFile) return effectiveOriginal
 
         val bounds =
@@ -244,17 +383,12 @@ internal object ComposeImageCompressor {
             return effectiveOriginal
         }
 
-        val longestEdge = max(origWidth, origHeight)
-        val scale = if (longestEdge > maxDimensionPx) maxDimensionPx.toDouble() / longestEdge.toDouble() else 1.0
-        val areaFactor = scale * scale
-        val qualityFactor =
-            when (quality) {
-                in 85..100 -> 0.85
-                in 78..84 -> 0.65
-                else -> 0.45
-            }
-        val estimated = (effectiveOriginal.toDouble() * areaFactor * qualityFactor).roundToInt().toLong().coerceAtLeast(1L)
-        return min(effectiveOriginal, estimated)
+        return estimateCompressedSizeBytesInMemory(
+            originalSizeBytes = effectiveOriginal,
+            preset = preset,
+            cachedWidth = origWidth,
+            cachedHeight = origHeight,
+        )
     }
 
     internal fun computeInSampleSize(
@@ -375,6 +509,7 @@ internal object ComposeImageCompressor {
     }
 
     internal fun probeImageBoundsFromStream(inputStream: InputStream): BitmapFactory.Options {
+        onHeaderProbeObserver?.invoke()
         val bounds =
             BitmapFactory.Options().apply {
                 inJustDecodeBounds = true

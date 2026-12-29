@@ -32,6 +32,7 @@ import top.xihale.puremail.data.InMemorySettingsRepository
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.UndoManager
 import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.io.path.createTempDirectory
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -352,6 +353,165 @@ class ComposeImageSizeViewModelTest {
                 )
                 assertFalse("Dismissed pending photo file should be deleted", hugePhoto.exists())
             } finally {
+                stagingRoot.deleteRecursively()
+            }
+        }
+
+    @Test
+    fun `openImageSizeSheet performs zero main-thread IO and decodes each uncached photo at most once`() =
+        runTest(testDispatcher) {
+            val stagingRoot = createTempDirectory("compose-img-single-pass-vm").toFile()
+            val decodeCount = AtomicInteger(0)
+            val probeCount = AtomicInteger(0)
+            ComposeImageCompressor.onFullDecodeObserver = { decodeCount.incrementAndGet() }
+            ComposeImageCompressor.onHeaderProbeObserver = { probeCount.incrementAndGet() }
+            try {
+                val gateway = FakeMailCoreGateway(seedSampleData = true)
+                val settings = InMemorySettingsRepository()
+                val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+                repo.boot()
+                advanceUntilIdle()
+
+                val vm =
+                    ComposeViewModel(
+                        mailRepository = repo,
+                        settingsRepository = settings,
+                        savedStateHandle = SavedStateHandle(),
+                        operationScope = backgroundScope,
+                        attachmentCacheDir = stagingRoot,
+                        ioDispatcher = testDispatcher,
+                    )
+                advanceUntilIdle()
+
+                val pickedDir = ComposeAttachmentStaging.pickedDir(stagingRoot)
+                val photos =
+                    (1..3).map { index ->
+                        val file = writePhotoPng(pickedDir, "batch_$index.png", width = 2400, height = 1200)
+                        OutgoingAttachment(file.absolutePath, "batch_$index.png", "image/png")
+                    }
+                vm.addAttachments(photos)
+                advanceUntilIdle()
+
+                decodeCount.set(0)
+                probeCount.set(0)
+
+                // Invoke openImageSizeSheet synchronously without running background coroutines
+                vm.openImageSizeSheet()
+
+                assertEquals("openImageSizeSheet must perform zero header probes on main thread", 0, probeCount.get())
+                assertEquals("openImageSizeSheet must perform zero full decodes on main thread", 0, decodeCount.get())
+
+                val immediateSheet = vm.uiState.value.imageSizeSheetState
+                assertNotNull("Sheet state should be emitted immediately on main thread", immediateSheet)
+                assertTrue("Initial sheet should report isComputing = true", immediateSheet!!.isComputing)
+                assertFalse(immediateSheet.options.first { it.preset == ComposeImageSizePreset.ACTUAL }.isEstimated)
+                assertTrue(immediateSheet.options.first { it.preset == ComposeImageSizePreset.LARGE }.isEstimated)
+                assertTrue(immediateSheet.options.first { it.preset == ComposeImageSizePreset.MEDIUM }.isEstimated)
+                assertTrue(immediateSheet.options.first { it.preset == ComposeImageSizePreset.SMALL }.isEstimated)
+
+                // Complete off-thread single-pass computation
+                advanceUntilIdle()
+
+                assertEquals("Exact sizing for 3 photos should perform 3 full decodes (1*N), not 9", 3, decodeCount.get())
+                assertEquals("Exact sizing for 3 photos should perform 3 header probes (1*N), not 9", 3, probeCount.get())
+
+                val exactSheet = vm.uiState.value.imageSizeSheetState
+                assertNotNull(exactSheet)
+                assertFalse("Sheet should finish computing", exactSheet!!.isComputing)
+                assertTrue(exactSheet.options.none { it.isEstimated })
+
+                // Reopening the sheet should reuse cached variants with zero additional decodes
+                vm.dismissImageSizeSheet()
+                vm.openImageSizeSheet()
+                val reopenedImmediate = vm.uiState.value.imageSizeSheetState
+                assertNotNull(reopenedImmediate)
+                assertFalse("Reopened sheet with cached variants should not show computing", reopenedImmediate!!.isComputing)
+                assertTrue(reopenedImmediate.options.none { it.isEstimated })
+
+                advanceUntilIdle()
+                assertEquals("Reopening sheet should perform 0 additional full decodes", 3, decodeCount.get())
+                assertEquals("Reopening sheet should perform 0 additional header probes", 3, probeCount.get())
+            } finally {
+                ComposeImageCompressor.onFullDecodeObserver = null
+                ComposeImageCompressor.onHeaderProbeObserver = null
+                stagingRoot.deleteRecursively()
+            }
+        }
+
+    @Test
+    fun `over-limit recovery decodes each photo once and dismissing before completion cleans up`() =
+        runTest(testDispatcher) {
+            val stagingRoot = createTempDirectory("compose-overlimit-single-pass").toFile()
+            val decodeCount = AtomicInteger(0)
+            ComposeImageCompressor.onFullDecodeObserver = { decodeCount.incrementAndGet() }
+            try {
+                val gateway = FakeMailCoreGateway(seedSampleData = true)
+                val settings = InMemorySettingsRepository()
+                val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+                repo.boot()
+                advanceUntilIdle()
+
+                val vm =
+                    ComposeViewModel(
+                        mailRepository = repo,
+                        settingsRepository = settings,
+                        savedStateHandle = SavedStateHandle(),
+                        operationScope = backgroundScope,
+                        attachmentCacheDir = stagingRoot,
+                        ioDispatcher = testDispatcher,
+                    )
+                advanceUntilIdle()
+
+                val pickedDir = ComposeAttachmentStaging.pickedDir(stagingRoot)
+                val p1 = writePhotoPng(pickedDir, "over_1.png", width = 2400, height = 1200)
+                val p2 = writePhotoPng(pickedDir, "over_2.png", width = 2400, height = 1200)
+                val p3 = writePhotoPng(pickedDir, "over_3.png", width = 2400, height = 1200)
+                val att1 = OutgoingAttachment(p1.absolutePath, "over_1.png", "image/png")
+                val att2 = OutgoingAttachment(p2.absolutePath, "over_2.png", "image/png")
+                val att3 = OutgoingAttachment(p3.absolutePath, "over_3.png", "image/png")
+                val simulatedSize = 10L * 1024L * 1024L
+
+                decodeCount.set(0)
+                vm.addAttachments(
+                    newAttachments = listOf(att1, att2, att3),
+                    knownSizes =
+                        mapOf(
+                            att1.path to simulatedSize,
+                            att2.path to simulatedSize,
+                            att3.path to simulatedSize,
+                        ),
+                )
+                advanceUntilIdle()
+
+                assertEquals("Over-limit recovery for 3 photos should perform 3 full decodes (1*N)", 3, decodeCount.get())
+                assertNotNull(vm.uiState.value.imageSizeSheetState)
+
+                // Open sheet on a fresh photo and cancel via dismissImageSizeSheet before ioDispatcher runs
+                vm.dismissImageSizeSheet()
+                advanceUntilIdle()
+                val resizedDir = ComposeAttachmentStaging.resizedImagesDir(stagingRoot)
+                val existingResizedCount = resizedDir.listFiles().orEmpty().size
+
+                val p4 = writePhotoPng(pickedDir, "cancel_4.png", width = 2400, height = 1200)
+                val att4 = OutgoingAttachment(p4.absolutePath, "cancel_4.png", "image/png")
+                vm.addAttachments(listOf(att4))
+                advanceUntilIdle()
+
+                decodeCount.set(0)
+                vm.openImageSizeSheet()
+                // Cancel immediately before background coroutine executes
+                vm.dismissImageSizeSheet()
+                advanceUntilIdle()
+
+                assertNull(vm.uiState.value.imageSizeSheetState)
+                assertEquals("Cancelled computation should not decode uncached photo", 0, decodeCount.get())
+                assertEquals(
+                    "Cancelled computation should not leave extra temp files",
+                    existingResizedCount,
+                    resizedDir.listFiles().orEmpty().size,
+                )
+            } finally {
+                ComposeImageCompressor.onFullDecodeObserver = null
                 stagingRoot.deleteRecursively()
             }
         }
