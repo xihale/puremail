@@ -258,6 +258,8 @@
     <string name="compose_image_size_desc_small">最高 800 px</string>
     <string name="compose_image_size_desc_recommended">%1$s · 推荐</string>
     <string name="compose_image_size_over_limit">超过 25 MB 限制</string>
+    <string name="compose_image_size_calculating">正在计算精确大小…</string>
+    <string name="compose_status_resizing_photos">正在调整照片尺寸…</string>
     <string name="compose_format_bold">粗体</string>
     <string name="compose_format_italic">斜体</string>
     <string name="compose_format_underline">下划线</string>
@@ -1566,6 +1568,15 @@
     </plurals>
     <plurals name="compose_image_size_sheet_subtitle">
         <item quantity="other">应用于此草稿中的 %1$d 张照片</item>
+    </plurals>
+    <plurals name="compose_image_size_recovery_title">
+        <item quantity="other">照片超过 25 MB 限制</item>
+    </plurals>
+    <plurals name="compose_image_size_recovery_subtitle">
+        <item quantity="other">选择更小的尺寸以添加附件，或关闭以跳过。</item>
+    </plurals>
+    <plurals name="compose_image_size_skip_photo">
+        <item quantity="other">跳过照片</item>
     </plurals>
     <plurals name="compose_attachments_staging_only_summary">
         <item quantity="other">%1$d 个添加中 · %2$s / 25 MB</item>

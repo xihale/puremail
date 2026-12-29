@@ -948,6 +948,26 @@ fun ComposeScreen(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
+                        } else if (state.isApplyingImageSizePreset) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(12.dp),
+                                    strokeWidth = 1.75.dp,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    trackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.20f),
+                                    strokeCap = StrokeCap.Round,
+                                )
+                                Text(
+                                    text = stringResource(R.string.compose_status_resizing_photos),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         } else if (state.draftSaveStatus != DraftSaveStatus.IDLE) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -982,7 +1002,7 @@ fun ComposeScreen(
                 actions = {
                     ComposeTopBarActions(
                         discardEnabled = !state.isSending && !state.isLoading && state.hasContentOrDraft,
-                        sendControlsEnabled = !state.isSubmitting && !state.isLoading && !state.isStagingAttachments,
+                        sendControlsEnabled = !state.isSubmitting && !state.isLoading && !state.isProcessingAttachments,
                         isSending = state.isSending,
                         hasFollowUpReminder = state.followUpAtMillis != null,
                         onDiscard = { showDiscardDialog = true },
@@ -1582,6 +1602,7 @@ fun ComposeScreen(
                         onCancelStagingAttachment = viewModel::cancelStagingAttachment,
                         imageSizePreset = state.imageSizePreset,
                         showImageSizePill = state.hasCompressibleImageAttachments,
+                        isApplyingImageSizePreset = state.isApplyingImageSizePreset,
                         onOpenImageSizePicker = viewModel::openImageSizeSheet,
                         modifier =
                             Modifier
@@ -2705,6 +2726,7 @@ internal fun ComposeAttachmentSection(
     modifier: Modifier = Modifier,
     imageSizePreset: ComposeImageSizePreset = ComposeImageSizePreset.ACTUAL,
     showImageSizePill: Boolean = false,
+    isApplyingImageSizePreset: Boolean = false,
     onOpenImageSizePicker: () -> Unit = {},
 ) {
     val stagingProgressBytes by stagingProgressBytesFlow.collectAsStateWithLifecycle()
@@ -2770,17 +2792,40 @@ internal fun ComposeAttachmentSection(
                 val presetLabel = composeImageSizePresetLabel(imageSizePreset)
                 Surface(
                     onClick = onOpenImageSizePicker,
+                    enabled = !isApplyingImageSizePreset,
                     shape = CircleShape,
                     color = MaterialTheme.colorScheme.surfaceContainer,
                     contentColor = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
                 ) {
-                    Text(
-                        text = stringResource(R.string.compose_image_size_pill, presetLabel),
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.compose_image_size_pill, presetLabel),
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                        )
+                        if (isApplyingImageSizePreset) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(14.dp),
+                                strokeWidth = 1.75.dp,
+                                color = MaterialTheme.colorScheme.primary,
+                                trackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.20f),
+                                strokeCap = StrokeCap.Round,
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.ExpandMore,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
                 }
             }
         }

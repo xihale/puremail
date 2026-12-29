@@ -1,5 +1,6 @@
 package top.xihale.puremail.feature.compose
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -13,15 +14,18 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -87,6 +91,11 @@ internal fun ComposeImageSizeSheet(
                     onSelectPreset(preset)
                 }
             },
+            onDismiss = {
+                dismiss {
+                    onDismiss()
+                }
+            },
         )
     }
 }
@@ -96,6 +105,7 @@ internal fun ComposeImageSizeSheetContent(
     sheetState: ComposeImageSizeSheetState,
     onSelectPreset: (ComposeImageSizePreset) -> Unit,
     modifier: Modifier = Modifier,
+    onDismiss: () -> Unit = {},
 ) {
     Column(
         modifier =
@@ -111,8 +121,30 @@ internal fun ComposeImageSizeSheetContent(
                     .fillMaxWidth()
                     .padding(bottom = OpenMailboxSpacing.lg),
         ) {
+            val title =
+                if (sheetState.isOverLimitRecovery) {
+                    pluralStringResource(
+                        id = R.plurals.compose_image_size_recovery_title,
+                        count = sheetState.photoCount,
+                    )
+                } else {
+                    stringResource(R.string.compose_image_size_sheet_title)
+                }
+            val subtitle =
+                if (sheetState.isOverLimitRecovery) {
+                    pluralStringResource(
+                        id = R.plurals.compose_image_size_recovery_subtitle,
+                        count = sheetState.photoCount,
+                    )
+                } else {
+                    pluralStringResource(
+                        id = R.plurals.compose_image_size_sheet_subtitle,
+                        count = sheetState.photoCount,
+                        sheetState.photoCount,
+                    )
+                }
             Text(
-                text = stringResource(R.string.compose_image_size_sheet_title),
+                text = title,
                 style =
                     MaterialTheme.typography.headlineSmall.copy(
                         fontWeight = FontWeight.SemiBold,
@@ -121,15 +153,30 @@ internal fun ComposeImageSizeSheetContent(
             )
             Spacer(modifier = Modifier.height(2.dp))
             Text(
-                text =
-                    pluralStringResource(
-                        id = R.plurals.compose_image_size_sheet_subtitle,
-                        count = sheetState.photoCount,
-                        sheetState.photoCount,
-                    ),
+                text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            if (sheetState.isComputing) {
+                Spacer(modifier = Modifier.height(OpenMailboxSpacing.sm))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(14.dp),
+                        strokeWidth = 1.75.dp,
+                        color = MaterialTheme.colorScheme.primary,
+                        trackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.20f),
+                        strokeCap = StrokeCap.Round,
+                    )
+                    Text(
+                        text = stringResource(R.string.compose_image_size_calculating),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
         }
 
         Column(
@@ -144,6 +191,28 @@ internal fun ComposeImageSizeSheetContent(
                     isRecommended = isRecommended,
                     onClick = { onSelectPreset(option.preset) },
                 )
+            }
+        }
+
+        if (sheetState.isOverLimitRecovery) {
+            Spacer(modifier = Modifier.height(OpenMailboxSpacing.md))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center,
+            ) {
+                TextButton(
+                    onClick = onDismiss,
+                ) {
+                    Text(
+                        text =
+                            pluralStringResource(
+                                id = R.plurals.compose_image_size_skip_photo,
+                                count = sheetState.photoCount,
+                            ),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         }
     }
@@ -165,26 +234,32 @@ private fun ComposeImageSizeOptionRow(
             if (option.isEstimated) "~$formatted" else formatted
         }
 
+    val isDisabled = option.isOverLimit
     val containerColor =
-        if (isSelected) {
-            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
-        } else {
-            thingsSheetItemContainerColor()
+        when {
+            isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+            isDisabled -> thingsSheetItemContainerColor().copy(alpha = 0.55f)
+            else -> thingsSheetItemContainerColor()
         }
     val titleColor =
-        if (isSelected) {
-            MaterialTheme.colorScheme.onPrimaryContainer
-        } else {
-            MaterialTheme.colorScheme.onSurface
+        when {
+            isSelected -> MaterialTheme.colorScheme.onPrimaryContainer
+            isDisabled -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
+            else -> MaterialTheme.colorScheme.onSurface
         }
     val subtitleColor =
-        if (isSelected) {
-            MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
-        } else {
-            MaterialTheme.colorScheme.onSurfaceVariant
+        when {
+            isSelected -> MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+            isDisabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.50f)
+            else -> MaterialTheme.colorScheme.onSurfaceVariant
         }
-    val border = if (isSelected) null else thingsPaperBorder()
-    val elevation = if (isSelected) 0.dp else thingsPaperShadowElevation()
+    val border =
+        when {
+            isSelected -> null
+            isDisabled -> BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+            else -> thingsPaperBorder()
+        }
+    val elevation = if (isSelected || isDisabled) 0.dp else thingsPaperShadowElevation()
 
     Surface(
         onClick = onClick,
@@ -237,7 +312,7 @@ private fun ComposeImageSizeOptionRow(
                                 fontWeight = FontWeight.Medium,
                                 fontFeatureSettings = "tnum",
                             ),
-                        color = MaterialTheme.colorScheme.onSurface,
+                        color = titleColor,
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(

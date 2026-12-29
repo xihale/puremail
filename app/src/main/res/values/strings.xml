@@ -258,6 +258,8 @@
     <string name="compose_image_size_desc_small">Up to 800 px</string>
     <string name="compose_image_size_desc_recommended">%1$s · Recommended</string>
     <string name="compose_image_size_over_limit">Over 25 MB limit</string>
+    <string name="compose_image_size_calculating">Calculating exact sizes…</string>
+    <string name="compose_status_resizing_photos">Resizing photos…</string>
     <string name="compose_format_bold">Bold</string>
     <string name="compose_format_italic">Italic</string>
     <string name="compose_format_underline">Underline</string>
@@ -1578,6 +1580,18 @@
     <plurals name="compose_image_size_sheet_subtitle">
         <item quantity="one">Applies to %1$d photo in this draft</item>
         <item quantity="other">Applies to %1$d photos in this draft</item>
+    </plurals>
+    <plurals name="compose_image_size_recovery_title">
+        <item quantity="one">Photo exceeds 25 MB limit</item>
+        <item quantity="other">Photos exceed 25 MB limit</item>
+    </plurals>
+    <plurals name="compose_image_size_recovery_subtitle">
+        <item quantity="one">Choose a smaller size to attach, or dismiss to skip this photo.</item>
+        <item quantity="other">Choose a smaller size to attach, or dismiss to skip these photos.</item>
+    </plurals>
+    <plurals name="compose_image_size_skip_photo">
+        <item quantity="one">Skip photo</item>
+        <item quantity="other">Skip photos</item>
     </plurals>
     <plurals name="compose_attachments_staging_only_summary">
         <item quantity="one">%1$d attaching · %2$s / 25 MB</item>
