@@ -455,12 +455,13 @@ impl Engine {
     ) -> Result<Account> {
         self.ensure_new(&config.email).await?;
         let credential = Credential::Password(secret.clone());
-        let connection = proto_imap::connect(&config.imap, &config.username, &credential).await?;
-        connection.logout().await;
-        proto_smtp::verify(
-            &config.smtp,
-            config.smtp_username.as_deref().unwrap_or(&config.username),
-            &Credential::Password(smtp_secret.clone().unwrap_or_else(|| secret.clone())),
+        let smtp_credential =
+            Credential::Password(smtp_secret.clone().unwrap_or_else(|| secret.clone()));
+        let smtp_username = config.smtp_username.as_deref().unwrap_or(&config.username);
+        verify_imap_and_smtp(
+            proto_imap::connect(&config.imap, &config.username, &credential),
+            proto_smtp::verify(&config.smtp, smtp_username, &smtp_credential),
+            spawn_imap_logout,
         )
         .await?;
         let store = self.store.clone();
@@ -592,110 +593,120 @@ impl Engine {
             .flatten()
             .collect();
 
-        let (imap, oauth_issuer) = if let Some(password) = imap_secret {
-            let credential = Credential::Password(password.to_owned());
-            match tokio::time::timeout(
-                STAGE_TIMEOUT,
-                proto_imap::connect(&servers.imap, imap_username, &credential),
-            )
-            .await
-            {
-                Ok(Ok(connection)) => {
-                    let _ = tokio::time::timeout(Duration::from_secs(3), connection.logout()).await;
-                    (
+        let imap_future = async {
+            if let Some(password) = imap_secret {
+                let credential = Credential::Password(password.to_owned());
+                match tokio::time::timeout(
+                    STAGE_TIMEOUT,
+                    proto_imap::connect(&servers.imap, imap_username, &credential),
+                )
+                .await
+                {
+                    Ok(Ok(connection)) => {
+                        tokio::spawn(async move {
+                            let _ =
+                                tokio::time::timeout(Duration::from_secs(3), connection.logout())
+                                    .await;
+                        });
+                        (
+                            mail_model::ConnectionStageOutcome {
+                                status: mail_model::ConnectionStageStatus::Authenticated,
+                                error_kind: None,
+                                detail: None,
+                            },
+                            None,
+                        )
+                    }
+                    Ok(Err(error)) => (classify_stage_error(&error, &secrets_to_redact), None),
+                    Err(_) => (
                         mail_model::ConnectionStageOutcome {
-                            status: mail_model::ConnectionStageStatus::Authenticated,
-                            error_kind: None,
+                            status: mail_model::ConnectionStageStatus::Failed,
+                            error_kind: Some(mail_model::ConnectionStageErrorKind::Timeout),
                             detail: None,
                         },
                         None,
-                    )
+                    ),
                 }
-                Ok(Err(error)) => (classify_stage_error(&error, &secrets_to_redact), None),
-                Err(_) => (
-                    mail_model::ConnectionStageOutcome {
-                        status: mail_model::ConnectionStageStatus::Failed,
-                        error_kind: Some(mail_model::ConnectionStageErrorKind::Timeout),
-                        detail: None,
-                    },
-                    None,
-                ),
-            }
-        } else {
-            match tokio::time::timeout(
-                STAGE_TIMEOUT,
-                proto_imap::oauth_configuration(&servers.imap, email),
-            )
-            .await
-            {
-                Ok(Ok(configuration)) => {
-                    let issuer = match configuration {
-                        Some(config_url) => tokio::time::timeout(
-                            STAGE_TIMEOUT,
-                            mail_auth::server::discover(&config_url),
+            } else {
+                match tokio::time::timeout(
+                    STAGE_TIMEOUT,
+                    proto_imap::oauth_configuration(&servers.imap, email),
+                )
+                .await
+                {
+                    Ok(Ok(configuration)) => {
+                        let issuer = match configuration {
+                            Some(config_url) => tokio::time::timeout(
+                                STAGE_TIMEOUT,
+                                mail_auth::server::discover(&config_url),
+                            )
+                            .await
+                            .ok()
+                            .and_then(std::result::Result::ok)
+                            .map(|metadata| metadata.issuer),
+                            None => None,
+                        };
+                        (
+                            mail_model::ConnectionStageOutcome {
+                                status: mail_model::ConnectionStageStatus::Reachable,
+                                error_kind: None,
+                                detail: None,
+                            },
+                            issuer,
                         )
-                        .await
-                        .ok()
-                        .and_then(std::result::Result::ok)
-                        .map(|metadata| metadata.issuer),
-                        None => None,
-                    };
-                    (
+                    }
+                    Ok(Err(error)) => (classify_stage_error(&error, &secrets_to_redact), None),
+                    Err(_) => (
                         mail_model::ConnectionStageOutcome {
-                            status: mail_model::ConnectionStageStatus::Reachable,
-                            error_kind: None,
+                            status: mail_model::ConnectionStageStatus::Failed,
+                            error_kind: Some(mail_model::ConnectionStageErrorKind::Timeout),
                             detail: None,
                         },
-                        issuer,
-                    )
+                        None,
+                    ),
                 }
-                Ok(Err(error)) => (classify_stage_error(&error, &secrets_to_redact), None),
-                Err(_) => (
-                    mail_model::ConnectionStageOutcome {
-                        status: mail_model::ConnectionStageStatus::Failed,
-                        error_kind: Some(mail_model::ConnectionStageErrorKind::Timeout),
-                        detail: None,
-                    },
-                    None,
-                ),
             }
         };
 
-        let smtp = if let Some(password) = effective_smtp_secret {
-            let credential = Credential::Password(password.to_owned());
-            match tokio::time::timeout(
-                STAGE_TIMEOUT,
-                proto_smtp::verify(&servers.smtp, smtp_username, &credential),
-            )
-            .await
-            {
-                Ok(Ok(())) => mail_model::ConnectionStageOutcome {
-                    status: mail_model::ConnectionStageStatus::Authenticated,
-                    error_kind: None,
-                    detail: None,
-                },
-                Ok(Err(error)) => classify_stage_error(&error, &secrets_to_redact),
-                Err(_) => mail_model::ConnectionStageOutcome {
-                    status: mail_model::ConnectionStageStatus::Failed,
-                    error_kind: Some(mail_model::ConnectionStageErrorKind::Timeout),
-                    detail: None,
-                },
-            }
-        } else {
-            match tokio::time::timeout(STAGE_TIMEOUT, proto_smtp::probe(&servers.smtp)).await {
-                Ok(Ok(())) => mail_model::ConnectionStageOutcome {
-                    status: mail_model::ConnectionStageStatus::Reachable,
-                    error_kind: None,
-                    detail: None,
-                },
-                Ok(Err(error)) => classify_stage_error(&error, &secrets_to_redact),
-                Err(_) => mail_model::ConnectionStageOutcome {
-                    status: mail_model::ConnectionStageStatus::Failed,
-                    error_kind: Some(mail_model::ConnectionStageErrorKind::Timeout),
-                    detail: None,
-                },
+        let smtp_future = async {
+            if let Some(password) = effective_smtp_secret {
+                let credential = Credential::Password(password.to_owned());
+                match tokio::time::timeout(
+                    STAGE_TIMEOUT,
+                    proto_smtp::verify(&servers.smtp, smtp_username, &credential),
+                )
+                .await
+                {
+                    Ok(Ok(())) => mail_model::ConnectionStageOutcome {
+                        status: mail_model::ConnectionStageStatus::Authenticated,
+                        error_kind: None,
+                        detail: None,
+                    },
+                    Ok(Err(error)) => classify_stage_error(&error, &secrets_to_redact),
+                    Err(_) => mail_model::ConnectionStageOutcome {
+                        status: mail_model::ConnectionStageStatus::Failed,
+                        error_kind: Some(mail_model::ConnectionStageErrorKind::Timeout),
+                        detail: None,
+                    },
+                }
+            } else {
+                match tokio::time::timeout(STAGE_TIMEOUT, proto_smtp::probe(&servers.smtp)).await {
+                    Ok(Ok(())) => mail_model::ConnectionStageOutcome {
+                        status: mail_model::ConnectionStageStatus::Reachable,
+                        error_kind: None,
+                        detail: None,
+                    },
+                    Ok(Err(error)) => classify_stage_error(&error, &secrets_to_redact),
+                    Err(_) => mail_model::ConnectionStageOutcome {
+                        status: mail_model::ConnectionStageStatus::Failed,
+                        error_kind: Some(mail_model::ConnectionStageErrorKind::Timeout),
+                        detail: None,
+                    },
+                }
             }
         };
+
+        let ((imap, oauth_issuer), smtp) = tokio::join!(imap_future, smtp_future);
 
         mail_model::ConnectionTestResult {
             imap,
@@ -810,16 +821,15 @@ impl Engine {
             None => oauth::servers(authentication, &identity),
         };
         let credential = credentials::token_credential(authentication, grant.access_token.clone());
-        let connection = proto_imap::connect(&config.imap, &config.username, &credential)
-            .await
-            .map_err(|error| refused_sign_in(error, &config.imap.host, &identity.email))?;
-        connection.logout().await;
-        match proto_smtp::verify(&config.smtp, &config.username, &credential).await {
-            Ok(()) | Err(Error::Server(_)) => {}
-            Err(error) => {
-                return Err(refused_sign_in(error, &config.smtp.host, &identity.email));
-            }
-        }
+        verify_oauth_imap_and_smtp(
+            proto_imap::connect(&config.imap, &config.username, &credential),
+            proto_smtp::verify(&config.smtp, &config.username, &credential),
+            &config.imap.host,
+            &config.smtp.host,
+            &identity.email,
+            spawn_imap_logout,
+        )
+        .await?;
         let display_name = [display_name, identity.name.as_deref().unwrap_or_default()]
             .into_iter()
             .map(str::trim)
@@ -974,20 +984,16 @@ impl Engine {
                 .unwrap_or_else(|| incoming.clone()),
             None => incoming.clone(),
         };
-        let connection = proto_imap::connect(
-            &servers.imap,
-            &servers.username,
-            &Credential::Password(incoming.clone()),
-        )
-        .await?;
-        connection.logout().await;
-        proto_smtp::verify(
-            &servers.smtp,
-            servers
-                .smtp_username
-                .as_deref()
-                .unwrap_or(&servers.username),
-            &Credential::Password(outgoing),
+        let imap_credential = Credential::Password(incoming.clone());
+        let smtp_credential = Credential::Password(outgoing);
+        let smtp_username = servers
+            .smtp_username
+            .as_deref()
+            .unwrap_or(&servers.username);
+        verify_imap_and_smtp(
+            proto_imap::connect(&servers.imap, &servers.username, &imap_credential),
+            proto_smtp::verify(&servers.smtp, smtp_username, &smtp_credential),
+            spawn_imap_logout,
         )
         .await?;
         let store = self.store.clone();
@@ -2897,6 +2903,77 @@ fn announce_new_mail(
             account_id: account_id.to_string(),
         });
     }
+}
+
+fn spawn_imap_logout(connection: proto_imap::ImapConnection) {
+    tokio::spawn(async move {
+        connection.logout().await;
+    });
+}
+
+async fn verify_imap_and_smtp<T, ImapFut, SmtpFut, LogoutFn>(
+    imap: ImapFut,
+    smtp: SmtpFut,
+    on_imap_connected: LogoutFn,
+) -> Result<()>
+where
+    ImapFut: std::future::Future<Output = Result<T>>,
+    SmtpFut: std::future::Future<Output = Result<()>>,
+    LogoutFn: FnOnce(T),
+{
+    tokio::pin!(imap);
+    tokio::pin!(smtp);
+
+    tokio::select! {
+        biased;
+        imap_result = &mut imap => {
+            match imap_result {
+                Ok(connection) => {
+                    on_imap_connected(connection);
+                    smtp.await
+                }
+                Err(error) => Err(error),
+            }
+        }
+        smtp_result = &mut smtp => {
+            match imap.await {
+                Ok(connection) => {
+                    on_imap_connected(connection);
+                    smtp_result
+                }
+                Err(error) => Err(error),
+            }
+        }
+    }
+}
+
+async fn verify_oauth_imap_and_smtp<T, ImapFut, SmtpFut, LogoutFn>(
+    imap: ImapFut,
+    smtp: SmtpFut,
+    imap_host: &str,
+    smtp_host: &str,
+    email: &str,
+    on_imap_connected: LogoutFn,
+) -> Result<()>
+where
+    ImapFut: std::future::Future<Output = Result<T>>,
+    SmtpFut: std::future::Future<Output = Result<()>>,
+    LogoutFn: FnOnce(T),
+{
+    verify_imap_and_smtp(
+        async {
+            imap.await
+                .map_err(|error| refused_sign_in(error, imap_host, email))
+        },
+        async {
+            match smtp.await {
+                Ok(()) | Err(Error::Server(_)) => Ok(()),
+                Err(error) => Err(refused_sign_in(error, smtp_host, email)),
+            }
+        },
+        on_imap_connected,
+    )
+    .await
 }
 
 fn refused_sign_in(error: Error, host: &str, email: &str) -> Error {
