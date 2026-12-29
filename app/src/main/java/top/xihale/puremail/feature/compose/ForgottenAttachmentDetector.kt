@@ -25,12 +25,16 @@ private val CHINESE_ATTACHMENT_CUE_REGEX =
         """附件|附上|附带|附有|见附|随附|已附""",
     )
 
+private const val FORWARDED_HEADER_PREFIX = "---------- Forwarded message ---------"
+
 /**
  * Pure bilingual detector for forgotten-attachment cues in user-authored [subject] and [body].
  *
- * Inline `>` quoted lines, URLs, and explicit negation phrases (`no attachment`, `without attachment`,
- * `无附件`, etc.) are ignored. Callers must pass only user-authored text and never [ComposeUiState.quotedText]
- * or [ComposeUiState.signature].
+ * Inline `>` quoted lines, URLs, explicit negation phrases (`no attachment`, `without attachment`,
+ * `无附件`, etc.), and everything at or after an RFC 3676 signature delimiter (`-- ` / `--`) or
+ * forwarded message header (`---------- Forwarded message ---------`) are ignored. Callers should
+ * still pass only user-authored text and never [ComposeUiState.quotedText] or
+ * [ComposeUiState.signature].
  */
 fun hasForgottenAttachmentCue(
     subject: String,
@@ -39,18 +43,26 @@ fun hasForgottenAttachmentCue(
 
 private fun containsForgottenAttachmentCue(text: String): Boolean {
     if (text.isBlank()) return false
-    return text.lineSequence().any { rawLine ->
-        val trimmedStart = rawLine.trimStart()
-        if (trimmedStart.isEmpty() || trimmedStart.startsWith(">")) {
-            false
-        } else {
-            val sanitized =
-                URL_REGEX
-                    .replace(trimmedStart, " ")
-                    .let { ENGLISH_NEGATION_REGEX.replace(it, " ") }
-                    .let { CHINESE_NEGATION_REGEX.replace(it, " ") }
-            ENGLISH_ATTACHMENT_CUE_REGEX.containsMatchIn(sanitized) ||
-                CHINESE_ATTACHMENT_CUE_REGEX.containsMatchIn(sanitized)
+    for (rawLine in text.lineSequence()) {
+        val trimmed = rawLine.trim()
+        if (trimmed == "--" ||
+            trimmed.startsWith(FORWARDED_HEADER_PREFIX, ignoreCase = true)
+        ) {
+            break
+        }
+        if (trimmed.isEmpty() || trimmed.startsWith(">")) {
+            continue
+        }
+        val sanitized =
+            URL_REGEX
+                .replace(trimmed, " ")
+                .let { ENGLISH_NEGATION_REGEX.replace(it, " ") }
+                .let { CHINESE_NEGATION_REGEX.replace(it, " ") }
+        if (ENGLISH_ATTACHMENT_CUE_REGEX.containsMatchIn(sanitized) ||
+            CHINESE_ATTACHMENT_CUE_REGEX.containsMatchIn(sanitized)
+        ) {
+            return true
         }
     }
+    return false
 }

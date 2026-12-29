@@ -45,7 +45,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -69,6 +68,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -91,6 +91,7 @@ import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.theme.segmentedItemShape
 import top.xihale.puremail.ui.components.ConnectionDiagnosticsCard
 import top.xihale.puremail.ui.components.ExpressiveLoadingIndicator
+import top.xihale.puremail.ui.components.SemanticToggleRow
 import top.xihale.puremail.ui.components.StationeryIconBadgeShape
 import top.xihale.puremail.ui.components.StationeryIconButton
 import top.xihale.puremail.ui.components.StationeryInputShape
@@ -1150,24 +1151,19 @@ internal fun EditorialCredentialsStep(
                                 Column(verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.segmentedGap)) {
                                     val smtpCount = if (state.useSeparateSmtpCredentials) 3 else 1
                                     Surface(shape = segmentedItemShape(0, smtpCount), color = fieldBg) {
-                                        Row(
-                                            modifier =
-                                                Modifier
-                                                    .fillMaxWidth()
-                                                    .padding(horizontal = OpenMailboxSpacing.lg, vertical = 10.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                        SemanticToggleRow(
+                                            checked = state.useSeparateSmtpCredentials,
+                                            onCheckedChange = callbacks.onSetUseSeparateSmtpCredentials,
+                                            role = Role.Switch,
+                                            modifier = Modifier.fillMaxWidth(),
+                                            contentPadding = PaddingValues(horizontal = OpenMailboxSpacing.lg, vertical = 10.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
                                         ) {
                                             Text(
                                                 text = stringResource(R.string.account_separate_smtp_credentials),
                                                 style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
                                                 color = MaterialTheme.colorScheme.onSurface,
                                                 modifier = Modifier.weight(1f),
-                                            )
-                                            Spacer(modifier = Modifier.width(OpenMailboxSpacing.sm))
-                                            Switch(
-                                                checked = state.useSeparateSmtpCredentials,
-                                                onCheckedChange = callbacks.onSetUseSeparateSmtpCredentials,
                                             )
                                         }
                                     }
