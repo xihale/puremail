@@ -24,6 +24,7 @@ import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -549,9 +550,8 @@ class ComposeViewModelTest {
             assertEquals(listOf("audit@design.studio"), state.bcc.map { it.email })
             assertTrue(state.showCcBcc)
             assertEquals("Q3 Design Review", state.subject)
-            assertEquals("Here is the latest draft.\n\n-- \nCheers,\nAlex", state.body)
-            // Signature and footer must not be re-appended in EDIT_DRAFT mode.
-            assertEquals("", state.signature)
+            assertEquals("Here is the latest draft.", state.body)
+            assertEquals("Cheers,\nAlex", state.signature)
             assertFalse(state.includeSentFromFooter)
         }
 
@@ -5474,5 +5474,236 @@ class ComposeViewModelTest {
                 gate.countDown()
                 stagingRoot.deleteRecursively()
             }
+        }
+
+    @Test
+    fun `plain-text server EDIT_DRAFT hydrates signature, footer, and English or Chinese quote without duplicating on identity switch`() =
+        runTest(testDispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val primaryIdentity =
+                AccountIdentity(
+                    id = AccountIdentity.primaryId("acc-1"),
+                    name = "Alex Rivera",
+                    email = "alex@openmailbox.dev",
+                    replyTo = "alex-reply@openmailbox.dev",
+                    signature = "Alex Rivera\nPrimary",
+                    signaturePlacement = SignaturePlacement.ABOVE_QUOTE,
+                    includeSignatureOnReplies = true,
+                    isPrimary = true,
+                )
+            val aliasIdentity =
+                AccountIdentity(
+                    id = "alias-press",
+                    name = "Press Desk",
+                    email = "press@openmailbox.dev",
+                    replyTo = "media@openmailbox.dev",
+                    signature = "Press Team",
+                    signaturePlacement = SignaturePlacement.BELOW_QUOTE,
+                    includeSignatureOnReplies = true,
+                    isPrimary = false,
+                )
+            val noReplySigAlias =
+                AccountIdentity(
+                    id = "alias-quiet",
+                    name = "Quiet Alias",
+                    email = "quiet@openmailbox.dev",
+                    signature = "Quiet Sig",
+                    includeSignatureOnReplies = false,
+                    isPrimary = false,
+                )
+            val settings =
+                InMemorySettingsRepository(
+                    UserSettings(
+                        undoSendDelaySeconds = 0,
+                        identities = mapOf("acc-1" to listOf(primaryIdentity, aliasIdentity, noReplySigAlias)),
+                    ),
+                )
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+            repo.boot()
+            advanceUntilIdle()
+
+            val draftsMailbox = gateway.listMailboxes("acc-1").first { it.role == MailboxRole.DRAFTS }
+            val chineseQuote = "在 2026年12月23日 14:15，Maya Chen <maya@studio.co> 写道：\n> 请查收附件。"
+            gateway.saveDraft(
+                Draft(
+                    accountId = "acc-1",
+                    to = listOf(Address("Maya", "maya@studio.co")),
+                    subject = "Re: Q4 计划",
+                    bodyText = "收到，明天沟通。\n\n-- \nAlex Rivera\nPrimary\n\nSent from PureMail\n\n$chineseQuote",
+                    bodyHtml = null,
+                    from = Address("Alex Rivera", "alex@openmailbox.dev"),
+                ),
+            )
+            val draftThread =
+                gateway
+                    .listThreads(
+                        scope =
+                            top.xihale.puremail.core.ThreadScope
+                                .Mailbox(draftsMailbox.id),
+                    ).threads
+                    .first()
+            val savedDraftId = draftThread.latest.id
+
+            val vm =
+                ComposeViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    initialParams =
+                        ComposeInitialParams(
+                            mode = ComposeMode.EDIT_DRAFT,
+                            accountId = "acc-1",
+                            draftEmailId = savedDraftId,
+                            threadId = draftThread.threadId,
+                            mailboxId = draftsMailbox.id,
+                        ),
+                    savedStateHandle = SavedStateHandle(),
+                )
+            advanceUntilIdle()
+
+            val loaded = vm.uiState.value
+            assertEquals("收到，明天沟通。", loaded.body)
+            assertEquals("Alex Rivera\nPrimary", loaded.signature)
+            assertEquals(SignaturePlacement.ABOVE_QUOTE, loaded.signaturePlacement)
+            assertTrue(loaded.includeSentFromFooter)
+            assertEquals(chineseQuote, loaded.quotedText)
+
+            // Sending directly must not trigger forgotten-attachment prompt from the quoted Chinese reply.
+            // Switch primary -> alias -> quiet alias (reply-context) -> primary via selectAccount.
+            vm.selectFromIdentity(Address("Press Desk", "press@openmailbox.dev"))
+            assertEquals("Press Team", vm.uiState.value.signature)
+            assertEquals(SignaturePlacement.BELOW_QUOTE, vm.uiState.value.signaturePlacement)
+
+            // Quiet alias has includeSignatureOnReplies = false and this draft has quotedText.
+            vm.selectFromIdentity(Address("Quiet Alias", "quiet@openmailbox.dev"))
+            assertEquals("", vm.uiState.value.signature)
+
+            // Switching back to primary via selectAccount restores primary signature instead of clearing it.
+            vm.selectAccount("acc-1")
+            assertEquals("Alex Rivera\nPrimary", vm.uiState.value.signature)
+            assertEquals("收到，明天沟通。", vm.uiState.value.body)
+
+            // Sending produces plain-text output (bodyHtml == null) with zero duplicate signatures and no false attachment prompt.
+            vm.send()
+            advanceUntilIdle()
+            assertNull(vm.uiState.value.pendingForgottenAttachmentAction)
+            assertEquals(ComposeStatus.Queued, vm.uiState.value.status)
+            val sent = gateway.sentDrafts.last()
+            assertNull(sent.bodyHtml)
+            assertEquals(
+                1,
+                Regex("-- \\n").findAll(sent.bodyText).count(),
+            )
+            assertTrue(sent.bodyText.contains("Alex Rivera\nPrimary"))
+            assertTrue(sent.bodyText.contains(chineseQuote))
+        }
+
+    @Test
+    fun `manual signature edit is preserved across selectAccount and selectFromIdentity`() =
+        runTest(testDispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val primaryIdentity =
+                AccountIdentity(
+                    id = AccountIdentity.primaryId("acc-1"),
+                    name = "Alex Rivera",
+                    email = "alex@openmailbox.dev",
+                    signature = "Primary Sig",
+                    isPrimary = true,
+                )
+            val aliasIdentity =
+                AccountIdentity(
+                    id = "alias-press",
+                    name = "Press Desk",
+                    email = "press@openmailbox.dev",
+                    signature = "Press Sig",
+                    isPrimary = false,
+                )
+            val settings =
+                InMemorySettingsRepository(
+                    UserSettings(
+                        identities = mapOf("acc-1" to listOf(primaryIdentity, aliasIdentity)),
+                    ),
+                )
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+            repo.boot()
+            advanceUntilIdle()
+
+            val vm = ComposeViewModel(repo, settings, ComposeInitialParams(mode = ComposeMode.NEW), SavedStateHandle())
+            advanceUntilIdle()
+            assertEquals("Primary Sig", vm.uiState.value.signature)
+
+            vm.updateSignature("Custom Hand-Crafted Sig")
+            assertTrue(vm.uiState.value.signatureEditedManually)
+            assertEquals("Custom Hand-Crafted Sig", vm.uiState.value.signature)
+
+            vm.selectFromIdentity(Address("Press Desk", "press@openmailbox.dev"))
+            assertEquals("Custom Hand-Crafted Sig", vm.uiState.value.signature)
+
+            vm.selectAccount("acc-1")
+            assertEquals("Custom Hand-Crafted Sig", vm.uiState.value.signature)
+        }
+
+    @Test
+    fun `computeFingerprint includes replyTo and signature metadata and triggers autosave resave`() =
+        runTest(testDispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val primaryIdentity =
+                AccountIdentity(
+                    id = AccountIdentity.primaryId("acc-1"),
+                    name = "Alex Rivera",
+                    email = "alex@openmailbox.dev",
+                    replyTo = "reply1@openmailbox.dev",
+                    signature = "Sig One",
+                    signaturePlacement = SignaturePlacement.ABOVE_QUOTE,
+                    isPrimary = true,
+                )
+            val settings =
+                InMemorySettingsRepository(
+                    UserSettings(
+                        identities = mapOf("acc-1" to listOf(primaryIdentity)),
+                    ),
+                )
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+            repo.boot()
+            advanceUntilIdle()
+
+            val vm =
+                ComposeViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    savedStateHandle = SavedStateHandle(),
+                    autosaveDebounceMs = 500L,
+                )
+            advanceUntilIdle()
+
+            val base = vm.uiState.value
+            val baseFp = vm.computeFingerprint(base)
+            assertNotEquals(baseFp, vm.computeFingerprint(base.copy(replyTo = Address(null, "other@openmailbox.dev"))))
+            assertNotEquals(baseFp, vm.computeFingerprint(base.copy(signature = "Updated Sig")))
+            assertNotEquals(baseFp, vm.computeFingerprint(base.copy(signaturePlacement = SignaturePlacement.BELOW_QUOTE)))
+            assertNotEquals(baseFp, vm.computeFingerprint(base.copy(includeSentFromFooter = !base.includeSentFromFooter)))
+
+            // Trigger an initial autosave with body content.
+            vm.updateSubject("Draft metadata test")
+            vm.updateBody("Hello world")
+            advanceTimeBy(600L)
+            advanceUntilIdle()
+            assertEquals(DraftSaveStatus.SAVED, vm.uiState.value.draftSaveStatus)
+            val savesAfterInitial = gateway.savedDrafts.size
+            assertTrue(savesAfterInitial >= 1)
+
+            // Edit only signature -> autosave must detect the fingerprint change and resave.
+            vm.updateSignature("Brand New Signature")
+            assertTrue(vm.uiState.value.hasUnsavedChanges)
+            advanceTimeBy(600L)
+            advanceUntilIdle()
+            assertEquals(DraftSaveStatus.SAVED, vm.uiState.value.draftSaveStatus)
+            assertFalse(vm.uiState.value.hasUnsavedChanges)
+            assertTrue(gateway.savedDrafts.size > savesAfterInitial)
+            assertTrue(
+                gateway.savedDrafts
+                    .last()
+                    .bodyText
+                    .contains("Brand New Signature"),
+            )
         }
 }

@@ -1322,7 +1322,8 @@ object ComposeRichText {
     private val LEADING_SIGNATURE_DASH_P_REGEX = Regex("(?is)^\\s*<p\\b[^>]*>\\s*--\\s*</p>\\s*")
     private val TRAILING_SIGNATURE_REGEX = Regex("(?is)<p\\b[^>]*>--\\s*<br\\s*/?>(.*?)</p>\\s*$")
     private val PLAIN_TRAILING_FORWARDED_REGEX = Regex("(?s)(?:^|\n\n)(---------- Forwarded message ---------[\n\\s\\S]*)$")
-    private val PLAIN_TRAILING_REPLY_QUOTE_REGEX = Regex("(?:^|\n\n)(On [^\n]+ wrote:\n(?:>.*(?:\n|$))+)$")
+    private val PLAIN_TRAILING_REPLY_QUOTE_REGEX =
+        Regex("(?:^|\n\n)((?:On [^\n]+ wrote:|在[^\n]+写道[：:])\n(?:>.*(?:\n|$))+)$")
     private val PLAIN_TRAILING_SENT_FROM_FOOTER_REGEX = Regex("(?i)(?:^|\n\n)Sent from PureMail$")
     private val COLOR_SPAN_HTML_REGEX =
         Regex("(?is)<span\\b[^>]*style\\s*=\\s*[\"'][^\"']*color\\s*:\\s*(#[0-9a-f]{6})[^\"']*[\"'][^>]*>(.*?)</span>")
