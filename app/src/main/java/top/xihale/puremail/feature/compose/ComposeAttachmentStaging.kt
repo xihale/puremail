@@ -20,6 +20,7 @@ object ComposeAttachmentStaging {
     const val SUBDIR_FORWARD_ATTACHMENTS = "forward-attachments"
     const val SUBDIR_OUTBOX_EDIT_ATTACHMENTS = "outbox-edit-attachments"
     const val SUBDIR_INLINE_IMAGES = "inline-images"
+    const val SUBDIR_RESIZED_IMAGES = "resized-images"
 
     private val activeSessionPaths = ConcurrentHashMap<String, Set<String>>()
 
@@ -34,6 +35,8 @@ object ComposeAttachmentStaging {
     fun outboxEditDir(context: Context): File = File(rootDir(context), SUBDIR_OUTBOX_EDIT_ATTACHMENTS).apply { mkdirs() }
 
     fun inlineImagesDir(stagingRoot: File): File = File(stagingRoot, SUBDIR_INLINE_IMAGES).apply { mkdirs() }
+
+    fun resizedImagesDir(stagingRoot: File): File = File(stagingRoot, SUBDIR_RESIZED_IMAGES).apply { mkdirs() }
 
     fun updateActivePaths(
         sessionId: String,

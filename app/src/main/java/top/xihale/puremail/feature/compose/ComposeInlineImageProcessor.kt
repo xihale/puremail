@@ -3,7 +3,6 @@ package top.xihale.puremail.feature.compose
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
-import android.media.ExifInterface
 import androidx.core.graphics.scale
 import java.io.ByteArrayInputStream
 import java.io.File
@@ -14,7 +13,6 @@ import java.util.Base64
 import java.util.Locale
 import java.util.UUID
 import kotlin.math.max
-import kotlin.math.roundToInt
 
 /**
  * Downscales oversized inline photos and normalizes EXIF orientation during import so each
@@ -261,10 +259,12 @@ internal object ComposeInlineImageProcessor {
         }
 
         // Pass 3: Subsampled decode, combined EXIF + scale Matrix transform, and direct file JPEG compression.
-        var sampleSize = 1
-        while (max(orientedOrigWidth / sampleSize, orientedOrigHeight / sampleSize) > MAX_INLINE_IMAGE_DIMENSION_PX * 2) {
-            sampleSize *= 2
-        }
+        val sampleSize =
+            ComposeImageCompressor.computeInSampleSize(
+                orientedWidth = orientedOrigWidth,
+                orientedHeight = orientedOrigHeight,
+                maxDimensionPx = MAX_INLINE_IMAGE_DIMENSION_PX,
+            )
         val decodeOpts =
             BitmapFactory.Options().apply {
                 inSampleSize = sampleSize
@@ -438,121 +438,37 @@ internal object ComposeInlineImageProcessor {
         )
     }
 
-    internal fun isExifTransformNeeded(orientation: Int): Boolean =
-        orientation != ExifInterface.ORIENTATION_NORMAL &&
-            orientation != ExifInterface.ORIENTATION_UNDEFINED
+    internal fun isExifTransformNeeded(orientation: Int): Boolean = ComposeImageCompressor.isExifTransformNeeded(orientation)
 
-    internal fun orientationSwapsDimensions(orientation: Int): Boolean =
-        orientation == ExifInterface.ORIENTATION_ROTATE_90 ||
-            orientation == ExifInterface.ORIENTATION_ROTATE_270 ||
-            orientation == ExifInterface.ORIENTATION_TRANSPOSE ||
-            orientation == ExifInterface.ORIENTATION_TRANSVERSE
+    internal fun orientationSwapsDimensions(orientation: Int): Boolean = ComposeImageCompressor.orientationSwapsDimensions(orientation)
 
     internal fun buildCombinedTransformMatrix(
         srcWidth: Int,
         srcHeight: Int,
         orientation: Int,
         maxDimensionPx: Int = MAX_INLINE_IMAGE_DIMENSION_PX,
-    ): Matrix? {
-        val swapsAxes = orientationSwapsDimensions(orientation)
-        val orientedWidth = if (swapsAxes) srcHeight else srcWidth
-        val orientedHeight = if (swapsAxes) srcWidth else srcHeight
-        val longestEdge = max(orientedWidth, orientedHeight)
-        val exifMatrix = buildExifTransformMatrix(orientation)
-        if (longestEdge <= maxDimensionPx || orientedWidth <= 0 || orientedHeight <= 0) {
-            return exifMatrix
-        }
-        val ratio = maxDimensionPx.toFloat() / longestEdge.toFloat()
-        val targetW = (orientedWidth * ratio).roundToInt().coerceAtLeast(1)
-        val targetH = (orientedHeight * ratio).roundToInt().coerceAtLeast(1)
-        val scaleX = targetW.toFloat() / orientedWidth.toFloat()
-        val scaleY = targetH.toFloat() / orientedHeight.toFloat()
-        return (exifMatrix ?: Matrix()).apply {
-            postScale(scaleX, scaleY)
-        }
-    }
+    ): Matrix? =
+        ComposeImageCompressor.buildCombinedTransformMatrix(
+            srcWidth = srcWidth,
+            srcHeight = srcHeight,
+            orientation = orientation,
+            maxDimensionPx = maxDimensionPx,
+        )
 
-    internal fun buildExifTransformMatrix(orientation: Int): Matrix? =
-        when (orientation) {
-            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> {
-                Matrix().apply { setScale(-1f, 1f) }
-            }
-
-            ExifInterface.ORIENTATION_ROTATE_180 -> {
-                Matrix().apply { setRotate(180f) }
-            }
-
-            ExifInterface.ORIENTATION_FLIP_VERTICAL -> {
-                Matrix().apply { setScale(1f, -1f) }
-            }
-
-            ExifInterface.ORIENTATION_TRANSPOSE -> {
-                Matrix().apply {
-                    setRotate(90f)
-                    postScale(-1f, 1f)
-                }
-            }
-
-            ExifInterface.ORIENTATION_ROTATE_90 -> {
-                Matrix().apply { setRotate(90f) }
-            }
-
-            ExifInterface.ORIENTATION_TRANSVERSE -> {
-                Matrix().apply {
-                    setRotate(270f)
-                    postScale(-1f, 1f)
-                }
-            }
-
-            ExifInterface.ORIENTATION_ROTATE_270 -> {
-                Matrix().apply { setRotate(270f) }
-            }
-
-            else -> {
-                null
-            }
-        }
+    internal fun buildExifTransformMatrix(orientation: Int): Matrix? = ComposeImageCompressor.buildExifTransformMatrix(orientation)
 
     internal fun applyExifOrientation(
         bitmap: Bitmap,
         orientation: Int,
-    ): Bitmap {
-        val matrix = buildExifTransformMatrix(orientation) ?: return bitmap
-        val transformed = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
-        if (transformed !== bitmap) {
-            bitmap.recycle()
-        }
-        return transformed
-    }
+    ): Bitmap = ComposeImageCompressor.applyExifOrientation(bitmap, orientation)
 
-    internal fun readExifOrientation(inputStream: InputStream): Int =
-        runCatching {
-            ExifInterface(inputStream).getAttributeInt(
-                ExifInterface.TAG_ORIENTATION,
-                ExifInterface.ORIENTATION_NORMAL,
-            )
-        }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+    internal fun readExifOrientation(inputStream: InputStream): Int = ComposeImageCompressor.readExifOrientation(inputStream)
 
-    private fun readExifOrientationFromFactory(openStream: () -> InputStream?): Int? {
-        val stream = openStream() ?: return null
-        return stream.use(::readExifOrientation)
-    }
+    private fun readExifOrientationFromFactory(openStream: () -> InputStream?): Int? = ComposeImageCompressor.readExifOrientationFromFactory(openStream)
 
-    private fun probeImageBounds(openStream: () -> InputStream?): BitmapFactory.Options? {
-        val stream = openStream() ?: return null
-        return stream.use(::probeImageBoundsFromStream)
-    }
+    private fun probeImageBounds(openStream: () -> InputStream?): BitmapFactory.Options? = ComposeImageCompressor.probeImageBounds(openStream)
 
-    private fun probeImageBoundsFromStream(inputStream: InputStream): BitmapFactory.Options {
-        val bounds =
-            BitmapFactory.Options().apply {
-                inJustDecodeBounds = true
-            }
-        runCatching {
-            BitmapFactory.decodeStream(inputStream, null, bounds)
-        }
-        return bounds
-    }
+    private fun probeImageBoundsFromStream(inputStream: InputStream): BitmapFactory.Options = ComposeImageCompressor.probeImageBoundsFromStream(inputStream)
 
     private fun spoolStreamToTempFile(
         source: InputStream,
@@ -638,36 +554,12 @@ internal object ComposeInlineImageProcessor {
         bitmap: Bitmap,
         destFile: File,
         quality: Int,
-    ): Long? {
-        val compressed =
-            FileOutputStream(destFile).use { output ->
-                bitmap.compress(Bitmap.CompressFormat.JPEG, quality, output)
-            }
-        if (!compressed) return null
-        val length = destFile.length()
-        return length.takeIf { it > 0L }
-    }
+    ): Long? = ComposeImageCompressor.compressBitmapToFile(bitmap, destFile, quality)
 
     private fun normalizeImageMimeType(
         rawMime: String,
         filename: String,
-    ): String {
-        val trimmed = rawMime.trim().lowercase(Locale.ROOT)
-        if (trimmed.startsWith("image/") && trimmed != "image/*") {
-            return trimmed
-        }
-        val lower = filename.lowercase(Locale.ROOT)
-        return when {
-            lower.endsWith(".png") -> "image/png"
-            lower.endsWith(".webp") -> "image/webp"
-            lower.endsWith(".gif") -> "image/gif"
-            else -> "image/jpeg"
-        }
-    }
+    ): String = ComposeImageCompressor.normalizeImageMimeType(rawMime, filename)
 
-    private fun replaceExtensionWithJpg(filename: String): String {
-        val dot = filename.lastIndexOf('.')
-        val stem = if (dot > 0) filename.substring(0, dot) else filename
-        return "$stem.jpg"
-    }
+    private fun replaceExtensionWithJpg(filename: String): String = ComposeImageCompressor.replaceExtensionWithJpg(filename)
 }

@@ -42,6 +42,7 @@ import top.xihale.puremail.ui.components.rememberStationerySheetState
 import top.xihale.puremail.ui.components.thingsPaperBorder
 import top.xihale.puremail.ui.components.thingsPaperShadowElevation
 import top.xihale.puremail.ui.components.thingsSheetItemContainerColor
+import top.xihale.puremail.ui.icons.Compress
 import top.xihale.puremail.ui.icons.ContentCopy
 import top.xihale.puremail.ui.icons.DeleteOutline
 import top.xihale.puremail.ui.icons.DriveFileMove
@@ -184,6 +185,8 @@ internal fun AttachmentDetailSheet(
     onPreview: () -> Unit,
     onRemove: () -> Unit,
     onDismiss: () -> Unit,
+    imageSizePreset: ComposeImageSizePreset? = null,
+    onOpenImageSize: (() -> Unit)? = null,
 ) {
     val sheetState = rememberStationerySheetState()
     StationeryModalBottomSheet(
@@ -192,6 +195,16 @@ internal fun AttachmentDetailSheet(
     ) { dismiss ->
         AttachmentDetailSheetContent(
             inspected = inspected,
+            imageSizePreset = imageSizePreset,
+            onOpenImageSize =
+                onOpenImageSize?.let { openImageSize ->
+                    {
+                        dismiss {
+                            onDismiss()
+                            openImageSize()
+                        }
+                    }
+                },
             onPreview = {
                 dismiss {
                     onDismiss()
@@ -214,6 +227,8 @@ internal fun AttachmentDetailSheetContent(
     onPreview: () -> Unit,
     onRemove: () -> Unit,
     modifier: Modifier = Modifier,
+    imageSizePreset: ComposeImageSizePreset? = null,
+    onOpenImageSize: (() -> Unit)? = null,
 ) {
     val attachment = inspected.attachment
     val icon =
@@ -289,6 +304,14 @@ internal fun AttachmentDetailSheetContent(
         Column(
             verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
         ) {
+            if (onOpenImageSize != null && imageSizePreset != null) {
+                val presetLabel = composeImageSizePresetLabel(imageSizePreset)
+                SheetActionRow(
+                    label = stringResource(R.string.compose_attachment_image_size_action, presetLabel),
+                    icon = Icons.Rounded.Compress,
+                    onClick = onOpenImageSize,
+                )
+            }
             SheetActionRow(
                 label = stringResource(R.string.compose_attachment_preview_action),
                 icon = Icons.AutoMirrored.Rounded.OpenInNew,
