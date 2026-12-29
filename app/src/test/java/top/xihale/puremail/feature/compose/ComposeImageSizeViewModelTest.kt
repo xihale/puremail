@@ -515,4 +515,157 @@ class ComposeImageSizeViewModelTest {
                 stagingRoot.deleteRecursively()
             }
         }
+
+    @Test
+    fun `send schedule and saveDraft are blocked while applying image size preset and succeed after completion`() =
+        runTest(testDispatcher) {
+            val stagingRoot = createTempDirectory("compose-img-send-guard").toFile()
+            try {
+                val gateway = FakeMailCoreGateway(seedSampleData = true)
+                val settings = InMemorySettingsRepository()
+                val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+                repo.boot()
+                advanceUntilIdle()
+
+                val vm =
+                    ComposeViewModel(
+                        mailRepository = repo,
+                        settingsRepository = settings,
+                        savedStateHandle = SavedStateHandle(),
+                        operationScope = backgroundScope,
+                        attachmentCacheDir = stagingRoot,
+                        ioDispatcher = testDispatcher,
+                    )
+                advanceUntilIdle()
+
+                vm.updateRecipientInput(RecipientField.TO, "alex@studio.co")
+                vm.updateSubject("Site visit photos")
+                vm.updateBody("Attached")
+
+                val pickedDir = ComposeAttachmentStaging.pickedDir(stagingRoot)
+                val photoFile = writePhotoPng(pickedDir, "walkthrough.png", width = 2400, height = 1200)
+                val photoAtt = OutgoingAttachment(photoFile.absolutePath, "walkthrough.png", "image/png")
+                vm.addAttachments(listOf(photoAtt))
+                advanceUntilIdle()
+
+                // Start applying MEDIUM preset without advancing coroutine dispatcher
+                vm.selectImageSizePreset(ComposeImageSizePreset.MEDIUM)
+
+                val busyState = vm.uiState.value
+                assertTrue("isApplyingImageSizePreset should be true while encoding", busyState.isApplyingImageSizePreset)
+                assertTrue("isProcessingAttachments should cover active preset compression", busyState.isProcessingAttachments)
+
+                // All send, schedule, and draft-save entry points must be blocked
+                val draftStatusBeforeSave = vm.uiState.value.draftSaveStatus
+                assertFalse("prepareScheduleSend must be blocked during compression", vm.prepareScheduleSend())
+                vm.scheduleSend(System.currentTimeMillis() + 3_600_000L)
+                vm.saveDraft()
+                vm.send()
+
+                assertTrue(
+                    "Status must remain Editing while compression runs",
+                    vm.uiState.value.status is ComposeStatus.Editing,
+                )
+                assertNotEquals(
+                    "Draft save status must not enter SAVING during compression",
+                    DraftSaveStatus.SAVING,
+                    vm.uiState.value.draftSaveStatus,
+                )
+                assertEquals(
+                    "Blocked saveDraft must not mutate draftSaveStatus",
+                    draftStatusBeforeSave,
+                    vm.uiState.value.draftSaveStatus,
+                )
+
+                // Finish compression -> guards clear and send/schedule become allowed
+                advanceUntilIdle()
+
+                val readyState = vm.uiState.value
+                assertFalse(readyState.isApplyingImageSizePreset)
+                assertFalse(readyState.isProcessingAttachments)
+                assertEquals(ComposeImageSizePreset.MEDIUM, readyState.imageSizePreset)
+                assertTrue("prepareScheduleSend should succeed after compression completes", vm.prepareScheduleSend())
+
+                vm.send()
+                advanceUntilIdle()
+                assertTrue(
+                    "Send should proceed once compression completes",
+                    vm.uiState.value.status is ComposeStatus.Queued || vm.uiState.value.status is ComposeStatus.Sent,
+                )
+            } finally {
+                stagingRoot.deleteRecursively()
+            }
+        }
+
+    @Test
+    fun `over-limit recovery opens sheet immediately with estimates, blocks send, and updates to exact sizes`() =
+        runTest(testDispatcher) {
+            val stagingRoot = createTempDirectory("compose-overlimit-immediate").toFile()
+            val decodeCount = AtomicInteger(0)
+            ComposeImageCompressor.onFullDecodeObserver = { decodeCount.incrementAndGet() }
+            try {
+                val gateway = FakeMailCoreGateway(seedSampleData = true)
+                val settings = InMemorySettingsRepository()
+                val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+                repo.boot()
+                advanceUntilIdle()
+
+                val vm =
+                    ComposeViewModel(
+                        mailRepository = repo,
+                        settingsRepository = settings,
+                        savedStateHandle = SavedStateHandle(),
+                        operationScope = backgroundScope,
+                        attachmentCacheDir = stagingRoot,
+                        ioDispatcher = testDispatcher,
+                    )
+                advanceUntilIdle()
+
+                vm.updateRecipientInput(RecipientField.TO, "alex@studio.co")
+                vm.updateSubject("Big photo")
+
+                val pickedDir = ComposeAttachmentStaging.pickedDir(stagingRoot)
+                val hugePhoto = writePhotoPng(pickedDir, "huge_32mb.png", width = 2400, height = 1200)
+                val att = OutgoingAttachment(hugePhoto.absolutePath, "huge_32mb.png", "image/png")
+
+                decodeCount.set(0)
+                vm.addAttachments(
+                    newAttachments = listOf(att),
+                    knownSizes = mapOf(att.path to 32L * 1024L * 1024L),
+                )
+
+                // Synchronously before ioDispatcher runs, recovery sheet must already be open with estimates
+                val immediateState = vm.uiState.value
+                val immediateSheet = immediateState.imageSizeSheetState
+                assertNotNull("Recovery sheet must open immediately before exact encoding finishes", immediateSheet)
+                assertTrue(immediateSheet!!.isOverLimitRecovery)
+                assertTrue("Recovery sheet should show isComputing = true initially", immediateSheet.isComputing)
+                assertEquals(1, immediateSheet.photoCount)
+                assertTrue(immediateSheet.options.first { it.preset == ComposeImageSizePreset.ACTUAL }.isOverLimit)
+                assertTrue(immediateSheet.options.first { it.preset == ComposeImageSizePreset.LARGE }.isEstimated)
+                assertEquals("No full decode should run synchronously on main thread", 0, decodeCount.get())
+
+                // Send/schedule/saveDraft must be blocked while over-limit recovery is unresolved
+                assertTrue(immediateState.isEvaluatingOverLimitRecovery)
+                assertTrue(immediateState.isProcessingAttachments)
+                assertFalse(vm.prepareScheduleSend())
+                vm.saveDraft()
+                vm.send()
+                assertTrue(vm.uiState.value.status is ComposeStatus.Editing)
+
+                // Once background computation finishes, sheet updates in-place with exact sizes
+                advanceUntilIdle()
+
+                val exactSheet = vm.uiState.value.imageSizeSheetState
+                assertNotNull(exactSheet)
+                assertTrue(exactSheet!!.isOverLimitRecovery)
+                assertFalse("Exact computation should clear isComputing", exactSheet.isComputing)
+                assertTrue(exactSheet.options.none { it.isEstimated })
+                assertEquals(ComposeImageSizePreset.LARGE, exactSheet.recommendedPreset)
+                assertEquals(1, decodeCount.get())
+            } finally {
+                ComposeImageCompressor.onFullDecodeObserver = null
+                stagingRoot.deleteRecursively()
+            }
+        }
 }
