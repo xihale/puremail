@@ -856,6 +856,10 @@
     <string name="settings_auto_advance_older">较旧的会话</string>
     <string name="settings_auto_advance_back_to_list">返回列表</string>
     <string name="settings_reading_section_sending">发送</string>
+    <string name="settings_reading_default_reply_action">默认回复操作</string>
+    <string name="settings_reading_default_reply_action_dialog">默认回复操作</string>
+    <string name="settings_default_reply_action_reply">回复</string>
+    <string name="settings_default_reply_action_reply_all">全部回复</string>
     <string name="settings_reading_undo_send">撤销发送</string>
     <string name="settings_reading_undo_send_dialog">撤销发送延迟</string>
     <string name="settings_undo_send_off">关闭</string>

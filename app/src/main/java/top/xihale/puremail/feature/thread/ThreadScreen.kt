@@ -130,6 +130,7 @@ import top.xihale.puremail.core.RenderedBody
 import top.xihale.puremail.core.StreamRule
 import top.xihale.puremail.core.StreamScopeKind
 import top.xihale.puremail.core.resolveEffectiveRule
+import top.xihale.puremail.data.DefaultReplyAction
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SettingsRepository
 import top.xihale.puremail.data.TimeFormatPreference
@@ -805,6 +806,14 @@ fun ThreadScreen(
                                             remember(msgSenderEmail) {
                                                 msgSenderEmail.isNotBlank() && !viewModel.isOwnAccountEmail(msgSenderEmail)
                                             }
+                                        val primaryReplyAction =
+                                            remember(settings.defaultReplyAction, email) {
+                                                resolvePrimaryReplyAction(
+                                                    defaultReplyAction = settings.defaultReplyAction,
+                                                    email = email,
+                                                    isOwnAccountEmail = viewModel::isOwnAccountEmail,
+                                                )
+                                            }
 
                                         MessageCard(
                                             email = email,
@@ -887,6 +896,7 @@ fun ThreadScreen(
                                             onOpenAttachment = { attachment -> onOpenAttachment(email.id, attachment) },
                                             onReply = { onReply(email.id, false) },
                                             onReplyAll = { onReply(email.id, true) },
+                                            primaryReplyAction = primaryReplyAction,
                                             onForward = { onForward(email.id) },
                                             isPreparingPrint = uiState.isPreparingPrint,
                                             isExportingSource = uiState.isExportingSource,
@@ -909,8 +919,17 @@ fun ThreadScreen(
                         }
                     }
 
-                    val latestId = uiState.latestEmail?.id
-                    if (latestId != null) {
+                    val latestEmail = uiState.latestEmail
+                    if (latestEmail != null) {
+                        val latestId = latestEmail.id
+                        val toolbarPrimaryReplyAction =
+                            remember(settings.defaultReplyAction, latestEmail) {
+                                resolvePrimaryReplyAction(
+                                    defaultReplyAction = settings.defaultReplyAction,
+                                    email = latestEmail,
+                                    isOwnAccountEmail = viewModel::isOwnAccountEmail,
+                                )
+                            }
                         val surfaceColor = MaterialTheme.colorScheme.surface
                         val toolbarGradient =
                             remember(surfaceColor) {
@@ -939,6 +958,7 @@ fun ThreadScreen(
                                 onForward = { onForward(latestId) },
                                 onRemind = viewModel::openRemindSheet,
                                 onMove = viewModel::openMoveSheet,
+                                primaryReplyAction = toolbarPrimaryReplyAction,
                             )
                         }
                     }
@@ -1364,6 +1384,7 @@ internal fun MessageCard(
     onReply: () -> Unit,
     onReplyAll: () -> Unit,
     onForward: () -> Unit,
+    primaryReplyAction: DefaultReplyAction = DefaultReplyAction.REPLY,
     isPreparingPrint: Boolean = false,
     isExportingSource: Boolean = false,
     onPrint: () -> Unit,
@@ -1657,10 +1678,23 @@ internal fun MessageCard(
                     if (hasMenuOptions) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             if (hasMessageActions) {
+                                val isReplyAllPrimary = primaryReplyAction == DefaultReplyAction.REPLY_ALL
                                 StationeryIconButton(
-                                    onClick = onReply,
-                                    imageVector = Icons.AutoMirrored.Outlined.Reply,
-                                    contentDescription = stringResource(R.string.thread_reply),
+                                    onClick = if (isReplyAllPrimary) onReplyAll else onReply,
+                                    imageVector =
+                                        if (isReplyAllPrimary) {
+                                            Icons.AutoMirrored.Outlined.ReplyAll
+                                        } else {
+                                            Icons.AutoMirrored.Outlined.Reply
+                                        },
+                                    contentDescription =
+                                        stringResource(
+                                            if (isReplyAllPrimary) {
+                                                R.string.thread_reply_all
+                                            } else {
+                                                R.string.thread_reply
+                                            },
+                                        ),
                                     iconSize = 20.dp,
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -2569,8 +2603,10 @@ private fun ThreadBottomToolbar(
     onRemind: () -> Unit,
     onMove: () -> Unit,
     modifier: Modifier = Modifier,
+    primaryReplyAction: DefaultReplyAction = DefaultReplyAction.REPLY,
 ) {
     var splitMenuExpanded by remember { mutableStateOf(false) }
+    val isReplyAllPrimary = primaryReplyAction == DefaultReplyAction.REPLY_ALL
 
     val toolbarBorder = thingsPaperBorder()
     HorizontalFloatingToolbar(
@@ -2591,7 +2627,7 @@ private fun ThreadBottomToolbar(
             SplitButtonLayout(
                 leadingButton = {
                     SplitButtonDefaults.LeadingButton(
-                        onClick = onReply,
+                        onClick = if (isReplyAllPrimary) onReplyAll else onReply,
                         colors =
                             ButtonDefaults.buttonColors(
                                 containerColor = MaterialTheme.colorScheme.primaryContainer,
@@ -2599,12 +2635,25 @@ private fun ThreadBottomToolbar(
                             ),
                     ) {
                         Icon(
-                            imageVector = Icons.AutoMirrored.Outlined.Reply,
+                            imageVector =
+                                if (isReplyAllPrimary) {
+                                    Icons.AutoMirrored.Outlined.ReplyAll
+                                } else {
+                                    Icons.AutoMirrored.Outlined.Reply
+                                },
                             contentDescription = null,
                             modifier = Modifier.size(SplitButtonDefaults.LeadingIconSize),
                         )
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text(stringResource(R.string.thread_reply))
+                        Text(
+                            stringResource(
+                                if (isReplyAllPrimary) {
+                                    R.string.thread_reply_all
+                                } else {
+                                    R.string.thread_reply
+                                },
+                            ),
+                        )
                     }
                 },
                 trailingButton = {
@@ -3171,6 +3220,33 @@ internal fun HeaderDetailRow(
             modifier = Modifier.weight(1f),
         )
     }
+}
+
+internal fun resolvePrimaryReplyAction(
+    defaultReplyAction: DefaultReplyAction,
+    email: EmailSummary,
+    isOwnAccountEmail: (String) -> Boolean,
+): DefaultReplyAction {
+    if (defaultReplyAction != DefaultReplyAction.REPLY_ALL) {
+        return DefaultReplyAction.REPLY
+    }
+    val primaryToEmails =
+        email.replyTo
+            .ifEmpty { email.from }
+            .mapNotNull {
+                it.email
+                    .trim()
+                    .lowercase()
+                    .takeIf(String::isNotEmpty)
+            }.toSet()
+    val hasExtraRecipients =
+        (email.to + email.cc).any { addr ->
+            val normalized = addr.email.trim().lowercase()
+            normalized.isNotEmpty() &&
+                normalized !in primaryToEmails &&
+                !isOwnAccountEmail(normalized)
+        }
+    return if (hasExtraRecipients) DefaultReplyAction.REPLY_ALL else DefaultReplyAction.REPLY
 }
 
 internal fun recipientsSummary(

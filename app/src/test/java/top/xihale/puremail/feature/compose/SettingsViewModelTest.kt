@@ -30,6 +30,7 @@ import top.xihale.puremail.core.ServerConfig
 import top.xihale.puremail.core.ServerEndpoint
 import top.xihale.puremail.core.StreamRule
 import top.xihale.puremail.core.StreamScopeKind
+import top.xihale.puremail.data.DefaultReplyAction
 import top.xihale.puremail.data.InMemorySecretStore
 import top.xihale.puremail.data.InMemorySettingsRepository
 import top.xihale.puremail.data.MailDeliveryMode
@@ -78,6 +79,7 @@ class SettingsViewModelTest {
             vm.setCategoriesEnabled(false)
             vm.setSwipeLeft(SwipeAction.DELETE)
             vm.setSwipeRight(SwipeAction.FLAG)
+            vm.setDefaultReplyAction(DefaultReplyAction.REPLY_ALL)
             vm.setNotificationsEnabled(true)
             vm.setPushEnabled(true)
             vm.toggleNotificationCategory(Category.PROMOTIONS)
@@ -96,6 +98,7 @@ class SettingsViewModelTest {
             assertFalse(updated.categoriesEnabled)
             assertEquals(SwipeAction.DELETE, updated.swipeLeft)
             assertEquals(SwipeAction.FLAG, updated.swipeRight)
+            assertEquals(DefaultReplyAction.REPLY_ALL, updated.defaultReplyAction)
             assertTrue(updated.pushEnabled)
             assertTrue(gateway.backgroundWatchEnabled)
             assertTrue(Category.PROMOTIONS in updated.notificationCategories)
