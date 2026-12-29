@@ -22,7 +22,7 @@ mod tnef;
 pub use images::readable_png;
 
 const PREVIEW_LENGTH: usize = 180;
-const INLINE_IMAGE_LIMIT: usize = 2 * 1024 * 1024;
+pub const INLINE_IMAGE_LIMIT: usize = 2 * 1024 * 1024;
 
 fn header_section(bytes: &[u8]) -> &[u8] {
     for (i, window) in bytes.windows(2).enumerate() {
@@ -281,9 +281,198 @@ pub struct ParsedMessageWithAttachments {
     pub attachments: Vec<DecodedAttachment>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PartDescriptor {
+    pub section: String,
+    pub mime_type: String,
+    pub transfer_encoding: String,
+    pub charset: Option<String>,
+    pub disposition: Option<String>,
+    pub filename: Option<String>,
+    pub content_id: Option<String>,
+    pub octets: u32,
+    pub is_attachment: bool,
+}
+
+pub fn estimate_decoded_size(octets: u32, transfer_encoding: &str) -> u64 {
+    if transfer_encoding.trim().eq_ignore_ascii_case("base64") {
+        (u64::from(octets) * 3) / 4
+    } else {
+        u64::from(octets)
+    }
+}
+
+fn percent_decode_bytes(input: &str) -> Vec<u8> {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && let Some(hex) = bytes.get(i + 1..i + 3)
+            && let Ok(hex_str) = std::str::from_utf8(hex)
+            && let Ok(val) = u8::from_str_radix(hex_str, 16)
+        {
+            out.push(val);
+            i += 3;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    out
+}
+
+pub fn decode_filename(raw: &str) -> String {
+    // RFC 2231 extended parameter value: charset'language'percent-encoded
+    let mut split = raw.splitn(3, '\'');
+    if let (Some(charset_part), Some(_lang), Some(encoded)) =
+        (split.next(), split.next(), split.next())
+        && !charset_part.is_empty()
+        && charset_part
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_.:".contains(&b))
+        && charsets::has_charset(charset_part)
+    {
+        let decoded_bytes = percent_decode_bytes(encoded);
+        return charsets::decode_with_charset(&decoded_bytes, charset_part);
+    }
+
+    // RFC 2047 encoded words: =?charset?B/Q?...?=
+    if raw.contains("=?") {
+        let synthetic = format!("Subject: {raw}\r\n\r\n");
+        if let Some(message) = charsets::parse(synthetic.as_bytes())
+            && let Some(subject) = message.subject()
+            && !subject.is_empty()
+        {
+            return subject.to_owned();
+        }
+    }
+
+    raw.to_owned()
+}
+
 pub fn render(raw: &[u8]) -> Result<RenderedBody> {
     let message = charsets::parse(raw).ok_or_else(|| Error::Server("unreadable message".into()))?;
     Ok(render_parsed(&message, false).0)
+}
+
+pub fn render_from_parts(
+    headers: &[u8],
+    parts: &[PartDescriptor],
+    fetched_sections: &HashMap<String, Vec<u8>>,
+) -> Result<RenderedBody> {
+    let header_raw = header_block(headers);
+    let header_msg =
+        charsets::parse(&header_raw).ok_or_else(|| Error::Server("unreadable message".into()))?;
+
+    let fallback_label = charsets::fallback_charset_from_labels(
+        parts.iter().filter_map(|part| part.charset.as_deref()),
+    );
+
+    let mut text_parts = Vec::new();
+    let mut html_parts = Vec::new();
+    for part in parts.iter().filter(|part| !part.is_attachment) {
+        if part.mime_type.eq_ignore_ascii_case("text/plain") {
+            if let Some(raw_section) = fetched_sections.get(&part.section) {
+                let decoded = decode_transfer_encoding(raw_section, &part.transfer_encoding)?;
+                text_parts.push(charsets::decode_text_bytes(
+                    &decoded,
+                    part.charset.as_deref(),
+                    false,
+                    fallback_label,
+                ));
+            }
+        } else if part.mime_type.eq_ignore_ascii_case("text/html")
+            && let Some(raw_section) = fetched_sections.get(&part.section)
+        {
+            let decoded = decode_transfer_encoding(raw_section, &part.transfer_encoding)?;
+            html_parts.push(charsets::decode_text_bytes(
+                &decoded,
+                part.charset.as_deref(),
+                true,
+                fallback_label,
+            ));
+        }
+    }
+
+    let text = text_parts.join("\n");
+    let mut inline_content_ids = HashSet::new();
+    let mut has_remote_content = false;
+    let html = (!html_parts.is_empty()).then(|| {
+        let joined = html_parts.join("\n");
+        let sanitized = sanitize::sanitize_html(&joined);
+        has_remote_content = references_remote_content(&sanitized);
+        embed_inline_images_from_parts(parts, fetched_sections, sanitized, &mut inline_content_ids)
+    });
+
+    let calendar_text = calendar_from_parts(parts, fetched_sections, fallback_label);
+
+    let mut attachments = Vec::new();
+    for (index, part) in parts
+        .iter()
+        .filter(|part| part.is_attachment)
+        .enumerate()
+        .filter(|(_, part)| is_user_attachment_descriptor(part, &inline_content_ids))
+    {
+        let filename = attachment_filename_from_descriptor(part, index);
+        let mime_type = attachment_mime_type_from_descriptor(part, &filename);
+        let size = fetched_sections
+            .get(&part.section)
+            .and_then(|raw_section| {
+                decode_transfer_encoding(raw_section, &part.transfer_encoding).ok()
+            })
+            .map_or_else(
+                || estimate_decoded_size(part.octets, &part.transfer_encoding),
+                |decoded| decoded.len() as u64,
+            );
+        attachments.push(Attachment {
+            index: index as u32,
+            mime_type,
+            filename,
+            size,
+        });
+    }
+
+    Ok(RenderedBody {
+        html,
+        text,
+        bcc: addresses(header_msg.bcc()),
+        has_remote_content,
+        attachments,
+        unsubscribe: unsubscribe(&header_msg),
+        calendar: calendar_text,
+    })
+}
+
+fn calendar_from_parts(
+    parts: &[PartDescriptor],
+    fetched_sections: &HashMap<String, Vec<u8>>,
+    fallback_label: &str,
+) -> Option<String> {
+    let inline = parts
+        .iter()
+        .find(|part| part.mime_type.eq_ignore_ascii_case("text/calendar"));
+    let attached = || {
+        parts.iter().filter(|part| part.is_attachment).find(|part| {
+            part.mime_type.eq_ignore_ascii_case("application/ics")
+                || part.filename.as_deref().is_some_and(|name| {
+                    decode_filename(name).to_ascii_lowercase().ends_with(".ics")
+                })
+        })
+    };
+    let part = inline.or_else(attached)?;
+    let raw_section = fetched_sections.get(&part.section)?;
+    let decoded = decode_transfer_encoding(raw_section, &part.transfer_encoding).ok()?;
+    if part.mime_type.to_ascii_lowercase().starts_with("text/") {
+        Some(charsets::decode_text_bytes(
+            &decoded,
+            part.charset.as_deref(),
+            false,
+            fallback_label,
+        ))
+    } else {
+        Some(String::from_utf8_lossy(&decoded).into_owned())
+    }
 }
 
 fn render_parsed(
@@ -426,16 +615,13 @@ fn is_cid_delimiter(byte: u8) -> bool {
     )
 }
 
-fn encode_inline_image(part: &MessagePart<'_>) -> Option<String> {
-    let content_type = part.content_type()?;
-    let decoded = part.decoded();
+fn encode_inline_image_bytes(subtype: &str, decoded: Cow<'_, [u8]>) -> Option<String> {
     let (mime_type, bytes): (Cow<'static, str>, Cow<'_, [u8]>) = match readable_png(&decoded) {
         Some(png) if png.len() <= INLINE_IMAGE_LIMIT => {
             (Cow::Borrowed("image/png"), Cow::Owned(png))
         }
         Some(_) => return None,
         None => {
-            let subtype = content_type.subtype()?;
             let candidate = format!("image/{}", subtype.to_ascii_lowercase());
             if !sanitize::is_safe_raster_mime(&candidate) {
                 return None;
@@ -452,6 +638,12 @@ fn encode_inline_image(part: &MessagePart<'_>) -> Option<String> {
     data_uri.push_str(";base64,");
     base64::engine::general_purpose::STANDARD.encode_string(raw_bytes, &mut data_uri);
     Some(data_uri)
+}
+
+fn encode_inline_image(part: &MessagePart<'_>) -> Option<String> {
+    let content_type = part.content_type()?;
+    let subtype = content_type.subtype()?;
+    encode_inline_image_bytes(subtype, part.decoded())
 }
 
 fn resolve_inline_image<'a>(
@@ -514,6 +706,99 @@ fn embed_inline_images(
         return html;
     }
 
+    rewrite_cid_references(html, &cid_map, |candidate_index| {
+        resolve_inline_image(&mut candidates[candidate_index], inline_content_ids)
+            .map(str::to_owned)
+    })
+}
+
+struct PartInlineImageCandidate<'a> {
+    content_id: &'a str,
+    subtype: &'a str,
+    raw_section: &'a [u8],
+    transfer_encoding: &'a str,
+    state: InlineImageState,
+}
+
+fn resolve_part_inline_image<'a>(
+    candidate: &'a mut PartInlineImageCandidate<'_>,
+    inline_content_ids: &mut HashSet<String>,
+) -> Option<&'a str> {
+    if matches!(candidate.state, InlineImageState::Pending) {
+        candidate.state =
+            decode_transfer_encoding(candidate.raw_section, candidate.transfer_encoding)
+                .ok()
+                .filter(|decoded| decoded.len() <= INLINE_IMAGE_LIMIT)
+                .and_then(|decoded| {
+                    encode_inline_image_bytes(candidate.subtype, Cow::Owned(decoded))
+                })
+                .map(InlineImageState::Ready)
+                .unwrap_or(InlineImageState::Skipped);
+        if matches!(candidate.state, InlineImageState::Ready(_)) {
+            inline_content_ids.insert(candidate.content_id.to_owned());
+        }
+    }
+    match &candidate.state {
+        InlineImageState::Ready(data_uri) => Some(data_uri.as_str()),
+        InlineImageState::Pending | InlineImageState::Skipped => None,
+    }
+}
+
+fn embed_inline_images_from_parts(
+    parts: &[PartDescriptor],
+    fetched_sections: &HashMap<String, Vec<u8>>,
+    html: String,
+    inline_content_ids: &mut HashSet<String>,
+) -> String {
+    let mut candidates: Vec<PartInlineImageCandidate<'_>> = Vec::new();
+    let mut cid_map: HashMap<String, usize> = HashMap::new();
+
+    for part in parts.iter().filter(|part| part.is_attachment) {
+        let Some(content_id) = part.content_id.as_deref().filter(|id| !id.is_empty()) else {
+            continue;
+        };
+        let Some((ty, subtype)) = part.mime_type.split_once('/') else {
+            continue;
+        };
+        if !ty.eq_ignore_ascii_case("image") || subtype.is_empty() {
+            continue;
+        }
+        let Some(raw_section) = fetched_sections.get(&part.section) else {
+            continue;
+        };
+        let candidate_index = candidates.len();
+        let cid_lower = content_id.to_ascii_lowercase();
+        let cid_encoded = cid_lower
+            .contains('@')
+            .then(|| cid_lower.replace('@', "%40"));
+        cid_map.entry(cid_lower).or_insert(candidate_index);
+        if let Some(encoded) = cid_encoded {
+            cid_map.entry(encoded).or_insert(candidate_index);
+        }
+        candidates.push(PartInlineImageCandidate {
+            content_id,
+            subtype,
+            raw_section: raw_section.as_slice(),
+            transfer_encoding: part.transfer_encoding.as_str(),
+            state: InlineImageState::Pending,
+        });
+    }
+
+    if cid_map.is_empty() {
+        return html;
+    }
+
+    rewrite_cid_references(html, &cid_map, |candidate_index| {
+        resolve_part_inline_image(&mut candidates[candidate_index], inline_content_ids)
+            .map(str::to_owned)
+    })
+}
+
+fn rewrite_cid_references(
+    html: String,
+    cid_map: &HashMap<String, usize>,
+    mut resolve: impl FnMut(usize) -> Option<String>,
+) -> String {
     let mut cid_lengths: Vec<usize> = cid_map.keys().map(String::len).collect();
     cid_lengths.sort_unstable_by(|a, b| b.cmp(a));
     cid_lengths.dedup();
@@ -561,12 +846,11 @@ fn embed_inline_images(
         }
 
         if let Some((candidate_index, matched_len)) = matched
-            && let Some(data_uri) =
-                resolve_inline_image(&mut candidates[candidate_index], inline_content_ids)
+            && let Some(data_uri) = resolve(candidate_index)
         {
             let out = out.get_or_insert_with(|| String::with_capacity(html.len() + data_uri.len()));
             out.push_str(&html[last..pos]);
-            out.push_str(data_uri);
+            out.push_str(&data_uri);
             last = cid_start + matched_len;
             cursor = last;
         } else {
@@ -624,19 +908,88 @@ fn references_remote_content(html: &str) -> bool {
     false
 }
 
+fn is_signature_mime_type(ty: &str, subtype: &str) -> bool {
+    ty.eq_ignore_ascii_case("application")
+        && (subtype.eq_ignore_ascii_case("pgp-signature")
+            || subtype.eq_ignore_ascii_case("pkcs7-signature")
+            || subtype.eq_ignore_ascii_case("x-pkcs7-signature")
+            || subtype.eq_ignore_ascii_case("pgp-encrypted"))
+}
+
 fn is_signature_part(part: &MessagePart) -> bool {
     let Some(ct) = part.content_type() else {
         return false;
     };
-    if !ct.ctype().eq_ignore_ascii_case("application") {
+    ct.subtype()
+        .is_some_and(|sub| is_signature_mime_type(ct.ctype(), sub))
+}
+
+fn is_user_attachment_descriptor(
+    part: &PartDescriptor,
+    inline_content_ids: &HashSet<String>,
+) -> bool {
+    if part
+        .content_id
+        .as_deref()
+        .is_some_and(|content_id| inline_content_ids.contains(content_id))
+    {
         return false;
     }
-    ct.subtype().is_some_and(|sub| {
-        sub.eq_ignore_ascii_case("pgp-signature")
-            || sub.eq_ignore_ascii_case("pkcs7-signature")
-            || sub.eq_ignore_ascii_case("x-pkcs7-signature")
-            || sub.eq_ignore_ascii_case("pgp-encrypted")
-    })
+    if let Some((ty, subtype)) = part.mime_type.split_once('/')
+        && is_signature_mime_type(ty, subtype)
+    {
+        return false;
+    }
+    let is_explicit_attachment = part
+        .disposition
+        .as_deref()
+        .is_some_and(|d| d.eq_ignore_ascii_case("attachment"));
+    if is_explicit_attachment {
+        return true;
+    }
+    let is_explicit_inline = part
+        .disposition
+        .as_deref()
+        .is_some_and(|d| d.eq_ignore_ascii_case("inline"));
+    let is_image = part
+        .mime_type
+        .split_once('/')
+        .is_some_and(|(ty, _)| ty.eq_ignore_ascii_case("image"));
+    let is_text = part
+        .mime_type
+        .split_once('/')
+        .is_some_and(|(ty, _)| ty.eq_ignore_ascii_case("text"));
+    if is_explicit_inline && (is_image || is_text) {
+        return false;
+    }
+    if is_image && part.content_id.is_some() {
+        return false;
+    }
+    true
+}
+
+fn attachment_filename_from_descriptor(part: &PartDescriptor, index: usize) -> String {
+    if let Some(name) = part.filename.as_deref() {
+        let decoded = decode_filename(name);
+        if !decoded.is_empty() {
+            return decoded;
+        }
+    }
+    if part.mime_type.eq_ignore_ascii_case("text/calendar") {
+        "invite.ics".to_owned()
+    } else if part.mime_type.eq_ignore_ascii_case("message/rfc822") {
+        "message.eml".to_owned()
+    } else {
+        format!("attachment-{}", index + 1)
+    }
+}
+
+fn attachment_mime_type_from_descriptor(part: &PartDescriptor, filename: &str) -> String {
+    let declared = part.mime_type.to_ascii_lowercase();
+    if declared == "application/octet-stream" && filename.to_ascii_lowercase().ends_with(".eml") {
+        return "message/rfc822".into();
+    }
+    declared
 }
 
 fn is_user_attachment(part: &MessagePart, inline_content_ids: &HashSet<String>) -> bool {

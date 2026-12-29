@@ -1031,3 +1031,137 @@ async fn fetch_message_id_headers_parses_uid_and_header_bytes() {
         vec![(4, h1.as_bytes().to_vec()), (9, h2.as_bytes().to_vec())]
     );
 }
+
+#[tokio::test]
+async fn fetch_body_structure_extracts_charset_and_rfc2231_continuations() {
+    let bs = concat!(
+        "(",
+        "(\"TEXT\" \"PLAIN\" (\"CHARSET\" \"Shift_JIS\") NIL NIL \"7BIT\" 12 1 NIL NIL NIL NIL)",
+        "(\"TEXT\" \"HTML\" (\"charset\" \"UTF-8\") NIL NIL \"QUOTED-PRINTABLE\" 40 2 NIL NIL NIL NIL)",
+        "(\"APPLICATION\" \"PDF\" NIL NIL NIL \"BASE64\" 4096 NIL (\"ATTACHMENT\" (\"FILENAME*0*\" \"UTF-8''%E6%B5%8B\" \"FILENAME*1*\" \"%E8%AF%95.pdf\")) NIL NIL)",
+        " \"MIXED\" (\"BOUNDARY\" \"mix\") NIL NIL NIL",
+        ")"
+    );
+    let reply = format!("* 1 FETCH (UID 55 BODYSTRUCTURE {bs})\r\n{{tag}} OK FETCH completed\r\n");
+    let reply_static: &'static str = Box::leak(reply.into_boxed_str());
+    let mut session = scripted_session(reply_static, false).await;
+    let mut poisoned = false;
+    let parts = fetch_body_structure_on_session(&mut session, &mut poisoned, 55, NETWORK_TIMEOUT)
+        .await
+        .unwrap()
+        .expect("expected parsed BODYSTRUCTURE");
+    assert!(!poisoned);
+    assert_eq!(parts.len(), 3);
+    assert_eq!(parts[0].charset.as_deref(), Some("Shift_JIS"));
+    assert_eq!(parts[1].charset.as_deref(), Some("UTF-8"));
+    assert_eq!(parts[2].charset, None);
+    assert_eq!(
+        parts[2].filename.as_deref(),
+        Some("UTF-8''%E6%B5%8B%E8%AF%95.pdf")
+    );
+}
+
+#[tokio::test]
+async fn fetch_sections_batches_header_and_numbered_parts_in_single_uid_fetch() {
+    use tokio::io::{AsyncBufReadExt, BufReader};
+
+    let (client_stream, server_stream) = tokio::io::duplex(8192);
+    let server = tokio::spawn(async move {
+        let (read_half, mut write_half) = tokio::io::split(server_stream);
+        let mut reader = BufReader::new(read_half);
+        write_half.write_all(b"* OK ready\r\n").await.unwrap();
+        let mut commands = Vec::new();
+        let mut line = String::new();
+        while reader.read_line(&mut line).await.unwrap() > 0 {
+            let trimmed = line.trim().to_owned();
+            let tag = trimmed.split_whitespace().next().unwrap_or("A0").to_owned();
+            commands.push(trimmed.clone());
+            if trimmed
+                .contains("BODY.PEEK[HEADER]<0.1025> BODY.PEEK[1.1]<0.1025> BODY.PEEK[1.2]<0.1025>")
+            {
+                let hdr = b"From: a@example.com\r\nSubject: Hi\r\n\r\n";
+                let plain = b"Hello plain";
+                let html = b"<p>Hello html</p>";
+                let resp = format!(
+                    "* 1 FETCH (UID 42 BODY[HEADER]<0> {{{}}}\r\n{} BODY[1.1]<0> {{{}}}\r\n{} BODY[1.2]<0> {{{}}}\r\n{})\r\n{tag} OK done\r\n",
+                    hdr.len(),
+                    std::str::from_utf8(hdr).unwrap(),
+                    plain.len(),
+                    std::str::from_utf8(plain).unwrap(),
+                    html.len(),
+                    std::str::from_utf8(html).unwrap(),
+                );
+                write_half.write_all(resp.as_bytes()).await.unwrap();
+            } else if trimmed.contains("BODY.PEEK[HEADER] BODY.PEEK[1]") {
+                let hdr = b"Subject: Non-partial\r\n\r\n";
+                let body = b"Body";
+                let resp = format!(
+                    "* 1 FETCH (UID 42 BODY[HEADER] {{{}}}\r\n{} BODY[1] {{{}}}\r\n{})\r\n{tag} OK done\r\n",
+                    hdr.len(),
+                    std::str::from_utf8(hdr).unwrap(),
+                    body.len(),
+                    std::str::from_utf8(body).unwrap(),
+                );
+                write_half.write_all(resp.as_bytes()).await.unwrap();
+            } else {
+                write_half
+                    .write_all(format!("{tag} OK done\r\n").as_bytes())
+                    .await
+                    .unwrap();
+            }
+            line.clear();
+        }
+        commands
+    });
+
+    let client = async_imap::Client::new(client_stream);
+    let mut session = client.login("user", "pass").await.unwrap();
+    let mut poisoned = false;
+
+    let fetched = fetch_sections_on_session(
+        &mut session,
+        &mut poisoned,
+        42,
+        &["HEADER", "1.1", "1.2"],
+        1024,
+        NETWORK_TIMEOUT,
+    )
+    .await
+    .unwrap();
+    assert!(!poisoned);
+    assert_eq!(
+        fetched["HEADER"].as_ref().unwrap(),
+        b"From: a@example.com\r\nSubject: Hi\r\n\r\n"
+    );
+    assert_eq!(fetched["1.1"].as_ref().unwrap(), b"Hello plain");
+    assert_eq!(fetched["1.2"].as_ref().unwrap(), b"<p>Hello html</p>");
+
+    let non_partial = fetch_sections_with_mode(
+        &mut session,
+        &mut poisoned,
+        42,
+        &["HEADER", "1"],
+        1024,
+        NETWORK_TIMEOUT,
+        false,
+    )
+    .await
+    .unwrap();
+    assert!(!poisoned);
+    assert_eq!(
+        non_partial["HEADER"].as_ref().unwrap(),
+        b"Subject: Non-partial\r\n\r\n"
+    );
+    assert_eq!(non_partial["1"].as_ref().unwrap(), b"Body");
+
+    drop(session);
+    let commands = server.await.unwrap();
+    assert!(commands.iter().any(|c| {
+        c.contains("UID FETCH 42 (UID BODY.PEEK[HEADER]<0.1025> BODY.PEEK[1.1]<0.1025> BODY.PEEK[1.2]<0.1025>)")
+    }));
+    assert!(
+        commands
+            .iter()
+            .any(|c| { c.contains("UID FETCH 42 (UID BODY.PEEK[HEADER] BODY.PEEK[1])") })
+    );
+}

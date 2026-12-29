@@ -26,6 +26,7 @@ const UID_CHECK_BATCH_SIZE: usize = 500;
 const RECLASSIFY_BATCHES: usize = 20;
 const CONNECTION_IDLE_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 const BODY_FETCH_TIMEOUT: Duration = Duration::from_secs(12);
+const SELECTIVE_BODY_FETCH_THRESHOLD_BYTES: u64 = 128 * 1024;
 const BODY_FAST_RETRY_WINDOW: Duration = Duration::from_secs(4);
 const CONNECTION_CHECK_AFTER_MS: i64 = 30 * 1000;
 const MAILBOX_LIST_MAX_AGE: Duration = Duration::from_secs(15 * 60);
@@ -945,31 +946,17 @@ impl Worker {
         .await
     }
 
-    async fn fetch_raw_with_timeout(
-        &mut self,
-        email_id: i64,
-        timeout: Duration,
-    ) -> Result<Vec<u8>> {
-        let store = self.store.clone();
-        let (remote_name, uid) = run_blocking(move || store.fetch_location(email_id)).await?;
-        self.with_imap(Some(&remote_name), async |connection| {
-            connection.fetch_raw_with_timeout(uid, timeout).await
-        })
-        .await
-    }
-
     async fn fetch_body(&mut self, email_id: i64) -> Result<RenderedBody> {
         let store = self.store.clone();
-        if let Some(body) = run_blocking(move || store.body(email_id)).await? {
-            return Ok(body);
-        }
-        let raw = tokio::time::timeout(
-            BODY_FETCH_TIMEOUT,
-            self.fetch_raw_with_timeout(email_id, BODY_FETCH_TIMEOUT),
+        let events = self.events.clone();
+        fetch_body_with(
+            self,
+            &store,
+            &events,
+            email_id,
+            SELECTIVE_BODY_FETCH_THRESHOLD_BYTES,
         )
         .await
-        .map_err(|_| Error::Network("body fetch timed out".into()))??;
-        render_and_save_body(&self.store, &self.events, email_id, raw).await
     }
 
     pub(crate) async fn fetch_body_direct(
@@ -982,37 +969,45 @@ impl Worker {
     ) -> Result<RenderedBody> {
         enum DirectBodyLookup {
             Cached(RenderedBody),
-            Remote(String, u32),
+            Remote(String, u32, u64),
         }
         let store_for_lookup = store.clone();
         let lookup = run_blocking(move || {
             if let Some(body) = store_for_lookup.body(email_id)? {
                 return Ok(DirectBodyLookup::Cached(body));
             }
-            let (remote_name, uid) = store_for_lookup.fetch_location(email_id)?;
-            Ok(DirectBodyLookup::Remote(remote_name, uid))
+            let (remote_name, uid, size) = store_for_lookup.fetch_location_with_size(email_id)?;
+            Ok(DirectBodyLookup::Remote(remote_name, uid, size))
         })
         .await?;
-        let (remote_name, uid) = match lookup {
+        let (remote_name, uid, size) = match lookup {
             DirectBodyLookup::Cached(body) => return Ok(body),
-            DirectBodyLookup::Remote(remote_name, uid) => (remote_name, uid),
+            DirectBodyLookup::Remote(remote_name, uid, size) => (remote_name, uid, size),
         };
         let credential = credentials::credential(account, secret, tokens, events).await?;
-        let raw = tokio::time::timeout(BODY_FETCH_TIMEOUT, async {
+        let deadline = Instant::now() + BODY_FETCH_TIMEOUT;
+        let fetched = tokio::time::timeout_at(deadline.into(), async {
             let mut connection =
                 proto_imap::connect(&account.imap, &account.username, &credential).await?;
             connection.ensure_selected(&remote_name).await?;
-            let raw = connection
-                .fetch_raw_with_timeout(uid, BODY_FETCH_TIMEOUT)
-                .await?;
+            let mut direct_client = DirectBodyFetchClient(&mut connection);
+            let fetched = fetch_body_payload(
+                &mut direct_client,
+                &remote_name,
+                uid,
+                size,
+                SELECTIVE_BODY_FETCH_THRESHOLD_BYTES,
+                deadline,
+            )
+            .await;
             tokio::spawn(async move {
                 connection.logout().await;
             });
-            Ok::<_, Error>(raw)
+            fetched
         })
         .await
         .map_err(|_| Error::Network("body fetch timed out".into()))??;
-        render_and_save_body(store, events, email_id, raw).await
+        save_fetched_body(store, events, email_id, fetched).await
     }
 
     async fn save_attachment(
@@ -1684,15 +1679,14 @@ fn fetched_message(summary: proto_imap::FetchedSummary) -> FetchedMessage {
     }
 }
 
-async fn render_and_save_body(
+async fn save_rendered_body(
     store: &Arc<Store>,
     events: &Events,
     email_id: i64,
-    raw: Vec<u8>,
+    body: RenderedBody,
 ) -> Result<RenderedBody> {
     let store = Arc::clone(store);
     let (body, changed_mailboxes) = run_blocking(move || {
-        let body = mail_mime::render(&raw)?;
         let changed_mailboxes = store.save_body(email_id, &body)?;
         Ok((body, changed_mailboxes))
     })
@@ -1701,6 +1695,355 @@ async fn render_and_save_body(
         events.mailboxes_changed(changed_mailboxes);
     }
     Ok(body)
+}
+
+async fn render_and_save_body(
+    store: &Arc<Store>,
+    events: &Events,
+    email_id: i64,
+    raw: Vec<u8>,
+) -> Result<RenderedBody> {
+    let body = run_blocking(move || mail_mime::render(&raw)).await?;
+    save_rendered_body(store, events, email_id, body).await
+}
+
+enum FetchedBodyPayload {
+    Raw(Vec<u8>),
+    Parts {
+        headers: Vec<u8>,
+        parts: Vec<mail_mime::PartDescriptor>,
+        sections: HashMap<String, Vec<u8>>,
+    },
+}
+
+async fn save_fetched_body(
+    store: &Arc<Store>,
+    events: &Events,
+    email_id: i64,
+    payload: FetchedBodyPayload,
+) -> Result<RenderedBody> {
+    match payload {
+        FetchedBodyPayload::Raw(raw) => render_and_save_body(store, events, email_id, raw).await,
+        FetchedBodyPayload::Parts {
+            headers,
+            parts,
+            sections,
+        } => {
+            let body =
+                run_blocking(move || mail_mime::render_from_parts(&headers, &parts, &sections))
+                    .await?;
+            save_rendered_body(store, events, email_id, body).await
+        }
+    }
+}
+
+trait BodyFetchClient {
+    async fn fetch_body_structure_with_timeout(
+        &mut self,
+        remote_name: &str,
+        uid: u32,
+        timeout: Duration,
+    ) -> Result<Option<Vec<BodyPart>>>;
+    async fn fetch_sections_with_timeout(
+        &mut self,
+        remote_name: &str,
+        uid: u32,
+        sections: &[&str],
+        timeout: Duration,
+    ) -> Result<HashMap<String, Result<Vec<u8>>>>;
+    async fn fetch_raw_with_timeout(
+        &mut self,
+        remote_name: &str,
+        uid: u32,
+        timeout: Duration,
+    ) -> Result<Vec<u8>>;
+}
+
+impl BodyFetchClient for Worker {
+    async fn fetch_body_structure_with_timeout(
+        &mut self,
+        remote_name: &str,
+        uid: u32,
+        timeout: Duration,
+    ) -> Result<Option<Vec<BodyPart>>> {
+        if let Some(position) = self
+            .bodystructure_cache
+            .iter()
+            .position(|((mailbox, cached_uid), _)| mailbox == remote_name && *cached_uid == uid)
+            && let Some((key, parts)) = self.bodystructure_cache.remove(position)
+        {
+            let cloned = parts.clone();
+            self.bodystructure_cache.push_back((key, parts));
+            return Ok(Some(cloned));
+        }
+        let fetched = self
+            .with_imap(Some(remote_name), async |connection| {
+                connection
+                    .fetch_body_structure_with_timeout(uid, timeout)
+                    .await
+            })
+            .await?;
+        if let Some(parts) = fetched {
+            if self.bodystructure_cache.len() >= MAX_CACHED_BODYSTRUCTURES {
+                self.bodystructure_cache.pop_front();
+            }
+            self.bodystructure_cache
+                .push_back(((remote_name.to_owned(), uid), parts.clone()));
+            return Ok(Some(parts));
+        }
+        Ok(None)
+    }
+
+    async fn fetch_sections_with_timeout(
+        &mut self,
+        remote_name: &str,
+        uid: u32,
+        sections: &[&str],
+        timeout: Duration,
+    ) -> Result<HashMap<String, Result<Vec<u8>>>> {
+        self.with_imap(Some(remote_name), async |connection| {
+            connection
+                .fetch_sections_with_timeout(uid, sections, timeout)
+                .await
+        })
+        .await
+    }
+
+    async fn fetch_raw_with_timeout(
+        &mut self,
+        remote_name: &str,
+        uid: u32,
+        timeout: Duration,
+    ) -> Result<Vec<u8>> {
+        self.with_imap(Some(remote_name), async |connection| {
+            connection.fetch_raw_with_timeout(uid, timeout).await
+        })
+        .await
+    }
+}
+
+struct DirectBodyFetchClient<'a>(&'a mut ImapConnection);
+
+impl BodyFetchClient for DirectBodyFetchClient<'_> {
+    async fn fetch_body_structure_with_timeout(
+        &mut self,
+        _remote_name: &str,
+        uid: u32,
+        timeout: Duration,
+    ) -> Result<Option<Vec<BodyPart>>> {
+        self.0.fetch_body_structure_with_timeout(uid, timeout).await
+    }
+
+    async fn fetch_sections_with_timeout(
+        &mut self,
+        _remote_name: &str,
+        uid: u32,
+        sections: &[&str],
+        timeout: Duration,
+    ) -> Result<HashMap<String, Result<Vec<u8>>>> {
+        self.0
+            .fetch_sections_with_timeout(uid, sections, timeout)
+            .await
+    }
+
+    async fn fetch_raw_with_timeout(
+        &mut self,
+        _remote_name: &str,
+        uid: u32,
+        timeout: Duration,
+    ) -> Result<Vec<u8>> {
+        self.0.fetch_raw_with_timeout(uid, timeout).await
+    }
+}
+
+fn is_encrypted_mime_type(mime_type: &str) -> bool {
+    mime_type.eq_ignore_ascii_case("multipart/encrypted")
+        || mime_type.eq_ignore_ascii_case("application/pkcs7-mime")
+        || mime_type.eq_ignore_ascii_case("application/x-pkcs7-mime")
+        || mime_type.eq_ignore_ascii_case("application/pgp-encrypted")
+}
+
+fn header_is_multipart_encrypted(headers: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(headers).to_ascii_lowercase();
+    text.contains("multipart/encrypted")
+}
+
+fn is_selective_body_eligible(parts: &[BodyPart]) -> bool {
+    !parts.is_empty()
+        && !parts.iter().any(|part| {
+            is_tnef_mime_type(&part.mime_type)
+                || part.filename.as_deref().is_some_and(is_tnef_filename)
+                || is_encrypted_mime_type(&part.mime_type)
+        })
+}
+
+fn is_calendar_body_part(part: &BodyPart) -> bool {
+    part.mime_type.eq_ignore_ascii_case("text/calendar")
+        || part.mime_type.eq_ignore_ascii_case("application/ics")
+        || part.filename.as_deref().is_some_and(|name| {
+            mail_mime::decode_filename(name)
+                .to_ascii_lowercase()
+                .ends_with(".ics")
+        })
+}
+
+fn is_eligible_inline_image_part(part: &BodyPart) -> bool {
+    part.mime_type
+        .split_once('/')
+        .is_some_and(|(ty, _)| ty.eq_ignore_ascii_case("image"))
+        && part
+            .content_id
+            .as_deref()
+            .is_some_and(|content_id| !content_id.is_empty())
+        && mail_mime::estimate_decoded_size(part.octets, &part.transfer_encoding)
+            <= mail_mime::INLINE_IMAGE_LIMIT as u64
+}
+
+fn select_body_fetch_sections(parts: &[BodyPart]) -> (Vec<&str>, Vec<&str>) {
+    let mut sections = Vec::with_capacity(parts.len() + 1);
+    let mut required_body_sections = Vec::new();
+    sections.push("HEADER");
+    for part in parts {
+        let is_body_text = !part.is_attachment
+            && (part.mime_type.eq_ignore_ascii_case("text/plain")
+                || part.mime_type.eq_ignore_ascii_case("text/html"));
+        if is_body_text {
+            sections.push(part.section.as_str());
+            required_body_sections.push(part.section.as_str());
+        } else if is_calendar_body_part(part) || is_eligible_inline_image_part(part) {
+            sections.push(part.section.as_str());
+        }
+    }
+    (sections, required_body_sections)
+}
+
+fn body_part_to_descriptor(part: &BodyPart) -> mail_mime::PartDescriptor {
+    mail_mime::PartDescriptor {
+        section: part.section.clone(),
+        mime_type: part.mime_type.clone(),
+        transfer_encoding: part.transfer_encoding.clone(),
+        charset: part.charset.clone(),
+        disposition: part.disposition.clone(),
+        filename: part.filename.clone(),
+        content_id: part.content_id.clone(),
+        octets: part.octets,
+        is_attachment: part.is_attachment,
+    }
+}
+
+fn remaining_body_timeout(deadline: Instant) -> Result<Duration> {
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    if remaining.is_zero() {
+        Err(Error::Network("body fetch timed out".into()))
+    } else {
+        Ok(remaining)
+    }
+}
+
+async fn fetch_body_payload<C: BodyFetchClient>(
+    client: &mut C,
+    remote_name: &str,
+    uid: u32,
+    size: u64,
+    threshold_bytes: u64,
+    deadline: Instant,
+) -> Result<FetchedBodyPayload> {
+    if size > 0 && size <= threshold_bytes {
+        let raw = client
+            .fetch_raw_with_timeout(remote_name, uid, remaining_body_timeout(deadline)?)
+            .await?;
+        return Ok(FetchedBodyPayload::Raw(raw));
+    }
+
+    match client
+        .fetch_body_structure_with_timeout(remote_name, uid, remaining_body_timeout(deadline)?)
+        .await
+    {
+        Ok(Some(parts)) if is_selective_body_eligible(&parts) => {
+            let (sections, required_sections) = select_body_fetch_sections(&parts);
+            match client
+                .fetch_sections_with_timeout(
+                    remote_name,
+                    uid,
+                    &sections,
+                    remaining_body_timeout(deadline)?,
+                )
+                .await
+            {
+                Ok(mut fetched) => {
+                    let header_bytes = fetched.remove("HEADER").and_then(Result::ok);
+                    if let Some(headers) = header_bytes
+                        && !header_is_multipart_encrypted(&headers)
+                    {
+                        let mut section_map = HashMap::with_capacity(fetched.len());
+                        for (section, outcome) in fetched {
+                            if let Ok(bytes) = outcome {
+                                section_map.insert(section, bytes);
+                            }
+                        }
+                        let all_required_present = required_sections
+                            .iter()
+                            .all(|section| section_map.contains_key(*section));
+                        if all_required_present {
+                            let descriptors = parts.iter().map(body_part_to_descriptor).collect();
+                            return Ok(FetchedBodyPayload::Parts {
+                                headers,
+                                parts: descriptors,
+                                sections: section_map,
+                            });
+                        }
+                    }
+                }
+                Err(Error::Network(ref message)) if message.contains("during parsing") => {}
+                Err(Error::Server(ref message)) if message.contains("during parsing") => {}
+                Err(error @ (Error::Auth | Error::Network(_))) => return Err(error),
+                Err(_) => {}
+            }
+        }
+        Err(Error::Network(ref message)) if message.contains("during parsing") => {}
+        Err(Error::Server(ref message)) if message.contains("during parsing") => {}
+        Err(error @ (Error::Auth | Error::Network(_))) => return Err(error),
+        Ok(None) | Ok(Some(_)) | Err(_) => {}
+    }
+
+    let raw = client
+        .fetch_raw_with_timeout(remote_name, uid, remaining_body_timeout(deadline)?)
+        .await?;
+    Ok(FetchedBodyPayload::Raw(raw))
+}
+
+async fn fetch_body_with<C: BodyFetchClient>(
+    client: &mut C,
+    store: &Arc<Store>,
+    events: &Events,
+    email_id: i64,
+    threshold_bytes: u64,
+) -> Result<RenderedBody> {
+    enum BodyLookup {
+        Cached(RenderedBody),
+        Remote(String, u32, u64),
+    }
+    let store_for_lookup = store.clone();
+    let lookup = run_blocking(move || {
+        if let Some(body) = store_for_lookup.body(email_id)? {
+            return Ok(BodyLookup::Cached(body));
+        }
+        let (remote_name, uid, size) = store_for_lookup.fetch_location_with_size(email_id)?;
+        Ok(BodyLookup::Remote(remote_name, uid, size))
+    })
+    .await?;
+    let (remote_name, uid, size) = match lookup {
+        BodyLookup::Cached(body) => return Ok(body),
+        BodyLookup::Remote(remote_name, uid, size) => (remote_name, uid, size),
+    };
+    let deadline = Instant::now() + BODY_FETCH_TIMEOUT;
+    let payload = tokio::time::timeout_at(
+        deadline.into(),
+        fetch_body_payload(client, &remote_name, uid, size, threshold_bytes, deadline),
+    )
+    .await
+    .map_err(|_| Error::Network("body fetch timed out".into()))??;
+    save_fetched_body(store, events, email_id, payload).await
 }
 
 fn retry_on_new_connection<T>(result: &Result<T>) -> bool {
@@ -2112,6 +2455,25 @@ fn resolve_attachment_part<'a>(
     Some((part, filename))
 }
 
+fn decoded_size_matches(
+    decoded_len: u64,
+    cached_size: u64,
+    part_octets: u32,
+    transfer_encoding: &str,
+) -> bool {
+    if decoded_len == cached_size {
+        return true;
+    }
+    let estimated = mail_mime::estimate_decoded_size(part_octets, transfer_encoding);
+    if cached_size == estimated {
+        let enc = transfer_encoding.trim();
+        if enc.eq_ignore_ascii_case("base64") || enc.eq_ignore_ascii_case("quoted-printable") {
+            return decoded_len <= estimated;
+        }
+    }
+    false
+}
+
 async fn save_attachment_with<C: AttachmentFetchClient>(
     client: &mut C,
     store: &Arc<Store>,
@@ -2153,6 +2515,7 @@ async fn save_attachment_with<C: AttachmentFetchClient>(
                     match client.fetch_section(&remote_name, uid, &part.section).await {
                         Ok(raw_section) => {
                             let encoding = part.transfer_encoding.clone();
+                            let part_octets = part.octets;
                             let cached_size = cached_attachment.as_ref().map(|att| att.size);
                             let section_dir = directory.to_path_buf();
                             let section_subdir = subdir.clone();
@@ -2162,7 +2525,14 @@ async fn save_attachment_with<C: AttachmentFetchClient>(
                                 else {
                                     return Ok(None);
                                 };
-                                if cached_size.is_some_and(|size| decoded.len() as u64 != size) {
+                                if cached_size.is_some_and(|size| {
+                                    !decoded_size_matches(
+                                        decoded.len() as u64,
+                                        size,
+                                        part_octets,
+                                        &encoding,
+                                    )
+                                }) {
                                     return Ok(None);
                                 }
                                 crate::write_contained_file(
@@ -2206,6 +2576,7 @@ struct FetchedSectionToDecode {
     filename: String,
     raw_section: Vec<u8>,
     encoding: String,
+    part_octets: u32,
     cached_size: Option<u64>,
 }
 
@@ -2383,6 +2754,7 @@ async fn save_attachments_with_cache_mode<C: AttachmentFetchClient>(
                                     filename: item.filename,
                                     raw_section,
                                     encoding: item.part.transfer_encoding.clone(),
+                                    part_octets: item.part.octets,
                                     cached_size: item.cached_size,
                                 });
                             }
@@ -2430,6 +2802,7 @@ async fn save_attachments_with_cache_mode<C: AttachmentFetchClient>(
                             filename: item.filename,
                             raw_section,
                             encoding: item.part.transfer_encoding.clone(),
+                            part_octets: item.part.octets,
                             cached_size: item.cached_size,
                         });
                     }
@@ -2457,10 +2830,14 @@ async fn save_attachments_with_cache_mode<C: AttachmentFetchClient>(
                             out.push((item.index, None));
                             continue;
                         };
-                        if item
-                            .cached_size
-                            .is_some_and(|size| decoded.len() as u64 != size)
-                        {
+                        if item.cached_size.is_some_and(|size| {
+                            !decoded_size_matches(
+                                decoded.len() as u64,
+                                size,
+                                item.part_octets,
+                                &item.encoding,
+                            )
+                        }) {
                             out.push((item.index, None));
                             continue;
                         }

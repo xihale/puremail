@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use async_imap::extensions::idle::IdleResponse;
 use async_imap::imap_proto::{
-    BodyContentCommon, BodyContentSinglePart, BodyStructure, ContentEncoding, NameAttribute,
-    SectionPath,
+    BodyContentCommon, BodyContentSinglePart, BodyStructure, ContentEncoding, MessageSection,
+    NameAttribute, SectionPath,
 };
 use async_imap::types::{Fetch, Flag};
 use futures::TryStreamExt;
@@ -113,6 +113,7 @@ pub struct BodyPart {
     pub section: String,
     pub transfer_encoding: String,
     pub mime_type: String,
+    pub charset: Option<String>,
     pub disposition: Option<String>,
     pub filename: Option<String>,
     pub content_id: Option<String>,
@@ -1163,16 +1164,20 @@ impl ImapConnection {
     }
 
     pub async fn fetch_body_structure(&mut self, uid: u32) -> Result<Option<Vec<BodyPart>>> {
+        self.fetch_body_structure_with_timeout(uid, NETWORK_TIMEOUT)
+            .await
+    }
+
+    pub async fn fetch_body_structure_with_timeout(
+        &mut self,
+        uid: u32,
+        timeout: Duration,
+    ) -> Result<Option<Vec<BodyPart>>> {
         if HOSTS_WITHOUT_BODYSTRUCTURE.contains(&self.host) {
             return Ok(None);
         }
-        match fetch_body_structure_on_session(
-            &mut self.session,
-            &mut self.poisoned,
-            uid,
-            NETWORK_TIMEOUT,
-        )
-        .await
+        match fetch_body_structure_on_session(&mut self.session, &mut self.poisoned, uid, timeout)
+            .await
         {
             Err(error) if is_parse_error(&error) => {
                 HOSTS_WITHOUT_BODYSTRUCTURE.insert(&self.host);
@@ -1973,9 +1978,14 @@ where
     let mut seen = HashSet::with_capacity(sections.len());
     let mut unique_sections = Vec::with_capacity(sections.len());
     for &section in sections {
-        let section_parts = validate_section(section)?;
+        let section_path = if section == "HEADER" {
+            SectionPath::Full(MessageSection::Header)
+        } else {
+            let section_parts = validate_section(section)?;
+            SectionPath::Part(section_parts, None)
+        };
         if seen.insert(section) {
-            unique_sections.push((section.to_owned(), SectionPath::Part(section_parts, None)));
+            unique_sections.push((section.to_owned(), section_path));
         }
     }
     let limit = max_bytes.saturating_add(1);
@@ -2057,8 +2067,16 @@ where
     }
 
     pub async fn fetch_body_structure(&mut self, uid: u32) -> Result<Option<Vec<BodyPart>>> {
-        fetch_body_structure_on_session(&mut self.session, &mut self.poisoned, uid, NETWORK_TIMEOUT)
+        self.fetch_body_structure_with_timeout(uid, NETWORK_TIMEOUT)
             .await
+    }
+
+    pub async fn fetch_body_structure_with_timeout(
+        &mut self,
+        uid: u32,
+        timeout: Duration,
+    ) -> Result<Option<Vec<BodyPart>>> {
+        fetch_body_structure_on_session(&mut self.session, &mut self.poisoned, uid, timeout).await
     }
 
     pub async fn fetch_section(&mut self, uid: u32, section: &str) -> Result<Vec<u8>> {
@@ -2078,24 +2096,38 @@ where
         uid: u32,
         sections: &[&str],
     ) -> Result<HashMap<String, Result<Vec<u8>>>> {
+        self.fetch_sections_with_timeout(uid, sections, NETWORK_TIMEOUT)
+            .await
+    }
+
+    pub async fn fetch_sections_with_timeout(
+        &mut self,
+        uid: u32,
+        sections: &[&str],
+        timeout: Duration,
+    ) -> Result<HashMap<String, Result<Vec<u8>>>> {
         fetch_sections_on_session(
             &mut self.session,
             &mut self.poisoned,
             uid,
             sections,
             MAX_RAW_MESSAGE_BYTES,
-            NETWORK_TIMEOUT,
+            timeout,
         )
         .await
     }
 
     pub async fn fetch_raw(&mut self, uid: u32) -> Result<Vec<u8>> {
+        self.fetch_raw_with_timeout(uid, NETWORK_TIMEOUT).await
+    }
+
+    pub async fn fetch_raw_with_timeout(&mut self, uid: u32, timeout: Duration) -> Result<Vec<u8>> {
         fetch_raw_on_session(
             &mut self.session,
             &mut self.poisoned,
             uid,
             MAX_RAW_MESSAGE_BYTES,
-            NETWORK_TIMEOUT,
+            timeout,
         )
         .await
     }
@@ -2546,13 +2578,23 @@ fn content_encoding_name(encoding: &ContentEncoding<'_>) -> String {
     }
 }
 
+fn part_charset(common: &BodyContentCommon<'_>) -> Option<String> {
+    common.ty.params.as_ref()?.iter().find_map(|(k, v)| {
+        if !k.eq_ignore_ascii_case("charset") {
+            return None;
+        }
+        let trimmed = v.trim();
+        (!trimmed.is_empty()).then(|| trimmed.to_owned())
+    })
+}
+
 fn part_filename(common: &BodyContentCommon<'_>) -> Option<String> {
     let find_param =
         |params: &Option<Vec<(std::borrow::Cow<'_, str>, std::borrow::Cow<'_, str>)>>,
          key: &str|
          -> Option<String> {
             let params = params.as_ref()?;
-            params
+            if let Some((_, v)) = params
                 .iter()
                 .find(|(k, v)| k.eq_ignore_ascii_case(key) && !v.is_empty())
                 .or_else(|| {
@@ -2561,7 +2603,30 @@ fn part_filename(common: &BodyContentCommon<'_>) -> Option<String> {
                         .iter()
                         .find(|(k, v)| k.eq_ignore_ascii_case(&star) && !v.is_empty())
                 })
-                .map(|(_, v)| v.as_ref().to_owned())
+            {
+                return Some(v.as_ref().to_owned());
+            }
+            // RFC 2231 parameter value continuations: key*0, key*0*, key*1, ...
+            let prefix = format!("{key}*");
+            let mut segments: Vec<(u32, &str)> = params
+                .iter()
+                .filter_map(|(k, v)| {
+                    if k.len() <= prefix.len() || !k[..prefix.len()].eq_ignore_ascii_case(&prefix) {
+                        return None;
+                    }
+                    let rest = k[prefix.len()..]
+                        .strip_suffix('*')
+                        .unwrap_or(&k[prefix.len()..]);
+                    let idx = rest.parse::<u32>().ok()?;
+                    Some((idx, v.as_ref()))
+                })
+                .collect();
+            if segments.is_empty() {
+                return None;
+            }
+            segments.sort_by_key(|(idx, _)| *idx);
+            let joined: String = segments.into_iter().map(|(_, v)| v).collect();
+            (!joined.is_empty()).then_some(joined)
         };
     common
         .disposition
@@ -2647,6 +2712,7 @@ fn walk_body_structure(
                     ty.to_ascii_lowercase(),
                     subtype.to_ascii_lowercase()
                 ),
+                charset: part_charset(common),
                 disposition: disposition_str,
                 filename,
                 content_id: cleaned_content_id(other.id.as_deref()),
@@ -2674,6 +2740,7 @@ fn walk_body_structure(
                     ty.to_ascii_lowercase(),
                     subtype.to_ascii_lowercase()
                 ),
+                charset: part_charset(common),
                 disposition: disposition_str,
                 filename,
                 content_id: cleaned_content_id(other.id.as_deref()),

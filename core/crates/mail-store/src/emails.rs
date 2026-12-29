@@ -733,14 +733,25 @@ impl Store {
     }
 
     pub fn fetch_location(&self, email_id: i64) -> Result<(String, u32)> {
+        let (remote_name, uid, _) = self.fetch_location_with_size(email_id)?;
+        Ok((remote_name, uid))
+    }
+
+    pub fn fetch_location_with_size(&self, email_id: i64) -> Result<(String, u32, u64)> {
         let connection = self.read();
         connection
             .query_row(
-                "SELECT m.remote_name, em.uid FROM email_mailbox em JOIN mailbox m ON m.id = em.mailbox_id
+                "SELECT m.remote_name, em.uid, e.size
+                 FROM email_mailbox em
+                 JOIN mailbox m ON m.id = em.mailbox_id
+                 JOIN email e ON e.id = em.email_id
                  WHERE em.email_id = ?1 AND em.uid IS NOT NULL
                  ORDER BY CASE m.role WHEN 'inbox' THEN 0 ELSE 1 END LIMIT 1",
                 [email_id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
+                |row| {
+                    let size: i64 = row.get(2)?;
+                    Ok((row.get(0)?, row.get(1)?, u64::try_from(size).unwrap_or(0)))
+                },
             )
             .optional()
             .storage()?

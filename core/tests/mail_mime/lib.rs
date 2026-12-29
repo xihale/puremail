@@ -1127,3 +1127,252 @@ fn builds_multipart_mixed_wrapping_alternative_related_when_regular_attachments_
     assert_eq!(rendered.attachments.len(), 1);
     assert_eq!(rendered.attachments[0].filename, "Q4-plan.pdf");
 }
+
+#[test]
+fn decode_filename_handles_rfc2047_rfc2231_and_plain_names() {
+    assert_eq!(decode_filename("report.pdf"), "report.pdf");
+    assert_eq!(decode_filename("bob's'notes.txt"), "bob's'notes.txt");
+    assert_eq!(
+        decode_filename("UTF-8''%E6%B5%8B%E8%AF%95%20file.pdf"),
+        "测试 file.pdf"
+    );
+    assert_eq!(
+        decode_filename("iso-8859-1'en'%A3%20rates.pdf"),
+        "£ rates.pdf"
+    );
+    assert_eq!(
+        decode_filename("=?UTF-8?Q?Ren=C3=A9e_report.pdf?="),
+        "Renée report.pdf"
+    );
+    assert_eq!(
+        decode_filename("=?ISO-2022-JP?B?GyRCMnE1RCROJCpDTiRpJDsbKEI=?=.pdf"),
+        "会議のお知らせ.pdf"
+    );
+}
+
+#[test]
+fn render_from_parts_matches_render_across_mime_features() {
+    use base64::Engine;
+
+    let png_bytes: Vec<u8> = vec![
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F,
+        0x15, 0xC4, 0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x00,
+        0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00, 0x00, 0x00, 0x00, 0x49,
+        0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+    ];
+    let png_b64 = base64::engine::general_purpose::STANDARD.encode(&png_bytes);
+    let pdf_bytes = b"%PDF-1.7\nhello binary attachment payload";
+    let pdf_b64 = base64::engine::general_purpose::STANDARD.encode(pdf_bytes);
+    let ics_body = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nSUMMARY:Sync\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    let plain_body = "Hello plain world";
+    let html_body = "<p onclick=\"evil()\">Hello <b>HTML</b> <img src=\"cid:logo@example.com\"> <img src=\"https://remote.example/px.gif\"></p><script>alert(1)</script>";
+
+    // 1. Complex multipart: alternative + related inline cid image + calendar + PGP signature + PDF attachment + Bcc + List-Unsubscribe
+    let headers = concat!(
+        "From: Alice <alice@example.com>\r\n",
+        "To: Bob <bob@example.com>\r\n",
+        "Bcc: Secret <secret@example.com>\r\n",
+        "Subject: Differential Test\r\n",
+        "List-Unsubscribe: <https://unsub.example/one>, <mailto:unsub@example.com>\r\n",
+        "List-Unsubscribe-Post: List-Unsubscribe=One-Click\r\n",
+        "MIME-Version: 1.0\r\n",
+        "Content-Type: multipart/mixed; boundary=\"mix\"\r\n\r\n"
+    );
+    let raw = format!(
+        "{headers}\
+--mix\r\n\
+Content-Type: multipart/alternative; boundary=\"alt\"\r\n\r\n\
+--alt\r\n\
+Content-Type: text/plain; charset=utf-8\r\n\r\n\
+{plain_body}\r\n\
+--alt\r\n\
+Content-Type: multipart/related; boundary=\"rel\"\r\n\r\n\
+--rel\r\n\
+Content-Type: text/html; charset=utf-8\r\n\r\n\
+{html_body}\r\n\
+--rel\r\n\
+Content-Type: image/png; name=\"logo.png\"\r\n\
+Content-Transfer-Encoding: base64\r\n\
+Content-ID: <logo@example.com>\r\n\
+Content-Disposition: inline; filename=\"logo.png\"\r\n\r\n\
+{png_b64}\r\n\
+--rel--\r\n\
+--alt--\r\n\
+--mix\r\n\
+Content-Type: text/calendar; charset=utf-8; method=REQUEST\r\n\
+Content-Disposition: inline\r\n\r\n\
+{ics_body}\r\n\
+--mix\r\n\
+Content-Type: application/pgp-signature; name=\"signature.asc\"\r\n\
+Content-Disposition: attachment; filename=\"signature.asc\"\r\n\r\n\
+-----BEGIN PGP SIGNATURE-----\r\n-----END PGP SIGNATURE-----\r\n\
+--mix\r\n\
+Content-Type: application/pdf; name=\"report.pdf\"\r\n\
+Content-Transfer-Encoding: base64\r\n\
+Content-Disposition: attachment; filename=\"report.pdf\"\r\n\r\n\
+{pdf_b64}\r\n\
+--mix--\r\n"
+    );
+
+    let expected = render(raw.as_bytes()).unwrap();
+
+    let parts = vec![
+        PartDescriptor {
+            section: "1.1".into(),
+            mime_type: "text/plain".into(),
+            transfer_encoding: "7bit".into(),
+            charset: Some("utf-8".into()),
+            disposition: None,
+            filename: None,
+            content_id: None,
+            octets: plain_body.len() as u32,
+            is_attachment: false,
+        },
+        PartDescriptor {
+            section: "1.2.1".into(),
+            mime_type: "text/html".into(),
+            transfer_encoding: "7bit".into(),
+            charset: Some("utf-8".into()),
+            disposition: None,
+            filename: None,
+            content_id: None,
+            octets: html_body.len() as u32,
+            is_attachment: false,
+        },
+        PartDescriptor {
+            section: "1.2.2".into(),
+            mime_type: "image/png".into(),
+            transfer_encoding: "base64".into(),
+            charset: None,
+            disposition: Some("inline".into()),
+            filename: Some("logo.png".into()),
+            content_id: Some("logo@example.com".into()),
+            octets: png_b64.len() as u32,
+            is_attachment: true,
+        },
+        PartDescriptor {
+            section: "2".into(),
+            mime_type: "text/calendar".into(),
+            transfer_encoding: "7bit".into(),
+            charset: Some("utf-8".into()),
+            disposition: Some("inline".into()),
+            filename: None,
+            content_id: None,
+            octets: ics_body.len() as u32,
+            is_attachment: true,
+        },
+        PartDescriptor {
+            section: "3".into(),
+            mime_type: "application/pgp-signature".into(),
+            transfer_encoding: "7bit".into(),
+            charset: None,
+            disposition: Some("attachment".into()),
+            filename: Some("signature.asc".into()),
+            content_id: None,
+            octets: 58,
+            is_attachment: true,
+        },
+        PartDescriptor {
+            section: "4".into(),
+            mime_type: "application/pdf".into(),
+            transfer_encoding: "base64".into(),
+            charset: None,
+            disposition: Some("attachment".into()),
+            filename: Some("report.pdf".into()),
+            content_id: None,
+            octets: pdf_b64.len() as u32,
+            is_attachment: true,
+        },
+    ];
+    // Notice: PDF section "4" and PGP signature section "3" are NOT fetched!
+    let fetched_sections = HashMap::from([
+        ("1.1".to_owned(), plain_body.as_bytes().to_vec()),
+        ("1.2.1".to_owned(), html_body.as_bytes().to_vec()),
+        ("1.2.2".to_owned(), png_b64.as_bytes().to_vec()),
+        ("2".to_owned(), ics_body.as_bytes().to_vec()),
+    ]);
+
+    let actual = render_from_parts(headers.as_bytes(), &parts, &fetched_sections).unwrap();
+
+    assert_eq!(actual.html, expected.html);
+    assert_eq!(actual.text, expected.text);
+    assert_eq!(actual.bcc, expected.bcc);
+    assert_eq!(actual.has_remote_content, expected.has_remote_content);
+    assert_eq!(actual.unsubscribe, expected.unsubscribe);
+    assert_eq!(actual.calendar, expected.calendar);
+    assert_eq!(actual.attachments.len(), expected.attachments.len());
+    assert_eq!(actual.attachments[0].index, expected.attachments[0].index);
+    assert_eq!(
+        actual.attachments[0].filename,
+        expected.attachments[0].filename
+    );
+    assert_eq!(
+        actual.attachments[0].mime_type,
+        expected.attachments[0].mime_type
+    );
+    assert!(actual.attachments[0].size >= expected.attachments[0].size);
+
+    // 2. Legacy charsets (Shift_JIS, ISO-2022-JP, GBK) match render(&raw) identically.
+    for (charset_name, body_bytes) in [
+        (
+            "Shift_JIS",
+            b"\x90\xbf\x8b\x81\x8f\x91\x82\xcc\x82\xb2\x88\xc4\x93\xe0".as_slice(),
+        ),
+        (
+            "ISO-2022-JP",
+            b"\x1b$BL@F|$O\x1b(B10\x1b$B;~$G$9!#\x1b(B".as_slice(),
+        ),
+        ("gbk", b"\xc4\xe3\xba\xc3".as_slice()),
+    ] {
+        let legacy_headers = format!(
+            "From: sender@example.com\r\nSubject: Legacy\r\nContent-Type: text/plain; charset={charset_name}\r\n\r\n"
+        );
+        let mut legacy_raw = legacy_headers.as_bytes().to_vec();
+        legacy_raw.extend_from_slice(body_bytes);
+        let expected_legacy = render(&legacy_raw).unwrap();
+        let legacy_parts = vec![PartDescriptor {
+            section: "1".into(),
+            mime_type: "text/plain".into(),
+            transfer_encoding: "8bit".into(),
+            charset: Some(charset_name.into()),
+            disposition: None,
+            filename: None,
+            content_id: None,
+            octets: body_bytes.len() as u32,
+            is_attachment: false,
+        }];
+        let legacy_sections = HashMap::from([("1".to_owned(), body_bytes.to_vec())]);
+        let actual_legacy =
+            render_from_parts(legacy_headers.as_bytes(), &legacy_parts, &legacy_sections).unwrap();
+        assert_eq!(
+            actual_legacy.text, expected_legacy.text,
+            "charset={charset_name}"
+        );
+        assert_eq!(
+            actual_legacy.html, expected_legacy.html,
+            "charset={charset_name}"
+        );
+        assert_eq!(
+            actual_legacy.bcc, expected_legacy.bcc,
+            "charset={charset_name}"
+        );
+        assert_eq!(
+            actual_legacy.has_remote_content, expected_legacy.has_remote_content,
+            "charset={charset_name}"
+        );
+        assert_eq!(
+            actual_legacy.unsubscribe, expected_legacy.unsubscribe,
+            "charset={charset_name}"
+        );
+        assert_eq!(
+            actual_legacy.calendar, expected_legacy.calendar,
+            "charset={charset_name}"
+        );
+        assert_eq!(
+            actual_legacy.attachments.len(),
+            expected_legacy.attachments.len(),
+            "charset={charset_name}"
+        );
+    }
+}

@@ -1416,6 +1416,62 @@ impl AttachmentFetchClient for MockImapAttachmentClient {
     }
 }
 
+impl BodyFetchClient for MockImapAttachmentClient {
+    async fn fetch_body_structure_with_timeout(
+        &mut self,
+        remote_name: &str,
+        uid: u32,
+        timeout: Duration,
+    ) -> Result<Option<Vec<BodyPart>>> {
+        if let Some(position) = self
+            .bodystructure_cache
+            .iter()
+            .position(|((mailbox, cached_uid), _)| mailbox == remote_name && *cached_uid == uid)
+            && let Some((key, parts)) = self.bodystructure_cache.remove(position)
+        {
+            let cloned = parts.clone();
+            self.bodystructure_cache.push_back((key, parts));
+            return Ok(Some(cloned));
+        }
+        let fetched = self
+            .ensure_session()
+            .await
+            .fetch_body_structure_with_timeout(uid, timeout)
+            .await?;
+        if let Some(parts) = fetched {
+            self.bodystructure_cache
+                .push_back(((remote_name.to_owned(), uid), parts.clone()));
+            return Ok(Some(parts));
+        }
+        Ok(None)
+    }
+
+    async fn fetch_sections_with_timeout(
+        &mut self,
+        _remote_name: &str,
+        uid: u32,
+        sections: &[&str],
+        timeout: Duration,
+    ) -> Result<HashMap<String, Result<Vec<u8>>>> {
+        self.ensure_session()
+            .await
+            .fetch_sections_with_timeout(uid, sections, timeout)
+            .await
+    }
+
+    async fn fetch_raw_with_timeout(
+        &mut self,
+        _remote_name: &str,
+        uid: u32,
+        timeout: Duration,
+    ) -> Result<Vec<u8>> {
+        self.ensure_session()
+            .await
+            .fetch_raw_with_timeout(uid, timeout)
+            .await
+    }
+}
+
 async fn spawn_mock_imap_connection(
     messages: Arc<std::collections::HashMap<u32, MockImapMessage>>,
     stats: Arc<tokio::sync::Mutex<MockImapStats>>,
@@ -1461,10 +1517,14 @@ async fn spawn_mock_imap_connection(
                     if let Some(msg) = messages.get(&uid) {
                         if rest.contains("BODYSTRUCTURE") {
                             stats.lock().await.bodystructure_fetches += 1;
-                            let resp = format!(
-                                "* 1 FETCH (UID {uid} BODYSTRUCTURE {})\r\n{tag} OK FETCH completed\r\n",
-                                msg.bodystructure_reply
-                            );
+                            let resp = if msg.bodystructure_reply.is_empty() {
+                                format!("* 1 FETCH (UID {uid})\r\n{tag} OK FETCH completed\r\n")
+                            } else {
+                                format!(
+                                    "* 1 FETCH (UID {uid} BODYSTRUCTURE {})\r\n{tag} OK FETCH completed\r\n",
+                                    msg.bodystructure_reply
+                                )
+                            };
                             send(&mut write_half, &stats, resp.as_bytes()).await;
                         } else if rest.contains("BODY.PEEK[]") {
                             stats.lock().await.raw_fetches += 1;
@@ -2318,6 +2378,7 @@ Content-Type: multipart/mixed; boundary=\"e\"\r\n\r\n\
         BodyPart {
             section: "2".into(),
             mime_type: "text/plain".into(),
+            charset: None,
             filename: Some("ok.txt".into()),
             transfer_encoding: "8bit".into(),
             disposition: Some("attachment".into()),
@@ -2328,6 +2389,7 @@ Content-Type: multipart/mixed; boundary=\"e\"\r\n\r\n\
         BodyPart {
             section: "3".into(),
             mime_type: "application/pdf".into(),
+            charset: None,
             filename: Some("huge.pdf".into()),
             transfer_encoding: "8bit".into(),
             disposition: Some("attachment".into()),
@@ -2481,6 +2543,7 @@ Content-Type: multipart/mixed; boundary=\"c\"\r\n\r\n\
         BodyPart {
             section: "2".into(),
             mime_type: "application/octet-stream".into(),
+            charset: None,
             filename: Some("a.bin".into()),
             transfer_encoding: "8bit".into(),
             disposition: Some("attachment".into()),
@@ -2491,6 +2554,7 @@ Content-Type: multipart/mixed; boundary=\"c\"\r\n\r\n\
         BodyPart {
             section: "3".into(),
             mime_type: "application/octet-stream".into(),
+            charset: None,
             filename: Some("b.bin".into()),
             transfer_encoding: "8bit".into(),
             disposition: Some("attachment".into()),
@@ -2501,6 +2565,7 @@ Content-Type: multipart/mixed; boundary=\"c\"\r\n\r\n\
         BodyPart {
             section: "4".into(),
             mime_type: "application/octet-stream".into(),
+            charset: None,
             filename: Some("c.bin".into()),
             transfer_encoding: "8bit".into(),
             disposition: Some("attachment".into()),
@@ -2511,6 +2576,7 @@ Content-Type: multipart/mixed; boundary=\"c\"\r\n\r\n\
         BodyPart {
             section: "5".into(),
             mime_type: "application/octet-stream".into(),
+            charset: None,
             filename: Some("d.bin".into()),
             transfer_encoding: "8bit".into(),
             disposition: Some("attachment".into()),
@@ -5537,4 +5603,419 @@ async fn custom_folder_guards_reject_foreign_and_system_mailboxes() {
         .await
         .unwrap();
     assert_eq!(loaded.id, alice_custom.id);
+}
+
+fn seed_uncached_email_with_size(
+    store: &Store,
+    inbox: &Mailbox,
+    uid: u32,
+    headers: &[u8],
+    size: u32,
+) -> i64 {
+    let parsed = mail_mime::parse_summary(headers, b"");
+    store
+        .insert_messages(
+            "alice",
+            inbox.id,
+            &[FetchedMessage {
+                uid,
+                flags: mail_model::Flags::default(),
+                internal_date: Some(1_700_000_000_000 + i64::from(uid)),
+                size,
+                headers: parsed,
+            }],
+        )
+        .unwrap();
+    let threads = store
+        .list_threads(
+            mail_model::ThreadScope::Mailbox(inbox.id),
+            &mail_model::ThreadFilter::default(),
+            None,
+            None,
+            100,
+        )
+        .unwrap()
+        .threads;
+    for thread in threads {
+        for email_id in store.thread_email_ids(inbox.id, thread.thread_id).unwrap() {
+            if let Ok((_, found_uid)) = store.fetch_location(email_id)
+                && found_uid == uid
+            {
+                return email_id;
+            }
+        }
+    }
+    panic!("seeded email uid={uid} not found");
+}
+
+#[tokio::test]
+async fn selective_body_fetch_transfers_under_25kib_for_15mb_attachment_and_skips_body_peek_all() {
+    let (store, events, inbox, _) = setup_fake_sync();
+
+    let header = b"From: sender@example.com\r\n\
+To: alice@example.com\r\n\
+Subject: Quarterly report with 15MB PDF\r\n\
+Message-ID: <15mb@example.com>\r\n\
+MIME-Version: 1.0\r\n\
+Content-Type: multipart/mixed; boundary=\"mix\"\r\n\r\n";
+    let plain_body = "Summary: ".to_owned() + &"a".repeat(4 * 1024);
+    let html_body = format!("<p>Summary HTML: {}</p>", "b".repeat(5 * 1024));
+    // 15 MB binary -> ~20.54 MiB base64 octets
+    let attachment_octets: u32 = 21_537_792;
+    let total_message_size: u32 =
+        header.len() as u32 + plain_body.len() as u32 + html_body.len() as u32 + attachment_octets;
+
+    let email_id = seed_uncached_email_with_size(&store, &inbox, 501, header, total_message_size);
+
+    let bs = format!(
+        "((\
+        (\"TEXT\" \"PLAIN\" (\"CHARSET\" \"UTF-8\") NIL NIL \"7BIT\" {} 1 NIL NIL NIL NIL)\
+        (\"TEXT\" \"HTML\" (\"CHARSET\" \"UTF-8\") NIL NIL \"7BIT\" {} 1 NIL NIL NIL NIL) \
+        \"ALTERNATIVE\" (\"BOUNDARY\" \"alt\") NIL NIL NIL)\
+        (\"APPLICATION\" \"PDF\" (\"NAME\" \"report-15mb.pdf\") NIL NIL \"BASE64\" {} NIL (\"ATTACHMENT\" (\"FILENAME\" \"report-15mb.pdf\")) NIL NIL) \
+        \"MIXED\" (\"BOUNDARY\" \"mix\") NIL NIL NIL)",
+        plain_body.len(),
+        html_body.len(),
+        attachment_octets,
+    );
+
+    let mut messages = std::collections::HashMap::new();
+    messages.insert(
+        501,
+        MockImapMessage {
+            raw: Vec::new(), // Must never be requested!
+            bodystructure_reply: bs,
+            sections: std::collections::HashMap::from([
+                ("HEADER".to_owned(), header.to_vec()),
+                ("1.1".to_owned(), plain_body.as_bytes().to_vec()),
+                ("1.2".to_owned(), html_body.as_bytes().to_vec()),
+            ]),
+        },
+    );
+
+    let mut client = spawn_mock_imap_server(messages).await;
+    let rendered = fetch_body_with(
+        &mut client,
+        &store,
+        &events,
+        email_id,
+        SELECTIVE_BODY_FETCH_THRESHOLD_BYTES,
+    )
+    .await
+    .unwrap();
+    let stats = client.finish().await;
+
+    assert_eq!(rendered.text, plain_body);
+    assert!(rendered.html.as_deref().unwrap().contains("Summary HTML:"));
+    assert_eq!(rendered.attachments.len(), 1);
+    assert_eq!(rendered.attachments[0].index, 0);
+    assert_eq!(rendered.attachments[0].filename, "report-15mb.pdf");
+    assert_eq!(rendered.attachments[0].mime_type, "application/pdf");
+    assert_eq!(
+        rendered.attachments[0].size,
+        mail_mime::estimate_decoded_size(attachment_octets, "base64")
+    );
+
+    assert_eq!(stats.raw_fetches, 0, "must not fall back to BODY.PEEK[]");
+    assert!(
+        !stats.commands.iter().any(|cmd| cmd.contains("BODY.PEEK[]")),
+        "must not issue BODY.PEEK[], got {:?}",
+        stats.commands
+    );
+    assert_eq!(stats.bodystructure_fetches, 1);
+    assert_eq!(stats.section_fetches, 1);
+    assert!(
+        stats.bytes_sent < 25 * 1024,
+        "expected < 25 KiB wire bytes, transferred {} bytes",
+        stats.bytes_sent
+    );
+}
+
+#[tokio::test]
+async fn selective_body_fetch_opens_message_exceeding_32mib_raw_limit() {
+    let (store, events, inbox, _) = setup_fake_sync();
+
+    let header = b"From: sender@example.com\r\n\
+To: alice@example.com\r\n\
+Subject: 24MB attachment (~32.85 MiB raw)\r\n\
+Message-ID: <24mb@example.com>\r\n\
+MIME-Version: 1.0\r\n\
+Content-Type: multipart/mixed; boundary=\"mix\"\r\n\r\n";
+    let plain_body = "Please review the attached archive.";
+    let html_body = "<p>Please review the <b>attached archive</b>.</p>";
+    // 24 MB binary -> ~32.85 MiB base64 (> 32 MiB MAX_RAW_MESSAGE_BYTES)
+    let attachment_octets: u32 = 34_450_000;
+    let total_message_size: u32 =
+        header.len() as u32 + plain_body.len() as u32 + html_body.len() as u32 + attachment_octets;
+
+    let email_id = seed_uncached_email_with_size(&store, &inbox, 502, header, total_message_size);
+
+    let bs = format!(
+        "((\
+        (\"TEXT\" \"PLAIN\" (\"CHARSET\" \"UTF-8\") NIL NIL \"7BIT\" {} 1 NIL NIL NIL NIL)\
+        (\"TEXT\" \"HTML\" (\"CHARSET\" \"UTF-8\") NIL NIL \"7BIT\" {} 1 NIL NIL NIL NIL) \
+        \"ALTERNATIVE\" (\"BOUNDARY\" \"alt\") NIL NIL NIL)\
+        (\"APPLICATION\" \"ZIP\" (\"NAME\" \"archive-24mb.zip\") NIL NIL \"BASE64\" {} NIL (\"ATTACHMENT\" (\"FILENAME\" \"archive-24mb.zip\")) NIL NIL) \
+        \"MIXED\" (\"BOUNDARY\" \"mix\") NIL NIL NIL)",
+        plain_body.len(),
+        html_body.len(),
+        attachment_octets,
+    );
+
+    let mut messages = std::collections::HashMap::new();
+    messages.insert(
+        502,
+        MockImapMessage {
+            raw: Vec::new(),
+            bodystructure_reply: bs,
+            sections: std::collections::HashMap::from([
+                ("HEADER".to_owned(), header.to_vec()),
+                ("1.1".to_owned(), plain_body.as_bytes().to_vec()),
+                ("1.2".to_owned(), html_body.as_bytes().to_vec()),
+            ]),
+        },
+    );
+
+    let mut client = spawn_mock_imap_server(messages).await;
+    let rendered = fetch_body_with(
+        &mut client,
+        &store,
+        &events,
+        email_id,
+        SELECTIVE_BODY_FETCH_THRESHOLD_BYTES,
+    )
+    .await
+    .unwrap();
+    let stats = client.finish().await;
+
+    assert_eq!(rendered.text, plain_body);
+    assert!(
+        rendered
+            .html
+            .as_deref()
+            .unwrap()
+            .contains("attached archive")
+    );
+    assert_eq!(rendered.attachments.len(), 1);
+    assert_eq!(rendered.attachments[0].filename, "archive-24mb.zip");
+    assert_eq!(rendered.attachments[0].mime_type, "application/zip");
+    assert_eq!(stats.raw_fetches, 0);
+}
+
+#[tokio::test]
+async fn save_attachment_after_selective_body_open_reuses_bodystructure_without_raw_fallback() {
+    fn encode_base64(input: &[u8]) -> String {
+        const TABLE: &[u8; 64] =
+            b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+        for chunk in input.chunks(3) {
+            let b0 = chunk[0];
+            let b1 = *chunk.get(1).unwrap_or(&0);
+            let b2 = *chunk.get(2).unwrap_or(&0);
+            out.push(TABLE[(b0 >> 2) as usize] as char);
+            out.push(TABLE[(((b0 & 0x03) << 4) | (b1 >> 4)) as usize] as char);
+            out.push(if chunk.len() > 1 {
+                TABLE[(((b1 & 0x0f) << 2) | (b2 >> 6)) as usize] as char
+            } else {
+                '='
+            });
+            out.push(if chunk.len() > 2 {
+                TABLE[(b2 & 0x3f) as usize] as char
+            } else {
+                '='
+            });
+        }
+        out
+    }
+
+    let (store, events, inbox, _) = setup_fake_sync();
+
+    let header = b"From: sender@example.com\r\n\
+To: alice@example.com\r\n\
+Subject: Attachment after selective open\r\n\
+Message-ID: <after-selective@example.com>\r\n\
+MIME-Version: 1.0\r\n\
+Content-Type: multipart/mixed; boundary=\"mix\"\r\n\r\n";
+    let plain_body = "See attached PDF.";
+    // Base64 with 76-char CRLF wrapping so estimate_decoded_size != exact decoded len.
+    let pdf_bytes: Vec<u8> = (0..150_000u32).map(|i| (i % 251) as u8).collect();
+    let raw_b64 = encode_base64(&pdf_bytes);
+    let wrapped_b64: String = raw_b64
+        .as_bytes()
+        .chunks(76)
+        .map(|chunk| std::str::from_utf8(chunk).unwrap())
+        .collect::<Vec<_>>()
+        .join("\r\n");
+    let wrapped_octets = wrapped_b64.len() as u32;
+    assert_ne!(
+        mail_mime::estimate_decoded_size(wrapped_octets, "base64"),
+        pdf_bytes.len() as u64,
+        "test requires CRLF-wrapped base64 estimate to differ from exact decoded length"
+    );
+
+    let total_size = header.len() as u32 + plain_body.len() as u32 + wrapped_octets;
+    let email_id = seed_uncached_email_with_size(&store, &inbox, 503, header, total_size);
+
+    let bs = format!(
+        "((\"TEXT\" \"PLAIN\" (\"CHARSET\" \"UTF-8\") NIL NIL \"7BIT\" {} 1 NIL NIL NIL NIL)\
+        (\"APPLICATION\" \"PDF\" (\"NAME\" \"invoice.pdf\") NIL NIL \"BASE64\" {} NIL (\"ATTACHMENT\" (\"FILENAME\" \"invoice.pdf\")) NIL NIL) \
+        \"MIXED\" (\"BOUNDARY\" \"mix\") NIL NIL NIL)",
+        plain_body.len(),
+        wrapped_octets,
+    );
+
+    let mut messages = std::collections::HashMap::new();
+    messages.insert(
+        503,
+        MockImapMessage {
+            raw: Vec::new(),
+            bodystructure_reply: bs,
+            sections: std::collections::HashMap::from([
+                ("HEADER".to_owned(), header.to_vec()),
+                ("1".to_owned(), plain_body.as_bytes().to_vec()),
+                ("2".to_owned(), wrapped_b64.as_bytes().to_vec()),
+            ]),
+        },
+    );
+
+    let mut client = spawn_mock_imap_server(messages).await;
+    let rendered = fetch_body_with(
+        &mut client,
+        &store,
+        &events,
+        email_id,
+        SELECTIVE_BODY_FETCH_THRESHOLD_BYTES,
+    )
+    .await
+    .unwrap();
+    assert_eq!(rendered.attachments.len(), 1);
+
+    let dir = temp_attachment_dir("after-selective-open");
+    let saved_path = save_attachment_with(&mut client, &store, email_id, 0, &dir)
+        .await
+        .unwrap();
+    let stats = client.finish().await;
+
+    assert_eq!(std::fs::read(&saved_path).unwrap(), pdf_bytes);
+    assert_eq!(
+        stats.raw_fetches, 0,
+        "save_attachment_with must not fall back to fetch_raw on estimated base64 size"
+    );
+    assert_eq!(
+        stats.bodystructure_fetches, 1,
+        "BODYSTRUCTURE cached during body open must be reused by save_attachment_with"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn selective_body_fetch_falls_back_cleanly_for_small_tnef_encrypted_and_no_bodystructure() {
+    let (store, events, inbox, _) = setup_fake_sync();
+
+    // 1. Small email below threshold -> 1 RTT BODY.PEEK[], 0 BODYSTRUCTURE fetches.
+    let small_raw = b"From: a@example.com\r\nTo: alice@example.com\r\nSubject: Small\r\nMessage-ID: <small@example.com>\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nHi small!";
+    let small_id =
+        seed_uncached_email_with_size(&store, &inbox, 601, small_raw, small_raw.len() as u32);
+
+    // 2. Large TNEF email -> BODYSTRUCTURE detects winmail.dat -> falls back to BODY.PEEK[].
+    let tnef_raw = b"From: a@example.com\r\nTo: alice@example.com\r\nSubject: TNEF\r\nMessage-ID: <tnef@example.com>\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nTNEF fallback body";
+    let tnef_id = seed_uncached_email_with_size(&store, &inbox, 602, tnef_raw, 256 * 1024);
+
+    // 3. Large encrypted email (application/pkcs7-mime) -> falls back to BODY.PEEK[].
+    let enc_raw = b"From: a@example.com\r\nTo: alice@example.com\r\nSubject: Encrypted\r\nMessage-ID: <enc@example.com>\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nEncrypted fallback body";
+    let enc_id = seed_uncached_email_with_size(&store, &inbox, 603, enc_raw, 256 * 1024);
+
+    // 4. Server returning no BODYSTRUCTURE (e.g. HOSTS_WITHOUT_BODYSTRUCTURE / Ok(None)) -> falls back to BODY.PEEK[].
+    let no_bs_raw = b"From: a@example.com\r\nTo: alice@example.com\r\nSubject: NoBS\r\nMessage-ID: <nobs@example.com>\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nNo BS fallback body";
+    let no_bs_id = seed_uncached_email_with_size(&store, &inbox, 604, no_bs_raw, 256 * 1024);
+
+    let mut messages = std::collections::HashMap::new();
+    messages.insert(
+        601,
+        MockImapMessage {
+            raw: small_raw.to_vec(),
+            bodystructure_reply:
+                "(\"TEXT\" \"PLAIN\" (\"CHARSET\" \"UTF-8\") NIL NIL \"7BIT\" 9 1 NIL NIL NIL NIL)"
+                    .into(),
+            sections: std::collections::HashMap::new(),
+        },
+    );
+    messages.insert(
+        602,
+        MockImapMessage {
+            raw: tnef_raw.to_vec(),
+            bodystructure_reply: "((\"TEXT\" \"PLAIN\" (\"CHARSET\" \"UTF-8\") NIL NIL \"7BIT\" 10 1 NIL NIL NIL NIL)(\"APPLICATION\" \"MS-TNEF\" (\"NAME\" \"winmail.dat\") NIL NIL \"BASE64\" 200000 NIL (\"ATTACHMENT\" (\"FILENAME\" \"winmail.dat\")) NIL NIL) \"MIXED\" (\"BOUNDARY\" \"m\") NIL NIL NIL)".into(),
+            sections: std::collections::HashMap::new(),
+        },
+    );
+    messages.insert(
+        603,
+        MockImapMessage {
+            raw: enc_raw.to_vec(),
+            bodystructure_reply: "(\"APPLICATION\" \"PKCS7-MIME\" (\"NAME\" \"smime.p7m\") NIL NIL \"BASE64\" 200000 NIL (\"ATTACHMENT\" (\"FILENAME\" \"smime.p7m\")) NIL NIL)".into(),
+            sections: std::collections::HashMap::new(),
+        },
+    );
+    messages.insert(
+        604,
+        MockImapMessage {
+            raw: no_bs_raw.to_vec(),
+            bodystructure_reply: String::new(), // Simulates unavailable BODYSTRUCTURE (Ok(None))
+            sections: std::collections::HashMap::new(),
+        },
+    );
+
+    let mut client = spawn_mock_imap_server(messages).await;
+
+    let small_body = fetch_body_with(
+        &mut client,
+        &store,
+        &events,
+        small_id,
+        SELECTIVE_BODY_FETCH_THRESHOLD_BYTES,
+    )
+    .await
+    .unwrap();
+    assert_eq!(small_body.text, "Hi small!");
+
+    let tnef_body = fetch_body_with(
+        &mut client,
+        &store,
+        &events,
+        tnef_id,
+        SELECTIVE_BODY_FETCH_THRESHOLD_BYTES,
+    )
+    .await
+    .unwrap();
+    assert_eq!(tnef_body.text, "TNEF fallback body");
+
+    let enc_body = fetch_body_with(
+        &mut client,
+        &store,
+        &events,
+        enc_id,
+        SELECTIVE_BODY_FETCH_THRESHOLD_BYTES,
+    )
+    .await
+    .unwrap();
+    assert_eq!(enc_body.text, "Encrypted fallback body");
+
+    let no_bs_body = fetch_body_with(
+        &mut client,
+        &store,
+        &events,
+        no_bs_id,
+        SELECTIVE_BODY_FETCH_THRESHOLD_BYTES,
+    )
+    .await
+    .unwrap();
+    assert_eq!(no_bs_body.text, "No BS fallback body");
+
+    let stats = client.finish().await;
+    // Small email skipped BODYSTRUCTURE completely; TNEF + encrypted + no_bs each tried BODYSTRUCTURE once (total 3).
+    assert_eq!(stats.bodystructure_fetches, 3);
+    // All 4 used BODY.PEEK[] (small directly, other 3 via fallback).
+    assert_eq!(stats.raw_fetches, 4);
+    assert_eq!(stats.section_fetches, 0);
 }

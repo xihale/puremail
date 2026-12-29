@@ -102,6 +102,64 @@ pub(crate) fn decode_code_page(code_page: u32, bytes: &[u8]) -> String {
         .unwrap_or_else(|| String::from_utf8_lossy(bytes).into_owned())
 }
 
+pub(crate) fn has_charset(label: &str) -> bool {
+    decoder(label).is_some()
+}
+
+pub(crate) fn decode_with_charset(bytes: &[u8], label: &str) -> String {
+    decoder(label)
+        .or_else(|| decoder(FALLBACK_LABEL))
+        .map(|decoder| decoder.decode(bytes).into_owned())
+        .unwrap_or_else(|| String::from_utf8_lossy(bytes).into_owned())
+}
+
+pub(crate) fn fallback_charset_from_labels<'a>(
+    labels: impl IntoIterator<Item = &'a str>,
+) -> &'a str {
+    labels
+        .into_iter()
+        .find(|label| {
+            charset(label).is_some_and(|charset| {
+                !matches!(
+                    charset,
+                    Charset::Utf8
+                        | Charset::Utf7
+                        | Charset::Utf16
+                        | Charset::Utf16Le
+                        | Charset::Utf16Be
+                        | Charset::Replacement
+                        | Charset::XUserDefined
+                )
+            })
+        })
+        .map_or(FALLBACK_LABEL, canonical)
+}
+
+pub(crate) fn decode_text_bytes(
+    bytes: &[u8],
+    declared_charset: Option<&str>,
+    is_html: bool,
+    fallback_label: &str,
+) -> String {
+    if let Some(label) = declared_charset {
+        if let Some(dec) = decoder(label) {
+            return dec.decode(bytes).into_owned();
+        }
+        return String::from_utf8_lossy(bytes).into_owned();
+    }
+    match std::str::from_utf8(bytes) {
+        Ok(text) => text.to_owned(),
+        Err(error) if error.error_len().is_some() => {
+            let label = is_html
+                .then(|| meta_charset(bytes))
+                .flatten()
+                .unwrap_or(fallback_label);
+            decode_with_charset(bytes, label)
+        }
+        Err(_) => String::from_utf8_lossy(bytes).into_owned(),
+    }
+}
+
 impl Decoder {
     fn decode(self, bytes: &[u8]) -> Cow<'_, str> {
         match self {
