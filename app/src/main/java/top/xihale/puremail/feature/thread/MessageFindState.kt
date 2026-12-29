@@ -66,6 +66,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.withContext
 import top.xihale.puremail.R
+import top.xihale.puremail.ui.components.politeLiveRegion
 
 internal const val FIND_QUERY_DEBOUNCE_MS = 150L
 
@@ -721,7 +722,10 @@ fun ThreadFindBar(
                                 MaterialTheme.colorScheme.onSurfaceVariant
                             },
                         maxLines = 1,
-                        modifier = Modifier.padding(horizontal = 6.dp),
+                        modifier =
+                            Modifier
+                                .padding(horizontal = 6.dp)
+                                .politeLiveRegion(),
                     )
                 }
 

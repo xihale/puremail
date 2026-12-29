@@ -65,10 +65,12 @@ import top.xihale.puremail.core.Security
 import top.xihale.puremail.core.ServerEndpoint
 import top.xihale.puremail.core.ThreadAttachmentPreview
 import top.xihale.puremail.core.ThreadSummary
+import top.xihale.puremail.core.Unsubscribe
 import top.xihale.puremail.data.SignaturePlacement
 import top.xihale.puremail.data.SwipeAction
 import top.xihale.puremail.data.ThemePreference
 import top.xihale.puremail.data.TimeFormatPreference
+import top.xihale.puremail.feature.accounts.SecuritySelectorRow
 import top.xihale.puremail.feature.compose.ComposeAttachmentChip
 import top.xihale.puremail.feature.compose.ComposeFollowUpChip
 import top.xihale.puremail.feature.compose.ComposeInlineErrorBanner
@@ -80,6 +82,8 @@ import top.xihale.puremail.feature.compose.RecipientChipRow
 import top.xihale.puremail.feature.inbox.ThreadRow
 import top.xihale.puremail.feature.mailboxes.AggregateSyncState
 import top.xihale.puremail.feature.mailboxes.SyncStatusPill
+import top.xihale.puremail.feature.onboarding.BackgroundOptionCard
+import top.xihale.puremail.feature.onboarding.OnboardingScreen
 import top.xihale.puremail.feature.outbox.OutboxMessageCard
 import top.xihale.puremail.feature.settings.ActionToggleRow
 import top.xihale.puremail.feature.settings.CustomFolderSyncRow
@@ -93,6 +97,7 @@ import top.xihale.puremail.feature.thread.NotSpamUnblockDialog
 import top.xihale.puremail.feature.thread.SpamWarningBanner
 import top.xihale.puremail.feature.thread.ThreadSubjectHeader
 import top.xihale.puremail.theme.PureMailTheme
+import top.xihale.puremail.ui.icons.CloudSync
 import top.xihale.puremail.ui.icons.ExpandMore
 import top.xihale.puremail.ui.icons.FormatBold
 import top.xihale.puremail.ui.icons.Schedule
@@ -1237,5 +1242,285 @@ class StationeryTouchTargetsAndTokensTest {
             )
         removeAttachmentNode.assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp).performClick()
         assertEquals(1, removedAttachment)
+    }
+
+    @Test
+    fun composeInspectTargets_meet48dpAndDoNotOverlapRemoveTargets() {
+        var inspectedRecipient: Address? = null
+        var inspectedAttachment = 0
+
+        val recipient = Address("Maya", "maya@studio.co")
+        val attachment =
+            OutgoingAttachment(
+                path = "/tmp/Q4_Report.pdf",
+                filename = "Q4_Report.pdf",
+                mimeType = "application/pdf",
+            )
+
+        composeRule.setContent {
+            WithFontScale(fontScale = 1.0f) {
+                Column(modifier = Modifier.width(360.dp)) {
+                    RecipientChipRow(
+                        label = resString(R.string.compose_field_to),
+                        recipients = listOf(recipient),
+                        input = "",
+                        onInputChange = {},
+                        onCommit = {},
+                        onRemove = {},
+                        onInspect = { inspectedRecipient = it },
+                    )
+                    ComposeAttachmentChip(
+                        attachment = attachment,
+                        sizeBytes = 2048L,
+                        onInspect = { inspectedAttachment++ },
+                        onRemove = {},
+                    )
+                }
+            }
+        }
+
+        val inspectRecipientNode = composeRule.onNodeWithText("Maya")
+        val removeRecipientNode =
+            composeRule.onNodeWithContentDescription(
+                RuntimeEnvironment.getApplication().getString(
+                    R.string.compose_remove_recipient,
+                    recipient.email,
+                ),
+            )
+        inspectRecipientNode
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        assertEquals(recipient, inspectedRecipient)
+        assertTrue(
+            "Recipient remove target must not overlap inspect target",
+            removeRecipientNode.getUnclippedBoundsInRoot().left >=
+                inspectRecipientNode.getUnclippedBoundsInRoot().right,
+        )
+
+        val inspectAttachmentNode = composeRule.onNodeWithText("Q4_Report")
+        val removeAttachmentNode =
+            composeRule.onNodeWithContentDescription(
+                RuntimeEnvironment.getApplication().getString(
+                    R.string.compose_remove_attachment_named,
+                    attachment.filename,
+                ),
+            )
+        inspectAttachmentNode
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        assertEquals(1, inspectedAttachment)
+        assertTrue(
+            "Attachment remove target must not overlap inspect target",
+            removeAttachmentNode.getUnclippedBoundsInRoot().left >=
+                inspectAttachmentNode.getUnclippedBoundsInRoot().right,
+        )
+    }
+
+    @Test
+    fun threadActions_expandRecipientsLoadRemoteImagesAndUnsubscribe_meet48dpAndRoleButton() {
+        var allowRemoteClicks = 0
+        var unsubscribeClicks = 0
+
+        val email =
+            EmailSummary(
+                id = "msg-1",
+                accountId = "acc-1",
+                threadId = "t-1",
+                subject = "Weekly newsletter",
+                from = listOf(Address("PureMail Digest", "digest@puremail.app")),
+                to = listOf(Address("Alex", "alex@puremail.app")),
+                preview = "Weekly summary",
+                receivedAt = 1_765_850_000_000.0,
+            )
+        val remoteImagesBody =
+            RenderedBody(
+                html = null,
+                text = "Newsletter body",
+                hasRemoteContent = true,
+            )
+        val unsubscribeBody =
+            RenderedBody(
+                html = null,
+                text = "Mailing list body",
+                hasRemoteContent = false,
+                unsubscribe = Unsubscribe(httpsUrl = "https://example.com/unsub", oneClick = true),
+            )
+
+        composeRule.setContent {
+            WithFontScale(fontScale = 1.0f) {
+                Column(
+                    modifier =
+                        Modifier
+                            .width(360.dp)
+                            .verticalScroll(rememberScrollState()),
+                ) {
+                    MessageCard(
+                        email = email,
+                        threadSubject = "Weekly newsletter",
+                        body = remoteImagesBody,
+                        bodyMeta = null,
+                        isExpanded = true,
+                        canCollapse = false,
+                        isBodyLoading = false,
+                        allowRemoteImages = false,
+                        isUnsubscribing = false,
+                        isUnsubscribed = false,
+                        inviteAnswer = null,
+                        showContactPicture = false,
+                        timeFormat = TimeFormatPreference.H24,
+                        hapticsEnabled = false,
+                        isParentScrollingProvider = { false },
+                        onToggleExpand = {},
+                        onOpenCategory = {},
+                        onOpenDeliveryCadence = {},
+                        onAllowRemoteImages = { allowRemoteClicks++ },
+                        onAlwaysAllowRemoteImagesFromSender = null,
+                        onUnsubscribe = {},
+                        onAnswerInvite = {},
+                        onOpenAttachment = {},
+                        onReply = {},
+                        onReplyAll = {},
+                        onForward = {},
+                        onPrint = {},
+                        onExportSource = {},
+                    )
+                    MessageCard(
+                        email = email.copy(id = "msg-2"),
+                        threadSubject = "Mailing list",
+                        body = unsubscribeBody,
+                        bodyMeta = null,
+                        isExpanded = true,
+                        canCollapse = false,
+                        isBodyLoading = false,
+                        allowRemoteImages = true,
+                        isUnsubscribing = false,
+                        isUnsubscribed = false,
+                        inviteAnswer = null,
+                        showContactPicture = false,
+                        timeFormat = TimeFormatPreference.H24,
+                        hapticsEnabled = false,
+                        isParentScrollingProvider = { false },
+                        onToggleExpand = {},
+                        onOpenCategory = {},
+                        onOpenDeliveryCadence = {},
+                        onAllowRemoteImages = {},
+                        onAlwaysAllowRemoteImagesFromSender = null,
+                        onUnsubscribe = { unsubscribeClicks++ },
+                        onAnswerInvite = {},
+                        onOpenAttachment = {},
+                        onReply = {},
+                        onReplyAll = {},
+                        onForward = {},
+                        onPrint = {},
+                        onExportSource = {},
+                    )
+                }
+            }
+        }
+
+        composeRule
+            .onAllNodes(
+                SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button) and
+                    androidx.compose.ui.test
+                        .hasContentDescription(resString(R.string.thread_cd_toggle_recipients)),
+            )[0]
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+
+        composeRule
+            .onNodeWithText(resString(R.string.thread_load_remote_images))
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        assertEquals(1, allowRemoteClicks)
+
+        composeRule
+            .onNodeWithText(resString(R.string.thread_unsubscribe))
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        assertEquals(1, unsubscribeClicks)
+    }
+
+    @Test
+    fun patchedButtonsAndSecurityProtocolSelector_meet48dpTouchTargets() {
+        var selectedSecurity = Security.TLS
+        var configureClicks = 0
+
+        composeRule.setContent {
+            WithFontScale(fontScale = 1.0f) {
+                var security by remember { mutableStateOf(Security.TLS) }
+                Column(
+                    modifier =
+                        Modifier
+                            .width(360.dp)
+                            .verticalScroll(rememberScrollState()),
+                ) {
+                    SecuritySelectorRow(
+                        selected = security,
+                        onSelect = {
+                            security = it
+                            selectedSecurity = it
+                        },
+                    )
+                    BackgroundOptionCard(
+                        selected = true,
+                        icon = Icons.Rounded.CloudSync,
+                        title = "UnifiedPush Relay",
+                        badge = "Recommended",
+                        description = "Instant push notifications",
+                        statusLabel = "Not configured",
+                        statusPositive = false,
+                        actionLabel = "Configure",
+                        onActionClick = { configureClicks++ },
+                        onClick = {},
+                    )
+                }
+            }
+        }
+
+        composeRule
+            .onNodeWithText(resString(R.string.account_security_tls))
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+        composeRule
+            .onNodeWithText(resString(R.string.account_security_starttls))
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        assertEquals(Security.START_TLS, selectedSecurity)
+
+        composeRule
+            .onNodeWithText("Configure")
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        assertEquals(1, configureClicks)
+    }
+
+    @Test
+    fun onboardingImportBackupButton_meets48dpTouchTarget() {
+        var importClicks = 0
+        composeRule.setContent {
+            WithFontScale(fontScale = 1.0f) {
+                OnboardingScreen(
+                    onSelectProvider = {},
+                    onImportBackup = { importClicks++ },
+                )
+            }
+        }
+
+        composeRule
+            .onNodeWithText(resString(R.string.onboarding_import_backup))
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        assertEquals(1, importClicks)
     }
 }

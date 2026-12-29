@@ -16,6 +16,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActionScope
@@ -78,6 +81,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -990,6 +994,81 @@ fun StationeryCheckboxRow(
                 },
             modifier = Modifier.weight(1f),
         )
+    }
+}
+
+/**
+ * Shared accessible segmented radio control modeled on Things 3 pill tracks.
+ *
+ * Wraps options in [Modifier.selectableGroup] and enforces [StationeryMinTouchTarget] (`48.dp`)
+ * and [Modifier.selectable] with [Role.RadioButton] on every segment so TalkBack announces
+ * each option as a radio button with selected state.
+ */
+@Composable
+fun <T> StationerySegmentedRadioGroup(
+    options: List<T>,
+    selected: T,
+    optionLabel: @Composable (T) -> String,
+    onSelect: (T) -> Unit,
+    modifier: Modifier = Modifier,
+    equalWidth: Boolean = true,
+    containerColor: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    selectedContentColor: Color = MaterialTheme.colorScheme.primary,
+    unselectedContentColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    labelStyle: TextStyle = MaterialTheme.typography.labelLarge,
+) {
+    Surface(
+        shape = CircleShape,
+        color = containerColor,
+        modifier = if (equalWidth) modifier.fillMaxWidth() else modifier,
+    ) {
+        Row(
+            modifier =
+                (if (equalWidth) Modifier.fillMaxWidth() else Modifier)
+                    .padding(4.dp)
+                    .selectableGroup(),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            options.forEach { option ->
+                val isSelected = selected == option
+                val segmentModifier =
+                    (if (equalWidth) Modifier.weight(1f) else Modifier.widthIn(min = StationeryMinTouchTarget))
+                        .heightIn(min = StationeryMinTouchTarget)
+                        .clip(CircleShape)
+                        .selectable(
+                            selected = isSelected,
+                            role = Role.RadioButton,
+                            onClick = { onSelect(option) },
+                        )
+                Surface(
+                    shape = CircleShape,
+                    color =
+                        if (isSelected) {
+                            thingsSegmentedActivePillContainerColor()
+                        } else {
+                            Color.Transparent
+                        },
+                    shadowElevation = if (isSelected) thingsPaperShadowElevation() else 0.dp,
+                    modifier = segmentModifier,
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    ) {
+                        Text(
+                            text = optionLabel(option),
+                            style =
+                                labelStyle.copy(
+                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                ),
+                            color = if (isSelected) selectedContentColor else unselectedContentColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 

@@ -34,6 +34,8 @@ import top.xihale.puremail.core.AuthVerdict
 import top.xihale.puremail.core.SenderAuth
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.StationeryIconBadgeShape
+import top.xihale.puremail.ui.components.StationeryMinTouchTarget
+import top.xihale.puremail.ui.components.politeLiveRegion
 
 internal fun isMailingListMessage(
     listId: String?,
@@ -322,38 +324,46 @@ internal fun SenderSecurityWarningStrip(
         modifier =
             modifier
                 .fillMaxWidth()
-                .heightIn(min = 40.dp)
-                .clip(StationeryIconBadgeShape)
-                .clickable(onClick = onToggleDetails),
+                .heightIn(min = StationeryMinTouchTarget),
     ) {
         Row(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
-            verticalAlignment = Alignment.Top,
+                    .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Icon(
-                imageVector = Icons.Rounded.Warning,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.error,
-                modifier = Modifier.padding(top = 1.dp).size(18.dp),
-            )
-            Text(
-                text = warningMessage,
-                style =
-                    MaterialTheme.typography.bodySmall.copy(
-                        fontSize = 13.sp,
-                        lineHeight = 18.sp,
-                    ),
-                color = MaterialTheme.colorScheme.onErrorContainer,
-                modifier = Modifier.weight(1f),
-            )
+            Row(
+                modifier =
+                    Modifier
+                        .weight(1f)
+                        .padding(vertical = 4.dp)
+                        .politeLiveRegion(mergeDescendants = true),
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Warning,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(top = 1.dp).size(18.dp),
+                )
+                Text(
+                    text = warningMessage,
+                    style =
+                        MaterialTheme.typography.bodySmall.copy(
+                            fontSize = 13.sp,
+                            lineHeight = 18.sp,
+                        ),
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                    modifier = Modifier.weight(1f),
+                )
+            }
             TextButton(
                 onClick = onToggleDetails,
                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                modifier = Modifier.heightIn(min = 32.dp),
+                modifier = Modifier.heightIn(min = StationeryMinTouchTarget),
             ) {
                 Text(
                     text =

@@ -18,12 +18,14 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -71,8 +73,10 @@ import top.xihale.puremail.push.isNotificationPermissionGranted
 import top.xihale.puremail.push.openAppNotificationSettings
 import top.xihale.puremail.push.requestIgnoreBatteryOptimizations
 import top.xihale.puremail.theme.OpenMailboxSpacing
+import top.xihale.puremail.ui.components.SemanticRadioRow
 import top.xihale.puremail.ui.components.SemanticToggleRow
 import top.xihale.puremail.ui.components.StationeryIconBadgeShape
+import top.xihale.puremail.ui.components.StationeryMinTouchTarget
 import top.xihale.puremail.ui.components.StationeryTileShape
 import top.xihale.puremail.ui.components.SyncIntervalOptions
 import top.xihale.puremail.ui.components.SyncIntervalSlider
@@ -579,7 +583,10 @@ fun PermissionSetupScreen(
                             )
                         }
 
-                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Column(
+                            modifier = Modifier.selectableGroup(),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
                             if (unifiedPushRecommended) {
                                 renderUnifiedPushCard()
                                 renderAutoRefreshCard()
@@ -653,7 +660,7 @@ fun PermissionSetupScreen(
                         onClick = { saveAndFinish(skip = true) },
                         shape = CircleShape,
                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                        modifier = Modifier.height(42.dp),
+                        modifier = Modifier.heightIn(min = StationeryMinTouchTarget),
                     ) {
                         Text(
                             text = stringResource(R.string.setup_guide_skip),
@@ -668,7 +675,7 @@ fun PermissionSetupScreen(
 }
 
 @Composable
-private fun BackgroundOptionCard(
+internal fun BackgroundOptionCard(
     selected: Boolean,
     icon: ImageVector,
     title: String,
@@ -687,15 +694,16 @@ private fun BackgroundOptionCard(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .clickable(onClick = onClick)
                     .padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.md),
         ) {
-            Row(
+            SemanticRadioRow(
+                selected = selected,
+                onClick = onClick,
+                leadingRadio = false,
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
             ) {
                 SetupIconWell(icon = icon, highlighted = selected)
-                Spacer(modifier = Modifier.width(OpenMailboxSpacing.md))
                 Column(modifier = Modifier.weight(1f)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -732,10 +740,6 @@ private fun BackgroundOptionCard(
                         color = scheme.onSurfaceVariant,
                     )
                 }
-                RadioButton(
-                    selected = selected,
-                    onClick = onClick,
-                )
             }
 
             Spacer(modifier = Modifier.height(10.dp))
@@ -759,7 +763,7 @@ private fun BackgroundOptionCard(
                         onClick = onActionClick,
                         shape = CircleShape,
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                        modifier = Modifier.height(34.dp),
+                        modifier = Modifier.heightIn(min = StationeryMinTouchTarget),
                     ) {
                         Text(
                             text = actionLabel,

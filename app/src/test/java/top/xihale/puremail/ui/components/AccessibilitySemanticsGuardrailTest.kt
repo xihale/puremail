@@ -14,6 +14,12 @@ class AccessibilitySemanticsGuardrailTest {
                 "top/xihale/puremail/ui/components/SectionCard.kt",
                 "top/xihale/puremail/ui/components/AccessibilitySemantics.kt",
             )
+        val approvedRadioComponentPaths =
+            setOf(
+                "top/xihale/puremail/ui/components/SectionCard.kt",
+                "top/xihale/puremail/ui/components/AccessibilitySemantics.kt",
+                "top/xihale/puremail/ui/components/SingleChoicePickerDialog.kt",
+            )
 
         approvedToggleComponentPaths.forEach { approvedPath ->
             val approvedFile = File(mainSourceRoot, approvedPath)
@@ -24,6 +30,18 @@ class AccessibilitySemanticsGuardrailTest {
             assertTrue(
                 "Expected $approvedPath to wrap Switch( or Checkbox(",
                 RAW_TOGGLE_CALL_REGEX.containsMatchIn(approvedFile.readText()),
+            )
+        }
+
+        approvedRadioComponentPaths.forEach { approvedPath ->
+            val approvedFile = File(mainSourceRoot, approvedPath)
+            assertTrue(
+                "Expected approved radio component at ${approvedFile.path}",
+                approvedFile.isFile,
+            )
+            assertTrue(
+                "Expected $approvedPath to wrap RadioButton(",
+                RAW_RADIO_CALL_REGEX.containsMatchIn(approvedFile.readText()),
             )
         }
 
@@ -39,6 +57,7 @@ class AccessibilitySemanticsGuardrailTest {
                         relativePath = relativePath,
                         source = source,
                         allowRawToggles = relativePath in approvedToggleComponentPaths,
+                        allowRawRadioButtons = relativePath in approvedRadioComponentPaths,
                     )
             }
 
@@ -66,7 +85,13 @@ class AccessibilitySemanticsGuardrailTest {
             }
             """.trimIndent()
 
-        val violations = findAccessibilityViolations("Sample.kt", sample, allowRawToggles = false)
+        val violations =
+            findAccessibilityViolations(
+                "Sample.kt",
+                sample,
+                allowRawToggles = false,
+                allowRawRadioButtons = false,
+            )
         assertEquals(2, violations.size)
         assertTrue(violations[0].contains("Sample.kt:3"))
         assertTrue(violations[1].contains("Sample.kt:7"))
@@ -86,7 +111,13 @@ class AccessibilitySemanticsGuardrailTest {
             }
             """.trimIndent()
 
-        val violations = findAccessibilityViolations("MultiActionRow.kt", sample, allowRawToggles = false)
+        val violations =
+            findAccessibilityViolations(
+                "MultiActionRow.kt",
+                sample,
+                allowRawToggles = false,
+                allowRawRadioButtons = false,
+            )
         assertTrue(violations.isEmpty())
     }
 
@@ -102,15 +133,100 @@ class AccessibilitySemanticsGuardrailTest {
             }
             """.trimIndent()
 
-        val violations = findAccessibilityViolations("BadRadioRow.kt", sample, allowRawToggles = false)
+        val violations =
+            findAccessibilityViolations(
+                "BadRadioRow.kt",
+                sample,
+                allowRawToggles = false,
+                allowRawRadioButtons = false,
+            )
         assertEquals(1, violations.size)
         assertTrue(violations[0].contains("BadRadioRow.kt:4"))
+    }
+
+    @Test
+    fun guardrailRejectsRawRadioButtonWithNonNullOnClick() {
+        val sample =
+            """
+            @Composable
+            fun BadRadioButtons(onSelect: () -> Unit) {
+                RadioButton(
+                    selected = true,
+                    onClick = {},
+                )
+                RadioButton(
+                    selected = false,
+                    onClick = onSelect,
+                )
+                RadioButton(
+                    selected = false,
+                    onClick = null,
+                )
+            }
+            """.trimIndent()
+
+        val violations =
+            findAccessibilityViolations(
+                "BadRadioButtons.kt",
+                sample,
+                allowRawToggles = false,
+                allowRawRadioButtons = false,
+            )
+        assertEquals(2, violations.size)
+        assertTrue(violations[0].contains("BadRadioButtons.kt:3"))
+        assertTrue(violations[1].contains("BadRadioButtons.kt:7"))
+    }
+
+    @Test
+    fun guardrailRejectsSub48dpMaterialButtonHeightClamp() {
+        val sample =
+            """
+            @Composable
+            fun ClampedButtons() {
+                TextButton(
+                    onClick = {},
+                    modifier = Modifier.height(42.dp),
+                ) {
+                    Text("Secondary")
+                }
+                FilledTonalButton(
+                    onClick = {},
+                    modifier = Modifier.height(34.dp),
+                ) {
+                    Text("Compact")
+                }
+                Button(
+                    onClick = {},
+                    modifier = Modifier.height(52.dp),
+                ) {
+                    Text("Primary")
+                }
+                OutlinedButton(
+                    onClick = {},
+                    modifier = Modifier.heightIn(min = StationeryMinTouchTarget),
+                ) {
+                    Text("Accessible")
+                }
+            }
+            """.trimIndent()
+
+        val violations =
+            findAccessibilityViolations(
+                "ClampedButtons.kt",
+                sample,
+                allowRawToggles = false,
+                allowRawRadioButtons = false,
+            )
+        assertEquals(2, violations.size)
+        assertTrue(violations[0].contains("ClampedButtons.kt:5"))
+        assertTrue(violations[1].contains("ClampedButtons.kt:11"))
     }
 
     private fun findAccessibilityViolations(
         relativePath: String,
         source: String,
         allowRawToggles: Boolean,
+        allowRawRadioButtons: Boolean,
     ): List<String> {
         val codeOnly = stripCommentsPreservingLineNumbers(source)
         val rawLines = source.lines()
@@ -134,6 +250,35 @@ class AccessibilitySemanticsGuardrailTest {
                     violations +=
                         "$relativePath:$lineNumber: Raw Switch(/Checkbox( without explicit contentDescription; " +
                         "use SemanticToggleRow or SectionSwitchItem, or declare contentDescription on multi-action rows: $snippet"
+                }
+            }
+        }
+
+        if (!allowRawRadioButtons) {
+            RAW_RADIO_CALL_REGEX.findAll(codeOnly).forEach { match ->
+                val openParenIdx = match.range.last
+                val callArgs = extractBalancedParentheses(codeOnly, openParenIdx)
+                if (!RADIO_NULL_ON_CLICK_REGEX.containsMatchIn(callArgs)) {
+                    val lineNumber = lineNumberAt(codeOnly, match.range.first)
+                    val snippet = rawLines.getOrElse(lineNumber - 1) { "" }.trim()
+                    violations +=
+                        "$relativePath:$lineNumber: Raw RadioButton( with non-null onClick; " +
+                        "use SemanticRadioRow, SectionRadioItem, or SingleChoicePickerDialog with onClick = null: $snippet"
+                }
+            }
+        }
+
+        MATERIAL_BUTTON_CALL_REGEX.findAll(codeOnly).forEach { match ->
+            val openParenIdx = match.range.last
+            val callArgs = extractBalancedParentheses(codeOnly, openParenIdx)
+            EXPLICIT_HEIGHT_DP_REGEX.findAll(callArgs).forEach { heightMatch ->
+                val heightDp = heightMatch.groupValues[1].toDoubleOrNull()
+                if (heightDp != null && heightDp < 48.0) {
+                    val lineNumber = lineNumberAt(codeOnly, openParenIdx + heightMatch.range.first)
+                    val snippet = rawLines.getOrElse(lineNumber - 1) { "" }.trim()
+                    violations +=
+                        "$relativePath:$lineNumber: Material button clamps height to ${heightMatch.groupValues[1]}.dp (< 48.dp); " +
+                        "use Modifier.heightIn(min = StationeryMinTouchTarget): $snippet"
                 }
             }
         }
@@ -229,7 +374,12 @@ class AccessibilitySemanticsGuardrailTest {
 
     private companion object {
         val RAW_TOGGLE_CALL_REGEX = Regex("""(?<!\w)(?:Switch|Checkbox)\s*\(""")
+        val RAW_RADIO_CALL_REGEX = Regex("""(?<!\w)RadioButton\s*\(""")
+        val RADIO_NULL_ON_CLICK_REGEX = Regex("""\bonClick\s*=\s*null\b""")
         val CONTENT_DESCRIPTION_REGEX = Regex("""\bcontentDescription\b""")
         val CLICKABLE_RADIO_REGEX = Regex("""\bclickable\s*\([^)]*role\s*=\s*Role\.RadioButton""")
+        val MATERIAL_BUTTON_CALL_REGEX =
+            Regex("""(?<!\w)(?:Button|TextButton|OutlinedButton|FilledTonalButton|ElevatedButton)\s*\(""")
+        val EXPLICIT_HEIGHT_DP_REGEX = Regex("""\.height\s*\(\s*(\d+(?:\.\d+)?)\s*\.dp\s*\)""")
     }
 }

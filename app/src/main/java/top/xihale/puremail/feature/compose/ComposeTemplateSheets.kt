@@ -46,6 +46,7 @@ import top.xihale.puremail.core.EmailTemplate
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.EmptyState
 import top.xihale.puremail.ui.components.SemanticToggleRow
+import top.xihale.puremail.ui.components.StationeryCompactChipHitTarget
 import top.xihale.puremail.ui.components.StationeryDialog
 import top.xihale.puremail.ui.components.StationeryInputShape
 import top.xihale.puremail.ui.components.StationeryModalBottomSheet
@@ -132,16 +133,11 @@ internal fun TemplatesPickerSheet(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            Surface(
+            StationeryCompactChipHitTarget(
                 shape = CircleShape,
-                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
+                containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
                 contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                modifier =
-                    Modifier
-                        .clip(CircleShape)
-                        .clickable(role = Role.Button) {
-                            dismiss(onSaveDraftAsTemplate)
-                        },
+                onClick = { dismiss(onSaveDraftAsTemplate) },
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
