@@ -281,6 +281,30 @@ impl Store {
                 mailbox_role.as_deref(),
                 Some("trash" | "junk" | "drafts")
             );
+            let mut pending_follow_up_ids: HashSet<String> = transaction
+                .prepare_cached("SELECT message_id FROM pending_follow_up WHERE account_id = ?1")
+                .storage()?
+                .query_map([account_id], |row| row.get(0))
+                .storage()?
+                .collect::<rusqlite::Result<_>>()
+                .storage()?;
+            let mut active_reminder_threads: HashSet<i64> = if wakes_snoozed {
+                transaction
+                    .prepare_cached(
+                        "SELECT e.thread_id
+                         FROM reminder r
+                         CROSS JOIN email e ON e.id = r.email_id
+                         WHERE e.account_id = ?1
+                           AND (r.cancel_on_reply = 1 OR r.surfaced_at IS NULL)",
+                    )
+                    .storage()?
+                    .query_map([account_id], |row| row.get(0))
+                    .storage()?
+                    .collect::<rusqlite::Result<_>>()
+                    .storage()?
+            } else {
+                HashSet::new()
+            };
             let mut existing_link = transaction
                 .prepare_cached(
                     "SELECT uid FROM email_mailbox WHERE mailbox_id = ?1 AND email_id = ?2",
@@ -342,39 +366,53 @@ impl Store {
                             category_of(transaction, &account_email, &message.headers)?;
                         let email_id = next_email_id;
                         next_email_id += 1;
-                        let inserted = insert_email(
-                            transaction,
-                            email_id,
-                            account_id,
-                            mailbox_id,
-                            message,
-                            category,
-                            bypass_signals,
-                        )?;
+                        let (inserted_email_id, inserted_thread_id, inserted_received_at) =
+                            insert_email(
+                                transaction,
+                                email_id,
+                                account_id,
+                                mailbox_id,
+                                message,
+                                category,
+                                bypass_signals,
+                            )?;
                         record_received(
                             transaction,
                             &account_email,
                             &message.headers.from,
                             message.internal_date.unwrap_or_default(),
                         )?;
-                        crate::reminders::bind_pending_follow_up_in_tx(
-                            transaction,
-                            account_id,
-                            &account_email,
-                            inserted.0,
-                            inserted.1,
-                            message.headers.message_id.as_deref(),
-                        )?;
-                        if wakes_snoozed {
+                        if !pending_follow_up_ids.is_empty()
+                            && let Some(normalized_id) = message
+                                .headers
+                                .message_id
+                                .as_deref()
+                                .map(crate::reminders::normalize_message_id)
+                                .filter(|id| !id.is_empty() && pending_follow_up_ids.contains(id))
+                        {
+                            pending_follow_up_ids.remove(&normalized_id);
+                            if crate::reminders::bind_pending_follow_up_in_tx(
+                                transaction,
+                                account_id,
+                                &account_email,
+                                inserted_email_id,
+                                inserted_thread_id,
+                                Some(&normalized_id),
+                            )? {
+                                active_reminder_threads.insert(inserted_thread_id);
+                            }
+                        }
+                        if wakes_snoozed && active_reminder_threads.contains(&inserted_thread_id) {
                             wake_snoozed_thread_on_reply(
                                 transaction,
                                 &account_email,
-                                inserted.1,
-                                inserted.0,
+                                inserted_thread_id,
+                                inserted_email_id,
+                                inserted_received_at,
                                 &message.headers.from,
                             )?;
                         }
-                        inserted
+                        (inserted_email_id, inserted_thread_id)
                     }
                 };
                 let previous_uid: Option<u32> = if existing.is_some() {
@@ -1262,13 +1300,9 @@ fn wake_snoozed_thread_on_reply(
     account_email: &str,
     thread_id: i64,
     new_email_id: i64,
+    new_received_at: i64,
     from_addresses: &[Address],
 ) -> Result<()> {
-    let new_received_at: i64 = transaction
-        .prepare_cached("SELECT received_at FROM email WHERE id = ?1")
-        .storage()?
-        .query_row([new_email_id], |row| row.get(0))
-        .storage()?;
     let is_self_sender = from_addresses
         .iter()
         .any(|addr| addr.email.trim().eq_ignore_ascii_case(account_email.trim()));
@@ -1344,7 +1378,7 @@ fn insert_email(
     message: &FetchedMessage,
     category: Category,
     bypass_signals: BypassSignals,
-) -> Result<(i64, i64)> {
+) -> Result<(i64, i64, i64)> {
     let headers = &message.headers;
     let root = headers
         .thread_root()
@@ -1427,7 +1461,7 @@ fn insert_email(
             headers.preview.as_deref().map(searchable)
         ])
         .storage()?;
-    Ok((email_id, thread_id))
+    Ok((email_id, thread_id, received_at))
 }
 
 fn truncate_chars(text: &str, max_chars: usize) -> &str {

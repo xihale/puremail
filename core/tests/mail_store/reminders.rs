@@ -1180,6 +1180,346 @@ fn surface_due_reminders_with_details_returns_structured_fields_and_tracks_notif
 }
 
 #[test]
+fn pending_follow_up_binds_and_cancels_on_same_batch_non_self_reply() {
+    use mail_model::ReminderKind;
+
+    let (store, _dir, inbox, _sent) = setup_inbox_and_sent();
+    store
+        .register_pending_follow_up("alice", " <batch-cancel@example.com> ", 50_000)
+        .unwrap();
+    store
+        .register_pending_follow_up("alice", "<batch-keep@example.com>", 60_000)
+        .unwrap();
+
+    // Same batch contains:
+    // 1. Sent message matching pending follow-up + newer non-self reply -> binds then cancels.
+    // 2. Sent message matching pending follow-up + newer self-reply -> binds and stays active.
+    let mut bob_reply = message(
+        2,
+        "bob-same-batch@example.com",
+        &["<batch-cancel@example.com>"],
+        15_000,
+    );
+    bob_reply.flags.seen = false;
+    let batch = [
+        sent_message(1, "<batch-cancel@example.com>", &[], 10_000),
+        bob_reply,
+        sent_message(3, "batch-keep@example.com", &[], 11_000),
+        sent_message(
+            4,
+            "alice-same-batch@example.com",
+            &["batch-keep@example.com"],
+            16_000,
+        ),
+    ];
+    let rejected = store
+        .insert_messages_tracking_duplicates("alice", inbox, &batch)
+        .unwrap();
+    assert!(rejected.is_empty());
+
+    // First follow-up was canceled by Bob's reply in the same batch; second remains pending.
+    assert_eq!(store.pending_reminders().unwrap().len(), 1);
+    let snoozed = snoozed_threads(&store);
+    assert_eq!(snoozed.len(), 1);
+    assert_eq!(snoozed[0].remind_at, Some(60_000));
+    assert_eq!(snoozed[0].reminder_kind, Some(ReminderKind::FollowUp));
+    assert_eq!(snoozed[0].latest.subject.as_deref(), Some("Sent 4"));
+
+    // Surfacing at 55_000 surfaces nothing (the 50_000 follow-up was canceled).
+    assert_eq!(
+        store.surface_due_reminders(55_000).unwrap(),
+        (vec![], vec![])
+    );
+}
+
+#[test]
+fn waking_older_pending_snooze_ignores_trash_junk_drafts_and_wakes_on_inbox_reply() {
+    let (store, _dir) = test_support::store();
+    store
+        .insert_account(&test_support::account("alice"))
+        .unwrap();
+    store
+        .replace_mailboxes(
+            "alice",
+            &[
+                RemoteMailbox {
+                    remote_name: "INBOX".into(),
+                    name: "INBOX".into(),
+                    depth: 0,
+                    role: Some(MailboxRole::Inbox),
+                    selectable: true,
+                },
+                RemoteMailbox {
+                    remote_name: "Trash".into(),
+                    name: "Trash".into(),
+                    depth: 0,
+                    role: Some(MailboxRole::Trash),
+                    selectable: true,
+                },
+                RemoteMailbox {
+                    remote_name: "Junk".into(),
+                    name: "Junk".into(),
+                    depth: 0,
+                    role: Some(MailboxRole::Junk),
+                    selectable: true,
+                },
+                RemoteMailbox {
+                    remote_name: "Drafts".into(),
+                    name: "Drafts".into(),
+                    depth: 0,
+                    role: Some(MailboxRole::Drafts),
+                    selectable: true,
+                },
+            ],
+        )
+        .unwrap();
+    let inbox = store
+        .mailbox_by_role("alice", MailboxRole::Inbox)
+        .unwrap()
+        .unwrap()
+        .id;
+    let trash = store
+        .mailbox_by_role("alice", MailboxRole::Trash)
+        .unwrap()
+        .unwrap()
+        .id;
+    let junk = store
+        .mailbox_by_role("alice", MailboxRole::Junk)
+        .unwrap()
+        .unwrap()
+        .id;
+    let drafts = store
+        .mailbox_by_role("alice", MailboxRole::Drafts)
+        .unwrap()
+        .unwrap()
+        .id;
+
+    store
+        .insert_messages("alice", inbox, &[message(1, "snooze-root@x", &[], 10_000)])
+        .unwrap();
+    let root = thread_with(&store, "Subject 1");
+    store.set_reminder(root.latest.id, 90_000).unwrap();
+    assert_eq!(store.pending_reminders().unwrap(), vec![root.latest.id]);
+
+    // Replies arriving in Trash, Junk, or Drafts must not wake the pending snooze.
+    store
+        .insert_messages(
+            "alice",
+            trash,
+            &[message(2, "trash-reply@x", &["snooze-root@x"], 20_000)],
+        )
+        .unwrap();
+    store
+        .insert_messages(
+            "alice",
+            junk,
+            &[message(3, "junk-reply@x", &["snooze-root@x"], 21_000)],
+        )
+        .unwrap();
+    store
+        .insert_messages(
+            "alice",
+            drafts,
+            &[message(4, "draft-reply@x", &["snooze-root@x"], 22_000)],
+        )
+        .unwrap();
+    assert_eq!(store.pending_reminders().unwrap(), vec![root.latest.id]);
+    assert!(threads(&store).is_empty());
+
+    // A newer reply in INBOX wakes the snoozed thread immediately.
+    let mut inbox_reply = message(5, "inbox-reply@x", &["snooze-root@x"], 25_000);
+    inbox_reply.flags.seen = false;
+    store
+        .insert_messages("alice", inbox, &[inbox_reply])
+        .unwrap();
+
+    assert!(store.pending_reminders().unwrap().is_empty());
+    let woke = thread_with(&store, "Subject 5");
+    assert_eq!(woke.thread_id, root.thread_id);
+    assert_eq!(woke.remind_at, None);
+    assert!(woke.reminded);
+    assert_eq!(woke.last_received_at, 25_000);
+}
+
+#[test]
+fn refresh_threads_projects_surfaced_follow_ups_for_update_and_insert_fallback_paths() {
+    use mail_model::ReminderKind;
+
+    let (store, _dir, inbox, sent) = setup_inbox_and_sent();
+
+    // Thread A has an existing INBOX mailbox_thread row (tests UPDATE path).
+    store
+        .insert_messages("alice", inbox, &[message(1, "thread-a@x", &[], 5_000)])
+        .unwrap();
+    store
+        .register_pending_follow_up("alice", "thread-a-sent@x", 20_000)
+        .unwrap();
+    store
+        .insert_messages(
+            "alice",
+            sent,
+            &[sent_message(2, "thread-a-sent@x", &["thread-a@x"], 6_000)],
+        )
+        .unwrap();
+
+    // Thread B exists only in Sent (tests missing-row INSERT fallback path).
+    store
+        .register_pending_follow_up("alice", "thread-b-sent@x", 25_000)
+        .unwrap();
+    store
+        .insert_messages(
+            "alice",
+            sent,
+            &[sent_message(3, "thread-b-sent@x", &[], 7_000)],
+        )
+        .unwrap();
+
+    // Surface both follow-ups in one call -> refresh_threads handles both threads in one chunk.
+    let (surfaced, mailboxes) = store.surface_due_reminders(30_000).unwrap();
+    assert_eq!(surfaced.len(), 2);
+    assert!(mailboxes.contains(&inbox));
+
+    let inbox_threads = threads(&store);
+    assert_eq!(inbox_threads.len(), 2);
+    assert_eq!(subjects(&store), ["Sent 3", "Subject 1"]);
+
+    let thread_a = thread_with(&store, "Subject 1");
+    assert_eq!(thread_a.mailbox_id, inbox);
+    assert_eq!(thread_a.last_received_at, 20_000);
+    assert!(thread_a.reminded);
+    assert_eq!(thread_a.reminder_kind, Some(ReminderKind::FollowUp));
+    assert_eq!(
+        store
+            .thread_reminder_with_kind(inbox, thread_a.thread_id)
+            .unwrap(),
+        (None, true, Some(ReminderKind::FollowUp))
+    );
+
+    let thread_b = thread_with(&store, "Sent 3");
+    assert_eq!(thread_b.mailbox_id, inbox);
+    assert_eq!(thread_b.last_received_at, 25_000);
+    assert!(thread_b.reminded);
+    assert_eq!(thread_b.reminder_kind, Some(ReminderKind::FollowUp));
+    assert_eq!(
+        store
+            .thread_reminder_with_kind(inbox, thread_b.thread_id)
+            .unwrap(),
+        (None, true, Some(ReminderKind::FollowUp))
+    );
+}
+
+#[test]
+fn batch_insert_50_messages_bounds_reminder_sql_statements() {
+    use std::sync::{Arc, Mutex};
+
+    use rusqlite::trace::{TraceEvent, TraceEventCodes};
+
+    let (store, _dir, inbox, sent) = setup_inbox_and_sent();
+
+    let capture_reminder_sql = |store: &Store, messages: &[FetchedMessage]| -> Vec<String> {
+        let captured = Arc::new(Mutex::new(Vec::<String>::new()));
+        let captured_clone = Arc::clone(&captured);
+        {
+            let mut conn = store.writer.lock().unwrap();
+            conn.trace_v2(
+                TraceEventCodes::SQLITE_TRACE_STMT,
+                Some(move |event: TraceEvent<'_>| {
+                    if let TraceEvent::Stmt(stmt, _) = event {
+                        let sql = stmt.sql().trim().to_owned();
+                        let lower = sql.to_ascii_lowercase();
+                        if lower.contains("pending_follow_up")
+                            || lower.contains("from reminder")
+                            || lower.contains("into reminder")
+                            || lower.contains("update reminder")
+                            || lower.contains("select received_at from email where id = ?1")
+                        {
+                            captured_clone.lock().unwrap().push(sql);
+                        }
+                    }
+                }),
+            )
+            .unwrap();
+        }
+        store
+            .insert_messages_tracking_duplicates("alice", inbox, messages)
+            .unwrap();
+        {
+            let mut conn = store.writer.lock().unwrap();
+            conn.trace_v2(TraceEventCodes::empty(), None::<fn(TraceEvent<'_>)>)
+                .unwrap();
+        }
+        Arc::try_unwrap(captured).unwrap().into_inner().unwrap()
+    };
+
+    let make_batch = |offset: u32| -> Vec<FetchedMessage> {
+        (0..50)
+            .map(|i| {
+                let uid = offset + i + 1;
+                message(
+                    uid,
+                    &format!("batch-{uid}@example.com"),
+                    &[],
+                    10_000 + i64::from(uid) * 1_000,
+                )
+            })
+            .collect()
+    };
+
+    // Case 1: Empty reminder tables -> exactly 3 reminder statements:
+    // 1) preload pending_follow_up, 2) preload active reminder threads, 3) refresh_threads EXISTS guard.
+    let empty_sql = capture_reminder_sql(&store, &make_batch(0));
+    assert_eq!(
+        empty_sql.len(),
+        3,
+        "expected exactly 3 reminder SQL statements on empty tables, got {}: {empty_sql:#?}",
+        empty_sql.len()
+    );
+
+    // Case 2: Unrelated active pending snooze + unrelated pending follow-up -> still 3 statements.
+    let existing_thread = thread_with(&store, "Subject 50");
+    store
+        .set_reminder(existing_thread.latest.id, 999_999)
+        .unwrap();
+    store
+        .register_pending_follow_up("alice", "unrelated-pending@example.com", 999_999)
+        .unwrap();
+
+    let unrelated_pending_sql = capture_reminder_sql(&store, &make_batch(100));
+    assert_eq!(
+        unrelated_pending_sql.len(),
+        3,
+        "expected exactly 3 reminder SQL statements with unrelated pending reminders, got {}: {unrelated_pending_sql:#?}",
+        unrelated_pending_sql.len()
+    );
+
+    // Case 3: Unrelated surfaced follow-up reminder -> 4 statements (3 preloads/guards + 1 chunk query).
+    store
+        .register_pending_follow_up("alice", "unrelated-surfaced@example.com", 5_000)
+        .unwrap();
+    store
+        .insert_messages(
+            "alice",
+            sent,
+            &[sent_message(
+                500,
+                "unrelated-surfaced@example.com",
+                &[],
+                1_000,
+            )],
+        )
+        .unwrap();
+    store.surface_due_reminders(6_000).unwrap();
+
+    let unrelated_surfaced_sql = capture_reminder_sql(&store, &make_batch(200));
+    assert_eq!(
+        unrelated_surfaced_sql.len(),
+        4,
+        "expected exactly 4 reminder SQL statements with unrelated surfaced follow-up, got {}: {unrelated_surfaced_sql:#?}",
+        unrelated_surfaced_sql.len()
+    );
+}
+
+#[test]
 fn surface_due_reminders_skips_writer_when_none_due_and_uses_covering_index() {
     let (store, _dir, inbox) = setup();
 
