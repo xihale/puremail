@@ -44,6 +44,7 @@ import top.xihale.puremail.core.ThreadReminder
 import top.xihale.puremail.core.UnsubscribeOutcome
 import top.xihale.puremail.core.resolveEffectiveRule
 import top.xihale.puremail.data.MailRepository
+import top.xihale.puremail.data.PermanentDeleteReason
 import top.xihale.puremail.data.SettingsRepository
 import top.xihale.puremail.data.UserSettings
 import top.xihale.puremail.push.NotificationPolicy
@@ -140,6 +141,7 @@ data class ThreadUiState(
     val activeSheet: ThreadSheet? = null,
     val blockSenderTarget: BlockSenderTarget? = null,
     val pendingNotSpamUnblockTarget: BlockSenderTarget? = null,
+    val pendingPermanentDeleteReason: PermanentDeleteReason? = null,
 ) {
     val latestEmail: EmailSummary? get() = emails.lastOrNull()
     val subject: String get() = latestEmail?.subject?.takeIf { it.isNotBlank() } ?: "(No subject)"
@@ -172,6 +174,7 @@ class ThreadViewModel(
     private var exportSourceJob: Job? = null
     private var isPageActive: Boolean = initiallyActive
     private var hasMarkedReadForCurrentVisit: Boolean = false
+    private var pendingPermanentDeletedMessage: String = "Deleted forever"
 
     init {
         loadThread()
@@ -509,7 +512,24 @@ class ThreadViewModel(
         }
     }
 
-    fun delete(undoMessage: String = "Moved to Trash") {
+    fun permanentDeleteReason(
+        mailboxesSnapshot: List<Mailbox> = mailboxes.value,
+    ): PermanentDeleteReason? = mailRepository.permanentDeleteReason(mailboxId, mailboxesSnapshot)
+
+    fun willDeletePermanently(
+        mailboxesSnapshot: List<Mailbox> = mailboxes.value,
+    ): Boolean = mailRepository.willDeletePermanently(mailboxId, mailboxesSnapshot)
+
+    fun delete(
+        undoMessage: String = "Moved to Trash",
+        permanentDeletedMessage: String = "Deleted forever",
+    ) {
+        val reason = permanentDeleteReason()
+        if (reason != null) {
+            pendingPermanentDeletedMessage = permanentDeletedMessage
+            _uiState.update { it.copy(pendingPermanentDeleteReason = reason) }
+            return
+        }
         viewModelScope.launch {
             runSuspendCatching {
                 mailRepository.moveThreadWithUndo(
@@ -517,6 +537,31 @@ class ThreadViewModel(
                     threadId = threadId,
                     destination = Destination.Trash,
                     undoMessage = undoMessage,
+                )
+            }.onSuccess {
+                _events.tryEmit(ThreadEvent.ActionCompleted(ThreadTriageAction.DELETE))
+            }.onFailure { err ->
+                emitError(err, R.string.thread_error_delete)
+            }
+        }
+    }
+
+    fun dismissPermanentDeleteDialog() {
+        _uiState.update { it.copy(pendingPermanentDeleteReason = null) }
+    }
+
+    fun confirmPermanentDelete(deletedMessage: String? = null) {
+        if (_uiState.value.pendingPermanentDeleteReason == null) return
+        val resolvedMessage = deletedMessage ?: pendingPermanentDeletedMessage
+        _uiState.update { it.copy(pendingPermanentDeleteReason = null) }
+        viewModelScope.launch {
+            runSuspendCatching {
+                mailRepository.moveThreadWithUndo(
+                    mailboxId = mailboxId,
+                    threadId = threadId,
+                    destination = Destination.PermanentDelete,
+                    undoMessage = resolvedMessage,
+                    holdMs = 0,
                 )
             }.onSuccess {
                 _events.tryEmit(ThreadEvent.ActionCompleted(ThreadTriageAction.DELETE))

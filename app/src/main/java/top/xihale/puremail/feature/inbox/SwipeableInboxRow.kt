@@ -38,6 +38,7 @@ internal fun SwipeableInboxRow(
     onSwipeAction: (SwipeAction) -> Unit,
     backgroundContent: @Composable RowScope.(SwipeToDismissBoxState) -> Unit,
     modifier: Modifier = Modifier,
+    isPermanentDelete: Boolean = false,
     content: @Composable RowScope.(customActionsModifier: Modifier) -> Unit,
 ) {
     val coroutineScope = rememberCoroutineScope()
@@ -96,7 +97,12 @@ internal fun SwipeableInboxRow(
                 .filter { it != SwipeAction.NONE }
                 .distinct()
                 .mapNotNull { action ->
-                    val label = swipeActionContentDescription(action, isUnread) ?: return@mapNotNull null
+                    val label =
+                        swipeActionContentDescription(
+                            action = action,
+                            isUnread = isUnread,
+                            isPermanentDelete = isPermanentDelete,
+                        ) ?: return@mapNotNull null
                     CustomAccessibilityAction(label = label) {
                         triggerSwipeAction(action)
                         true

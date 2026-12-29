@@ -54,6 +54,7 @@ import top.xihale.puremail.core.ThreadSummary
 import top.xihale.puremail.data.FilterCriteria
 import top.xihale.puremail.data.LocalFallbackDraft
 import top.xihale.puremail.data.MailRepository
+import top.xihale.puremail.data.PermanentDeleteReason
 import top.xihale.puremail.data.SettingsRepository
 import top.xihale.puremail.data.SwipeAction
 import top.xihale.puremail.data.UndoEntry
@@ -105,6 +106,13 @@ sealed interface InboxSyncBannerState {
 }
 
 @Immutable
+data class PendingPermanentDelete(
+    val threads: List<ThreadSummary>,
+    val reason: PermanentDeleteReason,
+    val clearSelectionOnConfirm: Boolean = false,
+)
+
+@Immutable
 data class MailboxUiState(
     val scope: ThreadScope = ThreadScope.Unified,
     val selectedCategory: Category = Category.PRIMARY,
@@ -123,6 +131,7 @@ data class MailboxUiState(
     val activeSheet: MailboxSheet? = null,
     val showEmptyMailboxDialog: Boolean = false,
     val isEmptyingMailbox: Boolean = false,
+    val pendingPermanentDelete: PendingPermanentDelete? = null,
 ) {
     val isSelectionMode: Boolean get() = selectedThreadKeys.isNotEmpty()
     val isLoadingMore: Boolean
@@ -474,6 +483,7 @@ class MailboxViewModel(
                 scope = scope,
                 selectedCategory = category,
                 showEmptyMailboxDialog = false,
+                pendingPermanentDelete = null,
                 displayItems = cached?.items ?: it.displayItems,
                 pinnedThreads = if (scope == it.scope && category == it.selectedCategory) it.pinnedThreads else emptyList(),
                 threads = cachedThreads ?: it.threads,
@@ -1498,6 +1508,20 @@ class MailboxViewModel(
         undoMessage: String = "${bundle.threadCount} moved to Trash",
     ) {
         if (bundle.threads.isEmpty()) return
+        val permanentReason = permanentDeleteReasonForThreads(bundle.threads)
+        if (permanentReason != null) {
+            _uiState.update {
+                it.copy(
+                    pendingPermanentDelete =
+                        PendingPermanentDelete(
+                            threads = bundle.threads,
+                            reason = permanentReason,
+                            clearSelectionOnConfirm = false,
+                        ),
+                )
+            }
+            return
+        }
         viewModelScope.launch {
             runSuspendCatching {
                 mailRepository.moveThreadsWithUndo(
@@ -1746,10 +1770,88 @@ class MailboxViewModel(
         }
     }
 
+    fun permanentDeleteReason(
+        mailboxId: String,
+        mailboxesSnapshot: List<Mailbox> = mailboxes.value,
+    ): PermanentDeleteReason? = mailRepository.permanentDeleteReason(mailboxId, mailboxesSnapshot)
+
+    fun willDeletePermanently(
+        mailboxId: String,
+        mailboxesSnapshot: List<Mailbox> = mailboxes.value,
+    ): Boolean = mailRepository.willDeletePermanently(mailboxId, mailboxesSnapshot)
+
+    fun permanentDeleteReasonForThreads(
+        threads: Collection<ThreadSummary>,
+        mailboxesSnapshot: List<Mailbox> = mailboxes.value,
+    ): PermanentDeleteReason? =
+        mailRepository.permanentDeleteReasonForMailboxes(
+            mailboxIds = threads.map { it.mailboxId },
+            mailboxesSnapshot = mailboxesSnapshot,
+        )
+
+    fun dismissPermanentDeleteDialog() {
+        _uiState.update { it.copy(pendingPermanentDelete = null) }
+    }
+
+    fun confirmPermanentDelete(
+        deletedMessage: ((Int) -> String)? = null,
+    ) {
+        val pending = _uiState.value.pendingPermanentDelete ?: return
+        val targets = pending.threads
+        _uiState.update {
+            it.copy(
+                pendingPermanentDelete = null,
+                selectedThreadKeys = if (pending.clearSelectionOnConfirm) emptySet() else it.selectedThreadKeys,
+            )
+        }
+        if (targets.isEmpty()) return
+        val resolvedMessage =
+            deletedMessage?.invoke(targets.size)
+                ?: if (targets.size == 1) "Deleted forever" else "${targets.size} conversations deleted forever"
+        viewModelScope.launch {
+            runSuspendCatching {
+                if (targets.size == 1) {
+                    val single = targets.first()
+                    mailRepository.moveThreadWithUndo(
+                        mailboxId = single.mailboxId,
+                        threadId = single.threadId,
+                        destination = Destination.PermanentDelete,
+                        undoMessage = resolvedMessage,
+                        holdMs = 0,
+                    )
+                } else {
+                    mailRepository.moveThreadsWithUndo(
+                        threads = targets,
+                        destination = Destination.PermanentDelete,
+                        undoMessage = resolvedMessage,
+                        holdMs = 0,
+                    )
+                }
+            }.onSuccess {
+                removeThreadsLocally(targets.mapTo(HashSet()) { it.key })
+                requestSoftReload()
+            }.onFailure { err -> reportError(err, R.string.thread_error_delete) }
+        }
+    }
+
     fun deleteThread(
         thread: ThreadSummary,
         undoMessage: String = "Moved to Trash",
     ) {
+        val permanentReason = permanentDeleteReason(thread.mailboxId)
+        if (permanentReason != null) {
+            _uiState.update {
+                it.copy(
+                    pendingPermanentDelete =
+                        PendingPermanentDelete(
+                            threads = listOf(thread),
+                            reason = permanentReason,
+                            clearSelectionOnConfirm = false,
+                        ),
+                )
+            }
+            return
+        }
         viewModelScope.launch {
             runSuspendCatching {
                 mailRepository.moveThreadWithUndo(
@@ -2138,6 +2240,20 @@ class MailboxViewModel(
     ) {
         val selected = selectedThreads()
         if (selected.isEmpty()) return
+        val permanentReason = permanentDeleteReasonForThreads(selected)
+        if (permanentReason != null) {
+            _uiState.update {
+                it.copy(
+                    pendingPermanentDelete =
+                        PendingPermanentDelete(
+                            threads = selected,
+                            reason = permanentReason,
+                            clearSelectionOnConfirm = true,
+                        ),
+                )
+            }
+            return
+        }
         val resolvedUndoMessage =
             undoMessage?.invoke(selected.size)
                 ?: if (selected.size == 1) "Moved to Trash" else "${selected.size} moved to Trash"

@@ -8576,6 +8576,9 @@ sealed class Destination {
     object Trash : Destination()
     
     
+    object PermanentDelete : Destination()
+    
+    
 
     
 
@@ -8599,6 +8602,7 @@ public object FfiConverterTypeDestination : FfiConverterRustBuffer<Destination>{
             3 -> Destination.Archive
             4 -> Destination.Junk
             5 -> Destination.Trash
+            6 -> Destination.PermanentDelete
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
         }
     }
@@ -8635,6 +8639,12 @@ public object FfiConverterTypeDestination : FfiConverterRustBuffer<Destination>{
                 4UL
             )
         }
+        is Destination.PermanentDelete -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
     }
 
     override fun write(value: Destination, buf: ByteBuffer) {
@@ -8658,6 +8668,10 @@ public object FfiConverterTypeDestination : FfiConverterRustBuffer<Destination>{
             }
             is Destination.Trash -> {
                 buf.putInt(5)
+                Unit
+            }
+            is Destination.PermanentDelete -> {
+                buf.putInt(6)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }

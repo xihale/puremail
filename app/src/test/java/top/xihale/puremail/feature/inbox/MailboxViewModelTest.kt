@@ -27,6 +27,7 @@ import top.xihale.puremail.core.InboxListPage
 import top.xihale.puremail.core.Keyword
 import top.xihale.puremail.core.MailCoreException
 import top.xihale.puremail.core.MailCoreGateway
+import top.xihale.puremail.core.Mailbox
 import top.xihale.puremail.core.MailboxRole
 import top.xihale.puremail.core.Relocation
 import top.xihale.puremail.core.ReminderKind
@@ -2226,5 +2227,187 @@ class MailboxViewModelTest {
                     .none { it.key in targetKeys },
             )
             assertEquals(R.string.thread_error_update_pin, vm.uiState.value.errorMessageRes)
+        }
+
+    @Test
+    fun `swipe delete in Trash requires confirmation and cancel keeps thread intact`() =
+        runTest {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settings = InMemorySettingsRepository()
+            val undo = UndoManager(backgroundScope)
+            val repo =
+                MailRepository(
+                    gateway = gateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settings,
+                    undoManager = undo,
+                    scope = backgroundScope,
+                )
+            repo.boot(prefetchUi = false)
+
+            val inbox = repo.mailboxes.value.first { it.role == MailboxRole.INBOX }
+            val trash = repo.mailboxes.value.first { it.accountId == inbox.accountId && it.role == MailboxRole.TRASH }
+            val inboxThread = gateway.listThreads(ThreadScope.Mailbox(inbox.id)).threads.first()
+            gateway.moveThread(inbox.id, inboxThread.threadId, Destination.Trash, 0)
+
+            val vm = MailboxViewModel(repo, settings, initialScope = ThreadScope.Mailbox(trash.id))
+            advanceUntilIdle()
+            val trashThread =
+                vm.uiState.value.threads
+                    .first()
+
+            vm.performSwipeAction(trashThread, SwipeAction.DELETE)
+            advanceUntilIdle()
+
+            val pending = vm.uiState.value.pendingPermanentDelete
+            assertNotNull(pending)
+            assertEquals(listOf(trashThread), pending!!.threads)
+            assertEquals(top.xihale.puremail.data.PermanentDeleteReason.TRASH_OR_JUNK, pending.reason)
+            assertTrue(
+                vm.uiState.value.threads
+                    .any { it.key == trashThread.key },
+            )
+
+            // Dismissing keeps the thread untouched.
+            vm.dismissPermanentDeleteDialog()
+            assertNull(vm.uiState.value.pendingPermanentDelete)
+            assertTrue(
+                vm.uiState.value.threads
+                    .any { it.key == trashThread.key },
+            )
+            assertTrue(gateway.listThreads(ThreadScope.Mailbox(trash.id)).threads.any { it.key == trashThread.key })
+
+            // Re-trigger and confirm expunges permanently and emits non-undoable snackbar.
+            vm.performSwipeAction(trashThread, SwipeAction.DELETE)
+            vm.confirmPermanentDelete { "Deleted forever" }
+            advanceUntilIdle()
+
+            assertNull(vm.uiState.value.pendingPermanentDelete)
+            assertTrue(
+                vm.uiState.value.threads
+                    .none { it.key == trashThread.key },
+            )
+            assertTrue(gateway.listThreads(ThreadScope.Mailbox(trash.id)).threads.none { it.key == trashThread.key })
+            assertEquals("Deleted forever", undo.activeEntry.value?.message)
+            assertNull(undo.activeEntry.value?.actionLabel)
+        }
+
+    @Test
+    fun `batchDelete in Spam requires confirmation and normal Inbox delete skips dialog`() =
+        runTest {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settings = InMemorySettingsRepository()
+            val undo = UndoManager(backgroundScope)
+            val repo =
+                MailRepository(
+                    gateway = gateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settings,
+                    undoManager = undo,
+                    scope = backgroundScope,
+                )
+            repo.boot(prefetchUi = false)
+
+            val inbox = repo.mailboxes.value.first { it.role == MailboxRole.INBOX }
+            val junk = repo.mailboxes.value.first { it.accountId == inbox.accountId && it.role == MailboxRole.JUNK }
+
+            // Normal Inbox delete moves to Trash immediately with Undo snackbar and no dialog.
+            val inboxVm = MailboxViewModel(repo, settings, initialScope = ThreadScope.Mailbox(inbox.id))
+            advanceUntilIdle()
+            val normalThread =
+                inboxVm.uiState.value.threads
+                    .first()
+            inboxVm.performSwipeAction(normalThread, SwipeAction.DELETE, deleteUndoMessage = "Moved to Trash")
+            advanceUntilIdle()
+            assertNull(inboxVm.uiState.value.pendingPermanentDelete)
+            assertEquals("Moved to Trash", undo.activeEntry.value?.message)
+            assertEquals("Undo", undo.activeEntry.value?.actionLabel)
+
+            val remainingInboxThreads = gateway.listThreads(ThreadScope.Mailbox(inbox.id)).threads
+            gateway.moveThread(inbox.id, remainingInboxThreads[0].threadId, Destination.Junk, 0)
+            gateway.moveThread(inbox.id, remainingInboxThreads[1].threadId, Destination.Junk, 0)
+
+            // Batch delete in Spam opens confirmation dialog with exact count and keeps selection on cancel.
+            val junkVm = MailboxViewModel(repo, settings, initialScope = ThreadScope.Mailbox(junk.id))
+            advanceUntilIdle()
+            val spamThreads =
+                junkVm.uiState.value.threads
+                    .take(2)
+            spamThreads.forEach { junkVm.toggleSelection(it.key) }
+
+            junkVm.batchDelete()
+            advanceUntilIdle()
+
+            val pending = junkVm.uiState.value.pendingPermanentDelete
+            assertNotNull(pending)
+            assertEquals(2, pending!!.threads.size)
+            assertEquals(top.xihale.puremail.data.PermanentDeleteReason.TRASH_OR_JUNK, pending.reason)
+            assertEquals(2, junkVm.uiState.value.selectedThreadKeys.size)
+
+            junkVm.confirmPermanentDelete { count -> "$count conversations deleted forever" }
+            advanceUntilIdle()
+
+            assertNull(junkVm.uiState.value.pendingPermanentDelete)
+            assertTrue(
+                junkVm.uiState.value.selectedThreadKeys
+                    .isEmpty(),
+            )
+            assertTrue(
+                junkVm.uiState.value.threads
+                    .isEmpty(),
+            )
+            assertEquals("2 conversations deleted forever", undo.activeEntry.value?.message)
+            assertNull(undo.activeEntry.value?.actionLabel)
+        }
+
+    @Test
+    fun `deleteThread in Trash-less account prompts with NO_TRASH_MAILBOX reason`() =
+        runTest {
+            val baseGateway = FakeMailCoreGateway(seedSampleData = true)
+            val trashlessGateway =
+                object : MailCoreGateway by baseGateway {
+                    override suspend fun listMailboxes(accountId: String?): List<Mailbox> = baseGateway.listMailboxes(accountId).filterNot { it.role == MailboxRole.TRASH }
+                }
+            val settings = InMemorySettingsRepository()
+            val undo = UndoManager(backgroundScope)
+            val repo =
+                MailRepository(
+                    gateway = trashlessGateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settings,
+                    undoManager = undo,
+                    scope = backgroundScope,
+                )
+            repo.boot(prefetchUi = false)
+
+            val inbox = repo.mailboxes.value.first { it.role == MailboxRole.INBOX }
+            val vm = MailboxViewModel(repo, settings, initialScope = ThreadScope.Mailbox(inbox.id))
+            advanceUntilIdle()
+            val target =
+                vm.uiState.value.threads
+                    .first()
+
+            assertTrue(vm.willDeletePermanently(inbox.id))
+            vm.deleteThread(target)
+            advanceUntilIdle()
+
+            val pending = vm.uiState.value.pendingPermanentDelete
+            assertNotNull(pending)
+            assertEquals(top.xihale.puremail.data.PermanentDeleteReason.NO_TRASH_MAILBOX, pending!!.reason)
+            assertTrue(
+                vm.uiState.value.threads
+                    .any { it.key == target.key },
+            )
+
+            vm.confirmPermanentDelete { "Deleted forever" }
+            advanceUntilIdle()
+
+            assertNull(vm.uiState.value.pendingPermanentDelete)
+            assertTrue(
+                vm.uiState.value.threads
+                    .none { it.key == target.key },
+            )
+            assertEquals("Deleted forever", undo.activeEntry.value?.message)
+            assertNull(undo.activeEntry.value?.actionLabel)
         }
 }

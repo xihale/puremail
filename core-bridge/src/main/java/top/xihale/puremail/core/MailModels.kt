@@ -497,6 +497,8 @@ sealed class Destination {
     data object Junk : Destination()
 
     data object Trash : Destination()
+
+    data object PermanentDelete : Destination()
 }
 
 data class EmailMove(

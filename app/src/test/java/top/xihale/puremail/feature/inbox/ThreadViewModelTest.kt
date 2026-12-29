@@ -28,6 +28,8 @@ import top.xihale.puremail.core.FakeMailCoreGateway
 import top.xihale.puremail.core.Keyword
 import top.xihale.puremail.core.MailCoreException
 import top.xihale.puremail.core.MailCoreGateway
+import top.xihale.puremail.core.Mailbox
+import top.xihale.puremail.core.MailboxRole
 import top.xihale.puremail.core.ReminderKind
 import top.xihale.puremail.core.RenderedBody
 import top.xihale.puremail.core.StreamScopeKind
@@ -1531,6 +1533,117 @@ class ThreadViewModelTest {
                 }
             } finally {
                 exportDir.deleteRecursively()
+            }
+        }
+
+    @Test
+    fun `delete in Trash opens confirmation dialog and only expunges after confirmation`() =
+        runTest {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settings = InMemorySettingsRepository()
+            val undo = UndoManager(backgroundScope)
+            val repo =
+                MailRepository(
+                    gateway = gateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settings,
+                    undoManager = undo,
+                    scope = backgroundScope,
+                )
+            repo.boot(prefetchUi = false)
+
+            val inbox = repo.mailboxes.value.first { it.role == MailboxRole.INBOX }
+            val trash = repo.mailboxes.value.first { it.accountId == inbox.accountId && it.role == MailboxRole.TRASH }
+            val movedThread = gateway.listThreads(ThreadScope.Mailbox(inbox.id)).threads.first()
+            gateway.moveThread(inbox.id, movedThread.threadId, Destination.Trash, 0)
+
+            val vm = ThreadViewModel(repo, settings, threadId = movedThread.threadId, mailboxId = trash.id)
+            advanceUntilIdle()
+
+            assertTrue(vm.willDeletePermanently())
+            vm.events.test {
+                vm.delete(undoMessage = "Moved to Trash", permanentDeletedMessage = "Deleted forever")
+                advanceUntilIdle()
+
+                assertEquals(
+                    top.xihale.puremail.data.PermanentDeleteReason.TRASH_OR_JUNK,
+                    vm.uiState.value.pendingPermanentDeleteReason,
+                )
+                assertTrue(gateway.listThreads(ThreadScope.Mailbox(trash.id)).threads.any { it.threadId == movedThread.threadId })
+                expectNoEvents()
+
+                vm.dismissPermanentDeleteDialog()
+                assertNull(vm.uiState.value.pendingPermanentDeleteReason)
+                assertTrue(gateway.listThreads(ThreadScope.Mailbox(trash.id)).threads.any { it.threadId == movedThread.threadId })
+
+                vm.delete(undoMessage = "Moved to Trash", permanentDeletedMessage = "Deleted forever")
+                vm.confirmPermanentDelete()
+                advanceUntilIdle()
+
+                assertEquals(ThreadEvent.ActionCompleted(ThreadTriageAction.DELETE), awaitItem())
+                assertNull(vm.uiState.value.pendingPermanentDeleteReason)
+                assertTrue(gateway.listThreads(ThreadScope.Mailbox(trash.id)).threads.none { it.threadId == movedThread.threadId })
+                assertEquals("Deleted forever", undo.activeEntry.value?.message)
+                assertNull(undo.activeEntry.value?.actionLabel)
+                cancelAndIgnoreRemainingEvents()
+            }
+        }
+
+    @Test
+    fun `delete in Trash-less account prompts with NO_TRASH_MAILBOX while Inbox with Trash deletes directly`() =
+        runTest {
+            val baseGateway = FakeMailCoreGateway(seedSampleData = true)
+            val trashlessGateway =
+                object : MailCoreGateway by baseGateway {
+                    override suspend fun listMailboxes(accountId: String?): List<Mailbox> = baseGateway.listMailboxes(accountId).filterNot { it.role == MailboxRole.TRASH }
+                }
+            val settings = InMemorySettingsRepository()
+            val undo = UndoManager(backgroundScope)
+            val repo =
+                MailRepository(
+                    gateway = trashlessGateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settings,
+                    undoManager = undo,
+                    scope = backgroundScope,
+                )
+            repo.boot(prefetchUi = false)
+
+            val inbox = repo.mailboxes.value.first { it.role == MailboxRole.INBOX }
+            val targetThread = trashlessGateway.listThreads(ThreadScope.Mailbox(inbox.id)).threads.first()
+
+            val vm = ThreadViewModel(repo, settings, threadId = targetThread.threadId, mailboxId = inbox.id)
+            advanceUntilIdle()
+
+            assertTrue(vm.willDeletePermanently())
+            vm.delete(permanentDeletedMessage = "Deleted forever")
+            advanceUntilIdle()
+            assertEquals(
+                top.xihale.puremail.data.PermanentDeleteReason.NO_TRASH_MAILBOX,
+                vm.uiState.value.pendingPermanentDeleteReason,
+            )
+
+            // Normal Inbox with Trash folder deletes directly without dialog.
+            val normalRepo =
+                MailRepository(
+                    gateway = baseGateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settings,
+                    undoManager = undo,
+                    scope = backgroundScope,
+                )
+            normalRepo.boot(prefetchUi = false)
+            val normalVm = ThreadViewModel(normalRepo, settings, threadId = targetThread.threadId, mailboxId = inbox.id)
+            advanceUntilIdle()
+            assertFalse(normalVm.willDeletePermanently())
+            normalVm.events.test {
+                normalVm.delete(undoMessage = "Moved to Trash")
+                advanceUntilIdle()
+                assertNull(normalVm.uiState.value.pendingPermanentDeleteReason)
+                assertEquals(ThreadEvent.ActionCompleted(ThreadTriageAction.DELETE), awaitItem())
+                assertEquals("Moved to Trash", undo.activeEntry.value?.message)
+                assertEquals("Undo", undo.activeEntry.value?.actionLabel)
+                cancelAndIgnoreRemainingEvents()
             }
         }
 }

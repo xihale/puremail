@@ -168,6 +168,7 @@ fun ThreadRow(
     onOpenAttachment: ((emailId: String, attachment: Attachment) -> Unit)? = null,
     onShowAttachments: (() -> Unit)? = null,
     onCopyVerificationCode: ((String) -> Unit)? = null,
+    isPermanentDelete: Boolean = false,
 ) {
     val haptics = rememberPureMailHaptics(enabled = hapticsEnabled)
 
@@ -187,10 +188,12 @@ fun ThreadRow(
                     startToEndAction = swipeRightAction,
                     endToStartAction = swipeLeftAction,
                     isUnread = thread.unreadCount > 0,
+                    isPermanentDelete = isPermanentDelete,
                 )
             }
         },
         modifier = modifier,
+        isPermanentDelete = isPermanentDelete,
     ) { customActionsModifier ->
         ThreadRowContent(
             thread = thread,
@@ -636,6 +639,7 @@ internal fun SwipeBackground(
     startToEndAction: SwipeAction,
     endToStartAction: SwipeAction,
     isUnread: Boolean,
+    isPermanentDelete: Boolean = false,
 ) {
     val action =
         when (direction) {
@@ -680,21 +684,60 @@ internal fun SwipeBackground(
                 }.padding(horizontal = OpenMailboxSpacing.xl),
         contentAlignment = alignment,
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = swipeActionContentDescription(action, isUnread),
-            tint = tintColor,
-            modifier =
-                Modifier
-                    .size(24.dp)
-                    .graphicsLayer {
+        val actionDescription = swipeActionContentDescription(action, isUnread, isPermanentDelete)
+        if (action == SwipeAction.DELETE && isPermanentDelete) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+                modifier =
+                    Modifier.graphicsLayer {
                         val p = readProgress()
-                        val s = 0.84f + (1.16f - 0.84f) * p
+                        val s = 0.90f + (1.06f - 0.90f) * p
                         scaleX = s
                         scaleY = s
                         alpha = 0.55f + 0.45f * p
                     },
-        )
+            ) {
+                if (direction == SwipeToDismissBoxValue.EndToStart) {
+                    Text(
+                        text = stringResource(R.string.delete_forever_action),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = tintColor,
+                        maxLines = 1,
+                    )
+                }
+                Icon(
+                    imageVector = icon,
+                    contentDescription = actionDescription,
+                    tint = tintColor,
+                    modifier = Modifier.size(24.dp),
+                )
+                if (direction == SwipeToDismissBoxValue.StartToEnd) {
+                    Text(
+                        text = stringResource(R.string.delete_forever_action),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = tintColor,
+                        maxLines = 1,
+                    )
+                }
+            }
+        } else {
+            Icon(
+                imageVector = icon,
+                contentDescription = actionDescription,
+                tint = tintColor,
+                modifier =
+                    Modifier
+                        .size(24.dp)
+                        .graphicsLayer {
+                            val p = readProgress()
+                            val s = 0.84f + (1.16f - 0.84f) * p
+                            scaleX = s
+                            scaleY = s
+                            alpha = 0.55f + 0.45f * p
+                        },
+            )
+        }
     }
 }
 
@@ -702,6 +745,7 @@ internal fun SwipeBackground(
 internal fun swipeActionContentDescription(
     action: SwipeAction,
     isUnread: Boolean,
+    isPermanentDelete: Boolean = false,
 ): String? =
     when (action) {
         SwipeAction.ARCHIVE -> {
@@ -709,7 +753,9 @@ internal fun swipeActionContentDescription(
         }
 
         SwipeAction.DELETE -> {
-            stringResource(R.string.inbox_action_delete)
+            stringResource(
+                if (isPermanentDelete) R.string.delete_forever_action else R.string.inbox_action_delete,
+            )
         }
 
         SwipeAction.REPORT_SPAM -> {

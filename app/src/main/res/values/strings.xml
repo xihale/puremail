@@ -1337,6 +1337,13 @@
     <string name="mailbox_empty_trash_confirm">Empty Trash</string>
     <string name="mailbox_empty_spam_confirm">Empty Spam</string>
     <string name="mailbox_error_empty">Could not empty folder</string>
+
+    <!-- Permanent Delete Confirmation -->
+    <string name="delete_forever_action">Delete forever</string>
+    <string name="delete_forever_dialog_title">Delete forever?</string>
+    <string name="delete_forever_dialog_message_single">This conversation will be permanently deleted. This action cannot be undone.</string>
+    <string name="delete_forever_dialog_message_no_trash_single">This account has no Trash folder. This conversation will be permanently deleted. This action cannot be undone.</string>
+    <string name="delete_forever_snackbar_single">Deleted forever</string>
     <string name="compose_queued_snackbar">Sending…</string>
     <string name="compose_schedule_send_options">Schedule send options</string>
     <string name="schedule_send_title">Schedule send</string>
@@ -1488,6 +1495,18 @@
     <plurals name="inbox_undo_moved_to_trash_count">
         <item quantity="one">%1$d moved to Trash</item>
         <item quantity="other">%1$d moved to Trash</item>
+    </plurals>
+    <plurals name="delete_forever_dialog_message_count">
+        <item quantity="one">%1$d conversation will be permanently deleted. This action cannot be undone.</item>
+        <item quantity="other">%1$d conversations will be permanently deleted. This action cannot be undone.</item>
+    </plurals>
+    <plurals name="delete_forever_dialog_message_no_trash_count">
+        <item quantity="one">This account has no Trash folder. %1$d conversation will be permanently deleted. This action cannot be undone.</item>
+        <item quantity="other">This account has no Trash folder. %1$d conversations will be permanently deleted. This action cannot be undone.</item>
+    </plurals>
+    <plurals name="delete_forever_snackbar_count">
+        <item quantity="one">%1$d conversation deleted forever</item>
+        <item quantity="other">%1$d conversations deleted forever</item>
     </plurals>
     <plurals name="notif_burst_summary_text">
         <item quantity="one">%1$d update · %2$s</item>

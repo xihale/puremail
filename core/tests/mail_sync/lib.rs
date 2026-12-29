@@ -508,12 +508,65 @@ fn move_returns_the_moved_emails_and_target() {
     assert_eq!(relocation.email_ids, email_ids);
     assert_eq!(relocation.target_mailbox_id, Some(trash));
 
+    let rejected = fixture
+        .engine
+        .move_thread(trash, thread_id, Destination::Trash, Duration::ZERO);
+    assert!(matches!(rejected, Err(mail_model::Error::InvalidInput(_))));
+
     let deletion = fixture
         .engine
-        .move_thread(trash, thread_id, Destination::Trash, Duration::ZERO)
+        .move_thread(
+            trash,
+            thread_id,
+            Destination::PermanentDelete,
+            Duration::ZERO,
+        )
         .unwrap();
     assert_eq!(deletion.email_ids, email_ids);
     assert_eq!(deletion.target_mailbox_id, None);
+}
+
+#[test]
+fn trash_destination_rejects_expunge_when_account_has_no_trash_mailbox() {
+    let fixture = Fixture::new(&[("INBOX", MailboxRole::Inbox), ("Sent", MailboxRole::Sent)]);
+    let inbox = fixture.id(MailboxRole::Inbox);
+    let (thread_id, email_ids) = fixture.deliver(inbox, 77);
+
+    let rejected = fixture
+        .engine
+        .move_thread(inbox, thread_id, Destination::Trash, Duration::ZERO);
+    assert!(matches!(rejected, Err(mail_model::Error::InvalidInput(_))));
+    assert_eq!(fixture.threads(inbox).len(), 1);
+    assert!(
+        fixture
+            .engine
+            .store
+            .waiting_operations("alice", "delete")
+            .unwrap()
+            .is_empty()
+    );
+
+    let deleted = fixture
+        .engine
+        .move_thread(
+            inbox,
+            thread_id,
+            Destination::PermanentDelete,
+            Duration::ZERO,
+        )
+        .unwrap();
+    assert_eq!(deleted.email_ids, email_ids);
+    assert_eq!(deleted.target_mailbox_id, None);
+    assert!(fixture.threads(inbox).is_empty());
+    assert_eq!(
+        fixture
+            .engine
+            .store
+            .waiting_operations("alice", "delete")
+            .unwrap()
+            .len(),
+        1
+    );
 }
 
 #[test]
@@ -2523,12 +2576,18 @@ fn batch_move_threads_skips_noop_and_deletes_from_trash_in_one_transaction() {
             .is_empty()
     );
 
-    // Permanent delete from Trash.
+    // Permanent delete from Trash requires explicit Destination::PermanentDelete.
+    let rejected = fixture
+        .engine
+        .move_threads(&trash_refs, Destination::Trash, Duration::ZERO);
+    assert!(matches!(rejected, Err(mail_model::Error::InvalidInput(_))));
+    assert_eq!(fixture.threads(trash).len(), 2);
+
     let tx_before = fixture.engine.store.write_transaction_count();
     let emit_before = fixture.engine.events.mailboxes_changed_emit_count();
     let deleted = fixture
         .engine
-        .move_threads(&trash_refs, Destination::Trash, Duration::ZERO)
+        .move_threads(&trash_refs, Destination::PermanentDelete, Duration::ZERO)
         .unwrap();
     assert_eq!(
         fixture.engine.store.write_transaction_count() - tx_before,
@@ -3117,9 +3176,23 @@ fn deleting_from_junk_permanently_deletes_instead_of_moving_to_trash() {
     let (single_thread, _) = fixture.deliver(junk, 10);
     let (batch_thread, _) = fixture.deliver(junk, 11);
 
+    let rejected_single =
+        fixture
+            .engine
+            .move_thread(junk, single_thread, Destination::Trash, Duration::ZERO);
+    assert!(matches!(
+        rejected_single,
+        Err(mail_model::Error::InvalidInput(_))
+    ));
+
     let single = fixture
         .engine
-        .move_thread(junk, single_thread, Destination::Trash, Duration::ZERO)
+        .move_thread(
+            junk,
+            single_thread,
+            Destination::PermanentDelete,
+            Duration::ZERO,
+        )
         .unwrap();
     assert_eq!(single.target_mailbox_id, None);
     assert!(fixture.threads(trash).is_empty());
@@ -3131,7 +3204,7 @@ fn deleting_from_junk_permanently_deletes_instead_of_moving_to_trash() {
                 mailbox_id: junk,
                 thread_id: batch_thread,
             }],
-            Destination::Trash,
+            Destination::PermanentDelete,
             Duration::ZERO,
         )
         .unwrap();
