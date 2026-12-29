@@ -282,10 +282,14 @@ object ComposeRichText {
             )
         }
 
+        val selected = text.substring(start, end)
+        if (selected.contains('\n')) {
+            return applyTextColorMultiline(text, start, end, selected, color)
+        }
+
         if (color == ComposeTextColor.DEFAULT) {
             // Strip any color wrappers inside the selection if present.
             if (start == end) return value
-            val selected = text.substring(start, end)
             val stripped = COLOR_REGEX.replace(selected) { it.groupValues[2] }
             if (stripped == selected) return value
             val updated = text.replaceRange(start, end, stripped)
@@ -305,16 +309,68 @@ object ComposeRichText {
             return TextFieldValue(updated, TextRange(start + openTag.length))
         }
 
-        val selected = COLOR_REGEX.replace(text.substring(start, end)) { it.groupValues[2] }
+        val strippedSelected = COLOR_REGEX.replace(selected) { it.groupValues[2] }
         val updated =
-            buildString(text.length - (end - start) + openTag.length + selected.length + closeTag.length) {
+            buildString(text.length - (end - start) + openTag.length + strippedSelected.length + closeTag.length) {
                 append(text, 0, start)
                 append(openTag)
-                append(selected)
+                append(strippedSelected)
                 append(closeTag)
                 append(text, end, text.length)
             }
-        return TextFieldValue(updated, TextRange(start + openTag.length, start + openTag.length + selected.length))
+        return TextFieldValue(updated, TextRange(start + openTag.length, start + openTag.length + strippedSelected.length))
+    }
+
+    private fun applyTextColorMultiline(
+        text: String,
+        start: Int,
+        end: Int,
+        selected: String,
+        color: ComposeTextColor,
+    ): TextFieldValue {
+        val startsAtLineBoundary = start == 0 || text[start - 1] == '\n'
+        val lines = selected.split('\n')
+
+        if (color == ComposeTextColor.DEFAULT) {
+            val stripped = MULTILINE_COLOR_REGEX.replace(selected) { it.groupValues[2] }
+            if (stripped == selected) return TextFieldValue(text, TextRange(start, end))
+            val updated = text.replaceRange(start, end, stripped)
+            return TextFieldValue(updated, TextRange(start, start + stripped.length))
+        }
+
+        val splitLines =
+            lines.mapIndexed { idx, line ->
+                splitLineListPrefix(line, isAtLineStart = idx > 0 || startsAtLineBoundary)
+            }
+        val nonBlankBodies = splitLines.map { it.second }.filter { it.isNotBlank() }
+        if (nonBlankBodies.isEmpty()) {
+            return TextFieldValue(text, TextRange(start, end))
+        }
+
+        val allHaveSameColor =
+            nonBlankBodies.all { body ->
+                val match = COLOR_REGEX.matchEntire(body)
+                match != null && ComposeTextColor.fromHex(match.groupValues[1]) == color
+            }
+
+        val openTag = "{color:${color.emailHex}}"
+        val closeTag = "{/color}"
+        val replaced =
+            splitLines
+                .map { (prefix, body) ->
+                    if (body.isBlank()) {
+                        prefix + body
+                    } else if (allHaveSameColor) {
+                        val unwrapped = COLOR_REGEX.matchEntire(body)?.groupValues?.get(2) ?: body
+                        prefix + unwrapped
+                    } else {
+                        val cleanBody = COLOR_REGEX.replace(body) { it.groupValues[2] }
+                        "$prefix$openTag$cleanBody$closeTag"
+                    }
+                }.joinToString("\n")
+
+        val updated = text.replaceRange(start, end, replaced)
+        return TextFieldValue(updated, TextRange(start, start + replaced.length))
     }
 
     /**
@@ -407,16 +463,37 @@ object ComposeRichText {
             }
         }
 
-        // Check if cursor sits inside a matched inline span (`***...***`, `**...**`, `*...*`, `++...++`, `~~...~~`)
+        // Check empty `{color:#HEX}|{/color}` pair
+        val emptyColorMatch =
+            COLOR_REGEX.findAll(prevText).firstOrNull { m ->
+                val openLen = "{color:${m.groupValues[1]}}".length
+                val contentStart = m.range.first + openLen
+                val contentEnd = m.range.last + 1 - "{/color}".length
+                contentStart == contentEnd && insertPos == contentStart
+            }
+        if (emptyColorMatch != null) {
+            val withoutEmpty = prevText.removeRange(emptyColorMatch.range.first, emptyColorMatch.range.last + 1)
+            val newPos = emptyColorMatch.range.first
+            val updated =
+                buildString(withoutEmpty.length + 1 + nextListPrefix.length) {
+                    append(withoutEmpty, 0, newPos)
+                    append('\n')
+                    append(nextListPrefix)
+                    append(withoutEmpty, newPos, withoutEmpty.length)
+                }
+            return TextFieldValue(updated, TextRange(newPos + 1 + nextListPrefix.length))
+        }
+
+        // Check if cursor sits inside a matched inline span (`***...***`, `**...**`, `*...*`, `++...++`, `~~...~~`, `{color:#HEX}...{/color}`)
         val spanMatch = findEnclosingInlineSpan(prevText, insertPos)
         if (spanMatch != null) {
-            val (range, delim) = spanMatch
-            val d = delim.length
-            val contentStart = range.first + d
-            val contentEnd = range.last + 1 - d
+            val openLen = spanMatch.openDelimiter.length
+            val closeLen = spanMatch.closeDelimiter.length
+            val contentStart = spanMatch.range.first + openLen
+            val contentEnd = spanMatch.range.last + 1 - closeLen
             return when {
                 insertPos >= contentEnd -> {
-                    val afterClose = range.last + 1
+                    val afterClose = spanMatch.range.last + 1
                     val updated =
                         buildString(prevText.length + 1 + nextListPrefix.length) {
                             append(prevText, 0, afterClose)
@@ -428,7 +505,7 @@ object ComposeRichText {
                 }
 
                 insertPos <= contentStart -> {
-                    val beforeOpen = range.first
+                    val beforeOpen = spanMatch.range.first
                     val updated =
                         buildString(prevText.length + 1 + nextListPrefix.length) {
                             append(prevText, 0, beforeOpen)
@@ -436,20 +513,20 @@ object ComposeRichText {
                             append(nextListPrefix)
                             append(prevText, beforeOpen, prevText.length)
                         }
-                    TextFieldValue(updated, TextRange(beforeOpen + 1 + nextListPrefix.length + d))
+                    TextFieldValue(updated, TextRange(beforeOpen + 1 + nextListPrefix.length + openLen))
                 }
 
                 else -> {
                     val updated =
-                        buildString(prevText.length + 1 + d * 2 + nextListPrefix.length) {
+                        buildString(prevText.length + 1 + closeLen + openLen + nextListPrefix.length) {
                             append(prevText, 0, insertPos)
-                            append(delim)
+                            append(spanMatch.closeDelimiter)
                             append('\n')
                             append(nextListPrefix)
-                            append(delim)
+                            append(spanMatch.openDelimiter)
                             append(prevText, insertPos, prevText.length)
                         }
-                    TextFieldValue(updated, TextRange(insertPos + d + 1 + nextListPrefix.length + d))
+                    TextFieldValue(updated, TextRange(insertPos + closeLen + 1 + nextListPrefix.length + openLen))
                 }
             }
         }
@@ -468,24 +545,49 @@ object ComposeRichText {
         return incoming
     }
 
+    private data class EnclosingInlineSpan(
+        val range: IntRange,
+        val openDelimiter: String,
+        val closeDelimiter: String,
+    )
+
     private fun findEnclosingInlineSpan(
         text: String,
         cursor: Int,
-    ): Pair<IntRange, String>? {
+    ): EnclosingInlineSpan? {
         for (m in BOLD_ITALIC_REGEX.findAll(text)) {
-            if (cursor in (m.range.first + 3)..(m.range.last + 1 - 3)) return m.range to "***"
+            if (cursor in (m.range.first + 3)..(m.range.last + 1 - 3)) {
+                return EnclosingInlineSpan(m.range, "***", "***")
+            }
         }
         for (m in BOLD_REGEX.findAll(text)) {
-            if (cursor in (m.range.first + 2)..(m.range.last + 1 - 2)) return m.range to "**"
+            if (cursor in (m.range.first + 2)..(m.range.last + 1 - 2)) {
+                return EnclosingInlineSpan(m.range, "**", "**")
+            }
         }
         for (m in ITALIC_REGEX.findAll(text)) {
-            if (cursor in (m.range.first + 1)..(m.range.last)) return m.range to "*"
+            if (cursor in (m.range.first + 1)..(m.range.last)) {
+                return EnclosingInlineSpan(m.range, "*", "*")
+            }
         }
         for (m in UNDERLINE_REGEX.findAll(text)) {
-            if (cursor in (m.range.first + 2)..(m.range.last + 1 - 2)) return m.range to "++"
+            if (cursor in (m.range.first + 2)..(m.range.last + 1 - 2)) {
+                return EnclosingInlineSpan(m.range, "++", "++")
+            }
         }
         for (m in STRIKETHROUGH_REGEX.findAll(text)) {
-            if (cursor in (m.range.first + 2)..(m.range.last + 1 - 2)) return m.range to "~~"
+            if (cursor in (m.range.first + 2)..(m.range.last + 1 - 2)) {
+                return EnclosingInlineSpan(m.range, "~~", "~~")
+            }
+        }
+        for (m in COLOR_REGEX.findAll(text)) {
+            val openDelim = "{color:${m.groupValues[1]}}"
+            val closeDelim = "{/color}"
+            val contentStart = m.range.first + openDelim.length
+            val contentEnd = m.range.last + 1 - closeDelim.length
+            if (cursor in contentStart..contentEnd) {
+                return EnclosingInlineSpan(m.range, openDelim, closeDelim)
+            }
         }
         return null
     }
@@ -536,14 +638,16 @@ object ComposeRichText {
     }
 
     fun hasRichFormatting(text: String): Boolean {
-        if (BOLD_ITALIC_REGEX.containsMatchIn(text)) return true
-        if (BOLD_REGEX.containsMatchIn(text)) return true
-        if (ITALIC_REGEX.containsMatchIn(text)) return true
-        if (UNDERLINE_REGEX.containsMatchIn(text)) return true
-        if (STRIKETHROUGH_REGEX.containsMatchIn(text)) return true
-        if (COLOR_REGEX.containsMatchIn(text)) return true
-        if (LINK_REGEX.containsMatchIn(text)) return true
-        return text.lineSequence().any { it.startsWith("- ") || NUMBERED_LINE_PREFIX_REGEX.containsMatchIn(it) }
+        val normalized = normalizeMultilineInlineSpans(text)
+        if (normalized != text) return true
+        if (BOLD_ITALIC_REGEX.containsMatchIn(normalized)) return true
+        if (BOLD_REGEX.containsMatchIn(normalized)) return true
+        if (ITALIC_REGEX.containsMatchIn(normalized)) return true
+        if (UNDERLINE_REGEX.containsMatchIn(normalized)) return true
+        if (STRIKETHROUGH_REGEX.containsMatchIn(normalized)) return true
+        if (COLOR_REGEX.containsMatchIn(normalized)) return true
+        if (LINK_REGEX.containsMatchIn(normalized)) return true
+        return normalized.lineSequence().any { it.startsWith("- ") || NUMBERED_LINE_PREFIX_REGEX.containsMatchIn(it) }
     }
 
     fun hasRichFormatting(blocks: List<ComposeBlock>): Boolean =
@@ -559,8 +663,9 @@ object ComposeRichText {
      * and expanding `[label](url)` to `label (url)`).
      */
     fun toPlainText(markdown: String): String {
-        var out =
-            LINK_REGEX.replace(markdown) { m ->
+        var out = normalizeMultilineInlineSpans(markdown)
+        out =
+            LINK_REGEX.replace(out) { m ->
                 val label = m.groupValues[1]
                 val url = m.groupValues[2]
                 if (label == url) url else "$label ($url)"
@@ -780,7 +885,7 @@ object ComposeRichText {
         bodyMarkdown: String,
         paragraphStyle: String = "margin:0 0 10px 0;",
     ) {
-        val trimmed = bodyMarkdown.trimEnd()
+        val trimmed = normalizeMultilineInlineSpans(bodyMarkdown).trimEnd()
         if (trimmed.isEmpty()) return
         val lines = trimmed.split('\n')
         var openList = HtmlListKind.NONE
@@ -1346,6 +1451,102 @@ object ComposeRichText {
     private val HTML_TAG_REGEX = Regex("<[^>]+>")
     private val NUMERIC_ENTITY_REGEX = Regex("&#(?:x([0-9a-fA-F]+)|([0-9]+));")
     private val EXCESS_NEWLINES_REGEX = Regex("\n{3,}")
+    private val MULTILINE_COLOR_REGEX = Regex("""\{color:(#[0-9A-Fa-f]{6})\}([^{}]*?)\{/color\}""")
+    private val MULTILINE_BOLD_ITALIC_REGEX = Regex("""\*\*\*([^*]+?)\*\*\*""")
+    private val MULTILINE_BOLD_REGEX = Regex("""(?<!\*)\*\*([^*]+?)\*\*(?!\*)""")
+    private val MULTILINE_ITALIC_REGEX = Regex("""(?<!\*)\*([^*]+?)\*(?!\*)""")
+    private val MULTILINE_UNDERLINE_REGEX = Regex("""(?<!\+)\+\+([^+]+?)\+\+(?!\+)""")
+    private val MULTILINE_STRIKETHROUGH_REGEX = Regex("""(?<!~)~~([^~]+?)~~(?!~)""")
+
+    private fun normalizeMultilineInlineSpans(markdown: String): String {
+        if (markdown.indexOf('\n') < 0) return markdown
+        val hasCandidate =
+            markdown.indexOf('{') >= 0 ||
+                markdown.indexOf('*') >= 0 ||
+                markdown.indexOf('+') >= 0 ||
+                markdown.indexOf('~') >= 0
+        if (!hasCandidate) return markdown
+
+        var out = markdown
+        if (out.indexOf('{') >= 0) {
+            out =
+                MULTILINE_COLOR_REGEX.replace(out) { m ->
+                    val inner = m.groupValues[2]
+                    if (inner.indexOf('\n') < 0) {
+                        m.value
+                    } else {
+                        val hex = m.groupValues[1]
+                        val startsAtLineBoundary = m.range.first == 0 || out[m.range.first - 1] == '\n'
+                        splitMultilineSpanPerLine(
+                            inner = inner,
+                            openDelim = "{color:$hex}",
+                            closeDelim = "{/color}",
+                            startsAtLineBoundary = startsAtLineBoundary,
+                        )
+                    }
+                }
+        }
+        if (out.indexOf('*') >= 0) {
+            out = normalizeMultilineSymmetricSpan(out, MULTILINE_BOLD_ITALIC_REGEX, "***")
+            out = normalizeMultilineSymmetricSpan(out, MULTILINE_BOLD_REGEX, "**")
+            out = normalizeMultilineSymmetricSpan(out, MULTILINE_ITALIC_REGEX, "*")
+        }
+        if (out.indexOf('+') >= 0) {
+            out = normalizeMultilineSymmetricSpan(out, MULTILINE_UNDERLINE_REGEX, "++")
+        }
+        if (out.indexOf('~') >= 0) {
+            out = normalizeMultilineSymmetricSpan(out, MULTILINE_STRIKETHROUGH_REGEX, "~~")
+        }
+        return out
+    }
+
+    private fun normalizeMultilineSymmetricSpan(
+        text: String,
+        regex: Regex,
+        delim: String,
+    ): String =
+        regex.replace(text) { m ->
+            val inner = m.groupValues[1]
+            if (inner.indexOf('\n') < 0 || inner.first().isWhitespace() || inner.last().isWhitespace()) {
+                m.value
+            } else {
+                val startsAtLineBoundary = m.range.first == 0 || text[m.range.first - 1] == '\n'
+                splitMultilineSpanPerLine(
+                    inner = inner,
+                    openDelim = delim,
+                    closeDelim = delim,
+                    startsAtLineBoundary = startsAtLineBoundary,
+                )
+            }
+        }
+
+    private fun splitMultilineSpanPerLine(
+        inner: String,
+        openDelim: String,
+        closeDelim: String,
+        startsAtLineBoundary: Boolean,
+    ): String =
+        inner
+            .split('\n')
+            .mapIndexed { idx, line ->
+                val (prefix, body) = splitLineListPrefix(line, isAtLineStart = idx > 0 || startsAtLineBoundary)
+                if (body.isBlank()) {
+                    prefix + body
+                } else {
+                    "$prefix$openDelim$body$closeDelim"
+                }
+            }.joinToString("\n")
+
+    private fun splitLineListPrefix(
+        line: String,
+        isAtLineStart: Boolean,
+    ): Pair<String, String> {
+        if (!isAtLineStart) return "" to line
+        if (line.startsWith("- ")) return "- " to line.substring(2)
+        val numbered = NUMBERED_LINE_PREFIX_REGEX.find(line)
+        if (numbered != null) return numbered.value to line.substring(numbered.value.length)
+        return "" to line
+    }
 
     private fun formatInlineHtml(line: String): String {
         val escaped = escapeHtml(line)
@@ -1416,6 +1617,9 @@ object ComposeRichText {
         }
 
         val selected = text.substring(start, end)
+        if (selected.contains('\n')) {
+            return toggleDelimiterMultiline(text, start, end, selected, delim)
+        }
         val leadingStars = countLeadingChar(text, start, '*')
         val trailingStars = countTrailingChar(text, end, '*')
         val hasOuter =
@@ -1483,6 +1687,9 @@ object ComposeRichText {
         }
 
         val selected = text.substring(start, end)
+        if (selected.contains('\n')) {
+            return toggleDelimiterMultiline(text, start, end, selected, delim)
+        }
         val hasOuter =
             start >= dLen &&
                 end + dLen <= text.length &&
@@ -1519,6 +1726,55 @@ object ComposeRichText {
             }
         return TextFieldValue(updated, TextRange(start + dLen, end + dLen))
     }
+
+    private fun toggleDelimiterMultiline(
+        text: String,
+        start: Int,
+        end: Int,
+        selected: String,
+        delim: String,
+    ): TextFieldValue {
+        val startsAtLineBoundary = start == 0 || text[start - 1] == '\n'
+        val splitLines =
+            selected.split('\n').mapIndexed { idx, line ->
+                splitLineListPrefix(line, isAtLineStart = idx > 0 || startsAtLineBoundary)
+            }
+        val nonBlankBodies = splitLines.map { it.second }.filter { it.isNotBlank() }
+        if (nonBlankBodies.isEmpty()) {
+            return TextFieldValue(text, TextRange(start, end))
+        }
+
+        val allWrapped = nonBlankBodies.all { isBodyWrappedInDelimiter(it, delim) }
+        val dLen = delim.length
+        val replaced =
+            splitLines
+                .map { (prefix, body) ->
+                    if (body.isBlank()) {
+                        prefix + body
+                    } else if (allWrapped) {
+                        prefix + body.substring(dLen, body.length - dLen)
+                    } else if (isBodyWrappedInDelimiter(body, delim)) {
+                        prefix + body
+                    } else {
+                        "$prefix$delim$body$delim"
+                    }
+                }.joinToString("\n")
+
+        val updated = text.replaceRange(start, end, replaced)
+        return TextFieldValue(updated, TextRange(start, start + replaced.length))
+    }
+
+    private fun isBodyWrappedInDelimiter(
+        body: String,
+        delim: String,
+    ): Boolean =
+        when (delim) {
+            "**" -> BOLD_ITALIC_REGEX.matchEntire(body) != null || BOLD_REGEX.matchEntire(body) != null
+            "*" -> BOLD_ITALIC_REGEX.matchEntire(body) != null || ITALIC_REGEX.matchEntire(body) != null
+            "++" -> UNDERLINE_REGEX.matchEntire(body) != null
+            "~~" -> STRIKETHROUGH_REGEX.matchEntire(body) != null
+            else -> body.length > delim.length * 2 && body.startsWith(delim) && body.endsWith(delim)
+        }
 
     private fun toggleBulletList(value: TextFieldValue): TextFieldValue {
         val text = value.text
