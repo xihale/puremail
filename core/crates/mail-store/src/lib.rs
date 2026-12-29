@@ -16,7 +16,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, TryLockError};
 
 use mail_model::{
-    Address, BypassSignals, Category, EmailSummary, Error, NewMessage, Result, SendingSignals,
+    Address, BypassSignals, Category, EmailSummary, Error, NewMessage, Result, SenderAuth,
+    SendingSignals,
 };
 use rusqlite::{Connection, Row, Transaction};
 
@@ -84,6 +85,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("migrations/0052_sync_window_and_folder_controls.sql"),
     include_str!("migrations/0053_unified_pinned_index.sql"),
     include_str!("migrations/0054_unified_smart_folder_indexes.sql"),
+    include_str!("migrations/0055_sender_auth.sql"),
 ];
 
 pub struct Store {
@@ -251,19 +253,19 @@ impl<T> StorageResult<T> for rusqlite::Result<T> {
     }
 }
 
-pub(crate) const EMAIL_COLUMN_COUNT: usize = 20;
+pub(crate) const EMAIL_COLUMN_COUNT: usize = 21;
 pub(crate) const NEW_MESSAGE_COLUMN_COUNT: usize = EMAIL_COLUMN_COUNT + 3;
 
 pub(crate) const EMAIL_COLUMNS: &str = "e.id, e.account_id, e.thread_id, e.subject, e.from_json, e.to_json, \
      e.cc_json, e.preview, e.received_at, e.is_seen, e.is_flagged, e.is_answered, e.has_attachment, \
      e.original_sender, e.reply_to_json, e.list_id, e.stream_key, e.bypass_signals, e.is_draft, \
-     COALESCE(e.category, 0)";
+     COALESCE(e.category, 0), e.sender_auth_json";
 
 pub(crate) const SCOPED_EMAIL_COLUMNS: &str = "e.id, e.account_id, e.thread_id, e.subject, e.from_json, e.to_json, \
      e.cc_json, e.preview, e.received_at, COALESCE(em.is_seen, e.is_seen), COALESCE(em.is_flagged, e.is_flagged), \
      COALESCE(em.is_answered, e.is_answered), e.has_attachment, e.original_sender, e.reply_to_json, \
      e.list_id, e.stream_key, e.bypass_signals, COALESCE(em.is_draft, e.is_draft), \
-     COALESCE(e.category, 0)";
+     COALESCE(e.category, 0), e.sender_auth_json";
 
 pub(crate) fn email_from_row(row: &Row, offset: usize) -> rusqlite::Result<EmailSummary> {
     Ok(EmailSummary {
@@ -287,6 +289,7 @@ pub(crate) fn email_from_row(row: &Row, offset: usize) -> rusqlite::Result<Email
         stream_key: row.get(offset + 16)?,
         bypass_signals: BypassSignals::from_bits(row.get(offset + 17)?),
         category: Category::from_code(row.get(offset + 19)?),
+        sender_auth: sender_auth_from_json(row.get::<_, Option<String>>(offset + 20)?.as_deref()),
     })
 }
 
@@ -312,6 +315,14 @@ pub(crate) fn addresses_to_json(addresses: &[Address]) -> String {
 
 pub(crate) fn addresses_from_json(json: &str) -> Vec<Address> {
     serde_json::from_str(json).unwrap_or_default()
+}
+
+pub(crate) fn sender_auth_to_json(auth: Option<&SenderAuth>) -> Option<String> {
+    auth.and_then(|value| serde_json::to_string(value).ok())
+}
+
+pub(crate) fn sender_auth_from_json(json: Option<&str>) -> Option<SenderAuth> {
+    json.and_then(|value| serde_json::from_str(value).ok())
 }
 
 pub(crate) fn placeholders(count: usize) -> String {

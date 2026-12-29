@@ -162,6 +162,32 @@ data class BypassSignals(
     fun any(): Boolean = otpCode || securityAlert || hasCalendar || humanCorrespondent || userRepliedOrStarred
 }
 
+enum class AuthStatus {
+    PASS,
+    FAIL,
+    SOFT_FAIL,
+    NEUTRAL,
+    TEMP_ERROR,
+    PERM_ERROR,
+    NONE,
+}
+
+enum class AuthVerdict {
+    VERIFIED,
+    UNVERIFIED,
+    FAILED,
+}
+
+data class SenderAuth(
+    val spf: AuthStatus = AuthStatus.NONE,
+    val dkim: AuthStatus = AuthStatus.NONE,
+    val dmarc: AuthStatus = AuthStatus.NONE,
+    val mailedBy: String? = null,
+    val signedBy: String? = null,
+    val tls: Boolean = false,
+    val verdict: AuthVerdict = AuthVerdict.UNVERIFIED,
+)
+
 data class EmailSummary(
     val id: String,
     val accountId: String,
@@ -183,6 +209,7 @@ data class EmailSummary(
     val streamKey: String? = null,
     val bypassSignals: BypassSignals = BypassSignals(),
     val category: Category = Category.PRIMARY,
+    val senderAuth: SenderAuth? = null,
 )
 
 data class SearchHit(
@@ -442,6 +469,7 @@ data class RenderedBody(
     val attachments: List<Attachment> = emptyList(),
     val unsubscribe: Unsubscribe? = null,
     val calendar: String? = null,
+    val senderAuth: SenderAuth? = null,
 )
 
 data class OutgoingAttachment(
@@ -474,7 +502,10 @@ data class SavedMessage(
     val from: List<Address>,
     val to: List<Address>,
     val cc: List<Address>,
+    val replyTo: List<Address> = emptyList(),
+    val listId: String? = null,
     val date: Long? = null,
+    val senderAuth: SenderAuth? = null,
     val body: RenderedBody,
 )
 

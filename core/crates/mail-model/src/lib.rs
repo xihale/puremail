@@ -314,6 +314,39 @@ pub struct SearchHit {
     pub mailbox_id: i64,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AuthStatus {
+    Pass,
+    Fail,
+    SoftFail,
+    Neutral,
+    TempError,
+    PermError,
+    #[default]
+    None,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AuthVerdict {
+    Verified,
+    #[default]
+    Unverified,
+    Failed,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SenderAuth {
+    pub spf: AuthStatus,
+    pub dkim: AuthStatus,
+    pub dmarc: AuthStatus,
+    pub mailed_by: Option<String>,
+    pub signed_by: Option<String>,
+    pub tls: bool,
+    pub verdict: AuthVerdict,
+}
+
 #[derive(Debug, Clone)]
 pub struct EmailSummary {
     pub id: i64,
@@ -336,6 +369,7 @@ pub struct EmailSummary {
     pub stream_key: Option<String>,
     pub bypass_signals: BypassSignals,
     pub category: Category,
+    pub sender_auth: Option<SenderAuth>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -578,6 +612,7 @@ pub struct RenderedBody {
     pub attachments: Vec<Attachment>,
     pub unsubscribe: Option<Unsubscribe>,
     pub calendar: Option<String>,
+    pub sender_auth: Option<SenderAuth>,
 }
 
 #[derive(Debug, Clone)]
@@ -586,7 +621,10 @@ pub struct SavedMessage {
     pub from: Vec<Address>,
     pub to: Vec<Address>,
     pub cc: Vec<Address>,
+    pub reply_to: Vec<Address>,
+    pub list_id: Option<String>,
     pub date: Option<i64>,
+    pub sender_auth: Option<SenderAuth>,
     pub body: RenderedBody,
 }
 
@@ -659,6 +697,7 @@ pub struct ParsedHeaders {
     pub original_sender: Option<String>,
     pub list_id: Option<String>,
     pub mailing_list: Option<String>,
+    pub sender_auth: Option<SenderAuth>,
 }
 
 impl ParsedHeaders {

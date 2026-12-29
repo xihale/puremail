@@ -434,6 +434,7 @@ fn search_finds_words_inside_text_written_without_spaces() {
                 attachments: Vec::new(),
                 unsubscribe: None,
                 calendar: None,
+                sender_auth: None,
             },
         )
         .unwrap();
@@ -740,6 +741,7 @@ fn thread_attachment_previews_include_email_id_index_and_size() {
                 ],
                 unsubscribe: None,
                 calendar: None,
+                sender_auth: None,
             },
         )
         .unwrap();
@@ -1140,6 +1142,7 @@ fn burst_bundles_bypass_calendar_and_reminded_threads() {
                 attachments: Vec::new(),
                 unsubscribe: None,
                 calendar: Some("BEGIN:VCALENDAR\nEND:VCALENDAR".into()),
+                sender_auth: None,
             },
         )
         .unwrap();
@@ -1458,6 +1461,7 @@ fn burst_bundles_bypass_multi_message_threads_with_older_answered_or_calendar_me
                 attachments: Vec::new(),
                 unsubscribe: None,
                 calendar: Some("BEGIN:VCALENDAR\nEND:VCALENDAR".into()),
+                sender_auth: None,
             },
         )
         .unwrap();
@@ -2699,6 +2703,7 @@ fn save_body_with_calendar_sets_email_has_calendar_and_thread_bypass_signals() {
                 attachments: Vec::new(),
                 unsubscribe: None,
                 calendar: Some("BEGIN:VCALENDAR\nVERSION:2.0\nEND:VCALENDAR".into()),
+                sender_auth: None,
             },
         )
         .unwrap();
@@ -5307,6 +5312,7 @@ fn thread_summaries_by_ids_hydrates_attachments_unread_counts_and_respects_mailb
                 has_remote_content: false,
                 bcc: Vec::new(),
                 calendar: None,
+                sender_auth: None,
                 unsubscribe: None,
             },
         )
@@ -6359,6 +6365,7 @@ fn list_inbox_items_defers_lookahead_attachment_hydration_past_min_cutoff() {
         has_remote_content: false,
         unsubscribe: None,
         calendar: None,
+        sender_auth: None,
     };
     store.save_body(e1, &body_with_pdf("first.pdf")).unwrap();
     store.save_body(e2, &body_with_pdf("second.pdf")).unwrap();

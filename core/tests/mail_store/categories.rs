@@ -819,6 +819,7 @@ fn starring_answering_and_saving_calendar_body_update_thread_bypass_signals() {
                 attachments: Vec::new(),
                 unsubscribe: None,
                 calendar: Some("BEGIN:VCALENDAR\r\nEND:VCALENDAR".into()),
+                sender_auth: None,
             },
         )
         .unwrap();

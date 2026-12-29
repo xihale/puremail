@@ -15,8 +15,9 @@ use crate::categories::category_of;
 use crate::correspondents::record_received;
 use crate::threads::refresh_threads;
 use crate::{
-    EMAIL_COLUMNS, StorageResult, Store, WriteTx, addresses_from_json, addresses_to_json,
-    email_from_row, new_message_from_row, placeholders,
+    EMAIL_COLUMN_COUNT, EMAIL_COLUMNS, StorageResult, Store, WriteTx, addresses_from_json,
+    addresses_to_json, email_from_row, new_message_from_row, placeholders, sender_auth_from_json,
+    sender_auth_to_json,
 };
 
 const INDEXED_BODY_LIMIT: usize = 20_000;
@@ -931,9 +932,10 @@ impl Store {
         let connection = self.read();
         connection
             .query_row(
-                "SELECT b.html, b.text, m.attachments_json, m.has_remote_content, m.unsubscribe_json, m.calendar, m.bcc_json
+                "SELECT b.html, b.text, m.attachments_json, m.has_remote_content, m.unsubscribe_json, m.calendar, m.bcc_json, e.sender_auth_json
                  FROM email_body b
                  JOIN email_body_meta m ON m.email_id = b.email_id
+                 JOIN email e ON e.id = b.email_id
                  WHERE b.email_id = ?1",
                 [email_id],
                 |row| {
@@ -950,6 +952,9 @@ impl Store {
                             .get::<_, Option<String>>(4)?
                             .and_then(|json| serde_json::from_str(&json).ok()),
                         calendar: row.get(5)?,
+                        sender_auth: sender_auth_from_json(
+                            row.get::<_, Option<String>>(7)?.as_deref(),
+                        ),
                     })
                 },
             )
@@ -985,44 +990,48 @@ impl Store {
 
     pub fn save_body(&self, email_id: i64, body: &RenderedBody) -> Result<Vec<i64>> {
         self.write(|transaction| {
-            let (
-                previous_has_attachment,
-                previous_has_calendar,
-                previous_bypass_signals,
+            struct SaveBodyEmailRow {
+                has_attachment: bool,
+                has_calendar: bool,
+                bypass_signals: i64,
+                thread_id: i64,
+                search_key: Option<i64>,
+                subject: Option<String>,
+                from_json: String,
+                to_json: String,
+                cc_json: String,
+                sender_auth_json: Option<String>,
+            }
+            let SaveBodyEmailRow {
+                has_attachment: previous_has_attachment,
+                has_calendar: previous_has_calendar,
+                bypass_signals: previous_bypass_signals,
                 thread_id,
                 search_key,
                 subject,
                 from_json,
                 to_json,
                 cc_json,
-            ): (
-                bool,
-                bool,
-                i64,
-                i64,
-                Option<i64>,
-                Option<String>,
-                String,
-                String,
-                String,
-            ) = transaction
+                sender_auth_json: previous_sender_auth_json,
+            } = transaction
                 .prepare_cached(
-                    "SELECT has_attachment, has_calendar, bypass_signals, thread_id, search_key, subject, from_json, to_json, cc_json
+                    "SELECT has_attachment, has_calendar, bypass_signals, thread_id, search_key, subject, from_json, to_json, cc_json, sender_auth_json
                      FROM email WHERE id = ?1",
                 )
                 .storage()?
                 .query_row([email_id], |row| {
-                    Ok((
-                        row.get(0)?,
-                        row.get(1)?,
-                        row.get(2)?,
-                        row.get(3)?,
-                        row.get(4)?,
-                        row.get(5)?,
-                        row.get(6)?,
-                        row.get(7)?,
-                        row.get(8)?,
-                    ))
+                    Ok(SaveBodyEmailRow {
+                        has_attachment: row.get(0)?,
+                        has_calendar: row.get(1)?,
+                        bypass_signals: row.get(2)?,
+                        thread_id: row.get(3)?,
+                        search_key: row.get(4)?,
+                        subject: row.get(5)?,
+                        from_json: row.get(6)?,
+                        to_json: row.get(7)?,
+                        cc_json: row.get(8)?,
+                        sender_auth_json: row.get(9)?,
+                    })
                 })
                 .storage()?;
             let has_attachment = !body.attachments.is_empty();
@@ -1071,22 +1080,32 @@ impl Store {
                     byte_size,
                 ])
                 .storage()?;
+            let backfilled_sender_auth_json = if previous_sender_auth_json.is_none() {
+                sender_auth_to_json(body.sender_auth.as_ref())
+            } else {
+                None
+            };
+            let next_sender_auth_json = backfilled_sender_auth_json
+                .as_deref()
+                .or(previous_sender_auth_json.as_deref());
             transaction
                 .prepare_cached(
-                    "UPDATE email SET body_state = 2, has_attachment = ?2, attachment_verified = 1, has_calendar = ?3, bypass_signals = ?4 WHERE id = ?1",
+                    "UPDATE email SET body_state = 2, has_attachment = ?2, attachment_verified = 1, has_calendar = ?3, bypass_signals = ?4, sender_auth_json = ?5 WHERE id = ?1",
                 )
                 .storage()?
                 .execute(params![
                     email_id,
                     has_attachment,
                     has_calendar,
-                    next_bypass_signals
+                    next_bypass_signals,
+                    next_sender_auth_json,
                 ])
                 .storage()?;
             let mut changed_mailboxes = Vec::new();
             if previous_has_attachment != has_attachment
                 || previous_has_calendar != has_calendar
                 || previous_bypass_signals != next_bypass_signals
+                || backfilled_sender_auth_json.is_some()
             {
                 let mut touched = HashSet::new();
                 touched.insert(thread_id);
@@ -1200,7 +1219,7 @@ impl Store {
         let mut statement = connection.prepare_cached(&sql).storage()?;
         let rows = statement
             .query_map(params_from_iter(values), |row| {
-                let mailbox_id: Option<i64> = row.get(20)?;
+                let mailbox_id: Option<i64> = row.get(EMAIL_COLUMN_COUNT)?;
                 match mailbox_id {
                     Some(mailbox_id) => Ok(Some(SearchHit {
                         email: email_from_row(row, 0)?,
@@ -1412,13 +1431,14 @@ fn insert_email(
     let effective_sender = headers.effective_sender().map(str::to_lowercase);
     let list_id = headers.normalized_list_id();
     let stream_key = StreamKey::derive_from_headers(headers).map(StreamKey::into_string);
+    let sender_auth_json = sender_auth_to_json(headers.sender_auth.as_ref());
     transaction
         .prepare_cached(
             "INSERT INTO email (id, account_id, thread_id, message_id, references_header, subject, from_json, to_json,
                cc_json, reply_to_json, received_at, search_key, size, preview, has_attachment, attachment_verified, is_seen,
                is_flagged, is_answered, is_draft, category, sender, signals, original_sender, list_id, stream_key,
-               has_calendar, bypass_signals)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, 1, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27)",
+               has_calendar, bypass_signals, sender_auth_json)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, 1, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28)",
         )
         .storage()?
         .execute(params![
@@ -1449,6 +1469,7 @@ fn insert_email(
             stream_key,
             headers.has_calendar,
             bypass_signals.bits(),
+            sender_auth_json,
         ])
         .storage()?;
     let participants = headers

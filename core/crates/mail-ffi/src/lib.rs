@@ -535,6 +535,73 @@ impl From<BypassSignals> for mail_model::BypassSignals {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum AuthStatus {
+    Pass,
+    Fail,
+    SoftFail,
+    Neutral,
+    TempError,
+    PermError,
+    None,
+}
+
+impl From<mail_model::AuthStatus> for AuthStatus {
+    fn from(status: mail_model::AuthStatus) -> Self {
+        match status {
+            mail_model::AuthStatus::Pass => AuthStatus::Pass,
+            mail_model::AuthStatus::Fail => AuthStatus::Fail,
+            mail_model::AuthStatus::SoftFail => AuthStatus::SoftFail,
+            mail_model::AuthStatus::Neutral => AuthStatus::Neutral,
+            mail_model::AuthStatus::TempError => AuthStatus::TempError,
+            mail_model::AuthStatus::PermError => AuthStatus::PermError,
+            mail_model::AuthStatus::None => AuthStatus::None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum AuthVerdict {
+    Verified,
+    Unverified,
+    Failed,
+}
+
+impl From<mail_model::AuthVerdict> for AuthVerdict {
+    fn from(verdict: mail_model::AuthVerdict) -> Self {
+        match verdict {
+            mail_model::AuthVerdict::Verified => AuthVerdict::Verified,
+            mail_model::AuthVerdict::Unverified => AuthVerdict::Unverified,
+            mail_model::AuthVerdict::Failed => AuthVerdict::Failed,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SenderAuth {
+    pub spf: AuthStatus,
+    pub dkim: AuthStatus,
+    pub dmarc: AuthStatus,
+    pub mailed_by: Option<String>,
+    pub signed_by: Option<String>,
+    pub tls: bool,
+    pub verdict: AuthVerdict,
+}
+
+impl From<mail_model::SenderAuth> for SenderAuth {
+    fn from(auth: mail_model::SenderAuth) -> Self {
+        Self {
+            spf: auth.spf.into(),
+            dkim: auth.dkim.into(),
+            dmarc: auth.dmarc.into(),
+            mailed_by: auth.mailed_by,
+            signed_by: auth.signed_by,
+            tls: auth.tls,
+            verdict: auth.verdict.into(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct EmailSummary {
     pub id: String,
@@ -557,6 +624,7 @@ pub struct EmailSummary {
     pub stream_key: Option<String>,
     pub bypass_signals: BypassSignals,
     pub category: Category,
+    pub sender_auth: Option<SenderAuth>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
@@ -950,6 +1018,7 @@ pub struct RenderedBody {
     pub attachments: Vec<Attachment>,
     pub unsubscribe: Option<Unsubscribe>,
     pub calendar: Option<String>,
+    pub sender_auth: Option<SenderAuth>,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -989,7 +1058,10 @@ pub struct SavedMessage {
     pub from: Vec<Address>,
     pub to: Vec<Address>,
     pub cc: Vec<Address>,
+    pub reply_to: Vec<Address>,
+    pub list_id: Option<String>,
     pub date: Option<i64>,
+    pub sender_auth: Option<SenderAuth>,
     pub body: RenderedBody,
 }
 
@@ -1000,7 +1072,10 @@ impl From<mail_model::SavedMessage> for SavedMessage {
             from: message.from.into_iter().map(Into::into).collect(),
             to: message.to.into_iter().map(Into::into).collect(),
             cc: message.cc.into_iter().map(Into::into).collect(),
+            reply_to: message.reply_to.into_iter().map(Into::into).collect(),
+            list_id: message.list_id,
             date: message.date,
+            sender_auth: message.sender_auth.map(Into::into),
             body: message.body.into(),
         }
     }
@@ -1686,6 +1761,7 @@ impl From<mail_model::EmailSummary> for EmailSummary {
             stream_key: email.stream_key,
             bypass_signals: email.bypass_signals.into(),
             category: email.category.into(),
+            sender_auth: email.sender_auth.map(Into::into),
         }
     }
 }
@@ -1748,6 +1824,7 @@ impl From<mail_model::RenderedBody> for RenderedBody {
                 one_click: unsubscribe.one_click,
             }),
             calendar: body.calendar,
+            sender_auth: body.sender_auth.map(Into::into),
         }
     }
 }

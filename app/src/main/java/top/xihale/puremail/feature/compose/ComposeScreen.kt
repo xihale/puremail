@@ -51,6 +51,7 @@ import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -1238,6 +1239,80 @@ fun ComposeScreen(
                             )
                         },
                     )
+
+                    // Non-blocking Reply-To redirect notice when REPLY/REPLY_ALL prefills a different Reply-To address
+                    AnimatedVisibility(
+                        visible = state.replyToRedirectNotice != null,
+                        enter = PureMailMotion.expandEnter(),
+                        exit = PureMailMotion.shrinkExit(),
+                    ) {
+                        state.replyToRedirectNotice?.let { notice ->
+                            val replyToLabel =
+                                notice.replyToAddresses
+                                    .firstOrNull()
+                                    ?.email
+                                    ?.trim()
+                                    .orEmpty()
+                            val fromLabel =
+                                notice.originalFromAddresses
+                                    .firstOrNull()
+                                    ?.email
+                                    ?.trim()
+                                    .orEmpty()
+                            if (replyToLabel.isNotEmpty() && fromLabel.isNotEmpty()) {
+                                Surface(
+                                    shape = StationeryIconBadgeShape,
+                                    color = MaterialTheme.colorScheme.errorContainer,
+                                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier =
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 4.dp),
+                                ) {
+                                    Row(
+                                        modifier =
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Warning,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.error,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                        Text(
+                                            text =
+                                                stringResource(
+                                                    R.string.compose_reply_to_redirect_notice,
+                                                    replyToLabel,
+                                                    fromLabel,
+                                                ),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onErrorContainer,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        TextButton(
+                                            onClick = { viewModel.switchReplyRecipientsToOriginalFrom() },
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                            modifier = Modifier.heightIn(min = 32.dp),
+                                        ) {
+                                            Text(
+                                                text = stringResource(R.string.compose_reply_to_use_from),
+                                                style =
+                                                    MaterialTheme.typography.labelMedium.copy(
+                                                        fontWeight = FontWeight.Medium,
+                                                    ),
+                                                color = MaterialTheme.colorScheme.error,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
 
                     // Collapsible Cc & Bcc rows
                     AnimatedVisibility(

@@ -417,6 +417,15 @@ fun MessageFileScreen(
                                             }
                                         }
 
+                                        val effectiveSenderAuth = saved.senderAuth ?: saved.body.senderAuth
+                                        val isReplyToMismatch =
+                                            hasReplyToMismatch(
+                                                from = saved.from,
+                                                replyTo = saved.replyTo,
+                                                listId = saved.listId,
+                                            )
+                                        val isSenderAuthFailed = hasSenderAuthFailure(effectiveSenderAuth)
+
                                         AnimatedVisibility(
                                             visible = showRecipients,
                                             enter = PureMailMotion.expandEnter(),
@@ -439,6 +448,12 @@ fun MessageFileScreen(
                                                         label = stringResource(R.string.thread_header_from),
                                                         value = formatAddressList(saved.from).ifBlank { unknownSender },
                                                     )
+                                                    if (saved.replyTo.isNotEmpty()) {
+                                                        ReplyToHeaderRow(
+                                                            replyTo = saved.replyTo,
+                                                            isMismatch = isReplyToMismatch,
+                                                        )
+                                                    }
                                                     if (saved.to.isNotEmpty()) {
                                                         HeaderDetailRow(
                                                             label = stringResource(R.string.thread_header_to),
@@ -464,8 +479,22 @@ fun MessageFileScreen(
                                                             tabular = true,
                                                         )
                                                     }
+                                                    if (effectiveSenderAuth != null) {
+                                                        SenderAuthHeaderRows(senderAuth = effectiveSenderAuth)
+                                                    }
                                                 }
                                             }
+                                        }
+
+                                        if (isSenderAuthFailed || isReplyToMismatch) {
+                                            SenderSecurityWarningStrip(
+                                                from = saved.from,
+                                                replyTo = saved.replyTo,
+                                                authFailed = isSenderAuthFailed,
+                                                replyToMismatch = isReplyToMismatch,
+                                                detailsExpanded = showRecipients,
+                                                onToggleDetails = { showRecipients = !showRecipients },
+                                            )
                                         }
 
                                         if (saved.body.hasRemoteContent && !allowRemoteImages) {

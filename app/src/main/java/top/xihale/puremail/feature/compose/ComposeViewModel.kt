@@ -65,6 +65,7 @@ import top.xihale.puremail.data.TimeFormatPreference
 import top.xihale.puremail.data.buildDraftPayload
 import top.xihale.puremail.data.pruneOrphanedInlineAttachments
 import top.xihale.puremail.feature.inbox.formatFullDateTime
+import top.xihale.puremail.feature.thread.hasReplyToMismatch
 import top.xihale.puremail.navigation.RouteLaunchState
 import top.xihale.puremail.util.HtmlPlainText
 import top.xihale.puremail.util.UserFacingErrorMapper
@@ -398,6 +399,12 @@ data class ComposeImageSizeSheetState(
 )
 
 @Immutable
+data class ReplyToRedirectNotice(
+    val replyToAddresses: List<Address>,
+    val originalFromAddresses: List<Address>,
+)
+
+@Immutable
 data class ComposeUiState(
     val mode: ComposeMode = ComposeMode.NEW,
     val accounts: List<Account> = emptyList(),
@@ -405,6 +412,7 @@ data class ComposeUiState(
     val availableFromIdentities: List<Address> = emptyList(),
     val selectedFrom: Address? = null,
     val replyTo: Address? = null,
+    val replyToRedirectNotice: ReplyToRedirectNotice? = null,
     val to: List<Address> = emptyList(),
     val cc: List<Address> = emptyList(),
     val bcc: List<Address> = emptyList(),
@@ -1012,6 +1020,7 @@ class ComposeViewModel(
             var draftSignature = ""
             var draftSignaturePlacement: SignaturePlacement? = null
             var draftReplyTo: Address? = null
+            var replyToRedirectNotice: ReplyToRedirectNotice? = null
             var draftIncludeFooter = false
             var inReplyToId: String? = if (initialParams.restoreExactPrefill) initialParams.replyToEmailId else null
             var draftEmailId: String? = initialParams.draftEmailId
@@ -1152,6 +1161,20 @@ class ComposeViewModel(
                                 toList =
                                     (refEmail.replyTo.ifEmpty { refEmail.from })
                                         .distinctBy { it.email.lowercase() }
+                                if (
+                                    hasReplyToMismatch(
+                                        from = refEmail.from,
+                                        replyTo = refEmail.replyTo,
+                                        listId = refEmail.listId,
+                                        streamKey = refEmail.streamKey,
+                                    )
+                                ) {
+                                    replyToRedirectNotice =
+                                        ReplyToRedirectNotice(
+                                            replyToAddresses = toList,
+                                            originalFromAddresses = refEmail.from.distinctBy { it.email.lowercase() },
+                                        )
+                                }
                                 subject = prefixSubject(refEmail.subject.orEmpty(), "Re:")
                                 quotedText =
                                     buildQuotedBlock(
@@ -1167,6 +1190,20 @@ class ComposeViewModel(
                                 inReplyToId = refEmail.id
                                 val primaryTo = refEmail.replyTo.ifEmpty { refEmail.from }
                                 toList = primaryTo.distinctBy { it.email.lowercase() }
+                                if (
+                                    hasReplyToMismatch(
+                                        from = refEmail.from,
+                                        replyTo = refEmail.replyTo,
+                                        listId = refEmail.listId,
+                                        streamKey = refEmail.streamKey,
+                                    )
+                                ) {
+                                    replyToRedirectNotice =
+                                        ReplyToRedirectNotice(
+                                            replyToAddresses = toList,
+                                            originalFromAddresses = refEmail.from.distinctBy { it.email.lowercase() },
+                                        )
+                                }
                                 val toEmails = toList.map { it.email.lowercase() }.toSet()
                                 ccList =
                                     (refEmail.to + refEmail.cc)
@@ -1353,6 +1390,7 @@ class ComposeViewModel(
                     availableFromIdentities = fromIdentities,
                     selectedFrom = selectedFrom,
                     replyTo = resolvedReplyTo,
+                    replyToRedirectNotice = replyToRedirectNotice,
                     to = toList,
                     cc = ccList,
                     bcc = bccList,
@@ -1854,6 +1892,36 @@ class ComposeViewModel(
             }
         }
         onDraftContentMutated()
+    }
+
+    fun switchReplyRecipientsToOriginalFrom() {
+        var switched = false
+        _uiState.update { state ->
+            val notice = state.replyToRedirectNotice ?: return@update state
+            val nextTo = notice.originalFromAddresses.distinctBy { it.email.lowercase() }
+            if (nextTo.isEmpty()) {
+                return@update state.copy(replyToRedirectNotice = null)
+            }
+            val nextToEmails = nextTo.map { it.email.lowercase() }.toSet()
+            val nextCc = state.cc.filterNot { it.email.lowercase() in nextToEmails }
+            switched = true
+            state.copy(
+                to = nextTo,
+                cc = nextCc,
+                replyToRedirectNotice = null,
+                hasUnsavedChanges = true,
+                draftSaveStatus = clearedDraftSaveStatus(state.draftSaveStatus),
+            )
+        }
+        if (switched) {
+            onDraftContentMutated()
+        }
+    }
+
+    fun dismissReplyToRedirectNotice() {
+        _uiState.update { state ->
+            if (state.replyToRedirectNotice == null) state else state.copy(replyToRedirectNotice = null)
+        }
     }
 
     fun moveRecipient(
