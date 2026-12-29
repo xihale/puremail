@@ -11,7 +11,7 @@ use rusqlite::{OptionalExtension, ToSql, Transaction, params, params_from_iter};
 use serde::Deserialize;
 
 use crate::categories::THREAD_CATEGORY;
-use crate::{SCOPED_EMAIL_COLUMNS, StorageResult, Store, email_from_row, placeholders};
+use crate::{SCOPED_EMAIL_COLUMNS, StorageResult, Store, WriteTx, email_from_row, placeholders};
 
 const NO_MAILBOX: i64 = -1;
 const MAX_THREAD_ATTACHMENT_PREVIEWS: usize = 10;
@@ -80,10 +80,11 @@ fn refresh_thread_upsert_sql(id_list: &str, now_param_idx: usize) -> String {
     format!(
         "WITH thread_messages AS (
            SELECT em.mailbox_id, e.thread_id, e.account_id, COALESCE(m.role = 'inbox', 0) AS unified,
-             e.id, e.received_at, em.is_seen, em.is_flagged, em.is_pinned, e.has_attachment, e.category,
+             e.id, e.received_at, em.is_seen, em.is_flagged, em.is_pinned, t.is_muted, e.has_attachment, e.category,
              e.bypass_signals, em.is_answered, r.remind_at, r.surfaced_at, r.kind AS reminder_kind,
              ROW_NUMBER() OVER (PARTITION BY em.mailbox_id, e.thread_id ORDER BY e.received_at DESC, e.id DESC) AS rn
            FROM email e
+           JOIN thread t ON t.id = e.thread_id
            JOIN email_mailbox em ON em.email_id = e.id
            JOIN mailbox m ON m.id = em.mailbox_id
            LEFT JOIN reminder r ON r.email_id = e.id
@@ -91,12 +92,13 @@ fn refresh_thread_upsert_sql(id_list: &str, now_param_idx: usize) -> String {
          )
          INSERT INTO mailbox_thread (mailbox_id, thread_id, account_id, unified, latest_email_id,
            last_received_at, message_count, unread_count, is_flagged, is_pinned, pinned_at,
-           has_attachment, category, remind_at, reminded, reminder_kind, bypass_signals)
+           is_muted, has_attachment, category, remind_at, reminded, reminder_kind, bypass_signals)
          SELECT e.mailbox_id, e.thread_id, e.account_id, e.unified,
            MAX(CASE WHEN e.rn = 1 THEN e.id END),
            max(MAX(e.received_at), COALESCE(MAX(CASE WHEN e.surfaced_at IS NOT NULL THEN e.remind_at END), 0)),
            COUNT(*), SUM(1 - e.is_seen), SUM(e.is_flagged) > 0, SUM(e.is_pinned) > 0,
            CASE WHEN SUM(e.is_pinned) > 0 THEN ?{now_param_idx} ELSE NULL END,
+           MAX(e.is_muted) > 0,
            SUM(e.has_attachment) > 0,
            {THREAD_CATEGORY},
            MIN(CASE WHEN e.surfaced_at IS NULL THEN e.remind_at END),
@@ -124,6 +126,7 @@ fn refresh_thread_upsert_sql(id_list: &str, now_param_idx: usize) -> String {
              WHEN excluded.is_pinned != 0 THEN COALESCE(mailbox_thread.pinned_at, excluded.pinned_at)
              ELSE NULL
            END,
+           is_muted = excluded.is_muted,
            has_attachment = excluded.has_attachment,
            category = excluded.category,
            remind_at = excluded.remind_at,
@@ -174,9 +177,10 @@ fn project_surfaced_follow_ups_to_inbox(
         let insert_sql = format!(
             "WITH thread_emails AS (
                SELECT e.thread_id, e.account_id, e.id, e.received_at, e.is_seen, e.is_flagged,
-                 e.has_attachment, e.category, e.bypass_signals, e.is_answered,
+                 t.is_muted, e.has_attachment, e.category, e.bypass_signals, e.is_answered,
                  ROW_NUMBER() OVER (ORDER BY e.received_at DESC, e.id DESC) AS rn
                FROM email e
+               JOIN thread t ON t.id = e.thread_id
                WHERE e.thread_id = ?2
                  AND EXISTS (
                    SELECT 1 FROM email_mailbox xm JOIN mailbox m ON m.id = xm.mailbox_id
@@ -185,12 +189,12 @@ fn project_surfaced_follow_ups_to_inbox(
                  )
              )
              INSERT INTO mailbox_thread (mailbox_id, thread_id, account_id, unified, latest_email_id,
-               last_received_at, message_count, unread_count, is_flagged, has_attachment, category,
+               last_received_at, message_count, unread_count, is_flagged, is_muted, has_attachment, category,
                remind_at, reminded, reminder_kind, bypass_signals)
              SELECT ?1, e.thread_id, e.account_id, 1,
                MAX(CASE WHEN e.rn = 1 THEN e.id END),
                max(MAX(e.received_at), ?3),
-               COUNT(*), SUM(1 - e.is_seen), SUM(e.is_flagged) > 0, SUM(e.has_attachment) > 0,
+               COUNT(*), SUM(1 - e.is_seen), SUM(e.is_flagged) > 0, MAX(e.is_muted) > 0, SUM(e.has_attachment) > 0,
                {THREAD_CATEGORY},
                NULL,
                1,
@@ -274,6 +278,7 @@ fn parse_cursor(scope: ThreadScope, cursor: Option<&str>) -> (i64, i64) {
         | ThreadScope::UnifiedSent
         | ThreadScope::UnifiedDrafts
         | ThreadScope::UnifiedAllMail
+        | ThreadScope::Muted
         | ThreadScope::Mailbox(_) => (i64::MAX, i64::MAX),
     };
     cursor
@@ -309,17 +314,18 @@ fn thread_summary_from_row(
         is_flagged: row.get(offset + 4)?,
         is_pinned: row.get(offset + 5)?,
         pinned_at: row.get(offset + 6)?,
-        has_attachment: row.get(offset + 7)?,
+        is_muted: row.get(offset + 7)?,
+        has_attachment: row.get(offset + 8)?,
         attachments: Vec::new(),
-        last_received_at: row.get(offset + 8)?,
-        category: Category::from_code(row.get(offset + 9)?),
-        remind_at: row.get(offset + 10)?,
-        reminded: row.get(offset + 11)?,
+        last_received_at: row.get(offset + 9)?,
+        category: Category::from_code(row.get(offset + 10)?),
+        remind_at: row.get(offset + 11)?,
+        reminded: row.get(offset + 12)?,
         reminder_kind: row
-            .get::<_, Option<String>>(offset + 12)?
+            .get::<_, Option<String>>(offset + 13)?
             .as_deref()
             .and_then(ReminderKind::parse),
-        bypass_signals: BypassSignals::from_bits(row.get(offset + 13)?),
+        bypass_signals: BypassSignals::from_bits(row.get(offset + 14)?),
         latest,
     })
 }
@@ -346,12 +352,16 @@ fn scope_requires_mailbox_join(scope: ThreadScope) -> bool {
             | ThreadScope::UnifiedSent
             | ThreadScope::UnifiedDrafts
             | ThreadScope::UnifiedAllMail
+            | ThreadScope::Muted
     )
 }
 
 fn scope_predicate(scope: ThreadScope) -> (&'static str, i64) {
     match scope {
-        ThreadScope::Unified => ("mt.unified = 1 AND mt.remind_at IS NULL", 0),
+        ThreadScope::Unified => (
+            "mt.unified = 1 AND mt.remind_at IS NULL AND mt.is_muted = 0",
+            0,
+        ),
         ThreadScope::UnifiedStarred => (
             "mt.is_flagged = 1 AND (m.role IS NULL OR m.role NOT IN ('trash', 'junk')) AND mt.rowid = (SELECT mt2.rowid FROM mailbox_thread mt2 JOIN mailbox m2 ON m2.id = mt2.mailbox_id WHERE mt2.thread_id = mt.thread_id AND mt2.is_flagged = 1 AND (m2.role IS NULL OR m2.role NOT IN ('trash', 'junk')) ORDER BY mt2.unified DESC, mt2.last_received_at DESC, mt2.rowid DESC LIMIT 1)",
             0,
@@ -369,11 +379,15 @@ fn scope_predicate(scope: ThreadScope) -> (&'static str, i64) {
             0,
         ),
         ThreadScope::Mailbox(mailbox_id) => (
-            "mt.mailbox_id = ?1 AND (mt.unified = 0 OR mt.remind_at IS NULL)",
+            "mt.mailbox_id = ?1 AND (mt.unified = 0 OR (mt.remind_at IS NULL AND mt.is_muted = 0))",
             mailbox_id,
         ),
         ThreadScope::Snoozed => (
             "mt.remind_at IS NOT NULL AND mt.rowid = (SELECT mt2.rowid FROM mailbox_thread mt2 WHERE mt2.thread_id = mt.thread_id AND mt2.remind_at IS NOT NULL ORDER BY mt2.unified DESC, mt2.rowid ASC LIMIT 1)",
+            0,
+        ),
+        ThreadScope::Muted => (
+            "mt.is_muted = 1 AND (m.role IS NULL OR m.role NOT IN ('trash', 'junk')) AND mt.rowid = (SELECT mt2.rowid FROM mailbox_thread mt2 JOIN mailbox m2 ON m2.id = mt2.mailbox_id WHERE mt2.thread_id = mt.thread_id AND mt2.is_muted = 1 AND (m2.role IS NULL OR m2.role NOT IN ('trash', 'junk')) ORDER BY mt2.unified DESC, mt2.last_received_at DESC, mt2.rowid DESC LIMIT 1)",
             0,
         ),
     }
@@ -390,6 +404,7 @@ fn cursor_and_order(scope: ThreadScope) -> (&'static str, &'static str) {
         | ThreadScope::UnifiedSent
         | ThreadScope::UnifiedDrafts
         | ThreadScope::UnifiedAllMail
+        | ThreadScope::Muted
         | ThreadScope::Mailbox(_) => (
             "(mt.last_received_at < ?2 OR (mt.last_received_at = ?2 AND mt.rowid < ?3))",
             "ORDER BY mt.last_received_at DESC, mt.rowid DESC",
@@ -475,11 +490,14 @@ fn filter_sql(filter: &ThreadFilter, values: &mut Vec<Box<dyn ToSql>>) -> String
 const UNTHREADED_EFFECTIVE_TS: &str =
     "max(e.received_at, COALESCE(CASE WHEN r.surfaced_at IS NOT NULL THEN r.remind_at END, 0))";
 const UNTHREADED_PINNED_AT: &str = "CASE WHEN em.is_pinned != 0 THEN COALESCE((SELECT mt_pin.pinned_at FROM mailbox_thread mt_pin WHERE mt_pin.mailbox_id = em.mailbox_id AND mt_pin.thread_id = e.thread_id), e.received_at) ELSE NULL END";
+const UNTHREADED_MUTED_STATE: &str = "(SELECT mt_muted.is_muted FROM mailbox_thread mt_muted WHERE mt_muted.mailbox_id = em.mailbox_id AND mt_muted.thread_id = e.thread_id)";
 
 fn unthreaded_scope_predicate(scope: ThreadScope) -> (&'static str, i64) {
     match scope {
         ThreadScope::Unified => (
-            "m.role = 'inbox' AND (r.email_id IS NULL OR r.surfaced_at IS NOT NULL)",
+            "m.role = 'inbox' AND (r.email_id IS NULL OR r.surfaced_at IS NOT NULL) AND \
+             (SELECT mt_muted.is_muted FROM mailbox_thread mt_muted \
+              WHERE mt_muted.mailbox_id = em.mailbox_id AND mt_muted.thread_id = e.thread_id) = 0",
             0,
         ),
         ThreadScope::UnifiedStarred => (
@@ -499,11 +517,19 @@ fn unthreaded_scope_predicate(scope: ThreadScope) -> (&'static str, i64) {
             0,
         ),
         ThreadScope::Mailbox(mailbox_id) => (
-            "em.mailbox_id = ?1 AND (COALESCE(m.role = 'inbox', 0) = 0 OR r.email_id IS NULL OR r.surfaced_at IS NOT NULL)",
+            "em.mailbox_id = ?1 AND (COALESCE(m.role = 'inbox', 0) = 0 OR r.email_id IS NULL OR r.surfaced_at IS NOT NULL) AND \
+             (SELECT mt_muted2.is_muted FROM mailbox_thread mt_muted2 \
+              WHERE mt_muted2.mailbox_id = em.mailbox_id AND mt_muted2.thread_id = e.thread_id) = 0",
             mailbox_id,
         ),
         ThreadScope::Snoozed => (
             "r.email_id IS NOT NULL AND r.surfaced_at IS NULL AND em.mailbox_id = (SELECT em2.mailbox_id FROM email_mailbox em2 JOIN mailbox m2 ON m2.id = em2.mailbox_id WHERE em2.email_id = em.email_id ORDER BY COALESCE(m2.role = 'inbox', 0) DESC, em2.mailbox_id ASC LIMIT 1)",
+            0,
+        ),
+        ThreadScope::Muted => (
+            "(SELECT mt_muted3.is_muted FROM mailbox_thread mt_muted3 \
+              WHERE mt_muted3.mailbox_id = em.mailbox_id AND mt_muted3.thread_id = e.thread_id) = 1 \
+             AND (m.role IS NULL OR m.role NOT IN ('trash', 'junk'))",
             0,
         ),
     }
@@ -520,6 +546,7 @@ fn unthreaded_cursor_and_order(scope: ThreadScope) -> (String, String) {
         | ThreadScope::UnifiedSent
         | ThreadScope::UnifiedDrafts
         | ThreadScope::UnifiedAllMail
+        | ThreadScope::Muted
         | ThreadScope::Mailbox(_) => (
             format!(
                 "({UNTHREADED_EFFECTIVE_TS} < ?2 OR ({UNTHREADED_EFFECTIVE_TS} = ?2 AND e.id < ?3))"
@@ -637,7 +664,7 @@ fn build_unthreaded_list_query(
     };
     let sql = format!(
         "SELECT e.id, e.thread_id, em.mailbox_id, 1, (1 - em.is_seen), em.is_flagged,
-           em.is_pinned, {UNTHREADED_PINNED_AT}, e.has_attachment, {UNTHREADED_EFFECTIVE_TS},
+           em.is_pinned, {UNTHREADED_PINNED_AT}, {UNTHREADED_MUTED_STATE}, e.has_attachment, {UNTHREADED_EFFECTIVE_TS},
            COALESCE(e.category, 0),
            CASE WHEN r.surfaced_at IS NULL THEN r.remind_at ELSE NULL END,
            CASE WHEN r.surfaced_at IS NOT NULL AND (r.kind = 'follow_up' OR em.is_seen = 0) THEN 1 ELSE 0 END,
@@ -706,7 +733,7 @@ fn build_thread_list_query(
     };
     let sql = format!(
         "SELECT mt.rowid, mt.thread_id, mt.mailbox_id, mt.message_count, mt.unread_count, mt.is_flagged,
-           mt.is_pinned, mt.pinned_at, mt.has_attachment, mt.last_received_at, mt.category, mt.remind_at,
+           mt.is_pinned, mt.pinned_at, mt.is_muted, mt.has_attachment, mt.last_received_at, mt.category, mt.remind_at,
            mt.reminded, mt.reminder_kind, mt.bypass_signals, {extra_projection}{SCOPED_EMAIL_COLUMNS}
          FROM mailbox_thread mt{mailbox_join_sql}
          JOIN email e ON e.id = mt.latest_email_id
@@ -775,7 +802,8 @@ fn unread_categories_query(
         | ThreadScope::UnifiedSent
         | ThreadScope::UnifiedDrafts
         | ThreadScope::UnifiedAllMail
-        | ThreadScope::Snoozed => Vec::new(),
+        | ThreadScope::Snoozed
+        | ThreadScope::Muted => Vec::new(),
     };
     let mailbox_join_sql = if scope_requires_mailbox_join(scope) {
         " JOIN mailbox m ON m.id = mt.mailbox_id"
@@ -921,7 +949,7 @@ impl Store {
                 statement
                     .query_map(params_from_iter(values.iter()), |row| {
                         let row_id: i64 = row.get(0)?;
-                        let thread = thread_summary_from_row(row, 1, 15)?;
+                        let thread = thread_summary_from_row(row, 1, 16)?;
                         let cursor_key =
                             cursor_key_for_scope(scope, thread.last_received_at, thread.remind_at);
                         last_position = Some((cursor_key, row_id));
@@ -976,7 +1004,8 @@ impl Store {
                 | ThreadScope::UnifiedSent
                 | ThreadScope::UnifiedDrafts
                 | ThreadScope::UnifiedAllMail
-                | ThreadScope::Snoozed => Vec::new(),
+                | ThreadScope::Snoozed
+                | ThreadScope::Muted => Vec::new(),
             };
             let category_sql = match category {
                 Some(category) => {
@@ -989,7 +1018,7 @@ impl Store {
             let filter_sql = unthreaded_filter_sql(filter, &mut values);
             let sql = format!(
                 "SELECT e.thread_id, em.mailbox_id, 1, (1 - em.is_seen), em.is_flagged,
-                   em.is_pinned, {UNTHREADED_PINNED_AT} AS pinned_at, e.has_attachment,
+                   em.is_pinned, {UNTHREADED_PINNED_AT} AS pinned_at, {UNTHREADED_MUTED_STATE}, e.has_attachment,
                    {UNTHREADED_EFFECTIVE_TS}, COALESCE(e.category, 0),
                    CASE WHEN r.surfaced_at IS NULL THEN r.remind_at ELSE NULL END,
                    CASE WHEN r.surfaced_at IS NOT NULL AND (r.kind = 'follow_up' OR em.is_seen = 0) THEN 1 ELSE 0 END,
@@ -1015,7 +1044,7 @@ impl Store {
                 with_filtered_statement(&connection, filter, &sql, |statement| {
                     statement
                         .query_map(params_from_iter(values.iter()), |row| {
-                            thread_summary_from_row(row, 0, 14)
+                            thread_summary_from_row(row, 0, 15)
                         })
                         .storage()?
                         .collect::<rusqlite::Result<_>>()
@@ -1032,7 +1061,8 @@ impl Store {
             | ThreadScope::UnifiedSent
             | ThreadScope::UnifiedDrafts
             | ThreadScope::UnifiedAllMail
-            | ThreadScope::Snoozed => Vec::new(),
+            | ThreadScope::Snoozed
+            | ThreadScope::Muted => Vec::new(),
         };
         let category_sql = match category {
             Some(category) => {
@@ -1045,7 +1075,7 @@ impl Store {
         let filter_sql = filter_sql(filter, &mut values);
         let sql = format!(
             "SELECT mt.thread_id, mt.mailbox_id, mt.message_count, mt.unread_count, mt.is_flagged,
-               mt.is_pinned, mt.pinned_at, mt.has_attachment, mt.last_received_at, mt.category,
+               mt.is_pinned, mt.pinned_at, mt.is_muted, mt.has_attachment, mt.last_received_at, mt.category,
                mt.remind_at, mt.reminded, mt.reminder_kind, mt.bypass_signals, {SCOPED_EMAIL_COLUMNS}
              FROM mailbox_thread mt
              JOIN email e ON e.id = mt.latest_email_id
@@ -1061,7 +1091,7 @@ impl Store {
             with_filtered_statement(&connection, filter, &sql, |statement| {
                 statement
                     .query_map(params_from_iter(values.iter()), |row| {
-                        thread_summary_from_row(row, 0, 14)
+                        thread_summary_from_row(row, 0, 15)
                     })
                     .storage()?
                     .collect::<rusqlite::Result<_>>()
@@ -1084,6 +1114,77 @@ impl Store {
             .storage()?
             .query_row([], |row| row.get(0))
             .storage()
+    }
+
+    pub fn muted_thread_count(&self) -> Result<u32> {
+        let connection = self.read();
+        connection
+            .prepare_cached(
+                "SELECT COUNT(DISTINCT mt.thread_id)
+                 FROM mailbox_thread mt
+                 JOIN mailbox m ON m.id = mt.mailbox_id
+                 WHERE mt.is_muted = 1
+                   AND (m.role IS NULL OR m.role NOT IN ('trash', 'junk'))",
+            )
+            .storage()?
+            .query_row([], |row| row.get(0))
+            .storage()
+    }
+
+    pub fn thread_is_muted(&self, thread_id: i64) -> Result<bool> {
+        let connection = self.read();
+        connection
+            .prepare_cached("SELECT is_muted FROM thread WHERE id = ?1")
+            .storage()?
+            .query_row([thread_id], |row| row.get::<_, bool>(0))
+            .optional()
+            .storage()
+            .map(|value| value.unwrap_or(false))
+    }
+
+    pub fn set_threads_muted(
+        &self,
+        thread_ids: &[i64],
+        muted: bool,
+        muted_at: Option<i64>,
+    ) -> Result<Vec<i64>> {
+        self.write_tx(|tx| tx.set_threads_muted(thread_ids, muted, muted_at))
+    }
+
+    pub fn muted_inbox_uids(&self, mailbox_id: i64, uids: &[u32]) -> Result<Vec<(u32, i64, i64)>> {
+        if uids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let connection = self.read();
+        let mut results = Vec::new();
+        for chunk in uids.chunks(THREAD_LOOKUP_CHUNK_SIZE) {
+            let mut values: Vec<Box<dyn ToSql>> = Vec::with_capacity(chunk.len() + 1);
+            values.push(Box::new(mailbox_id));
+            let in_list = bound_list(chunk, &mut values);
+            let sql = format!(
+                "SELECT em.uid, em.email_id, e.thread_id
+                 FROM email_mailbox em
+                 JOIN email e ON e.id = em.email_id
+                 JOIN thread t ON t.id = e.thread_id
+                 WHERE em.mailbox_id = ?1
+                   AND em.uid IN ({in_list})
+                   AND t.is_muted = 1"
+            );
+            let mut statement = connection.prepare(&sql).storage()?;
+            let rows = statement
+                .query_map(params_from_iter(values.iter()), |row| {
+                    Ok((
+                        row.get::<_, u32>(0)?,
+                        row.get::<_, i64>(1)?,
+                        row.get::<_, i64>(2)?,
+                    ))
+                })
+                .storage()?;
+            for row in rows {
+                results.push(row.storage()?);
+            }
+        }
+        Ok(results)
     }
 
     pub fn thread_summaries_by_ids(
@@ -1124,7 +1225,7 @@ impl Store {
             };
             let sql = format!(
                 "SELECT mt.thread_id, mt.mailbox_id, mt.message_count, mt.unread_count, mt.is_flagged,
-                   mt.is_pinned, mt.pinned_at, mt.has_attachment, mt.last_received_at, mt.category,
+                   mt.is_pinned, mt.pinned_at, mt.is_muted, mt.has_attachment, mt.last_received_at, mt.category,
                    mt.remind_at, mt.reminded, mt.reminder_kind, mt.bypass_signals, mt.unified, {SCOPED_EMAIL_COLUMNS}
                  FROM mailbox_thread mt
                  JOIN mailbox m ON m.id = mt.mailbox_id
@@ -1137,8 +1238,8 @@ impl Store {
             let mut statement = connection.prepare(&sql).storage()?;
             let rows = statement
                 .query_map(params_from_iter(values.iter()), |row| {
-                    let unified: bool = row.get(14)?;
-                    let summary = thread_summary_from_row(row, 0, 15)?;
+                    let unified: bool = row.get(15)?;
+                    let summary = thread_summary_from_row(row, 0, 16)?;
                     Ok((unified, summary))
                 })
                 .storage()?;
@@ -1272,9 +1373,9 @@ impl Store {
                 statement
                     .query_map(params_from_iter(values.iter()), |row| {
                         let row_id: i64 = row.get(0)?;
-                        let signals_bits: i64 = row.get(15)?;
-                        let list_id: Option<String> = row.get(16)?;
-                        let thread = thread_summary_from_row(row, 1, 17)?;
+                        let signals_bits: i64 = row.get(16)?;
+                        let list_id: Option<String> = row.get(17)?;
+                        let thread = thread_summary_from_row(row, 1, 18)?;
                         let cursor_key =
                             cursor_key_for_scope(scope, thread.last_received_at, thread.remind_at);
                         Ok(RawBurstEntry {
@@ -1742,7 +1843,7 @@ fn get_burst_bundle_sql(category: Option<Category>) -> String {
              AND e.stream_key = ?3
          )
          SELECT mt.thread_id, mt.mailbox_id, mt.message_count, mt.unread_count, mt.is_flagged,
-           mt.is_pinned, mt.pinned_at, mt.has_attachment, mt.last_received_at, mt.category,
+           mt.is_pinned, mt.pinned_at, mt.is_muted, mt.has_attachment, mt.last_received_at, mt.category,
            mt.remind_at, mt.reminded, mt.reminder_kind, mt.bypass_signals, COALESCE(e.signals, 0), e.list_id, {SCOPED_EMAIL_COLUMNS}
          FROM candidate_threads ct
          CROSS JOIN mailbox_thread mt
@@ -1763,7 +1864,7 @@ fn get_burst_bundle_legacy_fallback_sql(category: Option<Category>) -> String {
     let category_sql = burst_category_sql(category, 4);
     format!(
         "SELECT mt.thread_id, mt.mailbox_id, mt.message_count, mt.unread_count, mt.is_flagged,
-           mt.is_pinned, mt.pinned_at, mt.has_attachment, mt.last_received_at, mt.category,
+           mt.is_pinned, mt.pinned_at, mt.is_muted, mt.has_attachment, mt.last_received_at, mt.category,
            mt.remind_at, mt.reminded, mt.reminder_kind, mt.bypass_signals, COALESCE(e.signals, 0), e.list_id, {SCOPED_EMAIL_COLUMNS}
          FROM mailbox_thread mt
          JOIN email e ON e.id = mt.latest_email_id
@@ -1814,15 +1915,130 @@ fn has_legacy_null_stream_key_rows(
 }
 
 fn map_raw_burst_entry(row: &rusqlite::Row<'_>) -> rusqlite::Result<RawBurstEntry> {
-    let signals_bits: i64 = row.get(14)?;
-    let list_id: Option<String> = row.get(15)?;
-    let thread = thread_summary_from_row(row, 0, 16)?;
+    let signals_bits: i64 = row.get(15)?;
+    let list_id: Option<String> = row.get(16)?;
+    let thread = thread_summary_from_row(row, 0, 17)?;
     Ok(RawBurstEntry {
         cursor_pos: (0, 0),
         thread,
         signals: SendingSignals::from_bits(signals_bits),
         list_id,
     })
+}
+
+impl WriteTx<'_> {
+    pub fn set_threads_muted(
+        &mut self,
+        thread_ids: &[i64],
+        muted: bool,
+        muted_at: Option<i64>,
+    ) -> Result<Vec<i64>> {
+        if thread_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let muted_flag: i64 = if muted { 1 } else { 0 };
+        let muted_ts: Option<i64> = if muted { muted_at } else { None };
+        let mut changed_mailboxes = HashSet::new();
+        for chunk in thread_ids.chunks(THREAD_LOOKUP_CHUNK_SIZE) {
+            let mut update_values: Vec<Box<dyn ToSql>> = Vec::with_capacity(chunk.len() + 2);
+            update_values.push(Box::new(muted_flag));
+            update_values.push(Box::new(muted_ts));
+            let in_list = bound_list(chunk, &mut update_values);
+            self.transaction
+                .prepare(&format!(
+                    "UPDATE thread SET is_muted = ?1, muted_at = ?2 WHERE id IN ({in_list})"
+                ))
+                .storage()?
+                .execute(params_from_iter(update_values.iter()))
+                .storage()?;
+
+            let mut mt_values: Vec<Box<dyn ToSql>> = Vec::with_capacity(chunk.len() + 1);
+            mt_values.push(Box::new(muted_flag));
+            let mt_in_list = bound_list(chunk, &mut mt_values);
+            self.transaction
+                .prepare(&format!(
+                    "UPDATE mailbox_thread SET is_muted = ?1 WHERE thread_id IN ({mt_in_list})"
+                ))
+                .storage()?
+                .execute(params_from_iter(mt_values.iter()))
+                .storage()?;
+
+            let mut lookup_values: Vec<Box<dyn ToSql>> = Vec::with_capacity(chunk.len());
+            let lookup_in = bound_list(chunk, &mut lookup_values);
+            let mut stmt = self
+                .transaction
+                .prepare(&format!(
+                    "SELECT DISTINCT mailbox_id FROM mailbox_thread WHERE thread_id IN ({lookup_in})"
+                ))
+                .storage()?;
+            let rows = stmt
+                .query_map(params_from_iter(lookup_values.iter()), |row| {
+                    row.get::<_, i64>(0)
+                })
+                .storage()?;
+            for row in rows {
+                changed_mailboxes.insert(row.storage()?);
+            }
+        }
+        Ok(changed_mailboxes.into_iter().collect())
+    }
+
+    pub fn unmute_threads_for_emails(&mut self, email_ids: &[i64]) -> Result<Vec<i64>> {
+        if email_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut muted_thread_ids = HashSet::new();
+        for chunk in email_ids.chunks(THREAD_LOOKUP_CHUNK_SIZE) {
+            let mut values: Vec<Box<dyn ToSql>> = Vec::with_capacity(chunk.len());
+            let in_list = bound_list(chunk, &mut values);
+            let mut stmt = self
+                .transaction
+                .prepare(&format!(
+                    "SELECT DISTINCT e.thread_id
+                     FROM email e
+                     JOIN thread t ON t.id = e.thread_id
+                     WHERE e.id IN ({in_list}) AND t.is_muted = 1"
+                ))
+                .storage()?;
+            let rows = stmt
+                .query_map(params_from_iter(values.iter()), |row| row.get::<_, i64>(0))
+                .storage()?;
+            for row in rows {
+                muted_thread_ids.insert(row.storage()?);
+            }
+        }
+        if muted_thread_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let ids: Vec<i64> = muted_thread_ids.into_iter().collect();
+        self.set_threads_muted(&ids, false, None)
+    }
+
+    pub fn thread_account_id(&self, thread_id: i64) -> Result<Option<String>> {
+        self.transaction
+            .prepare_cached("SELECT account_id FROM thread WHERE id = ?1")
+            .storage()?
+            .query_row([thread_id], |row| row.get(0))
+            .optional()
+            .storage()
+    }
+
+    pub fn thread_email_ids(&self, mailbox_id: i64, thread_id: i64) -> Result<Vec<i64>> {
+        let mut statement = self
+            .transaction
+            .prepare_cached(
+                "SELECT em.email_id
+                 FROM email_mailbox em
+                 JOIN email e ON e.id = em.email_id
+                 WHERE em.mailbox_id = ?1 AND e.thread_id = ?2",
+            )
+            .storage()?;
+        statement
+            .query_map(params![mailbox_id, thread_id], |row| row.get(0))
+            .storage()?
+            .collect::<rusqlite::Result<_>>()
+            .storage()
+    }
 }
 
 fn resolve_burst_bundle_from_entries(

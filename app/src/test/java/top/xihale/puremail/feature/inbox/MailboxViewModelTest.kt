@@ -2640,4 +2640,58 @@ class MailboxViewModelTest {
 
             categoriesCollector.cancel()
         }
+
+    @Test
+    fun swipeMuteAndBulkToggleMuteUpdateMutedScopeAndUndo() =
+        runTest {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settings = InMemorySettingsRepository()
+            val undoManager = UndoManager(scope = backgroundScope, defaultHoldMs = 5_000L)
+            val repo =
+                MailRepository(
+                    gateway = gateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settings,
+                    undoManager = undoManager,
+                    scope = backgroundScope,
+                    ioDispatcher = kotlinx.coroutines.test.StandardTestDispatcher(testScheduler),
+                )
+            repo.boot()
+            val vm = MailboxViewModel(repo, settings)
+            advanceUntilIdle()
+
+            val firstThread =
+                vm.uiState.value.threads
+                    .first()
+            vm.performSwipeAction(firstThread, SwipeAction.MUTE, mutedUndoMessage = "Conversation muted")
+            advanceUntilIdle()
+
+            assertTrue(repo.threadIsMuted(firstThread.threadId))
+            assertEquals("Conversation muted", undoManager.activeEntry.value?.message)
+            assertEquals(1, repo.mutedCount.value)
+
+            // Switch to Muted scope -> shows the muted thread
+            vm.selectScope(ThreadScope.Muted)
+            advanceUntilIdle()
+            assertEquals(ThreadScope.Muted, vm.uiState.value.scope)
+            assertTrue(
+                vm.uiState.value.threads
+                    .any { it.threadId == firstThread.threadId },
+            )
+
+            // Bulk unmute from Muted scope removes it
+            val mutedRow =
+                vm.uiState.value.threads
+                    .first { it.threadId == firstThread.threadId }
+            vm.toggleSelection(mutedRow.key)
+            vm.batchToggleMute()
+            advanceUntilIdle()
+
+            assertFalse(repo.threadIsMuted(firstThread.threadId))
+            assertEquals(0, repo.mutedCount.value)
+            assertTrue(
+                vm.uiState.value.threads
+                    .none { it.threadId == firstThread.threadId },
+            )
+        }
 }

@@ -40,6 +40,7 @@ enum class SwipeAction {
     FLAG,
     PIN,
     REMIND,
+    MUTE,
     REPORT_SPAM,
     NONE,
 }
@@ -159,6 +160,7 @@ data class FilterCriteria(
             is ThreadScope.UnifiedDrafts,
             is ThreadScope.UnifiedAllMail,
             is ThreadScope.Snoozed,
+            is ThreadScope.Muted,
             -> this
         }
 

@@ -248,6 +248,15 @@ object NotificationPolicy {
             )
         }
 
+        // 1c. Muted thread guard: suppress alerts silently for replies on muted threads
+        // that did not trigger direct-address unmute during inbox sync.
+        if (message.isMuted) {
+            return NotificationDecision.SuppressSilent(
+                streamKey = streamKey,
+                reason = "thread_muted",
+            )
+        }
+
         // 2. Urgent safety escape hatch: bypass burst coalescing, digest queuing, and stream mute.
         val urgentDecision =
             evaluateUrgentEscapeHatch(

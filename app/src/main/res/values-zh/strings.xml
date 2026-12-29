@@ -436,6 +436,8 @@
     <string name="inbox_undo_moved_to_junk">已移至垃圾邮件</string>
     <string name="inbox_undo_pinned">已置顶</string>
     <string name="inbox_undo_unpinned">已取消置顶</string>
+    <string name="inbox_undo_muted">已静音会话</string>
+    <string name="inbox_undo_unmuted">已取消静音</string>
     <string name="inbox_section_pinned">已置顶</string>
     <string name="inbox_section_inbox">收件箱</string>
     <string name="inbox_cd_pinned_expanded">已展开</string>
@@ -481,6 +483,8 @@
     <string name="inbox_action_pin">置顶</string>
     <string name="inbox_action_unpin">取消置顶</string>
     <string name="inbox_action_toggle_pin">置顶 / 取消置顶</string>
+    <string name="inbox_action_mute">静音</string>
+    <string name="inbox_action_unmute">取消静音</string>
     <string name="inbox_action_toggle_flag">切换星标</string>
     <string name="inbox_action_move">移动</string>
     <string name="inbox_cd_open_drawer">打开邮箱抽屉</string>
@@ -503,6 +507,7 @@
     <string name="inbox_cd_flag">标星</string>
     <string name="inbox_cd_unflag">取消标星</string>
     <string name="inbox_swipe_remind">稍后提醒</string>
+    <string name="inbox_swipe_mute">静音</string>
     <string name="inbox_verification_code">验证码</string>
     <string name="inbox_cd_copied_code">已复制验证码</string>
     <string name="inbox_attachment_badge">附件</string>
@@ -512,6 +517,7 @@
     <!-- Mailboxes Drawer -->
     <string name="drawer_unified_inbox">统一收件箱</string>
     <string name="drawer_snoozed">稍后处理</string>
+    <string name="drawer_muted">已静音</string>
     <string name="snoozed_title">稍后处理</string>
     <string name="snoozed_scheduled_count">已安排 %1$d 封</string>
     <string name="snoozed_section_later_today">今天晚些时候</string>
@@ -526,6 +532,8 @@
     <string name="snoozed_undo_unsnoozed">已移回收件箱</string>
     <string name="snoozed_empty_title">暂无延后处理的邮件</string>
     <string name="snoozed_empty_subtitle">在收件箱中延后处理会话后，它们会暂存在这里，到时间后自动重新出现。</string>
+    <string name="muted_empty_title">暂无已静音的会话</string>
+    <string name="muted_empty_subtitle">已静音的会话会自动跳过收件箱，除非新回复直接发送给您。</string>
     <string name="snoozed_cd_reschedule">重新安排提醒时间</string>
     <string name="snoozed_cd_open_drawer">打开导航菜单</string>
     <string name="snoozed_cd_filter">筛选延后处理的邮件</string>
@@ -614,6 +622,15 @@
     <string name="thread_menu_pin">置顶</string>
     <string name="thread_menu_unpin">取消置顶</string>
     <string name="thread_error_update_pin">无法更新置顶状态</string>
+    <string name="thread_menu_mute">静音</string>
+    <string name="thread_menu_unmute">取消静音</string>
+    <string name="thread_muted_banner_text">已静音 · 后续回复将跳过收件箱</string>
+    <string name="thread_action_unmute">取消静音</string>
+    <string name="thread_unmuted_snackbar">已取消静音</string>
+    <string name="thread_action_move_to_inbox">移至收件箱</string>
+    <string name="thread_moved_to_inbox">已移至收件箱</string>
+    <string name="thread_error_mute">无法将会话静音</string>
+    <string name="thread_error_unmute">无法取消静音</string>
     <string name="thread_menu_change_category">更改分类</string>
     <string name="thread_menu_remind_me">稍后提醒</string>
     <string name="thread_menu_print_all">打印全部</string>
@@ -885,6 +902,7 @@
     <string name="settings_swipe_flag">星标 / 标记</string>
     <string name="settings_swipe_pin">置顶 / 取消置顶</string>
     <string name="settings_swipe_remind">稍后提醒</string>
+    <string name="settings_swipe_mute">静音</string>
     <string name="settings_swipe_none">无操作</string>
     <string name="settings_reading_section_navigation">会话操作</string>
     <string name="settings_reading_auto_advance">自动前进</string>
@@ -1575,6 +1593,12 @@
     </plurals>
     <plurals name="inbox_undo_unpinned_count">
         <item quantity="other">已取消置顶 %1$d 封会话</item>
+    </plurals>
+    <plurals name="inbox_undo_muted_count">
+        <item quantity="other">已静音 %1$d 封会话</item>
+    </plurals>
+    <plurals name="inbox_undo_unmuted_count">
+        <item quantity="other">已取消静音 %1$d 封会话</item>
     </plurals>
     <plurals name="inbox_undo_moved_count">
         <item quantity="other">已移动 %1$d 封会话</item>

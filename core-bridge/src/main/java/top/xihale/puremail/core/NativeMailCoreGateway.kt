@@ -336,6 +336,37 @@ class NativeMailCoreGateway private constructor(
 
     override suspend fun starredThreadCount(): Int = withIo { core.starredThreadCount().toInt() }
 
+    override suspend fun mutedThreadCount(): Int = withIo { core.mutedThreadCount().toInt() }
+
+    override suspend fun threadIsMuted(threadId: String): Boolean = withIo { core.threadIsMuted(threadId) }
+
+    override suspend fun setAccountAliases(
+        accountId: String,
+        aliases: List<String>,
+    ) = withIo { core.setAccountAliases(accountId, aliases) }
+
+    override suspend fun muteThread(
+        mailboxId: String,
+        threadId: String,
+        holdMs: Int,
+    ): ThreadRelocation = withIo { core.muteThread(mailboxId, threadId, holdMs.toUInt()).toDomain() }
+
+    override suspend fun muteThreads(
+        threads: List<ThreadKey>,
+        holdMs: Int,
+    ): List<ThreadRelocation> =
+        withIo {
+            core
+                .muteThreads(
+                    threads.map { FfiThreadKey(it.mailboxId, it.threadId) },
+                    holdMs.toUInt(),
+                ).map { it.toDomain() }
+        }
+
+    override suspend fun unmuteThread(threadId: String) = withIo { core.unmuteThread(threadId) }
+
+    override suspend fun unmuteThreads(threadIds: List<String>) = withIo { core.unmuteThreads(threadIds) }
+
     override suspend fun getBurstBundle(
         accountId: String,
         mailboxId: String,
@@ -1148,6 +1179,7 @@ private fun FfiThreadSummary.toDomain(): ThreadSummary =
         isFlagged = isFlagged,
         isPinned = isPinned,
         pinnedAt = pinnedAt,
+        isMuted = isMuted,
         hasAttachment = hasAttachment,
         attachments =
             attachments.map { preview ->
@@ -1228,6 +1260,7 @@ private fun FfiNewMessage.toDomain(): NewMessage =
         streamKey = streamKey,
         bypassSignals = bypassSignals.toDomain(),
         signals = signals.toDomain(),
+        isMuted = isMuted,
     )
 
 private fun FfiDigestItem.toDomain(): DigestItem =
@@ -1492,6 +1525,7 @@ private fun ThreadScope.toFfi(): FfiThreadScope =
         ThreadScope.UnifiedAllMail -> FfiThreadScope.UnifiedAllMail
         is ThreadScope.Mailbox -> FfiThreadScope.Mailbox(mailboxId)
         ThreadScope.Snoozed -> FfiThreadScope.Snoozed
+        ThreadScope.Muted -> FfiThreadScope.Muted
     }
 
 private fun ThreadFilter.toFfi(): FfiThreadFilter =

@@ -3342,17 +3342,30 @@ async fn fetch_summary_batches_with<C: MailboxSyncClient>(
                     &messages,
                     &rejected_duplicates,
                 )?;
-                let mut changed = Vec::new();
-                if let Some(junk_id) = routed_junk_id {
-                    changed.push(junk_id);
-                }
-                let rule_mailboxes = crate::inbox_rules::apply_inbox_rules_to_new_messages(
+                let (routed_archive_id, muted_uids) = auto_route_muted_threads(
                     &store_for_batch,
                     &account_id_owned,
                     mailbox_id,
                     &messages,
                     &rejected_duplicates,
                     &blocked_uids,
+                )?;
+                let mut changed = Vec::new();
+                if let Some(junk_id) = routed_junk_id {
+                    changed.push(junk_id);
+                }
+                if let Some(archive_id) = routed_archive_id {
+                    changed.push(archive_id);
+                }
+                let mut excluded_uids = blocked_uids;
+                excluded_uids.extend(muted_uids);
+                let rule_mailboxes = crate::inbox_rules::apply_inbox_rules_to_new_messages(
+                    &store_for_batch,
+                    &account_id_owned,
+                    mailbox_id,
+                    &messages,
+                    &rejected_duplicates,
+                    &excluded_uids,
                 )?;
                 changed.extend(rule_mailboxes);
                 changed
@@ -3426,6 +3439,90 @@ fn auto_route_blocked_senders(
     }
     operations::enqueue_relocation(store, account_id, sources, Some(junk.id), now_millis())?;
     Ok((Some(junk.id), blocked_uids.into_iter().collect()))
+}
+
+fn is_directly_addressed(message: &FetchedMessage, own_addresses: &HashSet<String>) -> bool {
+    message
+        .headers
+        .to
+        .iter()
+        .chain(&message.headers.cc)
+        .any(|addr| own_addresses.contains(&addr.email.trim().to_ascii_lowercase()))
+}
+
+pub(crate) fn auto_route_muted_threads(
+    store: &Store,
+    account_id: &str,
+    inbox_mailbox_id: i64,
+    messages: &[FetchedMessage],
+    rejected_duplicates: &[u32],
+    blocked_uids: &HashSet<u32>,
+) -> Result<(Option<i64>, HashSet<u32>)> {
+    if messages.is_empty() {
+        return Ok((None, HashSet::new()));
+    }
+    let rejected: HashSet<u32> = rejected_duplicates.iter().copied().collect();
+    let candidate_uids: Vec<u32> = messages
+        .iter()
+        .filter(|message| !rejected.contains(&message.uid) && !blocked_uids.contains(&message.uid))
+        .map(|message| message.uid)
+        .collect();
+    if candidate_uids.is_empty() {
+        return Ok((None, HashSet::new()));
+    }
+    let muted_rows = store.muted_inbox_uids(inbox_mailbox_id, &candidate_uids)?;
+    if muted_rows.is_empty() {
+        return Ok((None, HashSet::new()));
+    }
+    let own_addresses = store.account_addresses(account_id)?;
+    let by_uid: HashMap<u32, &FetchedMessage> = messages
+        .iter()
+        .map(|message| (message.uid, message))
+        .collect();
+
+    let mut unmuted_thread_ids: HashSet<i64> = HashSet::new();
+    for &(uid, _, thread_id) in &muted_rows {
+        if let Some(message) = by_uid.get(&uid)
+            && is_directly_addressed(message, &own_addresses)
+        {
+            unmuted_thread_ids.insert(thread_id);
+        }
+    }
+    if !unmuted_thread_ids.is_empty() {
+        let ids: Vec<i64> = unmuted_thread_ids.iter().copied().collect();
+        store.set_threads_muted(&ids, false, None)?;
+    }
+
+    let mut archive_uids = HashSet::new();
+    let mut archive_email_ids = Vec::new();
+    for (uid, email_id, thread_id) in muted_rows {
+        if !unmuted_thread_ids.contains(&thread_id) {
+            archive_uids.insert(uid);
+            archive_email_ids.push(email_id);
+        }
+    }
+    if archive_email_ids.is_empty() {
+        return Ok((None, HashSet::new()));
+    }
+
+    let archive_target = store
+        .mailbox_by_role(account_id, MailboxRole::Archive)?
+        .or(store.mailbox_by_role(account_id, MailboxRole::All)?);
+    let Some(target) = archive_target else {
+        // No Archive or All Mail folder on this IMAP account: keep muted state locally,
+        // suppress notifications, and hide from the default Inbox filter instead of deleting.
+        return Ok((None, HashSet::new()));
+    };
+    if target.id == inbox_mailbox_id {
+        return Ok((None, HashSet::new()));
+    }
+
+    let sources = store.move_emails(&archive_email_ids, inbox_mailbox_id, Some(target.id))?;
+    if sources.is_empty() {
+        return Ok((None, HashSet::new()));
+    }
+    operations::enqueue_relocation(store, account_id, sources, Some(target.id), now_millis())?;
+    Ok((Some(target.id), archive_uids))
 }
 
 fn select_remote_search_mailboxes(

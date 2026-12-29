@@ -666,247 +666,261 @@ internal object IntegrityCheckingUniffiLib {
         uniffiCheckApiChecksums(this)
     }
     external fun uniffi_mail_ffi_checksum_func_set_http_proxy(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_eventlistener_on_event(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_acknowledge_notifications(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_acknowledge_reminder_notifications(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_add_account(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_add_oauth_account(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_begin_account_sign_in(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_begin_server_sign_in(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_begin_sign_in(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_block_sender(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_body(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_body_cache_stats(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_cancel_outbox_message(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_cancel_scheduled_send(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_check_new_mail(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_check_new_mail_for_account(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_clear_all_bodies(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_clear_thread_reminders(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_commit_outbox_edit_save_draft(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_commit_outbox_edit_schedule_send(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_commit_outbox_edit_send(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_compact_database(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_create_inbox_rule(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_create_mailbox(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_create_template(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_delete_draft(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_delete_inbox_rule(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_delete_mailbox(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_delete_stream_rule(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_delete_template(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_discover(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_drain_due_digest_items(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_drain_due_sends(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_edit_outbox_message(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_empty_mailbox(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_evict_bodies(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_get_burst_bundle(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_increment_template_usage(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_list_accounts(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_list_blocked_senders(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_list_inbox_items(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_list_inbox_rules(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_list_mailboxes(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_list_outbox(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_list_pinned_threads(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_list_stream_rules(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_list_templates(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_list_threads(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_load_older(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_move_emails(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_move_emails_batch(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_move_thread(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_move_threads(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_next_reminder_at(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_next_scheduled_send_at(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_on_background(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_on_foreground(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_open_mailbox(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_pending_notifications(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_pending_reminders(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_persist_notification_routing_batch(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_probe_oauth(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_read_message_file(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_readable_image(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_reauthorize(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_release_outbox_edit(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_remove_account(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_rename_account(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_rename_mailbox(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_reorder_inbox_rules(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_reschedule_outbox_message(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_resolve_stale_stream_summary_ids(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_retry_outbox_message(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_run_all_inbox_rules(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_run_inbox_rule(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_save_attachment(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_save_attachment_from_file(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_save_attachments(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_save_draft(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_save_source(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_schedule_send(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_search(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_search_remote(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_send(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_set_account_color(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_set_account_sync_window(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_set_background_watch(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_set_inbox_rule_enabled(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_set_keywords(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_set_mailbox_sync_preferences(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_set_reminder_with_kind(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_set_sender_category(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_set_stream_rule(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_set_thread_keywords(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_set_threads_keywords(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_starred_thread_count(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_stream_notification_states(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_subscribe(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_suggest_addresses(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_surface_due_reminder_details(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_surface_due_reminders(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_sync_now(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_take_new_mail(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_test_connection(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_thread_category(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_thread_emails(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_thread_reminder(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_thread_summaries_by_ids(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_unblock_sender(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_undo_inbox_rule_run(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_unlock_account(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_unlock_smtp(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_unread_categories(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_unread_inbox_email_ids(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_unsubscribe(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_update_inbox_rule(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_update_servers(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_update_template(
-    ): Int
-    external fun uniffi_mail_ffi_checksum_constructor_mailcore_open(
-    ): Int
-    external fun ffi_mail_ffi_uniffi_contract_version(
-    ): Int
+): Int
+external fun uniffi_mail_ffi_checksum_method_eventlistener_on_event(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_acknowledge_notifications(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_acknowledge_reminder_notifications(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_add_account(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_add_oauth_account(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_begin_account_sign_in(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_begin_server_sign_in(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_begin_sign_in(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_block_sender(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_body(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_body_cache_stats(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_cancel_outbox_message(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_cancel_scheduled_send(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_check_new_mail(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_check_new_mail_for_account(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_clear_all_bodies(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_clear_thread_reminders(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_commit_outbox_edit_save_draft(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_commit_outbox_edit_schedule_send(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_commit_outbox_edit_send(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_compact_database(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_create_inbox_rule(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_create_mailbox(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_create_template(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_delete_draft(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_delete_inbox_rule(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_delete_mailbox(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_delete_stream_rule(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_delete_template(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_discover(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_drain_due_digest_items(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_drain_due_sends(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_edit_outbox_message(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_empty_mailbox(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_evict_bodies(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_get_burst_bundle(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_increment_template_usage(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_list_accounts(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_list_blocked_senders(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_list_inbox_items(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_list_inbox_rules(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_list_mailboxes(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_list_outbox(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_list_pinned_threads(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_list_stream_rules(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_list_templates(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_list_threads(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_load_older(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_move_emails(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_move_emails_batch(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_move_thread(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_move_threads(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_mute_thread(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_mute_threads(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_muted_thread_count(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_next_reminder_at(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_next_scheduled_send_at(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_on_background(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_on_foreground(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_open_mailbox(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_pending_notifications(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_pending_reminders(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_persist_notification_routing_batch(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_probe_oauth(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_read_message_file(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_readable_image(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_reauthorize(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_release_outbox_edit(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_remove_account(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_rename_account(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_rename_mailbox(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_reorder_inbox_rules(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_reschedule_outbox_message(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_resolve_stale_stream_summary_ids(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_retry_outbox_message(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_run_all_inbox_rules(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_run_inbox_rule(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_save_attachment(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_save_attachment_from_file(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_save_attachments(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_save_draft(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_save_source(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_schedule_send(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_search(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_search_remote(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_send(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_set_account_aliases(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_set_account_color(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_set_account_sync_window(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_set_background_watch(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_set_inbox_rule_enabled(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_set_keywords(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_set_mailbox_sync_preferences(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_set_reminder_with_kind(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_set_sender_category(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_set_stream_rule(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_set_thread_keywords(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_set_threads_keywords(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_starred_thread_count(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_stream_notification_states(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_subscribe(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_suggest_addresses(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_surface_due_reminder_details(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_surface_due_reminders(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_sync_now(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_take_new_mail(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_test_connection(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_thread_category(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_thread_emails(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_thread_is_muted(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_thread_reminder(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_thread_summaries_by_ids(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_unblock_sender(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_undo_inbox_rule_run(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_unlock_account(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_unlock_smtp(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_unmute_thread(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_unmute_threads(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_unread_categories(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_unread_inbox_email_ids(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_unsubscribe(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_update_inbox_rule(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_update_servers(
+): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_update_template(
+): Int
+external fun uniffi_mail_ffi_checksum_constructor_mailcore_open(
+): Int
+external fun ffi_mail_ffi_uniffi_contract_version(
+): Int
 
-        
+    
 }
 
 internal object UniffiLib {
@@ -1038,6 +1052,12 @@ external fun uniffi_mail_ffi_fn_method_mailcore_move_thread(`ptr`: Long,`mailbox
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_move_threads(`ptr`: Long,`threads`: RustBuffer.ByValue,`destination`: RustBuffer.ByValue,`holdMs`: Int,
 ): Long
+external fun uniffi_mail_ffi_fn_method_mailcore_mute_thread(`ptr`: Long,`mailboxId`: RustBuffer.ByValue,`threadId`: RustBuffer.ByValue,`holdMs`: Int,
+): Long
+external fun uniffi_mail_ffi_fn_method_mailcore_mute_threads(`ptr`: Long,`threads`: RustBuffer.ByValue,`holdMs`: Int,
+): Long
+external fun uniffi_mail_ffi_fn_method_mailcore_muted_thread_count(`ptr`: Long,
+): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_next_reminder_at(`ptr`: Long,
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_next_scheduled_send_at(`ptr`: Long,
@@ -1100,6 +1120,8 @@ external fun uniffi_mail_ffi_fn_method_mailcore_search_remote(`ptr`: Long,`query
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_send(`ptr`: Long,`draft`: RustBuffer.ByValue,
 ): Long
+external fun uniffi_mail_ffi_fn_method_mailcore_set_account_aliases(`ptr`: Long,`accountId`: RustBuffer.ByValue,`aliases`: RustBuffer.ByValue,
+): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_set_account_color(`ptr`: Long,`accountId`: RustBuffer.ByValue,`color`: Int,
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_set_account_sync_window(`ptr`: Long,`accountId`: RustBuffer.ByValue,`syncWindowDays`: Int,
@@ -1144,6 +1166,8 @@ external fun uniffi_mail_ffi_fn_method_mailcore_thread_category(`ptr`: Long,`mai
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_thread_emails(`ptr`: Long,`threadId`: RustBuffer.ByValue,`contextMailboxId`: RustBuffer.ByValue,
 ): Long
+external fun uniffi_mail_ffi_fn_method_mailcore_thread_is_muted(`ptr`: Long,`threadId`: RustBuffer.ByValue,
+): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_thread_reminder(`ptr`: Long,`mailboxId`: RustBuffer.ByValue,`threadId`: RustBuffer.ByValue,
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_thread_summaries_by_ids(`ptr`: Long,`threadIds`: RustBuffer.ByValue,`accountId`: RustBuffer.ByValue,`preferredMailboxId`: RustBuffer.ByValue,
@@ -1156,6 +1180,10 @@ external fun uniffi_mail_ffi_fn_method_mailcore_unlock_account(`ptr`: Long,`acco
 ): Unit
 external fun uniffi_mail_ffi_fn_method_mailcore_unlock_smtp(`ptr`: Long,`accountId`: RustBuffer.ByValue,`secret`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): Unit
+external fun uniffi_mail_ffi_fn_method_mailcore_unmute_thread(`ptr`: Long,`threadId`: RustBuffer.ByValue,
+): Long
+external fun uniffi_mail_ffi_fn_method_mailcore_unmute_threads(`ptr`: Long,`threadIds`: RustBuffer.ByValue,
+): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_unread_categories(`ptr`: Long,`scope`: RustBuffer.ByValue,`filter`: RustBuffer.ByValue,
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_unread_inbox_email_ids(`ptr`: Long,`emailIds`: RustBuffer.ByValue,
@@ -1448,6 +1476,15 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_move_threads() != 2045) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_mail_ffi_checksum_method_mailcore_mute_thread() != 39825) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_mail_ffi_checksum_method_mailcore_mute_threads() != 6653) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_mail_ffi_checksum_method_mailcore_muted_thread_count() != 42084) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_next_reminder_at() != 37432) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1541,6 +1578,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_send() != 1994) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_mail_ffi_checksum_method_mailcore_set_account_aliases() != 39324) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_set_account_color() != 42939) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1607,6 +1647,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_thread_emails() != 45565) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_mail_ffi_checksum_method_mailcore_thread_is_muted() != 54665) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_thread_reminder() != 19256) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1623,6 +1666,12 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_unlock_smtp() != 34255) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_mail_ffi_checksum_method_mailcore_unmute_thread() != 5428) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_mail_ffi_checksum_method_mailcore_unmute_threads() != 60523) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_unread_categories() != 9083) {
@@ -2601,6 +2650,12 @@ public interface MailCoreInterface {
     
     suspend fun `moveThreads`(`threads`: List<ThreadKey>, `destination`: Destination, `holdMs`: kotlin.UInt): List<ThreadRelocation>
     
+    suspend fun `muteThread`(`mailboxId`: kotlin.String, `threadId`: kotlin.String, `holdMs`: kotlin.UInt): ThreadRelocation
+    
+    suspend fun `muteThreads`(`threads`: List<ThreadKey>, `holdMs`: kotlin.UInt): List<ThreadRelocation>
+    
+    suspend fun `mutedThreadCount`(): kotlin.UInt
+    
     suspend fun `nextReminderAt`(): kotlin.Long?
     
     suspend fun `nextScheduledSendAt`(): kotlin.Long?
@@ -2663,6 +2718,8 @@ public interface MailCoreInterface {
     
     suspend fun `send`(`draft`: Draft)
     
+    suspend fun `setAccountAliases`(`accountId`: kotlin.String, `aliases`: List<kotlin.String>)
+    
     suspend fun `setAccountColor`(`accountId`: kotlin.String, `color`: kotlin.UInt)
     
     suspend fun `setAccountSyncWindow`(`accountId`: kotlin.String, `syncWindowDays`: kotlin.UInt)
@@ -2707,6 +2764,8 @@ public interface MailCoreInterface {
     
     suspend fun `threadEmails`(`threadId`: kotlin.String, `contextMailboxId`: kotlin.String?): List<EmailSummary>
     
+    suspend fun `threadIsMuted`(`threadId`: kotlin.String): kotlin.Boolean
+    
     suspend fun `threadReminder`(`mailboxId`: kotlin.String, `threadId`: kotlin.String): ThreadReminder
     
     suspend fun `threadSummariesByIds`(`threadIds`: List<kotlin.String>, `accountId`: kotlin.String?, `preferredMailboxId`: kotlin.String?): List<ThreadSummary>
@@ -2718,6 +2777,10 @@ public interface MailCoreInterface {
     fun `unlockAccount`(`accountId`: kotlin.String, `secret`: kotlin.String)
     
     fun `unlockSmtp`(`accountId`: kotlin.String, `secret`: kotlin.String)
+    
+    suspend fun `unmuteThread`(`threadId`: kotlin.String)
+    
+    suspend fun `unmuteThreads`(`threadIds`: List<kotlin.String>)
     
     suspend fun `unreadCategories`(`scope`: ThreadScope, `filter`: ThreadFilter): List<Category>
     
@@ -3901,6 +3964,69 @@ open class MailCore: Disposable, AutoCloseable, MailCoreInterface
     
     @Throws(CoreException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `muteThread`(`mailboxId`: kotlin.String, `threadId`: kotlin.String, `holdMs`: kotlin.UInt) : ThreadRelocation {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_mail_ffi_fn_method_mailcore_mute_thread(
+                uniffiHandle,
+                FfiConverterString.lower(`mailboxId`),FfiConverterString.lower(`threadId`),FfiConverterUInt.lower(`holdMs`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_mail_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_mail_ffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_mail_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterTypeThreadRelocation.lift(it) },
+        // Error FFI converter
+        CoreException.ErrorHandler,
+    )
+    }
+
+    
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `muteThreads`(`threads`: List<ThreadKey>, `holdMs`: kotlin.UInt) : List<ThreadRelocation> {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_mail_ffi_fn_method_mailcore_mute_threads(
+                uniffiHandle,
+                FfiConverterSequenceTypeThreadKey.lower(`threads`),FfiConverterUInt.lower(`holdMs`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_mail_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_mail_ffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_mail_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterSequenceTypeThreadRelocation.lift(it) },
+        // Error FFI converter
+        CoreException.ErrorHandler,
+    )
+    }
+
+    
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `mutedThreadCount`() : kotlin.UInt {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_mail_ffi_fn_method_mailcore_muted_thread_count(
+                uniffiHandle,
+                
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_mail_ffi_rust_future_poll_u32(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_mail_ffi_rust_future_complete_u32(future, continuation) },
+        { future -> UniffiLib.ffi_mail_ffi_rust_future_free_u32(future) },
+        // lift function
+        { FfiConverterUInt.lift(it) },
+        // Error FFI converter
+        CoreException.ErrorHandler,
+    )
+    }
+
+    
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
     override suspend fun `nextReminderAt`() : kotlin.Long? {
         return uniffiRustCallAsync(
         callWithHandle { uniffiHandle ->
@@ -4544,6 +4670,28 @@ open class MailCore: Disposable, AutoCloseable, MailCoreInterface
     
     @Throws(CoreException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `setAccountAliases`(`accountId`: kotlin.String, `aliases`: List<kotlin.String>) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_mail_ffi_fn_method_mailcore_set_account_aliases(
+                uniffiHandle,
+                FfiConverterString.lower(`accountId`),FfiConverterSequenceString.lower(`aliases`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_mail_ffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_mail_ffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_mail_ffi_rust_future_free_void(future) },
+        // lift function
+        { Unit },
+        
+        // Error FFI converter
+        CoreException.ErrorHandler,
+    )
+    }
+
+    
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
     override suspend fun `setAccountColor`(`accountId`: kotlin.String, `color`: kotlin.UInt) {
         return uniffiRustCallAsync(
         callWithHandle { uniffiHandle ->
@@ -4985,6 +5133,27 @@ open class MailCore: Disposable, AutoCloseable, MailCoreInterface
     
     @Throws(CoreException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `threadIsMuted`(`threadId`: kotlin.String) : kotlin.Boolean {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_mail_ffi_fn_method_mailcore_thread_is_muted(
+                uniffiHandle,
+                FfiConverterString.lower(`threadId`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_mail_ffi_rust_future_poll_i8(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_mail_ffi_rust_future_complete_i8(future, continuation) },
+        { future -> UniffiLib.ffi_mail_ffi_rust_future_free_i8(future) },
+        // lift function
+        { FfiConverterBoolean.lift(it) },
+        // Error FFI converter
+        CoreException.ErrorHandler,
+    )
+    }
+
+    
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
     override suspend fun `threadReminder`(`mailboxId`: kotlin.String, `threadId`: kotlin.String) : ThreadReminder {
         return uniffiRustCallAsync(
         callWithHandle { uniffiHandle ->
@@ -5089,6 +5258,50 @@ open class MailCore: Disposable, AutoCloseable, MailCoreInterface
     }
     
     
+
+    
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `unmuteThread`(`threadId`: kotlin.String) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_mail_ffi_fn_method_mailcore_unmute_thread(
+                uniffiHandle,
+                FfiConverterString.lower(`threadId`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_mail_ffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_mail_ffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_mail_ffi_rust_future_free_void(future) },
+        // lift function
+        { Unit },
+        
+        // Error FFI converter
+        CoreException.ErrorHandler,
+    )
+    }
+
+    
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `unmuteThreads`(`threadIds`: List<kotlin.String>) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_mail_ffi_fn_method_mailcore_unmute_threads(
+                uniffiHandle,
+                FfiConverterSequenceString.lower(`threadIds`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_mail_ffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_mail_ffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_mail_ffi_rust_future_free_void(future) },
+        // lift function
+        { Unit },
+        
+        // Error FFI converter
+        CoreException.ErrorHandler,
+    )
+    }
 
     
     @Throws(CoreException::class)
@@ -6690,6 +6903,8 @@ data class NewMessage (
     var `bypassSignals`: BypassSignals
     , 
     var `signals`: SendingSignals
+    , 
+    var `isMuted`: kotlin.Boolean
     
 ){
     
@@ -6713,6 +6928,7 @@ public object FfiConverterTypeNewMessage: FfiConverterRustBuffer<NewMessage> {
             FfiConverterOptionalString.read(buf),
             FfiConverterTypeBypassSignals.read(buf),
             FfiConverterTypeSendingSignals.read(buf),
+            FfiConverterBoolean.read(buf),
         )
     }
 
@@ -6723,7 +6939,8 @@ public object FfiConverterTypeNewMessage: FfiConverterRustBuffer<NewMessage> {
             FfiConverterOptionalString.allocationSize(value.`listId`) +
             FfiConverterOptionalString.allocationSize(value.`streamKey`) +
             FfiConverterTypeBypassSignals.allocationSize(value.`bypassSignals`) +
-            FfiConverterTypeSendingSignals.allocationSize(value.`signals`)
+            FfiConverterTypeSendingSignals.allocationSize(value.`signals`) +
+            FfiConverterBoolean.allocationSize(value.`isMuted`)
     )
 
     override fun write(value: NewMessage, buf: ByteBuffer) {
@@ -6734,6 +6951,7 @@ public object FfiConverterTypeNewMessage: FfiConverterRustBuffer<NewMessage> {
             FfiConverterOptionalString.write(value.`streamKey`, buf)
             FfiConverterTypeBypassSignals.write(value.`bypassSignals`, buf)
             FfiConverterTypeSendingSignals.write(value.`signals`, buf)
+            FfiConverterBoolean.write(value.`isMuted`, buf)
     }
 }
 
@@ -7886,6 +8104,8 @@ data class ThreadSummary (
     , 
     var `pinnedAt`: kotlin.Double?
     , 
+    var `isMuted`: kotlin.Boolean
+    , 
     var `hasAttachment`: kotlin.Boolean
     , 
     var `attachments`: List<ThreadAttachmentPreview>
@@ -7928,6 +8148,7 @@ public object FfiConverterTypeThreadSummary: FfiConverterRustBuffer<ThreadSummar
             FfiConverterBoolean.read(buf),
             FfiConverterOptionalDouble.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
             FfiConverterSequenceTypeThreadAttachmentPreview.read(buf),
             FfiConverterDouble.read(buf),
             FfiConverterTypeCategory.read(buf),
@@ -7949,6 +8170,7 @@ public object FfiConverterTypeThreadSummary: FfiConverterRustBuffer<ThreadSummar
             FfiConverterBoolean.allocationSize(value.`isFlagged`) +
             FfiConverterBoolean.allocationSize(value.`isPinned`) +
             FfiConverterOptionalDouble.allocationSize(value.`pinnedAt`) +
+            FfiConverterBoolean.allocationSize(value.`isMuted`) +
             FfiConverterBoolean.allocationSize(value.`hasAttachment`) +
             FfiConverterSequenceTypeThreadAttachmentPreview.allocationSize(value.`attachments`) +
             FfiConverterDouble.allocationSize(value.`lastReceivedAt`) +
@@ -7970,6 +8192,7 @@ public object FfiConverterTypeThreadSummary: FfiConverterRustBuffer<ThreadSummar
             FfiConverterBoolean.write(value.`isFlagged`, buf)
             FfiConverterBoolean.write(value.`isPinned`, buf)
             FfiConverterOptionalDouble.write(value.`pinnedAt`, buf)
+            FfiConverterBoolean.write(value.`isMuted`, buf)
             FfiConverterBoolean.write(value.`hasAttachment`, buf)
             FfiConverterSequenceTypeThreadAttachmentPreview.write(value.`attachments`, buf)
             FfiConverterDouble.write(value.`lastReceivedAt`, buf)
@@ -9686,6 +9909,9 @@ sealed class ThreadScope {
     object Snoozed : ThreadScope()
     
     
+    object Muted : ThreadScope()
+    
+    
 
     
 
@@ -9711,6 +9937,7 @@ public object FfiConverterTypeThreadScope : FfiConverterRustBuffer<ThreadScope>{
                 FfiConverterString.read(buf),
                 )
             7 -> ThreadScope.Snoozed
+            8 -> ThreadScope.Muted
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
         }
     }
@@ -9759,6 +9986,12 @@ public object FfiConverterTypeThreadScope : FfiConverterRustBuffer<ThreadScope>{
                 4UL
             )
         }
+        is ThreadScope.Muted -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
     }
 
     override fun write(value: ThreadScope, buf: ByteBuffer) {
@@ -9790,6 +10023,10 @@ public object FfiConverterTypeThreadScope : FfiConverterRustBuffer<ThreadScope>{
             }
             is ThreadScope.Snoozed -> {
                 buf.putInt(7)
+                Unit
+            }
+            is ThreadScope.Muted -> {
+                buf.putInt(8)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }

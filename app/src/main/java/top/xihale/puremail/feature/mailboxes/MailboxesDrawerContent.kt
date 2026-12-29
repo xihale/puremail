@@ -91,6 +91,7 @@ import top.xihale.puremail.ui.icons.Folder
 import top.xihale.puremail.ui.icons.HelpOutline
 import top.xihale.puremail.ui.icons.Inbox
 import top.xihale.puremail.ui.icons.MarkEmailRead
+import top.xihale.puremail.ui.icons.NotificationsOff
 import top.xihale.puremail.ui.icons.ReportGmailerrorred
 import top.xihale.puremail.ui.icons.Schedule
 import top.xihale.puremail.ui.icons.StarOutline
@@ -125,6 +126,7 @@ fun MailboxesDrawerContent(
     onSyncAll: (() -> Unit)? = null,
     starredCount: Int = 0,
     snoozedCount: Int = 0,
+    mutedCount: Int = 0,
     outboxCount: Int = 0,
     failedSendCount: Int = 0,
     onOpenOutbox: (() -> Unit)? = null,
@@ -249,6 +251,16 @@ fun MailboxesDrawerContent(
                         selected = selectedScope is ThreadScope.Snoozed,
                         unreadCount = snoozedCount,
                         onClick = { onSelectScope(ThreadScope.Snoozed) },
+                    )
+                }
+
+                item(key = "virtual_muted", contentType = "virtual_muted") {
+                    DrawerRowItem(
+                        label = stringResource(R.string.drawer_muted),
+                        icon = Icons.Rounded.NotificationsOff,
+                        selected = selectedScope is ThreadScope.Muted,
+                        unreadCount = mutedCount,
+                        onClick = { onSelectScope(ThreadScope.Muted) },
                     )
                 }
 

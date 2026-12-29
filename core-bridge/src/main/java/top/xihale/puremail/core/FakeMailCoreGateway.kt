@@ -35,6 +35,8 @@ class FakeMailCoreGateway(
     private val pinnedEmailIds = mutableSetOf<String>()
     private val threadPinnedAt = mutableMapOf<String, Double>()
     private var lastPinnedAtMs: Double = 0.0
+    private val mutedThreadIds = mutableSetOf<String>()
+    private val accountAliases = mutableMapOf<String, List<String>>()
     private val pendingNewMail = mutableMapOf<String, MutableList<NewMessage>>()
     private val remoteOnlyEmails = mutableMapOf<String, Pair<EmailSummary, String>>()
     var remoteSearchFailedAccounts: List<String> = emptyList()
@@ -660,6 +662,7 @@ class FakeMailCoreGateway(
                 is ThreadScope.UnifiedAllMail -> nonTrashJunkMailboxIds
                 is ThreadScope.Mailbox -> setOf(scope.mailboxId)
                 is ThreadScope.Snoozed -> mailboxes.map { it.id }.toSet()
+                is ThreadScope.Muted -> nonTrashJunkMailboxIds
             }
         val grouped =
             emails.values
@@ -679,7 +682,7 @@ class FakeMailCoreGateway(
         val scopedThreads =
             when (scope) {
                 is ThreadScope.Unified -> {
-                    rawThreads.filter { it.remindAt == null }
+                    rawThreads.filter { it.remindAt == null && !it.isMuted }
                 }
 
                 is ThreadScope.UnifiedStarred -> {
@@ -720,7 +723,7 @@ class FakeMailCoreGateway(
 
                 is ThreadScope.Mailbox -> {
                     if (scope.mailboxId in inboxMailboxIds) {
-                        rawThreads.filter { it.remindAt == null }
+                        rawThreads.filter { it.remindAt == null && !it.isMuted }
                     } else {
                         rawThreads
                     }
@@ -733,6 +736,20 @@ class FakeMailCoreGateway(
                         .values
                         .map { candidates ->
                             candidates.firstOrNull { it.mailboxId in inboxMailboxIds } ?: candidates.first()
+                        }
+                }
+
+                is ThreadScope.Muted -> {
+                    rawThreads
+                        .filter { it.isMuted }
+                        .groupBy { it.threadId }
+                        .values
+                        .map { candidates ->
+                            candidates
+                                .sortedWith(
+                                    compareByDescending<ThreadSummary> { it.mailboxId in inboxMailboxIds }
+                                        .thenByDescending { it.lastReceivedAt },
+                                ).first()
                         }
                 }
             }
@@ -775,6 +792,80 @@ class FakeMailCoreGateway(
 
     override suspend fun starredThreadCount(): Int = filteredThreads(ThreadScope.UnifiedStarred, ThreadFilter(), category = null, excludePinnedInbox = false).size
 
+    override suspend fun mutedThreadCount(): Int = filteredThreads(ThreadScope.Muted, ThreadFilter(), category = null, excludePinnedInbox = false).size
+
+    override suspend fun threadIsMuted(threadId: String): Boolean = threadId in mutedThreadIds
+
+    override suspend fun setAccountAliases(
+        accountId: String,
+        aliases: List<String>,
+    ) {
+        accountAliases[accountId] = aliases.map { it.trim().lowercase() }.filter { it.isNotEmpty() }.distinct()
+    }
+
+    override suspend fun muteThread(
+        mailboxId: String,
+        threadId: String,
+        holdMs: Int,
+    ): ThreadRelocation = muteThreads(listOf(ThreadKey(mailboxId = mailboxId, threadId = threadId)), holdMs).first()
+
+    override suspend fun muteThreads(
+        threads: List<ThreadKey>,
+        holdMs: Int,
+    ): List<ThreadRelocation> {
+        if (threads.isEmpty()) return emptyList()
+        val affected = LinkedHashSet<String>()
+        val relocations =
+            threads.map { key ->
+                mutedThreadIds += key.threadId
+                val accountId =
+                    mailboxes.firstOrNull { it.id == key.mailboxId }?.accountId
+                        ?: emails.values.firstOrNull { it.threadId == key.threadId }?.accountId
+                val inboxMb = mailboxes.firstOrNull { it.accountId == accountId && it.role == MailboxRole.INBOX }
+                val archiveMb =
+                    mailboxes.firstOrNull { it.accountId == accountId && it.role == MailboxRole.ARCHIVE }
+                        ?: mailboxes.firstOrNull { it.accountId == accountId && it.role == MailboxRole.ALL }
+                affected += key.mailboxId
+                if (inboxMb != null && archiveMb != null && archiveMb.id != inboxMb.id) {
+                    val inboxEmailIds =
+                        emails.values
+                            .filter { it.threadId == key.threadId && emailMailbox[it.id] == inboxMb.id }
+                            .map { it.id }
+                    if (inboxEmailIds.isNotEmpty()) {
+                        inboxEmailIds.forEach { emailMailbox[it] = archiveMb.id }
+                        affected += inboxMb.id
+                        affected += archiveMb.id
+                        ThreadRelocation(
+                            mailboxId = inboxMb.id,
+                            emailIds = inboxEmailIds,
+                            targetMailboxId = archiveMb.id,
+                        )
+                    } else {
+                        ThreadRelocation(mailboxId = inboxMb.id, emailIds = emptyList(), targetMailboxId = null)
+                    }
+                } else {
+                    ThreadRelocation(mailboxId = key.mailboxId, emailIds = emptyList(), targetMailboxId = null)
+                }
+            }
+        recomputeMailboxCounts()
+        _events.tryEmit(CoreEvent.MailboxesChanged(affected.toList()))
+        return relocations
+    }
+
+    override suspend fun unmuteThread(threadId: String) = unmuteThreads(listOf(threadId))
+
+    override suspend fun unmuteThreads(threadIds: List<String>) {
+        if (threadIds.isEmpty()) return
+        mutedThreadIds.removeAll(threadIds.toSet())
+        val affected =
+            emails.values
+                .filter { it.threadId in threadIds }
+                .mapNotNull { emailMailbox[it.id] }
+                .distinct()
+        recomputeMailboxCounts()
+        _events.tryEmit(CoreEvent.MailboxesChanged(affected.ifEmpty { mailboxes.map { it.id } }))
+    }
+
     override suspend fun listThreads(
         scope: ThreadScope,
         filter: ThreadFilter,
@@ -793,6 +884,7 @@ class FakeMailCoreGateway(
                 is ThreadScope.UnifiedSent,
                 is ThreadScope.UnifiedDrafts,
                 is ThreadScope.UnifiedAllMail,
+                is ThreadScope.Muted,
                 is ThreadScope.Mailbox,
                 -> filteredThreads.sortedByDescending { it.lastReceivedAt }
             }
@@ -826,6 +918,7 @@ class FakeMailCoreGateway(
             isFlagged = sorted.any { it.isFlagged },
             isPinned = isPinned,
             pinnedAt = pinnedAt,
+            isMuted = latest.threadId in mutedThreadIds,
             hasAttachment = sorted.any { it.hasAttachment },
             attachments =
                 sorted
@@ -1979,10 +2072,14 @@ class FakeMailCoreGateway(
         val fromMb = mailboxes.firstOrNull { it.id == fromMailboxId }
         val targetId = resolveTargetMailboxId(fromMb, destination)
         val moved = mutableListOf<String>()
+        val targetIsInbox = targetId != null && mailboxes.firstOrNull { it.id == targetId }?.role == MailboxRole.INBOX
         emailIds.forEach { id ->
             if (id in emails) {
                 if (targetId != null) {
                     emailMailbox[id] = targetId
+                    if (targetIsInbox) {
+                        emails[id]?.threadId?.let { mutedThreadIds.remove(it) }
+                    }
                 } else {
                     emails.remove(id)
                     emailMailbox.remove(id)
@@ -2010,10 +2107,14 @@ class FakeMailCoreGateway(
                     return@map Relocation(emailIds = move.emailIds, targetMailboxId = targetId)
                 }
                 val moved = mutableListOf<String>()
+                val targetIsInbox = targetId != null && mailboxes.firstOrNull { it.id == targetId }?.role == MailboxRole.INBOX
                 move.emailIds.forEach { id ->
                     if (id in emails && emailMailbox[id] == move.fromMailboxId) {
                         if (targetId != null) {
                             emailMailbox[id] = targetId
+                            if (targetIsInbox) {
+                                emails[id]?.threadId?.let { mutedThreadIds.remove(it) }
+                            }
                         } else {
                             emails.remove(id)
                             emailMailbox.remove(id)
@@ -2095,6 +2196,13 @@ class FakeMailCoreGateway(
     override suspend fun send(draft: Draft) {
         sentDrafts += draft
         val affected = mutableListOf<String>()
+        draft.inReplyToEmailId?.let { replyEmailId ->
+            emails[replyEmailId]?.threadId?.let { threadId ->
+                if (mutedThreadIds.remove(threadId)) {
+                    emailMailbox[replyEmailId]?.let { affected += it }
+                }
+            }
+        }
         draft.draftEmailId?.let { oldId ->
             emailMailbox.remove(oldId)?.let { affected += it }
             emails.remove(oldId)

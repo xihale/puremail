@@ -429,6 +429,7 @@ pub struct ThreadSummary {
     pub is_flagged: bool,
     pub is_pinned: bool,
     pub pinned_at: Option<i64>,
+    pub is_muted: bool,
     pub has_attachment: bool,
     pub attachments: Vec<ThreadAttachmentPreview>,
     pub last_received_at: i64,
@@ -454,6 +455,7 @@ pub enum ThreadScope {
     UnifiedAllMail,
     Mailbox(i64),
     Snoozed,
+    Muted,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -478,6 +480,7 @@ pub struct NewMessage {
     pub stream_key: Option<String>,
     pub bypass_signals: BypassSignals,
     pub signals: SendingSignals,
+    pub is_muted: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]

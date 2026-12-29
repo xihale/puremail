@@ -1324,6 +1324,183 @@ impl Engine {
         self.store.starred_thread_count()
     }
 
+    pub fn muted_thread_count(&self) -> Result<u32> {
+        self.store.muted_thread_count()
+    }
+
+    pub fn thread_is_muted(&self, thread_id: i64) -> Result<bool> {
+        self.store.thread_is_muted(thread_id)
+    }
+
+    pub fn set_account_aliases(&self, account_id: &str, aliases: &[String]) -> Result<()> {
+        self.store.set_account_aliases(account_id, aliases)
+    }
+
+    pub fn mute_thread(
+        &self,
+        mailbox_id: i64,
+        thread_id: i64,
+        hold: Duration,
+    ) -> Result<ThreadRelocation> {
+        let mut relocations = self.mute_threads(
+            &[ThreadKey {
+                mailbox_id,
+                thread_id,
+            }],
+            hold,
+        )?;
+        Ok(relocations.pop().unwrap_or(ThreadRelocation {
+            mailbox_id,
+            email_ids: Vec::new(),
+            target_mailbox_id: None,
+        }))
+    }
+
+    pub fn mute_threads(
+        &self,
+        threads: &[ThreadKey],
+        hold: Duration,
+    ) -> Result<Vec<ThreadRelocation>> {
+        if threads.is_empty() {
+            return Ok(Vec::new());
+        }
+        let now_ms = now_millis();
+        let not_before = now_ms + hold.as_millis() as i64;
+        let (relocations, changed_mailboxes, affected_accounts) = self.store.write_tx(|tx| {
+            let thread_ids: Vec<i64> = threads.iter().map(|key| key.thread_id).collect();
+            let mut changed_mailboxes: BTreeSet<i64> = tx
+                .set_threads_muted(&thread_ids, true, Some(now_ms))?
+                .into_iter()
+                .collect();
+
+            let mut mailboxes: HashMap<i64, Mailbox> = HashMap::new();
+            let mut inbox_by_account: HashMap<String, Option<Mailbox>> = HashMap::new();
+            let mut archive_by_account: HashMap<String, Option<Mailbox>> = HashMap::new();
+            let mut relocations = Vec::with_capacity(threads.len());
+            type MoveGroup = (String, Vec<i64>, HashSet<i64>);
+            let mut grouped: BTreeMap<(i64, i64), MoveGroup> = BTreeMap::new();
+
+            for key in threads {
+                let account_id = if let Some(cached) = mailboxes.get(&key.mailbox_id) {
+                    cached.account_id.clone()
+                } else if let Ok(loaded) = tx.mailbox(key.mailbox_id) {
+                    let id = loaded.account_id.clone();
+                    mailboxes.insert(key.mailbox_id, loaded);
+                    id
+                } else if let Some(id) = tx.thread_account_id(key.thread_id)? {
+                    id
+                } else {
+                    relocations.push(ThreadRelocation {
+                        mailbox_id: key.mailbox_id,
+                        email_ids: Vec::new(),
+                        target_mailbox_id: None,
+                    });
+                    continue;
+                };
+
+                let inbox = if let Some(cached) = inbox_by_account.get(&account_id) {
+                    cached.clone()
+                } else {
+                    let loaded = tx.mailbox_by_role(&account_id, MailboxRole::Inbox)?;
+                    inbox_by_account.insert(account_id.clone(), loaded.clone());
+                    loaded
+                };
+
+                let archive = if let Some(cached) = archive_by_account.get(&account_id) {
+                    cached.clone()
+                } else {
+                    let loaded = tx
+                        .mailbox_by_role(&account_id, MailboxRole::Archive)?
+                        .or(tx.mailbox_by_role(&account_id, MailboxRole::All)?);
+                    archive_by_account.insert(account_id.clone(), loaded.clone());
+                    loaded
+                };
+
+                let (Some(inbox), Some(target)) = (inbox, archive) else {
+                    relocations.push(ThreadRelocation {
+                        mailbox_id: key.mailbox_id,
+                        email_ids: Vec::new(),
+                        target_mailbox_id: None,
+                    });
+                    continue;
+                };
+                if target.id == inbox.id {
+                    relocations.push(ThreadRelocation {
+                        mailbox_id: inbox.id,
+                        email_ids: Vec::new(),
+                        target_mailbox_id: None,
+                    });
+                    continue;
+                }
+
+                let email_ids = tx.thread_email_ids(inbox.id, key.thread_id)?;
+                if email_ids.is_empty() {
+                    relocations.push(ThreadRelocation {
+                        mailbox_id: inbox.id,
+                        email_ids: Vec::new(),
+                        target_mailbox_id: None,
+                    });
+                    continue;
+                }
+
+                relocations.push(ThreadRelocation {
+                    mailbox_id: inbox.id,
+                    email_ids: email_ids.clone(),
+                    target_mailbox_id: Some(target.id),
+                });
+                let entry = grouped
+                    .entry((inbox.id, target.id))
+                    .or_insert_with(|| (account_id.clone(), Vec::new(), HashSet::new()));
+                for email_id in email_ids {
+                    if entry.2.insert(email_id) {
+                        entry.1.push(email_id);
+                    }
+                }
+            }
+
+            let mut affected_accounts = BTreeSet::new();
+            for ((from_id, target_id), (account_id, ids, _)) in grouped {
+                let sources = tx.move_emails(&ids, from_id, Some(target_id))?;
+                if sources.is_empty() {
+                    continue;
+                }
+                operations::enqueue_relocation_tx(
+                    tx,
+                    &account_id,
+                    sources,
+                    Some(target_id),
+                    not_before,
+                )?;
+                changed_mailboxes.insert(from_id);
+                changed_mailboxes.insert(target_id);
+                affected_accounts.insert(account_id);
+            }
+            Ok((relocations, changed_mailboxes, affected_accounts))
+        })?;
+        if !changed_mailboxes.is_empty() {
+            self.events.mailboxes_changed(changed_mailboxes);
+        }
+        for account_id in affected_accounts {
+            self.dispatch(&account_id, Command::DrainOperations);
+        }
+        Ok(relocations)
+    }
+
+    pub fn unmute_thread(&self, thread_id: i64) -> Result<()> {
+        self.unmute_threads(&[thread_id])
+    }
+
+    pub fn unmute_threads(&self, thread_ids: &[i64]) -> Result<()> {
+        if thread_ids.is_empty() {
+            return Ok(());
+        }
+        let changed = self.store.set_threads_muted(thread_ids, false, None)?;
+        if !changed.is_empty() {
+            self.events.mailboxes_changed(changed);
+        }
+        Ok(())
+    }
+
     pub fn get_burst_bundle(
         &self,
         account_id: &str,
@@ -2139,6 +2316,18 @@ impl Engine {
                 changed_mailboxes.insert(from_id);
                 if let Some(target_id) = target {
                     changed_mailboxes.insert(target_id);
+                    let target_is_inbox = if let Some(cached) = mailboxes.get(&target_id) {
+                        cached.role == Some(MailboxRole::Inbox)
+                    } else if let Ok(loaded) = tx.mailbox(target_id) {
+                        let is_inbox = loaded.role == Some(MailboxRole::Inbox);
+                        mailboxes.insert(target_id, loaded);
+                        is_inbox
+                    } else {
+                        false
+                    };
+                    if target_is_inbox {
+                        changed_mailboxes.extend(tx.unmute_threads_for_emails(&ids)?);
+                    }
                 }
                 affected_accounts.insert(account_id);
             }
@@ -2296,6 +2485,11 @@ impl Engine {
         )?;
         if let Some(email_id) = draft.in_reply_to_email_id {
             self.set_keywords(&[email_id], &[Keyword::Answered], &[])?;
+            if let Some(thread_id) = self.store.email_thread_id(email_id)?
+                && self.store.thread_is_muted(thread_id)?
+            {
+                self.unmute_thread(thread_id)?;
+            }
         }
         if let Some(email_id) = draft.draft_email_id {
             self.drop_draft(&draft.account_id, email_id)?;

@@ -6021,3 +6021,224 @@ async fn selective_body_fetch_falls_back_cleanly_for_small_tnef_encrypted_and_no
     assert_eq!(stats.raw_fetches, 4);
     assert_eq!(stats.section_fetches, 0);
 }
+
+#[test]
+fn auto_route_muted_threads_archives_or_unmutes_on_direct_address_and_handles_no_archive() {
+    use mail_model::{
+        Address, FetchedMessage, Flags, MailboxRole, ParsedHeaders, RemoteMailbox, ThreadFilter,
+        ThreadScope,
+    };
+
+    let store = crate::test_support::store();
+    let mut acc1 = crate::test_support::account("alice");
+    acc1.id = "acc-1".into();
+    acc1.email = "alice@example.com".into();
+    store.insert_account(&acc1).unwrap();
+    store
+        .set_account_aliases("acc-1", &["alice+work@example.com".to_string()])
+        .unwrap();
+
+    store
+        .replace_mailboxes(
+            "acc-1",
+            &[
+                RemoteMailbox {
+                    name: "INBOX".into(),
+                    remote_name: "INBOX".into(),
+                    role: Some(MailboxRole::Inbox),
+                    depth: 0,
+                    selectable: true,
+                },
+                RemoteMailbox {
+                    name: "Archive".into(),
+                    remote_name: "Archive".into(),
+                    role: Some(MailboxRole::Archive),
+                    depth: 0,
+                    selectable: true,
+                },
+            ],
+        )
+        .unwrap();
+    let mailboxes = store.list_mailboxes(Some("acc-1")).unwrap();
+    let inbox_id = mailboxes
+        .iter()
+        .find(|m| m.role == Some(MailboxRole::Inbox))
+        .unwrap()
+        .id;
+    let archive_id = mailboxes
+        .iter()
+        .find(|m| m.role == Some(MailboxRole::Archive))
+        .unwrap()
+        .id;
+
+    let make_msg =
+        |uid: u32, message_id: &str, references: Vec<String>, to: Vec<&str>, cc: Vec<&str>| {
+            FetchedMessage {
+                uid,
+                flags: Flags::default(),
+                internal_date: Some(1_700_000_000_000 + i64::from(uid) * 1_000),
+                size: 128,
+                headers: ParsedHeaders {
+                    message_id: Some(message_id.to_string()),
+                    in_reply_to: references.last().cloned(),
+                    references,
+                    subject: Some(format!("Discussion {uid}")),
+                    from: vec![Address {
+                        name: Some("Bob".into()),
+                        email: "bob@example.com".into(),
+                    }],
+                    to: to
+                        .into_iter()
+                        .map(|email| Address {
+                            name: None,
+                            email: email.into(),
+                        })
+                        .collect(),
+                    cc: cc
+                        .into_iter()
+                        .map(|email| Address {
+                            name: None,
+                            email: email.into(),
+                        })
+                        .collect(),
+                    ..ParsedHeaders::default()
+                },
+            }
+        };
+
+    // Seed 3 threads and mute all 3
+    let roots = vec![
+        make_msg(1, "root-1@x", vec![], vec!["team@example.com"], vec![]),
+        make_msg(2, "root-2@x", vec![], vec!["team@example.com"], vec![]),
+        make_msg(3, "root-3@x", vec![], vec!["team@example.com"], vec![]),
+    ];
+    store.insert_messages("acc-1", inbox_id, &roots).unwrap();
+    let seeded_threads = store
+        .list_threads(
+            ThreadScope::Mailbox(inbox_id),
+            &ThreadFilter::default(),
+            None,
+            None,
+            20,
+        )
+        .unwrap();
+    let t1 = seeded_threads
+        .threads
+        .iter()
+        .find(|t| t.latest.subject.as_deref() == Some("Discussion 1"))
+        .unwrap()
+        .thread_id;
+    let t2 = seeded_threads
+        .threads
+        .iter()
+        .find(|t| t.latest.subject.as_deref() == Some("Discussion 2"))
+        .unwrap()
+        .thread_id;
+    let t3 = seeded_threads
+        .threads
+        .iter()
+        .find(|t| t.latest.subject.as_deref() == Some("Discussion 3"))
+        .unwrap()
+        .thread_id;
+    store
+        .set_threads_muted(&[t1, t2, t3], true, Some(10_000))
+        .unwrap();
+
+    // New replies arrive in Inbox:
+    // uid 11 -> reply on t1 addressed only to mailing list (should auto-archive, stay muted)
+    // uid 12 -> reply on t2 addressed directly to primary email in To (should unmute, stay in Inbox)
+    // uid 13 -> reply on t3 addressed directly to configured alias in Cc (should unmute, stay in Inbox)
+    let replies = vec![
+        make_msg(
+            11,
+            "reply-1@x",
+            vec!["root-1@x".to_string()],
+            vec!["team@example.com"],
+            vec![],
+        ),
+        make_msg(
+            12,
+            "reply-2@x",
+            vec!["root-2@x".to_string()],
+            vec!["Alice@Example.com"],
+            vec![],
+        ),
+        make_msg(
+            13,
+            "reply-3@x",
+            vec!["root-3@x".to_string()],
+            vec!["team@example.com"],
+            vec!["ALICE+WORK@example.com"],
+        ),
+    ];
+    store.insert_messages("acc-1", inbox_id, &replies).unwrap();
+
+    let (routed_archive_id, archived_uids) =
+        auto_route_muted_threads(&store, "acc-1", inbox_id, &replies, &[], &HashSet::new())
+            .unwrap();
+    assert_eq!(routed_archive_id, Some(archive_id));
+    assert_eq!(archived_uids, HashSet::from([11]));
+    assert!(store.thread_is_muted(t1).unwrap());
+    assert!(!store.thread_is_muted(t2).unwrap());
+    assert!(!store.thread_is_muted(t3).unwrap());
+
+    // Account without Archive or All Mail folder: stays locally muted, never deleted
+    let mut acc2 = crate::test_support::account("carol");
+    acc2.id = "acc-2".into();
+    acc2.email = "carol@example.com".into();
+    store.insert_account(&acc2).unwrap();
+    store
+        .replace_mailboxes(
+            "acc-2",
+            &[RemoteMailbox {
+                name: "INBOX".into(),
+                remote_name: "INBOX".into(),
+                role: Some(MailboxRole::Inbox),
+                depth: 0,
+                selectable: true,
+            }],
+        )
+        .unwrap();
+    let inbox2 = store.list_mailboxes(Some("acc-2")).unwrap()[0].id;
+    let root4 = make_msg(1, "root-4@x", vec![], vec!["team@example.com"], vec![]);
+    store.insert_messages("acc-2", inbox2, &[root4]).unwrap();
+    let t4 = store
+        .list_threads(
+            ThreadScope::Mailbox(inbox2),
+            &ThreadFilter::default(),
+            None,
+            None,
+            20,
+        )
+        .unwrap()
+        .threads[0]
+        .thread_id;
+    store.set_threads_muted(&[t4], true, Some(20_000)).unwrap();
+
+    let reply4 = make_msg(
+        2,
+        "reply-4@x",
+        vec!["root-4@x".to_string()],
+        vec!["team@example.com"],
+        vec![],
+    );
+    store
+        .insert_messages("acc-2", inbox2, std::slice::from_ref(&reply4))
+        .unwrap();
+    let (no_archive_target, no_archive_uids) =
+        auto_route_muted_threads(&store, "acc-2", inbox2, &[reply4], &[], &HashSet::new()).unwrap();
+    assert_eq!(no_archive_target, None);
+    assert!(no_archive_uids.is_empty());
+    assert!(store.thread_is_muted(t4).unwrap());
+    // Still hidden from default Inbox view, visible in Muted scope
+    let inbox2_threads = store
+        .list_threads(
+            ThreadScope::Mailbox(inbox2),
+            &ThreadFilter::default(),
+            None,
+            None,
+            20,
+        )
+        .unwrap();
+    assert!(inbox2_threads.threads.is_empty());
+}

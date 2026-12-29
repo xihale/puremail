@@ -734,6 +734,7 @@ pub struct ThreadSummary {
     pub is_flagged: bool,
     pub is_pinned: bool,
     pub pinned_at: Option<f64>,
+    pub is_muted: bool,
     pub has_attachment: bool,
     pub attachments: Vec<ThreadAttachmentPreview>,
     pub last_received_at: f64,
@@ -844,6 +845,7 @@ pub struct NewMessage {
     pub stream_key: Option<String>,
     pub bypass_signals: BypassSignals,
     pub signals: SendingSignals,
+    pub is_muted: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -1398,6 +1400,7 @@ pub enum ThreadScope {
     UnifiedAllMail,
     Mailbox { mailbox_id: String },
     Snoozed,
+    Muted,
 }
 
 impl TryFrom<ThreadScope> for mail_model::ThreadScope {
@@ -1414,6 +1417,7 @@ impl TryFrom<ThreadScope> for mail_model::ThreadScope {
                 mail_model::ThreadScope::Mailbox(parse_id(&mailbox_id)?)
             }
             ThreadScope::Snoozed => mail_model::ThreadScope::Snoozed,
+            ThreadScope::Muted => mail_model::ThreadScope::Muted,
         })
     }
 }
@@ -1805,6 +1809,7 @@ impl From<mail_model::ThreadSummary> for ThreadSummary {
             is_flagged: thread.is_flagged,
             is_pinned: thread.is_pinned,
             pinned_at: thread.pinned_at.map(|at| at as f64),
+            is_muted: thread.is_muted,
             has_attachment: thread.has_attachment,
             attachments: thread
                 .attachments
@@ -2504,6 +2509,71 @@ impl MailCore {
 
     pub async fn starred_thread_count(&self) -> CoreResult<u32> {
         self.blocking(|engine| engine.starred_thread_count()).await
+    }
+
+    pub async fn muted_thread_count(&self) -> CoreResult<u32> {
+        self.blocking(|engine| engine.muted_thread_count()).await
+    }
+
+    pub async fn thread_is_muted(&self, thread_id: String) -> CoreResult<bool> {
+        let thread_id = parse_id(&thread_id)?;
+        self.blocking(move |engine| engine.thread_is_muted(thread_id))
+            .await
+    }
+
+    pub async fn set_account_aliases(
+        &self,
+        account_id: String,
+        aliases: Vec<String>,
+    ) -> CoreResult<()> {
+        self.blocking(move |engine| engine.set_account_aliases(&account_id, &aliases))
+            .await
+    }
+
+    pub async fn mute_thread(
+        &self,
+        mailbox_id: String,
+        thread_id: String,
+        hold_ms: u32,
+    ) -> CoreResult<ThreadRelocation> {
+        let mailbox_id = parse_id(&mailbox_id)?;
+        let thread_id = parse_id(&thread_id)?;
+        let hold = Duration::from_millis(hold_ms.into());
+        let relocation = self
+            .blocking(move |engine| engine.mute_thread(mailbox_id, thread_id, hold))
+            .await?;
+        Ok(ThreadRelocation::from(relocation))
+    }
+
+    pub async fn mute_threads(
+        &self,
+        threads: Vec<ThreadKey>,
+        hold_ms: u32,
+    ) -> CoreResult<Vec<ThreadRelocation>> {
+        let threads: Vec<mail_model::ThreadKey> = threads
+            .into_iter()
+            .map(mail_model::ThreadKey::try_from)
+            .collect::<CoreResult<_>>()?;
+        let hold = Duration::from_millis(hold_ms.into());
+        let relocations = self
+            .blocking(move |engine| engine.mute_threads(&threads, hold))
+            .await?;
+        Ok(relocations
+            .into_iter()
+            .map(ThreadRelocation::from)
+            .collect())
+    }
+
+    pub async fn unmute_thread(&self, thread_id: String) -> CoreResult<()> {
+        let thread_id = parse_id(&thread_id)?;
+        self.blocking(move |engine| engine.unmute_thread(thread_id))
+            .await
+    }
+
+    pub async fn unmute_threads(&self, thread_ids: Vec<String>) -> CoreResult<()> {
+        let thread_ids = parse_ids(&thread_ids)?;
+        self.blocking(move |engine| engine.unmute_threads(&thread_ids))
+            .await
     }
 
     pub async fn get_burst_bundle(
@@ -3446,6 +3516,7 @@ impl From<mail_model::NewMessage> for NewMessage {
             stream_key: message.stream_key,
             bypass_signals: message.bypass_signals.into(),
             signals: message.signals.into(),
+            is_muted: message.is_muted,
         }
     }
 }

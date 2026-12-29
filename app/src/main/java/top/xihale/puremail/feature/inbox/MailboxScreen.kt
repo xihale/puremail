@@ -196,6 +196,8 @@ import top.xihale.puremail.ui.icons.Folder
 import top.xihale.puremail.ui.icons.Inbox
 import top.xihale.puremail.ui.icons.MarkEmailRead
 import top.xihale.puremail.ui.icons.MarkEmailUnread
+import top.xihale.puremail.ui.icons.NotificationsActive
+import top.xihale.puremail.ui.icons.NotificationsOff
 import top.xihale.puremail.ui.icons.PushPin
 import top.xihale.puremail.ui.icons.ReportGmailerrorred
 import top.xihale.puremail.ui.icons.SelectAll
@@ -350,6 +352,7 @@ fun MailboxScreen(
     val showCategories by viewModel.showCategories.collectAsStateWithLifecycle()
     val starredCount by viewModel.starredCount.collectAsStateWithLifecycle()
     val snoozedCount by viewModel.snoozedCount.collectAsStateWithLifecycle()
+    val mutedCount by viewModel.mutedCount.collectAsStateWithLifecycle()
     val outboxMessages by mailRepository.outboxMessages.collectAsStateWithLifecycle()
     val failedSendCount by mailRepository.failedSendCount.collectAsStateWithLifecycle()
     val localFallbackDrafts by viewModel.localFallbackDrafts.collectAsStateWithLifecycle()
@@ -696,6 +699,7 @@ fun MailboxScreen(
                 failedSendCount = failedSendCount,
                 starredCount = starredCount,
                 snoozedCount = snoozedCount,
+                mutedCount = mutedCount,
                 onOpenOutbox = {
                     coroutineScope.launch { drawerState.close() }
                     onOpenOutbox()
@@ -740,9 +744,32 @@ fun MailboxScreen(
                             label = "mailbox_top_bar",
                         ) { selecting ->
                             if (selecting) {
+                                val anyUnmutedInSelection =
+                                    remember(uiState.pinnedThreads, uiState.threads, uiState.selectedThreadKeys) {
+                                        uiState.allVisibleThreads.any { it.key in uiState.selectedThreadKeys && !it.isMuted }
+                                    }
                                 SelectionTopBar(
                                     selectedCount = uiState.selectedThreadKeys.size,
+                                    anyUnmuted = anyUnmutedInSelection,
                                     onClearSelection = viewModel::clearSelection,
+                                    onToggleMute = {
+                                        haptics.segmentTick()
+                                        viewModel.batchToggleMute { shouldMute, count ->
+                                            if (shouldMute) {
+                                                if (count == 1) {
+                                                    resources.getString(R.string.inbox_undo_muted)
+                                                } else {
+                                                    resources.getQuantityString(R.plurals.inbox_undo_muted_count, count, count)
+                                                }
+                                            } else {
+                                                if (count == 1) {
+                                                    resources.getString(R.string.inbox_undo_unmuted)
+                                                } else {
+                                                    resources.getQuantityString(R.plurals.inbox_undo_unmuted_count, count, count)
+                                                }
+                                            }
+                                        }
+                                    },
                                     onSelectAll = {
                                         haptics.segmentTick()
                                         viewModel.selectAll()
@@ -802,6 +829,13 @@ fun MailboxScreen(
 
                                             is ThreadScope.Snoozed -> {
                                                 stringResource(R.string.snoozed_title)
+                                            }
+
+                                            is ThreadScope.Muted -> {
+                                                stringResource(
+                                                    R.string.inbox_search_mailbox,
+                                                    stringResource(R.string.drawer_muted),
+                                                )
                                             }
 
                                             is ThreadScope.Mailbox -> {
@@ -974,6 +1008,8 @@ fun MailboxScreen(
                                     val notSpamUndoMsg = stringResource(R.string.inbox_undo_marked_not_spam)
                                     val pinnedUndoMsg = stringResource(R.string.inbox_undo_pinned)
                                     val unpinnedUndoMsg = stringResource(R.string.inbox_undo_unpinned)
+                                    val mutedUndoMsg = stringResource(R.string.inbox_undo_muted)
+                                    val unmutedUndoMsg = stringResource(R.string.inbox_undo_unmuted)
                                     val unsnoozeUndoMsg = stringResource(R.string.snoozed_undo_unsnoozed)
                                     val rowPlacementSpec = PureMailMotion.defaultSpatialSpec<IntOffset>()
                                     val isPinnedSectionCollapsible =
@@ -1098,6 +1134,8 @@ fun MailboxScreen(
                                                             notSpamUndoMsg,
                                                             pinnedUndoMsg,
                                                             unpinnedUndoMsg,
+                                                            mutedUndoMsg,
+                                                            unmutedUndoMsg,
                                                             settings.confirmBeforeArchiving,
                                                             settings.confirmBeforeDeleting,
                                                             mailboxes,
@@ -1113,6 +1151,8 @@ fun MailboxScreen(
                                                                         notSpamUndoMessage = notSpamUndoMsg,
                                                                         pinnedUndoMessage = pinnedUndoMsg,
                                                                         unpinnedUndoMessage = unpinnedUndoMsg,
+                                                                        mutedUndoMessage = mutedUndoMsg,
+                                                                        unmutedUndoMessage = unmutedUndoMsg,
                                                                     )
                                                                 }
                                                                 val isPermanentDelete =
@@ -1321,6 +1361,8 @@ fun MailboxScreen(
                                                             notSpamUndoMsg,
                                                             pinnedUndoMsg,
                                                             unpinnedUndoMsg,
+                                                            mutedUndoMsg,
+                                                            unmutedUndoMsg,
                                                             settings.confirmBeforeArchiving,
                                                             settings.confirmBeforeDeleting,
                                                             mailboxes,
@@ -1336,6 +1378,8 @@ fun MailboxScreen(
                                                                         notSpamUndoMessage = notSpamUndoMsg,
                                                                         pinnedUndoMessage = pinnedUndoMsg,
                                                                         unpinnedUndoMessage = unpinnedUndoMsg,
+                                                                        mutedUndoMessage = mutedUndoMsg,
+                                                                        unmutedUndoMessage = unmutedUndoMsg,
                                                                     )
                                                                 }
                                                                 val isPermanentDelete =
@@ -1557,6 +1601,14 @@ fun MailboxScreen(
                                                                                 else -> resources.getQuantityString(R.plurals.inbox_undo_unpinned_count, count, count)
                                                                             }
                                                                         },
+                                                                        muteUndoMessage = { muted, count ->
+                                                                            when {
+                                                                                muted && count == 1 -> resources.getString(R.string.inbox_undo_muted)
+                                                                                muted -> resources.getQuantityString(R.plurals.inbox_undo_muted_count, count, count)
+                                                                                count == 1 -> resources.getString(R.string.inbox_undo_unmuted)
+                                                                                else -> resources.getQuantityString(R.plurals.inbox_undo_unmuted_count, count, count)
+                                                                            }
+                                                                        },
                                                                     )
                                                                 }
                                                                 val isPermanentDelete =
@@ -1717,6 +1769,7 @@ fun MailboxScreen(
                                                         is ThreadScope.UnifiedDrafts,
                                                         is ThreadScope.UnifiedAllMail,
                                                         is ThreadScope.Snoozed,
+                                                        is ThreadScope.Muted,
                                                         -> emptyList()
                                                     }
                                                 scopedMailboxes
@@ -1805,6 +1858,10 @@ fun MailboxScreen(
                             val anyUnpinned =
                                 remember(uiState.pinnedThreads, uiState.threads, uiState.selectedThreadKeys) {
                                     uiState.allVisibleThreads.any { it.key in uiState.selectedThreadKeys && !it.isPinned }
+                                }
+                            val anyUnmuted =
+                                remember(uiState.pinnedThreads, uiState.threads, uiState.selectedThreadKeys) {
+                                    uiState.allVisibleThreads.any { it.key in uiState.selectedThreadKeys && !it.isMuted }
                                 }
                             val hasMultipleSelectedAccounts =
                                 remember(uiState.pinnedThreads, uiState.threads, uiState.selectedThreadKeys) {
@@ -1979,6 +2036,53 @@ fun MailboxScreen(
                                         expanded = overflowExpanded,
                                         onDismissRequest = { overflowExpanded = false },
                                     ) {
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    stringResource(
+                                                        if (anyUnmuted) R.string.inbox_action_mute else R.string.inbox_action_unmute,
+                                                    ),
+                                                )
+                                            },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector =
+                                                        if (anyUnmuted) {
+                                                            Icons.Rounded.NotificationsOff
+                                                        } else {
+                                                            Icons.Rounded.NotificationsActive
+                                                        },
+                                                    contentDescription = null,
+                                                )
+                                            },
+                                            onClick = {
+                                                overflowExpanded = false
+                                                haptics.segmentTick()
+                                                viewModel.batchToggleMute { shouldMute, count ->
+                                                    if (shouldMute) {
+                                                        if (count == 1) {
+                                                            resources.getString(R.string.inbox_undo_muted)
+                                                        } else {
+                                                            resources.getQuantityString(
+                                                                R.plurals.inbox_undo_muted_count,
+                                                                count,
+                                                                count,
+                                                            )
+                                                        }
+                                                    } else {
+                                                        if (count == 1) {
+                                                            resources.getString(R.string.inbox_undo_unmuted)
+                                                        } else {
+                                                            resources.getQuantityString(
+                                                                R.plurals.inbox_undo_unmuted_count,
+                                                                count,
+                                                                count,
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                        )
                                         DropdownMenuItem(
                                             text = { Text(stringResource(R.string.inbox_action_toggle_flag)) },
                                             leadingIcon = {
@@ -2464,6 +2568,7 @@ private fun MailboxDrawerHost(
     failedSendCount: Int = 0,
     starredCount: Int = 0,
     snoozedCount: Int = 0,
+    mutedCount: Int = 0,
     onOpenOutbox: (() -> Unit)? = null,
 ) {
     val syncStates by viewModel.syncStates.collectAsStateWithLifecycle()
@@ -2489,6 +2594,7 @@ private fun MailboxDrawerHost(
         failedSendCount = failedSendCount,
         starredCount = starredCount,
         snoozedCount = snoozedCount,
+        mutedCount = mutedCount,
         onOpenOutbox = onOpenOutbox,
         onCreateMailbox = { accountId, name, parentId ->
             viewModel.createMailbox(accountId, name, parentId).map { }
@@ -2898,7 +3004,9 @@ private fun DockedMailboxSearchBar(
 @Composable
 private fun SelectionTopBar(
     selectedCount: Int,
+    anyUnmuted: Boolean,
     onClearSelection: () -> Unit,
+    onToggleMute: () -> Unit,
     onSelectAll: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -2916,6 +3024,20 @@ private fun SelectionTopBar(
             }
         },
         actions = {
+            IconButton(onClick = onToggleMute) {
+                Icon(
+                    imageVector =
+                        if (anyUnmuted) {
+                            Icons.Rounded.NotificationsOff
+                        } else {
+                            Icons.Rounded.NotificationsActive
+                        },
+                    contentDescription =
+                        stringResource(
+                            if (anyUnmuted) R.string.inbox_action_mute else R.string.inbox_action_unmute,
+                        ),
+                )
+            }
             IconButton(onClick = onSelectAll) {
                 Icon(Icons.Outlined.SelectAll, contentDescription = stringResource(R.string.inbox_cd_select_all))
             }
