@@ -57,6 +57,7 @@ import top.xihale.puremail.feature.inbox.MailboxScreen
 import top.xihale.puremail.feature.onboarding.OnboardingScreen
 import top.xihale.puremail.feature.onboarding.PermissionSetupScreen
 import top.xihale.puremail.feature.outbox.OutboxScreen
+import top.xihale.puremail.feature.search.SearchScope
 import top.xihale.puremail.feature.search.SearchScreen
 import top.xihale.puremail.feature.settings.AboutSettingsScreen
 import top.xihale.puremail.feature.settings.AccessibilitySettingsScreen
@@ -130,7 +131,11 @@ sealed interface Route {
     @Serializable
     data class Search(
         val mailboxId: String? = null,
-    ) : Route
+        val scope: SearchScope? = null,
+    ) : Route {
+        val resolvedScope: SearchScope
+            get() = scope ?: mailboxId?.let { SearchScope.SingleMailbox(it) } ?: SearchScope.AllMail
+    }
 
     @Serializable
     data class Thread(
@@ -889,8 +894,8 @@ fun PureMailRouteContent(
                             ),
                         )
                     },
-                    onOpenSearch = { mailboxId ->
-                        onNavigate(Route.Search(mailboxId = mailboxId))
+                    onOpenSearch = { searchScope ->
+                        onNavigate(Route.Search(scope = searchScope))
                     },
                     onOpenCompose = { accountId ->
                         RouteLaunchState.pendingComposePrefill = null
@@ -1027,7 +1032,7 @@ fun PureMailRouteContent(
                 SearchScreen(
                     mailRepository = mailRepository,
                     settingsRepository = settingsRepository,
-                    initialMailboxId = route.mailboxId,
+                    initialScope = route.resolvedScope,
                     onBack = onNavigateBack,
                     onOpenThread = { threadId, mailboxId, queue ->
                         val queueId = RouteLaunchState.registerThreadQueue(queue)

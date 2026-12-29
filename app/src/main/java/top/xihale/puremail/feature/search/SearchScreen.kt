@@ -72,6 +72,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import top.xihale.puremail.R
+import top.xihale.puremail.core.MailboxRole
 import top.xihale.puremail.core.SearchHit
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SettingsRepository
@@ -126,10 +127,10 @@ fun SearchScreen(
     onBack: () -> Unit,
     onOpenThread: (threadId: String, mailboxId: String, queue: ThreadNavQueue) -> Unit,
     modifier: Modifier = Modifier,
-    initialMailboxId: String? = null,
+    initialScope: SearchScope = SearchScope.AllMail,
     viewModel: SearchViewModel =
         viewModel(
-            factory = SearchViewModel.factory(mailRepository, settingsRepository, initialMailboxId),
+            factory = SearchViewModel.factory(mailRepository, settingsRepository, initialScope),
         ),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -147,9 +148,36 @@ fun SearchScreen(
         remember(accounts) {
             accounts.associate { it.id to accountColorFromArgb(it.color) }
         }
-    val initialMailboxName =
-        remember(initialMailboxId, mailboxes) {
-            initialMailboxId?.let { id -> mailboxes.firstOrNull { it.id == id }?.name }
+    val initialScopeLabel =
+        when (initialScope) {
+            SearchScope.AllMail -> {
+                null
+            }
+
+            is SearchScope.SingleMailbox -> {
+                remember(initialScope.mailboxId, mailboxes) {
+                    mailboxes.firstOrNull { it.id == initialScope.mailboxId }?.name
+                }
+            }
+
+            is SearchScope.UnifiedRole -> {
+                stringResource(
+                    when (initialScope.role) {
+                        MailboxRole.INBOX -> R.string.mailbox_role_inbox
+                        MailboxRole.DRAFTS -> R.string.mailbox_role_drafts
+                        MailboxRole.SENT -> R.string.mailbox_role_sent
+                        MailboxRole.ARCHIVE -> R.string.mailbox_role_archive
+                        MailboxRole.TRASH -> R.string.mailbox_role_trash
+                        MailboxRole.JUNK -> R.string.mailbox_role_junk
+                        MailboxRole.FLAGGED -> R.string.mailbox_role_flagged
+                        MailboxRole.ALL -> R.string.mailbox_role_all
+                    },
+                )
+            }
+
+            SearchScope.UnifiedStarred -> {
+                stringResource(R.string.mailbox_role_flagged)
+            }
         }
 
     LaunchedEffect(Unit) {
@@ -276,11 +304,11 @@ fun SearchScreen(
                     Spacer(modifier = Modifier.height(OpenMailboxSpacing.sm))
 
                     SearchFilterChipsRow(
-                        initialMailboxId = initialMailboxId,
-                        initialMailboxName = initialMailboxName,
-                        scopeToMailboxId = uiState.scopeToMailboxId,
+                        initialScope = initialScope,
+                        initialScopeLabel = initialScopeLabel,
+                        activeScope = uiState.scope,
                         filters = uiState.filters,
-                        onSelectScope = viewModel::setMailboxScope,
+                        onSelectScope = viewModel::setSearchScope,
                         onToggleHasAttachment = viewModel::toggleHasAttachment,
                         onClickFrom = { showFromDialog = true },
                         onToggleUnread = viewModel::toggleUnread,
@@ -576,11 +604,11 @@ fun SearchScreen(
 
 @Composable
 private fun SearchFilterChipsRow(
-    initialMailboxId: String?,
-    initialMailboxName: String?,
-    scopeToMailboxId: String?,
+    initialScope: SearchScope,
+    initialScopeLabel: String?,
+    activeScope: SearchScope,
     filters: ParsedSearchFilters,
-    onSelectScope: (String?) -> Unit,
+    onSelectScope: (SearchScope) -> Unit,
     onToggleHasAttachment: () -> Unit,
     onClickFrom: () -> Unit,
     onToggleUnread: () -> Unit,
@@ -615,20 +643,20 @@ private fun SearchFilterChipsRow(
     ) {
         item(key = "chip_all_mail") {
             FilterChip(
-                selected = scopeToMailboxId == null,
-                onClick = { onSelectScope(null) },
+                selected = activeScope == SearchScope.AllMail,
+                onClick = { onSelectScope(SearchScope.AllMail) },
                 label = { Text(stringResource(R.string.search_scope_all_mail)) },
                 shape = CircleShape,
                 border = null,
                 colors = chipColors,
             )
         }
-        if (initialMailboxId != null && initialMailboxName != null) {
+        if (initialScope != SearchScope.AllMail && initialScopeLabel != null) {
             item(key = "chip_scoped_mailbox") {
                 FilterChip(
-                    selected = scopeToMailboxId == initialMailboxId,
-                    onClick = { onSelectScope(initialMailboxId) },
-                    label = { Text(initialMailboxName) },
+                    selected = activeScope == initialScope,
+                    onClick = { onSelectScope(initialScope) },
+                    label = { Text(initialScopeLabel) },
                     shape = CircleShape,
                     border = null,
                     colors = chipColors,
