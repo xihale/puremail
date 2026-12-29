@@ -72,6 +72,66 @@ fn row_to_candidate(row: &Row<'_>) -> rusqlite::Result<InboxRuleCandidate> {
     })
 }
 
+fn validate_move_targets_tx(
+    transaction: &rusqlite::Transaction<'_>,
+    account_id: Option<&str>,
+    actions: &[InboxRuleAction],
+) -> Result<()> {
+    let mut account_count: Option<i64> = None;
+    for action in actions {
+        let InboxRuleAction::MoveToFolder { mailbox_id } = *action else {
+            continue;
+        };
+        if account_id.is_none() {
+            let count = match account_count {
+                Some(count) => count,
+                None => {
+                    let count: i64 = transaction
+                        .query_row("SELECT COUNT(*) FROM account", [], |row| row.get(0))
+                        .storage()?;
+                    account_count = Some(count);
+                    count
+                }
+            };
+            if count > 1 {
+                return Err(Error::InvalidInput(
+                    "move to folder rules require a specific account when multiple accounts exist"
+                        .into(),
+                ));
+            }
+        }
+        let target: Option<(String, Option<String>, i64)> = transaction
+            .prepare_cached("SELECT account_id, role, selectable FROM mailbox WHERE id = ?1")
+            .storage()?
+            .query_row([mailbox_id], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            })
+            .optional()
+            .storage()?;
+        let (target_account_id, target_role, selectable) = target.ok_or_else(|| {
+            Error::InvalidInput(format!("move target folder {mailbox_id} does not exist"))
+        })?;
+        if selectable == 0 {
+            return Err(Error::InvalidInput(format!(
+                "move target folder {mailbox_id} is not selectable"
+            )));
+        }
+        if target_role.as_deref() == Some("inbox") {
+            return Err(Error::InvalidInput(
+                "move target folder cannot be inbox".into(),
+            ));
+        }
+        if let Some(rule_account_id) = account_id
+            && target_account_id != rule_account_id
+        {
+            return Err(Error::InvalidInput(format!(
+                "move target folder {mailbox_id} does not belong to account {rule_account_id}"
+            )));
+        }
+    }
+    Ok(())
+}
+
 impl Store {
     pub fn list_inbox_rules(&self, account_id: Option<&str>) -> Result<Vec<InboxRule>> {
         let connection = self.read();
@@ -141,6 +201,11 @@ impl Store {
         let actions_json = serde_json::to_string(&normalized.actions)
             .map_err(|err| Error::Storage(err.to_string()))?;
         self.write(|transaction| {
+            validate_move_targets_tx(
+                transaction,
+                normalized.account_id.as_deref(),
+                &normalized.actions,
+            )?;
             let next_priority: i32 = transaction
                 .query_row(
                     "SELECT COALESCE(MAX(priority), -1) + 1 FROM inbox_rule",
@@ -188,6 +253,11 @@ impl Store {
         let actions_json = serde_json::to_string(&normalized.actions)
             .map_err(|err| Error::Storage(err.to_string()))?;
         self.write(|transaction| {
+            validate_move_targets_tx(
+                transaction,
+                normalized.account_id.as_deref(),
+                &normalized.actions,
+            )?;
             transaction
                 .prepare_cached(
                     "UPDATE inbox_rule

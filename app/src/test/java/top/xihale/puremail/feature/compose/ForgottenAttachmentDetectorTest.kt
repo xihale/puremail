@@ -110,4 +110,42 @@ class ForgottenAttachmentDetectorTest {
             """.trimIndent()
         assertTrue(hasForgottenAttachmentCue(subject = "Re: Q4 Review", body = userCueAboveQuote))
     }
+
+    @Test
+    fun `stops scanning at RFC 3676 signature delimiters and forwarded headers`() {
+        val signatureWithSpace =
+            "Thanks, looks good!\n\n-- \nAlex Rivera\nNotice: any attachments are confidential.\n请勿转发附件。"
+        assertFalse(hasForgottenAttachmentCue(subject = "Re: Update", body = signatureWithSpace))
+
+        val signatureWithoutSpace =
+            "All set.\n\n--\nSee attached policy at company handbook."
+        assertFalse(hasForgottenAttachmentCue(subject = "Re: Update", body = signatureWithoutSpace))
+
+        val forwardedOnly =
+            """
+            FYI below.
+
+            ---------- Forwarded message ---------
+            From: Maya <maya@studio.co>
+            Subject: Q4 report
+
+            Please find the attached Q4 report.
+            请查收附件。
+            """.trimIndent()
+        assertFalse(hasForgottenAttachmentCue(subject = "Fwd: Q4 report", body = forwardedOnly))
+
+        val userCueBeforeSignature =
+            "Please see attached summary.\n\n-- \nAlex Rivera"
+        assertTrue(hasForgottenAttachmentCue(subject = "Summary", body = userCueBeforeSignature))
+
+        val userCueBeforeForwarded =
+            """
+            现附上最新报价单，供参考。
+
+            ---------- Forwarded message ---------
+            From: Maya <maya@studio.co>
+            Original message
+            """.trimIndent()
+        assertTrue(hasForgottenAttachmentCue(subject = "Fwd: 报价", body = userCueBeforeForwarded))
+    }
 }

@@ -27,6 +27,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -65,8 +66,10 @@ import top.xihale.puremail.core.InboxRule
 import top.xihale.puremail.core.InboxRuleAction
 import top.xihale.puremail.core.InboxRuleCondition
 import top.xihale.puremail.core.InboxRuleMatchMode
+import top.xihale.puremail.core.InboxRuleRunResult
 import top.xihale.puremail.core.Mailbox
 import top.xihale.puremail.data.MailRepository
+import top.xihale.puremail.feature.mailboxes.mailboxHierarchicalDisplayName
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.AdaptiveCenteredBox
 import top.xihale.puremail.ui.components.AdaptiveFormMaxWidth
@@ -92,6 +95,7 @@ fun InboxRulesSettingsScreen(
     onCreateRule: () -> Unit,
     onEditRule: (ruleId: String) -> Unit,
     modifier: Modifier = Modifier,
+    onShowRunResult: ((InboxRuleRunResult) -> Unit)? = null,
     viewModel: InboxRulesViewModel =
         viewModel(factory = InboxRulesViewModel.factory(mailRepository)),
 ) {
@@ -110,8 +114,25 @@ fun InboxRulesSettingsScreen(
         }
     }
 
+    LaunchedEffect(viewModel) {
+        viewModel.reorderFailedEvents.collect {
+            if (draggingRuleId == null) {
+                localRules = viewModel.uiState.value.rules
+            }
+        }
+    }
+
+    LaunchedEffect(viewModel, snackbarHostState) {
+        viewModel.errors.collect { error ->
+            snackbarHostState.currentSnackbarData?.dismiss()
+            snackbarHostState.showSnackbar(
+                message = error.resolve(resources),
+                duration = SnackbarDuration.Short,
+            )
+        }
+    }
+
     val mailboxesById = remember(state.mailboxes) { state.mailboxes.associateBy { it.id } }
-    val availableMailboxIds = remember(mailboxesById) { mailboxesById.keys }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -139,13 +160,18 @@ fun InboxRulesSettingsScreen(
                         onClick = {
                             scope.launch {
                                 viewModel.runAllRules().onSuccess { result ->
-                                    showInboxRuleRunResultSnackbar(
-                                        scope = scope,
-                                        snackbarHostState = snackbarHostState,
-                                        resources = resources,
-                                        result = result,
-                                        onUndo = viewModel::undoRuleRun,
-                                    )
+                                    if (onShowRunResult != null) {
+                                        onShowRunResult(result)
+                                    } else {
+                                        showInboxRuleRunResultSnackbar(
+                                            scope = scope,
+                                            snackbarHostState = snackbarHostState,
+                                            resources = resources,
+                                            result = result,
+                                            onUndo = viewModel::undoRuleRun,
+                                            showUndoErrorSnackbar = false,
+                                        )
+                                    }
                                 }
                             }
                         },
@@ -249,7 +275,11 @@ fun InboxRulesSettingsScreen(
                         key = { _, rule -> rule.id },
                     ) { index, rule ->
                         val isDragging = draggingRuleId == rule.id
-                        val hasMissingFolder = rule.hasMissingTargetFolder(availableMailboxIds)
+                        val hasMissingFolder =
+                            rule.hasMissingTargetFolder(
+                                mailboxesById = mailboxesById,
+                                accountCount = state.accounts.size,
+                            )
                         val conditionSummary = formatRuleConditionsSummary(rule, resources)
                         val actionSummary = formatRuleActionsSummary(rule, mailboxesById, resources)
 
@@ -497,8 +527,9 @@ internal fun formatRuleActionsSummary(
             for (action in rule.actions) {
                 when (action) {
                     is InboxRuleAction.MoveToFolder -> {
-                        val folderName = mailboxesById[action.mailboxId]?.name
-                        if (folderName != null) {
+                        val mailbox = mailboxesById[action.mailboxId]
+                        if (mailbox != null) {
+                            val folderName = mailboxHierarchicalDisplayName(mailbox, mailboxesById, resources)
                             add(resources.getString(R.string.inbox_rules_action_move_to, folderName))
                         } else {
                             add(resources.getString(R.string.inbox_rules_action_move_to_missing))

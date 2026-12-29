@@ -1,5 +1,7 @@
 package top.xihale.puremail.feature.mailboxes
 
+import android.content.res.Resources
+import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -54,6 +56,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -870,22 +873,73 @@ private fun UnreadBadge(
     )
 }
 
+@StringRes
+internal fun mailboxRoleDisplayNameRes(role: MailboxRole): Int =
+    when (role) {
+        MailboxRole.INBOX -> R.string.mailbox_role_inbox
+        MailboxRole.DRAFTS -> R.string.mailbox_role_drafts
+        MailboxRole.SENT -> R.string.mailbox_role_sent
+        MailboxRole.ARCHIVE -> R.string.mailbox_role_archive
+        MailboxRole.TRASH -> R.string.mailbox_role_trash
+        MailboxRole.JUNK -> R.string.mailbox_role_junk
+        MailboxRole.FLAGGED -> R.string.mailbox_role_flagged
+        MailboxRole.ALL -> R.string.mailbox_role_all
+    }
+
+internal fun mailboxRoleDisplayName(
+    role: MailboxRole?,
+    resources: Resources,
+): String? = role?.let { resources.getString(mailboxRoleDisplayNameRes(it)) }
+
+internal fun mailboxDisplayName(
+    mailbox: Mailbox,
+    resources: Resources,
+): String = mailboxRoleDisplayName(mailbox.role, resources) ?: mailbox.name
+
+internal fun mailboxHierarchicalDisplayName(
+    mailbox: Mailbox,
+    mailboxesById: Map<String, Mailbox>,
+    roleDisplayName: (MailboxRole) -> String,
+): String {
+    val segments = ArrayList<String>()
+    val visited = HashSet<String>()
+    var current: Mailbox? = mailbox
+    while (current != null && visited.add(current.id)) {
+        val label = current.role?.let(roleDisplayName) ?: current.name
+        segments.add(label)
+        val parentId = current.parentId
+        current =
+            if (parentId != null) {
+                mailboxesById[parentId]?.takeIf { it.accountId == current.accountId }
+            } else {
+                null
+            }
+    }
+    return segments.asReversed().joinToString(separator = " / ")
+}
+
+internal fun mailboxHierarchicalDisplayName(
+    mailbox: Mailbox,
+    mailboxesById: Map<String, Mailbox>,
+    resources: Resources,
+): String =
+    mailboxHierarchicalDisplayName(
+        mailbox = mailbox,
+        mailboxesById = mailboxesById,
+        roleDisplayName = { role -> resources.getString(mailboxRoleDisplayNameRes(role)) },
+    )
+
+@Composable
+internal fun mailboxHierarchicalDisplayName(
+    mailbox: Mailbox,
+    mailboxesById: Map<String, Mailbox>,
+): String = mailboxHierarchicalDisplayName(mailbox, mailboxesById, LocalResources.current)
+
 @Composable
 internal fun mailboxDisplayName(mailbox: Mailbox): String = mailboxRoleDisplayName(mailbox.role) ?: mailbox.name
 
 @Composable
-internal fun mailboxRoleDisplayName(role: MailboxRole?): String? =
-    when (role) {
-        MailboxRole.INBOX -> stringResource(R.string.mailbox_role_inbox)
-        MailboxRole.DRAFTS -> stringResource(R.string.mailbox_role_drafts)
-        MailboxRole.SENT -> stringResource(R.string.mailbox_role_sent)
-        MailboxRole.ARCHIVE -> stringResource(R.string.mailbox_role_archive)
-        MailboxRole.TRASH -> stringResource(R.string.mailbox_role_trash)
-        MailboxRole.JUNK -> stringResource(R.string.mailbox_role_junk)
-        MailboxRole.FLAGGED -> stringResource(R.string.mailbox_role_flagged)
-        MailboxRole.ALL -> stringResource(R.string.mailbox_role_all)
-        null -> null
-    }
+internal fun mailboxRoleDisplayName(role: MailboxRole?): String? = role?.let { stringResource(mailboxRoleDisplayNameRes(it)) }
 
 internal fun mailboxIconFor(role: MailboxRole?): ImageVector =
     when (role) {
