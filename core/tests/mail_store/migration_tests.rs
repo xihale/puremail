@@ -1502,9 +1502,133 @@ fn migration_0055_preserves_existing_rows_and_backfills_sender_auth_on_save_body
 }
 
 #[test]
-fn migration_0057_creates_email_bodystructure_with_cascade_and_lookup() {
+fn migration_0057_backfills_mailbox_role_and_syncs_role_updates() {
+    let directory = std::env::temp_dir().join(format!("mail-store-mig57-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&directory);
+    std::fs::create_dir_all(&directory).unwrap();
+    let path = directory.join("mail.db");
+
+    {
+        let connection = Connection::open(&path).unwrap();
+        migrate_with(&connection, &MIGRATIONS[..56]).unwrap();
+        connection
+            .execute_batch(
+                r#"INSERT INTO account (id, email, display_name, username, imap_host, imap_port, imap_security, smtp_host, smtp_port, smtp_security, color, created_at)
+                     VALUES ('a', 'a@x.org', 'A', 'a', 'h', 993, 'tls', 'h', 465, 'tls', 0, 0);
+                   INSERT INTO mailbox (id, account_id, remote_name, name, role) VALUES
+                     (1, 'a', 'INBOX', 'INBOX', 'inbox'),
+                     (2, 'a', 'Sent', 'Sent', 'sent'),
+                     (3, 'a', 'Drafts', 'Drafts', 'drafts'),
+                     (4, 'a', 'Custom', 'Custom', NULL);
+                   INSERT INTO thread (id, account_id, root) VALUES
+                     (1, 'a', 't1'),
+                     (2, 'a', 't2'),
+                     (3, 'a', 't3'),
+                     (4, 'a', 't4');
+                   INSERT INTO email (id, account_id, thread_id, subject, from_json, to_json, cc_json, reply_to_json, received_at)
+                     VALUES
+                       (10, 'a', 1, 'Inbox msg', '[]', '[]', '[]', '[]', 1000),
+                       (20, 'a', 2, 'Sent msg', '[]', '[]', '[]', '[]', 2000),
+                       (30, 'a', 3, 'Draft msg', '[]', '[]', '[]', '[]', 3000),
+                       (40, 'a', 4, 'Custom msg', '[]', '[]', '[]', '[]', 4000);
+                   INSERT INTO email_mailbox (mailbox_id, email_id, uid) VALUES
+                     (1, 10, 1),
+                     (2, 20, 2),
+                     (3, 30, 3),
+                     (4, 40, 4);
+                   INSERT INTO mailbox_thread (mailbox_id, thread_id, account_id, unified, latest_email_id, last_received_at, message_count, unread_count, is_flagged, has_attachment, category)
+                     VALUES
+                       (1, 1, 'a', 1, 10, 1000, 1, 0, 0, 0, 0),
+                       (2, 2, 'a', 0, 20, 2000, 1, 0, 0, 0, 0),
+                       (3, 3, 'a', 0, 30, 3000, 1, 0, 0, 0, 0),
+                       (4, 4, 'a', 0, 40, 4000, 1, 0, 0, 0, 0);"#,
+            )
+            .unwrap();
+    }
+
+    let store = Store::open(&path).unwrap();
+    {
+        let conn = store.read();
+        let roles: Vec<(i64, Option<String>)> = conn
+            .prepare("SELECT mailbox_id, mailbox_role FROM mailbox_thread ORDER BY mailbox_id")
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(
+            roles,
+            vec![
+                (1, Some("inbox".to_owned())),
+                (2, Some("sent".to_owned())),
+                (3, Some("drafts".to_owned())),
+                (4, None),
+            ]
+        );
+    }
+
+    let sent = store
+        .list_threads(
+            mail_model::ThreadScope::UnifiedSent,
+            &mail_model::ThreadFilter::default(),
+            None,
+            None,
+            10,
+        )
+        .unwrap();
+    assert_eq!(sent.threads.len(), 1);
+    assert_eq!(sent.threads[0].latest.subject.as_deref(), Some("Sent msg"));
+
+    let drafts = store
+        .list_threads(
+            mail_model::ThreadScope::UnifiedDrafts,
+            &mail_model::ThreadFilter::default(),
+            None,
+            None,
+            10,
+        )
+        .unwrap();
+    assert_eq!(drafts.threads.len(), 1);
+    assert_eq!(
+        drafts.threads[0].latest.subject.as_deref(),
+        Some("Draft msg")
+    );
+
+    // Updating Custom mailbox role to 'sent' via trigger makes it appear in UnifiedSent.
+    store
+        .write_tx(|tx| {
+            tx.transaction
+                .execute("UPDATE mailbox SET role = 'sent' WHERE id = 4", [])
+                .storage()?;
+            Ok(())
+        })
+        .unwrap();
+    let sent_after = store
+        .list_threads(
+            mail_model::ThreadScope::UnifiedSent,
+            &mail_model::ThreadFilter::default(),
+            None,
+            None,
+            10,
+        )
+        .unwrap();
+    assert_eq!(
+        sent_after
+            .threads
+            .iter()
+            .map(|t| t.latest.subject.as_deref().unwrap())
+            .collect::<Vec<_>>(),
+        ["Custom msg", "Sent msg"]
+    );
+
+    drop(store);
+    std::fs::remove_dir_all(&directory).ok();
+}
+
+#[test]
+fn migration_0058_creates_email_bodystructure_with_cascade_and_lookup() {
     let directory = std::env::temp_dir().join(format!(
-        "mail-store-mig57-{}-{}",
+        "mail-store-mig58-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -1516,7 +1640,7 @@ fn migration_0057_creates_email_bodystructure_with_cascade_and_lookup() {
 
     {
         let connection = Connection::open(&path).unwrap();
-        migrate_with(&connection, &MIGRATIONS[..56]).unwrap();
+        migrate_with(&connection, &MIGRATIONS[..57]).unwrap();
         connection
             .execute_batch(
                 r#"INSERT INTO account (id, email, display_name, username, imap_host, imap_port, imap_security, smtp_host, smtp_port, smtp_security, color, created_at)
@@ -1540,7 +1664,7 @@ fn migration_0057_creates_email_bodystructure_with_cascade_and_lookup() {
         let version: i64 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert!(version >= 57, "expected user_version >= 57, got {version}");
+        assert!(version >= 58, "expected user_version >= 58, got {version}");
     }
 
     // Pre-migration emails have no persisted bodystructure row.

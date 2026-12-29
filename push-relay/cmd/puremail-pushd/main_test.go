@@ -2726,3 +2726,293 @@ func TestHandleRegisterSlowPathTriggers(t *testing.T) {
 		}
 	})
 }
+
+func TestHandleSyncAccountsUnchangedRLockFastPath(t *testing.T) {
+	ctx := t.Context()
+
+	var saveCalls atomic.Int32
+	tokens := parseAuthTokens("alice:tok-alice,bob:tok-bob", "")
+	s := newRelayServer(ctx, tokens, nil, imap.NewManager(fakeWatcher{}), &countingProvider{})
+	s.ipLimiter = nil
+	s.userLimiter = nil
+	s.saveState = func(_ store.PersistentState) error {
+		saveCalls.Add(1)
+		return nil
+	}
+	h := s.routes()
+
+	syncBody := `{"accounts":[{"id":"acc-1","email":"a@ex.com","imap_host":"imap.ex.com","imap_port":993,"imap_tls":"tls","username":"a@ex.com","password":"pw1"},{"id":"acc-2","email":"b@ex.com","imap_host":"imap2.ex.com","imap_port":993,"imap_tls":"tls","username":"b@ex.com","password":"pw2"}]}`
+
+	// 1. Initial sync persists once and starts watchers.
+	req := httptest.NewRequest(http.MethodPost, "/v1/accounts/sync", bytes.NewBufferString(syncBody))
+	req.Header.Set("Authorization", "Bearer tok-alice")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("initial sync: expected 200, got %d (%s)", rec.Code, rec.Body.String())
+	}
+	if got := saveCalls.Load(); got != 1 {
+		t.Fatalf("expected 1 saveState call on initial sync, got %d", got)
+	}
+	if got := s.watchers.ActiveCount("alice"); got != 2 {
+		t.Fatalf("expected 2 active watchers after initial sync, got %d", got)
+	}
+
+	// 2. Hold s.mu.RLock() while sending an identical sync.
+	// If handleSyncAccounts attempted s.mu.Lock(), this would deadlock.
+	s.mu.RLock()
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		req2 := httptest.NewRequest(http.MethodPost, "/v1/accounts/sync", bytes.NewBufferString(syncBody))
+		req2.Header.Set("Authorization", "Bearer tok-alice")
+		rec2 := httptest.NewRecorder()
+		h.ServeHTTP(rec2, req2)
+		done <- rec2
+	}()
+
+	var respRec *httptest.ResponseRecorder
+	select {
+	case respRec = <-done:
+	case <-time.After(time.Second):
+		s.mu.RUnlock()
+		t.Fatal("unchanged handleSyncAccounts blocked on s.mu.Lock() while s.mu.RLock() was held")
+	}
+	s.mu.RUnlock()
+
+	if respRec.Code != http.StatusOK {
+		t.Fatalf("unchanged sync: expected 200, got %d (%s)", respRec.Code, respRec.Body.String())
+	}
+	if got := saveCalls.Load(); got != 1 {
+		t.Fatalf("expected 0 additional saveState calls on unchanged sync (1 total), got %d", got)
+	}
+	var payload struct {
+		Status         string `json:"status"`
+		User           string `json:"user"`
+		Accounts       int    `json:"accounts"`
+		ActiveWatchers int    `json:"active_watchers"`
+	}
+	if err := json.Unmarshal(respRec.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if payload.Status != "synced" || payload.User != "alice" || payload.Accounts != 2 || payload.ActiveWatchers != 2 {
+		t.Fatalf("unexpected unchanged sync response: %+v", payload)
+	}
+
+	// 3. Empty sync for an unknown user must not block on s.mu.RLock() and must not create a user entry.
+	s.mu.RLock()
+	emptyDone := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		reqEmpty := httptest.NewRequest(http.MethodPost, "/v1/accounts/sync", bytes.NewBufferString(`{"accounts":[]}`))
+		reqEmpty.Header.Set("Authorization", "Bearer tok-bob")
+		recEmpty := httptest.NewRecorder()
+		h.ServeHTTP(recEmpty, reqEmpty)
+		emptyDone <- recEmpty
+	}()
+
+	var emptyRec *httptest.ResponseRecorder
+	select {
+	case emptyRec = <-emptyDone:
+	case <-time.After(time.Second):
+		s.mu.RUnlock()
+		t.Fatal("empty handleSyncAccounts for unknown user blocked on s.mu.Lock() while s.mu.RLock() was held")
+	}
+	_, bobExists := s.users["bob"]
+	s.mu.RUnlock()
+
+	if emptyRec.Code != http.StatusOK {
+		t.Fatalf("empty sync for unknown user: expected 200, got %d (%s)", emptyRec.Code, emptyRec.Body.String())
+	}
+	if bobExists {
+		t.Fatal("empty sync for unknown user must not create a s.users entry")
+	}
+	if err := json.Unmarshal(emptyRec.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("decode empty sync response: %v", err)
+	}
+	if payload.Status != "synced" || payload.User != "bob" || payload.Accounts != 0 || payload.ActiveWatchers != 0 {
+		t.Fatalf("unexpected empty sync response: %+v", payload)
+	}
+	if got := saveCalls.Load(); got != 1 {
+		t.Fatalf("expected 0 saves on empty sync for unknown user (1 total), got %d", got)
+	}
+
+	// 4. Real change persists and updates watchers.
+	updatedBody := `{"accounts":[{"id":"acc-1","email":"a@ex.com","imap_host":"imap.ex.com","imap_port":993,"imap_tls":"tls","username":"a@ex.com","password":"pw1-updated"}]}`
+	req3 := httptest.NewRequest(http.MethodPost, "/v1/accounts/sync", bytes.NewBufferString(updatedBody))
+	req3.Header.Set("Authorization", "Bearer tok-alice")
+	rec3 := httptest.NewRecorder()
+	h.ServeHTTP(rec3, req3)
+	if rec3.Code != http.StatusOK {
+		t.Fatalf("updated sync: expected 200, got %d (%s)", rec3.Code, rec3.Body.String())
+	}
+	if got := saveCalls.Load(); got != 2 {
+		t.Fatalf("expected 2 total saveState calls after account update, got %d", got)
+	}
+	if got := s.watchers.ActiveCount("alice"); got != 1 {
+		t.Fatalf("expected 1 active watcher after removing acc-2, got %d", got)
+	}
+}
+
+func TestHandleDeleteAccountsEmptyRLockFastPath(t *testing.T) {
+	ctx := t.Context()
+
+	var saveCalls atomic.Int32
+	tokens := parseAuthTokens("alice:tok-alice,bob:tok-bob", "")
+	s := newRelayServer(ctx, tokens, nil, imap.NewManager(fakeWatcher{}), &countingProvider{})
+	s.ipLimiter = nil
+	s.userLimiter = nil
+	s.saveState = func(_ store.PersistentState) error {
+		saveCalls.Add(1)
+		return nil
+	}
+	h := s.routes()
+
+	// 1. Delete for unknown user under s.mu.RLock() succeeds without blocking or creating user entry.
+	s.mu.RLock()
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		req := httptest.NewRequest(http.MethodDelete, "/v1/accounts", nil)
+		req.Header.Set("Authorization", "Bearer tok-bob")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		done <- rec
+	}()
+
+	var respRec *httptest.ResponseRecorder
+	select {
+	case respRec = <-done:
+	case <-time.After(time.Second):
+		s.mu.RUnlock()
+		t.Fatal("empty handleDeleteAccounts for unknown user blocked on s.mu.Lock() while s.mu.RLock() was held")
+	}
+	_, bobExists := s.users["bob"]
+	s.mu.RUnlock()
+
+	if respRec.Code != http.StatusOK {
+		t.Fatalf("unknown user delete: expected 200, got %d (%s)", respRec.Code, respRec.Body.String())
+	}
+	if bobExists {
+		t.Fatal("empty delete for unknown user must not create a s.users entry")
+	}
+	if got := saveCalls.Load(); got != 0 {
+		t.Fatalf("expected 0 saveState calls on empty delete, got %d", got)
+	}
+	var payload struct {
+		Status         string `json:"status"`
+		User           string `json:"user"`
+		ActiveWatchers int    `json:"active_watchers"`
+	}
+	if err := json.Unmarshal(respRec.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if payload.Status != "cleared" || payload.User != "bob" || payload.ActiveWatchers != 0 {
+		t.Fatalf("unexpected empty delete response: %+v", payload)
+	}
+
+	// 2. Sync an account for alice, then delete it -> persists and stops watchers.
+	syncBody := `{"accounts":[{"id":"acc-1","email":"a@ex.com","imap_host":"imap.ex.com","imap_port":993,"imap_tls":"tls","username":"a@ex.com","password":"pw1"}]}`
+	reqSync := httptest.NewRequest(http.MethodPost, "/v1/accounts/sync", bytes.NewBufferString(syncBody))
+	reqSync.Header.Set("Authorization", "Bearer tok-alice")
+	recSync := httptest.NewRecorder()
+	h.ServeHTTP(recSync, reqSync)
+	if recSync.Code != http.StatusOK || s.watchers.ActiveCount("alice") != 1 {
+		t.Fatalf("setup sync failed: code=%d watchers=%d", recSync.Code, s.watchers.ActiveCount("alice"))
+	}
+
+	reqDel := httptest.NewRequest(http.MethodDelete, "/v1/accounts", nil)
+	reqDel.Header.Set("Authorization", "Bearer tok-alice")
+	recDel := httptest.NewRecorder()
+	h.ServeHTTP(recDel, reqDel)
+	if recDel.Code != http.StatusOK {
+		t.Fatalf("first delete: expected 200, got %d (%s)", recDel.Code, recDel.Body.String())
+	}
+	if got := s.watchers.ActiveCount("alice"); got != 0 {
+		t.Fatalf("expected 0 watchers after delete, got %d", got)
+	}
+	if got := saveCalls.Load(); got != 2 {
+		t.Fatalf("expected 2 saveState calls (sync + delete), got %d", got)
+	}
+
+	// 3. Second delete when accounts are already empty must not block on s.mu.RLock() or persist.
+	s.mu.RLock()
+	done2 := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		req := httptest.NewRequest(http.MethodDelete, "/v1/accounts", nil)
+		req.Header.Set("Authorization", "Bearer tok-alice")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		done2 <- rec
+	}()
+
+	var respRec2 *httptest.ResponseRecorder
+	select {
+	case respRec2 = <-done2:
+	case <-time.After(time.Second):
+		s.mu.RUnlock()
+		t.Fatal("repeat handleDeleteAccounts blocked on s.mu.Lock() while s.mu.RLock() was held")
+	}
+	s.mu.RUnlock()
+
+	if respRec2.Code != http.StatusOK {
+		t.Fatalf("repeat delete: expected 200, got %d (%s)", respRec2.Code, respRec2.Body.String())
+	}
+	if got := saveCalls.Load(); got != 2 {
+		t.Fatalf("expected 0 additional saveState calls on repeat delete (2 total), got %d", got)
+	}
+}
+
+func BenchmarkHandleSyncAccountsIdempotent(b *testing.B) {
+	prevLogOut := log.Writer()
+	log.SetOutput(io.Discard)
+	defer log.SetOutput(prevLogOut)
+
+	ctx := b.Context()
+	statePath := filepath.Join(b.TempDir(), "state.enc")
+	encStore, err := store.NewEncryptedStore(statePath, strings.Repeat("77", 32))
+	if err != nil {
+		b.Fatalf("NewEncryptedStore: %v", err)
+	}
+	defer encStore.Close()
+
+	tokens := parseAuthTokens("alice:tok-alice", "")
+	s := newRelayServer(ctx, tokens, encStore, imap.NewManager(fakeWatcher{}), &countingProvider{})
+	defer s.shutdownPersister()
+	s.ipLimiter = nil
+	s.userLimiter = nil
+
+	var saveCalls atomic.Int64
+	s.saveState = func(st store.PersistentState) error {
+		saveCalls.Add(1)
+		return encStore.Save(st)
+	}
+
+	h := s.routes()
+	syncBody := []byte(`{"accounts":[` +
+		`{"id":"acc-1","email":"a1@ex.com","imap_host":"imap1.ex.com","imap_port":993,"imap_tls":"tls","username":"a1@ex.com","password":"pw1"},` +
+		`{"id":"acc-2","email":"a2@ex.com","imap_host":"imap2.ex.com","imap_port":993,"imap_tls":"tls","username":"a2@ex.com","password":"pw2"},` +
+		`{"id":"acc-3","email":"a3@ex.com","imap_host":"imap3.ex.com","imap_port":993,"imap_tls":"tls","username":"a3@ex.com","password":"pw3"},` +
+		`{"id":"acc-4","email":"a4@ex.com","imap_host":"imap4.ex.com","imap_port":993,"imap_tls":"tls","username":"a4@ex.com","password":"pw4"}` +
+		`]}`)
+
+	// Initial sync populates accounts and starts watchers.
+	initReq := httptest.NewRequest(http.MethodPost, "/v1/accounts/sync", bytes.NewReader(syncBody))
+	initReq.Header.Set("Authorization", "Bearer tok-alice")
+	initRec := httptest.NewRecorder()
+	h.ServeHTTP(initRec, initReq)
+	if initRec.Code != http.StatusOK {
+		b.Fatalf("initial sync failed: %d (%s)", initRec.Code, initRec.Body.String())
+	}
+
+	beforeSaves := saveCalls.Load()
+	b.ReportAllocs()
+	for b.Loop() {
+		req := httptest.NewRequest(http.MethodPost, "/v1/accounts/sync", bytes.NewReader(syncBody))
+		req.Header.Set("Authorization", "Bearer tok-alice")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			b.Fatalf("idempotent sync failed: %d (%s)", rec.Code, rec.Body.String())
+		}
+	}
+	totalSaves := saveCalls.Load() - beforeSaves
+	b.ReportMetric(float64(totalSaves)/float64(b.N), "saves/op")
+}
