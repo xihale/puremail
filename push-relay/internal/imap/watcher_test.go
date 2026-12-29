@@ -2357,3 +2357,102 @@ func TestWatchProxiedBlackholedPrimaryConnectsWithoutBackoff(t *testing.T) {
 		t.Fatalf("unexpected proxy failover attempts: got %v, want [%s %s]", attempts, blackV4, healthyV6)
 	}
 }
+
+func TestManagerSyncUserUnchangedRLockFastPath(t *testing.T) {
+	ctx := t.Context()
+
+	tw := &trackingWatcher{}
+	mgr := NewManager(tw)
+
+	specs := []AccountSpec{
+		{AccountID: "acc-1", Host: "imap1.example.com", Port: 993, TLSMode: "tls", Username: "u1", Password: "p1", Mailbox: "INBOX"},
+		{AccountID: "acc-2", Host: "imap2.example.com", Port: 993, TLSMode: "tls", Username: "u2", Password: "p2", Mailbox: "INBOX"},
+	}
+
+	mgr.SyncUser(ctx, "alice", specs, nil)
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && tw.active.Load() != 2 {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if got := tw.starts.Load(); got != 2 {
+		t.Fatalf("expected 2 initial starts, got %d", got)
+	}
+
+	// Hold mgr.mu.RLock() while calling SyncUser with identical specs.
+	// If syncUser attempted mgr.mu.Lock(), this would deadlock.
+	mgr.mu.RLock()
+	done := make(chan struct{}, 1)
+	go func() {
+		mgr.SyncUser(ctx, "alice", specs, nil)
+		done <- struct{}{}
+	}()
+
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		mgr.mu.RUnlock()
+		t.Fatal("unchanged Manager.SyncUser blocked on m.mu.Lock() while m.mu.RLock() was held")
+	}
+	mgr.mu.RUnlock()
+
+	if got := tw.starts.Load(); got != 2 {
+		t.Fatalf("expected no watcher restarts on unchanged sync (starts=2), got %d", got)
+	}
+	if got := mgr.ActiveCount("alice"); got != 2 {
+		t.Fatalf("expected 2 active watchers, got %d", got)
+	}
+
+	// Empty sync for unknown user must also stay on RLock fast path without creating an entry.
+	mgr.mu.RLock()
+	emptyDone := make(chan struct{}, 1)
+	go func() {
+		mgr.SyncUser(ctx, "bob", nil, nil)
+		emptyDone <- struct{}{}
+	}()
+	select {
+	case <-emptyDone:
+	case <-time.After(time.Second):
+		mgr.mu.RUnlock()
+		t.Fatal("empty Manager.SyncUser for unknown user blocked on m.mu.Lock() while m.mu.RLock() was held")
+	}
+	_, bobExists := mgr.watchers["bob"]
+	mgr.mu.RUnlock()
+	if bobExists {
+		t.Fatal("empty Manager.SyncUser for unknown user must not create a watchers map entry")
+	}
+
+	// Real change still restarts only the modified account.
+	updated := []AccountSpec{
+		specs[0],
+		{AccountID: "acc-2", Host: "imap2.example.com", Port: 993, TLSMode: "tls", Username: "u2", Password: "p2-new", Mailbox: "INBOX"},
+	}
+	mgr.SyncUser(ctx, "alice", updated, nil)
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && (tw.starts.Load() != 3 || tw.active.Load() != 2) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if got := tw.starts.Load(); got != 3 {
+		t.Fatalf("expected modified account to restart (starts=3), got %d", got)
+	}
+}
+
+func BenchmarkManagerSyncUserIdempotent(b *testing.B) {
+	ctx := b.Context()
+	tw := &trackingWatcher{}
+	mgr := NewManager(tw)
+
+	specs := []AccountSpec{
+		{AccountID: "acc-1", Host: "imap1.example.com", Port: 993, TLSMode: "tls", Username: "u1", Password: "p1", Mailbox: "INBOX"},
+		{AccountID: "acc-2", Host: "imap2.example.com", Port: 993, TLSMode: "tls", Username: "u2", Password: "p2", Mailbox: "INBOX"},
+		{AccountID: "acc-3", Host: "imap3.example.com", Port: 993, TLSMode: "tls", Username: "u3", Password: "p3", Mailbox: "INBOX"},
+		{AccountID: "acc-4", Host: "imap4.example.com", Port: 993, TLSMode: "tls", Username: "u4", Password: "p4", Mailbox: "INBOX"},
+	}
+
+	mgr.SyncUser(ctx, "alice", specs, nil)
+	defer mgr.StopAll()
+
+	b.ReportAllocs()
+	for b.Loop() {
+		mgr.SyncUser(ctx, "alice", specs, nil)
+	}
+}

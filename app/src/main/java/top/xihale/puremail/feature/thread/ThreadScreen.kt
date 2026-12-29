@@ -2710,50 +2710,12 @@ internal fun MessageCard(
                                             onFindMatchCountChanged = onFindMatchCountChanged,
                                         )
                                     } else if (showPlainTextFallback && loadedBody.text.isNotBlank()) {
-                                        val plainMatchCount =
-                                            remember(loadedBody.text, findQuery) {
-                                                if (findQuery.isBlank()) {
-                                                    0
-                                                } else {
-                                                    findMatchRanges(loadedBody.text, findQuery).size
-                                                }
-                                            }
-                                        LaunchedEffect(findQuery, plainMatchCount) {
-                                            onFindMatchCountChanged(plainMatchCount)
-                                        }
-                                        val highlightColors = rememberFindHighlightColors()
-                                        val highlightedPlainText =
-                                            remember(
-                                                loadedBody.text,
-                                                findQuery,
-                                                activeFindMatchIndex,
-                                                highlightColors,
-                                            ) {
-                                                highlightMatches(
-                                                    text = loadedBody.text,
-                                                    query = findQuery,
-                                                    activeMatchIndex = activeFindMatchIndex,
-                                                    inactiveHighlightColor = highlightColors.inactiveBackground,
-                                                    activeHighlightColor = highlightColors.activeBackground,
-                                                    activeTextColor = highlightColors.activeText,
-                                                )
-                                            }
-                                        SelectionContainer(
-                                            modifier =
-                                                Modifier
-                                                    .fillMaxWidth()
-                                                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                                        ) {
-                                            Text(
-                                                text = highlightedPlainText,
-                                                style =
-                                                    MaterialTheme.typography.bodyMedium.copy(
-                                                        fontSize = 15.5.sp,
-                                                        lineHeight = 24.sp,
-                                                    ),
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                            )
-                                        }
+                                        PlainTextFindBody(
+                                            text = loadedBody.text,
+                                            findQuery = findQuery,
+                                            activeMatchIndex = activeFindMatchIndex,
+                                            onFindMatchCountChanged = onFindMatchCountChanged,
+                                        )
                                     } else {
                                         HtmlBodyWebView(
                                             html = html,
@@ -2768,50 +2730,12 @@ internal fun MessageCard(
                                         )
                                     }
                                 } else {
-                                    val plainMatchCount =
-                                        remember(loadedBody.text, findQuery) {
-                                            if (findQuery.isBlank()) {
-                                                0
-                                            } else {
-                                                findMatchRanges(loadedBody.text, findQuery).size
-                                            }
-                                        }
-                                    LaunchedEffect(findQuery, plainMatchCount) {
-                                        onFindMatchCountChanged(plainMatchCount)
-                                    }
-                                    val highlightColors = rememberFindHighlightColors()
-                                    val highlightedPlainText =
-                                        remember(
-                                            loadedBody.text,
-                                            findQuery,
-                                            activeFindMatchIndex,
-                                            highlightColors,
-                                        ) {
-                                            highlightMatches(
-                                                text = loadedBody.text,
-                                                query = findQuery,
-                                                activeMatchIndex = activeFindMatchIndex,
-                                                inactiveHighlightColor = highlightColors.inactiveBackground,
-                                                activeHighlightColor = highlightColors.activeBackground,
-                                                activeTextColor = highlightColors.activeText,
-                                            )
-                                        }
-                                    SelectionContainer(
-                                        modifier =
-                                            Modifier
-                                                .fillMaxWidth()
-                                                .padding(horizontal = 16.dp, vertical = 14.dp),
-                                    ) {
-                                        Text(
-                                            text = highlightedPlainText,
-                                            style =
-                                                MaterialTheme.typography.bodyMedium.copy(
-                                                    fontSize = 15.5.sp,
-                                                    lineHeight = 24.sp,
-                                                ),
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                        )
-                                    }
+                                    PlainTextFindBody(
+                                        text = loadedBody.text,
+                                        findQuery = findQuery,
+                                        activeMatchIndex = activeFindMatchIndex,
+                                        onFindMatchCountChanged = onFindMatchCountChanged,
+                                    )
                                 }
 
                                 if (!loadedBody.calendar.isNullOrBlank()) {

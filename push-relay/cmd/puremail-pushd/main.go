@@ -795,17 +795,25 @@ func (s *relayServer) handleSyncAccounts(w http.ResponseWriter, r *http.Request)
 		cleaned = append(cleaned, acc)
 	}
 
-	activeIDs := make(map[string]struct{}, len(cleaned))
-	for _, acc := range cleaned {
-		activeIDs[acc.ID] = struct{}{}
+	s.mu.RLock()
+	unchanged := slices.Equal(s.users[userID].Accounts, cleaned)
+	s.mu.RUnlock()
+	if unchanged {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"status":          "synced",
+			"user":            userID,
+			"accounts":        len(cleaned),
+			"active_watchers": s.watchers.ActiveCount(userID),
+		})
+		return
 	}
 
 	accountsChanged := false
 	if !s.mutateAndPersist(w, userID, "sync accounts", func(needPersist bool) (bool, func()) {
-		u := s.ensureUserLocked(userID)
-		if slices.Equal(u.Accounts, cleaned) {
+		if slices.Equal(s.users[userID].Accounts, cleaned) {
 			return false, nil
 		}
+		u := s.ensureUserLocked(userID)
 		accountsChanged = true
 		var prevAccounts []store.AccountRecord
 		if needPersist {
@@ -822,10 +830,13 @@ func (s *relayServer) handleSyncAccounts(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	if accountsChanged {
+		activeIDs := make(map[string]struct{}, len(cleaned))
+		for _, acc := range cleaned {
+			activeIDs[acc.ID] = struct{}{}
+		}
 		s.wakeupDebounceTracker.PruneUserAccounts(userID, activeIDs)
+		s.syncWatchersForUser(userID, cleaned)
 	}
-
-	s.syncWatchersForUser(userID, cleaned)
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status":          "synced",
@@ -839,11 +850,25 @@ func (s *relayServer) handleDeleteAccounts(w http.ResponseWriter, r *http.Reques
 	userID := userFromContext(r.Context())
 	r.Body = http.MaxBytesReader(w, r.Body, 4*1024)
 
+	s.mu.RLock()
+	empty := len(s.users[userID].Accounts) == 0
+	s.mu.RUnlock()
+	if empty {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"status":          "cleared",
+			"user":            userID,
+			"active_watchers": s.watchers.ActiveCount(userID),
+		})
+		return
+	}
+
+	accountsRemoved := false
 	if !s.mutateAndPersist(w, userID, "delete accounts", func(needPersist bool) (bool, func()) {
-		u := s.ensureUserLocked(userID)
-		if len(u.Accounts) == 0 {
+		if len(s.users[userID].Accounts) == 0 {
 			return false, nil
 		}
+		u := s.ensureUserLocked(userID)
+		accountsRemoved = true
 		var prevAccounts []store.AccountRecord
 		if needPersist {
 			prevAccounts = append([]store.AccountRecord(nil), u.Accounts...)
@@ -858,9 +883,10 @@ func (s *relayServer) handleDeleteAccounts(w http.ResponseWriter, r *http.Reques
 	}) {
 		return
 	}
-	s.wakeupDebounceTracker.ClearUser(userID)
-
-	s.watchers.StopUser(userID)
+	if accountsRemoved {
+		s.wakeupDebounceTracker.ClearUser(userID)
+		s.watchers.StopUser(userID)
+	}
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status":          "cleared",
