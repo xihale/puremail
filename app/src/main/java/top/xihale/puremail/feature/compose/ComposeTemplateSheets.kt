@@ -25,7 +25,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -46,6 +45,7 @@ import top.xihale.puremail.R
 import top.xihale.puremail.core.EmailTemplate
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.EmptyState
+import top.xihale.puremail.ui.components.SemanticToggleRow
 import top.xihale.puremail.ui.components.StationeryDialog
 import top.xihale.puremail.ui.components.StationeryInputShape
 import top.xihale.puremail.ui.components.StationeryModalBottomSheet
@@ -495,20 +495,18 @@ internal fun SaveTemplateDialog(
         onDismiss = onDismiss,
         extraContent = { _, _ ->
             if (hasActiveAccount) {
-                Row(
+                SemanticToggleRow(
+                    checked = scopeToAccount,
+                    onCheckedChange = { scopeToAccount = it },
+                    role = Role.Switch,
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
                         text = stringResource(R.string.templates_scope_current_account),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.weight(1f),
-                    )
-                    Switch(
-                        checked = scopeToAccount,
-                        onCheckedChange = { scopeToAccount = it },
                     )
                 }
             }

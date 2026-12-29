@@ -163,6 +163,7 @@ import top.xihale.puremail.ui.components.horizontalCutoutPadding
 import top.xihale.puremail.ui.components.rememberSyncedTextFieldState
 import top.xihale.puremail.ui.components.thingsPaperBorder
 import top.xihale.puremail.ui.components.thingsPaperShadowElevation
+import top.xihale.puremail.ui.components.toggleButtonSemantics
 import top.xihale.puremail.ui.icons.Alarm
 import top.xihale.puremail.ui.icons.AttachFile
 import top.xihale.puremail.ui.icons.BookmarkAdd
@@ -3119,7 +3120,7 @@ private fun ComposeTextColorShelf(
 }
 
 @Composable
-private fun FormatToggleButton(
+internal fun FormatToggleButton(
     active: Boolean,
     onClick: () -> Unit,
     content: @Composable () -> Unit,
@@ -3129,7 +3130,8 @@ private fun FormatToggleButton(
             Modifier
                 .sizeIn(minWidth = StationeryMinTouchTarget, minHeight = StationeryMinTouchTarget)
                 .clip(RoundedCornerShape(12.dp))
-                .clickable(role = Role.Button, onClick = onClick),
+                .clickable(role = Role.Button, onClick = onClick)
+                .toggleButtonSemantics(active),
         contentAlignment = Alignment.Center,
     ) {
         Surface(

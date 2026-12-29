@@ -246,6 +246,78 @@ class MailboxViewModel(
         }.distinctUntilChanged()
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), InboxSyncBannerState.None)
 
+    private data class BannerUiSnapshot(
+        val scope: ThreadScope,
+        val isLoading: Boolean,
+        val hasVisibleThreads: Boolean,
+        val hasThreads: Boolean,
+        val errorMessage: String?,
+        @param:StringRes val errorMessageRes: Int?,
+    )
+
+    val mailboxBannerState: StateFlow<MailboxBannerState> =
+        combine(
+            inboxSyncBannerState,
+            mailRepository.failedSendCount,
+            _uiState
+                .map { state ->
+                    BannerUiSnapshot(
+                        scope = state.scope,
+                        isLoading = state.isLoading,
+                        hasVisibleThreads = state.allVisibleThreads.isNotEmpty(),
+                        hasThreads = state.threads.isNotEmpty(),
+                        errorMessage = state.errorMessage,
+                        errorMessageRes = state.errorMessageRes,
+                    )
+                }.distinctUntilChanged(),
+            mailRepository.mailboxes,
+            settingsRepository.settings
+                .map { it.filterEnabled to it.filterCriteria }
+                .distinctUntilChanged(),
+        ) { syncBannerState, failedSendCount, uiSnapshot, mailboxList, filterPair ->
+            val (filterEnabled, filterCriteria) = filterPair
+            val isFilterActive = filterEnabled && !filterCriteria.scopedFor(uiSnapshot.scope).isEmpty()
+            val currentMailbox =
+                (uiSnapshot.scope as? ThreadScope.Mailbox)?.let { scope ->
+                    mailboxList.firstOrNull { it.id == scope.mailboxId }
+                }
+            val emptyableRole =
+                currentMailbox?.role?.takeIf {
+                    it == MailboxRole.TRASH || it == MailboxRole.JUNK
+                }
+            val hasEmptyableContent =
+                currentMailbox != null && (uiSnapshot.hasThreads || currentMailbox.totalCount > 0)
+            val scopedUnfetchedUnread =
+                when (val scope = uiSnapshot.scope) {
+                    is ThreadScope.Unified -> {
+                        mailboxList.filter { it.role == MailboxRole.INBOX }.sumOf { it.remoteUnfetchedUnread }
+                    }
+
+                    is ThreadScope.Mailbox -> {
+                        mailboxList
+                            .firstOrNull { it.id == scope.mailboxId && it.role == MailboxRole.INBOX }
+                            ?.remoteUnfetchedUnread ?: 0
+                    }
+
+                    is ThreadScope.Snoozed -> {
+                        0
+                    }
+                }
+            resolveMailboxBannerState(
+                syncBannerState = syncBannerState,
+                failedSendCount = failedSendCount,
+                inlineErrorMessage = uiSnapshot.errorMessage,
+                inlineErrorMessageRes = uiSnapshot.errorMessageRes,
+                hasVisibleThreads = uiSnapshot.hasVisibleThreads,
+                isLoading = uiSnapshot.isLoading,
+                isFilterActive = isFilterActive,
+                emptyableMailboxRole = emptyableRole,
+                hasEmptyableMailboxContent = hasEmptyableContent,
+                scopedUnfetchedUnread = scopedUnfetchedUnread,
+            )
+        }.distinctUntilChanged()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), MailboxBannerState.None)
+
     val hasDrawerAttention: StateFlow<Boolean> =
         combine(
             mailRepository.syncStates,
