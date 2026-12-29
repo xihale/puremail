@@ -1699,6 +1699,9 @@
     <string name="inbox_rules_editor_value_placeholder">输入内容</string>
     <string name="inbox_rules_editor_actions_section">操作</string>
     <string name="inbox_rules_editor_choose_folder">选择文件夹</string>
+    <string name="inbox_rules_editor_select_account_first">请先选择账号</string>
+    <string name="inbox_rules_editor_move_requires_account">“移至文件夹”需要指定具体账号，请先在上方选择账号。</string>
+    <string name="inbox_rules_editor_reselect_folder_prompt">请为所选账号选择目标文件夹。</string>
     <string name="inbox_rules_editor_no_folders">暂无可用文件夹</string>
     <string name="inbox_rules_editor_options_section">选项</string>
     <string name="inbox_rules_editor_stop_processing">停止执行后续规则</string>
@@ -1713,6 +1716,7 @@
     <string name="inbox_rules_editor_validation_conditions">请至少添加一条有效条件。</string>
     <string name="inbox_rules_editor_validation_actions">请至少选择一项操作。</string>
     <string name="inbox_rules_editor_validation_folder">请为“移至文件夹”选择目标文件夹。</string>
+    <string name="inbox_rules_editor_validation_account_required">请先选择具体账号，再使用“移至文件夹”。</string>
     <string name="inbox_rules_save_failed">保存规则失败</string>
     <string name="inbox_rules_run_none_matched">现有收件箱中没有匹配的邮件</string>
     <string name="inbox_rules_run_undone">已撤销规则更改</string>
