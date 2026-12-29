@@ -1812,4 +1812,11 @@
     <string name="account_sync_account_unavailable_message">该账号已不可用，请返回账号列表管理其他账号。</string>
     <string name="account_sync_account_unavailable_action">返回账号列表</string>
     <string name="account_sync_error_update_failed">更新同步设置失败</string>
+    <string name="thread_menu_expand_all">全部展开</string>
+    <string name="thread_menu_collapse_all">全部收起</string>
+    <string name="thread_cd_unread_message">未读邮件</string>
+    <string name="thread_cd_has_attachment">包含附件</string>
+    <plurals name="thread_folded_earlier_messages">
+        <item quantity="other">%1$d 封较早邮件</item>
+    </plurals>
 </resources>

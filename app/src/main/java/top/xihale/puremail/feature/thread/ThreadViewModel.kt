@@ -117,6 +117,73 @@ data class PreparedBodyMeta(
 )
 
 @Immutable
+sealed interface ThreadDisplayItem {
+    val key: String
+
+    @Immutable
+    data class Message(
+        val email: EmailSummary,
+    ) : ThreadDisplayItem {
+        override val key: String get() = email.id
+    }
+
+    @Immutable
+    data class FoldedMessages(
+        val emails: List<EmailSummary>,
+    ) : ThreadDisplayItem {
+        override val key: String get() = "folded_${emails.first().id}_${emails.last().id}"
+        val count: Int get() = emails.size
+    }
+}
+
+internal fun buildThreadDisplayItems(
+    emails: List<EmailSummary>,
+    expandedEmailIds: Set<String>,
+    firstUnreadEmailId: String?,
+    isMiddleRunUnfolded: Boolean,
+): List<ThreadDisplayItem> {
+    if (emails.size <= 1 || isMiddleRunUnfolded) {
+        return emails.map { ThreadDisplayItem.Message(it) }
+    }
+    val boundaryIndex =
+        firstUnreadEmailId
+            ?.let { id -> emails.indexOfFirst { it.id == id } }
+            ?.takeIf { it > 0 }
+            ?: emails.lastIndex
+    if (boundaryIndex <= 1) {
+        return emails.map { ThreadDisplayItem.Message(it) }
+    }
+
+    val result = mutableListOf<ThreadDisplayItem>()
+    result.add(ThreadDisplayItem.Message(emails[0]))
+
+    var index = 1
+    while (index < boundaryIndex) {
+        val email = emails[index]
+        if (email.isSeen && email.id !in expandedEmailIds) {
+            val runStart = index
+            while (index < boundaryIndex && emails[index].isSeen && emails[index].id !in expandedEmailIds) {
+                index++
+            }
+            val run = emails.subList(runStart, index)
+            if (run.size >= ThreadViewModel.MIN_FOLDED_READ_RUN) {
+                result.add(ThreadDisplayItem.FoldedMessages(run))
+            } else {
+                run.forEach { result.add(ThreadDisplayItem.Message(it)) }
+            }
+        } else {
+            result.add(ThreadDisplayItem.Message(email))
+            index++
+        }
+    }
+
+    for (j in boundaryIndex until emails.size) {
+        result.add(ThreadDisplayItem.Message(emails[j]))
+    }
+    return result
+}
+
+@Immutable
 data class ThreadUiState(
     val threadId: String,
     val mailboxId: String,
@@ -126,6 +193,9 @@ data class ThreadUiState(
     val loadingBodyIds: Set<String> = emptySet(),
     val bodyErrors: Map<String, Int> = emptyMap(),
     val expandedEmailIds: Set<String> = emptySet(),
+    val initialFirstUnreadEmailId: String? = null,
+    val initialScrollTargetEmailId: String? = null,
+    val isMiddleRunUnfolded: Boolean = false,
     val remoteImagesAllowedIds: Set<String> = emptySet(),
     val unsubscribedEmailIds: Set<String> = emptySet(),
     val unsubscribingEmailId: String? = null,
@@ -146,6 +216,15 @@ data class ThreadUiState(
     val latestEmail: EmailSummary? get() = emails.lastOrNull()
     val subject: String get() = latestEmail?.subject?.takeIf { it.isNotBlank() } ?: "(No subject)"
     val isFlagged: Boolean get() = emails.any { it.isFlagged }
+    val areAllEmailsExpanded: Boolean get() = emails.size > 1 && emails.all { it.id in expandedEmailIds }
+    val displayItems: List<ThreadDisplayItem>
+        get() =
+            buildThreadDisplayItems(
+                emails = emails,
+                expandedEmailIds = expandedEmailIds,
+                firstUnreadEmailId = initialFirstUnreadEmailId,
+                isMiddleRunUnfolded = isMiddleRunUnfolded,
+            )
 }
 
 class ThreadViewModel(
@@ -170,6 +249,7 @@ class ThreadViewModel(
     val streamRules: StateFlow<List<StreamRule>> = mailRepository.streamRules
 
     private var loadJob: Job? = null
+    private var expandAllJob: Job? = null
     private var printJob: Job? = null
     private var exportSourceJob: Job? = null
     private var isPageActive: Boolean = initiallyActive
@@ -182,50 +262,78 @@ class ThreadViewModel(
 
     /**
      * Updates whether this thread page is the settled active page in a pager.
-     * Unseen messages are only marked as read once the page becomes active.
+     * Only expanded unseen messages are marked as read once the page becomes active.
      */
     fun setPageActive(active: Boolean) {
         isPageActive = active
         if (active && !hasMarkedReadForCurrentVisit) {
-            val emails = _uiState.value.emails
-            if (emails.isNotEmpty()) {
-                markUnseenAsRead(emails)
+            val state = _uiState.value
+            if (state.emails.isNotEmpty()) {
+                markExpandedUnseenAsRead(state.emails, state.expandedEmailIds)
             }
         }
     }
 
-    private fun markUnseenAsRead(emails: List<EmailSummary>) {
+    private fun markExpandedUnseenAsRead(
+        emails: List<EmailSummary>,
+        expandedIds: Set<String>,
+    ) {
         hasMarkedReadForCurrentVisit = true
-        val unseenIds = emails.filter { !it.isSeen }.map { it.id }
+        val unseenIds = emails.filter { !it.isSeen && it.id in expandedIds }.map { it.id }
         if (unseenIds.isNotEmpty()) {
-            val unseenSet = unseenIds.toSet()
-            viewModelScope.launch {
-                runSuspendCatching {
-                    mailRepository.setKeywords(unseenIds, add = listOf(Keyword.SEEN))
-                }.onSuccess {
-                    _uiState.update { state ->
-                        state.copy(
-                            emails =
-                                state.emails.map { email ->
-                                    if (email.id in unseenSet) email.copy(isSeen = true) else email
-                                },
-                        )
-                    }
+            markEmailsAsRead(unseenIds)
+        }
+    }
+
+    private fun markEmailsAsRead(emailIds: List<String>) {
+        if (emailIds.isEmpty()) return
+        val unseenSet = emailIds.toSet()
+        viewModelScope.launch {
+            runSuspendCatching {
+                mailRepository.setKeywords(emailIds, add = listOf(Keyword.SEEN))
+            }.onSuccess {
+                _uiState.update { state ->
+                    state.copy(
+                        emails =
+                            state.emails.map { email ->
+                                if (email.id in unseenSet) email.copy(isSeen = true) else email
+                            },
+                    )
                 }
             }
         }
     }
 
+    private fun computeDefaultExpandedIds(emails: List<EmailSummary>): Set<String> {
+        val latest = emails.lastOrNull() ?: return emptySet()
+        val unreadEmails = emails.filter { !it.isSeen }
+        val autoExpandedUnread =
+            if (unreadEmails.size <= MAX_AUTO_EXPANDED_UNREAD) {
+                unreadEmails
+            } else if (!latest.isSeen) {
+                unreadEmails.take(MAX_AUTO_EXPANDED_UNREAD - 1) + latest
+            } else {
+                unreadEmails.take(MAX_AUTO_EXPANDED_UNREAD)
+            }
+        return buildSet {
+            autoExpandedUnread.forEach { add(it.id) }
+            add(latest.id)
+        }
+    }
+
     private data class ThreadLoadResult(
         val emails: List<EmailSummary>,
+        val defaultExpanded: Set<String>,
         val reminder: ThreadReminder,
-        val initialBodyResult: Pair<String, Pair<RenderedBody, PreparedBodyMeta>>?,
+        val initialBodies: Map<String, RenderedBody>,
+        val initialMeta: Map<String, PreparedBodyMeta>,
         val threadCategory: Category,
         val isPinned: Boolean,
     )
 
     fun loadThread() {
         loadJob?.cancel()
+        expandAllJob?.cancel()
         loadJob =
             viewModelScope.launch {
                 _uiState.update { it.copy(isLoading = true, errorMessage = null, errorMessageRes = null) }
@@ -259,10 +367,15 @@ class ThreadViewModel(
                                 }
                             val emails = emailsDeferred.await()
                             val latest = emails.lastOrNull()
-                            val initialBodyResult =
-                                latest?.let { email ->
+                            val defaultExpanded = computeDefaultExpandedIds(emails)
+                            val initialBodies = mutableMapOf<String, RenderedBody>()
+                            val initialMeta = mutableMapOf<String, PreparedBodyMeta>()
+                            emails
+                                .filter { it.id in defaultExpanded }
+                                .forEach { email ->
                                     mailRepository.cachedBody(email.id)?.let { body ->
-                                        email.id to (body to prepareBodyMeta(body, email.subject))
+                                        initialBodies[email.id] = body
+                                        initialMeta[email.id] = prepareBodyMeta(body, email.subject)
                                     }
                                 }
                             val streamKeyCategory =
@@ -279,8 +392,10 @@ class ThreadViewModel(
                                     ?: Category.PRIMARY
                             ThreadLoadResult(
                                 emails = emails,
+                                defaultExpanded = defaultExpanded,
                                 reminder = reminderDeferred.await(),
-                                initialBodyResult = initialBodyResult,
+                                initialBodies = initialBodies,
+                                initialMeta = initialMeta,
                                 threadCategory = resolvedCategory,
                                 isPinned = pinnedDeferred.await(),
                             )
@@ -289,21 +404,23 @@ class ThreadViewModel(
                 }.onSuccess { result ->
                     val emails = result.emails
                     val reminder = result.reminder
-                    val initialBodyResult = result.initialBodyResult
-                    val defaultExpanded =
-                        emails
-                            .lastOrNull()
-                            ?.id
-                            ?.let { setOf(it) }
-                            .orEmpty()
-                    val initialBodies = initialBodyResult?.let { (id, pair) -> mapOf(id to pair.first) }.orEmpty()
-                    val initialMeta = initialBodyResult?.let { (id, pair) -> mapOf(id to pair.second) }.orEmpty()
+                    val defaultExpanded = result.defaultExpanded
+                    val firstUnreadEmailId = emails.firstOrNull { !it.isSeen }?.id
+                    val initialScrollTargetEmailId =
+                        if (emails.size <= 1) {
+                            null
+                        } else {
+                            firstUnreadEmailId ?: emails.lastOrNull { it.id in defaultExpanded }?.id
+                        }
                     _uiState.update {
                         it.copy(
                             emails = emails,
-                            bodies = it.bodies + initialBodies,
-                            bodyMeta = it.bodyMeta + initialMeta,
+                            bodies = it.bodies + result.initialBodies,
+                            bodyMeta = it.bodyMeta + result.initialMeta,
                             expandedEmailIds = defaultExpanded,
+                            initialFirstUnreadEmailId = firstUnreadEmailId,
+                            initialScrollTargetEmailId = initialScrollTargetEmailId,
+                            isMiddleRunUnfolded = false,
                             reminder = reminder,
                             threadCategory = result.threadCategory,
                             isPinned = result.isPinned,
@@ -312,13 +429,13 @@ class ThreadViewModel(
                             errorMessageRes = null,
                         )
                     }
-                    // Mark unseen messages as read only when this page is settled and active
+                    // Mark only expanded unseen messages as read when this page is settled and active
                     if (isPageActive && !hasMarkedReadForCurrentVisit) {
-                        markUnseenAsRead(emails)
+                        markExpandedUnseenAsRead(emails, defaultExpanded)
                     }
                     // Fallback: load any expanded email whose body wasn't already pipelined
                     defaultExpanded
-                        .filter { it !in initialBodies }
+                        .filter { it !in result.initialBodies }
                         .forEach { emailId -> loadBody(emailId) }
                 }.onFailure { err ->
                     Log.w(TAG, "Failed loading thread $threadId: ${err.message}", err)
@@ -335,14 +452,84 @@ class ThreadViewModel(
     }
 
     fun toggleExpand(emailId: String) {
-        val willExpand = emailId !in _uiState.value.expandedEmailIds
+        val currentState = _uiState.value
+        val willExpand = emailId !in currentState.expandedEmailIds
         _uiState.update { state ->
             val updated = state.expandedEmailIds.toMutableSet()
             if (willExpand) updated.add(emailId) else updated.remove(emailId)
             state.copy(expandedEmailIds = updated)
         }
-        if (willExpand && emailId !in _uiState.value.bodies) {
-            loadBody(emailId)
+        if (willExpand) {
+            if (emailId !in currentState.bodies) {
+                loadBody(emailId)
+            }
+            val targetEmail = currentState.emails.firstOrNull { it.id == emailId }
+            if (isPageActive && targetEmail != null && !targetEmail.isSeen) {
+                markEmailsAsRead(listOf(emailId))
+            }
+        }
+    }
+
+    fun unfoldMiddleMessages() {
+        _uiState.update { state ->
+            if (state.isMiddleRunUnfolded) state else state.copy(isMiddleRunUnfolded = true)
+        }
+    }
+
+    fun expandAll() {
+        val state = _uiState.value
+        if (state.emails.size <= 1) return
+        val allIds = state.emails.map { it.id }.toSet()
+        _uiState.update { current ->
+            current.copy(
+                expandedEmailIds = allIds,
+                isMiddleRunUnfolded = true,
+            )
+        }
+        if (isPageActive) {
+            val unseenIds = state.emails.filter { !it.isSeen }.map { it.id }
+            if (unseenIds.isNotEmpty()) {
+                markEmailsAsRead(unseenIds)
+            }
+        }
+        val missingEmails =
+            state.emails.filter { it.id !in state.bodies && it.id !in state.loadingBodyIds }
+        if (missingEmails.isEmpty()) return
+
+        expandAllJob?.cancel()
+        val fallbackSubject = state.latestEmail?.subject
+        expandAllJob =
+            viewModelScope.launch {
+                val semaphore = Semaphore(PRINT_BODY_LOAD_PARALLELISM)
+                coroutineScope {
+                    missingEmails.forEach { email ->
+                        launch {
+                            semaphore.withPermit {
+                                loadBodySuspend(
+                                    emailId = email.id,
+                                    emailSubject = email.subject?.takeIf { it.isNotBlank() } ?: fallbackSubject,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+    }
+
+    fun collapseAll() {
+        val state = _uiState.value
+        if (state.emails.size <= 1) return
+        expandAllJob?.cancel()
+        val latestOnly =
+            state.latestEmail
+                ?.id
+                ?.let { setOf(it) }
+                .orEmpty()
+        _uiState.update { current ->
+            current.copy(
+                expandedEmailIds = latestOnly,
+                isMiddleRunUnfolded = false,
+            )
         }
     }
 
@@ -388,46 +575,57 @@ class ThreadViewModel(
                 ?.takeIf { it.isNotBlank() }
                 ?: _uiState.value.latestEmail?.subject
         viewModelScope.launch {
+            loadBodySuspend(emailId, emailSubject)
+        }
+    }
+
+    private suspend fun loadBodySuspend(
+        emailId: String,
+        emailSubject: String?,
+    ) {
+        if (emailId in _uiState.value.loadingBodyIds || emailId in _uiState.value.bodies) return
+        _uiState.update {
+            it.copy(
+                loadingBodyIds = it.loadingBodyIds + emailId,
+                bodyErrors = it.bodyErrors - emailId,
+            )
+        }
+        try {
+            val (body, meta) =
+                withTimeout(BODY_LOAD_TIMEOUT_MS) {
+                    withContext(ioDispatcher) {
+                        fetchPreparedBody(emailId, emailSubject)
+                    }
+                }
             _uiState.update {
                 it.copy(
-                    loadingBodyIds = it.loadingBodyIds + emailId,
+                    bodies = it.bodies + (emailId to body),
+                    bodyMeta = it.bodyMeta + (emailId to meta),
+                    loadingBodyIds = it.loadingBodyIds - emailId,
                     bodyErrors = it.bodyErrors - emailId,
                 )
             }
-            try {
-                val (body, meta) =
-                    withTimeout(BODY_LOAD_TIMEOUT_MS) {
-                        withContext(ioDispatcher) {
-                            fetchPreparedBody(emailId, emailSubject)
-                        }
-                    }
-                _uiState.update {
-                    it.copy(
-                        bodies = it.bodies + (emailId to body),
-                        bodyMeta = it.bodyMeta + (emailId to meta),
-                        loadingBodyIds = it.loadingBodyIds - emailId,
-                        bodyErrors = it.bodyErrors - emailId,
-                    )
-                }
-            } catch (_: TimeoutCancellationException) {
-                Log.w(TAG, "Timed out loading body for emailId=$emailId after ${BODY_LOAD_TIMEOUT_MS}ms")
-                _uiState.update {
-                    it.copy(
-                        loadingBodyIds = it.loadingBodyIds - emailId,
-                        bodyErrors = it.bodyErrors + (emailId to R.string.thread_error_load_body),
-                    )
-                }
-            } catch (err: CancellationException) {
-                throw err
-            } catch (err: Throwable) {
-                Log.w(TAG, "Failed loading body for emailId=$emailId: ${err.message}", err)
-                val mapped = UserFacingErrorMapper.map(err, fallbackRes = R.string.thread_error_load_body)
-                _uiState.update {
-                    it.copy(
-                        loadingBodyIds = it.loadingBodyIds - emailId,
-                        bodyErrors = it.bodyErrors + (emailId to mapped.messageRes),
-                    )
-                }
+        } catch (_: TimeoutCancellationException) {
+            Log.w(TAG, "Timed out loading body for emailId=$emailId after ${BODY_LOAD_TIMEOUT_MS}ms")
+            _uiState.update {
+                it.copy(
+                    loadingBodyIds = it.loadingBodyIds - emailId,
+                    bodyErrors = it.bodyErrors + (emailId to R.string.thread_error_load_body),
+                )
+            }
+        } catch (err: CancellationException) {
+            _uiState.update {
+                it.copy(loadingBodyIds = it.loadingBodyIds - emailId)
+            }
+            throw err
+        } catch (err: Throwable) {
+            Log.w(TAG, "Failed loading body for emailId=$emailId: ${err.message}", err)
+            val mapped = UserFacingErrorMapper.map(err, fallbackRes = R.string.thread_error_load_body)
+            _uiState.update {
+                it.copy(
+                    loadingBodyIds = it.loadingBodyIds - emailId,
+                    bodyErrors = it.bodyErrors + (emailId to mapped.messageRes),
+                )
             }
         }
     }
@@ -1246,6 +1444,8 @@ class ThreadViewModel(
         private const val TAG = "ThreadViewModel"
         const val BODY_LOAD_TIMEOUT_MS: Long = 15_000L
         const val PRINT_BODY_LOAD_PARALLELISM: Int = 4
+        const val MAX_AUTO_EXPANDED_UNREAD: Int = 5
+        const val MIN_FOLDED_READ_RUN: Int = 3
 
         fun factory(
             mailRepository: MailRepository,
