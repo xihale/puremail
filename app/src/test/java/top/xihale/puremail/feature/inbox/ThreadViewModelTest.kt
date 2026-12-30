@@ -2702,4 +2702,297 @@ class ThreadViewModelTest {
         // Style tag text must not be counted; only visible body text matches.
         assertEquals(1, countBodyFindMatches(htmlOnlyBody, "receipt"))
     }
+
+    @Test
+    fun markUnreadFromMessageMarksSelectedAndNewerNonDraftMessagesWithUndo() =
+        runTest {
+            val testDispatcher = StandardTestDispatcher(testScheduler)
+            val baseGateway = FakeMailCoreGateway(seedSampleData = true)
+            val emails =
+                listOf(
+                    EmailSummary(
+                        id = "m-1",
+                        accountId = "acc-1",
+                        threadId = "thread-checkpoint-1",
+                        from = listOf(Address("Alice", "alice@example.com")),
+                        to = listOf(Address("Me", "me@example.com")),
+                        subject = "Roadmap",
+                        preview = "Message 1",
+                        receivedAt = 1_700_000_001_000.0,
+                        isSeen = true,
+                    ),
+                    EmailSummary(
+                        id = "m-2",
+                        accountId = "acc-1",
+                        threadId = "thread-checkpoint-1",
+                        from = listOf(Address("Bob", "bob@example.com")),
+                        to = listOf(Address("Me", "me@example.com")),
+                        subject = "Re: Roadmap",
+                        preview = "Message 2",
+                        receivedAt = 1_700_000_002_000.0,
+                        isSeen = true,
+                    ),
+                    EmailSummary(
+                        id = "m-3-draft",
+                        accountId = "acc-1",
+                        threadId = "thread-checkpoint-1",
+                        from = listOf(Address("Me", "me@example.com")),
+                        to = listOf(Address("Bob", "bob@example.com")),
+                        subject = "Re: Roadmap",
+                        preview = "Draft reply",
+                        receivedAt = 1_700_000_003_000.0,
+                        isSeen = true,
+                        isDraft = true,
+                    ),
+                    EmailSummary(
+                        id = "m-4",
+                        accountId = "acc-1",
+                        threadId = "thread-checkpoint-1",
+                        from = listOf(Address("Carol", "carol@example.com")),
+                        to = listOf(Address("Me", "me@example.com")),
+                        subject = "Re: Roadmap",
+                        preview = "Message 4",
+                        receivedAt = 1_700_000_004_000.0,
+                        isSeen = true,
+                    ),
+                )
+            val seenById = mutableMapOf("m-1" to true, "m-2" to true, "m-3-draft" to true, "m-4" to true)
+            val keywordCalls = mutableListOf<Triple<List<String>, List<Keyword>, List<Keyword>>>()
+            val gateway =
+                object : MailCoreGateway by baseGateway {
+                    override suspend fun threadEmails(
+                        threadId: String,
+                        contextMailboxId: String?,
+                    ): List<EmailSummary> = emails.map { it.copy(isSeen = seenById[it.id] ?: it.isSeen) }
+
+                    override suspend fun body(emailId: String): RenderedBody = RenderedBody(text = "Body $emailId", html = null, hasRemoteContent = false)
+
+                    override suspend fun setKeywords(
+                        emailIds: List<String>,
+                        add: List<Keyword>,
+                        remove: List<Keyword>,
+                    ) {
+                        keywordCalls += Triple(emailIds, add, remove)
+                        if (Keyword.SEEN in remove) {
+                            emailIds.forEach { seenById[it] = false }
+                        }
+                        if (Keyword.SEEN in add) {
+                            emailIds.forEach { seenById[it] = true }
+                        }
+                    }
+                }
+            val settings = InMemorySettingsRepository()
+            val undoManager = UndoManager(scope = backgroundScope, defaultHoldMs = 5_000L)
+            val repo =
+                MailRepository(
+                    gateway = gateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settings,
+                    undoManager = undoManager,
+                    scope = backgroundScope,
+                    ioDispatcher = testDispatcher,
+                )
+            repo.boot(prefetchUi = false)
+
+            val vm =
+                ThreadViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    threadId = "thread-checkpoint-1",
+                    mailboxId = "1",
+                    ioDispatcher = testDispatcher,
+                )
+            advanceUntilIdle()
+            keywordCalls.clear()
+
+            // Mid-thread selection marks m-2 and m-4 unread, keeping m-1 read and excluding draft m-3-draft.
+            vm.events.test {
+                vm.markUnreadFromMessage("m-2")
+                runCurrent()
+                assertEquals(ThreadEvent.ActionCompleted(ThreadTriageAction.MARK_UNREAD), awaitItem())
+                cancelAndIgnoreRemainingEvents()
+            }
+
+            assertEquals(1, keywordCalls.size)
+            assertEquals(Triple(listOf("m-2", "m-4"), emptyList<Keyword>(), listOf(Keyword.SEEN)), keywordCalls.single())
+            assertEquals(true, seenById["m-1"])
+            assertEquals(false, seenById["m-2"])
+            assertEquals(true, seenById["m-3-draft"])
+            assertEquals(false, seenById["m-4"])
+
+            // Undo restores SEEN on m-2 and m-4.
+            assertNotNull(undoManager.activeEntry.value)
+            assertTrue(undoManager.undo())
+            runCurrent()
+            assertEquals(2, keywordCalls.size)
+            assertEquals(Triple(listOf("m-2", "m-4"), listOf(Keyword.SEEN), emptyList<Keyword>()), keywordCalls.last())
+            assertEquals(true, seenById["m-2"])
+            assertEquals(true, seenById["m-4"])
+        }
+
+    @Test
+    fun markUnreadFromMessageLatestMessageMarksOnlyLatestUnread() =
+        runTest {
+            val testDispatcher = StandardTestDispatcher(testScheduler)
+            val baseGateway = FakeMailCoreGateway(seedSampleData = true)
+            val emails =
+                listOf(
+                    EmailSummary(
+                        id = "latest-1",
+                        accountId = "acc-1",
+                        threadId = "thread-checkpoint-2",
+                        from = listOf(Address("Alice", "alice@example.com")),
+                        to = listOf(Address("Me", "me@example.com")),
+                        subject = "Status",
+                        preview = "First",
+                        receivedAt = 1_700_000_001_000.0,
+                        isSeen = true,
+                    ),
+                    EmailSummary(
+                        id = "latest-2",
+                        accountId = "acc-1",
+                        threadId = "thread-checkpoint-2",
+                        from = listOf(Address("Bob", "bob@example.com")),
+                        to = listOf(Address("Me", "me@example.com")),
+                        subject = "Re: Status",
+                        preview = "Second",
+                        receivedAt = 1_700_000_002_000.0,
+                        isSeen = true,
+                    ),
+                )
+            val keywordCalls = mutableListOf<Triple<List<String>, List<Keyword>, List<Keyword>>>()
+            val gateway =
+                object : MailCoreGateway by baseGateway {
+                    override suspend fun threadEmails(
+                        threadId: String,
+                        contextMailboxId: String?,
+                    ): List<EmailSummary> = emails
+
+                    override suspend fun body(emailId: String): RenderedBody = RenderedBody(text = "Body $emailId", html = null, hasRemoteContent = false)
+
+                    override suspend fun setKeywords(
+                        emailIds: List<String>,
+                        add: List<Keyword>,
+                        remove: List<Keyword>,
+                    ) {
+                        keywordCalls += Triple(emailIds, add, remove)
+                    }
+                }
+            val settings = InMemorySettingsRepository()
+            val repo =
+                MailRepository(
+                    gateway = gateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settings,
+                    undoManager = UndoManager(scope = backgroundScope, defaultHoldMs = 5_000L),
+                    scope = backgroundScope,
+                    ioDispatcher = testDispatcher,
+                )
+            repo.boot(prefetchUi = false)
+
+            val vm =
+                ThreadViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    threadId = "thread-checkpoint-2",
+                    mailboxId = "1",
+                    ioDispatcher = testDispatcher,
+                )
+            advanceUntilIdle()
+            keywordCalls.clear()
+
+            vm.events.test {
+                vm.markUnreadFromMessage("latest-2")
+                advanceUntilIdle()
+                assertEquals(ThreadEvent.ActionCompleted(ThreadTriageAction.MARK_UNREAD), awaitItem())
+                cancelAndIgnoreRemainingEvents()
+            }
+
+            assertEquals(
+                listOf(Triple(listOf("latest-2"), emptyList<Keyword>(), listOf(Keyword.SEEN))),
+                keywordCalls,
+            )
+        }
+
+    @Test
+    fun markUnreadFromMessageIgnoresUnknownIdAndTrailingDraftOnly() =
+        runTest {
+            val testDispatcher = StandardTestDispatcher(testScheduler)
+            val baseGateway = FakeMailCoreGateway(seedSampleData = true)
+            val emails =
+                listOf(
+                    EmailSummary(
+                        id = "noop-1",
+                        accountId = "acc-1",
+                        threadId = "thread-checkpoint-3",
+                        from = listOf(Address("Alice", "alice@example.com")),
+                        to = listOf(Address("Me", "me@example.com")),
+                        subject = "Notes",
+                        preview = "First",
+                        receivedAt = 1_700_000_001_000.0,
+                        isSeen = true,
+                    ),
+                    EmailSummary(
+                        id = "noop-draft",
+                        accountId = "acc-1",
+                        threadId = "thread-checkpoint-3",
+                        from = listOf(Address("Me", "me@example.com")),
+                        to = listOf(Address("Alice", "alice@example.com")),
+                        subject = "Re: Notes",
+                        preview = "Trailing draft",
+                        receivedAt = 1_700_000_002_000.0,
+                        isSeen = true,
+                        isDraft = true,
+                    ),
+                )
+            val keywordCalls = mutableListOf<Triple<List<String>, List<Keyword>, List<Keyword>>>()
+            val gateway =
+                object : MailCoreGateway by baseGateway {
+                    override suspend fun threadEmails(
+                        threadId: String,
+                        contextMailboxId: String?,
+                    ): List<EmailSummary> = emails
+
+                    override suspend fun body(emailId: String): RenderedBody = RenderedBody(text = "Body $emailId", html = null, hasRemoteContent = false)
+
+                    override suspend fun setKeywords(
+                        emailIds: List<String>,
+                        add: List<Keyword>,
+                        remove: List<Keyword>,
+                    ) {
+                        keywordCalls += Triple(emailIds, add, remove)
+                    }
+                }
+            val settings = InMemorySettingsRepository()
+            val repo =
+                MailRepository(
+                    gateway = gateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settings,
+                    undoManager = UndoManager(scope = backgroundScope, defaultHoldMs = 5_000L),
+                    scope = backgroundScope,
+                    ioDispatcher = testDispatcher,
+                )
+            repo.boot(prefetchUi = false)
+
+            val vm =
+                ThreadViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    threadId = "thread-checkpoint-3",
+                    mailboxId = "1",
+                    ioDispatcher = testDispatcher,
+                )
+            advanceUntilIdle()
+            keywordCalls.clear()
+
+            vm.events.test {
+                vm.markUnreadFromMessage("missing-id")
+                vm.markUnreadFromMessage("noop-draft")
+                advanceUntilIdle()
+                expectNoEvents()
+            }
+
+            assertTrue(keywordCalls.isEmpty())
+        }
 }

@@ -646,6 +646,7 @@
     <string name="thread_menu_remind_me">Remind me</string>
     <string name="thread_menu_print_all">Print all</string>
     <string name="thread_menu_print">Print</string>
+    <string name="thread_menu_mark_unread_from_here">Mark unread from here</string>
     <string name="thread_menu_find_in_thread">Find in thread</string>
     <string name="thread_menu_find_in_message">Find in message</string>
     <string name="thread_find_hint">Find in message</string>

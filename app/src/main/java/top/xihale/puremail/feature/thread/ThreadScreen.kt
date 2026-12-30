@@ -1184,6 +1184,7 @@ fun ThreadScreen(
                                             onReplyAll = { onReply(email.id, true) },
                                             primaryReplyAction = primaryReplyAction,
                                             onForward = { onForward(email.id) },
+                                            onMarkUnreadFromHere = { viewModel.markUnreadFromMessage(email.id) },
                                             isPreparingPrint = uiState.isPreparingPrint,
                                             isExportingSource = uiState.isExportingSource,
                                             onPrint = { viewModel.printMessage(email.id) },
@@ -1824,6 +1825,7 @@ internal fun MessageCard(
     onReply: () -> Unit,
     onReplyAll: () -> Unit,
     onForward: () -> Unit,
+    onMarkUnreadFromHere: () -> Unit = {},
     primaryReplyAction: DefaultReplyAction = DefaultReplyAction.REPLY,
     isPreparingPrint: Boolean = false,
     isExportingSource: Boolean = false,
@@ -2248,6 +2250,19 @@ internal fun MessageCard(
                                             onClick = {
                                                 messageMenuExpanded = false
                                                 onForward()
+                                            },
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.thread_menu_mark_unread_from_here)) },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.MarkEmailUnread,
+                                                    contentDescription = null,
+                                                )
+                                            },
+                                            onClick = {
+                                                messageMenuExpanded = false
+                                                onMarkUnreadFromHere()
                                             },
                                         )
                                         DropdownMenuItem(

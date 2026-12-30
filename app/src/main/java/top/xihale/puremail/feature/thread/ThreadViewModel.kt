@@ -1459,6 +1459,35 @@ class ThreadViewModel(
         }
     }
 
+    fun markUnreadFromMessage(
+        emailId: String,
+        undoMessage: String = "Marked as unread",
+    ) {
+        val emails = _uiState.value.emails
+        val startIndex = emails.indexOfFirst { it.id == emailId }
+        if (startIndex < 0) return
+        val targetEmailIds =
+            emails
+                .subList(startIndex, emails.size)
+                .filter { !it.isDraft }
+                .map { it.id }
+        if (targetEmailIds.isEmpty()) return
+        hasMarkedReadForCurrentVisit = true
+        viewModelScope.launch {
+            runSuspendCatching {
+                mailRepository.setEmailsKeywordsWithUndo(
+                    emailIds = targetEmailIds,
+                    remove = listOf(Keyword.SEEN),
+                    undoMessage = undoMessage,
+                )
+            }.onSuccess {
+                _events.tryEmit(ThreadEvent.ActionCompleted(ThreadTriageAction.MARK_UNREAD))
+            }.onFailure { err ->
+                emitError(err, R.string.thread_error_mark_unread)
+            }
+        }
+    }
+
     fun toggleFlag() {
         val currentlyFlagged = _uiState.value.isFlagged
         val singleEmailId = activeFocusedEmailId()
