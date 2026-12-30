@@ -265,6 +265,10 @@ class SettingsViewModel(
 
     // --- Reading & Actions ---
 
+    fun setReadingTextScalePercent(percent: Int) {
+        viewModelScope.launch { settingsRepository.setReadingTextScalePercent(percent) }
+    }
+
     fun setLoadRemoteImages(enabled: Boolean) {
         viewModelScope.launch { settingsRepository.setLoadRemoteImages(enabled) }
     }

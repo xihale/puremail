@@ -733,6 +733,7 @@ fun MessageFileScreen(
                                                     onFindMatchCountChanged = { count ->
                                                         findState.updateMatchCount(filePath, count)
                                                     },
+                                                    readingTextScalePercent = settings.readingTextScalePercent,
                                                     onActiveMatchOffsetChanged = onActiveMatchOffsetInBody,
                                                     contentPadding = PaddingValues(0.dp),
                                                 )
@@ -744,6 +745,7 @@ fun MessageFileScreen(
                                                     renderMode = renderMode,
                                                     containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                                                     forceLightTheme = forceLightTheme,
+                                                    readingTextScalePercent = settings.readingTextScalePercent,
                                                     findQuery = activeFindQuery,
                                                     activeMatchIndex = activeFindMatchIndex,
                                                     onFindMatchCountChanged = { count ->

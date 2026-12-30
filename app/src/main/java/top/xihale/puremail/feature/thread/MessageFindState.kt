@@ -73,6 +73,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.withContext
 import top.xihale.puremail.R
+import top.xihale.puremail.data.SettingsRepository
 import top.xihale.puremail.theme.FindHighlightActiveBackgroundDark
 import top.xihale.puremail.theme.FindHighlightActiveBackgroundLight
 import top.xihale.puremail.theme.FindHighlightActiveTextDark
@@ -683,6 +684,7 @@ internal fun PlainTextFindBody(
     activeMatchIndex: Int,
     onFindMatchCountChanged: ((Int) -> Unit)?,
     modifier: Modifier = Modifier,
+    readingTextScalePercent: Int = SettingsRepository.DEFAULT_READING_TEXT_SCALE_PERCENT,
     contentPadding: PaddingValues = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
     onActiveMatchOffsetChanged: ((Int) -> Unit)? = null,
 ) {
@@ -721,8 +723,8 @@ internal fun PlainTextFindBody(
             text = highlighted.text,
             style =
                 MaterialTheme.typography.bodyMedium.copy(
-                    fontSize = 15.5.sp,
-                    lineHeight = 24.sp,
+                    fontSize = scaledReadingFontSizeSp(readingTextScalePercent),
+                    lineHeight = scaledReadingLineHeightSp(readingTextScalePercent),
                 ),
             color = MaterialTheme.colorScheme.onSurface,
             onTextLayout = { textLayoutResult = it },

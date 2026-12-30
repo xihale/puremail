@@ -187,6 +187,7 @@ data class UserSettings(
     val timeFormat: TimeFormatPreference = TimeFormatPreference.SYSTEM,
     val inboxDensity: InboxDensity = InboxDensity.DEFAULT,
     val previewLines: Int = SettingsRepository.DEFAULT_PREVIEW_LINES,
+    val readingTextScalePercent: Int = SettingsRepository.DEFAULT_READING_TEXT_SCALE_PERCENT,
     val hapticsEnabled: Boolean = true,
     val reduceMotion: Boolean = false,
     val loadRemoteImages: Boolean = false,
@@ -359,6 +360,8 @@ interface SettingsRepository {
     suspend fun setInboxDensity(density: InboxDensity) = update { it.copy(inboxDensity = density) }
 
     suspend fun setPreviewLines(lines: Int) = update { it.copy(previewLines = clampPreviewLines(lines)) }
+
+    suspend fun setReadingTextScalePercent(percent: Int) = update { it.copy(readingTextScalePercent = clampReadingTextScalePercent(percent)) }
 
     suspend fun setHapticsEnabled(enabled: Boolean) = update { it.copy(hapticsEnabled = enabled) }
 
@@ -771,6 +774,10 @@ interface SettingsRepository {
         const val MIN_PREVIEW_LINES: Int = 0
         const val MAX_PREVIEW_LINES: Int = 3
         const val DEFAULT_PREVIEW_LINES: Int = 2
+        const val MIN_READING_TEXT_SCALE_PERCENT: Int = 75
+        const val MAX_READING_TEXT_SCALE_PERCENT: Int = 200
+        const val DEFAULT_READING_TEXT_SCALE_PERCENT: Int = 100
+        val READING_TEXT_SCALE_PRESETS: List<Int> = listOf(85, 100, 115, 130, 150, 175, 200)
         const val MAX_RECENT_SEARCH_QUERIES: Int = 12
         const val MAX_UNBUNDLED_STREAMS: Int = 64
         const val DEFAULT_UNBUNDLE_TTL_MS: Long = 24L * 60L * 60L * 1000L
@@ -783,14 +790,25 @@ interface SettingsRepository {
 
         fun clampPreviewLines(lines: Int): Int = lines.coerceIn(MIN_PREVIEW_LINES, MAX_PREVIEW_LINES)
 
+        fun clampReadingTextScalePercent(percent: Int): Int = percent.coerceIn(MIN_READING_TEXT_SCALE_PERCENT, MAX_READING_TEXT_SCALE_PERCENT)
+
+        fun readingTextScaleMultiplier(percent: Int): Float = clampReadingTextScalePercent(percent) / 100f
+
         fun decodeUserSettings(raw: String?): UserSettings {
             if (raw.isNullOrBlank()) return UserSettings()
             val parsed = runCatching { settingsJson.decodeFromString<UserSettings>(raw) }.getOrDefault(UserSettings())
             val clampedPreviewLines = clampPreviewLines(parsed.previewLines)
-            return if (clampedPreviewLines == parsed.previewLines) {
+            val clampedReadingTextScale = clampReadingTextScalePercent(parsed.readingTextScalePercent)
+            return if (
+                clampedPreviewLines == parsed.previewLines &&
+                clampedReadingTextScale == parsed.readingTextScalePercent
+            ) {
                 parsed
             } else {
-                parsed.copy(previewLines = clampedPreviewLines)
+                parsed.copy(
+                    previewLines = clampedPreviewLines,
+                    readingTextScalePercent = clampedReadingTextScale,
+                )
             }
         }
 
@@ -868,6 +886,7 @@ class DataStoreSettingsRepository internal constructor(
 
     private fun sanitizeSettings(settings: UserSettings): UserSettings {
         val clampedPreviewLines = SettingsRepository.clampPreviewLines(settings.previewLines)
+        val clampedReadingTextScale = SettingsRepository.clampReadingTextScalePercent(settings.readingTextScalePercent)
         val pruned =
             if (settings.unbundledStreams.isEmpty()) {
                 settings.unbundledStreams
@@ -878,11 +897,16 @@ class DataStoreSettingsRepository internal constructor(
                     maxEntries = SettingsRepository.MAX_UNBUNDLED_STREAMS,
                 )
             }
-        return if (clampedPreviewLines == settings.previewLines && pruned == settings.unbundledStreams) {
+        return if (
+            clampedPreviewLines == settings.previewLines &&
+            clampedReadingTextScale == settings.readingTextScalePercent &&
+            pruned == settings.unbundledStreams
+        ) {
             settings
         } else {
             settings.copy(
                 previewLines = clampedPreviewLines,
+                readingTextScalePercent = clampedReadingTextScale,
                 unbundledStreams = pruned,
             )
         }
@@ -901,6 +925,7 @@ class InMemorySettingsRepository(
         MutableStateFlow(
             initial.copy(
                 previewLines = SettingsRepository.clampPreviewLines(initial.previewLines),
+                readingTextScalePercent = SettingsRepository.clampReadingTextScalePercent(initial.readingTextScalePercent),
                 unbundledStreams =
                     SettingsRepository.pruneUnbundledStreams(
                         records = initial.unbundledStreams,
@@ -919,17 +944,23 @@ class InMemorySettingsRepository(
         _settings.update { current ->
             val next = transform(current)
             val clampedPreviewLines = SettingsRepository.clampPreviewLines(next.previewLines)
+            val clampedReadingTextScale = SettingsRepository.clampReadingTextScalePercent(next.readingTextScalePercent)
             val pruned =
                 SettingsRepository.pruneUnbundledStreams(
                     records = next.unbundledStreams,
                     nowMs = clock(),
                     maxEntries = SettingsRepository.MAX_UNBUNDLED_STREAMS,
                 )
-            if (clampedPreviewLines == next.previewLines && pruned == next.unbundledStreams) {
+            if (
+                clampedPreviewLines == next.previewLines &&
+                clampedReadingTextScale == next.readingTextScalePercent &&
+                pruned == next.unbundledStreams
+            ) {
                 next
             } else {
                 next.copy(
                     previewLines = clampedPreviewLines,
+                    readingTextScalePercent = clampedReadingTextScale,
                     unbundledStreams = pruned,
                 )
             }

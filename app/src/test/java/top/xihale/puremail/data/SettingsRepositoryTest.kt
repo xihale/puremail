@@ -550,4 +550,54 @@ class SettingsRepositoryTest {
                 tempDir.deleteRecursively()
             }
         }
+
+    @Test
+    fun `readingTextScalePercent defaults to 100, clamps to 75_200, decodes legacy JSON, and persists in DataStore`() =
+        runTest {
+            val repo = InMemorySettingsRepository()
+            assertEquals(100, repo.settings.value.readingTextScalePercent)
+            assertEquals(1.0f, SettingsRepository.readingTextScaleMultiplier(100), 0.0001f)
+            assertEquals(listOf(85, 100, 115, 130, 150, 175, 200), SettingsRepository.READING_TEXT_SCALE_PRESETS)
+
+            repo.setReadingTextScalePercent(130)
+            assertEquals(130, repo.settings.value.readingTextScalePercent)
+
+            repo.setReadingTextScalePercent(50)
+            assertEquals(75, repo.settings.value.readingTextScalePercent)
+
+            repo.setReadingTextScalePercent(350)
+            assertEquals(200, repo.settings.value.readingTextScalePercent)
+
+            val legacyDecoded = SettingsRepository.decodeUserSettings("""{"pureDark":true}""")
+            assertEquals(100, legacyDecoded.readingTextScalePercent)
+
+            val clampedLowDecoded = SettingsRepository.decodeUserSettings("""{"readingTextScalePercent":20}""")
+            assertEquals(75, clampedLowDecoded.readingTextScalePercent)
+
+            val clampedHighDecoded = SettingsRepository.decodeUserSettings("""{"readingTextScalePercent":400}""")
+            assertEquals(200, clampedHighDecoded.readingTextScalePercent)
+
+            val tempDir = Files.createTempDirectory("settings-reading-scale-test").toFile()
+            try {
+                val dataStoreFile = File(tempDir, "user_settings.preferences_pb")
+                val dataStore =
+                    PreferenceDataStoreFactory.create(
+                        scope = backgroundScope,
+                        produceFile = { dataStoreFile },
+                    )
+                val persistedRepo = DataStoreSettingsRepository(dataStore = dataStore, scope = backgroundScope)
+                persistedRepo.isLoaded.first { it }
+                assertEquals(100, persistedRepo.settings.value.readingTextScalePercent)
+
+                persistedRepo.setReadingTextScalePercent(150)
+                persistedRepo.settings.first { it.readingTextScalePercent == 150 }
+                assertEquals(150, persistedRepo.settings.value.readingTextScalePercent)
+
+                persistedRepo.setReadingTextScalePercent(999)
+                persistedRepo.settings.first { it.readingTextScalePercent == 200 }
+                assertEquals(200, persistedRepo.settings.value.readingTextScalePercent)
+            } finally {
+                tempDir.deleteRecursively()
+            }
+        }
 }

@@ -49,6 +49,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.withContext
+import top.xihale.puremail.data.SettingsRepository
 import top.xihale.puremail.theme.OpenMailboxLightColorScheme
 import top.xihale.puremail.ui.motion.PureMailMotion
 import java.io.ByteArrayInputStream
@@ -106,12 +107,14 @@ fun HtmlBodyWebView(
     renderMode: HtmlRenderMode = HtmlRenderMode.CLEAN,
     containerColor: Color = MaterialTheme.colorScheme.surface,
     forceLightTheme: Boolean = false,
+    readingTextScalePercent: Int = SettingsRepository.DEFAULT_READING_TEXT_SCALE_PERCENT,
     isParentScrollingProvider: () -> Boolean = { false },
     findQuery: String = "",
     activeMatchIndex: Int = -1,
     onFindMatchCountChanged: ((Int) -> Unit)? = null,
     onActiveMatchOffsetChanged: ((Int) -> Unit)? = null,
 ) {
+    val clampedReadingTextScale = SettingsRepository.clampReadingTextScalePercent(readingTextScalePercent)
     val currentOnFindMatchCountChanged by rememberUpdatedState(onFindMatchCountChanged)
     val currentOnActiveMatchOffsetChanged by rememberUpdatedState(onActiveMatchOffsetChanged)
     if (html.isNullOrBlank()) {
@@ -121,6 +124,7 @@ fun HtmlBodyWebView(
             activeMatchIndex = activeMatchIndex,
             onFindMatchCountChanged = onFindMatchCountChanged,
             onActiveMatchOffsetChanged = onActiveMatchOffsetChanged,
+            readingTextScalePercent = clampedReadingTextScale,
             modifier = modifier,
         )
         return
@@ -386,6 +390,7 @@ fun HtmlBodyWebView(
                         // Always allow inline data:image/* (resolved cid:) images;
                         // remote images are gated by blockNetwork*, CSP, and shouldInterceptRequest.
                         loadsImagesAutomatically = true
+                        textZoom = clampedReadingTextScale
                     }
                     webViewClient =
                         object : WebViewClient() {
@@ -471,6 +476,10 @@ fun HtmlBodyWebView(
             },
             update = { webView ->
                 webView.setBackgroundColor(webViewBgColorArgb)
+                val textZoomChanged = webView.settings.textZoom != clampedReadingTextScale
+                if (textZoomChanged) {
+                    webView.settings.textZoom = clampedReadingTextScale
+                }
                 if (wrappedHtml != null && webView.tag != renderKey) {
                     webView.settings.apply {
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -485,9 +494,12 @@ fun HtmlBodyWebView(
                         blockNetworkLoads = !allowRemoteImages
                         blockNetworkImage = !allowRemoteImages
                         loadsImagesAutomatically = true
+                        textZoom = clampedReadingTextScale
                     }
                     webView.tag = renderKey
                     webView.loadHtmlDocument(wrappedHtml)
+                } else if (textZoomChanged) {
+                    webView.onTextZoomUpdated()
                 }
             },
             onRelease = { webView ->
@@ -828,6 +840,12 @@ private class AutoSizingWebView(
         )
     }
 
+    fun onTextZoomUpdated() {
+        if (!isInitialized || isDestroyed) return
+        lastReportedContentHeight = 0
+        scheduleDelayedHeightChecks()
+    }
+
     fun scheduleDelayedHeightChecks() {
         if (!isInitialized || isDestroyed) return
         cancelPendingChecks()
@@ -931,6 +949,7 @@ private class AutoSizingWebView(
         isParentScrolling = false
         pendingRecheckAfterScroll = false
         tag = null
+        settings.textZoom = SettingsRepository.DEFAULT_READING_TEXT_SCALE_PERCENT
         setFindListener(null)
         clearMatches()
         webViewClient = BLANK_WEB_VIEW_CLIENT
@@ -1889,6 +1908,7 @@ internal val LAYOUT_NORMALIZE_AND_MEASURE_JS: String =
         });
       }
       //    Phase 4b (Write): apply typography hierarchy, URL shortening, and alignment overrides.
+      var rootFs = parseFloat(window.getComputedStyle(document.documentElement).fontSize) || 15.5;
       for (var u = 0; u < typoSnapshots.length; u++) {
         var tSnap = typoSnapshots[u];
         var te = tSnap.el;
@@ -1898,35 +1918,35 @@ internal val LAYOUT_NORMALIZE_AND_MEASURE_JS: String =
           isSemanticHeading;
         var teText = cleanText(te.textContent);
         var teLen = teText.length;
-        var fs = tSnap.fs;
+        var fs = (tSnap.fs / rootFs) * 15.5;
         var fw = tSnap.fw;
         var isShortStandalone = teLen > 0 && teLen <= 120 && !te.querySelector('p, div, table, ul, ol, blockquote');
         if (!isNaN(fs) && fs >= 1.5 && (hasExplicitSize || fs >= 19 || fs <= 12.5)) {
           if (te.tagName === 'H1' || (isShortStandalone && fs >= 22)) {
             te.classList.remove('om-muted');
-            te.style.setProperty('font-size', '21px', 'important');
+            te.style.setProperty('font-size', '1.35rem', 'important');
             te.style.setProperty('font-weight', '700', 'important');
             te.style.setProperty('line-height', '1.28', 'important');
             te.style.setProperty('letter-spacing', '-0.02em', 'important');
           } else if (te.tagName === 'H2' || (isShortStandalone && fs >= 19)) {
             te.classList.remove('om-muted');
-            te.style.setProperty('font-size', '18px', 'important');
+            te.style.setProperty('font-size', '1.16rem', 'important');
             te.style.setProperty('font-weight', '600', 'important');
             te.style.setProperty('line-height', '1.35', 'important');
             te.style.setProperty('letter-spacing', '-0.012em', 'important');
           } else if (isSemanticHeading || (isShortStandalone && fs >= 17 && fw >= 600)) {
             te.classList.remove('om-muted');
-            te.style.setProperty('font-size', '16px', 'important');
+            te.style.setProperty('font-size', '1.03rem', 'important');
             te.style.setProperty('font-weight', '600', 'important');
             te.style.setProperty('line-height', '1.4', 'important');
           } else if (fs <= 12.5) {
-            te.style.setProperty('font-size', '13px', 'important');
+            te.style.setProperty('font-size', '0.84rem', 'important');
             te.style.setProperty('line-height', '1.5', 'important');
             if (te.tagName !== 'A' && fs <= 11.5 && fw < 600 && !te.querySelector('b, strong, h1, h2, h3, a[href]')) {
               te.style.setProperty('color', 'var(--om-on-surface-variant)', 'important');
             }
           } else {
-            te.style.setProperty('font-size', '15px', 'important');
+            te.style.setProperty('font-size', '1rem', 'important');
             te.style.setProperty('line-height', '1.65', 'important');
           }
         }
@@ -2761,6 +2781,7 @@ internal fun buildStyledHtmlDocument(
                 box-sizing: border-box !important;
                 background-color: ${palette.surfaceHex} !important;
                 color: ${palette.onSurfaceHex} !important;
+                font-size: 96.875%;
               }
               body {
                 margin: 0 !important;
@@ -2772,7 +2793,7 @@ internal fun buildStyledHtmlDocument(
                 box-sizing: border-box !important;
                 background-color: ${palette.surfaceHex} !important;
                 color: ${palette.onSurfaceHex} !important;
-                font-size: 15px;
+                font-size: 1rem;
                 line-height: 1.65;
               }
               #puremail-body-root {
@@ -2800,7 +2821,7 @@ internal fun buildStyledHtmlDocument(
                 background-color: ${palette.surfaceContainerLowHex} !important;
                 border-radius: 6px !important;
                 padding: 1px 5px !important;
-                font-size: 13px !important;
+                font-size: 0.84rem !important;
               }
               #puremail-body-root > :first-child {
                 margin-top: 0 !important;
@@ -2833,21 +2854,21 @@ internal fun buildStyledHtmlDocument(
                 border: none !important;
               }
               h1 {
-                font-size: 21px !important;
+                font-size: 1.35rem !important;
                 font-weight: 700 !important;
                 line-height: 1.28 !important;
                 letter-spacing: -0.02em !important;
                 margin: 18px 0 8px 0 !important;
               }
               h2 {
-                font-size: 18px !important;
+                font-size: 1.16rem !important;
                 font-weight: 600 !important;
                 line-height: 1.35 !important;
                 letter-spacing: -0.012em !important;
                 margin: 16px 0 6px 0 !important;
               }
               h3, h4, h5, h6 {
-                font-size: 16px !important;
+                font-size: 1.03rem !important;
                 font-weight: 600 !important;
                 line-height: 1.4 !important;
                 margin: 12px 0 4px 0 !important;
@@ -2955,7 +2976,7 @@ internal fun buildStyledHtmlDocument(
                 border-bottom: 0.5px solid ${palette.outlineVariantHex} !important;
                 text-align: left !important;
                 vertical-align: top !important;
-                font-size: 14px !important;
+                font-size: 0.9rem !important;
                 line-height: 1.45 !important;
               }
               #puremail-body-root table.om-data-table th,
@@ -2963,7 +2984,7 @@ internal fun buildStyledHtmlDocument(
                 background-color: ${palette.surfaceContainerLowHex} !important;
                 color: ${palette.onSurfaceVariantHex} !important;
                 font-weight: 600 !important;
-                font-size: 12.5px !important;
+                font-size: 0.81rem !important;
               }
               #puremail-body-root table.om-data-table tr:last-child td {
                 border-bottom: none !important;
@@ -2993,7 +3014,7 @@ internal fun buildStyledHtmlDocument(
               #puremail-body-root .om-table-scroll > table.om-data-table td {
                 min-width: 96px !important;
                 max-width: 220px !important;
-                font-size: 13px !important;
+                font-size: 0.84rem !important;
                 line-height: 1.45 !important;
                 word-break: normal !important;
                 overflow-wrap: break-word !important;
@@ -3016,7 +3037,7 @@ internal fun buildStyledHtmlDocument(
                 border: none !important;
                 border-bottom: 0.5px solid ${palette.outlineVariantHex} !important;
                 vertical-align: top !important;
-                font-size: 14px !important;
+                font-size: 0.9rem !important;
                 line-height: 1.45 !important;
               }
               #puremail-body-root table.om-kv-table tr:last-child td,
@@ -3061,7 +3082,7 @@ internal fun buildStyledHtmlDocument(
                 border: none !important;
                 border-radius: 12px !important;
                 padding: 10px 20px !important;
-                font-size: 14.5px !important;
+                font-size: 0.94rem !important;
                 font-weight: 600 !important;
                 line-height: 1.3 !important;
                 text-decoration: none !important;
@@ -3091,7 +3112,7 @@ internal fun buildStyledHtmlDocument(
               }
               details:not(.om-quote):not(.om-footer-collapse) > summary {
                 font-weight: 600 !important;
-                font-size: 14.5px !important;
+                font-size: 0.94rem !important;
                 line-height: 1.4 !important;
                 color: ${palette.onSurfaceHex} !important;
                 cursor: pointer !important;
@@ -3108,7 +3129,7 @@ internal fun buildStyledHtmlDocument(
               details:not(.om-quote):not(.om-footer-collapse) > summary::before {
                 content: "▸";
                 display: inline-block;
-                font-size: 12px;
+                font-size: 0.78em;
                 color: ${palette.onSurfaceVariantHex};
                 transition: transform 0.15s ease;
               }
@@ -3134,7 +3155,7 @@ internal fun buildStyledHtmlDocument(
                 color: ${palette.onSurfaceHex} !important;
                 border-radius: 10px !important;
                 border: 0.5px solid ${palette.outlineVariantHex} !important;
-                font-size: 13px !important;
+                font-size: 0.84rem !important;
                 line-height: 1.5 !important;
                 overflow-x: auto !important;
                 white-space: pre-wrap !important;
@@ -3144,7 +3165,7 @@ internal fun buildStyledHtmlDocument(
               code {
                 background-color: ${palette.surfaceContainerLowHex} !important;
                 color: ${palette.onSurfaceHex} !important;
-                font-size: 13px !important;
+                font-size: 0.84rem !important;
                 border-radius: 6px !important;
                 padding: 2px 5px !important;
               }
@@ -3174,7 +3195,7 @@ internal fun buildStyledHtmlDocument(
               }
               details.om-footer-collapse[open] {
                 color: ${palette.onSurfaceVariantHex} !important;
-                font-size: 13px !important;
+                font-size: 0.84rem !important;
               }
               img {
                 max-width: 100% !important;
@@ -3247,6 +3268,7 @@ internal fun buildStyledHtmlDocument(
               margin: 0 !important;
               padding: 0 !important;
               background-color: $baseBgHex;
+              font-size: 96.875%;
             }
             body {
               width: 100% !important;
@@ -3260,7 +3282,7 @@ internal fun buildStyledHtmlDocument(
               background-color: $baseBgHex;
               color: $baseFgHex;
               font-family: -apple-system, 'Roboto', system-ui, sans-serif;
-              font-size: 15.5px;
+              font-size: 1rem;
               line-height: 1.62;
               overflow-wrap: break-word;
               word-break: normal;
@@ -3370,7 +3392,7 @@ internal fun buildStyledHtmlDocument(
               border-radius: 12px;
               background: rgba(128,128,128,0.18);
               color: inherit;
-              font-size: 13px;
+              font-size: 0.84rem;
               line-height: 1.2;
               letter-spacing: 2px;
               cursor: pointer;

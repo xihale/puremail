@@ -1110,6 +1110,7 @@ fun ThreadScreen(
                                             showContactPicture = settings.contactPictures,
                                             timeFormat = settings.timeFormat,
                                             hapticsEnabled = settings.hapticsEnabled,
+                                            readingTextScalePercent = settings.readingTextScalePercent,
                                             isParentScrollingProvider = { listState.isScrollInProgress },
                                             onToggleExpand = { viewModel.toggleExpand(email.id) },
                                             onOpenCategory = viewModel::openCategorySheet,
@@ -1839,6 +1840,7 @@ internal fun MessageCard(
     onFindMatchCountChanged: (Int) -> Unit = {},
     onActiveFindMatchOffsetChanged: ((Int) -> Unit)? = null,
     onFindInMessage: (() -> Unit)? = null,
+    readingTextScalePercent: Int = SettingsRepository.DEFAULT_READING_TEXT_SCALE_PERCENT,
 ) {
     val unknownSender = stringResource(R.string.inbox_unknown_sender)
     val yesterdayLabel = stringResource(R.string.inbox_yesterday)
@@ -2785,8 +2787,8 @@ internal fun MessageCard(
                                             text = previewText,
                                             style =
                                                 MaterialTheme.typography.bodyMedium.copy(
-                                                    fontSize = 15.5.sp,
-                                                    lineHeight = 24.sp,
+                                                    fontSize = scaledReadingFontSizeSp(readingTextScalePercent),
+                                                    lineHeight = scaledReadingLineHeightSp(readingTextScalePercent),
                                                 ),
                                             color = MaterialTheme.colorScheme.onSurface,
                                         )
@@ -2844,8 +2846,8 @@ internal fun MessageCard(
                                             text = previewText,
                                             style =
                                                 MaterialTheme.typography.bodyMedium.copy(
-                                                    fontSize = 15.5.sp,
-                                                    lineHeight = 24.sp,
+                                                    fontSize = scaledReadingFontSizeSp(readingTextScalePercent),
+                                                    lineHeight = scaledReadingLineHeightSp(readingTextScalePercent),
                                                 ),
                                             color = MaterialTheme.colorScheme.onSurface,
                                         )
@@ -2951,6 +2953,7 @@ internal fun MessageCard(
                                             NativeHtmlBody(
                                                 html = html,
                                                 forceLightTheme = forceLightTheme,
+                                                readingTextScalePercent = readingTextScalePercent,
                                                 findQuery = findQuery,
                                                 activeMatchIndex = activeFindMatchIndex,
                                                 onFindMatchCountChanged = onFindMatchCountChanged,
@@ -2962,6 +2965,7 @@ internal fun MessageCard(
                                                 findQuery = findQuery,
                                                 activeMatchIndex = activeFindMatchIndex,
                                                 onFindMatchCountChanged = onFindMatchCountChanged,
+                                                readingTextScalePercent = readingTextScalePercent,
                                                 onActiveMatchOffsetChanged = onActiveMatchOffsetInBody,
                                             )
                                         } else {
@@ -2972,6 +2976,7 @@ internal fun MessageCard(
                                                 renderMode = renderMode,
                                                 containerColor = MaterialTheme.colorScheme.surface,
                                                 forceLightTheme = forceLightTheme,
+                                                readingTextScalePercent = readingTextScalePercent,
                                                 isParentScrollingProvider = isParentScrollingProvider,
                                                 findQuery = findQuery,
                                                 activeMatchIndex = activeFindMatchIndex,
@@ -2985,6 +2990,7 @@ internal fun MessageCard(
                                             findQuery = findQuery,
                                             activeMatchIndex = activeFindMatchIndex,
                                             onFindMatchCountChanged = onFindMatchCountChanged,
+                                            readingTextScalePercent = readingTextScalePercent,
                                             onActiveMatchOffsetChanged = onActiveMatchOffsetInBody,
                                         )
                                     }
@@ -3062,8 +3068,8 @@ internal fun MessageCard(
                                 text = cleanPreviewSnippet(email.preview),
                                 style =
                                     MaterialTheme.typography.bodyMedium.copy(
-                                        fontSize = 15.5.sp,
-                                        lineHeight = 24.sp,
+                                        fontSize = scaledReadingFontSizeSp(readingTextScalePercent),
+                                        lineHeight = scaledReadingLineHeightSp(readingTextScalePercent),
                                     ),
                                 color = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
