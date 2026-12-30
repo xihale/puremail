@@ -15,7 +15,9 @@ import top.xihale.puremail.R
 import top.xihale.puremail.core.AccountConfig
 import top.xihale.puremail.core.Authentication
 import top.xihale.puremail.core.FakeMailCoreGateway
+import top.xihale.puremail.core.MailCoreGateway
 import top.xihale.puremail.core.Security
+import top.xihale.puremail.core.ServerConfig
 import top.xihale.puremail.core.ServerEndpoint
 import top.xihale.puremail.data.AccountIdentity
 import top.xihale.puremail.data.InMemorySecretStore
@@ -762,5 +764,194 @@ class BackupManagerTest {
             assertEquals("*Press Inquiries*", restoredAliases.single().signature)
             assertEquals(top.xihale.puremail.data.SignaturePlacement.ABOVE_QUOTE, restoredAliases.single().signaturePlacement)
             assertTrue(restoredAliases.single().includeSignatureOnReplies)
+        }
+
+    @Test
+    fun `existing OAuth account handles SKIP, MERGE, and OVERWRITE without calling updateServers`() =
+        runTest {
+            val oauthBackup =
+                AccountBackup(
+                    email = "alex.mercer@soluce.io",
+                    displayName = "Backup Work Name",
+                    username = "alex.mercer@soluce.io",
+                    imap = ServerEndpointBackup("imap.backup.soluce.io", 993, Security.TLS),
+                    smtp = ServerEndpointBackup("smtp.backup.soluce.io", 587, Security.START_TLS),
+                    color = 0xFFCC3300L,
+                    authentication = Authentication.GOOGLE,
+                )
+            val archive =
+                BackupArchive(
+                    schemaVersion = BackupArchive.CURRENT_SCHEMA_VERSION,
+                    exportedAtEpochMs = 1_765_900_000_000L,
+                    settings = UserSettings(),
+                    accounts = listOf(oauthBackup),
+                )
+
+            // SKIP and MERGE keep local OAuth displayName and color without emitting OAuth hints
+            for (policy in listOf(ConflictPolicy.SKIP, ConflictPolicy.MERGE)) {
+                val baseGateway = FakeMailCoreGateway(seedSampleData = true)
+                var updateServersCalls = 0
+                val gateway =
+                    object : MailCoreGateway by baseGateway {
+                        override suspend fun updateServers(
+                            accountId: String,
+                            servers: ServerConfig,
+                            secret: String?,
+                            smtpSecret: String?,
+                        ) {
+                            updateServersCalls++
+                            baseGateway.updateServers(accountId, servers, secret, smtpSecret)
+                        }
+                    }
+                val secrets = InMemorySecretStore()
+                val settings = InMemorySettingsRepository()
+                val repo = MailRepository(gateway, secrets, settings, UndoManager(backgroundScope), backgroundScope)
+                repo.boot()
+                runCurrent()
+
+                val res = BackupManager(repo, settings, secrets).importBackup(archive, policy)
+
+                assertEquals(0, res.importedCount)
+                assertEquals(0, res.updatedCount)
+                assertEquals(1, res.skippedCount)
+                assertTrue(res.oauthHints.isEmpty())
+                assertTrue(res.errors.isEmpty())
+                assertEquals(0, updateServersCalls)
+
+                val existingOAuth = repo.accounts.value.first { it.email == "alex.mercer@soluce.io" }
+                assertEquals("Alex (Work)", existingOAuth.displayName)
+                assertEquals(0xFF2E7D32L, existingOAuth.color)
+            }
+
+            // OVERWRITE updates OAuth displayName and color without calling updateServers
+            run {
+                val baseGateway = FakeMailCoreGateway(seedSampleData = true)
+                var updateServersCalls = 0
+                val gateway =
+                    object : MailCoreGateway by baseGateway {
+                        override suspend fun updateServers(
+                            accountId: String,
+                            servers: ServerConfig,
+                            secret: String?,
+                            smtpSecret: String?,
+                        ) {
+                            updateServersCalls++
+                            baseGateway.updateServers(accountId, servers, secret, smtpSecret)
+                        }
+                    }
+                val secrets = InMemorySecretStore()
+                val settings = InMemorySettingsRepository()
+                val repo = MailRepository(gateway, secrets, settings, UndoManager(backgroundScope), backgroundScope)
+                repo.boot()
+                runCurrent()
+
+                val res = BackupManager(repo, settings, secrets).importBackup(archive, ConflictPolicy.OVERWRITE)
+
+                assertEquals(0, res.importedCount)
+                assertEquals(1, res.updatedCount)
+                assertEquals(0, res.skippedCount)
+                assertTrue(res.oauthHints.isEmpty())
+                assertTrue(res.errors.isEmpty())
+                assertEquals(0, updateServersCalls)
+
+                val updatedOAuth = repo.accounts.value.first { it.email == "alex.mercer@soluce.io" }
+                assertEquals("Backup Work Name", updatedOAuth.displayName)
+                assertEquals(0xFFCC3300L, updatedOAuth.color)
+                assertEquals("imap.soluce.io", updatedOAuth.imap.host)
+            }
+        }
+
+    @Test
+    fun `OVERWRITE failure maps distinct fallback errors for OAuth and password accounts`() =
+        runTest {
+            val passwordBackup =
+                AccountBackup(
+                    email = "alex@openmailbox.dev",
+                    displayName = "Updated Personal",
+                    username = "alex@openmailbox.dev",
+                    imap = ServerEndpointBackup("imap.updated.openmailbox.dev", 993, Security.TLS),
+                    smtp = ServerEndpointBackup("smtp.updated.openmailbox.dev", 465, Security.TLS),
+                    color = 0xFF9900FFL,
+                    authentication = Authentication.PASSWORD,
+                    password = "updated-password",
+                )
+            val oauthBackup =
+                AccountBackup(
+                    email = "alex.mercer@soluce.io",
+                    displayName = "Updated Work",
+                    username = "alex.mercer@soluce.io",
+                    imap = ServerEndpointBackup("imap.soluce.io", 993, Security.TLS),
+                    smtp = ServerEndpointBackup("smtp.soluce.io", 587, Security.START_TLS),
+                    color = 0xFF00AA88L,
+                    authentication = Authentication.GOOGLE,
+                )
+            val archive =
+                BackupArchive(
+                    schemaVersion = BackupArchive.CURRENT_SCHEMA_VERSION,
+                    exportedAtEpochMs = 1_765_900_000_000L,
+                    settings = UserSettings(),
+                    accounts = listOf(passwordBackup, oauthBackup),
+                )
+
+            val baseGateway = FakeMailCoreGateway(seedSampleData = true)
+            val renamedAccountIds = mutableListOf<String>()
+            val recoloredAccountIds = mutableListOf<String>()
+            val gateway =
+                object : MailCoreGateway by baseGateway {
+                    override suspend fun updateServers(
+                        accountId: String,
+                        servers: ServerConfig,
+                        secret: String?,
+                        smtpSecret: String?,
+                    ): Unit = throw IllegalStateException("updateServers exploded")
+
+                    override suspend fun renameAccount(
+                        accountId: String,
+                        displayName: String,
+                    ) {
+                        renamedAccountIds += accountId
+                        if (accountId == "acc-2") {
+                            throw IllegalStateException("renameAccount exploded")
+                        }
+                        baseGateway.renameAccount(accountId, displayName)
+                    }
+
+                    override suspend fun setAccountColor(
+                        accountId: String,
+                        color: Long,
+                    ) {
+                        recoloredAccountIds += accountId
+                        baseGateway.setAccountColor(accountId, color)
+                    }
+                }
+            val secrets = InMemorySecretStore()
+            val settings = InMemorySettingsRepository()
+            val repo = MailRepository(gateway, secrets, settings, UndoManager(backgroundScope), backgroundScope)
+            repo.boot()
+            runCurrent()
+
+            val result = BackupManager(repo, settings, secrets).importBackup(archive, ConflictPolicy.OVERWRITE)
+
+            assertEquals(0, result.importedCount)
+            assertEquals(0, result.updatedCount)
+            assertEquals(0, result.skippedCount)
+            assertEquals(2, result.errors.size)
+
+            val errorsByEmail = result.errors.associateBy { it.email }
+            assertEquals(
+                R.string.backup_restore_error_overwrite,
+                errorsByEmail.getValue("alex@openmailbox.dev").error.messageRes,
+            )
+            assertEquals(
+                R.string.backup_restore_error_update,
+                errorsByEmail.getValue("alex.mercer@soluce.io").error.messageRes,
+            )
+
+            // Failed updateServers on acc-1 skips subsequent renameAccount and setAccountColor
+            assertFalse("acc-1" in renamedAccountIds)
+            assertFalse("acc-1" in recoloredAccountIds)
+            // Failed renameAccount on acc-2 skips subsequent setAccountColor
+            assertTrue("acc-2" in renamedAccountIds)
+            assertFalse("acc-2" in recoloredAccountIds)
         }
 }

@@ -1,6 +1,7 @@
 package top.xihale.puremail.data.backup
 
 import android.util.Log
+import androidx.annotation.StringRes
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -342,112 +343,37 @@ class BackupManager(
         conflictPolicy: ConflictPolicy,
     ): AccountImportOutcome {
         val emailKey = accBackup.email.lowercase()
+        val isPasswordAccount = accBackup.authentication == Authentication.PASSWORD
 
-        if (accBackup.authentication != Authentication.PASSWORD) {
-            if (existing != null) {
-                return when (conflictPolicy) {
-                    ConflictPolicy.SKIP, ConflictPolicy.MERGE -> {
-                        AccountImportOutcome(emailKey = emailKey, skipped = true)
-                    }
+        if (existing != null) {
+            return importExistingAccount(
+                accBackup = accBackup,
+                existing = existing,
+                emailKey = emailKey,
+                conflictPolicy = conflictPolicy,
+                updateServers = isPasswordAccount,
+                fallbackErrorRes =
+                    if (isPasswordAccount) {
+                        R.string.backup_restore_error_overwrite
+                    } else {
+                        R.string.backup_restore_error_update
+                    },
+            )
+        }
 
-                    ConflictPolicy.OVERWRITE -> {
-                        runCatching {
-                            if (existing.displayName != accBackup.displayName) {
-                                mailRepository.renameAccount(
-                                    accountId = existing.id,
-                                    displayName = accBackup.displayName,
-                                    refreshAfter = false,
-                                )
-                            }
-                            if (existing.color != accBackup.color) {
-                                mailRepository.setAccountColor(
-                                    accountId = existing.id,
-                                    color = accBackup.color,
-                                    refreshAfter = false,
-                                )
-                            }
-                        }.fold(
-                            onSuccess = { AccountImportOutcome(emailKey = emailKey, updated = true) },
-                            onFailure = { err ->
-                                AccountImportOutcome(
-                                    emailKey = emailKey,
-                                    error =
-                                        BackupRestoreError(
-                                            email = accBackup.email,
-                                            error =
-                                                UserFacingErrorMapper.map(
-                                                    err,
-                                                    fallbackRes = R.string.backup_restore_error_update,
-                                                ),
-                                        ),
-                                )
-                            },
-                        )
-                    }
-                }
-            } else {
-                return AccountImportOutcome(
-                    emailKey = emailKey,
-                    oauthHint =
-                        OAuthAccountHint(
-                            email = accBackup.email,
-                            authentication = accBackup.authentication,
-                            displayName = accBackup.displayName,
-                        ),
-                )
-            }
+        if (!isPasswordAccount) {
+            return AccountImportOutcome(
+                emailKey = emailKey,
+                oauthHint =
+                    OAuthAccountHint(
+                        email = accBackup.email,
+                        authentication = accBackup.authentication,
+                        displayName = accBackup.displayName,
+                    ),
+            )
         }
 
         // Password account handling
-        if (existing != null) {
-            return when (conflictPolicy) {
-                ConflictPolicy.SKIP, ConflictPolicy.MERGE -> {
-                    AccountImportOutcome(emailKey = emailKey, skipped = true)
-                }
-
-                ConflictPolicy.OVERWRITE -> {
-                    runCatching {
-                        mailRepository.updateServers(
-                            accountId = existing.id,
-                            servers = accBackup.toServerConfig(),
-                            secret = accBackup.password,
-                            smtpSecret = accBackup.smtpPassword,
-                            refreshAfter = false,
-                        )
-                        if (existing.displayName != accBackup.displayName) {
-                            mailRepository.renameAccount(
-                                accountId = existing.id,
-                                displayName = accBackup.displayName,
-                                refreshAfter = false,
-                            )
-                        }
-                        if (existing.color != accBackup.color) {
-                            mailRepository.setAccountColor(
-                                accountId = existing.id,
-                                color = accBackup.color,
-                                refreshAfter = false,
-                            )
-                        }
-                    }.fold(
-                        onSuccess = { AccountImportOutcome(emailKey = emailKey, updated = true) },
-                        onFailure = { err ->
-                            AccountImportOutcome(
-                                emailKey = emailKey,
-                                error =
-                                    BackupRestoreError(
-                                        email = accBackup.email,
-                                        error =
-                                            UserFacingErrorMapper.map(
-                                                err,
-                                                fallbackRes = R.string.backup_restore_error_overwrite,
-                                            ),
-                                    ),
-                            )
-                        },
-                    )
-                }
-            }
-        }
 
         val password = accBackup.password
         if (password.isNullOrEmpty()) {
@@ -502,6 +428,64 @@ class BackupManager(
             },
         )
     }
+
+    private suspend fun importExistingAccount(
+        accBackup: AccountBackup,
+        existing: Account,
+        emailKey: String,
+        conflictPolicy: ConflictPolicy,
+        updateServers: Boolean,
+        @StringRes fallbackErrorRes: Int,
+    ): AccountImportOutcome =
+        when (conflictPolicy) {
+            ConflictPolicy.SKIP, ConflictPolicy.MERGE -> {
+                AccountImportOutcome(emailKey = emailKey, skipped = true)
+            }
+
+            ConflictPolicy.OVERWRITE -> {
+                runCatching {
+                    if (updateServers) {
+                        mailRepository.updateServers(
+                            accountId = existing.id,
+                            servers = accBackup.toServerConfig(),
+                            secret = accBackup.password,
+                            smtpSecret = accBackup.smtpPassword,
+                            refreshAfter = false,
+                        )
+                    }
+                    if (existing.displayName != accBackup.displayName) {
+                        mailRepository.renameAccount(
+                            accountId = existing.id,
+                            displayName = accBackup.displayName,
+                            refreshAfter = false,
+                        )
+                    }
+                    if (existing.color != accBackup.color) {
+                        mailRepository.setAccountColor(
+                            accountId = existing.id,
+                            color = accBackup.color,
+                            refreshAfter = false,
+                        )
+                    }
+                }.fold(
+                    onSuccess = { AccountImportOutcome(emailKey = emailKey, updated = true) },
+                    onFailure = { err ->
+                        AccountImportOutcome(
+                            emailKey = emailKey,
+                            error =
+                                BackupRestoreError(
+                                    email = accBackup.email,
+                                    error =
+                                        UserFacingErrorMapper.map(
+                                            err,
+                                            fallbackRes = fallbackErrorRes,
+                                        ),
+                                ),
+                        )
+                    },
+                )
+            }
+        }
 
     private data class AccountImportOutcome(
         val emailKey: String,
