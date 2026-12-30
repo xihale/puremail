@@ -1,6 +1,5 @@
 package top.xihale.puremail.push
 
-import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -18,7 +17,7 @@ data class UnifiedPushDistributor(
  * Pure-Android UnifiedPush connector (zero external SDKs).
  *
  * Uses standard UnifiedPush broadcast intents to discover installed distributors and
- * request/revoke an endpoint for PureMail.
+ * revoke legacy endpoints for PureMail.
  */
 object UnifiedPushConnector {
     const val ACTION_REGISTER = "org.unifiedpush.android.distributor.REGISTER"
@@ -56,38 +55,6 @@ object UnifiedPushConnector {
                 compareByDescending<UnifiedPushDistributor> { it.packageName == PREFERRED_NTFY_PACKAGE }
                     .thenBy { it.label.lowercase() },
             )
-    }
-
-    /**
-     * Sends a UnifiedPush `REGISTER` broadcast to [distributorPackage] (or the first discovered
-     * distributor if omitted). Returns the targeted package name, or `null` if none is installed.
-     */
-    fun register(
-        context: Context,
-        distributorPackage: String? = null,
-    ): String? {
-        val targetPkg =
-            distributorPackage?.takeIf { it.isNotBlank() }
-                ?: discoverDistributors(context).firstOrNull()?.packageName
-                ?: return null
-
-        val dummyPending =
-            PendingIntent.getBroadcast(
-                context.applicationContext,
-                0,
-                Intent("top.xihale.puremail.UNIFIEDPUSH_AUTH").setPackage(context.packageName),
-                PendingIntent.FLAG_IMMUTABLE,
-            )
-
-        val registerIntent =
-            Intent(ACTION_REGISTER).apply {
-                setPackage(targetPkg)
-                putExtra(EXTRA_APPLICATION, context.packageName)
-                putExtra(EXTRA_TOKEN, DEFAULT_INSTANCE_TOKEN)
-                putExtra(EXTRA_PI, dummyPending)
-            }
-        context.applicationContext.sendBroadcast(registerIntent)
-        return targetPkg
     }
 
     /**
