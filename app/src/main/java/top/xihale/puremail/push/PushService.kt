@@ -159,8 +159,8 @@ class PushService : Service() {
                 NotificationCompat
                     .Builder(appContext, channelId)
                     .setSmallIcon(R.drawable.ic_stat_puremail)
-                    .setContentTitle(PushPreferences.title(appContext))
-                    .setContentText(PushPreferences.stoppedText(appContext))
+                    .setContentTitle(appContext.getString(R.string.push_service_title))
+                    .setContentText(appContext.getString(R.string.push_service_stopped_text))
                     .setAutoCancel(true)
                     .setContentIntent(openPending)
                     .build()
@@ -174,7 +174,7 @@ class PushService : Service() {
                 val channel =
                     NotificationChannel(
                         NotificationHelper.CHANNEL_PUSH_SERVICE,
-                        PushPreferences.channelName(context),
+                        context.getString(R.string.channel_push_service_name),
                         NotificationManager.IMPORTANCE_MIN,
                     ).apply {
                         setShowBadge(false)
@@ -199,8 +199,8 @@ class PushService : Service() {
             return NotificationCompat
                 .Builder(context, NotificationHelper.CHANNEL_PUSH_SERVICE)
                 .setSmallIcon(R.drawable.ic_stat_puremail)
-                .setContentTitle(PushPreferences.title(context))
-                .setContentText(PushPreferences.text(context))
+                .setContentTitle(context.getString(R.string.push_service_title))
+                .setContentText(context.getString(R.string.push_service_text))
                 .setCategory(NotificationCompat.CATEGORY_SERVICE)
                 .setPriority(NotificationCompat.PRIORITY_MIN)
                 .setOngoing(true)
