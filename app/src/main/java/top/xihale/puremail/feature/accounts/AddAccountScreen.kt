@@ -91,9 +91,9 @@ import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.theme.segmentedItemShape
 import top.xihale.puremail.ui.components.ConnectionDiagnosticsCard
 import top.xihale.puremail.ui.components.ExpressiveLoadingIndicator
+import top.xihale.puremail.ui.components.SecretVisibilityToggleButton
 import top.xihale.puremail.ui.components.SemanticToggleRow
 import top.xihale.puremail.ui.components.StationeryIconBadgeShape
-import top.xihale.puremail.ui.components.StationeryIconButton
 import top.xihale.puremail.ui.components.StationeryInputShape
 import top.xihale.puremail.ui.components.StationeryMinTouchTarget
 import top.xihale.puremail.ui.components.StationeryModalBottomSheet
@@ -102,6 +102,8 @@ import top.xihale.puremail.ui.components.StationerySegmentedRadioGroup
 import top.xihale.puremail.ui.components.StationeryTileShape
 import top.xihale.puremail.ui.components.iconRes
 import top.xihale.puremail.ui.components.rememberSyncedTextFieldState
+import top.xihale.puremail.ui.components.secretKeyboardOptions
+import top.xihale.puremail.ui.components.secretObfuscationMode
 import top.xihale.puremail.ui.components.thingsPaperBorder
 import top.xihale.puremail.ui.components.thingsPaperShadowElevation
 import top.xihale.puremail.ui.components.thingsSegmentedActivePillContainerColor
@@ -114,8 +116,6 @@ import top.xihale.puremail.ui.icons.ExpandMore
 import top.xihale.puremail.ui.icons.HelpOutline
 import top.xihale.puremail.ui.icons.OpenInBrowser
 import top.xihale.puremail.ui.icons.OpenInNew
-import top.xihale.puremail.ui.icons.Visibility
-import top.xihale.puremail.ui.icons.VisibilityOff
 import top.xihale.puremail.ui.motion.PureMailMotion
 
 private val PrimaryActionShape = CircleShape
@@ -806,17 +806,8 @@ internal fun EditorialCredentialsStep(
                                 value = state.password,
                                 onValueChange = callbacks.onUpdatePassword,
                                 placeholder = "••••••••",
-                                obfuscationMode =
-                                    if (passwordVisible) {
-                                        TextObfuscationMode.Visible
-                                    } else {
-                                        TextObfuscationMode.Hidden
-                                    },
-                                keyboardOptions =
-                                    KeyboardOptions(
-                                        keyboardType = KeyboardType.Password,
-                                        imeAction = ImeAction.Done,
-                                    ),
+                                obfuscationMode = secretObfuscationMode(passwordVisible),
+                                keyboardOptions = secretKeyboardOptions(ImeAction.Done),
                                 keyboardActions =
                                     KeyboardActions(
                                         onDone = {
@@ -826,22 +817,9 @@ internal fun EditorialCredentialsStep(
                                         },
                                     ),
                                 trailing = {
-                                    StationeryIconButton(
-                                        onClick = onTogglePasswordVisible,
-                                        imageVector =
-                                            if (passwordVisible) {
-                                                Icons.Rounded.VisibilityOff
-                                            } else {
-                                                Icons.Rounded.Visibility
-                                            },
-                                        contentDescription =
-                                            stringResource(
-                                                if (passwordVisible) {
-                                                    R.string.account_hide_password_cd
-                                                } else {
-                                                    R.string.account_show_password_cd
-                                                },
-                                            ),
+                                    SecretVisibilityToggleButton(
+                                        visible = passwordVisible,
+                                        onToggle = onTogglePasswordVisible,
                                         iconSize = 19.dp,
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
                                     )
@@ -1194,30 +1172,12 @@ internal fun EditorialCredentialsStep(
                                                     value = state.smtpPassword,
                                                     onValueChange = callbacks.onUpdateSmtpPassword,
                                                     placeholder = "••••••••",
-                                                    obfuscationMode =
-                                                        if (smtpPasswordVisible) {
-                                                            TextObfuscationMode.Visible
-                                                        } else {
-                                                            TextObfuscationMode.Hidden
-                                                        },
-                                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                                                    obfuscationMode = secretObfuscationMode(smtpPasswordVisible),
+                                                    keyboardOptions = secretKeyboardOptions(),
                                                     trailing = {
-                                                        StationeryIconButton(
-                                                            onClick = onToggleSmtpPasswordVisible,
-                                                            imageVector =
-                                                                if (smtpPasswordVisible) {
-                                                                    Icons.Rounded.VisibilityOff
-                                                                } else {
-                                                                    Icons.Rounded.Visibility
-                                                                },
-                                                            contentDescription =
-                                                                stringResource(
-                                                                    if (smtpPasswordVisible) {
-                                                                        R.string.account_hide_password_cd
-                                                                    } else {
-                                                                        R.string.account_show_password_cd
-                                                                    },
-                                                                ),
+                                                        SecretVisibilityToggleButton(
+                                                            visible = smtpPasswordVisible,
+                                                            onToggle = onToggleSmtpPasswordVisible,
                                                             iconSize = 19.dp,
                                                             tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
                                                         )

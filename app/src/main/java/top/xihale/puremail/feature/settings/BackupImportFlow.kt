@@ -19,8 +19,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -29,7 +27,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SnackbarHostState
@@ -53,7 +50,6 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -88,12 +84,9 @@ import top.xihale.puremail.ui.components.StationeryDialog
 import top.xihale.puremail.ui.components.StationeryDialogConfirmButton
 import top.xihale.puremail.ui.components.StationeryDialogDismissButton
 import top.xihale.puremail.ui.components.StationeryInputShape
-import top.xihale.puremail.ui.components.StationeryTextField
-import top.xihale.puremail.ui.components.stationeryTextFieldColors
+import top.xihale.puremail.ui.components.StationeryPasswordField
 import top.xihale.puremail.ui.icons.Backup
 import top.xihale.puremail.ui.icons.OpenInBrowser
-import top.xihale.puremail.ui.icons.Visibility
-import top.xihale.puremail.ui.icons.VisibilityOff
 import top.xihale.puremail.util.LocalizedDateFormatters
 import top.xihale.puremail.util.UserFacingErrorMapper
 import top.xihale.puremail.util.asString
@@ -460,54 +453,21 @@ fun BackupImportDialogs(
                         text = stringResource(R.string.backup_decrypt_dialog_message),
                         style = MaterialTheme.typography.bodyMedium,
                     )
-                    StationeryTextField(
+                    StationeryPasswordField(
                         value = controller.importPassphrase,
                         onValueChange = {
                             controller.importPassphrase = it
                             controller.importPassphraseError = null
                         },
+                        visible = controller.showImportPassphrase,
+                        onToggleVisibility = {
+                            controller.showImportPassphrase = !controller.showImportPassphrase
+                        },
                         label = { Text(stringResource(R.string.backup_passphrase_short_label)) },
-                        singleLine = true,
                         enabled = !controller.isDecrypting,
                         isError = controller.importPassphraseError != null,
                         supportingText = controller.importPassphraseError?.let { err -> { Text(err) } },
-                        shape = StationeryInputShape,
-                        colors = stationeryTextFieldColors(),
-                        obfuscationMode =
-                            if (controller.showImportPassphrase) {
-                                TextObfuscationMode.Visible
-                            } else {
-                                TextObfuscationMode.Hidden
-                            },
-                        trailingIcon = {
-                            IconButton(
-                                onClick = {
-                                    controller.showImportPassphrase = !controller.showImportPassphrase
-                                },
-                            ) {
-                                Icon(
-                                    imageVector =
-                                        if (controller.showImportPassphrase) {
-                                            Icons.Rounded.VisibilityOff
-                                        } else {
-                                            Icons.Rounded.Visibility
-                                        },
-                                    contentDescription =
-                                        stringResource(
-                                            if (controller.showImportPassphrase) {
-                                                R.string.backup_hide_passphrase_cd
-                                            } else {
-                                                R.string.backup_show_passphrase_cd
-                                            },
-                                        ),
-                                )
-                            }
-                        },
-                        keyboardOptions =
-                            KeyboardOptions(
-                                keyboardType = KeyboardType.Password,
-                                imeAction = ImeAction.Done,
-                            ),
+                        imeAction = ImeAction.Done,
                         keyboardActions =
                             KeyboardActions(
                                 onDone = {
@@ -516,6 +476,8 @@ fun BackupImportDialogs(
                                     }
                                 },
                             ),
+                        showContentDescription = stringResource(R.string.backup_show_passphrase_cd),
+                        hideContentDescription = stringResource(R.string.backup_hide_passphrase_cd),
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }

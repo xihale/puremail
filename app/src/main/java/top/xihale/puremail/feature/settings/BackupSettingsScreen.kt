@@ -18,8 +18,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -52,7 +50,6 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -72,13 +69,10 @@ import top.xihale.puremail.ui.components.SectionHeader
 import top.xihale.puremail.ui.components.SectionItem
 import top.xihale.puremail.ui.components.SectionSwitchItem
 import top.xihale.puremail.ui.components.StationeryInputShape
-import top.xihale.puremail.ui.components.StationeryTextField
-import top.xihale.puremail.ui.components.stationeryTextFieldColors
+import top.xihale.puremail.ui.components.StationeryPasswordField
 import top.xihale.puremail.ui.icons.FileDownload
 import top.xihale.puremail.ui.icons.FileUpload
 import top.xihale.puremail.ui.icons.Key
-import top.xihale.puremail.ui.icons.Visibility
-import top.xihale.puremail.ui.icons.VisibilityOff
 import top.xihale.puremail.ui.icons.WarningAmber
 import top.xihale.puremail.util.UserFacingErrorMapper
 import java.time.LocalDate
@@ -287,56 +281,26 @@ fun BackupSettingsScreen(
                                 }
                             }
 
-                            StationeryTextField(
+                            StationeryPasswordField(
                                 value = exportPassphrase,
                                 onValueChange = { exportPassphrase = it },
+                                visible = showExportPassphrase,
+                                onToggleVisibility = { showExportPassphrase = !showExportPassphrase },
                                 label = { Text(stringResource(R.string.backup_passphrase_label)) },
-                                singleLine = true,
                                 enabled = !isExporting,
-                                shape = StationeryInputShape,
-                                colors = stationeryTextFieldColors(),
-                                obfuscationMode =
-                                    if (showExportPassphrase) {
-                                        TextObfuscationMode.Visible
-                                    } else {
-                                        TextObfuscationMode.Hidden
-                                    },
-                                keyboardOptions =
-                                    KeyboardOptions(
-                                        keyboardType = KeyboardType.Password,
-                                        imeAction = ImeAction.Next,
-                                    ),
-                                trailingIcon = {
-                                    IconButton(onClick = { showExportPassphrase = !showExportPassphrase }) {
-                                        Icon(
-                                            imageVector =
-                                                if (showExportPassphrase) {
-                                                    Icons.Rounded.VisibilityOff
-                                                } else {
-                                                    Icons.Rounded.Visibility
-                                                },
-                                            contentDescription =
-                                                stringResource(
-                                                    if (showExportPassphrase) {
-                                                        R.string.backup_hide_passphrase_cd
-                                                    } else {
-                                                        R.string.backup_show_passphrase_cd
-                                                    },
-                                                ),
-                                        )
-                                    }
-                                },
+                                imeAction = ImeAction.Next,
+                                showContentDescription = stringResource(R.string.backup_show_passphrase_cd),
+                                hideContentDescription = stringResource(R.string.backup_hide_passphrase_cd),
                                 modifier = Modifier.fillMaxWidth(),
                             )
 
-                            StationeryTextField(
+                            StationeryPasswordField(
                                 value = confirmPassphrase,
                                 onValueChange = { confirmPassphrase = it },
+                                visible = showExportPassphrase,
+                                onToggleVisibility = null,
                                 label = { Text(stringResource(R.string.backup_confirm_passphrase_label)) },
-                                singleLine = true,
                                 enabled = !isExporting,
-                                shape = StationeryInputShape,
-                                colors = stationeryTextFieldColors(),
                                 isError = confirmPassphrase.isNotEmpty() && exportPassphrase != confirmPassphrase,
                                 supportingText =
                                     if (confirmPassphrase.isNotEmpty() && exportPassphrase != confirmPassphrase) {
@@ -348,17 +312,7 @@ fun BackupSettingsScreen(
                                             )
                                         }
                                     },
-                                obfuscationMode =
-                                    if (showExportPassphrase) {
-                                        TextObfuscationMode.Visible
-                                    } else {
-                                        TextObfuscationMode.Hidden
-                                    },
-                                keyboardOptions =
-                                    KeyboardOptions(
-                                        keyboardType = KeyboardType.Password,
-                                        imeAction = ImeAction.Done,
-                                    ),
+                                imeAction = ImeAction.Done,
                                 keyboardActions =
                                     KeyboardActions(
                                         onDone = {

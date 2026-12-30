@@ -23,8 +23,6 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -67,7 +65,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -95,6 +92,7 @@ import top.xihale.puremail.ui.components.StationeryDialog
 import top.xihale.puremail.ui.components.StationeryDialogConfirmButton
 import top.xihale.puremail.ui.components.StationeryDialogDismissButton
 import top.xihale.puremail.ui.components.StationeryMinTouchTarget
+import top.xihale.puremail.ui.components.StationeryPasswordField
 import top.xihale.puremail.ui.components.StationeryTextField
 import top.xihale.puremail.ui.components.displayLabel
 import top.xihale.puremail.ui.components.politeLiveRegion
@@ -106,8 +104,6 @@ import top.xihale.puremail.ui.icons.NotificationsActive
 import top.xihale.puremail.ui.icons.NotificationsOff
 import top.xihale.puremail.ui.icons.Sync
 import top.xihale.puremail.ui.icons.Tune
-import top.xihale.puremail.ui.icons.Visibility
-import top.xihale.puremail.ui.icons.VisibilityOff
 
 /**
  * Accounts list settings screen showing all connected accounts, default badge,
@@ -902,7 +898,7 @@ internal fun ReconnectPasswordDialog(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                StationeryTextField(
+                StationeryPasswordField(
                     value = password,
                     onValueChange = { updated ->
                         password = updated
@@ -910,55 +906,22 @@ internal fun ReconnectPasswordDialog(
                             onClearError()
                         }
                     },
+                    visible = passwordVisible,
+                    onToggleVisibility = { passwordVisible = !passwordVisible },
                     label = { Text(stringResource(R.string.account_reconnect_password_label)) },
-                    singleLine = true,
                     enabled = !isBusy,
                     isError = errorText != null,
-                    keyboardOptions =
-                        KeyboardOptions(
-                            keyboardType = KeyboardType.Password,
-                            autoCorrectEnabled = false,
-                            imeAction = if (hasSeparateSmtpCredentials) ImeAction.Next else ImeAction.Done,
-                        ),
+                    imeAction = if (hasSeparateSmtpCredentials) ImeAction.Next else ImeAction.Done,
                     keyboardActions =
                         if (hasSeparateSmtpCredentials) {
                             KeyboardActions.Default
                         } else {
                             KeyboardActions(onDone = { submitReconnect() })
                         },
-                    obfuscationMode =
-                        if (passwordVisible) {
-                            TextObfuscationMode.Visible
-                        } else {
-                            TextObfuscationMode.Hidden
-                        },
-                    trailingIcon = {
-                        IconButton(
-                            onClick = { passwordVisible = !passwordVisible },
-                            enabled = !isBusy,
-                        ) {
-                            Icon(
-                                imageVector =
-                                    if (passwordVisible) {
-                                        Icons.Rounded.VisibilityOff
-                                    } else {
-                                        Icons.Rounded.Visibility
-                                    },
-                                contentDescription =
-                                    stringResource(
-                                        if (passwordVisible) {
-                                            R.string.account_hide_password_cd
-                                        } else {
-                                            R.string.account_show_password_cd
-                                        },
-                                    ),
-                            )
-                        }
-                    },
                     modifier = Modifier.fillMaxWidth(),
                 )
                 if (hasSeparateSmtpCredentials) {
-                    StationeryTextField(
+                    StationeryPasswordField(
                         value = smtpPassword,
                         onValueChange = { updated ->
                             smtpPassword = updated
@@ -966,47 +929,14 @@ internal fun ReconnectPasswordDialog(
                                 onClearError()
                             }
                         },
+                        visible = smtpPasswordVisible,
+                        onToggleVisibility = { smtpPasswordVisible = !smtpPasswordVisible },
                         label = { Text(stringResource(R.string.account_reconnect_smtp_password_label)) },
                         supportingText = { Text(stringResource(R.string.account_reconnect_smtp_password_hint)) },
-                        singleLine = true,
                         enabled = !isBusy,
                         isError = errorText != null,
-                        keyboardOptions =
-                            KeyboardOptions(
-                                keyboardType = KeyboardType.Password,
-                                autoCorrectEnabled = false,
-                                imeAction = ImeAction.Done,
-                            ),
+                        imeAction = ImeAction.Done,
                         keyboardActions = KeyboardActions(onDone = { submitReconnect() }),
-                        obfuscationMode =
-                            if (smtpPasswordVisible) {
-                                TextObfuscationMode.Visible
-                            } else {
-                                TextObfuscationMode.Hidden
-                            },
-                        trailingIcon = {
-                            IconButton(
-                                onClick = { smtpPasswordVisible = !smtpPasswordVisible },
-                                enabled = !isBusy,
-                            ) {
-                                Icon(
-                                    imageVector =
-                                        if (smtpPasswordVisible) {
-                                            Icons.Rounded.VisibilityOff
-                                        } else {
-                                            Icons.Rounded.Visibility
-                                        },
-                                    contentDescription =
-                                        stringResource(
-                                            if (smtpPasswordVisible) {
-                                                R.string.account_hide_password_cd
-                                            } else {
-                                                R.string.account_show_password_cd
-                                            },
-                                        ),
-                                )
-                            }
-                        },
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }

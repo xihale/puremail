@@ -30,6 +30,7 @@ import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
+import androidx.compose.material.icons.Icons
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonColors
@@ -63,6 +64,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -74,12 +76,14 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -100,6 +104,8 @@ import top.xihale.puremail.theme.ThingsTodayYellowDark
 import top.xihale.puremail.theme.ThingsTodayYellowLight
 import top.xihale.puremail.theme.ThingsTodayYellowTextDark
 import top.xihale.puremail.theme.ThingsTodayYellowTextLight
+import top.xihale.puremail.ui.icons.Visibility
+import top.xihale.puremail.ui.icons.VisibilityOff
 import top.xihale.puremail.ui.motion.PureMailMotion
 
 /**
@@ -797,6 +803,160 @@ fun StationeryTextField(
             colors = colors,
         )
     }
+}
+
+/**
+ * Maps a secret-field visibility flag to the corresponding [TextObfuscationMode].
+ */
+fun secretObfuscationMode(visible: Boolean): TextObfuscationMode =
+    if (visible) {
+        TextObfuscationMode.Visible
+    } else {
+        TextObfuscationMode.Hidden
+    }
+
+/**
+ * Standard [KeyboardOptions] for password, passphrase, and token fields: forces
+ * [KeyboardType.Password] and disables keyboard autocorrect.
+ */
+fun secretKeyboardOptions(imeAction: ImeAction = ImeAction.Unspecified): KeyboardOptions =
+    KeyboardOptions(
+        keyboardType = KeyboardType.Password,
+        autoCorrectEnabled = false,
+        imeAction = imeAction,
+    )
+
+/**
+ * Shared accessible visibility toggle button for password, passphrase, and bearer token fields.
+ */
+@Composable
+fun SecretVisibilityToggleButton(
+    visible: Boolean,
+    onToggle: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    iconSize: Dp = 24.dp,
+    tint: Color = LocalContentColor.current,
+    showContentDescription: String = stringResource(R.string.account_show_password_cd),
+    hideContentDescription: String = stringResource(R.string.account_hide_password_cd),
+) {
+    StationeryIconButton(
+        onClick = onToggle,
+        imageVector = if (visible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+        contentDescription = if (visible) hideContentDescription else showContentDescription,
+        modifier = modifier,
+        enabled = enabled,
+        iconSize = iconSize,
+        tint = tint,
+    )
+}
+
+/**
+ * Password, passphrase, or token variant of [StationeryTextField] managing its own
+ * [rememberSaveable] visibility state, disabling keyboard autocorrect, enforcing single-line
+ * input, and propagating [enabled] to the trailing [SecretVisibilityToggleButton].
+ */
+@Composable
+fun StationeryPasswordField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    textStyle: TextStyle = LocalTextStyle.current,
+    label: (@Composable TextFieldLabelScope.() -> Unit)? = null,
+    placeholder: (@Composable () -> Unit)? = null,
+    leadingIcon: (@Composable () -> Unit)? = null,
+    supportingText: (@Composable () -> Unit)? = null,
+    isError: Boolean = false,
+    imeAction: ImeAction = ImeAction.Unspecified,
+    keyboardOptions: KeyboardOptions = secretKeyboardOptions(imeAction),
+    keyboardActions: KeyboardActions = KeyboardActions.Default,
+    shape: Shape = StationeryInputShape,
+    colors: TextFieldColors = stationeryTextFieldColors(),
+    showContentDescription: String = stringResource(R.string.account_show_password_cd),
+    hideContentDescription: String = stringResource(R.string.account_hide_password_cd),
+) {
+    var visible by rememberSaveable { mutableStateOf(false) }
+    StationeryPasswordField(
+        value = value,
+        onValueChange = onValueChange,
+        visible = visible,
+        onToggleVisibility = { visible = !visible },
+        modifier = modifier,
+        enabled = enabled,
+        textStyle = textStyle,
+        label = label,
+        placeholder = placeholder,
+        leadingIcon = leadingIcon,
+        supportingText = supportingText,
+        isError = isError,
+        imeAction = imeAction,
+        keyboardOptions = keyboardOptions,
+        keyboardActions = keyboardActions,
+        shape = shape,
+        colors = colors,
+        showContentDescription = showContentDescription,
+        hideContentDescription = hideContentDescription,
+    )
+}
+
+/**
+ * Password, passphrase, or token variant of [StationeryTextField] with hoisted [visible] state.
+ * Pass `onToggleVisibility = null` for linked fields (such as a confirm-passphrase input) to omit
+ * the trailing visibility toggle button while still following [visible].
+ */
+@Composable
+fun StationeryPasswordField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    visible: Boolean,
+    onToggleVisibility: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    textStyle: TextStyle = LocalTextStyle.current,
+    label: (@Composable TextFieldLabelScope.() -> Unit)? = null,
+    placeholder: (@Composable () -> Unit)? = null,
+    leadingIcon: (@Composable () -> Unit)? = null,
+    supportingText: (@Composable () -> Unit)? = null,
+    isError: Boolean = false,
+    imeAction: ImeAction = ImeAction.Unspecified,
+    keyboardOptions: KeyboardOptions = secretKeyboardOptions(imeAction),
+    keyboardActions: KeyboardActions = KeyboardActions.Default,
+    shape: Shape = StationeryInputShape,
+    colors: TextFieldColors = stationeryTextFieldColors(),
+    showContentDescription: String = stringResource(R.string.account_show_password_cd),
+    hideContentDescription: String = stringResource(R.string.account_hide_password_cd),
+) {
+    StationeryTextField(
+        value = value,
+        onValueChange = onValueChange,
+        modifier = modifier,
+        enabled = enabled,
+        textStyle = textStyle,
+        label = label,
+        placeholder = placeholder,
+        leadingIcon = leadingIcon,
+        trailingIcon =
+            onToggleVisibility?.let { toggle ->
+                {
+                    SecretVisibilityToggleButton(
+                        visible = visible,
+                        onToggle = toggle,
+                        enabled = enabled,
+                        showContentDescription = showContentDescription,
+                        hideContentDescription = hideContentDescription,
+                    )
+                }
+            },
+        supportingText = supportingText,
+        isError = isError,
+        obfuscationMode = secretObfuscationMode(visible),
+        keyboardOptions = keyboardOptions,
+        keyboardActions = keyboardActions,
+        singleLine = true,
+        shape = shape,
+        colors = colors,
+    )
 }
 
 /**
