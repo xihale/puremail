@@ -1120,6 +1120,17 @@ fun PureMailRouteContent(
                             ),
                         )
                     },
+                    onForwardAsAttachment = { threadId, mailboxId, emailId ->
+                        RouteLaunchState.pendingComposePrefill = null
+                        onNavigate(
+                            Route.Compose(
+                                mode = ComposeMode.FORWARD_AS_ATTACHMENT.name,
+                                replyToEmailId = emailId,
+                                threadId = threadId,
+                                mailboxId = mailboxId,
+                            ),
+                        )
+                    },
                     onEditDraft = { draftEmailId, accountId, threadId, mailboxId ->
                         RouteLaunchState.pendingComposePrefill = null
                         onNavigate(

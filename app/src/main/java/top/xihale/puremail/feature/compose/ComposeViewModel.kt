@@ -161,6 +161,7 @@ enum class ComposeMode {
     REPLY,
     REPLY_ALL,
     FORWARD,
+    FORWARD_AS_ATTACHMENT,
     EDIT_DRAFT,
 }
 
@@ -448,6 +449,7 @@ data class ComposeUiState(
     val imageSizeSheetState: ComposeImageSizeSheetState? = null,
     val isApplyingImageSizePreset: Boolean = false,
     val missingAttachmentNames: List<String> = emptyList(),
+    val forwardSourceLoadFailed: Boolean = false,
     val isRetryingAttachments: Boolean = false,
     val inReplyToEmailId: String? = null,
     val draftEmailId: String? = null,
@@ -515,6 +517,8 @@ data class ComposeUiState(
         get() = missingAttachmentNames.isNotEmpty()
     val canRetryDraftAttachments: Boolean
         get() = mode == ComposeMode.EDIT_DRAFT && draftEmailId != null && isAutosaveBlockedByMissingAttachments
+    val canRetryForwardSource: Boolean
+        get() = mode == ComposeMode.FORWARD_AS_ATTACHMENT && forwardSourceLoadFailed
 
     val showContactsPermissionBanner: Boolean
         get() =
@@ -682,6 +686,8 @@ class ComposeViewModel(
     )
 
     private class AttachmentTooLargeException : Exception()
+
+    private var forwardSourceSubject: String? = null
 
     init {
         if (initialParams.outboxOpId != null) {
@@ -1037,6 +1043,7 @@ class ComposeViewModel(
             var draftEmailId: String? = initialParams.draftEmailId
             var preferredFrom: Address? = null
             var loadedAttachments: List<OutgoingAttachment> = initialParams.sharedAttachments
+            var forwardSourceLoadFailed = false
             var loadedBlocks: List<ComposeBlock>? =
                 if (initialParams.restoreExactPrefill && initialParams.prefillBlocks.isNotEmpty()) {
                     initialParams.prefillBlocks
@@ -1160,7 +1167,12 @@ class ComposeViewModel(
                             threadId = initialParams.threadId,
                             mailboxId = initialParams.mailboxId,
                         )
-                    val refBody = runSuspendCatching { mailRepository.body(refEmailId) }.getOrNull()
+                    val refBody =
+                        if (initialParams.mode == ComposeMode.FORWARD_AS_ATTACHMENT) {
+                            null
+                        } else {
+                            runSuspendCatching { mailRepository.body(refEmailId) }.getOrNull()
+                        }
 
                     if (refEmail != null) {
                         chosenAccount = accounts.firstOrNull { it.id == refEmail.accountId } ?: chosenAccount
@@ -1283,11 +1295,58 @@ class ComposeViewModel(
                                 }
                             }
 
+                            ComposeMode.FORWARD_AS_ATTACHMENT -> {
+                                inReplyToId = null
+                                toList = emptyList()
+                                ccList = emptyList()
+                                subject = prefixSubject(refEmail.subject.orEmpty(), "Fwd:")
+                                quotedText = null
+                                forwardSourceSubject = refEmail.subject
+                                val staged = stageForwardSourceAttachment(emailId = refEmailId, subject = refEmail.subject)
+                                if (staged.attachment != null) {
+                                    loadedAttachments =
+                                        (loadedAttachments + staged.attachment)
+                                            .distinctBy { it.path }
+                                    staged.knownSize?.let { size ->
+                                        draftKnownSizes[staged.attachment.path] = size
+                                    }
+                                } else {
+                                    forwardSourceLoadFailed = true
+                                    initialError =
+                                        ErrorInfo(
+                                            message = "Couldn't load the original .eml source for forwarding.",
+                                            resId = R.string.compose_error_forward_source_failed,
+                                        )
+                                }
+                            }
+
                             ComposeMode.NEW,
                             ComposeMode.EDIT_DRAFT,
                             -> {
                                 Unit
                             }
+                        }
+                    } else if (initialParams.mode == ComposeMode.FORWARD_AS_ATTACHMENT) {
+                        inReplyToId = null
+                        toList = emptyList()
+                        ccList = emptyList()
+                        quotedText = null
+                        forwardSourceSubject = null
+                        val staged = stageForwardSourceAttachment(emailId = refEmailId, subject = null)
+                        if (staged.attachment != null) {
+                            loadedAttachments =
+                                (loadedAttachments + staged.attachment)
+                                    .distinctBy { it.path }
+                            staged.knownSize?.let { size ->
+                                draftKnownSizes[staged.attachment.path] = size
+                            }
+                        } else {
+                            forwardSourceLoadFailed = true
+                            initialError =
+                                ErrorInfo(
+                                    message = "Couldn't load the original .eml source for forwarding.",
+                                    resId = R.string.compose_error_forward_source_failed,
+                                )
                         }
                     }
                 }
@@ -1424,6 +1483,7 @@ class ComposeViewModel(
                     attachments = loadedAttachments,
                     attachmentSizes = loadedAttachmentSizes,
                     missingAttachmentNames = initialMissingAttachmentNames,
+                    forwardSourceLoadFailed = forwardSourceLoadFailed,
                     inReplyToEmailId = inReplyToId,
                     draftEmailId = draftEmailId,
                     outboxOpId = initialParams.outboxOpId,
@@ -1560,6 +1620,54 @@ class ComposeViewModel(
         val knownSizes: Map<String, Long> = emptyMap(),
         val failedFilenames: List<String> = emptyList(),
     )
+
+    private data class StagedForwardSourceResult(
+        val attachment: OutgoingAttachment?,
+        val knownSize: Long? = null,
+    )
+
+    private suspend fun stageForwardSourceAttachment(
+        emailId: String,
+        subject: String?,
+    ): StagedForwardSourceResult {
+        val stagingDir =
+            withContext(ioDispatcher) {
+                File(
+                    attachmentCacheDir ?: File(System.getProperty("java.io.tmpdir"), "puremail"),
+                    "${ComposeAttachmentStaging.SUBDIR_FORWARD_ATTACHMENTS}/$emailId",
+                ).apply { mkdirs() }
+            }
+        val savedPath =
+            runSuspendCatching {
+                mailRepository.saveSource(emailId, stagingDir.absolutePath)
+            }.onFailure { error ->
+                Log.w(TAG, "Failed to save RFC 822 source for email $emailId", error)
+            }.getOrNull()
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+        if (savedPath == null) {
+            withContext(ioDispatcher) {
+                runCatching {
+                    val children = stagingDir.listFiles()
+                    if (children != null && children.isEmpty()) {
+                        stagingDir.delete()
+                    }
+                }
+            }
+            return StagedForwardSourceResult(attachment = null)
+        }
+        val filename = buildForwardAttachmentFilename(subject)
+        val diskSize = resolveAttachmentSizeOnIo(savedPath)
+        return StagedForwardSourceResult(
+            attachment =
+                OutgoingAttachment(
+                    path = savedPath,
+                    filename = filename,
+                    mimeType = FORWARD_ATTACHMENT_MIME_TYPE,
+                ),
+            knownSize = diskSize.takeIf { it > 0L },
+        )
+    }
 
     private suspend fun extractAttachmentsToCache(
         emailId: String,
@@ -4512,6 +4620,84 @@ class ComposeViewModel(
         }
     }
 
+    fun retryForwardSourceAttachment() {
+        val current = _uiState.value
+        val refEmailId = initialParams.replyToEmailId ?: return
+        if (current.mode != ComposeMode.FORWARD_AS_ATTACHMENT ||
+            !current.forwardSourceLoadFailed ||
+            current.isRetryingAttachments ||
+            current.isLoading ||
+            current.isSubmitting
+        ) {
+            return
+        }
+        _uiState.update { it.copy(isRetryingAttachments = true) }
+        viewModelScope.launch {
+            val staged = stageForwardSourceAttachment(emailId = refEmailId, subject = forwardSourceSubject)
+            val latest = _uiState.value
+            if (staged.attachment != null) {
+                val mergedAttachments = (latest.attachments + staged.attachment).distinctBy { it.path }
+                val knownSizes =
+                    if (staged.knownSize != null) {
+                        latest.attachmentSizes + (staged.attachment.path to staged.knownSize)
+                    } else {
+                        latest.attachmentSizes
+                    }
+                val mergedSizes = resolveAttachmentSizesOnIo(mergedAttachments, knownSizes)
+                val totalBytes = mergedAttachments.sumOf { mergedSizes[it.path] ?: 0L }
+                val sizeError =
+                    if (totalBytes > MAX_COMPOSE_ATTACHMENT_BYTES) {
+                        ErrorInfo(
+                            message = "Attachments cannot exceed 25 MB total. Remove a file to continue.",
+                            resId = R.string.error_attachments_too_large,
+                        )
+                    } else {
+                        null
+                    }
+                val clearForwardSourceError =
+                    sizeError == null && latest.errorResId == R.string.compose_error_forward_source_failed
+                val updated =
+                    latest.copy(
+                        attachments = mergedAttachments,
+                        attachmentSizes = mergedSizes,
+                        forwardSourceLoadFailed = false,
+                        isRetryingAttachments = false,
+                        error =
+                            when {
+                                sizeError != null -> sizeError.message
+                                clearForwardSourceError -> null
+                                else -> latest.error
+                            },
+                        errorResId =
+                            when {
+                                sizeError != null -> sizeError.resId
+                                clearForwardSourceError -> null
+                                else -> latest.errorResId
+                            },
+                        errorArg =
+                            when {
+                                sizeError != null -> sizeError.arg
+                                clearForwardSourceError -> null
+                                else -> latest.errorArg
+                            },
+                    )
+                _uiState.value = updated
+                syncActiveStagedPaths(updated.attachments)
+                persistState(updated)
+            } else {
+                _uiState.update { state ->
+                    state.copy(
+                        isRetryingAttachments = false,
+                        forwardSourceLoadFailed = true,
+                        error = "Couldn't load the original .eml source for forwarding.",
+                        errorResId = R.string.compose_error_forward_source_failed,
+                        errorArg = null,
+                    )
+                }
+            }
+        }
+    }
+
     private fun onDraftContentMutated() {
         persistState(_uiState.value)
         if (isInitialized) {
@@ -6147,6 +6333,7 @@ class ComposeViewModel(
             mode == ComposeMode.REPLY ||
                 mode == ComposeMode.REPLY_ALL ||
                 mode == ComposeMode.FORWARD ||
+                mode == ComposeMode.FORWARD_AS_ATTACHMENT ||
                 inReplyToEmailId != null ||
                 !quotedText.isNullOrBlank()
         if (isReplyOrForward && !identity.includeSignatureOnReplies) {
@@ -6416,6 +6603,42 @@ internal fun sanitizeAttachmentFilename(raw: String?): String {
             ?.trim()
             ?.filterNot { it.code < 0x20 }
     return cleaned?.takeIf { it.isNotBlank() && it != "." && it != ".." } ?: "attachment"
+}
+
+private const val FORWARD_ATTACHMENT_MIME_TYPE = "message/rfc822"
+private const val FORWARD_ATTACHMENT_FALLBACK_BASENAME = "message"
+private const val FORWARD_ATTACHMENT_MAX_BASENAME_CHARS = 60
+
+internal fun buildForwardAttachmentFilename(subject: String?): String {
+    val stripped =
+        subject
+            ?.filterNot { it.code < 0x20 }
+            ?.replace(Regex("[/\\\\:*?\"<>|]+"), " ")
+            ?.replace(Regex("\\s+"), " ")
+            ?.trim()
+            ?.trim('.')
+            ?.trim()
+            .orEmpty()
+    val withoutExtension =
+        if (stripped.endsWith(".eml", ignoreCase = true)) {
+            stripped
+                .dropLast(4)
+                .trim()
+                .trim('.')
+                .trim()
+        } else {
+            stripped
+        }
+    val truncated =
+        withoutExtension
+            .take(FORWARD_ATTACHMENT_MAX_BASENAME_CHARS)
+            .trim()
+            .trim('.')
+            .trim()
+    val baseName =
+        truncated.takeIf { it.isNotBlank() && it != "." && it != ".." }
+            ?: FORWARD_ATTACHMENT_FALLBACK_BASENAME
+    return sanitizeAttachmentFilename("$baseName.eml")
 }
 
 private fun isAttachmentFilePresent(path: String): Boolean =

@@ -193,6 +193,7 @@
     <string name="compose_title_reply">回复</string>
     <string name="compose_title_reply_all">全部回复</string>
     <string name="compose_title_forward">转发</string>
+    <string name="compose_title_forward_as_attachment">作为附件转发</string>
     <string name="compose_title_draft">草稿</string>
     <string name="compose_close">关闭</string>
     <string name="compose_attach_file">添加附件</string>
@@ -291,6 +292,7 @@
     <string name="compose_error_attachments_unreadable_multiple">无法添加 %1$s 个文件，部分文件读取失败。</string>
     <string name="compose_error_forward_attachment_failed_one">有 1 个附件无法加载到转发邮件中。</string>
     <string name="compose_error_forward_attachment_failed_many">有 %1$s 个附件无法加载到转发邮件中。</string>
+    <string name="compose_error_forward_source_failed">无法加载原邮件（.eml）用于转发。</string>
     <string name="compose_error_draft_attachment_failed_one">有 1 个草稿附件无法加载。已暂停自动保存以保护服务器副本。</string>
     <string name="compose_error_draft_attachment_failed_many">有 %1$s 个草稿附件无法加载。已暂停自动保存以保护服务器副本。</string>
     <string name="compose_action_retry_attachments">重试</string>
@@ -736,6 +738,7 @@
     <string name="thread_cd_more_reply_actions">更多回复操作</string>
     <string name="thread_reply_all">全部回复</string>
     <string name="thread_forward">转发</string>
+    <string name="thread_forward_as_attachment">作为附件转发</string>
     <string name="thread_categorize_sender">设置发件人分类</string>
     <string name="thread_category_primary">主要</string>
     <string name="thread_category_transactions">交易</string>

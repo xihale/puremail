@@ -1845,4 +1845,80 @@ mod regression_tests {
             per_iter_us
         );
     }
+
+    #[test]
+    fn build_message_preserves_rfc822_attachment_headers_and_mime_structure() {
+        let original_eml = concat!(
+            "Received: from mx.attacker.example (mx.attacker.example [185.220.101.4])\r\n",
+            "\tby mail.acme-corp.example with ESMTPS id abc123;\r\n",
+            "\tTue, 29 Dec 2026 10:12:00 +0000\r\n",
+            "Authentication-Results: mail.acme-corp.example;\r\n",
+            "\tdkim=pass header.d=acme-corp.example header.s=s1;\r\n",
+            "\tspf=fail smtp.mailfrom=security@acme-corp.example\r\n",
+            "DKIM-Signature: v=1; a=rsa-sha256; d=acme-corp.example; s=s1;\r\n",
+            "\th=from:to:subject:date:message-id; bh=47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=;\r\n",
+            "\tb=ZmFrZWRraW1zaWduYXR1cmU=\r\n",
+            "From: Acme Security <security@acme-corp.example>\r\n",
+            "To: Alex <alex@acme-corp.example>\r\n",
+            "Subject: Security alert: unusual sign-in attempt\r\n",
+            "Date: Tue, 29 Dec 2026 10:12:00 +0000\r\n",
+            "Message-ID: <alert-123@acme-corp.example>\r\n",
+            "MIME-Version: 1.0\r\n",
+            "Content-Type: multipart/alternative; boundary=\"inner-boundary\"\r\n",
+            "\r\n",
+            "--inner-boundary\r\n",
+            "Content-Type: text/plain; charset=utf-8\r\n",
+            "\r\n",
+            "Unusual sign-in attempt detected.\r\n",
+            "--inner-boundary\r\n",
+            "Content-Type: text/html; charset=utf-8\r\n",
+            "\r\n",
+            "<p>Unusual sign-in attempt detected.</p>\r\n",
+            "--inner-boundary--\r\n",
+        );
+
+        let from = Address {
+            name: Some("Alex".to_owned()),
+            email: "alex@acme-corp.example".to_owned(),
+        };
+        let to = vec![Address {
+            name: Some("Security Desk".to_owned()),
+            email: "abuse@acme-corp.example".to_owned(),
+        }];
+        let built = build_message(OutgoingMessage {
+            message_id: "<fwd-123@acme-corp.example>",
+            from: &from,
+            reply_to: None,
+            to: &to,
+            cc: &[],
+            bcc: &[],
+            subject: "Fwd: Security alert: unusual sign-in attempt",
+            body_text: "Please investigate this suspicious sign-in alert.",
+            body_html: None,
+            in_reply_to: None,
+            references: &[],
+            attachments: vec![AttachmentContent {
+                filename: "Security alert unusual sign-in attempt.eml".to_owned(),
+                mime_type: "message/rfc822".to_owned(),
+                bytes: original_eml.as_bytes().to_vec(),
+                content_id: None,
+                is_inline: false,
+            }],
+            calendar: None,
+            draft: false,
+        })
+        .expect("build_message should succeed with message/rfc822 attachment");
+
+        let parsed = charsets::parse(&built.raw).expect("parse built message");
+        let rfc822_part = parsed
+            .attachments()
+            .find(|part| part.is_content_type("message", "rfc822"))
+            .expect("built message should contain a message/rfc822 attachment part");
+
+        assert_eq!(
+            rfc822_part.attachment_name(),
+            Some("Security alert unusual sign-in attempt.eml")
+        );
+        assert_eq!(rfc822_part.decoded().as_ref(), original_eml.as_bytes());
+    }
 }

@@ -193,6 +193,7 @@
     <string name="compose_title_reply">Reply</string>
     <string name="compose_title_reply_all">Reply all</string>
     <string name="compose_title_forward">Forward</string>
+    <string name="compose_title_forward_as_attachment">Forward as attachment</string>
     <string name="compose_title_draft">Draft</string>
     <string name="compose_close">Close</string>
     <string name="compose_attach_file">Attach file</string>
@@ -291,6 +292,7 @@
     <string name="compose_error_attachments_unreadable_multiple">Couldn\'t attach %1$s files. Some files could not be read.</string>
     <string name="compose_error_forward_attachment_failed_one">1 attachment could not be loaded for forwarding.</string>
     <string name="compose_error_forward_attachment_failed_many">%1$s attachments could not be loaded for forwarding.</string>
+    <string name="compose_error_forward_source_failed">Couldn\'t load the original .eml source for forwarding.</string>
     <string name="compose_error_draft_attachment_failed_one">1 attachment could not be loaded for this draft. Autosave is paused to protect the server copy.</string>
     <string name="compose_error_draft_attachment_failed_many">%1$s attachments could not be loaded for this draft. Autosave is paused to protect the server copy.</string>
     <string name="compose_action_retry_attachments">Retry</string>
@@ -736,6 +738,7 @@
     <string name="thread_cd_more_reply_actions">More reply actions</string>
     <string name="thread_reply_all">Reply All</string>
     <string name="thread_forward">Forward</string>
+    <string name="thread_forward_as_attachment">Forward as attachment</string>
     <string name="thread_categorize_sender">Categorize sender</string>
     <string name="thread_category_primary">Primary</string>
     <string name="thread_category_transactions">Transactions</string>

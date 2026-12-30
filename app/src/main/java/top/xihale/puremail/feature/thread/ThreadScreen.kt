@@ -244,6 +244,7 @@ fun ThreadScreen(
     onForward: (emailId: String) -> Unit,
     onOpenAttachment: (emailId: String, attachment: Attachment, queue: AttachmentNavQueue) -> Unit,
     modifier: Modifier = Modifier,
+    onForwardAsAttachment: (emailId: String) -> Unit = {},
     focusedEmailId: String? = null,
     onEditDraft: ((draftEmailId: String, accountId: String) -> Unit)? = null,
     onCreateRule: ((accountId: String, senderEmail: String?, subject: String, hasAttachment: Boolean) -> Unit)? = null,
@@ -1184,6 +1185,7 @@ fun ThreadScreen(
                                             onReplyAll = { onReply(email.id, true) },
                                             primaryReplyAction = primaryReplyAction,
                                             onForward = { onForward(email.id) },
+                                            onForwardAsAttachment = { onForwardAsAttachment(email.id) },
                                             onMarkUnreadFromHere = { viewModel.markUnreadFromMessage(email.id) },
                                             isPreparingPrint = uiState.isPreparingPrint,
                                             isExportingSource = uiState.isExportingSource,
@@ -1281,6 +1283,7 @@ fun ThreadScreen(
                                 onReply = { onReply(latestId, false) },
                                 onReplyAll = { onReply(latestId, true) },
                                 onForward = { onForward(latestId) },
+                                onForwardAsAttachment = { onForwardAsAttachment(latestId) },
                                 onRemind = viewModel::openRemindSheet,
                                 onMove = viewModel::openMoveSheet,
                                 primaryReplyAction = toolbarPrimaryReplyAction,
@@ -1825,6 +1828,7 @@ internal fun MessageCard(
     onReply: () -> Unit,
     onReplyAll: () -> Unit,
     onForward: () -> Unit,
+    onForwardAsAttachment: () -> Unit = {},
     onMarkUnreadFromHere: () -> Unit = {},
     primaryReplyAction: DefaultReplyAction = DefaultReplyAction.REPLY,
     isPreparingPrint: Boolean = false,
@@ -2250,6 +2254,19 @@ internal fun MessageCard(
                                             onClick = {
                                                 messageMenuExpanded = false
                                                 onForward()
+                                            },
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.thread_forward_as_attachment)) },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.AttachFile,
+                                                    contentDescription = null,
+                                                )
+                                            },
+                                            onClick = {
+                                                messageMenuExpanded = false
+                                                onForwardAsAttachment()
                                             },
                                         )
                                         DropdownMenuItem(
@@ -3211,6 +3228,7 @@ private fun ThreadBottomToolbar(
     onRemind: () -> Unit,
     onMove: () -> Unit,
     modifier: Modifier = Modifier,
+    onForwardAsAttachment: () -> Unit = {},
     primaryReplyAction: DefaultReplyAction = DefaultReplyAction.REPLY,
 ) {
     var splitMenuExpanded by remember { mutableStateOf(false) }
@@ -3308,6 +3326,14 @@ private fun ThreadBottomToolbar(
                     onClick = {
                         splitMenuExpanded = false
                         onForward()
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.thread_forward_as_attachment)) },
+                    leadingIcon = { Icon(Icons.Outlined.AttachFile, contentDescription = null) },
+                    onClick = {
+                        splitMenuExpanded = false
+                        onForwardAsAttachment()
                     },
                 )
             }

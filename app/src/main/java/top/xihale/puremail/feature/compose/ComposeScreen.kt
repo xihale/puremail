@@ -865,6 +865,7 @@ fun ComposeScreen(
             ComposeMode.REPLY -> stringResource(R.string.compose_title_reply)
             ComposeMode.REPLY_ALL -> stringResource(R.string.compose_title_reply_all)
             ComposeMode.FORWARD -> stringResource(R.string.compose_title_forward)
+            ComposeMode.FORWARD_AS_ATTACHMENT -> stringResource(R.string.compose_title_forward_as_attachment)
             ComposeMode.EDIT_DRAFT -> stringResource(R.string.compose_title_draft)
         }
 
@@ -1127,9 +1128,11 @@ fun ComposeScreen(
                         errorText = resolvedError.orEmpty(),
                         isAutosaveBlockedByMissingAttachments = state.isAutosaveBlockedByMissingAttachments,
                         canRetryDraftAttachments = state.canRetryDraftAttachments,
+                        canRetryForwardSource = state.canRetryForwardSource,
                         isRetryingAttachments = state.isRetryingAttachments,
                         onDismiss = viewModel::clearError,
                         onRetryAttachments = viewModel::retryDraftAttachmentExtraction,
+                        onRetryForwardSource = viewModel::retryForwardSourceAttachment,
                         onContinueWithoutAttachments = viewModel::dismissMissingAttachmentsGuard,
                         modifier = Modifier.padding(bottom = OpenMailboxSpacing.sm),
                     )
@@ -2198,10 +2201,13 @@ internal fun ComposeInlineErrorBanner(
     modifier: Modifier = Modifier,
     isAutosaveBlockedByMissingAttachments: Boolean = false,
     canRetryDraftAttachments: Boolean = false,
+    canRetryForwardSource: Boolean = false,
     isRetryingAttachments: Boolean = false,
     onRetryAttachments: () -> Unit = {},
+    onRetryForwardSource: () -> Unit = {},
     onContinueWithoutAttachments: () -> Unit = {},
 ) {
+    val showActionRow = isAutosaveBlockedByMissingAttachments || canRetryForwardSource
     Surface(
         shape = StationeryInputShape,
         color = MaterialTheme.colorScheme.errorContainer,
@@ -2214,7 +2220,7 @@ internal fun ComposeInlineErrorBanner(
                     end = OpenMailboxSpacing.xs,
                     top = OpenMailboxSpacing.xs,
                     bottom =
-                        if (isAutosaveBlockedByMissingAttachments) {
+                        if (showActionRow) {
                             OpenMailboxSpacing.sm
                         } else {
                             OpenMailboxSpacing.xs
@@ -2245,14 +2251,19 @@ internal fun ComposeInlineErrorBanner(
                     tint = MaterialTheme.colorScheme.onErrorContainer,
                 )
             }
-            if (isAutosaveBlockedByMissingAttachments) {
+            if (showActionRow) {
                 Row(
                     modifier = Modifier.padding(top = OpenMailboxSpacing.xs),
                     horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.xs),
                 ) {
-                    if (canRetryDraftAttachments) {
+                    if (canRetryDraftAttachments || canRetryForwardSource) {
                         TextButton(
-                            onClick = onRetryAttachments,
+                            onClick =
+                                if (canRetryForwardSource) {
+                                    onRetryForwardSource
+                                } else {
+                                    onRetryAttachments
+                                },
                             enabled = !isRetryingAttachments,
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                             colors =
@@ -2267,19 +2278,21 @@ internal fun ComposeInlineErrorBanner(
                             )
                         }
                     }
-                    TextButton(
-                        onClick = onContinueWithoutAttachments,
-                        enabled = !isRetryingAttachments,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                        colors =
-                            ButtonDefaults.textButtonColors(
-                                contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                            ),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.compose_action_continue_without_attachments),
-                            style = MaterialTheme.typography.labelMedium,
-                        )
+                    if (isAutosaveBlockedByMissingAttachments) {
+                        TextButton(
+                            onClick = onContinueWithoutAttachments,
+                            enabled = !isRetryingAttachments,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            colors =
+                                ButtonDefaults.textButtonColors(
+                                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                                ),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.compose_action_continue_without_attachments),
+                                style = MaterialTheme.typography.labelMedium,
+                            )
+                        }
                     }
                 }
             }

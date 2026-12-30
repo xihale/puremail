@@ -48,6 +48,7 @@ fun ThreadPagerScreen(
     onForward: (threadId: String, mailboxId: String, emailId: String) -> Unit,
     onOpenAttachment: (emailId: String, attachment: Attachment, queue: AttachmentNavQueue) -> Unit,
     modifier: Modifier = Modifier,
+    onForwardAsAttachment: (threadId: String, mailboxId: String, emailId: String) -> Unit = { _, _, _ -> },
     onEditDraft: ((draftEmailId: String, accountId: String, threadId: String, mailboxId: String) -> Unit)? = null,
     onCreateRule: ((accountId: String, senderEmail: String?, subject: String, hasAttachment: Boolean) -> Unit)? = null,
     isTwoPaneDetail: Boolean = false,
@@ -209,6 +210,9 @@ fun ThreadPagerScreen(
                 },
                 onForward = { emailId ->
                     onForward(item.threadId, item.mailboxId, emailId)
+                },
+                onForwardAsAttachment = { emailId ->
+                    onForwardAsAttachment(item.threadId, item.mailboxId, emailId)
                 },
                 onEditDraft =
                     onEditDraft?.let { editDraft ->
