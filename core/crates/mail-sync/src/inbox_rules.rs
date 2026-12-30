@@ -411,6 +411,100 @@ pub(crate) fn execute_rules_on_existing_inboxes_with_batch_size(
     Ok((result, changed_mailboxes, affected_accounts, stats))
 }
 
+#[derive(Default)]
+struct InboxRuleExecutionAccumulator {
+    result: InboxRuleRunResult,
+    changed_mailboxes: BTreeSet<i64>,
+    affected_accounts: HashSet<String>,
+}
+
+impl InboxRuleExecutionAccumulator {
+    fn finish(self) -> (InboxRuleRunResult, Vec<i64>, HashSet<String>) {
+        (
+            self.result,
+            self.changed_mailboxes.into_iter().collect(),
+            self.affected_accounts,
+        )
+    }
+}
+
+fn evaluate_and_record_candidate<M>(
+    applicable_rules: &[&CompiledInboxRule<'_>],
+    account_id: &str,
+    email_id: i64,
+    message: &M,
+    account_mailboxes: &HashSet<i64>,
+    buckets: &mut InboxActionBuckets,
+) where
+    M: InboxRuleMessageView + ?Sized,
+{
+    let normalized = NormalizedInboxRuleHeaders::new(message);
+    let plan =
+        evaluate_rules_for_message(applicable_rules, account_id, &normalized, account_mailboxes);
+    buckets.record(email_id, plan);
+}
+
+fn execute_account_inbox_rules<O, F>(
+    store: &Store,
+    compiled_rules: &[CompiledInboxRule<'_>],
+    account_id: String,
+    inbox_mailbox_id: i64,
+    observer: &mut O,
+    acc: &mut InboxRuleExecutionAccumulator,
+    populate_buckets: F,
+) -> Result<()>
+where
+    O: BatchRunObserver,
+    F: FnOnce(
+        &[&CompiledInboxRule<'_>],
+        &str,
+        &HashSet<i64>,
+        &mut O,
+        &mut InboxActionBuckets,
+    ) -> Result<()>,
+{
+    let applicable_rules: Vec<&CompiledInboxRule<'_>> = compiled_rules
+        .iter()
+        .filter(|compiled| {
+            compiled
+                .rule()
+                .account_id
+                .as_deref()
+                .is_none_or(|scoped| scoped == account_id)
+        })
+        .collect();
+    if applicable_rules.is_empty() {
+        observer.on_skipped_inbox();
+        return Ok(());
+    }
+    observer.on_scanned_inbox();
+
+    let account_mailboxes: HashSet<i64> = store
+        .list_mailboxes(Some(&account_id))?
+        .into_iter()
+        .map(|mailbox| mailbox.id)
+        .collect();
+
+    let mut buckets = InboxActionBuckets::default();
+    populate_buckets(
+        &applicable_rules,
+        &account_id,
+        &account_mailboxes,
+        observer,
+        &mut buckets,
+    )?;
+
+    commit_inbox_rule_actions(
+        store,
+        account_id,
+        inbox_mailbox_id,
+        buckets,
+        &mut acc.result,
+        &mut acc.changed_mailboxes,
+        &mut acc.affected_accounts,
+    )
+}
+
 fn execute_rules_on_existing_inboxes_inner(
     store: &Store,
     rules: &[InboxRule],
@@ -425,81 +519,55 @@ fn execute_rules_on_existing_inboxes_inner(
     let batch_size = batch_size.max(1);
     let compiled_rules: Vec<CompiledInboxRule<'_>> = rules.iter().map(InboxRule::compile).collect();
     let inboxes = store.inbox_mailboxes_for_rules(account_id)?;
-    let mut result = InboxRuleRunResult::default();
-    let mut changed_mailboxes: BTreeSet<i64> = BTreeSet::new();
-    let mut affected_accounts: HashSet<String> = HashSet::new();
+    let mut acc = InboxRuleExecutionAccumulator::default();
 
     for inbox in inboxes {
-        let applicable_rules: Vec<&CompiledInboxRule<'_>> = compiled_rules
-            .iter()
-            .filter(|compiled| {
-                compiled
-                    .rule()
-                    .account_id
-                    .as_deref()
-                    .is_none_or(|scoped| scoped == inbox.account_id)
-            })
-            .collect();
-        if applicable_rules.is_empty() {
-            observer.on_skipped_inbox();
-            continue;
-        }
-        observer.on_scanned_inbox();
-
-        let field_mask =
-            InboxRuleFieldMask::from_rules(applicable_rules.iter().map(|compiled| compiled.rule()));
-        let account_mailboxes: HashSet<i64> = store
-            .list_mailboxes(Some(&inbox.account_id))?
-            .into_iter()
-            .map(|mailbox| mailbox.id)
-            .collect();
-
-        let mut cursor = 0_i64;
-        let mut buckets = InboxActionBuckets::default();
-        loop {
-            let batch = store.inbox_rule_candidates_batch(
-                inbox.mailbox_id,
-                cursor,
-                batch_size,
-                field_mask,
-            )?;
-            let count = batch.len();
-            observer.on_batch_fetched(count);
-            if let Some(last) = batch.last() {
-                cursor = last.email_id;
-            }
-            for candidate in &batch {
-                let normalized = NormalizedInboxRuleHeaders::new(candidate);
-                let plan = evaluate_rules_for_message(
-                    &applicable_rules,
-                    &inbox.account_id,
-                    &normalized,
-                    &account_mailboxes,
-                );
-                observer.on_candidate_evaluated(candidate);
-                buckets.record(candidate.email_id, plan);
-            }
-            if count < batch_size {
-                break;
-            }
-        }
-
-        commit_inbox_rule_actions(
+        let inbox_mailbox_id = inbox.mailbox_id;
+        execute_account_inbox_rules(
             store,
+            &compiled_rules,
             inbox.account_id,
-            inbox.mailbox_id,
-            buckets,
-            &mut result,
-            &mut changed_mailboxes,
-            &mut affected_accounts,
+            inbox_mailbox_id,
+            observer,
+            &mut acc,
+            |applicable_rules, account_id, account_mailboxes, observer, buckets| {
+                let field_mask = InboxRuleFieldMask::from_rules(
+                    applicable_rules.iter().map(|compiled| compiled.rule()),
+                );
+                let mut cursor = 0_i64;
+                loop {
+                    let batch = store.inbox_rule_candidates_batch(
+                        inbox_mailbox_id,
+                        cursor,
+                        batch_size,
+                        field_mask,
+                    )?;
+                    let count = batch.len();
+                    observer.on_batch_fetched(count);
+                    if let Some(last) = batch.last() {
+                        cursor = last.email_id;
+                    }
+                    for candidate in &batch {
+                        evaluate_and_record_candidate(
+                            applicable_rules,
+                            account_id,
+                            candidate.email_id,
+                            candidate,
+                            account_mailboxes,
+                            buckets,
+                        );
+                        observer.on_candidate_evaluated(candidate);
+                    }
+                    if count < batch_size {
+                        break;
+                    }
+                }
+                Ok(())
+            },
         )?;
     }
 
-    Ok((
-        result,
-        changed_mailboxes.into_iter().collect(),
-        affected_accounts,
-    ))
+    Ok(acc.finish())
 }
 
 pub(crate) fn execute_rules_on_candidates(
@@ -522,59 +590,34 @@ pub(crate) fn execute_rules_on_candidates(
             .push(candidate);
     }
 
-    let mut result = InboxRuleRunResult::default();
-    let mut changed_mailboxes: BTreeSet<i64> = BTreeSet::new();
-    let mut affected_accounts: HashSet<String> = HashSet::new();
+    let mut observer = NoopBatchRunObserver;
+    let mut acc = InboxRuleExecutionAccumulator::default();
 
     for ((account_id, inbox_mailbox_id), group) in by_account_inbox {
-        let applicable_rules: Vec<&CompiledInboxRule<'_>> = compiled_rules
-            .iter()
-            .filter(|compiled| {
-                compiled
-                    .rule()
-                    .account_id
-                    .as_deref()
-                    .is_none_or(|scoped| scoped == account_id)
-            })
-            .collect();
-        if applicable_rules.is_empty() {
-            continue;
-        }
-
-        let account_mailboxes: HashSet<i64> = store
-            .list_mailboxes(Some(&account_id))?
-            .into_iter()
-            .map(|mailbox| mailbox.id)
-            .collect();
-
-        let mut buckets = InboxActionBuckets::default();
-        for candidate in group {
-            let normalized = NormalizedInboxRuleHeaders::new(&candidate.headers);
-            let plan = evaluate_rules_for_message(
-                &applicable_rules,
-                &account_id,
-                &normalized,
-                &account_mailboxes,
-            );
-            buckets.record(candidate.email_id, plan);
-        }
-
-        commit_inbox_rule_actions(
+        execute_account_inbox_rules(
             store,
+            &compiled_rules,
             account_id,
             inbox_mailbox_id,
-            buckets,
-            &mut result,
-            &mut changed_mailboxes,
-            &mut affected_accounts,
+            &mut observer,
+            &mut acc,
+            |applicable_rules, account_id, account_mailboxes, _observer, buckets| {
+                for candidate in group {
+                    evaluate_and_record_candidate(
+                        applicable_rules,
+                        account_id,
+                        candidate.email_id,
+                        &candidate.headers,
+                        account_mailboxes,
+                        buckets,
+                    );
+                }
+                Ok(())
+            },
         )?;
     }
 
-    Ok((
-        result,
-        changed_mailboxes.into_iter().collect(),
-        affected_accounts,
-    ))
+    Ok(acc.finish())
 }
 
 pub(crate) fn undo_inbox_rule_entries(
