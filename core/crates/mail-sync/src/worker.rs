@@ -967,34 +967,15 @@ impl Worker {
         events: &Events,
         email_id: i64,
     ) -> Result<RenderedBody> {
-        enum DirectBodyLookup {
-            Cached(Box<RenderedBody>),
-            Remote(String, u32, u64, Option<Vec<BodyPart>>),
-        }
-        let store_for_lookup = store.clone();
-        let lookup = run_blocking(move || {
-            if let Some(body) = store_for_lookup.body(email_id)? {
-                return Ok(DirectBodyLookup::Cached(Box::new(body)));
-            }
-            let (remote_name, uid, size, persisted_parts) =
-                store_for_lookup.fetch_location_with_size_and_bodystructure(email_id)?;
-            Ok(DirectBodyLookup::Remote(
-                remote_name,
-                uid,
-                size,
-                persisted_parts,
-            ))
-        })
-        .await?;
-        let (remote_name, uid, size, persisted_parts) = match lookup {
-            DirectBodyLookup::Cached(body) => return Ok(*body),
-            DirectBodyLookup::Remote(remote_name, uid, size, persisted_parts) => {
-                (remote_name, uid, size, persisted_parts)
-            }
-        };
+        let (remote_name, uid, size, persisted_parts) =
+            match lookup_body_or_remote(store, email_id).await? {
+                BodyLookup::Cached(body) => return Ok(*body),
+                BodyLookup::Remote(remote_name, uid, size, persisted_parts) => {
+                    (remote_name, uid, size, persisted_parts)
+                }
+            };
         let credential = credentials::credential(account, secret, tokens, events).await?;
-        let deadline = Instant::now() + BODY_FETCH_TIMEOUT;
-        let (fetched, bs_update) = tokio::time::timeout_at(deadline.into(), async {
+        fetch_and_save_body_with_timeout(store, events, email_id, async |deadline| {
             let mut connection =
                 proto_imap::connect(&account.imap, &account.username, &credential).await?;
             connection.ensure_selected(&remote_name).await?;
@@ -1015,8 +996,55 @@ impl Worker {
             fetched
         })
         .await
-        .map_err(|_| Error::Network("body fetch timed out".into()))??;
-        save_fetched_body(store, events, email_id, fetched, bs_update).await
+    }
+
+    async fn fetch_cached_body_structure(
+        &mut self,
+        remote_name: &str,
+        uid: u32,
+        timeout: Option<Duration>,
+    ) -> Result<Option<Vec<BodyPart>>> {
+        if let Some(parts) =
+            get_cached_bodystructure(&mut self.bodystructure_cache, remote_name, uid)
+        {
+            return Ok(Some(parts));
+        }
+        let fetched = self
+            .with_imap(Some(remote_name), async |connection| match timeout {
+                Some(timeout) => {
+                    connection
+                        .fetch_body_structure_with_timeout(uid, timeout)
+                        .await
+                }
+                None => connection.fetch_body_structure(uid).await,
+            })
+            .await?;
+        if let Some(parts) = fetched {
+            insert_cached_bodystructure(
+                &mut self.bodystructure_cache,
+                remote_name,
+                uid,
+                parts.clone(),
+            );
+            return Ok(Some(parts));
+        }
+        Ok(None)
+    }
+
+    async fn reset_stale_mailbox_uidvalidity(
+        &mut self,
+        remote_name: &str,
+        mailbox_id: i64,
+        current_validity: Option<u32>,
+    ) -> Result<()> {
+        self.bodystructure_cache
+            .retain(|((mb, _), _)| mb != remote_name);
+        let store = self.store.clone();
+        let account_id = self.account.id.clone();
+        run_bg_blocking(&self.bg_blocking, move || {
+            reset_mailbox_uidvalidity(&store, &account_id, mailbox_id, current_validity)
+        })
+        .await
     }
 
     async fn save_attachment(
@@ -1409,18 +1437,11 @@ impl Worker {
                         })
                         .await?;
                     if had_stale {
-                        self.bodystructure_cache
-                            .retain(|((mb, _), _)| mb != remote_name);
-                        let store = self.store.clone();
-                        let account_id = self.account.id.clone();
-                        run_bg_blocking(&self.bg_blocking, move || {
-                            reset_mailbox_uidvalidity(
-                                &store,
-                                &account_id,
-                                mailbox_id,
-                                current_validity,
-                            )
-                        })
+                        self.reset_stale_mailbox_uidvalidity(
+                            remote_name,
+                            mailbox_id,
+                            current_validity,
+                        )
                         .await?;
                     }
                     if created {
@@ -1441,18 +1462,11 @@ impl Worker {
                         })
                         .await?;
                     if had_stale {
-                        self.bodystructure_cache
-                            .retain(|((mb, _), _)| mb != remote_name);
-                        let store = self.store.clone();
-                        let account_id = self.account.id.clone();
-                        run_bg_blocking(&self.bg_blocking, move || {
-                            reset_mailbox_uidvalidity(
-                                &store,
-                                &account_id,
-                                mailbox_id,
-                                current_validity,
-                            )
-                        })
+                        self.reset_stale_mailbox_uidvalidity(
+                            remote_name,
+                            mailbox_id,
+                            current_validity,
+                        )
                         .await?;
                     }
                     changed_mailboxes.insert(mailbox_id);
@@ -1775,6 +1789,32 @@ trait BodyFetchClient {
     ) -> Result<Vec<u8>>;
 }
 
+fn get_cached_bodystructure(
+    cache: &mut VecDeque<((String, u32), Vec<BodyPart>)>,
+    remote_name: &str,
+    uid: u32,
+) -> Option<Vec<BodyPart>> {
+    let position = cache
+        .iter()
+        .position(|((mailbox, cached_uid), _)| mailbox == remote_name && *cached_uid == uid)?;
+    let (key, parts) = cache.remove(position)?;
+    let cloned = parts.clone();
+    cache.push_back((key, parts));
+    Some(cloned)
+}
+
+fn insert_cached_bodystructure(
+    cache: &mut VecDeque<((String, u32), Vec<BodyPart>)>,
+    remote_name: &str,
+    uid: u32,
+    parts: Vec<BodyPart>,
+) {
+    if cache.len() >= MAX_CACHED_BODYSTRUCTURES {
+        cache.pop_front();
+    }
+    cache.push_back(((remote_name.to_owned(), uid), parts));
+}
+
 impl BodyFetchClient for Worker {
     async fn fetch_body_structure_with_timeout(
         &mut self,
@@ -1782,32 +1822,8 @@ impl BodyFetchClient for Worker {
         uid: u32,
         timeout: Duration,
     ) -> Result<Option<Vec<BodyPart>>> {
-        if let Some(position) = self
-            .bodystructure_cache
-            .iter()
-            .position(|((mailbox, cached_uid), _)| mailbox == remote_name && *cached_uid == uid)
-            && let Some((key, parts)) = self.bodystructure_cache.remove(position)
-        {
-            let cloned = parts.clone();
-            self.bodystructure_cache.push_back((key, parts));
-            return Ok(Some(cloned));
-        }
-        let fetched = self
-            .with_imap(Some(remote_name), async |connection| {
-                connection
-                    .fetch_body_structure_with_timeout(uid, timeout)
-                    .await
-            })
-            .await?;
-        if let Some(parts) = fetched {
-            if self.bodystructure_cache.len() >= MAX_CACHED_BODYSTRUCTURES {
-                self.bodystructure_cache.pop_front();
-            }
-            self.bodystructure_cache
-                .push_back(((remote_name.to_owned(), uid), parts.clone()));
-            return Ok(Some(parts));
-        }
-        Ok(None)
+        self.fetch_cached_body_structure(remote_name, uid, Some(timeout))
+            .await
     }
 
     async fn fetch_sections_with_timeout(
@@ -2069,19 +2085,14 @@ async fn fetch_body_payload<C: BodyFetchClient>(
     Ok((FetchedBodyPayload::Raw(raw), bs_update))
 }
 
-async fn fetch_body_with<C: BodyFetchClient>(
-    client: &mut C,
-    store: &Arc<Store>,
-    events: &Events,
-    email_id: i64,
-    threshold_bytes: u64,
-) -> Result<RenderedBody> {
-    enum BodyLookup {
-        Cached(Box<RenderedBody>),
-        Remote(String, u32, u64, Option<Vec<BodyPart>>),
-    }
+enum BodyLookup {
+    Cached(Box<RenderedBody>),
+    Remote(String, u32, u64, Option<Vec<BodyPart>>),
+}
+
+async fn lookup_body_or_remote(store: &Arc<Store>, email_id: i64) -> Result<BodyLookup> {
     let store_for_lookup = store.clone();
-    let lookup = run_blocking(move || {
+    run_blocking(move || {
         if let Some(body) = store_for_lookup.body(email_id)? {
             return Ok(BodyLookup::Cached(Box::new(body)));
         }
@@ -2089,16 +2100,53 @@ async fn fetch_body_with<C: BodyFetchClient>(
             store_for_lookup.fetch_location_with_size_and_bodystructure(email_id)?;
         Ok(BodyLookup::Remote(remote_name, uid, size, persisted_parts))
     })
-    .await?;
-    let (remote_name, uid, size, persisted_parts) = match lookup {
-        BodyLookup::Cached(body) => return Ok(*body),
-        BodyLookup::Remote(remote_name, uid, size, persisted_parts) => {
-            (remote_name, uid, size, persisted_parts)
-        }
-    };
-    let deadline = Instant::now() + BODY_FETCH_TIMEOUT;
-    let (payload, bs_update) = tokio::time::timeout_at(
-        deadline.into(),
+    .await
+}
+
+async fn fetch_and_save_body_with_timeout<F>(
+    store: &Arc<Store>,
+    events: &Events,
+    email_id: i64,
+    fetch: F,
+) -> Result<RenderedBody>
+where
+    F: AsyncFnOnce(Instant) -> Result<(FetchedBodyPayload, BodyStructureUpdate)>,
+{
+    fetch_and_save_body_within(store, events, email_id, BODY_FETCH_TIMEOUT, fetch).await
+}
+
+async fn fetch_and_save_body_within<F>(
+    store: &Arc<Store>,
+    events: &Events,
+    email_id: i64,
+    timeout: Duration,
+    fetch: F,
+) -> Result<RenderedBody>
+where
+    F: AsyncFnOnce(Instant) -> Result<(FetchedBodyPayload, BodyStructureUpdate)>,
+{
+    let deadline = Instant::now() + timeout;
+    let (payload, bs_update) = tokio::time::timeout_at(deadline.into(), fetch(deadline))
+        .await
+        .map_err(|_| Error::Network("body fetch timed out".into()))??;
+    save_fetched_body(store, events, email_id, payload, bs_update).await
+}
+
+async fn fetch_body_with<C: BodyFetchClient>(
+    client: &mut C,
+    store: &Arc<Store>,
+    events: &Events,
+    email_id: i64,
+    threshold_bytes: u64,
+) -> Result<RenderedBody> {
+    let (remote_name, uid, size, persisted_parts) =
+        match lookup_body_or_remote(store, email_id).await? {
+            BodyLookup::Cached(body) => return Ok(*body),
+            BodyLookup::Remote(remote_name, uid, size, persisted_parts) => {
+                (remote_name, uid, size, persisted_parts)
+            }
+        };
+    fetch_and_save_body_with_timeout(store, events, email_id, async |deadline| {
         fetch_body_payload(
             client,
             &remote_name,
@@ -2107,11 +2155,10 @@ async fn fetch_body_with<C: BodyFetchClient>(
             persisted_parts,
             threshold_bytes,
             deadline,
-        ),
-    )
+        )
+        .await
+    })
     .await
-    .map_err(|_| Error::Network("body fetch timed out".into()))??;
-    save_fetched_body(store, events, email_id, payload, bs_update).await
 }
 
 fn retry_on_new_connection<T>(result: &Result<T>) -> bool {
@@ -2403,30 +2450,8 @@ impl AttachmentFetchClient for Worker {
         remote_name: &str,
         uid: u32,
     ) -> Result<Option<Vec<BodyPart>>> {
-        if let Some(position) = self
-            .bodystructure_cache
-            .iter()
-            .position(|((mailbox, cached_uid), _)| mailbox == remote_name && *cached_uid == uid)
-            && let Some((key, parts)) = self.bodystructure_cache.remove(position)
-        {
-            let cloned = parts.clone();
-            self.bodystructure_cache.push_back((key, parts));
-            return Ok(Some(cloned));
-        }
-        let fetched = self
-            .with_imap(Some(remote_name), async |connection| {
-                connection.fetch_body_structure(uid).await
-            })
-            .await?;
-        if let Some(parts) = fetched {
-            if self.bodystructure_cache.len() >= MAX_CACHED_BODYSTRUCTURES {
-                self.bodystructure_cache.pop_front();
-            }
-            self.bodystructure_cache
-                .push_back(((remote_name.to_owned(), uid), parts.clone()));
-            return Ok(Some(parts));
-        }
-        Ok(None)
+        self.fetch_cached_body_structure(remote_name, uid, None)
+            .await
     }
 
     async fn fetch_section(

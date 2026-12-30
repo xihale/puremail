@@ -6941,3 +6941,227 @@ async fn premigration_miss_persists_bodystructure_and_stale_persisted_clears_on_
     reset_mailbox_uidvalidity(&store, "alice", inbox.id, Some(999)).unwrap();
     assert_eq!(store.bodystructure(premig_id).unwrap(), None);
 }
+
+fn sample_body_part(section: &str) -> BodyPart {
+    BodyPart {
+        section: section.into(),
+        transfer_encoding: "7bit".into(),
+        mime_type: "text/plain".into(),
+        charset: Some("utf-8".into()),
+        disposition: None,
+        filename: None,
+        content_id: None,
+        octets: 12,
+        is_attachment: false,
+    }
+}
+
+#[tokio::test]
+async fn bodystructure_cache_promotes_hits_and_evicts_least_recently_used() {
+    let mut cache = VecDeque::new();
+    for uid in 1..=(MAX_CACHED_BODYSTRUCTURES as u32) {
+        insert_cached_bodystructure(
+            &mut cache,
+            "INBOX",
+            uid,
+            vec![sample_body_part(&uid.to_string())],
+        );
+    }
+    assert_eq!(cache.len(), MAX_CACHED_BODYSTRUCTURES);
+    assert_eq!(cache.front().map(|(key, _)| key.1), Some(1));
+
+    // Accessing UID 1 promotes it to the back so UID 2 becomes the oldest entry.
+    let hit = get_cached_bodystructure(&mut cache, "INBOX", 1).unwrap();
+    assert_eq!(hit[0].section, "1");
+    assert_eq!(cache.front().map(|(key, _)| key.1), Some(2));
+    assert_eq!(cache.back().map(|(key, _)| key.1), Some(1));
+
+    // Inserting one more entry evicts UID 2 while retaining promoted UID 1.
+    let next_uid = MAX_CACHED_BODYSTRUCTURES as u32 + 1;
+    insert_cached_bodystructure(
+        &mut cache,
+        "INBOX",
+        next_uid,
+        vec![sample_body_part(&next_uid.to_string())],
+    );
+    assert_eq!(cache.len(), MAX_CACHED_BODYSTRUCTURES);
+    assert!(get_cached_bodystructure(&mut cache, "INBOX", 2).is_none());
+    assert!(get_cached_bodystructure(&mut cache, "INBOX", 1).is_some());
+
+    // Worker::fetch_cached_body_structure serves hits and promotes LRU for both timeout modes.
+    let (store, events, _, _) = setup_fake_sync();
+    let (_cmd_tx, cmd_rx) = mpsc::unbounded_channel();
+    let mut worker = Worker::new(
+        crate::test_support::account("alice"),
+        Arc::new(RwLock::new(Some("secret".into()))),
+        Arc::new(RwLock::new(None)),
+        TokenCache::default(),
+        Arc::clone(&store),
+        events,
+        cmd_rx,
+        Arc::new(Semaphore::new(crate::BACKGROUND_BLOCKING_PERMITS)),
+    );
+    insert_cached_bodystructure(
+        &mut worker.bodystructure_cache,
+        "INBOX",
+        10,
+        vec![sample_body_part("10")],
+    );
+    insert_cached_bodystructure(
+        &mut worker.bodystructure_cache,
+        "INBOX",
+        20,
+        vec![sample_body_part("20")],
+    );
+
+    let from_body_client = worker
+        .fetch_cached_body_structure("INBOX", 10, Some(Duration::from_secs(5)))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(from_body_client[0].section, "10");
+    assert_eq!(
+        worker.bodystructure_cache.back().map(|(key, _)| key.1),
+        Some(10)
+    );
+
+    let from_attachment_client = worker
+        .fetch_cached_body_structure("INBOX", 20, None)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(from_attachment_client[0].section, "20");
+    assert_eq!(
+        worker.bodystructure_cache.back().map(|(key, _)| key.1),
+        Some(20)
+    );
+}
+
+#[tokio::test]
+async fn lookup_body_or_remote_returns_remote_on_miss_and_cached_on_hit() {
+    let (store, _, inbox, _) = setup_fake_sync();
+    let header = b"From: a@example.com\r\nTo: alice@example.com\r\nSubject: Lookup\r\nMessage-ID: <lookup@example.com>\r\n\r\n";
+    let email_id = seed_uncached_email_with_size(&store, &inbox, 55, header, 4096);
+    let persisted = vec![sample_body_part("1")];
+    store.save_bodystructure(email_id, &persisted).unwrap();
+
+    match lookup_body_or_remote(&store, email_id).await.unwrap() {
+        BodyLookup::Remote(remote_name, uid, size, parts) => {
+            assert_eq!(remote_name, inbox.remote_name);
+            assert_eq!(uid, 55);
+            assert_eq!(size, 4096);
+            assert_eq!(parts, Some(persisted));
+        }
+        BodyLookup::Cached(_) => panic!("expected remote lookup before body is cached"),
+    }
+
+    let cached = mail_mime::render(
+        b"From: a@example.com\r\nSubject: Lookup\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nCached body text",
+    )
+    .unwrap();
+    store.save_body(email_id, &cached).unwrap();
+
+    match lookup_body_or_remote(&store, email_id).await.unwrap() {
+        BodyLookup::Cached(body) => assert_eq!(body.text, "Cached body text"),
+        BodyLookup::Remote(..) => panic!("expected cached lookup after saving body"),
+    }
+}
+
+#[tokio::test]
+async fn fetch_and_save_body_with_timeout_maps_timeout_and_saves_success() {
+    let (store, events, inbox, _) = setup_fake_sync();
+    let raw = b"From: a@example.com\r\nTo: alice@example.com\r\nSubject: Timeout\r\nMessage-ID: <timeout@example.com>\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nSaved after fetch";
+    let email_id = seed_uncached_email_with_size(&store, &inbox, 77, raw, raw.len() as u32);
+
+    let err = fetch_and_save_body_within(
+        &store,
+        &events,
+        email_id,
+        Duration::from_millis(20),
+        async |_deadline| {
+            std::future::pending::<Result<(FetchedBodyPayload, BodyStructureUpdate)>>().await
+        },
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(err, Error::Network(ref msg) if msg == "body fetch timed out"));
+    assert!(store.body(email_id).unwrap().is_none());
+
+    let saved_parts = vec![sample_body_part("1")];
+    let rendered = fetch_and_save_body_with_timeout(&store, &events, email_id, async |_deadline| {
+        Ok((
+            FetchedBodyPayload::Raw(raw.to_vec()),
+            BodyStructureUpdate::Save(saved_parts.clone()),
+        ))
+    })
+    .await
+    .unwrap();
+    assert_eq!(rendered.text, "Saved after fetch");
+    assert_eq!(
+        store.body(email_id).unwrap().unwrap().text,
+        "Saved after fetch"
+    );
+    assert_eq!(store.bodystructure(email_id).unwrap(), Some(saved_parts));
+}
+
+#[tokio::test]
+async fn reset_stale_mailbox_uidvalidity_purges_target_cache_and_resets_store() {
+    let (store, events, inbox, archive) = setup_fake_sync();
+    let header = b"From: a@example.com\r\nTo: alice@example.com\r\nSubject: Stale\r\nMessage-ID: <stale-reset@example.com>\r\n\r\n";
+    let inbox_email = seed_uncached_email_with_size(&store, &inbox, 11, header, 1024);
+    store
+        .save_bodystructure(inbox_email, &[sample_body_part("1")])
+        .unwrap();
+    store
+        .save_mailbox_sync_state(
+            inbox.id,
+            &MailboxSyncState {
+                uidvalidity: Some(100),
+                uidnext: Some(20),
+                highest_modseq: Some(5),
+                sync_since: None,
+                synced_at: Some(1),
+            },
+        )
+        .unwrap();
+
+    let (_cmd_tx, cmd_rx) = mpsc::unbounded_channel();
+    let mut worker = Worker::new(
+        crate::test_support::account("alice"),
+        Arc::new(RwLock::new(Some("secret".into()))),
+        Arc::new(RwLock::new(None)),
+        TokenCache::default(),
+        Arc::clone(&store),
+        events,
+        cmd_rx,
+        Arc::new(Semaphore::new(crate::BACKGROUND_BLOCKING_PERMITS)),
+    );
+    insert_cached_bodystructure(
+        &mut worker.bodystructure_cache,
+        &inbox.remote_name,
+        11,
+        vec![sample_body_part("1")],
+    );
+    insert_cached_bodystructure(
+        &mut worker.bodystructure_cache,
+        &archive.remote_name,
+        22,
+        vec![sample_body_part("1")],
+    );
+
+    worker
+        .reset_stale_mailbox_uidvalidity(&inbox.remote_name, inbox.id, Some(200))
+        .await
+        .unwrap();
+
+    assert_eq!(worker.bodystructure_cache.len(), 1);
+    assert_eq!(
+        worker
+            .bodystructure_cache
+            .front()
+            .map(|(key, _)| key.clone()),
+        Some((archive.remote_name.clone(), 22))
+    );
+    assert_eq!(store.bodystructure(inbox_email).unwrap(), None);
+    assert!(store.local_uids(inbox.id).unwrap().is_empty());
+}
