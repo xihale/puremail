@@ -6,6 +6,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import top.xihale.puremail.theme.OpenMailboxDarkColorScheme
 
 class HtmlBodyWebViewTest {
     private val darkPalette =
@@ -683,5 +684,68 @@ class HtmlBodyWebViewTest {
         assertTrue(js.contains("getBoundingClientRect"))
         assertTrue(js.contains("targetIndex = 2"))
         assertTrue(js.contains("\\\"#1\\\""))
+    }
+
+    @Test
+    fun forceLightTheme_resolvesLightPaperPaletteAndOmitsDarkStylingInCleanAndOriginalModes() {
+        val forcedPalette =
+            resolveHtmlThemePalette(
+                colorScheme = OpenMailboxDarkColorScheme,
+                containerColor = OpenMailboxDarkColorScheme.surface,
+                forceLightTheme = true,
+            )
+        assertFalse(forcedPalette.isDark)
+        assertEquals("#FFFFFF", forcedPalette.surfaceHex)
+        assertEquals("#ECEFF3", forcedPalette.surfaceContainerLowHex)
+        assertEquals("#1C2129", forcedPalette.onSurfaceHex)
+        assertEquals("#1B66D8", forcedPalette.primaryHex)
+
+        val darkDefaultPalette =
+            resolveHtmlThemePalette(
+                colorScheme = OpenMailboxDarkColorScheme,
+                containerColor = OpenMailboxDarkColorScheme.surface,
+                forceLightTheme = false,
+            )
+        assertTrue(darkDefaultPalette.isDark)
+
+        val sampleHtml = """<div style="background:#ffffff;color:#111111"><p>Boarding Pass QR</p></div>"""
+
+        val originalLightDoc =
+            buildStyledHtmlDocument(
+                bodyHtml = sampleHtml,
+                allowRemoteImages = false,
+                renderMode = HtmlRenderMode.ORIGINAL,
+                palette = forcedPalette,
+            )
+        assertFalse(originalLightDoc.contains("color-scheme: dark"))
+        assertFalse(originalLightDoc.contains("id=\"om-original-dark\""))
+        assertTrue(originalLightDoc.contains("""<meta name="color-scheme" content="light" />"""))
+        assertTrue(originalLightDoc.contains("""data-om-dark="0""""))
+
+        val cleanLightDoc =
+            buildStyledHtmlDocument(
+                bodyHtml = sampleHtml,
+                allowRemoteImages = false,
+                renderMode = HtmlRenderMode.CLEAN,
+                palette = forcedPalette,
+            )
+        assertFalse(cleanLightDoc.contains("color-scheme: dark"))
+        assertFalse(cleanLightDoc.contains("id=\"om-original-dark\""))
+        assertTrue(cleanLightDoc.contains("""<meta name="color-scheme" content="light" />"""))
+        assertTrue(cleanLightDoc.contains("""data-om-dark="0""""))
+        assertTrue(cleanLightDoc.contains("--om-surface: #FFFFFF"))
+        assertTrue(cleanLightDoc.contains("--om-on-surface: #1C2129"))
+
+        // Contrast check: dark palette without forceLightTheme still injects #om-original-dark in ORIGINAL mode
+        val originalDarkDoc =
+            buildStyledHtmlDocument(
+                bodyHtml = sampleHtml,
+                allowRemoteImages = false,
+                renderMode = HtmlRenderMode.ORIGINAL,
+                palette = darkDefaultPalette,
+            )
+        assertTrue(originalDarkDoc.contains("id=\"om-original-dark\""))
+        assertTrue(originalDarkDoc.contains("color-scheme: dark"))
+        assertTrue(originalDarkDoc.contains("""data-om-dark="1""""))
     }
 }

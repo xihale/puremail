@@ -24,6 +24,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import top.xihale.puremail.core.Address
+import top.xihale.puremail.data.ThemePreference
 import top.xihale.puremail.data.TimeFormatPreference
 import top.xihale.puremail.theme.PureMailTheme
 import java.util.concurrent.atomic.AtomicInteger
@@ -405,5 +406,83 @@ class MessageReaderActionsTest {
 
         assertEquals(1, dismissCount)
         assertEquals(0, translateCalls)
+    }
+
+    @Test
+    fun messageReaderMenuItems_togglesLightAndDarkThemeOptionWhenEnabled() {
+        var forceLightTheme by mutableStateOf(false)
+        var dismissCount = 0
+
+        composeRule.setContent {
+            PureMailTheme(themePreference = ThemePreference.DARK) {
+                Column {
+                    MessageReaderMenuItems(
+                        hasRenderModeOption = true,
+                        hasPlainTextOption = true,
+                        hasTranslateOption = true,
+                        renderMode = HtmlRenderMode.CLEAN,
+                        showPlainTextFallback = false,
+                        subject = "Boarding Pass",
+                        bodyText = "Gate B14",
+                        bodyHtml = "<p>Gate B14</p>",
+                        onDismissMenu = { dismissCount += 1 },
+                        onRenderModeChange = {},
+                        onShowPlainTextFallbackChange = {},
+                        hasLightThemeOption = true,
+                        forceLightTheme = forceLightTheme,
+                        onForceLightThemeChange = { forceLightTheme = it },
+                    )
+                }
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("View in light theme").assertIsDisplayed()
+        composeRule.onNodeWithText("View in dark theme").assertDoesNotExist()
+
+        // Toggle to light theme
+        composeRule.onNodeWithText("View in light theme").performClick()
+        composeRule.waitForIdle()
+        assertTrue(forceLightTheme)
+        assertEquals(1, dismissCount)
+        composeRule.onNodeWithText("View in dark theme").assertIsDisplayed()
+        composeRule.onNodeWithText("View in light theme").assertDoesNotExist()
+
+        // Toggle back to dark theme
+        composeRule.onNodeWithText("View in dark theme").performClick()
+        composeRule.waitForIdle()
+        assertFalse(forceLightTheme)
+        assertEquals(2, dismissCount)
+        composeRule.onNodeWithText("View in light theme").assertIsDisplayed()
+    }
+
+    @Test
+    fun messageReaderMenuItems_hidesLightThemeOptionWhenDisabled() {
+        composeRule.setContent {
+            PureMailTheme(themePreference = ThemePreference.LIGHT) {
+                Column {
+                    MessageReaderMenuItems(
+                        hasRenderModeOption = true,
+                        hasPlainTextOption = true,
+                        hasTranslateOption = true,
+                        renderMode = HtmlRenderMode.CLEAN,
+                        showPlainTextFallback = false,
+                        subject = "Boarding Pass",
+                        bodyText = "Gate B14",
+                        bodyHtml = "<p>Gate B14</p>",
+                        onDismissMenu = {},
+                        onRenderModeChange = {},
+                        onShowPlainTextFallbackChange = {},
+                        hasLightThemeOption = false,
+                        forceLightTheme = false,
+                        onForceLightThemeChange = {},
+                    )
+                }
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("View in light theme").assertDoesNotExist()
+        composeRule.onNodeWithText("View in dark theme").assertDoesNotExist()
     }
 }

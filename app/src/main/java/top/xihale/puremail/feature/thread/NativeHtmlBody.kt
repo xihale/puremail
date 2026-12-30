@@ -4,8 +4,10 @@ import android.content.Context
 import android.content.Intent
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -30,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
 import top.xihale.puremail.R
+import top.xihale.puremail.theme.OpenMailboxLightColorScheme
 import top.xihale.puremail.ui.components.StationeryDialog
 import top.xihale.puremail.ui.components.StationeryDialogDismissButton
 import kotlin.math.roundToInt
@@ -45,6 +48,7 @@ import kotlin.math.roundToInt
 fun NativeHtmlBody(
     html: String,
     modifier: Modifier = Modifier,
+    forceLightTheme: Boolean = false,
     onSuspiciousLink: ((displayText: String?, url: String) -> Unit)? = null,
     findQuery: String = "",
     activeMatchIndex: Int = -1,
@@ -52,7 +56,18 @@ fun NativeHtmlBody(
     onActiveMatchOffsetChanged: ((Int) -> Unit)? = null,
 ) {
     val context = LocalContext.current
-    val linkColor = MaterialTheme.colorScheme.primary
+    val linkColor =
+        if (forceLightTheme) {
+            OpenMailboxLightColorScheme.primary
+        } else {
+            MaterialTheme.colorScheme.primary
+        }
+    val textColor =
+        if (forceLightTheme) {
+            OpenMailboxLightColorScheme.onSurface
+        } else {
+            MaterialTheme.colorScheme.onSurface
+        }
     val currentOnSuspiciousLink by rememberUpdatedState(onSuspiciousLink)
     var pendingSuspiciousUrl by remember { mutableStateOf<Pair<String?, String>?>(null) }
 
@@ -115,7 +130,7 @@ fun NativeHtmlBody(
     var textLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
     val currentOnActiveMatchOffsetChanged by rememberUpdatedState(onActiveMatchOffsetChanged)
     val density = LocalDensity.current
-    val topPaddingPx = with(density) { 14.dp.roundToPx() }
+    val topPaddingPx = with(density) { if (forceLightTheme) 18.dp.roundToPx() else 14.dp.roundToPx() }
 
     LaunchedEffect(activeMatchIndex, highlighted.ranges, textLayoutResult, topPaddingPx) {
         val layout = textLayoutResult ?: return@LaunchedEffect
@@ -126,22 +141,39 @@ fun NativeHtmlBody(
         currentOnActiveMatchOffsetChanged?.invoke(matchTopPx)
     }
 
-    SelectionContainer(
-        modifier =
-            modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-    ) {
-        Text(
-            text = highlighted.text,
-            style =
-                MaterialTheme.typography.bodyMedium.copy(
-                    fontSize = 15.5.sp,
-                    lineHeight = 24.sp,
-                ),
-            color = MaterialTheme.colorScheme.onSurface,
-            onTextLayout = { textLayoutResult = it },
-        )
+    val bodyTextContent: @Composable (Modifier) -> Unit = { containerModifier ->
+        SelectionContainer(
+            modifier =
+                containerModifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+        ) {
+            Text(
+                text = highlighted.text,
+                style =
+                    MaterialTheme.typography.bodyMedium.copy(
+                        fontSize = 15.5.sp,
+                        lineHeight = 24.sp,
+                    ),
+                color = textColor,
+                onTextLayout = { textLayoutResult = it },
+            )
+        }
+    }
+
+    if (forceLightTheme) {
+        Surface(
+            modifier =
+                modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
+            shape = RoundedCornerShape(16.dp),
+            color = OpenMailboxLightColorScheme.surfaceContainerLow,
+        ) {
+            bodyTextContent(Modifier)
+        }
+    } else {
+        bodyTextContent(modifier)
     }
 
     val suspicious = pendingSuspiciousUrl

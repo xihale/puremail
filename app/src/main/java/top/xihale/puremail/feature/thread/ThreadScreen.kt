@@ -105,6 +105,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -1856,6 +1857,7 @@ internal fun MessageCard(
     var showRecipients by remember { mutableStateOf(false) }
     var showPlainTextFallback by remember(email.id) { mutableStateOf(false) }
     var renderMode by remember(email.id) { mutableStateOf(HtmlRenderMode.CLEAN) }
+    var forceLightTheme by remember(email.id) { mutableStateOf(false) }
     var messageMenuExpanded by remember { mutableStateOf(false) }
     val recipientsChevronRotation =
         animateFloatAsState(
@@ -1870,11 +1872,14 @@ internal fun MessageCard(
             html.isNullOrBlank() || HtmlComplexityClassifier.canRenderNatively(html)
         }
     val isWebViewEmail = !html.isNullOrBlank() && !canRenderNatively
+    val isDarkTheme = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     val hasPlainTextOption = isWebViewEmail && !body.text.isNullOrBlank()
     val hasRenderModeOption = isWebViewEmail
+    val hasLightThemeOption = isDarkTheme && !html.isNullOrBlank() && !showPlainTextFallback
     val hasTranslateOption = !body?.text.isNullOrBlank() || !html.isNullOrBlank()
     val hasFindOption = onFindInMessage != null && (!body?.text.isNullOrBlank() || !html.isNullOrBlank())
-    val hasViewMenuOptions = hasFindOption || hasPlainTextOption || hasRenderModeOption || hasTranslateOption
+    val hasViewMenuOptions =
+        hasFindOption || hasPlainTextOption || hasRenderModeOption || hasLightThemeOption || hasTranslateOption
     val hasMessageActions = !email.isDraft
     val hasMenuOptions = hasMessageActions || hasViewMenuOptions
     val highlightColors = rememberFindHighlightColors()
@@ -2363,6 +2368,9 @@ internal fun MessageCard(
                                         onDismissMenu = { messageMenuExpanded = false },
                                         onRenderModeChange = { renderMode = it },
                                         onShowPlainTextFallbackChange = { showPlainTextFallback = it },
+                                        hasLightThemeOption = hasLightThemeOption,
+                                        forceLightTheme = forceLightTheme,
+                                        onForceLightThemeChange = { forceLightTheme = it },
                                     )
                                 }
                             }
@@ -2918,6 +2926,7 @@ internal fun MessageCard(
                                         if (canRenderNatively) {
                                             NativeHtmlBody(
                                                 html = html,
+                                                forceLightTheme = forceLightTheme,
                                                 findQuery = findQuery,
                                                 activeMatchIndex = activeFindMatchIndex,
                                                 onFindMatchCountChanged = onFindMatchCountChanged,
@@ -2938,6 +2947,7 @@ internal fun MessageCard(
                                                 allowRemoteImages = allowRemoteImages,
                                                 renderMode = renderMode,
                                                 containerColor = MaterialTheme.colorScheme.surface,
+                                                forceLightTheme = forceLightTheme,
                                                 isParentScrollingProvider = isParentScrollingProvider,
                                                 findQuery = findQuery,
                                                 activeMatchIndex = activeFindMatchIndex,

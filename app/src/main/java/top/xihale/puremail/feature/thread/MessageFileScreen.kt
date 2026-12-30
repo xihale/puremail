@@ -52,6 +52,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -182,6 +183,7 @@ fun MessageFileScreen(
     var showRecipients by remember(filePath) { mutableStateOf(false) }
     var renderMode by remember(filePath) { mutableStateOf(HtmlRenderMode.CLEAN) }
     var showPlainTextFallback by remember(filePath) { mutableStateOf(false) }
+    var forceLightTheme by remember(filePath) { mutableStateOf(false) }
     var overflowExpanded by remember(filePath) { mutableStateOf(false) }
     var retryCount by remember(filePath) { mutableIntStateOf(0) }
     val findState = rememberMessageFindState(key = filePath, initialMessageOrder = listOf(filePath))
@@ -267,12 +269,18 @@ fun MessageFileScreen(
                     actions = {
                         if (loadedMessage != null) {
                             val hasHtml = !loadedMessage.body.html.isNullOrBlank()
+                            val isDarkTheme = MaterialTheme.colorScheme.surface.luminance() < 0.5f
                             val hasFindOption = loadedMessage.body.text.isNotBlank() || hasHtml
                             val hasRenderModeOption = hasHtml
+                            val hasLightThemeOption = isDarkTheme && hasHtml && !showPlainTextFallback
                             val hasPlainTextOption = hasHtml && loadedMessage.body.text.isNotBlank()
                             val hasTranslateOption = loadedMessage.body.text.isNotBlank() || hasHtml
                             val hasOverflowOptions =
-                                hasFindOption || hasRenderModeOption || hasPlainTextOption || hasTranslateOption
+                                hasFindOption ||
+                                    hasRenderModeOption ||
+                                    hasLightThemeOption ||
+                                    hasPlainTextOption ||
+                                    hasTranslateOption
 
                             IconButton(
                                 onClick = {
@@ -346,6 +354,9 @@ fun MessageFileScreen(
                                             onDismissMenu = { overflowExpanded = false },
                                             onRenderModeChange = { renderMode = it },
                                             onShowPlainTextFallbackChange = { showPlainTextFallback = it },
+                                            hasLightThemeOption = hasLightThemeOption,
+                                            forceLightTheme = forceLightTheme,
+                                            onForceLightThemeChange = { forceLightTheme = it },
                                         )
                                     }
                                 }
@@ -731,6 +742,7 @@ fun MessageFileScreen(
                                                     allowRemoteImages = allowRemoteImages,
                                                     renderMode = renderMode,
                                                     containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                                                    forceLightTheme = forceLightTheme,
                                                     findQuery = activeFindQuery,
                                                     activeMatchIndex = activeFindMatchIndex,
                                                     onFindMatchCountChanged = { count ->
