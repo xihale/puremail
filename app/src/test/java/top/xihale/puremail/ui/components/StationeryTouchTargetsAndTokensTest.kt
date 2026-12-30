@@ -858,7 +858,7 @@ class StationeryTouchTargetsAndTokensTest {
                         onLongClick = {},
                         onToggleFlag = {},
                         onSwipeAction = {},
-                        onOpenAttachment = { _, attachment -> openedAttachment = attachment.filename },
+                        onOpenAttachment = { _, attachment, _ -> openedAttachment = attachment.filename },
                         onShowAttachments = { overflowClicks++ },
                     )
                     ThreadRow(
@@ -890,7 +890,7 @@ class StationeryTouchTargetsAndTokensTest {
                         onLongClick = {},
                         onToggleFlag = {},
                         onSwipeAction = {},
-                        onOpenAttachment = { _, _ -> },
+                        onOpenAttachment = { _, _, _ -> },
                     )
                 }
             }

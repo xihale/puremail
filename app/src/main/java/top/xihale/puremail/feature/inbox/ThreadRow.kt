@@ -71,6 +71,8 @@ import top.xihale.puremail.data.InboxDensity
 import top.xihale.puremail.data.SettingsRepository
 import top.xihale.puremail.data.SwipeAction
 import top.xihale.puremail.data.TimeFormatPreference
+import top.xihale.puremail.feature.attachment.AttachmentNavQueue
+import top.xihale.puremail.feature.attachment.AttachmentQueueItem
 import top.xihale.puremail.theme.LocalIs24HourClock
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.AccountAvatar
@@ -171,7 +173,7 @@ fun ThreadRow(
     isActiveDetail: Boolean = false,
     density: InboxDensity = InboxDensity.DEFAULT,
     previewLines: Int = SettingsRepository.DEFAULT_PREVIEW_LINES,
-    onOpenAttachment: ((emailId: String, attachment: Attachment) -> Unit)? = null,
+    onOpenAttachment: ((emailId: String, attachment: Attachment, queue: AttachmentNavQueue) -> Unit)? = null,
     onShowAttachments: (() -> Unit)? = null,
     onCopyVerificationCode: ((String) -> Unit)? = null,
     isPermanentDelete: Boolean = false,
@@ -253,7 +255,7 @@ private fun ThreadRowContent(
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     onToggleFlag: () -> Unit,
-    onOpenAttachment: ((emailId: String, attachment: Attachment) -> Unit)?,
+    onOpenAttachment: ((emailId: String, attachment: Attachment, queue: AttachmentNavQueue) -> Unit)?,
     onShowAttachments: (() -> Unit)?,
     onCopyVerificationCode: ((String) -> Unit)?,
     showMessageCountBadge: Boolean,
@@ -599,6 +601,31 @@ private fun ThreadRowContent(
                                                 if (canOpenAttachment) {
                                                     {
                                                         haptics.segmentTick()
+                                                        val selectedItem =
+                                                            AttachmentQueueItem(
+                                                                emailId = attachment.emailId,
+                                                                attachmentIndex = attachment.index,
+                                                                filename = attachment.filename,
+                                                                mimeType = attachment.mimeType,
+                                                                sizeBytes = attachment.size,
+                                                            )
+                                                        val queueItems =
+                                                            thread.attachments
+                                                                .filter { it.emailId.isNotBlank() }
+                                                                .map { sibling ->
+                                                                    AttachmentQueueItem(
+                                                                        emailId = sibling.emailId,
+                                                                        attachmentIndex = sibling.index,
+                                                                        filename = sibling.filename,
+                                                                        mimeType = sibling.mimeType,
+                                                                        sizeBytes = sibling.size,
+                                                                    )
+                                                                }
+                                                        val queue =
+                                                            AttachmentNavQueue.fromItems(
+                                                                items = queueItems,
+                                                                selected = selectedItem,
+                                                            )
                                                         onOpenAttachment(
                                                             attachment.emailId,
                                                             Attachment(
@@ -607,6 +634,7 @@ private fun ThreadRowContent(
                                                                 mimeType = attachment.mimeType,
                                                                 size = attachment.size,
                                                             ),
+                                                            queue,
                                                         )
                                                     }
                                                 } else {

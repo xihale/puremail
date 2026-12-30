@@ -382,6 +382,9 @@
     <string name="attach_error_save_all_failed">Failed to save attachments to Downloads</string>
     <string name="attach_error_save_all_named">Failed to save %1$s: %2$s</string>
     <string name="attach_text_truncated_notice">Showing first 64 KiB of this file.</string>
+    <string name="attach_gallery_counter">%1$d / %2$d</string>
+    <string name="attach_gallery_position_cd">Attachment %1$d of %2$d</string>
+    <string name="attach_gallery_pages_cd">Attachment %1$d of %2$d, swipe left or right to browse</string>
 
     <!-- Onboarding -->
     <string name="onboarding_brand_name">PureMail</string>

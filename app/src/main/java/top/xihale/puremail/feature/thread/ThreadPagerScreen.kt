@@ -27,6 +27,7 @@ import kotlinx.coroutines.launch
 import top.xihale.puremail.core.Attachment
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SettingsRepository
+import top.xihale.puremail.feature.attachment.AttachmentNavQueue
 import top.xihale.puremail.theme.LocalReduceMotion
 import top.xihale.puremail.ui.components.PureMailSnackbarHost
 import top.xihale.puremail.ui.components.UndoSnackbarEffect
@@ -45,7 +46,7 @@ fun ThreadPagerScreen(
     onBack: () -> Unit,
     onReply: (threadId: String, mailboxId: String, emailId: String, replyAll: Boolean) -> Unit,
     onForward: (threadId: String, mailboxId: String, emailId: String) -> Unit,
-    onOpenAttachment: (emailId: String, attachment: Attachment) -> Unit,
+    onOpenAttachment: (emailId: String, attachment: Attachment, queue: AttachmentNavQueue) -> Unit,
     modifier: Modifier = Modifier,
     onEditDraft: ((draftEmailId: String, accountId: String, threadId: String, mailboxId: String) -> Unit)? = null,
     onCreateRule: ((accountId: String, senderEmail: String?, subject: String, hasAttachment: Boolean) -> Unit)? = null,

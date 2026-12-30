@@ -93,7 +93,6 @@ private const val MAX_PDF_CACHE_BYTES = 24 * 1024 * 1024
 private const val LOW_RAM_PDF_CACHE_BYTES = 10 * 1024 * 1024
 private const val PDF_MAX_SCALE = 4f
 private const val PDF_DOUBLE_TAP_SCALE = 2.25f
-private const val PDF_ZOOMED_THRESHOLD = 1.02f
 
 internal data class PdfZoomPanUpdate(
     val scale: Float,
@@ -303,6 +302,8 @@ internal fun PdfPreviewPane(
     filePath: String,
     onFallback: (PdfOpenFailure) -> Unit,
     modifier: Modifier = Modifier,
+    isActivePage: Boolean = true,
+    onZoomedChanged: (Boolean) -> Unit = {},
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -371,7 +372,24 @@ internal fun PdfPreviewPane(
         derivedStateOf { listState.firstVisibleItemIndex.coerceIn(0, (doc.pageCount - 1).coerceAtLeast(0)) }
     }
     val isZoomed by remember(zoomPanState) {
-        derivedStateOf { zoomPanState.scale > PDF_ZOOMED_THRESHOLD }
+        derivedStateOf { isAttachmentZoomLocked(zoomPanState.scale) }
+    }
+
+    LaunchedEffect(isZoomed) {
+        onZoomedChanged(isZoomed)
+    }
+
+    DisposableEffect(filePath) {
+        onDispose { onZoomedChanged(false) }
+    }
+
+    LaunchedEffect(isActivePage) {
+        if (!isActivePage && isAttachmentZoomLocked(zoomPanState.scale)) {
+            zoomPanState.snapTo(
+                targetScale = ATTACHMENT_MIN_SCALE,
+                targetOffset = Offset.Zero,
+            )
+        }
     }
 
     Box(
@@ -403,7 +421,7 @@ internal fun PdfPreviewPane(
                         do {
                             val event = awaitPointerEvent()
                             val pointerCount = event.changes.count { it.pressed }
-                            val zoomed = zoomPanState.scale > PDF_ZOOMED_THRESHOLD
+                            val zoomed = isAttachmentZoomLocked(zoomPanState.scale)
                             if (pointerCount >= 2 || zoomed) {
                                 val zoomChange = event.calculateZoom()
                                 val panChange = event.calculatePan()

@@ -527,7 +527,7 @@ class InboxAndHeaderSemanticsTest {
                     onSwipeAction = {},
                     density = density,
                     previewLines = previewLines,
-                    onOpenAttachment = { _, _ -> },
+                    onOpenAttachment = { _, _, _ -> },
                     onCopyVerificationCode = {},
                 )
             }

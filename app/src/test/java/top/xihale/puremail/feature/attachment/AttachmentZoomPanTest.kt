@@ -6,6 +6,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AttachmentZoomPanTest {
@@ -196,5 +198,14 @@ class AttachmentZoomPanTest {
         state.resetZoom()
         assertEquals(1f, state.scale, 0.001f)
         assertEquals(Offset.Zero, state.offset)
+    }
+
+    @Test
+    fun isAttachmentZoomLocked_respectsPagerLockThreshold() {
+        assertFalse(isAttachmentZoomLocked(1f))
+        assertFalse(isAttachmentZoomLocked(1.01f))
+        assertFalse(isAttachmentZoomLocked(ATTACHMENT_PAGER_LOCK_ZOOM_THRESHOLD))
+        assertTrue(isAttachmentZoomLocked(ATTACHMENT_PAGER_LOCK_ZOOM_THRESHOLD + 0.001f))
+        assertTrue(isAttachmentZoomLocked(2.5f))
     }
 }

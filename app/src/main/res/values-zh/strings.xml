@@ -382,6 +382,9 @@
     <string name="attach_error_save_all_failed">保存附件到下载失败</string>
     <string name="attach_error_save_all_named">保存 %1$s 失败：%2$s</string>
     <string name="attach_text_truncated_notice">仅显示此文件的前 64 KiB。</string>
+    <string name="attach_gallery_counter">%1$d / %2$d</string>
+    <string name="attach_gallery_position_cd">第 %1$d 个附件，共 %2$d 个</string>
+    <string name="attach_gallery_pages_cd">第 %1$d 个附件，共 %2$d 个，左右滑动可浏览</string>
 
     <!-- Onboarding -->
     <string name="onboarding_brand_name">PureMail</string>

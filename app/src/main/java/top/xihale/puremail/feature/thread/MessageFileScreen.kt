@@ -73,6 +73,7 @@ import top.xihale.puremail.core.SavedMessage
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.UserSettings
 import top.xihale.puremail.data.cache.CacheManager
+import top.xihale.puremail.feature.attachment.AttachmentNavQueue
 import top.xihale.puremail.feature.inbox.formatFileSize
 import top.xihale.puremail.feature.inbox.formatFullDateTime
 import top.xihale.puremail.feature.inbox.primarySenderEmail
@@ -119,7 +120,7 @@ fun MessageFileScreen(
     mailRepository: MailRepository,
     filePath: String,
     onBack: () -> Unit,
-    onOpenAttachment: (filePath: String, attachment: Attachment) -> Unit,
+    onOpenAttachment: (filePath: String, attachment: Attachment, queue: AttachmentNavQueue) -> Unit,
     modifier: Modifier = Modifier,
     settings: UserSettings = UserSettings(),
     bulkAttachmentExporter: BulkAttachmentExporter? = null,
@@ -787,7 +788,15 @@ fun MessageFileScreen(
                                                     contentType = { "attachment" },
                                                 ) { att ->
                                                     AssistChip(
-                                                        onClick = { onOpenAttachment(filePath, att) },
+                                                        onClick = {
+                                                            val queue =
+                                                                AttachmentNavQueue.fromAttachments(
+                                                                    emlFilePath = filePath,
+                                                                    attachments = saved.body.attachments,
+                                                                    selectedAttachment = att,
+                                                                )
+                                                            onOpenAttachment(filePath, att, queue)
+                                                        },
                                                         label = {
                                                             Text(
                                                                 text = "${att.filename} · ${formatFileSize(att.size)}",

@@ -146,6 +146,7 @@ import top.xihale.puremail.data.DefaultReplyAction
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SettingsRepository
 import top.xihale.puremail.data.TimeFormatPreference
+import top.xihale.puremail.feature.attachment.AttachmentNavQueue
 import top.xihale.puremail.feature.inbox.MoveToMailboxSheet
 import top.xihale.puremail.feature.inbox.cleanPreviewSnippet
 import top.xihale.puremail.feature.inbox.formatFileSize
@@ -241,7 +242,7 @@ fun ThreadScreen(
     onBack: () -> Unit,
     onReply: (emailId: String, replyAll: Boolean) -> Unit,
     onForward: (emailId: String) -> Unit,
-    onOpenAttachment: (emailId: String, attachment: Attachment) -> Unit,
+    onOpenAttachment: (emailId: String, attachment: Attachment, queue: AttachmentNavQueue) -> Unit,
     modifier: Modifier = Modifier,
     focusedEmailId: String? = null,
     onEditDraft: ((draftEmailId: String, accountId: String) -> Unit)? = null,
@@ -1167,7 +1168,15 @@ fun ThreadScreen(
                                                     }
                                                 }
                                             },
-                                            onOpenAttachment = { attachment -> onOpenAttachment(email.id, attachment) },
+                                            onOpenAttachment = { attachment ->
+                                                val queue =
+                                                    AttachmentNavQueue.fromAttachments(
+                                                        emailId = email.id,
+                                                        attachments = body?.attachments.orEmpty(),
+                                                        selectedAttachment = attachment,
+                                                    )
+                                                onOpenAttachment(email.id, attachment, queue)
+                                            },
                                             bulkAttachmentExportProgress = uiState.bulkAttachmentExports[email.id],
                                             onSaveAllAttachments = { viewModel.saveAllAttachments(email.id) },
                                             onCancelSaveAllAttachments = { viewModel.cancelSaveAllAttachments(email.id) },

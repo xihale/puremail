@@ -22,7 +22,10 @@ import top.xihale.puremail.ui.motion.PureMailMotion
 
 internal const val ATTACHMENT_MIN_SCALE = 1f
 internal const val ATTACHMENT_RESET_SNAP_THRESHOLD = 1.01f
+internal const val ATTACHMENT_PAGER_LOCK_ZOOM_THRESHOLD = 1.02f
 internal const val ATTACHMENT_DOUBLE_TAP_RESET_THRESHOLD = 1.05f
+
+internal fun isAttachmentZoomLocked(scale: Float): Boolean = scale > ATTACHMENT_PAGER_LOCK_ZOOM_THRESHOLD
 
 internal data class AttachmentZoomPanUpdate(
     val scale: Float,
