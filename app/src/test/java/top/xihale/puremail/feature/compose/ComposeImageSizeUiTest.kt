@@ -164,7 +164,7 @@ class ComposeImageSizeUiTest {
                             isOverLimit = false,
                         ),
                     ),
-                    isOverLimitRecovery = true,
+                isOverLimitRecovery = true,
             )
         var selected: ComposeImageSizePreset? = null
         var dismissed = false
