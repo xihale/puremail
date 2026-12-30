@@ -1117,4 +1117,184 @@ class SearchViewModelTest {
             advanceUntilIdle()
             assertEquals("flight" to emptyList<String>(), localCalls.last())
         }
+
+    @Test
+    fun applySearchFiltersRunsSingleSearchPassUpdatesBadgeCountAndResetPreservesFreeText() =
+        runTest {
+            val delegate = FakeMailCoreGateway(seedSampleData = true)
+            val localCalls = mutableListOf<Pair<String, List<String>>>()
+            val recordingGateway =
+                object : MailCoreGateway by delegate {
+                    override suspend fun search(
+                        query: String,
+                        limit: Int,
+                        mailboxIds: List<String>,
+                    ): List<SearchHit> {
+                        localCalls += query to mailboxIds
+                        return delegate.search(query, limit, mailboxIds)
+                    }
+                }
+            val settings = InMemorySettingsRepository()
+            val repo =
+                MailRepository(
+                    gateway = recordingGateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settings,
+                    undoManager = UndoManager(scope = backgroundScope),
+                    scope = backgroundScope,
+                )
+            repo.boot()
+
+            val vm = SearchViewModel(repo, settings)
+            assertEquals(0, vm.uiState.value.activeFilterCount)
+
+            vm.submitQuery("quarterly \"final draft\"")
+            advanceUntilIdle()
+            val callsBeforeBatch = localCalls.size
+
+            val afterDate = java.time.LocalDate.of(2026, 3, 1)
+            val beforeDate = java.time.LocalDate.of(2026, 3, 14)
+            vm.applySearchFilters(
+                scope = SearchScope.SingleMailbox("1"),
+                accountId = "acc-1",
+                from = "Alice Chen",
+                to = "bob@acme.com",
+                hasAttachment = true,
+                isUnread = true,
+                isStarred = true,
+                afterDate = afterDate,
+                beforeDate = beforeDate,
+            )
+            advanceUntilIdle()
+
+            // Exactly one search pass executed for the entire batch.
+            assertEquals(callsBeforeBatch + 1, localCalls.size)
+            assertEquals(listOf("1"), localCalls.last().second)
+
+            val state = vm.uiState.value
+            assertEquals(SearchScope.SingleMailbox("1"), state.scope)
+            assertEquals("acc-1", state.scopeToAccountId)
+            assertEquals("Alice Chen", state.filters.from)
+            assertEquals("bob@acme.com", state.filters.to)
+            assertTrue(state.filters.hasAttachment)
+            assertTrue(state.filters.isUnread)
+            assertTrue(state.filters.isStarred)
+            assertEquals("2026-03-01", state.filters.afterDate)
+            assertEquals("2026-03-14", state.filters.beforeDate)
+            assertEquals(listOf("quarterly", "final draft"), state.filters.freeTerms)
+            // Scope + From + To + Date + Attachment + Unread + Starred = 7
+            assertEquals(7, state.activeFilterCount)
+
+            // Reset clears all structured filters & scope while preserving free-text terms.
+            vm.resetSearchFilters()
+            advanceUntilIdle()
+
+            val resetState = vm.uiState.value
+            assertEquals(SearchScope.AllMail, resetState.scope)
+            assertNull(resetState.scopeToAccountId)
+            assertEquals(0, resetState.activeFilterCount)
+            assertEquals("quarterly \"final draft\"", resetState.query)
+            assertEquals(listOf("quarterly", "final draft"), resetState.filters.freeTerms)
+            assertEquals(emptyList<String>(), localCalls.last().second)
+        }
+
+    @Test
+    fun accountScopeResolvesAllAccountMailboxesAndManualQueryOperatorsSyncBadgeCount() =
+        runTest {
+            val delegate = FakeMailCoreGateway(seedSampleData = true)
+            val localCalls = mutableListOf<Pair<String, List<String>>>()
+            val recordingGateway =
+                object : MailCoreGateway by delegate {
+                    override suspend fun search(
+                        query: String,
+                        limit: Int,
+                        mailboxIds: List<String>,
+                    ): List<SearchHit> {
+                        localCalls += query to mailboxIds
+                        return delegate.search(query, limit, mailboxIds)
+                    }
+                }
+            val settings = InMemorySettingsRepository()
+            val repo =
+                MailRepository(
+                    gateway = recordingGateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settings,
+                    undoManager = UndoManager(scope = backgroundScope),
+                    scope = backgroundScope,
+                )
+            repo.boot()
+
+            val account2Id =
+                repo.accounts.value
+                    .last()
+                    .id
+            val account2MailboxIds =
+                repo.mailboxes.value
+                    .filter { it.accountId == account2Id }
+                    .map { it.id }
+            assertTrue(account2MailboxIds.isNotEmpty())
+
+            val vm = SearchViewModel(repo, settings)
+            vm.applySearchFilters(scope = SearchScope.AllMail, accountId = account2Id)
+            advanceUntilIdle()
+            assertEquals(account2Id, vm.uiState.value.scopeToAccountId)
+            assertEquals(1, vm.uiState.value.activeFilterCount)
+
+            vm.onQueryChange("Architecture to:alex@openmailbox.dev is:starred")
+            advanceTimeBy(200L)
+            advanceUntilIdle()
+            // Account scope (1) + to: (1) + is:starred (1) = 3
+            assertEquals(3, vm.uiState.value.activeFilterCount)
+            assertEquals(account2MailboxIds, localCalls.last().second)
+
+            vm.clearScope()
+            advanceUntilIdle()
+            assertNull(vm.uiState.value.scopeToAccountId)
+            assertEquals(2, vm.uiState.value.activeFilterCount)
+            assertEquals(emptyList<String>(), localCalls.last().second)
+        }
+
+    @Test
+    fun contactSuggestionsDebounceAndClearCleanly() =
+        runTest {
+            val delegate = FakeMailCoreGateway(seedSampleData = true)
+            var suggestCalls = 0
+            val recordingGateway =
+                object : MailCoreGateway by delegate {
+                    override suspend fun suggestAddresses(
+                        query: String,
+                        limit: Int,
+                    ): List<Address> {
+                        suggestCalls += 1
+                        return delegate.suggestAddresses(query, limit)
+                    }
+                }
+            val settings = InMemorySettingsRepository()
+            val repo =
+                MailRepository(
+                    gateway = recordingGateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settings,
+                    undoManager = UndoManager(scope = backgroundScope),
+                    scope = backgroundScope,
+                )
+            repo.boot()
+
+            val vm = SearchViewModel(repo, settings)
+            vm.onContactSuggestionQueryChange("s")
+            advanceTimeBy(80L)
+            vm.onContactSuggestionQueryChange("swi")
+            advanceTimeBy(80L)
+            // Still debouncing the second query; first was cancelled.
+            assertEquals(0, suggestCalls)
+
+            advanceTimeBy(100L)
+            advanceUntilIdle()
+            assertEquals(1, suggestCalls)
+            assertTrue(vm.contactSuggestions.value.any { it.email.contains("swiss", ignoreCase = true) })
+
+            vm.clearContactSuggestions()
+            assertTrue(vm.contactSuggestions.value.isEmpty())
+        }
 }

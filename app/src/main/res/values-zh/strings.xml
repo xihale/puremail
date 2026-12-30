@@ -302,7 +302,6 @@
     <string name="search_back">返回</string>
     <string name="search_placeholder">搜索邮件</string>
     <string name="search_clear">清除搜索</string>
-    <string name="search_scope_all_mail">所有邮件</string>
     <string name="search_empty_title">搜索你的邮件</string>
     <string name="search_empty_subtitle">离线搜索主题、发件人与正文</string>
     <string name="search_recent_header">最近搜索</string>
@@ -313,17 +312,35 @@
     <string name="search_has_attachment">包含附件</string>
     <string name="search_failed">搜索失败</string>
     <string name="search_clear_history">清空</string>
-    <string name="search_filter_from">发件人</string>
     <string name="search_filter_from_value">发件人：%1$s</string>
+    <string name="search_filter_to_value">收件人：%1$s</string>
     <string name="search_filter_unread">未读</string>
     <string name="search_filter_date">日期</string>
     <string name="search_filter_date_after">%1$s 之后</string>
     <string name="search_filter_date_before">%1$s 之前</string>
-    <string name="search_from_dialog_title">按发件人筛选</string>
-    <string name="search_from_dialog_hint">姓名或邮箱地址</string>
-    <string name="search_from_dialog_apply">应用</string>
-    <string name="search_from_dialog_clear">清除</string>
-    <string name="search_date_sheet_title">按日期筛选</string>
+    <string name="search_filter_remove_cd">移除“%1$s”筛选</string>
+    <string name="search_filters_title">搜索筛选</string>
+    <string name="search_filters_button_cd">搜索筛选</string>
+    <string name="search_filters_section_scope">范围</string>
+    <string name="search_filters_section_people">联系人</string>
+    <string name="search_filters_section_date">日期</string>
+    <string name="search_filters_section_flags">标记</string>
+    <string name="search_filters_account_label">账号</string>
+    <string name="search_filters_all_accounts">所有账号</string>
+    <string name="search_filters_folder_label">文件夹</string>
+    <string name="search_filters_all_folders">所有文件夹</string>
+    <string name="search_filters_from_label">发件人</string>
+    <string name="search_filters_to_label">收件人</string>
+    <string name="search_filters_people_placeholder">姓名或邮箱</string>
+    <string name="search_filters_clear_from_cd">清除发件人筛选</string>
+    <string name="search_filters_clear_to_cd">清除收件人筛选</string>
+    <string name="search_filters_date_custom">自定义范围</string>
+    <string name="search_filters_date_custom_value">自定义范围 · %1$s</string>
+    <string name="search_filters_date_range_value">%1$s – %2$s</string>
+    <string name="search_filters_date_picker_title">选择日期范围</string>
+    <string name="search_filters_flag_starred">星标</string>
+    <string name="search_filters_reset">重置</string>
+    <string name="search_filters_apply">应用</string>
     <string name="search_date_any">不限时间</string>
     <string name="search_date_last_7_days">最近 7 天</string>
     <string name="search_date_last_30_days">最近 30 天</string>
@@ -1736,6 +1753,12 @@
     </plurals>
     <plurals name="storage_summary_memory_hint">
         <item quantity="other">内存缓存：%1$d 个文件夹视图 · %2$d 封正文（%3$s）</item>
+    </plurals>
+    <plurals name="search_filters_button_active_cd">
+        <item quantity="other">已启用 %1$d 项搜索筛选</item>
+    </plurals>
+    <plurals name="search_filters_active_count">
+        <item quantity="other">已选 %1$d 项</item>
     </plurals>
 
     <!-- Folder CRUD -->
