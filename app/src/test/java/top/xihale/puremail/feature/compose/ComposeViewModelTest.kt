@@ -5836,4 +5836,219 @@ class ComposeViewModelTest {
             assertEquals(ComposeStatus.Queued, vm2.uiState.value.status)
             assertEquals(2, gateway.sentDrafts.size)
         }
+
+    @Test
+    fun `forward as attachment stages raw eml with message rfc822 mime type and clean body`() =
+        runTest(testDispatcher) {
+            val cacheRoot = createTempDirectory("compose-forward-eml-test").toFile()
+            try {
+                val gateway = FakeMailCoreGateway(seedSampleData = true)
+                val emailId = "951"
+                val rawSource =
+                    "Received: from mx.example\r\n" +
+                        "Authentication-Results: spf=pass\r\n" +
+                        "DKIM-Signature: v=1; a=rsa-sha256; d=example.com\r\n" +
+                        "From: Security <security@acme.example>\r\n" +
+                        "Subject: Security alert: unusual sign-in attempt\r\n\r\n" +
+                        "Suspicious login detected."
+                gateway.seedEmail(
+                    email =
+                        EmailSummary(
+                            id = emailId,
+                            accountId = "acc-1",
+                            threadId = "9951",
+                            subject = "Security alert: unusual sign-in attempt",
+                            from = listOf(Address("Security", "security@acme.example")),
+                            to = listOf(Address("Alex", "alex@acme.example")),
+                            receivedAt = 1_765_850_000_000.0,
+                        ),
+                    mailboxId = "1",
+                    body = RenderedBody(text = "Suspicious login detected."),
+                )
+                val wrappedGateway =
+                    object : MailCoreGateway by gateway {
+                        override suspend fun saveSource(
+                            emailId: String,
+                            directory: String,
+                        ): String {
+                            val outFile = File(directory, "message-$emailId.eml")
+                            outFile.parentFile?.mkdirs()
+                            outFile.writeText(rawSource)
+                            return outFile.absolutePath
+                        }
+                    }
+
+                val settings = InMemorySettingsRepository(UserSettings(undoSendDelaySeconds = 0))
+                val repo =
+                    MailRepository(
+                        wrappedGateway,
+                        InMemorySecretStore(),
+                        settings,
+                        UndoManager(backgroundScope),
+                        backgroundScope,
+                    )
+                repo.boot()
+                advanceUntilIdle()
+
+                val vm =
+                    ComposeViewModel(
+                        mailRepository = repo,
+                        settingsRepository = settings,
+                        initialParams =
+                            ComposeInitialParams(
+                                mode = ComposeMode.FORWARD_AS_ATTACHMENT,
+                                replyToEmailId = emailId,
+                                threadId = "9951",
+                                mailboxId = "1",
+                            ),
+                        savedStateHandle = SavedStateHandle(),
+                        attachmentCacheDir = cacheRoot,
+                    )
+                advanceUntilIdle()
+
+                val state = vm.uiState.value
+                assertEquals(ComposeStatus.Editing, state.status)
+                assertNull(state.error)
+                assertNull(state.errorResId)
+                assertFalse(state.canRetryForwardSource)
+                assertEquals("Fwd: Security alert: unusual sign-in attempt", state.subject)
+                assertEquals("", state.body)
+                assertNull(state.quotedText)
+                assertTrue(state.to.isEmpty())
+                assertTrue(state.cc.isEmpty())
+                assertTrue(state.bcc.isEmpty())
+                assertNull(state.inReplyToEmailId)
+                assertEquals(1, state.attachments.size)
+
+                val attachment = state.attachments.single()
+                assertEquals("message/rfc822", attachment.mimeType)
+                assertEquals("Security alert unusual sign-in attempt.eml", attachment.filename)
+                assertTrue(File(attachment.path).isFile)
+                assertEquals(rawSource, File(attachment.path).readText())
+                assertTrue(ComposeAttachmentStaging.isManagedPath(attachment.path, cacheRoot))
+                assertTrue(File(attachment.path).canonicalPath in ComposeAttachmentStaging.activePaths())
+
+                vm.updateRecipientInput(RecipientField.TO, "abuse@acme.example,")
+                vm.updateBody("Please review the attached phishing headers.")
+                vm.send()
+                advanceUntilIdle()
+
+                assertEquals(ComposeStatus.Queued, vm.uiState.value.status)
+                assertEquals(1, gateway.sentDrafts.size)
+                val sent = gateway.sentDrafts.single()
+                assertNull(sent.inReplyToEmailId)
+                assertEquals("Fwd: Security alert: unusual sign-in attempt", sent.subject)
+                assertEquals(1, sent.attachments.size)
+                assertEquals("message/rfc822", sent.attachments.single().mimeType)
+                assertEquals("Security alert unusual sign-in attempt.eml", sent.attachments.single().filename)
+            } finally {
+                cacheRoot.deleteRecursively()
+            }
+        }
+
+    @Test
+    fun `buildForwardAttachmentFilename sanitizes unsafe characters and falls back to message eml`() {
+        assertEquals("message.eml", buildForwardAttachmentFilename(null))
+        assertEquals("message.eml", buildForwardAttachmentFilename("   "))
+        assertEquals("message.eml", buildForwardAttachmentFilename("..."))
+        assertEquals("etc passwd.eml", buildForwardAttachmentFilename("../etc/passwd"))
+        assertEquals(
+            "Security alert unusual sign-in.eml",
+            buildForwardAttachmentFilename("Security alert: unusual/sign-in.eml"),
+        )
+    }
+
+    @Test
+    fun `forward as attachment surfaces localized error on source fetch failure and supports retry`() =
+        runTest(testDispatcher) {
+            val cacheRoot = createTempDirectory("compose-forward-eml-fail-test").toFile()
+            try {
+                val gateway = FakeMailCoreGateway(seedSampleData = true)
+                val emailId = "952"
+                gateway.seedEmail(
+                    email =
+                        EmailSummary(
+                            id = emailId,
+                            accountId = "acc-1",
+                            threadId = "9952",
+                            subject = "Offline alert",
+                            from = listOf(Address("Security", "security@acme.example")),
+                            to = listOf(Address("Alex", "alex@acme.example")),
+                            receivedAt = 1_765_850_000_000.0,
+                        ),
+                    mailboxId = "1",
+                    body = RenderedBody(text = "Body"),
+                )
+                var shouldFail = true
+                val wrappedGateway =
+                    object : MailCoreGateway by gateway {
+                        override suspend fun saveSource(
+                            emailId: String,
+                            directory: String,
+                        ): String {
+                            if (shouldFail) {
+                                error("offline: raw source unavailable")
+                            }
+                            val outFile = File(directory, "message-$emailId.eml")
+                            outFile.parentFile?.mkdirs()
+                            outFile.writeText("From: security@acme.example\r\nSubject: Offline alert\r\n\r\nBody")
+                            return outFile.absolutePath
+                        }
+                    }
+
+                val settings = InMemorySettingsRepository(UserSettings(undoSendDelaySeconds = 0))
+                val repo =
+                    MailRepository(
+                        wrappedGateway,
+                        InMemorySecretStore(),
+                        settings,
+                        UndoManager(backgroundScope),
+                        backgroundScope,
+                    )
+                repo.boot()
+                advanceUntilIdle()
+
+                val vm =
+                    ComposeViewModel(
+                        mailRepository = repo,
+                        settingsRepository = settings,
+                        initialParams =
+                            ComposeInitialParams(
+                                mode = ComposeMode.FORWARD_AS_ATTACHMENT,
+                                replyToEmailId = emailId,
+                                threadId = "9952",
+                                mailboxId = "1",
+                            ),
+                        savedStateHandle = SavedStateHandle(),
+                        attachmentCacheDir = cacheRoot,
+                    )
+                advanceUntilIdle()
+
+                val failedState = vm.uiState.value
+                assertEquals(ComposeStatus.Editing, failedState.status)
+                assertEquals(R.string.compose_error_forward_source_failed, failedState.errorResId)
+                assertTrue(failedState.canRetryForwardSource)
+                assertTrue(failedState.attachments.isEmpty())
+                val stagingSubdir = File(cacheRoot, "${ComposeAttachmentStaging.SUBDIR_FORWARD_ATTACHMENTS}/$emailId")
+                assertFalse(stagingSubdir.exists())
+
+                // Retry after connectivity returns
+                shouldFail = false
+                vm.retryForwardSourceAttachment()
+                advanceUntilIdle()
+
+                val recoveredState = vm.uiState.value
+                assertNull(recoveredState.error)
+                assertNull(recoveredState.errorResId)
+                assertFalse(recoveredState.canRetryForwardSource)
+                assertEquals(1, recoveredState.attachments.size)
+                assertEquals("Offline alert.eml", recoveredState.attachments.single().filename)
+                assertEquals("message/rfc822", recoveredState.attachments.single().mimeType)
+                assertTrue(
+                    File(recoveredState.attachments.single().path).canonicalPath in ComposeAttachmentStaging.activePaths(),
+                )
+            } finally {
+                cacheRoot.deleteRecursively()
+            }
+        }
 }
