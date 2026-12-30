@@ -23,7 +23,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -33,7 +32,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
@@ -92,6 +90,7 @@ import top.xihale.puremail.ui.components.SettingsSubpageTopBar
 import top.xihale.puremail.ui.components.StationeryDialog
 import top.xihale.puremail.ui.components.StationeryInputShape
 import top.xihale.puremail.ui.components.StationeryMinTouchTarget
+import top.xihale.puremail.ui.components.StationeryPasswordField
 import top.xihale.puremail.ui.components.StationeryTextField
 import top.xihale.puremail.ui.components.rememberOnResumeState
 import top.xihale.puremail.ui.components.stationeryTextFieldColors
@@ -103,8 +102,6 @@ import top.xihale.puremail.ui.icons.CloudSync
 import top.xihale.puremail.ui.icons.DeleteOutline
 import top.xihale.puremail.ui.icons.ErrorOutline
 import top.xihale.puremail.ui.icons.Sync
-import top.xihale.puremail.ui.icons.Visibility
-import top.xihale.puremail.ui.icons.VisibilityOff
 import top.xihale.puremail.ui.icons.WarningAmber
 import top.xihale.puremail.util.UserFacingErrorMapper
 
@@ -216,7 +213,6 @@ fun PushRelaySettingsScreen(
     var serverUrl by rememberSaveable { mutableStateOf(settings.pushRelayUrl) }
     var bearerToken by remember { mutableStateOf("") }
     var savedBearerToken by remember { mutableStateOf("") }
-    var showToken by remember { mutableStateOf(false) }
     var mode by rememberSaveable { mutableStateOf(settings.pushRelayMode) }
     var optedInAccountIds by remember { mutableStateOf(settings.pushRelayAccountIds) }
     var autoSyncNewAccounts by rememberSaveable { mutableStateOf(settings.pushRelayAutoSyncNewAccounts) }
@@ -978,7 +974,7 @@ fun PushRelaySettingsScreen(
                                 modifier = Modifier.fillMaxWidth(),
                             )
 
-                            StationeryTextField(
+                            StationeryPasswordField(
                                 value = bearerToken,
                                 onValueChange = {
                                     bearerToken = it
@@ -986,40 +982,9 @@ fun PushRelaySettingsScreen(
                                 },
                                 label = { Text(stringResource(R.string.settings_push_relay_token_label)) },
                                 placeholder = { Text(stringResource(R.string.settings_push_relay_token_placeholder)) },
-                                singleLine = true,
-                                shape = StationeryInputShape,
-                                colors = stationeryTextFieldColors(),
-                                obfuscationMode =
-                                    if (showToken) {
-                                        TextObfuscationMode.Visible
-                                    } else {
-                                        TextObfuscationMode.Hidden
-                                    },
-                                trailingIcon = {
-                                    IconButton(onClick = { showToken = !showToken }) {
-                                        Icon(
-                                            imageVector =
-                                                if (showToken) {
-                                                    Icons.Rounded.VisibilityOff
-                                                } else {
-                                                    Icons.Rounded.Visibility
-                                                },
-                                            contentDescription =
-                                                stringResource(
-                                                    if (showToken) {
-                                                        R.string.settings_push_relay_token_hide
-                                                    } else {
-                                                        R.string.settings_push_relay_token_show
-                                                    },
-                                                ),
-                                        )
-                                    }
-                                },
-                                keyboardOptions =
-                                    KeyboardOptions(
-                                        keyboardType = KeyboardType.Password,
-                                        imeAction = ImeAction.Done,
-                                    ),
+                                imeAction = ImeAction.Done,
+                                showContentDescription = stringResource(R.string.settings_push_relay_token_show),
+                                hideContentDescription = stringResource(R.string.settings_push_relay_token_hide),
                                 modifier = Modifier.fillMaxWidth(),
                             )
 

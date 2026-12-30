@@ -1,6 +1,7 @@
 package top.xihale.puremail.feature.settings
 
 import android.content.Context
+import android.net.Uri
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.ui.semantics.Role
@@ -10,12 +11,14 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
@@ -33,6 +36,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import top.xihale.puremail.R
 import top.xihale.puremail.core.Authentication
 import top.xihale.puremail.core.FakeMailCoreGateway
 import top.xihale.puremail.data.InMemorySecretStore
@@ -224,5 +228,27 @@ class BackupImportFlowTest {
             .performSemanticsAction(SemanticsActions.OnClick)
 
         composeRule.onNode(isToggleable()).assertIsOff()
+    }
+
+    @Test
+    fun backupImportDialogs_decryptingStateDisablesPassphraseVisibilityToggle() {
+        val controller = createController()
+        controller.pendingImportUri = Uri.parse("content://example/backup.ombak")
+        controller.showImportPassphraseDialog = true
+        controller.isDecrypting = true
+
+        composeRule.setContent {
+            MaterialTheme {
+                BackupImportDialogs(
+                    controller = controller,
+                    hasExistingAccounts = false,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val showPassphraseCd = context.getString(R.string.backup_show_passphrase_cd)
+        composeRule.onNodeWithContentDescription(showPassphraseCd).assertIsNotEnabled()
     }
 }

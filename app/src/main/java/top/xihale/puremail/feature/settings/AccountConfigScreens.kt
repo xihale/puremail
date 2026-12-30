@@ -28,7 +28,6 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -107,6 +106,7 @@ import top.xihale.puremail.ui.components.StationeryIconBadgeShape
 import top.xihale.puremail.ui.components.StationeryInputShape
 import top.xihale.puremail.ui.components.StationeryMinTouchTarget
 import top.xihale.puremail.ui.components.StationeryPaperCard
+import top.xihale.puremail.ui.components.StationeryPasswordField
 import top.xihale.puremail.ui.components.StationerySegmentedRadioGroup
 import top.xihale.puremail.ui.components.StationeryTextField
 import top.xihale.puremail.ui.components.StationeryTileShape
@@ -123,8 +123,6 @@ import top.xihale.puremail.ui.icons.FormatBold
 import top.xihale.puremail.ui.icons.FormatItalic
 import top.xihale.puremail.ui.icons.FormatListBulleted
 import top.xihale.puremail.ui.icons.Link
-import top.xihale.puremail.ui.icons.Visibility
-import top.xihale.puremail.ui.icons.VisibilityOff
 import top.xihale.puremail.ui.motion.PureMailMotion
 import top.xihale.puremail.util.isValidEmailAddress
 
@@ -898,9 +896,7 @@ fun ServersSettingsScreen(
     }
     var smtpUsername by rememberSaveable(account?.id) { mutableStateOf(account?.smtpUsername.orEmpty()) }
     var newPassword by remember(account?.id) { mutableStateOf("") }
-    var passwordVisible by remember { mutableStateOf(false) }
     var newSmtpPassword by remember(account?.id) { mutableStateOf("") }
-    var smtpPasswordVisible by remember { mutableStateOf(false) }
 
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     val scrollState = rememberScrollState()
@@ -1240,37 +1236,13 @@ fun ServersSettingsScreen(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    StationeryTextField(
+                    StationeryPasswordField(
                         value = newPassword,
                         onValueChange = {
                             newPassword = it
                             viewModel.clearConnectionDiagnostics()
                         },
                         label = { Text(stringResource(R.string.account_update_password_label)) },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                        obfuscationMode =
-                            if (passwordVisible) {
-                                TextObfuscationMode.Visible
-                            } else {
-                                TextObfuscationMode.Hidden
-                            },
-                        trailingIcon = {
-                            IconButton(onClick = { passwordVisible = !passwordVisible }) {
-                                Icon(
-                                    imageVector =
-                                        if (passwordVisible) {
-                                            Icons.Rounded.VisibilityOff
-                                        } else {
-                                            Icons.Rounded.Visibility
-                                        },
-                                    contentDescription =
-                                        stringResource(
-                                            if (passwordVisible) R.string.account_hide_password_cd else R.string.account_show_password_cd,
-                                        ),
-                                )
-                            }
-                        },
                         modifier = Modifier.fillMaxWidth(),
                     )
 
@@ -1311,41 +1283,13 @@ fun ServersSettingsScreen(
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth(),
                             )
-                            StationeryTextField(
+                            StationeryPasswordField(
                                 value = newSmtpPassword,
                                 onValueChange = {
                                     newSmtpPassword = it
                                     viewModel.clearConnectionDiagnostics()
                                 },
                                 label = { Text(stringResource(R.string.account_smtp_password_label)) },
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                                obfuscationMode =
-                                    if (smtpPasswordVisible) {
-                                        TextObfuscationMode.Visible
-                                    } else {
-                                        TextObfuscationMode.Hidden
-                                    },
-                                trailingIcon = {
-                                    IconButton(onClick = { smtpPasswordVisible = !smtpPasswordVisible }) {
-                                        Icon(
-                                            imageVector =
-                                                if (smtpPasswordVisible) {
-                                                    Icons.Rounded.VisibilityOff
-                                                } else {
-                                                    Icons.Rounded.Visibility
-                                                },
-                                            contentDescription =
-                                                stringResource(
-                                                    if (smtpPasswordVisible) {
-                                                        R.string.account_hide_password_cd
-                                                    } else {
-                                                        R.string.account_show_password_cd
-                                                    },
-                                                ),
-                                        )
-                                    }
-                                },
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         }
