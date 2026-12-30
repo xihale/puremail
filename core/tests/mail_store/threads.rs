@@ -1963,6 +1963,7 @@ fn list_threads_and_inbox_items_queries_share_clause_and_bindings() {
         since: Some(1_765_000_000_000),
         account_ids: vec!["alice".into(), "bob".into()],
         keep_thread_ids: vec![7, 9],
+        ..Default::default()
     };
 
     for scope in [
@@ -8956,4 +8957,295 @@ fn benchmark_unthreaded_list_and_pinned_20k_emails() {
         pinned_zero_ms < 0.2,
         "expected unthreaded pinned inbox (0 pinned) median < 0.2 ms, got {pinned_zero_ms:.3} ms"
     );
+}
+
+#[test]
+fn sort_orders_paginate_without_duplicates_or_gaps_in_threaded_and_unthreaded_modes() {
+    let (store, _directory, inbox, _) = setup();
+
+    let make_msg = |uid: u32,
+                    msg_id: &str,
+                    received_at: i64,
+                    seen: bool,
+                    flagged: bool,
+                    name: Option<&str>,
+                    email: &str| {
+        let mut msg = message(uid, msg_id, &[], received_at, seen);
+        msg.flags.flagged = flagged;
+        msg.headers.from = vec![Address {
+            name: name.map(str::to_owned),
+            email: email.to_owned(),
+        }];
+        msg.headers.subject = Some(format!("S{uid}"));
+        msg
+    };
+
+    // Include duplicate timestamps, duplicate senders, colon in sender name, and email-only fallback.
+    let messages = vec![
+        make_msg(1, "m1@x", 1_000, true, false, Some("Zoe"), "zoe@x.test"),
+        make_msg(
+            2,
+            "m2@x",
+            2_000,
+            false,
+            false,
+            Some("Alice"),
+            "alice@x.test",
+        ),
+        make_msg(3, "m3@x", 3_000, true, true, Some("bob"), "bob@x.test"),
+        make_msg(
+            4,
+            "m4@x",
+            3_000,
+            false,
+            true,
+            Some("Alice"),
+            "alice2@x.test",
+        ),
+        make_msg(5, "m5@x", 4_000, true, false, None, "charlie@x.test"),
+        make_msg(
+            6,
+            "m6@x",
+            5_000,
+            false,
+            false,
+            Some("Team: Ops"),
+            "ops@x.test",
+        ),
+        make_msg(7, "m7@x", 6_000, true, true, None, ""),
+    ];
+    store.insert_messages("alice", inbox, &messages).unwrap();
+
+    let all_orders = [
+        ThreadSortOrder::NewestFirst,
+        ThreadSortOrder::OldestFirst,
+        ThreadSortOrder::UnreadFirst,
+        ThreadSortOrder::StarredFirst,
+        ThreadSortOrder::SenderAsc,
+    ];
+
+    for group_by_thread in [true, false] {
+        for sort_order in all_orders {
+            let filter = ThreadFilter {
+                sort_order,
+                ..Default::default()
+            };
+            let full = store
+                .list_threads_with_grouping(
+                    ThreadScope::Unified,
+                    &filter,
+                    None,
+                    None,
+                    50,
+                    group_by_thread,
+                )
+                .unwrap();
+            let expected_subjects: Vec<String> = full
+                .threads
+                .iter()
+                .map(|t| t.latest.subject.clone().unwrap())
+                .collect();
+            assert_eq!(expected_subjects.len(), 7);
+
+            match sort_order {
+                ThreadSortOrder::NewestFirst => {
+                    assert_eq!(expected_subjects[0], "S7");
+                    assert_eq!(expected_subjects[6], "S1");
+                }
+                ThreadSortOrder::OldestFirst => {
+                    assert_eq!(expected_subjects[0], "S1");
+                    assert_eq!(expected_subjects[6], "S7");
+                }
+                ThreadSortOrder::UnreadFirst => {
+                    // Unread: S6 (5000), S4 (3000), S2 (2000); then Read: S7 (6000), S5 (4000), S3 (3000), S1 (1000)
+                    assert_eq!(
+                        expected_subjects,
+                        vec!["S6", "S4", "S2", "S7", "S5", "S3", "S1"]
+                    );
+                }
+                ThreadSortOrder::StarredFirst => {
+                    // Flagged: S7 (6000), S4/S3 (3000, higher rowid first); then unflagged: S6, S5, S2, S1
+                    assert_eq!(expected_subjects[0], "S7");
+                    assert_eq!(expected_subjects[1], "S4");
+                    assert_eq!(expected_subjects[2], "S3");
+                    assert_eq!(expected_subjects[3..], ["S6", "S5", "S2", "S1"]);
+                }
+                ThreadSortOrder::SenderAsc => {
+                    // "" (S7), "alice" (S4 ts=3000, S2 ts=2000), "bob" (S3), "charlie@x.test" (S5), "team: ops" (S6), "zoe" (S1)
+                    assert_eq!(
+                        expected_subjects,
+                        vec!["S7", "S4", "S2", "S3", "S5", "S6", "S1"]
+                    );
+                }
+            }
+
+            // Paginate 2 items at a time and verify zero duplicates and zero gaps.
+            let mut paged_subjects = Vec::new();
+            let mut cursor: Option<String> = None;
+            let mut guard = 0;
+            loop {
+                guard += 1;
+                assert!(guard <= 10, "pagination loop did not terminate");
+                let page = store
+                    .list_threads_with_grouping(
+                        ThreadScope::Unified,
+                        &filter,
+                        None,
+                        cursor.as_deref(),
+                        2,
+                        group_by_thread,
+                    )
+                    .unwrap();
+                paged_subjects.extend(
+                    page.threads
+                        .iter()
+                        .map(|t| t.latest.subject.clone().unwrap()),
+                );
+                match page.next_cursor {
+                    Some(next) => cursor = Some(next),
+                    None => break,
+                }
+            }
+            assert_eq!(
+                paged_subjects, expected_subjects,
+                "paginated result mismatch for sort={sort_order:?}, group_by_thread={group_by_thread}"
+            );
+        }
+    }
+}
+
+#[test]
+fn snoozed_scope_stays_locked_to_ascending_remind_at_regardless_of_sort_order() {
+    let (store, _directory, inbox, _) = setup();
+    store
+        .insert_messages(
+            "alice",
+            inbox,
+            &[
+                message(1, "s1@x", &[], 5_000, true),
+                message(2, "s2@x", &[], 1_000, false),
+                message(3, "s3@x", &[], 3_000, true),
+            ],
+        )
+        .unwrap();
+    let threads = store
+        .list_threads(
+            ThreadScope::Unified,
+            &ThreadFilter::default(),
+            None,
+            None,
+            10,
+        )
+        .unwrap()
+        .threads;
+    let by_subject: HashMap<String, i64> = threads
+        .into_iter()
+        .map(|t| (t.latest.subject.unwrap(), t.latest.id))
+        .collect();
+    store.set_reminder(by_subject["Subject 1"], 30_000).unwrap();
+    store.set_reminder(by_subject["Subject 2"], 10_000).unwrap();
+    store.set_reminder(by_subject["Subject 3"], 20_000).unwrap();
+
+    for group_by_thread in [true, false] {
+        for sort_order in [
+            ThreadSortOrder::OldestFirst,
+            ThreadSortOrder::UnreadFirst,
+            ThreadSortOrder::StarredFirst,
+            ThreadSortOrder::SenderAsc,
+        ] {
+            let filter = ThreadFilter {
+                sort_order,
+                ..Default::default()
+            };
+            let page = store
+                .list_threads_with_grouping(
+                    ThreadScope::Snoozed,
+                    &filter,
+                    None,
+                    None,
+                    10,
+                    group_by_thread,
+                )
+                .unwrap();
+            let remind_ats: Vec<Option<i64>> = page.threads.iter().map(|t| t.remind_at).collect();
+            assert_eq!(
+                remind_ats,
+                vec![Some(10_000), Some(20_000), Some(30_000)],
+                "Snoozed must ignore sort_order={sort_order:?} (group_by_thread={group_by_thread})"
+            );
+        }
+    }
+}
+
+#[test]
+fn list_inbox_items_bypasses_burst_bundling_when_sort_order_is_not_newest_first() {
+    let (store, _directory, inbox, _) = setup();
+    let base_ts = 1_700_000_000_000i64;
+    let mut burst_msgs = Vec::new();
+    for i in 0..4u32 {
+        let mut msg = message(
+            i + 1,
+            &format!("b{i}@x"),
+            &[],
+            base_ts + i as i64 * 1_000,
+            false,
+        );
+        msg.headers.from = vec![Address {
+            name: Some("GitHub".into()),
+            email: "notifications@github.com".into(),
+        }];
+        msg.headers.list_id = Some("<repo.github.com>".into());
+        msg.headers.signals = SendingSignals {
+            automated: true,
+            bulk: true,
+            ..SendingSignals::default()
+        };
+        burst_msgs.push(msg);
+    }
+    store.insert_messages("alice", inbox, &burst_msgs).unwrap();
+    let config = BurstBundleConfig {
+        window_ms: 600_000,
+        min_threads: 2,
+        ..Default::default()
+    };
+
+    let newest_page = store
+        .list_inbox_items(
+            ThreadScope::Unified,
+            &ThreadFilter::default(),
+            None,
+            None,
+            20,
+            &config,
+        )
+        .unwrap();
+    assert!(
+        newest_page
+            .items
+            .iter()
+            .any(|item| matches!(item, InboxListItem::BurstBundle { .. })),
+        "NewestFirst should keep burst bundling active"
+    );
+
+    for sort_order in [
+        ThreadSortOrder::OldestFirst,
+        ThreadSortOrder::UnreadFirst,
+        ThreadSortOrder::StarredFirst,
+        ThreadSortOrder::SenderAsc,
+    ] {
+        let filter = ThreadFilter {
+            sort_order,
+            ..Default::default()
+        };
+        let page = store
+            .list_inbox_items(ThreadScope::Unified, &filter, None, None, 20, &config)
+            .unwrap();
+        assert_eq!(page.items.len(), 4);
+        assert!(
+            page.items
+                .iter()
+                .all(|item| matches!(item, InboxListItem::SingleThread { .. })),
+            "sort_order={sort_order:?} should bypass burst bundling"
+        );
+    }
 }

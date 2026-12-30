@@ -517,6 +517,7 @@
     <string name="inbox_cd_open_drawer">打开邮箱抽屉</string>
     <string name="inbox_cd_filter_conversations">筛选会话</string>
     <string name="inbox_cd_remove_filter">移除“%1$s”筛选条件</string>
+    <string name="inbox_cd_remove_sort">移除“%1$s”排序</string>
     <string name="inbox_cd_account_switcher">切换账户</string>
     <string name="inbox_cd_account_switcher_current">%1$s，切换账户</string>
     <string name="inbox_cd_all_accounts">所有账号</string>
@@ -588,6 +589,12 @@
 
     <!-- Filters Sheet -->
     <string name="filter_title">筛选会话</string>
+    <string name="filter_section_sort_by">排序方式</string>
+    <string name="filter_sort_newest">最新优先</string>
+    <string name="filter_sort_oldest">最早优先</string>
+    <string name="filter_sort_unread">未读优先</string>
+    <string name="filter_sort_starred">星标优先</string>
+    <string name="filter_sort_sender">发件人 A-Z</string>
     <string name="filter_section_attributes">属性</string>
     <string name="filter_unread">未读</string>
     <string name="filter_flagged">星标</string>

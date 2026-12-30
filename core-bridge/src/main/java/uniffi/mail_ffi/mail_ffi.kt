@@ -7927,6 +7927,8 @@ data class ThreadFilter (
     var `accountIds`: List<kotlin.String>
     , 
     var `keepThreadIds`: List<kotlin.String>
+    , 
+    var `sortOrder`: ThreadSortOrder
     
 ){
     
@@ -7952,6 +7954,7 @@ public object FfiConverterTypeThreadFilter: FfiConverterRustBuffer<ThreadFilter>
             FfiConverterOptionalDouble.read(buf),
             FfiConverterSequenceString.read(buf),
             FfiConverterSequenceString.read(buf),
+            FfiConverterTypeThreadSortOrder.read(buf),
         )
     }
 
@@ -7964,7 +7967,8 @@ public object FfiConverterTypeThreadFilter: FfiConverterRustBuffer<ThreadFilter>
             FfiConverterBoolean.allocationSize(value.`withAttachment`) +
             FfiConverterOptionalDouble.allocationSize(value.`since`) +
             FfiConverterSequenceString.allocationSize(value.`accountIds`) +
-            FfiConverterSequenceString.allocationSize(value.`keepThreadIds`)
+            FfiConverterSequenceString.allocationSize(value.`keepThreadIds`) +
+            FfiConverterTypeThreadSortOrder.allocationSize(value.`sortOrder`)
     )
 
     override fun write(value: ThreadFilter, buf: ByteBuffer) {
@@ -7977,6 +7981,7 @@ public object FfiConverterTypeThreadFilter: FfiConverterRustBuffer<ThreadFilter>
             FfiConverterOptionalDouble.write(value.`since`, buf)
             FfiConverterSequenceString.write(value.`accountIds`, buf)
             FfiConverterSequenceString.write(value.`keepThreadIds`, buf)
+            FfiConverterTypeThreadSortOrder.write(value.`sortOrder`, buf)
     }
 }
 
@@ -10091,6 +10096,43 @@ public object FfiConverterTypeThreadScope : FfiConverterRustBuffer<ThreadScope>{
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+}
+
+
+
+
+
+
+enum class ThreadSortOrder {
+    
+    NEWEST_FIRST,
+    OLDEST_FIRST,
+    UNREAD_FIRST,
+    STARRED_FIRST,
+    SENDER_ASC;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeThreadSortOrder: FfiConverterRustBuffer<ThreadSortOrder> {
+    override fun read(buf: ByteBuffer) = try {
+        ThreadSortOrder.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: ThreadSortOrder) = 4UL
+
+    override fun write(value: ThreadSortOrder, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
     }
 }
 

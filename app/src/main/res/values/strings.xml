@@ -517,6 +517,7 @@
     <string name="inbox_cd_open_drawer">Open mailboxes drawer</string>
     <string name="inbox_cd_filter_conversations">Filter conversations</string>
     <string name="inbox_cd_remove_filter">Remove %1$s filter</string>
+    <string name="inbox_cd_remove_sort">Remove %1$s sort</string>
     <string name="inbox_cd_account_switcher">Switch account</string>
     <string name="inbox_cd_account_switcher_current">%1$s, switch account</string>
     <string name="inbox_cd_all_accounts">All accounts</string>
@@ -588,6 +589,12 @@
 
     <!-- Filters Sheet -->
     <string name="filter_title">Filter conversations</string>
+    <string name="filter_section_sort_by">Sort by</string>
+    <string name="filter_sort_newest">Newest first</string>
+    <string name="filter_sort_oldest">Oldest first</string>
+    <string name="filter_sort_unread">Unread first</string>
+    <string name="filter_sort_starred">Starred first</string>
+    <string name="filter_sort_sender">Sender A-Z</string>
     <string name="filter_section_attributes">Attributes</string>
     <string name="filter_unread">Unread</string>
     <string name="filter_flagged">Flagged</string>

@@ -1422,6 +1422,28 @@ impl TryFrom<ThreadScope> for mail_model::ThreadScope {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, uniffi::Enum)]
+pub enum ThreadSortOrder {
+    #[default]
+    NewestFirst,
+    OldestFirst,
+    UnreadFirst,
+    StarredFirst,
+    SenderAsc,
+}
+
+impl From<ThreadSortOrder> for mail_model::ThreadSortOrder {
+    fn from(order: ThreadSortOrder) -> Self {
+        match order {
+            ThreadSortOrder::NewestFirst => Self::NewestFirst,
+            ThreadSortOrder::OldestFirst => Self::OldestFirst,
+            ThreadSortOrder::UnreadFirst => Self::UnreadFirst,
+            ThreadSortOrder::StarredFirst => Self::StarredFirst,
+            ThreadSortOrder::SenderAsc => Self::SenderAsc,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, uniffi::Record)]
 pub struct ThreadFilter {
     pub unread: bool,
@@ -1433,6 +1455,7 @@ pub struct ThreadFilter {
     pub since: Option<f64>,
     pub account_ids: Vec<String>,
     pub keep_thread_ids: Vec<String>,
+    pub sort_order: ThreadSortOrder,
 }
 
 impl TryFrom<ThreadFilter> for mail_model::ThreadFilter {
@@ -1449,6 +1472,7 @@ impl TryFrom<ThreadFilter> for mail_model::ThreadFilter {
             since: filter.since.map(|since| since as i64),
             account_ids: filter.account_ids,
             keep_thread_ids: parse_ids(&filter.keep_thread_ids)?,
+            sort_order: filter.sort_order.into(),
         })
     }
 }
