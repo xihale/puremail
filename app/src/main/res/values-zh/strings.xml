@@ -643,6 +643,7 @@
     <string name="thread_menu_remind_me">稍后提醒</string>
     <string name="thread_menu_print_all">打印全部</string>
     <string name="thread_menu_print">打印</string>
+    <string name="thread_menu_mark_unread_from_here">从此处标为未读</string>
     <string name="thread_menu_find_in_thread">在会话中查找</string>
     <string name="thread_menu_find_in_message">在邮件中查找</string>
     <string name="thread_find_hint">查找邮件内容</string>
