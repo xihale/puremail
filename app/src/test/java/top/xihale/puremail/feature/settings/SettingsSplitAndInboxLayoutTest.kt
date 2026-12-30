@@ -328,7 +328,6 @@ class SettingsSplitAndInboxLayoutTest {
                         SearchHitRow(
                             hit = sampleHit,
                             highlightTerms = emptyList(),
-                            accountDotColor = null,
                             showContactPicture = true,
                             timeFormat = TimeFormatPreference.H24,
                             density = InboxDensity.COMPACT,

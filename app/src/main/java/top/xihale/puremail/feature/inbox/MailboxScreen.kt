@@ -1150,8 +1150,6 @@ fun MailboxScreen(
                                                             activeDetailTarget = activeDetailTarget,
                                                             isTwoPane = isTwoPane,
                                                             isSelectionMode = isSelectionMode,
-                                                            showAccountDot = showAccountDot,
-                                                            accountColorById = accountColorById,
                                                             latestThreadsState = latestThreadsState,
                                                             latestSettingsState = latestSettingsState,
                                                             latestOnOpenThreadState = latestOnOpenThreadState,
@@ -1236,8 +1234,6 @@ fun MailboxScreen(
                                                             activeDetailTarget = activeDetailTarget,
                                                             isTwoPane = isTwoPane,
                                                             isSelectionMode = isSelectionMode,
-                                                            showAccountDot = showAccountDot,
-                                                            accountColorById = accountColorById,
                                                             latestThreadsState = latestThreadsState,
                                                             latestSettingsState = latestSettingsState,
                                                             latestOnOpenThreadState = latestOnOpenThreadState,
@@ -1277,7 +1273,12 @@ fun MailboxScreen(
                                                                 isSelected = rowState.isSelected,
                                                                 isActiveDetail = rowState.isActiveDetail,
                                                                 isSelectionMode = isSelectionMode,
-                                                                accountDotColor = rowState.dotColor,
+                                                                accountDotColor =
+                                                                    if (showAccountDot) {
+                                                                        accountColorById[thread.accountId]
+                                                                    } else {
+                                                                        null
+                                                                    },
                                                                 timeFormat = settings.timeFormat,
                                                                 swipeLeftAction = settings.swipeLeft,
                                                                 swipeRightAction = settings.swipeRight,
@@ -3611,7 +3612,6 @@ private data class MailboxSwipeUndoMessages(
 private data class MailboxThreadRowState(
     val isSelected: Boolean,
     val isActiveDetail: Boolean,
-    val dotColor: Color?,
     val isPermanentDelete: Boolean,
     val itemModifier: Modifier,
     val onClick: () -> Unit,
@@ -3688,8 +3688,6 @@ private fun LazyItemScope.rememberMailboxThreadRowState(
     activeDetailTarget: DetailPaneTarget?,
     isTwoPane: Boolean,
     isSelectionMode: Boolean,
-    showAccountDot: Boolean,
-    accountColorById: Map<String, Color>,
     latestThreadsState: State<List<ThreadSummary>>,
     latestSettingsState: State<UserSettings>,
     latestOnOpenThreadState: State<(threadId: String, mailboxId: String, queue: ThreadNavQueue) -> Unit>,
@@ -3711,12 +3709,6 @@ private fun LazyItemScope.rememberMailboxThreadRowState(
         isTwoPane && !isSelectionMode &&
             activeThread != null &&
             activeThread.matches(thread)
-    val dotColor =
-        if (showAccountDot) {
-            accountColorById[thread.accountId]
-        } else {
-            null
-        }
     val onClick =
         remember(
             thread.key,
@@ -3840,7 +3832,6 @@ private fun LazyItemScope.rememberMailboxThreadRowState(
     return MailboxThreadRowState(
         isSelected = isSelected,
         isActiveDetail = isActiveDetail,
-        dotColor = dotColor,
         isPermanentDelete = isPermanentDelete,
         itemModifier = itemModifier,
         onClick = onClick,
@@ -3875,7 +3866,6 @@ private fun MailboxThreadRow(
         isSelected = rowState.isSelected,
         isActiveDetail = rowState.isActiveDetail,
         isSelectionMode = isSelectionMode,
-        accountDotColor = rowState.dotColor,
         showContactPicture = settings.contactPictures,
         timeFormat = settings.timeFormat,
         swipeLeftAction = settings.swipeLeft,
